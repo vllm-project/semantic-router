@@ -1188,7 +1188,7 @@ Print desired/observed mode and durable operation state.
 ## `vllm-sr logs` {#vllm-sr-logs}
 
 ```text
-Usage: vllm-sr logs [OPTIONS] {envoy|router|dashboard}
+Usage: vllm-sr logs [OPTIONS] {envoy|router|dashboard|model-runtime}
 ```
 
 Show logs from vLLM Semantic Router service.
@@ -1208,7 +1208,7 @@ vllm-sr logs router --target kubernetes -f --max-log-requests 10  # More than fi
 
 | Parameter | Description |
 | --- | --- |
-| `SERVICE` | Required argument. Type: choice. Choices: envoy, router, dashboard. |
+| `SERVICE` | Required argument. Type: choice. Choices: envoy, router, dashboard, model-runtime. |
 | `-f, --follow` | Follow log output Default: false. |
 | `--target TEXT` | Deployment target: docker, kubernetes (default: docker) |
 | `--namespace TEXT` | Kubernetes namespace (kubernetes target only) |
@@ -1682,7 +1682,7 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `--observability` | Also start Jaeger, Prometheus and Grafana when minimal (engine mode's default). Default: false. |
 | `-v, --verbose` | Show every startup detail; engine mode otherwise prints a short summary. Default: false. |
 | `--log-level CHOICE` | Log level of the Router, or of the runtime in engine mode (debug, info, warn, error, dpanic, panic, fatal) Choices: debug, info, warn, warning, error, dpanic, panic, fatal. |
-| `--platform CHOICE` | Execution backend: auto (default) discovers the deployment target; cpu, cuda or rocm select it explicitly. Choices: auto, cpu, cuda, rocm. |
+| `--platform CHOICE` | Execution backend: auto (default), cpu, cuda, rocm; apple uses the experimental native MPS host bridge on Apple silicon. Choices: auto, cpu, cuda, rocm, apple. |
 | `--algorithm CHOICE` | Request-time base algorithm override for payload-safe algorithms: static, random, multi_factor, workflows. Algorithms that require an authored payload remain available in config.yaml. Cross-request learning uses global.router.learning.adaptation/protection. Choices: static, random, multi_factor, workflows. |
 | `--target TEXT` | Deployment target: docker, kubernetes (default: docker) |
 | `--gateway CHOICE` | Where client traffic enters: standalone (default; the Router serves the OpenAI-compatible API on the config's listeners, with no Envoy) or extproc (an Envoy-based gateway in front of the Router: the Envoy container on the docker target, your gateway on kubernetes). Choices: standalone, extproc. |
@@ -1700,12 +1700,17 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `--batch-window-ms FLOAT RANGE` | How long the model runtime waits after the first request to collect more (runtime default 2.0).  [0&lt;=x&lt;=1000] |
 | `--dtype CHOICE` | Precision the model computes in; auto (the runtime default) is the one it was published in. Choices: auto, float32, bfloat16, float16. |
 | `--enable-shared-context / --no-enable-shared-context` | Compute the shared state of a multi-question decision request once (runtime default: on where the model family's records show no accuracy loss, Decision 2.0). |
+| `--models TEXT` | Apple engine model-list file. |
+| `--device TEXT` | Apple engine device (mps only). |
+| `--host TEXT` | Apple engine loopback bind address. |
+| `--port INTEGER` | Apple engine TCP port. |
+| `--uds TEXT` | Unsupported for Apple engine mode. |
 | `--help` | Show this message and exit. Default: false. |
 
 ## `vllm-sr status` {#vllm-sr-status}
 
 ```text
-Usage: vllm-sr status [OPTIONS] [envoy|router|dashboard|all]
+Usage: vllm-sr status [OPTIONS] [envoy|router|dashboard|model-runtime|all]
 ```
 
 Show status of vLLM Semantic Router services.
@@ -1722,7 +1727,7 @@ vllm-sr status --target kubernetes  # Show Kubernetes status
 
 | Parameter | Description |
 | --- | --- |
-| `[SERVICE]` | Optional argument. Type: choice. Choices: envoy, router, dashboard, all. Default: all. |
+| `[SERVICE]` | Optional argument. Type: choice. Choices: envoy, router, dashboard, model-runtime, all. Default: all. |
 | `--target TEXT` | Deployment target: docker, kubernetes (default: docker) |
 | `--namespace TEXT` | Kubernetes namespace (kubernetes target only) |
 | `--context TEXT` | kubectl / Helm context (kubernetes target only) |
