@@ -16,7 +16,16 @@ LOG_SPOOL_READER_DIR = "/var/log/vllm-sr"
 LOG_SPOOL_PRODUCER_FILE = "/var/log/vllm-sr-producer/current.log"
 LOG_SPOOL_ROOT_ENV = "VLLM_SR_LOG_SPOOL_DIR"
 LOG_SPOOL_GID_ENV = "VLLM_SR_LOG_SPOOL_GID"
-LOG_SPOOL_REQUIRED_TOOLS = ("awk", "cat", "mkfifo", "mktemp", "rm", "tail", "wc")
+LOG_SPOOL_REQUIRED_TOOLS = (
+    "awk",
+    "cat",
+    "mkfifo",
+    "mktemp",
+    "rm",
+    "sleep",
+    "tail",
+    "wc",
+)
 
 
 # The producer wrapper keeps normal container stdout/stderr while retaining a
@@ -49,7 +58,7 @@ if [ ! -f "$spool_file" ] || [ -L "$spool_file" ]; then
     echo "bounded log spool: producer file is unavailable or unsafe" >&2
     exit 73
 fi
-for required_tool in awk cat mkfifo mktemp rm tail wc; do
+for required_tool in awk cat mkfifo mktemp rm sleep tail wc; do
     if ! command -v "$required_tool" >/dev/null 2>&1; then
         echo "bounded log spool: required runtime tool is unavailable: $required_tool" >&2
         exit 69
@@ -65,16 +74,37 @@ trim_file=$work_dir/trim.log
 fifo=$work_dir/output.fifo
 child_pid=
 relay_pid=
+signal_status=
 
 cleanup() {
     if [ -n "$relay_pid" ]; then kill "$relay_pid" 2>/dev/null || true; fi
     if [ -n "$child_pid" ]; then kill "$child_pid" 2>/dev/null || true; fi
     rm -rf "$work_dir"
 }
-forward_signal() {
-    if [ -n "$child_pid" ]; then kill -TERM "$child_pid" 2>/dev/null || true; fi
+remember_signal() {
+    if [ -z "$signal_status" ]; then signal_status=$1; fi
 }
-trap forward_signal HUP INT TERM
+
+# A service may ignore TERM. Give it two seconds to close the FIFO and
+# exit, then kill and reap it before removing the spool.
+terminate_child() {
+    if kill -0 "$child_pid" 2>/dev/null; then
+        kill -TERM "$child_pid" 2>/dev/null || true
+        grace_steps=0
+        while [ "$grace_steps" -lt 20 ] && kill -0 "$child_pid" 2>/dev/null; do
+            sleep 0.1
+            grace_steps=$((grace_steps + 1))
+        done
+        if kill -0 "$child_pid" 2>/dev/null; then
+            kill -KILL "$child_pid" 2>/dev/null || true
+        fi
+    fi
+    wait "$child_pid" || true
+    child_pid=
+}
+trap 'remember_signal 129' HUP
+trap 'remember_signal 130' INT
+trap 'remember_signal 143' TERM
 trap cleanup EXIT
 
 current_bytes=$(wc -c < "$spool_file")
@@ -128,14 +158,39 @@ function rotate(    command) {
 ' < "$fifo" &
 relay_pid=$!
 
+# POSIX sh has no wait -n. While both children are running, check
+# for relay failure without blocking on the service.
 set +e
+while [ -z "$signal_status" ] &&
+    kill -0 "$child_pid" 2>/dev/null && kill -0 "$relay_pid" 2>/dev/null; do
+    sleep 0.1
+done
+
+if [ -n "$signal_status" ]; then
+    terminate_child
+    wait "$relay_pid"
+    relay_pid=
+    exit "$signal_status"
+fi
+
+if kill -0 "$child_pid" 2>/dev/null; then
+    wait "$relay_pid"
+    relay_status=$?
+    relay_pid=
+    terminate_child
+    if [ -n "$signal_status" ]; then exit "$signal_status"; fi
+    # Even an exit of zero is unexpected while the service still needs logs.
+    if [ "$relay_status" -eq 0 ]; then relay_status=74; fi
+    exit "$relay_status"
+fi
+
 wait "$child_pid"
 status=$?
 child_pid=
 wait "$relay_pid"
 relay_status=$?
+if [ -n "$signal_status" ]; then exit "$signal_status"; fi
 relay_pid=
-set -e
 if [ "$status" -eq 0 ] && [ "$relay_status" -ne 0 ]; then status=$relay_status; fi
 exit "$status"
 """.strip()

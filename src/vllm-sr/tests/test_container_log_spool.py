@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -317,9 +318,10 @@ def test_bounded_log_spool_forwards_term_and_cleans_private_directory(tmp_path):
     # The signal can land while print("service-ready") still holds stdout's buffer, and
     # a print from the handler then raises a reentrant call, so the handler uses os.write.
     service_script = """
-import os, signal, sys
+import os, signal, sys, time
 def stopped(signum, frame):
     os.write(1, b"service-stopped\\n")
+    time.sleep(0.35)
     sys.exit(0)
 signal.signal(signal.SIGTERM, stopped)
 print("service-ready", flush=True)
@@ -344,6 +346,72 @@ signal.pause()
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("ignore_term", "relay_status", "expected_status"),
+    [(False, 42, 42), (True, 42, 42), (False, 0, 74)],
+)
+def test_bounded_log_spool_stops_service_when_relay_exits(
+    tmp_path, monkeypatch, ignore_term, relay_status, expected_status
+):
+    # Replace only the relay executable. It reads the service's readiness
+    # line from the real FIFO and then exits while the service is still alive.
+    relay = tmp_path / "awk"
+    relay.write_text(
+        "#!/bin/sh\n"
+        'if [ "${1:-}" = -W ]; then exit 0; fi\n'
+        "IFS= read -r line || exit 1\n"
+        'printf "%s\\n" "$line"\n'
+        'exit "$TEST_RELAY_STATUS"\n',
+        encoding="utf-8",
+    )
+    relay.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("TEST_RELAY_STATUS", str(relay_status))
+    stopped = tmp_path / "service-stopped"
+    service_pid = tmp_path / "service.pid"
+    service_script = """
+import os, signal, sys
+from pathlib import Path
+
+def stop(signum, frame):
+    Path(sys.argv[1]).touch()
+    raise SystemExit(0)
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN if sys.argv[2] == "1" else stop)
+Path(sys.argv[3]).write_text(str(os.getpid()))
+print("service-ready", flush=True)
+while True:
+    signal.pause()
+"""
+    process = subprocess.Popen(
+        _spool_command(
+            tmp_path,
+            sys.executable,
+            "-c",
+            service_script,
+            str(stopped),
+            str(int(ignore_term)),
+            str(service_pid),
+        ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=8)
+        assert stdout == "service-ready\n"
+        assert process.returncode == expected_status, stderr
+        assert stopped.exists() is (not ignore_term)
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(service_pid.read_text(encoding="utf-8")), 0)
+        assert not list(tmp_path.glob("vllm-sr-log-spool.*"))
+    finally:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.communicate(timeout=5)
 
 
 def test_rootless_podman_retains_host_spool_group(monkeypatch):
@@ -374,7 +442,7 @@ def test_docker_uses_fixed_numeric_spool_group():
     assert command[-2:] == ["--group-add", "1000"]
 
 
-@pytest.mark.parametrize("missing_tool", ["awk", "mktemp"])
+@pytest.mark.parametrize("missing_tool", ["awk", "mktemp", "sleep"])
 def test_bounded_log_spool_fails_before_service_when_tool_is_missing(
     tmp_path, missing_tool
 ):
