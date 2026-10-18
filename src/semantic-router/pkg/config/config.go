@@ -320,6 +320,7 @@ type RouterOptions struct {
 	Headers                     RouterHeadersConfig  `yaml:"headers,omitempty"`
 	ContextWindow               ContextWindowConfig  `yaml:"context_window,omitempty"`
 	DrainTimeoutSeconds         *int                 `yaml:"drain_timeout_seconds,omitempty"`
+	PreserveUnknownChatFields   bool                 `yaml:"preserve_unknown_chat_fields,omitempty"`
 }
 
 // RoutingEnabled controls the recipe pipeline independently of the frontend

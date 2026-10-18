@@ -36,6 +36,7 @@ type CanonicalRouterGlobal struct {
 	ListBackendModels bool                     `yaml:"list_backend_models"`
 	ClearRouteCache   bool                     `yaml:"clear_route_cache"`
 	StreamedBody      CanonicalStreamedBody    `yaml:"streamed_body"`
+	Protocol          CanonicalProtocol        `yaml:"protocol"`
 	SkipProcessing    SkipProcessingConfig     `yaml:"skip_processing"`
 	ModelSelection    ModelSelectionConfig     `yaml:"model_selection"`
 	Learning          RouterLearningConfig     `yaml:"learning,omitempty"`
@@ -78,6 +79,14 @@ type CanonicalStreamedBody struct {
 	Enabled    bool  `yaml:"enabled"`
 	MaxBytes   int64 `yaml:"max_bytes,omitempty"`
 	TimeoutSec int   `yaml:"timeout_sec,omitempty"`
+}
+
+// CanonicalProtocol groups wire-protocol handling controls.
+type CanonicalProtocol struct {
+	// PreserveUnknownChatFields forwards unmodeled OpenAI Chat request and
+	// response fields only between endpoints that use the same format.
+	// Enable this only for trusted backends that may expose execution data.
+	PreserveUnknownChatFields bool `yaml:"preserve_unknown_chat_fields,omitempty"`
 }
 
 // CanonicalServiceGlobal groups shared runtime services exposed by the router.
@@ -258,6 +267,7 @@ func applyCanonicalRouterGlobal(cfg *RouterConfig, router CanonicalRouterGlobal)
 	cfg.StreamedBodyMode = router.StreamedBody.Enabled
 	cfg.MaxStreamedBodyBytes = router.StreamedBody.MaxBytes
 	cfg.StreamedBodyTimeoutSec = router.StreamedBody.TimeoutSec
+	cfg.PreserveUnknownChatFields = router.Protocol.PreserveUnknownChatFields
 	cfg.SkipProcessing = router.SkipProcessing
 	cfg.ModelSelection = router.ModelSelection
 	cfg.RouterLearning = router.Learning

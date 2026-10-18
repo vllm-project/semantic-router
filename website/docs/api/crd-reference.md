@@ -166,6 +166,7 @@ _Appears in:_
 | `api` _[APIConfig](#apiconfig)_ | API configuration |  | Optional: \{\} <br /> |
 | `observability` _[ObservabilityConfig](#observabilityconfig)_ | Observability configuration |  | Optional: \{\} <br /> |
 | `streamed_body` _[StreamedBodyConfig](#streamedbodyconfig)_ | StreamedBody enables streamed request body handling. Mirrors<br />global.router.streamed_body; the gateway must send bodies to ExtProc in<br />STREAMED or FullDuplexStreamed mode for it to take effect. |  | Optional: \{\} <br /> |
+| `protocol` _[ProtocolConfig](#protocolconfig)_ | Protocol tunes wire-protocol handling for request processing. Mirrors<br />global.router.protocol in the router config. |  | Optional: \{\} <br /> |
 
 #### DecisionConfig
 
@@ -689,6 +690,18 @@ _Appears in:_
 | `periodSeconds` _integer_ | PeriodSeconds between probes |  | Optional: \{\} <br /> |
 | `timeoutSeconds` _integer_ | TimeoutSeconds for probe |  | Optional: \{\} <br /> |
 | `failureThreshold` _integer_ | FailureThreshold for probe |  | Optional: \{\} <br /> |
+
+#### ProtocolConfig
+
+ProtocolConfig defines wire-protocol handling for request and response processing.
+
+_Appears in:_
+
+- [ConfigSpec](#configspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `preserve_unknown_chat_fields` _boolean_ | PreserveUnknownChatFields forwards unmodeled OpenAI Chat request and<br />response fields only between endpoints that use the same format.<br />Enable this only for trusted backends that may expose execution data. |  | Optional: \{\} <br /> |
 
 #### PrototypeScoringConfig
 

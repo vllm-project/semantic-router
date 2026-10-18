@@ -5,9 +5,8 @@ import "encoding/json"
 // chatServerFields are the members a model server adds about itself: its build
 // (vLLM's system_fingerprint names its version, commit and parallel layout),
 // the rendered prompt and its token ids, expert routing, KV and encoder-cache
-// transfer, and per-request metrics (LM Studio's are its stats). A Chat client
-// never receives them, whatever their value, though the neutral decode
-// accepts and reports them.
+// transfer, and per-request metrics (LM Studio's are its stats). Only explicit same-format passthrough
+// may expose the execution fields listed in chatExecutionFieldNames.
 var chatServerFields = []string{
 	"system_fingerprint", "prompt_logprobs", "prompt_token_ids", "prompt_text", "prompt_routed_experts",
 	"kv_transfer_params", "ec_transfer_params", "metrics", "stats",
@@ -20,12 +19,12 @@ var chatChoiceServerFields = []string{"token_ids", "routed_experts", "weight_ver
 // publicChatResponseBody is a buffered Chat reply as a Chat client receives it
 // from the same format, without the server's own members. It reports whether
 // that differs from body.
-func publicChatResponseBody(body []byte) ([]byte, bool, error) {
+func publicChatResponseBody(body []byte, preserve bool) ([]byte, bool, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(body, &object); err != nil {
 		return nil, false, err
 	}
-	changed, err := deleteChatServerMembers(object)
+	changed, err := stripChatServerMembers(object, preserve)
 	if err != nil || !changed {
 		return body, false, err
 	}
@@ -33,11 +32,14 @@ func publicChatResponseBody(body []byte) ([]byte, bool, error) {
 	return encoded, err == nil, err
 }
 
-// deleteChatServerMembers removes the server's own members from a Chat reply or
+// stripChatServerMembers removes the server's own members from a Chat reply or
 // stream chunk, at its top level and on its choices.
-func deleteChatServerMembers(object map[string]json.RawMessage) (bool, error) {
+func stripChatServerMembers(object map[string]json.RawMessage, preserve bool) (bool, error) {
 	changed := false
 	for _, name := range chatServerFields {
+		if preserve && chatResponseExecutionField(name) {
+			continue
+		}
 		if _, present := object[name]; present {
 			delete(object, name)
 			changed = true

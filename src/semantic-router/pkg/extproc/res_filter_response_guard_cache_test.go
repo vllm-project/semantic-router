@@ -314,6 +314,75 @@ func TestResponseCacheMissesEntriesPredatingToolArgumentInspection(t *testing.T)
 	require.False(t, hit.Found, "the current guard must miss the old entry")
 }
 
+func TestChatPassthroughGuardNoteCache(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(guardCacheConfig))
+	require.NoError(t, err)
+	cfg.PreserveUnknownChatFields = true
+	engine := routing.NewEngine(newParityRouter(t, cfg), routing.DefaultOptions)
+	request := guardCacheRequest(llmprotocol.OpenAIChatV1, "__guarded__ __note__ weather", false)
+	plan, err := engine.Plan(t.Context(), request())
+	require.NoError(t, err)
+	require.Nil(t, plan.Immediate)
+	upstream := chatUpstreamAnswer(benignAnswer, false)
+	body := strings.ReplaceAll(string(extProcResponseFixture(llmprotocol.OpenAIChatV1)), "hello", benignAnswer)
+	upstream.Body = strings.NewReader(strings.Replace(body, "{", `{"vendor_trace":"only-on-miss",`, 1))
+	out, err := engine.Respond(t.Context(), plan, upstream)
+	require.NoError(t, err)
+	assertGuardDelivered(t, out, responseGuardNote, benignAnswer, "only-on-miss")
+	plan.Finish(nil)
+
+	hit := answerGuardedRequest(t, engine, request, false, true)
+	cached := drainResponse(t, hit)
+	require.Contains(t, cached, responseGuardNote)
+	require.Contains(t, cached, benignAnswer)
+	require.NotContains(t, cached, "vendor_trace")
+}
+
+func TestChatPassthroughBypassesCacheAndCoalescing(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{}}
+	router.Config.PreserveUnknownChatFields = true
+	for _, tc := range []struct {
+		body   string
+		bypass bool
+	}{
+		{`{"model":"m","messages":[{"role":"user","content":"hi"}]}`, false},
+		{`{"model":"m","messages":[{"role":"user","content":"hi"}],"guided_json":{"type":"string"}}`, true},
+		{`{"model":"m","messages":[{"role":"user","content":"hi","x_trace":"u1"}]}`, true},
+		{`{"model":"m","messages":[{"role":"system","content":"sys","x_trace":"s1"},{"role":"user","content":"hi"}]}`, true},
+		{`{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"continuous_usage_stats":true}}`, true},
+	} {
+		ctx := &RequestContext{SourceFormat: llmprotocol.OpenAIChatV1}
+		_, refused := router.prepareProtocolRequest([]byte(tc.body), ctx)
+		require.Nil(t, refused, tc.body)
+		require.Equal(t, tc.bypass, ctx.CacheReadBypass, tc.body)
+		require.Equal(t, tc.bypass, ctx.CacheWriteBypass, tc.body)
+	}
+}
+
+func TestChatPassthroughDoesNotShareCachedAnswers(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(guardCacheConfig))
+	require.NoError(t, err)
+	cfg.PreserveUnknownChatFields = true
+	engine := routing.NewEngine(newParityRouter(t, cfg), routing.DefaultOptions)
+	request := guardCacheRequest(llmprotocol.OpenAIChatV1, "__guarded__ weather", false)
+	for _, tc := range []struct{ key, extension string }{
+		{`"model":`, `"guided_json":{"type":"string"}`},
+		{`"model":`, `"guided_json":{"type":"number"}`},
+		{`"role":`, `"x_trace":"first"`},
+		{`"role":`, `"x_trace":"second"`},
+	} {
+		extended := func() *routing.Request {
+			req := request()
+			req.Body = []byte(strings.Replace(string(req.Body), tc.key, tc.extension+","+tc.key, 1))
+			return req
+		}
+		assertGuardDelivered(t, answerGuardedRequest(t, engine, extended, false, false), benignAnswer)
+	}
+	// Extensions must not populate the ordinary key. Plain requests still hit.
+	assertGuardDelivered(t, answerGuardedRequest(t, engine, request, false, false), benignAnswer)
+	assertGuardDelivered(t, answerGuardedRequest(t, engine, request, false, true), benignAnswer)
+}
+
 func TestResponseCacheSkipsToolOnlyReplyWithHeaderWarning(t *testing.T) {
 	cfg, err := config.ParseYAMLBytes([]byte(guardCacheConfig))
 	require.NoError(t, err)

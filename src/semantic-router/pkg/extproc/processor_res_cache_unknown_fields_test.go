@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
@@ -24,6 +25,25 @@ func azureResponseContext() *RequestContext {
 		RequestID:    "req-1",
 		SourceFormat: llmprotocol.OpenAIChatV1,
 		TargetFormat: llmprotocol.OpenAIChatV1,
+	}
+}
+
+func TestCacheableClientResponseExcludesPassthrough(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{}}
+	router.Config.PreserveUnknownChatFields = true
+	ctx := azureResponseContext()
+	response, err := router.decodeClientResponse([]byte(azureDecoratedChatResponse), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ctx.ResponseEnvelope.ResponsePassthrough) == 0 {
+		t.Fatal("expected captured provider fields")
+	}
+	for _, rewritten := range []bool{false, true} {
+		cached := router.cacheableClientResponse([]byte(azureDecoratedChatResponse), rewritten, *response, ctx)
+		if len(cached) == 0 || strings.Contains(string(cached), "prompt_filter_results") {
+			t.Fatalf("rewritten=%t, expected a canonical cache entry, got %s", rewritten, cached)
+		}
 	}
 }
 

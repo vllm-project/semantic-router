@@ -65,17 +65,14 @@ func decodeWire(body []byte, target any, policy llmprotocol.Policy) error {
 // document, so only its type and its members are left to check; one that fails
 // there is validated by itself, which says what is wrong with it.
 func decodeWireValue(body []byte, target any, policy llmprotocol.Policy) error {
-	if wirejson.Decode(body, target, wirejson.Options{Strict: rejectUnknownFields(body, policy), Shared: true, Checked: true}) {
+	if wirejson.Decode(body, target, wirejson.Options{Strict: true, Shared: true, Checked: true}) {
 		return nil
 	}
 	return decodeWireJSON(body, target, policy, false)
 }
 
 func decodeWireJSON(body []byte, target any, policy llmprotocol.Policy, requireObject bool) error {
-	var exactType reflect.Type
-	if rejectUnknownFields(body, policy) {
-		exactType = reflect.TypeOf(target)
-	}
+	exactType := reflect.TypeOf(target)
 	if err := validateClientJSONDocument(body, policy, requireObject, exactType); err != nil {
 		return err
 	}
@@ -83,7 +80,7 @@ func decodeWireJSON(body []byte, target any, policy llmprotocol.Policy, requireO
 		return nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
-	if exactType != nil {
+	if policy.UnknownFields != llmprotocol.UnknownPreserveSameFormat || exactType != reflect.TypeFor[*chatRequestWire]() {
 		decoder.DisallowUnknownFields()
 	}
 	if err := decoder.Decode(target); err != nil {
@@ -117,7 +114,8 @@ func validateClientJSONDocument(body []byte, policy llmprotocol.Policy, requireO
 	if requireObject && !hasJSONObjectEnvelope(body) {
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_json", "request body must be a JSON object", nil)
 	}
-	if err := walkJSONDocument(body, policy.Limits.JSONDepth, exactType); err != nil {
+	walker := jsonWalker{chatExtensions: policy.UnknownFields == llmprotocol.UnknownPreserveSameFormat && exactType == reflect.TypeFor[*chatRequestWire]()}
+	if err := walker.walk(body, policy.Limits.JSONDepth, exactType); err != nil {
 		if errors.Is(err, errDuplicateJSONField) {
 			return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "duplicate_json_field", "JSON contains a duplicate field", err)
 		}
@@ -307,6 +305,8 @@ type jsonStructField struct {
 
 var structFieldsByType sync.Map
 
+// exactJSONStructFields maps a struct type's JSON member names to their field
+// types. The map is shared; callers must not modify it.
 func exactJSONStructFields(targetType reflect.Type) map[string]jsonStructField {
 	if cached, ok := structFieldsByType.Load(targetType); ok {
 		return cached.(map[string]jsonStructField)
@@ -464,13 +464,14 @@ func decodeProviderEventType(body []byte, fallback string, policy llmprotocol.Po
 	return eventType, nil
 }
 
-func rejectUnknownFields(body []byte, policy llmprotocol.Policy) bool {
+func rejectUnknownFields(_ []byte, policy llmprotocol.Policy) bool {
 	if policy.UnknownFields == llmprotocol.UnknownReject {
 		return true
 	}
-	return policy.UnknownFields == llmprotocol.UnknownPreserveSameFormat &&
-		(policy.SourcePreservation != llmprotocol.SourceBoundedSameFormat ||
-			policy.Limits.SourceEnvelopeBytes <= 0 || len(body) > policy.Limits.SourceEnvelopeBytes)
+	// Preserve-same-format accepts unknown fields for every body size. The
+	// envelope-byte limit only controls whether the original bytes are kept
+	// for replay; the codec carries unmodeled fields separately.
+	return false
 }
 
 func requireEOF(decoder *json.Decoder) error {
@@ -496,7 +497,12 @@ func validateNoDuplicateKeys(body []byte, maximumDepth int) error {
 // them into a typed union. A name error is only returned once the rest of the
 // document passes.
 func walkJSONDocument(body []byte, maximumDepth int, exactType reflect.Type) error {
-	walker := jsonWalker{decoder: json.NewDecoder(bytes.NewReader(body)), maximumDepth: maximumDepth}
+	return (jsonWalker{}).walk(body, maximumDepth, exactType)
+}
+
+func (walker jsonWalker) walk(body []byte, maximumDepth int, exactType reflect.Type) error {
+	walker.decoder = json.NewDecoder(bytes.NewReader(body))
+	walker.maximumDepth = maximumDepth
 	walker.decoder.UseNumber()
 	if err := walker.value(0, exactJSONShape(exactType)); err != nil {
 		return err
@@ -582,9 +588,10 @@ func buildJSONShape(targetType reflect.Type, building map[reflect.Type]*wirejson
 }
 
 type jsonWalker struct {
-	decoder      *json.Decoder
-	maximumDepth int
-	fieldErr     error
+	decoder        *json.Decoder
+	chatExtensions bool
+	maximumDepth   int
+	fieldErr       error
 	// path is where the walk is, as messages[].content: member names joined
 	// by dots, and [] for an array's elements.
 	path string
@@ -655,6 +662,14 @@ func (walker *jsonWalker) object(depth int, shape reflect.Type) error {
 			memberType, known := fields[key]
 			if known {
 				memberShape = exactJSONShape(memberType.typeOf)
+			} else if walker.chatExtensions && chatCapturesExtensions(shape) {
+				// A case variant would bind to a modeled field in encoding/json.
+				for name := range fields {
+					if strings.EqualFold(name, key) {
+						walker.fieldError(errNonCanonicalField)
+						break
+					}
+				}
 			} else {
 				walker.fieldError(unknownJSONField{path: walker.path})
 			}

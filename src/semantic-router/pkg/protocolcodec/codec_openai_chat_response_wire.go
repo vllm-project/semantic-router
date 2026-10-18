@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -97,6 +99,79 @@ func (tier *chatServiceTierWire) UnmarshalJSON(raw []byte) error {
 	default:
 		return fmt.Errorf("unsupported chat service tier")
 	}
+}
+
+var chatExecutionFieldNames = map[string]struct{}{
+	"prompt_logprobs": {}, "prompt_text": {}, "prompt_routed_experts": {},
+	"ec_transfer_params": {}, "metrics": {}, "routed_experts": {},
+}
+
+func isNullJSON(raw json.RawMessage) bool {
+	return len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+var chatResponseWireFields = exactJSONStructFields(reflect.TypeOf(chatResponseWire{}))
+
+// captureChatResponsePassthrough returns the top-level fields a same-format
+// client must still receive after a re-render: fields outside the modelled
+// response wire set plus non-null execution fields.
+func captureChatResponsePassthrough(body []byte, policy llmprotocol.Policy) (map[string]json.RawMessage, error) {
+	if policy.UnknownFields != llmprotocol.UnknownPreserveSameFormat {
+		return nil, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return nil, err
+	}
+	// A case variant of a modelled name would decode into the modelled
+	// field through encoding/json's case-insensitive fallback while also
+	// being captured here, splitting one field into two on a re-render.
+	// Reject it exactly like the strict walker does.
+	folded := make(map[string]string, len(chatResponseWireFields))
+	for name := range chatResponseWireFields {
+		folded[strings.ToLower(name)] = name
+	}
+	out := make(map[string]json.RawMessage)
+	total := 0
+	for name, raw := range fields {
+		_, modelled := chatResponseWireFields[name]
+		if !modelled {
+			if canonical, exists := folded[strings.ToLower(name)]; exists {
+				return nil, nonCanonicalUpstreamField(fmt.Errorf("field %q is not canonical; use %q", name, canonical))
+			}
+			// Router extension fields are known names, not unknown members:
+			// capturing them would let an upstream value pose as Router
+			// evidence. Reject them exactly like the drop path does.
+			if reservedErr := rejectRouterExtensionFields([]string{name}); reservedErr != nil {
+				return nil, reservedErr
+			}
+		}
+		if modelled && !chatResponseExecutionField(name) {
+			continue
+		}
+		if modelled && isNullJSON(raw) {
+			continue
+		}
+		total += len(raw)
+		if total > policy.Limits.SourceEnvelopeBytes {
+			return nil, llmprotocol.NewError(
+				llmprotocol.ErrorUpstreamUnavailable,
+				"upstream_body_limit",
+				"preserved unknown response fields exceed the source envelope budget",
+				nil,
+			)
+		}
+		out[name] = append(json.RawMessage(nil), raw...)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func chatResponseExecutionField(name string) bool {
+	_, execution := chatExecutionFieldNames[name]
+	return execution
 }
 
 type chatStopReasonWire struct {
@@ -243,15 +318,20 @@ func validateChatExecutionMetadata(systemFingerprint *string) error {
 	return nil
 }
 
-func validateChatChoiceExtensions(choice chatChoiceWire) error {
-	return validateChatOutputExtensions(choice.Message.Audio, choice.Message.LegacyFunctionCall)
+func validateChatChoiceExtensions(choice chatChoiceWire, policy llmprotocol.Policy) error {
+	if err := validateChatOutputExtensions(choice.Message.Audio, choice.Message.LegacyFunctionCall, policy); err != nil {
+		return err
+	}
+	return nil
 }
 
-func validateChatChunkChoiceExtensions(choice chatChunkChoiceWire) error {
+func validateChatChunkChoiceExtensions(choice chatChunkChoiceWire, policy llmprotocol.Policy) error {
 	// Neutral stream events intentionally have no token-logprob evidence slot.
-	// Reject non-null evidence instead of silently dropping it during the
-	// provider-to-public stream rewrite.
-	if choice.Logprobs != nil {
+	// Under the strict policy reject non-null evidence instead of silently
+	// dropping it during the provider-to-public stream rewrite; the
+	// preserve-same-format policy forwards the raw chunk instead (see
+	// chatStreamDecoder.pushFrame).
+	if choice.Logprobs != nil && policy.UnknownFields == llmprotocol.UnknownReject {
 		return llmprotocol.NewError(
 			llmprotocol.ErrorUpstreamUnavailable,
 			"unsupported_upstream_stream_logprobs",
@@ -259,7 +339,10 @@ func validateChatChunkChoiceExtensions(choice chatChunkChoiceWire) error {
 			nil,
 		)
 	}
-	return validateChatOutputExtensions(choice.Delta.Audio, choice.Delta.LegacyFunctionCall)
+	if err := validateChatOutputExtensions(choice.Delta.Audio, choice.Delta.LegacyFunctionCall, policy); err != nil {
+		return err
+	}
+	return nil
 }
 
 // validateChatChunkModality admits vLLM-Omni's text chunks only. An audio or
@@ -288,8 +371,12 @@ func validateChatChunkModality(modality *string) error {
 func validateChatOutputExtensions(
 	audio *chatAudioOutputWire,
 	legacyFunctionCall *chatLegacyCallWire,
+	policy llmprotocol.Policy,
 ) error {
-	if audio != nil {
+	// Output audio has no neutral slot. Strict decoding rejects it;
+	// preserve-same-format accepts it so an unchanged response replays its
+	// source bytes and a re-rendered one can still drop it with diagnostics.
+	if audio != nil && policy.UnknownFields == llmprotocol.UnknownReject {
 		return llmprotocol.NewError(
 			llmprotocol.ErrorUpstreamUnavailable,
 			"unsupported_upstream_audio",

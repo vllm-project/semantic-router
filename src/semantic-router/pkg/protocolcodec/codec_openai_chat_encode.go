@@ -66,7 +66,44 @@ func (OpenAIChatCodec) EncodeRequest(request llmprotocol.Request, envelope llmpr
 		return nil, diagnostics, encodeErr
 	}
 	body, encodeErr := marshalWire(wire)
+	if encodeErr != nil {
+		return nil, diagnostics, encodeErr
+	}
+	if len(envelope.RequestPassthrough) > 0 {
+		body, encodeErr = mergeChatPassthrough(body, envelope.RequestPassthrough)
+	}
 	return body, diagnostics, encodeErr
+}
+
+// mergeChatPassthrough restores top-level fields the neutral contract does not
+// model. Fields the encoder produced win, so model selection and every other
+// semantic mutation are never overwritten by the original request.
+func mergeChatPassthrough(body []byte, passthrough map[string]json.RawMessage) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return nil, err
+	}
+	for name, raw := range passthrough {
+		if current, exists := fields[name]; exists {
+			if name == "stream_options" {
+				var options map[string]json.RawMessage
+				if err := json.Unmarshal(raw, &options); err != nil {
+					return nil, err
+				}
+				if err := json.Unmarshal(current, &options); err != nil {
+					return nil, err
+				}
+				merged, err := json.Marshal(options)
+				if err != nil {
+					return nil, err
+				}
+				fields[name] = merged
+			}
+			continue
+		}
+		fields[name] = raw
+	}
+	return json.Marshal(fields)
 }
 
 func chatRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Policy) (llmprotocol.Diagnostics, error) {
@@ -174,7 +211,10 @@ const blankChatReasoning = " "
 
 func appendChatMessages(wire *chatRequestWire, request llmprotocol.Request) error {
 	for _, instruction := range request.Instructions {
-		encoded, err := encodeChatMessage(llmprotocol.Message{Role: instruction.Role, Content: instruction.Content, Name: instruction.Name})
+		encoded, err := encodeChatMessage(llmprotocol.Message{
+			Role: instruction.Role, Content: instruction.Content,
+			Name: instruction.Name, Unknown: instruction.Unknown,
+		})
 		if err != nil {
 			return err
 		}
@@ -256,7 +296,7 @@ func encodeChatMessageWithToolImages(message llmprotocol.Message) (chatMessageWi
 	if err != nil {
 		return chatMessageWire{}, nil, err
 	}
-	wire := chatMessageWire{ID: message.ID, Role: role}
+	wire := chatMessageWire{ID: message.ID, Role: role, Unknown: message.Unknown}
 	if message.Name != "" {
 		wire.Name, _ = wirejson.Marshal(message.Name)
 	}

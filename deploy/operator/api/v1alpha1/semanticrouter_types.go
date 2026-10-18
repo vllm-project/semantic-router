@@ -443,6 +443,20 @@ type ConfigSpec struct {
 	// STREAMED or FullDuplexStreamed mode for it to take effect.
 	// +optional
 	StreamedBody *StreamedBodyConfig `json:"streamed_body,omitempty"`
+
+	// Protocol tunes wire-protocol handling for request processing. Mirrors
+	// global.router.protocol in the router config.
+	// +optional
+	Protocol *ProtocolConfig `json:"protocol,omitempty"`
+}
+
+// ProtocolConfig defines wire-protocol handling for request and response processing.
+type ProtocolConfig struct {
+	// PreserveUnknownChatFields forwards unmodeled OpenAI Chat request and
+	// response fields only between endpoints that use the same format.
+	// Enable this only for trusted backends that may expose execution data.
+	// +optional
+	PreserveUnknownChatFields bool `json:"preserve_unknown_chat_fields,omitempty"`
 }
 
 // StreamedBodyConfig defines streamed request body handling.

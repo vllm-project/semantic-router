@@ -2596,6 +2596,8 @@ global:
       enabled: true
       max_bytes: 10485760
       timeout_sec: 15
+    protocol:
+      preserve_unknown_chat_fields: false
     skip_processing:
       enabled: false
     # Who may turn on x-vsr-trace with x-vsr-debug: true. It names the signal

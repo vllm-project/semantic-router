@@ -108,6 +108,8 @@ func (r *OpenAIRouter) protocolEngine(ctx *RequestContext) (*protocolcodec.Engin
 
 // protocolEngineFor serves callers that hold only the registry and the
 // accepted losses, such as detached work that must not capture the router.
+// It keeps the strict unknown-fields contract: passthrough capture is a
+// router-level decision that detached work must not make.
 func protocolEngineFor(registry *protocolcodec.Registry, allowedLossyFields []string) (*protocolcodec.Engine, error) {
 	if registry == nil {
 		registry = protocolcodec.NewBuiltinRegistry()
@@ -130,6 +132,9 @@ func (r *OpenAIRouter) protocolEngineForReply(ctx *RequestContext, vendor llmpro
 	}
 	policy := llmprotocol.DefaultPolicy()
 	policy.Limits.Tools = r.Config.EffectiveMaxToolsPerRequest()
+	if r.Config != nil && r.Config.PreserveUnknownChatFields {
+		policy.UnknownFields = llmprotocol.UnknownPreserveSameFormat
+	}
 	policy.ResponseVendor = vendor
 	if request != nil && request.Sampling.MaxOutputTokens != nil && *request.Sampling.MaxOutputTokens > 0 {
 		policy.RequestOutputLimit = *request.Sampling.MaxOutputTokens
@@ -168,6 +173,23 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, r.createErrorResponse(503, "protocol runtime unavailable")
+	}
+	if ctx.LooperRequest {
+		// Looper internal requests keep the closed field contract: decode
+		// them with the strict engine so passthrough capture never replaces
+		// the logprobs evidence extraction. A strict engine that cannot be
+		// built fails closed rather than degrading to the loose policy.
+		// AllowedLossyTranslation still applies: it is a separate, explicit
+		// router setting the looper shares with every other decode path.
+		var looperLossy []string
+		if r.Config != nil {
+			looperLossy = r.Config.AllowLossyTranslation
+		}
+		strictEngine, strictErr := protocolEngineFor(r.ProtocolCodecs, looperLossy)
+		if strictErr != nil {
+			return nil, r.createErrorResponse(503, "protocol runtime unavailable")
+		}
+		engine = strictEngine
 	}
 	request, envelope, diagnostics, err := decodeRequestWithLooperEvidence(engine, body, ctx)
 	if err == nil {
@@ -212,6 +234,12 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.clientReasoningEffort = clientReasoningEffort(request)
 	ctx.clientCarries = request.IncludeEncryptedReasoning || request.ReasoningMode != "" && request.ReasoningMode != llmprotocol.ReasoningModeDisabled
 	ctx.ProtocolEnvelope = envelope
+	// Neither the cache key nor the singleflight key includes opaque Chat
+	// fields. Even a schema change can require a different answer.
+	if r.Config != nil && r.Config.PreserveUnknownChatFields &&
+		(len(envelope.RequestPassthrough) != 0 || llmprotocol.RequestCarriesMessagePassthrough(request)) {
+		ctx.CacheReadBypass, ctx.CacheWriteBypass = true, true
+	}
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
 	populateSessionTransitionFields(ctx)
@@ -465,6 +493,8 @@ func (r *OpenAIRouter) encodeClientResponseWithReplay(
 		envelope.ResponseRender = responseObjectRender(ctx)
 	}
 	if !replay {
+		// Cache entries must not carry request-specific backend metadata.
+		envelope.ResponsePassthrough = nil
 		envelope.ResponseReencodeRequired = true
 	}
 	encoded, err := engine.EncodeResponse(format, response, envelope)

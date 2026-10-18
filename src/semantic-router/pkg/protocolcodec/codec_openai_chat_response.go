@@ -19,7 +19,11 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 	if reservedErr := rejectRouterExtensionFields(unknownFields); reservedErr != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, reservedErr
 	}
-	if err := validateChatResponseResource(wire); err != nil {
+	if err = validateChatResponseResource(wire); err != nil {
+		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
+	}
+	responsePassthrough, err := captureChatResponsePassthrough(body, policy)
+	if err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
 	}
 	if err := validateChatExecutionMetadata(wire.SystemFingerprint); err != nil {
@@ -51,14 +55,17 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 	var replay []byte
 	public := false
 	if !needsReencode {
-		if replay, public, err = publicChatResponseBody(body); err != nil {
+		if replay, public, err = publicChatResponseBody(body, len(responsePassthrough) > 0); err != nil {
 			return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, invalidProviderResponse("invalid_upstream_json", "upstream response JSON is invalid")
 		}
 	}
 	envelope := responseEnvelope(llmprotocol.OpenAIChatV1, replay, response.Generation, response.SourceStopReason, policy)
 	// Public bytes too large to keep are rendered again rather than forwarded.
 	envelope.ResponseReencodeRequired = needsReencode || public && len(envelope.Response) == 0
-	envelope.UndeclaredMembers = len(unknownFields) > 0
+	envelope.UndeclaredMembers = len(unknownFields) > 0 || len(responsePassthrough) > 0
+	if len(responsePassthrough) > 0 {
+		envelope.ResponsePassthrough = responsePassthrough
+	}
 	return response, envelope, diagnostics, nil
 }
 
@@ -186,7 +193,7 @@ func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, po
 }
 
 func decodeChatChoiceItem(choice chatChoiceWire, responseID string, policy llmprotocol.Policy) (llmprotocol.OutputItem, error) {
-	if err := validateChatChoiceExtensions(choice); err != nil {
+	if err := validateChatChoiceExtensions(choice, policy); err != nil {
 		return llmprotocol.OutputItem{}, err
 	}
 	message, err := decodeChatResponseMessage(choice.Message, choice.Index, policy)
@@ -323,6 +330,15 @@ func (OpenAIChatCodec) EncodeResponse(response llmprotocol.Response, envelope ll
 	wire.Choices = choices
 	wire.Usage = encodeChatUsage(response.Usage)
 	body, err := marshalWire(wire)
+	if err != nil {
+		return nil, diagnostics, err
+	}
+	if len(envelope.ResponsePassthrough) > 0 {
+		// A re-rendered response (provider decorations, response-id rewrite)
+		// still owes the same-format client its preserved top-level fields.
+		// Encoder-produced fields win, mirroring the request merge.
+		body, err = mergeChatPassthrough(body, envelope.ResponsePassthrough)
+	}
 	return body, diagnostics, err
 }
 
