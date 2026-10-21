@@ -73,9 +73,8 @@ func (p *EnvoyRLSProvider) Check(ctx Context) (*Decision, error) {
 		Provider: p.Name(),
 	}
 
-	// Extract quota info from the first status (most descriptors return one)
-	if statuses := resp.GetStatuses(); len(statuses) > 0 {
-		st := statuses[0]
+	// Extract quota info from the status that decided the outcome.
+	if st := decisiveStatus(resp.GetStatuses(), decision.Allowed); st != nil {
 		decision.Remaining = int64(st.GetLimitRemaining())
 		if cl := st.GetCurrentLimit(); cl != nil {
 			decision.Limit = int64(cl.GetRequestsPerUnit())
@@ -90,6 +89,33 @@ func (p *EnvoyRLSProvider) Check(ctx Context) (*Decision, error) {
 	}
 
 	return decision, nil
+}
+
+// decisiveStatus picks the descriptor status the Decision should describe. The
+// RLS returns one status per descriptor we sent (the user, then each group), in
+// order. An allowed request reports the first. A denied one reports the
+// OVER_LIMIT status that resets last: a client told to retry before that would
+// be refused again, and the first status may belong to a scope that is fine.
+func decisiveStatus(statuses []*ratelimitv3.RateLimitResponse_DescriptorStatus, allowed bool) *ratelimitv3.RateLimitResponse_DescriptorStatus {
+	if len(statuses) == 0 {
+		return nil
+	}
+	if allowed {
+		return statuses[0]
+	}
+	var blocking *ratelimitv3.RateLimitResponse_DescriptorStatus
+	for _, st := range statuses {
+		if st.GetCode() != ratelimitv3.RateLimitResponse_OVER_LIMIT {
+			continue
+		}
+		if blocking == nil || st.GetDurationUntilReset().AsDuration() > blocking.GetDurationUntilReset().AsDuration() {
+			blocking = st
+		}
+	}
+	if blocking == nil {
+		return statuses[0]
+	}
+	return blocking
 }
 
 // Report is a no-op for the Envoy RLS provider. The external RLS tracks
