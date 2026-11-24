@@ -47,8 +47,8 @@ LOCAL_QUERIES = 1024
 # another way below, which changes the bits, so no chunk of a longer row is
 # shorter: a short tail joins the chunk before it.
 SDPA_QUERY_BLOCKS = 768
-# cos / sin per rope theta for each grid width of a layout.
-Rotary = dict[int, dict[float, tuple[torch.Tensor, torch.Tensor]]]
+# Group order avoids specializing symbolic lengths used as dictionary keys.
+Rotary = tuple[dict[float, tuple[torch.Tensor, torch.Tensor]], ...]
 
 
 def windows(config: dict[str, Any]) -> list[int | None]:
@@ -105,6 +105,11 @@ def additive_masks(
     }
 
 
+def local_chunks(width: int) -> int:
+    """Python loop trip count, shared by attention and host-side dispatch."""
+    return max(1, (width - SDPA_QUERY_BLOCKS) // LOCAL_QUERIES + 1)
+
+
 def local_attention(
     kernels: KernelSet,
     query: torch.Tensor,
@@ -125,9 +130,10 @@ def local_attention(
     keys = torch.arange(width, device=query.device)
     minimum = torch.finfo(key_mask.dtype).min
     out = torch.empty_like(query)
-    starts = list(range(0, width, LOCAL_QUERIES))
-    if len(starts) > 1 and width - starts[-1] < SDPA_QUERY_BLOCKS:
-        starts.pop()
+    # Materialize the merged chunk count, not width: Dynamo can then guard on
+    # chunk topology while retaining symbolic lengths within each region.
+    chunks = local_chunks(width)
+    starts = [index * LOCAL_QUERIES for index in range(chunks)]
     for start, stop in zip(starts, [*starts[1:], width], strict=True):
         # Only keys in [first, last) lie within the window of some chunk query.
         first, last = max(0, start - window), min(width, stop + window)
@@ -235,7 +241,7 @@ class UltraBertAttention(nn.Module):
         layout: Layout,
         kernels: KernelSet,
     ) -> torch.Tensor:
-        """``rotary`` holds each grid width's cos / sin per theta."""
+        """``rotary`` holds each grid's cos / sin per theta, in layout order."""
         query = self.q_proj(hidden_states)
         key = self.k_proj(hidden_states)
         value = self.v_proj(hidden_states)
@@ -258,13 +264,13 @@ class UltraBertAttention(nn.Module):
                     group.to_rows(q),
                     group.to_rows(k),
                     group.to_rows(v),
-                    rotary[group.width][theta],
+                    rotary[index][theta],
                     kind,
                     group,
                     kernels,
                 )
             )
-            for group, q, k, v in grids
+            for index, (group, q, k, v) in enumerate(grids)
         ]
         result: torch.Tensor = self.o_proj(
             parts[0] if len(parts) == 1 else torch.cat(parts)
@@ -393,6 +399,19 @@ class UltraBertBackbone(nn.Module):
     def num_layers(self) -> int:
         return len(self.layers)
 
+    def compile_region(self, layout: Layout) -> tuple[int, ...]:
+        """Trip counts of padded local attention; banded regions belong to Layout."""
+        return tuple(
+            (
+                local_chunks(group.width)
+                if group.band is None
+                and (mask := group.masks.get(SLIDING)) is not None
+                and mask.shape[-2] < group.width
+                else 0
+            )
+            for group in layout.groups
+        )
+
     def packed(
         self,
         lengths: Sequence[int],
@@ -468,10 +487,9 @@ class UltraBertBackbone(nn.Module):
         out: dict[int, torch.Tensor] = {}
         if 0 in exits:
             out[0] = exit_state(0, hidden_states)
-        rotary = {
-            width: self.rotary_emb(hidden_states, width)
-            for width in {group.width for group in layout.groups}
-        }
+        rotary = tuple(
+            self.rotary_emb(hidden_states, group.width) for group in layout.groups
+        )
         for count, layer in enumerate(self.layers[: max(exits)], start=1):
             hidden_states = layer(hidden_states, rotary, layout, self.kernels)
             if count in exits:
