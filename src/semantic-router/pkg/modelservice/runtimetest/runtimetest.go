@@ -55,8 +55,10 @@ type Model struct {
 	Dtype          string
 	// MaxNumSeqs and MaxNumBatchedTokens replace the card's default batch
 	// limits when set.
-	MaxNumSeqs          int
-	MaxNumBatchedTokens int
+	MaxNumSeqs            int
+	MaxNumBatchedTokens   int
+	EncoderEnableCompile  *bool
+	EncoderEnableAutocast *bool
 	// Family replaces the family a decision model's card reports (decision2,
 	// or vela2 for a Labelled model) when set.
 	Family string
@@ -366,6 +368,8 @@ func (r *Runtime) card(model Model, ready bool) api.ModelCard {
 	sha := strings.Repeat("0", 64-len(model.ID)%64) + strings.Repeat("a", len(model.ID)%64)
 	device, dtype, numerics := model.Device, model.Dtype, api.ModelCardNumericsExact
 	args := api.EngineArgs{MaxNumSeqs: 8192, MaxNumBatchedTokens: 65536, BatchWindowMs: 2, Dtype: api.Auto}
+	args.EncoderEnableCompile = model.EncoderEnableCompile
+	args.EncoderEnableAutocast = model.EncoderEnableAutocast
 	if model.MaxNumSeqs != 0 {
 		args.MaxNumSeqs = model.MaxNumSeqs
 	}

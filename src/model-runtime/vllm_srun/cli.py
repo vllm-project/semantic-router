@@ -32,6 +32,10 @@ log = logging.getLogger("vllm_srun")
 SERVE_DEFAULTS = ServeConfig()
 ENGINE_DEFAULTS = EngineArgs()
 MODEL_DEFAULTS = {field.name: field.default for field in fields(ModelConfig)}
+ENCODER_FLAGS = {
+    "encoder_enable_compile": "--encoder-compile",
+    "encoder_enable_autocast": "--encoder-autocast",
+}
 # Flags that were removed, and what replaced them.
 REMOVED_FLAGS = {
     "--profile": (
@@ -177,6 +181,20 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
             "Decision 2.0; off for the others)"
         ),
     )
+    for name, description in (
+        ("encoder_enable_compile", "compile native CPU encoders with freezing"),
+        (
+            "encoder_enable_autocast",
+            "permit encoder-only BF16 autocast",
+        ),
+    ):
+        parser.add_argument(
+            ENCODER_FLAGS[name],
+            dest=name,
+            action=argparse.BooleanOptionalAction,
+            default=getattr(ENGINE_DEFAULTS, name),
+            help=f"{description} (automatic when omitted)",
+        )
     parser.add_argument(
         "--max-model-len",
         type=int,
@@ -298,9 +316,13 @@ def _engine_args(args: argparse.Namespace) -> EngineArgs:
             dtype=args.dtype,
             enable_shared_context=args.enable_shared_context,
             max_model_len=args.max_model_len,
+            encoder_enable_compile=args.encoder_enable_compile,
+            encoder_enable_autocast=args.encoder_enable_autocast,
         )
     except ValueError as exc:
-        raise SystemExit(f"--{str(exc).replace('_', '-')}") from exc
+        name, separator, detail = str(exc).partition(" ")
+        flag = ENCODER_FLAGS.get(name, f"--{name.replace('_', '-')}")
+        raise SystemExit(f"{flag}{separator}{detail}") from exc
 
 
 def _models(

@@ -416,6 +416,8 @@ class EngineOptions:
     reduced_precision: bool = False
     threads: int | None = None
     cpu_neighbors: frozenset[str] = frozenset()
+    encoder_compile: bool = False
+    encoder_bf16_autocast: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -674,6 +676,10 @@ class EngineModel(ABC):
 
     def memory_bytes(self) -> int:
         return 0
+
+    def encoder_compilation(self) -> dict[str, Any] | None:
+        """Encoder compilation observations for the model card, when enabled."""
+        return None
 
     def max_forward_tokens(self) -> int | None:
         """Most tokens one forward may hold on this device's kernels; None when they set no limit."""

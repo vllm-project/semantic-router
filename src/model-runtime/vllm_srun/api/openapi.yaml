@@ -1628,6 +1628,8 @@ components:
           nullable: true
         engine_args:
           $ref: '#/components/schemas/EngineArgs'
+        encoder_compilation:
+          $ref: '#/components/schemas/EncoderCompilation'
         numerics:
           type: string
           enum: [exact, approximate]
@@ -1860,6 +1862,12 @@ components:
         enable_shared_context:
           type: boolean
           description: Whether a multi-question decision request computes its shared state once.
+        encoder_enable_compile:
+          type: boolean
+          description: Resolved selection of native CPU encoder compilation with freezing, independent of encoder_enable_autocast. True enables compilation for traffic while reference forwards remain eager; encoder_compilation reports actual compiled calls.
+        encoder_enable_autocast:
+          type: boolean
+          description: Resolved permission for encoder-only BF16 autocast, independent of compilation. True does not imply BF16 execution; explicit dtype takes precedence, and effective autocast requires dtype auto, FP32 weights and native BF16 hardware. Heads and eager reference forwards are unchanged.
         max_model_len:
           type: integer
           minimum: 1
@@ -1867,6 +1875,44 @@ components:
           description: |
             The most input tokens one question of a Decision model may have, as configured; null keeps the
             package's limit. The limit the model applies is the card's `limits.max_input_tokens`.
+    EncoderCompilation:
+      type: object
+      description: Compilation diagnostics when encoder_enable_compile is enabled. After eager verification, bounded golden inputs are replayed through the serving scheduler before readiness. Unseen traffic shapes may still compile lazily. The autocast field reports the effective encoder autocast dtype, not merely its selected policy.
+      required: [backend, fullgraph, dynamic, freezing, started, reference, stacks]
+      properties:
+        backend:
+          type: string
+          enum: [inductor]
+        fullgraph:
+          type: boolean
+        dynamic:
+          type: boolean
+        freezing:
+          type: boolean
+          description: Always true; freezing retains original parameters for eager reference forwards.
+        autocast:
+          type: string
+          nullable: true
+          pattern: '^bfloat16$'
+        started:
+          type: boolean
+          description: Traffic execution is enabled; see stacks for actual compiled call counts.
+        reference:
+          type: string
+          enum: [eager]
+        stacks:
+          type: object
+          additionalProperties:
+            type: object
+            required: [calls, failures]
+            properties:
+              calls:
+                type: integer
+              failures:
+                type: integer
+              first_call_seconds:
+                type: number
+                format: double
     GoldenStatus:
       type: object
       required: [status]

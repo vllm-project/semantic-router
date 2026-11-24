@@ -18,6 +18,7 @@ from cli.main import main
 from cli.model_revision import builtin_releases
 from cli.models import UserConfig
 from cli.validator import validate_user_config
+from cli.validator_decision_model import engine_args_error
 from click.testing import CliRunner
 from huggingface_hub import HfApi
 
@@ -308,6 +309,10 @@ def test_attached_deployment_is_not_silently_replaced():
         ["--max-num-batched-tokens", "4"],
         ["--batch-window-ms", "-1"],
         ["--dtype", "fp16"],
+        ["--encoder-compile=true"],
+        ["--encoder-autocast=false"],
+        ["--encoder-compile=invalid"],
+        ["--encoder-autocast=invalid"],
     ],
 )
 def test_removed_or_invalid_options_never_reach_startup(monkeypatch, args):
@@ -318,6 +323,66 @@ def test_removed_or_invalid_options_never_reach_startup(monkeypatch, args):
     )
     result = CliRunner().invoke(main, ["serve", *args])
     assert result.exit_code == 2, result.output
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("name", ["encoder_enable_compile", "encoder_enable_autocast"])
+def test_encoder_flag_overrides_only_its_saved_setting(monkeypatch, name, enabled):
+    calls = []
+    monkeypatch.setattr(runtime, "_execute_serve", lambda *a, **kw: calls.append(kw))
+    result = CliRunner().invoke(
+        main,
+        [
+            "serve",
+            f"--{'' if enabled else 'no-'}{name.replace('_enable_', '-')}",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    expected = {name: enabled}
+    assert calls[0]["model_options"] == expected
+    document = build_bootstrap_config()
+    other = (
+        "encoder_enable_autocast"
+        if name == "encoder_enable_compile"
+        else "encoder_enable_compile"
+    )
+    apply_instance_options(document, model_options={other: not enabled})
+    apply_instance_options(document, model_options=expected)
+    primary = document["global"]["model_catalog"]["deployments"]["primary"]
+    assert all(primary[name] is value for name, value in expected.items())
+    assert primary[other] is not enabled
+    apply_instance_options(document)  # Omitted flags do not reset saved settings.
+    assert all(primary[name] is value for name, value in expected.items())
+    assert primary[other] is not enabled
+    assert (
+        validate_user_config(UserConfig.model_validate(document), log_summary=False)
+        == []
+    )
+
+
+@pytest.mark.parametrize("dtype", ["auto", "float32", "bfloat16", "float16"])
+@pytest.mark.parametrize("name", ["encoder_enable_compile", "encoder_enable_autocast"])
+def test_encoder_flags_preserve_explicit_dtype(monkeypatch, name, dtype):
+    calls = []
+    monkeypatch.setattr(
+        runtime,
+        "_execute_serve",
+        lambda *a, **kw: calls.append(kw),
+    )
+    result = CliRunner().invoke(
+        main, ["serve", "--dtype", dtype, f"--{name.replace('_enable_', '-')}"]
+    )
+    assert result.exit_code == 0, result.output
+    assert calls[0]["model_options"] == {
+        "dtype": dtype,
+        name: True,
+    }
+
+
+@pytest.mark.parametrize("value", [1, "true", "false"])
+@pytest.mark.parametrize("name", ["encoder_enable_compile", "encoder_enable_autocast"])
+def test_encoder_flags_reject_non_boolean_config(name, value):
+    assert engine_args_error({name: value}) == (f"{name} must be a boolean")
 
 
 def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
@@ -337,6 +402,8 @@ def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
             "--dtype",
             "bfloat16",
             "--no-enable-shared-context",
+            "--encoder-compile",
+            "--no-encoder-autocast",
         ],
     )
     assert result.exit_code == 0, result.output
@@ -347,6 +414,8 @@ def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
         "batch_window_ms": 0.0,
         "dtype": "bfloat16",
         "enable_shared_context": False,
+        "encoder_enable_compile": True,
+        "encoder_enable_autocast": False,
     }
     document = {"version": "v0.5"}
     apply_instance_options(document, model_options=calls[0]["model_options"])
@@ -357,6 +426,8 @@ def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
         "batch_window_ms": 0.0,
         "dtype": "bfloat16",
         "enable_shared_context": False,
+        "encoder_enable_compile": True,
+        "encoder_enable_autocast": False,
     }
     assert "profile" not in primary
 

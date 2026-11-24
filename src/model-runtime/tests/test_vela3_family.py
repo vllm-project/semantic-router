@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from vllm_srun.accel.cpu import CPUAccelerator
+import torch
+from starlette.testclient import TestClient
+from vllm_srun.accel.cpu import CPUAccelerator, native_bf16
+from vllm_srun.api.app import create_app
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.engines.native import engine
 from vllm_srun.engines.native.engine import NativeEngine
@@ -26,6 +30,7 @@ from vllm_srun.families.vela3.family import (
 )
 from vllm_srun.families.vela3_calls import Call, Vela3Item, batches
 from vllm_srun.plugins.base import DEADLINE, EngineOptions, PackageRef, SurfacePlan
+from vllm_srun.plugins.execution import is_reference
 from vllm_srun.runtime import Runtime
 from vllm_srun.testing.vela3 import write_encoder_package
 
@@ -716,7 +721,16 @@ def test_routing_regexes_are_the_released_ones() -> None:
 
 def test_runtime_serves_the_package(package) -> None:
     runtime = Runtime(
-        ServeConfig(models=(ModelConfig(model=str(package), device="cpu"),))
+        ServeConfig(
+            models=(
+                ModelConfig(
+                    model=str(package),
+                    device="cpu",
+                    encoder_enable_compile=False,
+                    encoder_enable_autocast=False,
+                ),
+            )
+        )
     )
     runtime.start(background=True)
     try:
@@ -728,6 +742,237 @@ def test_runtime_serves_the_package(package) -> None:
         assert response["answers"]["q"]["type"] == "noul"
         assert np.isfinite(response["answers"]["q"]["noul"])
     finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize("arch,compiled", [("aarch64", True), ("x86_64", False)])
+def test_runtime_resolves_omitted_encoder_options_and_reports_them(
+    package, monkeypatch, arch, compiled
+):
+    from dataclasses import replace
+
+    from .test_api_contract import check
+
+    devices = CPUAccelerator().devices()
+    monkeypatch.setattr(
+        CPUAccelerator,
+        "devices",
+        lambda self: [replace(d, arch=arch, bf16=False) for d in devices],
+    )
+    captures = []
+
+    def compile(fn, **options):
+        captures.append(fn)
+        return fn
+
+    monkeypatch.setattr(torch, "compile", compile)
+    for backend in ("cuda", "hip", "xpu"):
+        monkeypatch.setattr(torch.version, backend, None, raising=False)
+    runtime = Runtime(
+        ServeConfig(models=(ModelConfig(model=str(package), device="cpu"),), threads=1)
+    )
+    try:
+        runtime.start(background=False)
+        client = TestClient(create_app(runtime))
+        card = client.get("/v1/models").json()["data"][0]
+        assert card["engine_args"]["encoder_enable_compile"] is compiled
+        assert card["engine_args"]["encoder_enable_autocast"] is (arch == "aarch64")
+        assert not runtime.lookup(None).model.engine_model.encoder_bf16_autocast
+        check("ModelCard", card)
+        # Golden verification stays eager; its inputs are then warmed as
+        # ordinary scheduled work before readiness.
+        assert bool(captures) is compiled
+        body = {
+            "state": STATE,
+            "questions": {"q": {"type": "span", "preset": "halu"}},
+        }
+        response = client.post("/v1/systemone", json=body)
+        assert response.status_code == 200, response.text
+        assert np.isfinite(response.json()["answers"]["q"]["noul"])
+        assert bool(captures) is compiled
+    finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_compiled_warmup_gates_readiness_on_the_execution_thread(
+    package, monkeypatch, failure
+):
+    entered, release = threading.Event(), threading.Event()
+    captures, errors = [], []
+    caller = threading.get_ident()
+    runtime = Runtime(
+        ServeConfig(
+            models=(
+                ModelConfig(
+                    model=str(package),
+                    device="cpu",
+                    dtype="float32",
+                    encoder_enable_compile=True,
+                ),
+            ),
+            threads=1,
+        )
+    )
+
+    def compiler(fn, **options):
+        served = runtime.served[0]
+        assert served.health.state == "warming"
+        assert served.health.golden.status in {"matched", "unverified"}
+        assert not is_reference() and not torch.is_grad_enabled()
+        assert threading.get_ident() != caller
+        captures.append(threading.get_ident())
+        entered.set()
+        assert release.wait(15), "test did not release warmup"
+        if failure:
+            raise RuntimeError("deliberate startup compile failure")
+        return fn
+
+    monkeypatch.setattr(torch, "compile", compiler)
+
+    def load():
+        try:
+            runtime.load()
+        except BaseException as error:
+            errors.append(error)
+
+    loader = threading.Thread(target=load)
+    try:
+        loader.start()
+        assert entered.wait(15), errors
+        client = TestClient(create_app(runtime))
+        assert not runtime.health.ready
+        assert client.get("/health").status_code == 503
+        release.set()
+        loader.join(15)
+        assert not loader.is_alive()
+        if failure:
+            assert errors and "deliberate startup compile failure" in str(errors[0])
+            assert not runtime.health.ready
+            return
+        assert not errors and runtime.health.ready
+        assert client.get("/health").status_code == 200
+        served = runtime.lookup(None)
+        before = len(captures)
+        for golden in served.family.golden(served.package):
+            reference = served.golden_surface(golden["surface"], golden["body"])
+            # Golden inputs use the internal preset shorthand. HTTP requires
+            # typed questions; preset normalization preserves the same work.
+            body = {
+                **golden["body"],
+                "questions": {
+                    name: (
+                        {**question, "type": "span"}
+                        if "preset" in question
+                        else question
+                    )
+                    for name, question in golden["body"]["questions"].items()
+                },
+            }
+            response = client.post("/v1/systemone", json=body)
+            assert response.status_code == 200, response.text
+            assert served.golden_surface(golden["surface"], golden["body"]) == reference
+        assert len(captures) == before  # Reference and repeated traffic reuse.
+    finally:
+        release.set()
+        loader.join(15)
+        runtime.stop()
+
+
+@pytest.mark.parametrize(
+    "compiled,autocast,dtype,encoder_bf16_autocast",
+    [
+        (False, True, "auto", True),
+        (True, True, "auto", True),
+        (True, True, "float32", False),
+    ],
+)
+def test_runtime_encoder_options_keep_heads_and_references_fp32(
+    package, monkeypatch, compiled, autocast, dtype, encoder_bf16_autocast
+) -> None:
+    if encoder_bf16_autocast and not native_bf16():
+        pytest.skip("native CPU BF16 required")
+    monkeypatch.setattr(torch, "compile", lambda fn, **options: fn)
+    runtime = Runtime(
+        ServeConfig(
+            models=(
+                ModelConfig(
+                    model=str(package),
+                    device="cpu",
+                    encoder_enable_compile=compiled,
+                    encoder_enable_autocast=autocast,
+                    dtype=dtype,
+                ),
+            ),
+            threads=1,
+        )
+    )
+    hooks = []
+    observed = []
+    heads = []
+    caller = threading.get_ident()
+
+    def encoder_hook(layer, args, output):
+        assert threading.get_ident() != caller
+        assert not torch.is_grad_enabled()
+        observed.append(
+            (is_reference(), torch.is_autocast_enabled("cpu"), output.dtype)
+        )
+
+    try:
+        runtime.start(background=False)
+        served = runtime.lookup(None)
+        model = served.model
+        encoder = model.engine_model
+        assert (encoder.compiled_encoder is not None) is compiled
+        for stack in encoder.stacks().values():
+            hooks.extend(
+                layer.register_forward_hook(encoder_hook)
+                for layer in stack.modules()
+                if isinstance(layer, torch.nn.Linear)
+            )
+        for head in model.networks.heads.values():
+            hooks.append(
+                head.register_forward_pre_hook(
+                    lambda *args: heads.append(torch.is_autocast_enabled("cpu"))
+                )
+            )
+        body = {
+            "state": STATE,
+            "questions": {"q": {"type": "span", "preset": "halu"}},
+        }
+        reference = served.golden_surface("decisions", body)
+        assert observed and set(observed) == {(True, False, torch.float32)}
+        observed.clear()
+        response = TestClient(create_app(runtime)).post("/v1/systemone", json=body)
+        assert response.status_code == 200, response.text
+        answer = response.json()["answers"]["q"]
+        assert answer["type"] == "noul" and np.isfinite(answer["noul"])
+        dtype = torch.bfloat16 if encoder_bf16_autocast else torch.float32
+        assert observed and set(observed) == {(False, encoder_bf16_autocast, dtype)}
+        observed.clear()
+        assert served.golden_surface("decisions", body) == reference
+        assert observed and set(observed) == {(True, False, torch.float32)}
+        assert heads and not any(heads)
+        assert all(p.dtype == torch.float32 for p in encoder.backbone.parameters())
+        assert not torch.is_autocast_enabled("cpu")
+        card = TestClient(create_app(runtime)).get("/v1/models").json()["data"][0]
+        assert card["engine_args"]["encoder_enable_compile"] is compiled
+        assert card["engine_args"]["encoder_enable_autocast"] is autocast
+        assert card["numerics"] == "approximate"
+        if compiled:
+            status = card["encoder_compilation"]
+            assert status["started"] and status["freezing"]
+            assert status["autocast"] == ("bfloat16" if encoder_bf16_autocast else None)
+            assert sum(s["calls"] for s in status["stacks"].values()) > 0
+            from .test_api_contract import check
+
+            check("ModelCard", card)
+        else:
+            assert "encoder_compilation" not in card
+    finally:
+        for hook in hooks:
+            hook.remove()
         runtime.stop()
 
 

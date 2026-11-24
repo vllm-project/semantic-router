@@ -101,6 +101,7 @@ files = [
   "vllm_srun/scheduler",
   "vllm_srun/config.py",
   "vllm_srun/dtypes.py",
+  "vllm_srun/encoder_options.py",
   "vllm_srun/runtime.py",
   "vllm_srun/api",
   "vllm_srun/registry",

@@ -13,6 +13,13 @@ ENV PIP_NO_CACHE_DIR=1 \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/var/cache/vllm-srun
 
+# AArch64 CPU encoders compile by default; Inductor needs C++ and OpenMP at runtime.
+RUN apt-get update && apt-get install -y --no-install-recommends g++ && \
+    rm -rf /var/lib/apt/lists/* && \
+    printf '#include <Python.h>\n#include <omp.h>\nint main(){return 0;}\n' | \
+    c++ -fopenmp -x c++ -I "$(python -c 'import sysconfig; print(sysconfig.get_paths()["include"])')" - -o /tmp/inductor-toolchain-check && \
+    /tmp/inductor-toolchain-check && rm /tmp/inductor-toolchain-check
+
 RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch==${TORCH_VERSION}"
 
 WORKDIR /opt/vllm-srun
