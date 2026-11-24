@@ -134,6 +134,18 @@ def test_runtime_takes_pytorch_from_the_accelerator_wheels() -> None:
         assert "fla-core==" in graph[stage][1], stage
 
 
+def test_cpu_images_keep_the_inductor_toolchain_for_aarch64_defaults() -> None:
+    cpu = stages()["torch-cpu"][1]
+    standalone = (MODEL_RUNTIME / "Dockerfile").read_text(encoding="utf-8")
+    for body in (cpu, standalone):
+        assert "apt-get install -y --no-install-recommends g++" in body
+        assert "c++ -fopenmp -x c++" in body
+        assert "#include <Python.h>" in body
+        assert (
+            "/tmp/inductor-toolchain-check && rm /tmp/inductor-toolchain-check" in body
+        )
+
+
 def test_rocm_image_builds_causal_conv1d_with_the_released_rocm_sdk() -> None:
     graph = stages()
     build = graph["causal-conv1d-rocm"][1]

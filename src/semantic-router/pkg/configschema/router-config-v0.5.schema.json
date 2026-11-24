@@ -4482,6 +4482,12 @@
         "enable_shared_context": {
           "type": "boolean"
         },
+        "encoder_enable_compile": {
+          "type": "boolean"
+        },
+        "encoder_enable_autocast": {
+          "type": "boolean"
+        },
         "max_model_len": {
           "type": "integer"
         },

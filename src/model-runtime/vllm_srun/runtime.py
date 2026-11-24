@@ -28,7 +28,7 @@ from http import HTTPStatus
 from typing import Any
 
 from . import assets as assetlib
-from . import dtypes, media
+from . import dtypes, encoder_options, media
 from .accel.autotune import KernelChoices, freeze_autotune
 from .accel.cpu import cap_threads
 from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
@@ -75,6 +75,10 @@ AUTO_ENGINE = "auto"
 MAX_MODEL_LEN_FAMILIES = frozenset({"decision1", "decision2", "decision3"})
 # The watchdog looks at the forwards in flight this often, or four times per forward timeout if shorter.
 WATCH_SECONDS = 1.0
+# Bound the startup replay, not the shapes accepted during later traffic.
+ENCODER_WARMUP_REQUESTS = 8
+ENCODER_WARMUP_TOKENS = 4096
+ENCODER_WARMUP_TOTAL_TOKENS = 16384
 
 
 @dataclass(frozen=True)
@@ -517,6 +521,12 @@ class ServedModel:
         self.engine, engine = choose_engine(
             config.engine, spec, placement.device, preferred, self.dtype
         )
+        encoder_policy = encoder_options.resolve(self.args, spec, device, self.engine)
+        self.args = replace(
+            self.args,
+            encoder_enable_compile=encoder_policy.compile,
+            encoder_enable_autocast=encoder_policy.autocast,
+        )
         neighbors = frozenset(
             planned_engine(served)
             for served in process.served_models()
@@ -541,6 +551,8 @@ class ServedModel:
             reduced_precision=self.dtype == "auto",
             threads=process.threads,
             cpu_neighbors=neighbors,
+            encoder_compile=encoder_policy.compile,
+            encoder_bf16_autocast=encoder_policy.bf16_autocast,
         )
         needed = f"needs about {placement.estimated_bytes / (1 << 30):.1f} GiB"
         free = device.free_memory
@@ -666,10 +678,11 @@ class ServedModel:
             self.scheduler.start()
         self.health.set("warming", "running the golden check")
         assert self.family is not None and self.package is not None
+        goldens = self.family.golden(self.package)
         self.health.golden = golden_check(
             self.golden_surface,
             model.golden_compare,
-            self.family.golden(self.package),
+            goldens,
             placement.device.accelerator,
             tuple(
                 dtypes.with_kernels(key, self.golden_kernels)
@@ -715,6 +728,52 @@ class ServedModel:
                 self.limits_source = f"{self.limits_source}, calibrated"
                 log.info("calibrated %s: %s", self.label, chosen.describe())
         model.engine_model.begin_traffic()
+        if self.args.encoder_enable_compile:
+            self._warm_encoder(goldens)
+
+    def _warm_encoder(self, goldens: list[dict[str, Any]]) -> None:
+        """Replay bounded golden inputs through the serving scheduler.
+
+        Bypass reference execution and the result cache after eager verification.
+        Unseen shapes may still compile after readiness.
+        """
+        assert self.model is not None
+        self.health.set("warming", "compiling representative encoder inputs")
+        started = time.monotonic()
+        warmed = tokens = 0
+        for golden in goldens:
+            if warmed >= ENCODER_WARMUP_REQUESTS:
+                break
+            surface = golden["surface"]
+            request = SurfaceRequest(
+                surface, golden["body"], None, False, time.monotonic()
+            )
+            plan = self.model.plan_surface(surface, request)
+            if not plan.items or plan.input_tokens > ENCODER_WARMUP_TOKENS:
+                continue
+            if tokens + plan.input_tokens > ENCODER_WARMUP_TOTAL_TOKENS:
+                continue
+            future = self.submit_items_group([plan.items], [None], alone=True)[0]
+            results = future.result()
+            answer = self.model.finish_surface(plan, results)
+            errors = [
+                outcome
+                for _, outcome in self.model.outcomes(surface, answer)
+                if outcome != "answered"
+            ]
+            if errors:
+                raise RuntimeError(f"encoder warmup failed: {errors}")
+            warmed += 1
+            tokens += plan.input_tokens
+        log.info(
+            "%s: encoder warmup completed %d/%d golden inputs (%d tokens) in %.1f s; "
+            "unseen traffic shapes may still compile",
+            self.label,
+            warmed,
+            len(goldens),
+            tokens,
+            time.monotonic() - started,
+        )
 
     def _inline(self) -> Callable[[Callable[[], Any]], Any] | None:
         """How a model without a device thread runs its batches on the CPU: inline, in its choice scope if pinned."""
@@ -949,6 +1008,8 @@ class ServedModel:
             "golden": self.health.golden.describe(),
             "plugins": plugins,
         }
+        if self.args.encoder_enable_compile:
+            card["encoder_compilation"] = self.model.engine_model.encoder_compilation()
         if info.heads:
             card["heads"] = [
                 {

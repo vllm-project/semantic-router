@@ -628,6 +628,18 @@ def _execute_serve(
     ),
 )
 @click.option(
+    "--encoder-compile/--no-encoder-compile",
+    "encoder_enable_compile",
+    default=None,
+    help="Compile native CPU encoders with freezing (automatic when omitted).",
+)
+@click.option(
+    "--encoder-autocast/--no-encoder-autocast",
+    "encoder_enable_autocast",
+    default=None,
+    help="Permit encoder-only BF16 autocast (automatic when omitted).",
+)
+@click.option(
     "--runtime-profile",
     hidden=True,
     expose_value=False,
@@ -672,6 +684,8 @@ def serve(
     batch_window_ms: float | None,
     dtype: str | None,
     enable_shared_context: bool | None,
+    encoder_enable_compile: bool | None,
+    encoder_enable_autocast: bool | None,
 ) -> None:
     ctx = click.get_current_context()
     model_options = validate_model_options(
@@ -685,6 +699,8 @@ def serve(
             "batch_window_ms": batch_window_ms,
             "dtype": dtype,
             "enable_shared_context": enable_shared_context,
+            "encoder_enable_compile": encoder_enable_compile,
+            "encoder_enable_autocast": encoder_enable_autocast,
         },
     )
     resolved_target = resolve_target(target)

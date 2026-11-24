@@ -3101,6 +3101,9 @@ global:
         artifact: vllm-sr/Vela-1.0-Encoder-307M-Hazard
         revision: 5dd25f2cc3c98f338e6a79b667662d60f936a28d
         device: cpu
+        # Explicit opt-outs; omit these fields for automatic selection.
+        encoder_enable_compile: false
+        encoder_enable_autocast: false
         input:
           max_tokens: 32768
           overflow: reject

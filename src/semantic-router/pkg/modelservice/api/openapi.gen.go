@@ -73,6 +73,16 @@ const (
 	Query    EmbeddingsRequestInputType = "query"
 )
 
+// Defines values for EncoderCompilationBackend.
+const (
+	Inductor EncoderCompilationBackend = "inductor"
+)
+
+// Defines values for EncoderCompilationReference.
+const (
+	Eager EncoderCompilationReference = "eager"
+)
+
 // Defines values for EngineArgsDtype.
 const (
 	Auto     EngineArgsDtype = "auto"
@@ -832,6 +842,32 @@ type EmbeddingsUsage struct {
 	TotalTokens  int `json:"total_tokens"`
 }
 
+// EncoderCompilation Compilation diagnostics when encoder_enable_compile is enabled. After eager verification, bounded golden inputs are replayed through the serving scheduler before readiness. Unseen traffic shapes may still compile lazily. The autocast field reports the effective encoder autocast dtype, not merely its selected policy.
+type EncoderCompilation struct {
+	Autocast *string                   `json:"autocast"`
+	Backend  EncoderCompilationBackend `json:"backend"`
+	Dynamic  bool                      `json:"dynamic"`
+
+	// Freezing Always true; freezing retains original parameters for eager reference forwards.
+	Freezing  bool                        `json:"freezing"`
+	Fullgraph bool                        `json:"fullgraph"`
+	Reference EncoderCompilationReference `json:"reference"`
+	Stacks    map[string]struct {
+		Calls            int      `json:"calls"`
+		Failures         int      `json:"failures"`
+		FirstCallSeconds *float64 `json:"first_call_seconds,omitempty"`
+	} `json:"stacks"`
+
+	// Started Traffic execution is enabled; see stacks for actual compiled call counts.
+	Started bool `json:"started"`
+}
+
+// EncoderCompilationBackend defines model for EncoderCompilation.Backend.
+type EncoderCompilationBackend string
+
+// EncoderCompilationReference defines model for EncoderCompilation.Reference.
+type EncoderCompilationReference string
+
 // EngineArgs How the model batches requests and the precision it computes in (`vllm-srun serve` engine arguments).
 type EngineArgs struct {
 	// BatchWindowMs How long the scheduler waits after the first request to collect more (when `max_num_seqs` is above 1).
@@ -842,6 +878,12 @@ type EngineArgs struct {
 
 	// EnableSharedContext Whether a multi-question decision request computes its shared state once.
 	EnableSharedContext bool `json:"enable_shared_context"`
+
+	// EncoderEnableAutocast Resolved permission for encoder-only BF16 autocast, independent of compilation. True does not imply BF16 execution; explicit dtype takes precedence, and effective autocast requires dtype auto, FP32 weights and native BF16 hardware. Heads and eager reference forwards are unchanged.
+	EncoderEnableAutocast *bool `json:"encoder_enable_autocast,omitempty"`
+
+	// EncoderEnableCompile Resolved selection of native CPU encoder compilation with freezing, independent of encoder_enable_autocast. True enables compilation for traffic while reference forwards remain eager; encoder_compilation reports actual compiled calls.
+	EncoderEnableCompile *bool `json:"encoder_enable_compile,omitempty"`
 
 	// MaxModelLen The most input tokens one question of a Decision model may have, as configured; null keeps the
 	// package's limit. The limit the model applies is the card's `limits.max_input_tokens`.
@@ -1030,7 +1072,10 @@ type ModelCard struct {
 	Device               *string        `json:"device,omitempty"`
 	Dtype                *string        `json:"dtype,omitempty"`
 	Embedding            *EmbeddingCard `json:"embedding,omitempty"`
-	Engine               *string        `json:"engine,omitempty"`
+
+	// EncoderCompilation Compilation diagnostics when encoder_enable_compile is enabled. After eager verification, bounded golden inputs are replayed through the serving scheduler before readiness. Unseen traffic shapes may still compile lazily. The autocast field reports the effective encoder autocast dtype, not merely its selected policy.
+	EncoderCompilation *EncoderCompilation `json:"encoder_compilation,omitempty"`
+	Engine             *string             `json:"engine,omitempty"`
 
 	// EngineArgs How the model batches requests and the precision it computes in (`vllm-srun serve` engine arguments).
 	EngineArgs *EngineArgs   `json:"engine_args,omitempty"`

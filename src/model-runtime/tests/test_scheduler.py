@@ -304,6 +304,35 @@ def test_scheduler_answers_in_item_order():
         scheduler.stop()
 
 
+def test_reference_scope_is_inside_execution_callback():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from vllm_srun.plugins.execution import is_reference
+
+    seen = []
+
+    class ScopedModel(FakeModel):
+        def run(self, items):
+            seen.append(is_reference())
+            return super().run(items)
+
+    model = ScopedModel()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        scheduler = Scheduler(
+            model, batcher(model), execute=lambda work: executor.submit(work).result()
+        )
+        scheduler.start()
+        try:
+            for reference_job in (True, False, True, False):
+                scheduler.submit(
+                    [item("a", 4)], deadline=None, reference=reference_job
+                ).result(timeout=5)
+        finally:
+            scheduler.stop()
+    assert seen == [True, False, True, False]
+    assert not is_reference()
+
+
 def test_expired_jobs_are_not_run():
     model = FakeModel()
     scheduler = Scheduler(model, batcher(model))

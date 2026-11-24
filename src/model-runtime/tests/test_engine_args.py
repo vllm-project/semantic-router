@@ -276,6 +276,8 @@ def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_pac
             "dtype": "auto",
             "enable_shared_context": True,
             "max_model_len": None,
+            "encoder_enable_compile": False,
+            "encoder_enable_autocast": False,
         }
     finally:
         runtime.stop()

@@ -51,6 +51,7 @@ from typing import Any
 
 from ..errors import RuntimeServiceError
 from ..plugins.base import DEADLINE, Batch, Job, LoadedModel, Results
+from ..plugins.execution import run_reference
 from ..timing import RunTiming
 from .batching import Batcher, reference
 from .planner import cost
@@ -556,6 +557,8 @@ class Scheduler:
                 work = partial(self.model.run_approximate, items)
             else:
                 work = partial(self.model.run, items)
+            if any(job.reference for job, _ in batch.parts):
+                work = partial(run_reference, work)
             self._forward = Forward(started, len(items), tokens, len(members))
             try:
                 values = self.execute(work)
