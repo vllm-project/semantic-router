@@ -115,6 +115,10 @@ def _prepare_runtime_config_replacement(
         if errors:
             raise ValueError("Invalid runtime config: " + "; ".join(map(str, errors)))
         validate_setup_mode_flags(is_setup_mode_config(candidate), minimal, readonly)
+    for listener in prepared.listeners:
+        stack_layout.host_port(
+            listener.port, name=f"listener {listener.name} host port"
+        )
     # The image check can take time. Confirm the files still exist before stopping.
     if tls_listeners:
         _listener_tls_mounts(tls_listeners, config_dir)
