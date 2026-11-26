@@ -358,6 +358,7 @@ func TestResponseGuardCacheMissesPreUpgradeEntries(t *testing.T) {
 			for _, epoch := range []string{
 				cache.CombineFingerprints("", guardFingerprint),
 				cache.CombineFingerprints("", "assistant-tool-arguments-v1", guardFingerprint),
+				cache.CombineFingerprints("", "grounding-coverage-v1", guardFingerprint),
 			} {
 				prior.CacheIdentity.Partition.Epoch = epoch
 				if err := write(t.Context(), cache.CacheWrite{
