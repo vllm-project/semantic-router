@@ -223,18 +223,31 @@ func (c *Classifier) ReplayPromptEvidence(ctx context.Context, prompt string) Pr
 // systemone rules and the application rules with stage: response, by type and
 // name) about one answer, one call per deployment, as the request stage asks
 // its rules. A rule that reads a part the answer does not have, its text or
-// its grounding context, is unknown without a call.
+// its grounding context, is unknown without a call; a full-coverage rule over
+// an answer made only of output that is not text resolves as its
+// on_unscanned says instead.
 func (c *Classifier) EvaluateResponseSignals(ctx context.Context, input ResponseInput, include func(signalType, name string) bool) *ResponseSignal {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	results := newResponseSignalResults()
-	var rules []askedRule
+	// rules are the rules asked; resolved, those settled without a call.
+	var rules, resolved []askedRule
 	ask := func(asked askedRule) {
 		if !include(asked.signalType, asked.rule.Name) {
 			return
 		}
 		if part := missingResponsePart(asked.rule.Input, input); part != "" {
+			// An answer made only of output that is not text, such as a
+			// generated image, was not read at all: a full-coverage rule
+			// resolves it as on_unscanned says, and best_effort, with nothing
+			// read to decide on, leaves it unknown as before.
+			if part == "answer" && input.AnswerIncomplete && asked.rule.FullCoverage() &&
+				c.resolveUnread(results, asked, c.Config.SystemOneRuleDeployment(asked.rule), unreadAnswer) {
+				c.recordGuardRead(results, asked, false)
+				resolved = append(resolved, asked)
+				return
+			}
 			results.SignalErrors[signalConfidenceKey(asked.signalType, asked.rule.Name)] = systemOneSignalErrorPrefix + part + "_unavailable"
 			return
 		}
@@ -255,7 +268,7 @@ func (c *Classifier) EvaluateResponseSignals(ctx context.Context, input Response
 		Matched: map[string][]string{}, Reported: map[string][]string{}, Confidences: results.SignalConfidences,
 		Values: results.SignalValues, Errors: results.SignalErrors, Spans: results.SignalSpans,
 	}
-	for _, asked := range rules {
+	for _, asked := range slices.Concat(rules, resolved) {
 		if matched := results.matchedRulesOf(asked.signalType); matched != nil && len(*matched) > 0 {
 			signal.Matched[asked.signalType] = slices.Clone(*matched)
 		}
@@ -268,8 +281,8 @@ func (c *Classifier) EvaluateResponseSignals(ctx context.Context, input Response
 
 // missingResponsePart names the part of the answer a rule reads that it does
 // not have: "answer" for an answer without client-visible text, refusals, or
-// tool-call arguments, and "context" for an answer with no grounding context
-// to check it against.
+// tool-call arguments, such as one made only of a generated image, and
+// "context" for an answer with no grounding context to check it against.
 func missingResponsePart(input config.SystemOneInput, response ResponseInput) string {
 	switch {
 	case input.Answer && strings.TrimSpace(response.Answer) == "":

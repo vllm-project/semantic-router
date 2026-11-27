@@ -174,8 +174,9 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 }
 
 // Version guard behavior separately from its configuration. Earlier routers
-// omitted tool arguments from the answer they inspected.
-const responseGuardCacheRevision = "assistant-tool-arguments-v1"
+// omitted tool arguments from the answer they inspected, and passed output
+// that is not text, such as a generated image, as read.
+const responseGuardCacheRevision = "assistant-output-coverage-v2"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))

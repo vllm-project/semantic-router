@@ -219,7 +219,7 @@ recipes:
 
 ### 读取完整输入 {#read-the-whole-input}
 
-规则读取能放进模型输入的部分并丢弃其余部分（`coverage: truncate`）。设置 `coverage: full` 时，模型读取全部内容，超过一次输入长度时分窗口读取。当答案无法覆盖完整输入时（扫描预算耗尽、模型无法判断覆盖范围，或输入超过模型长度），`on_unscanned` 决定规则报告什么：`match`、`no_match` 或 `unknown`（默认，交给决策的失败策略处理）：
+规则读取能放进模型输入的部分并丢弃其余部分（`coverage: truncate`）。设置 `coverage: full` 时，模型读取全部内容，超过一次输入长度时分窗口读取。当答案无法覆盖完整输入时（扫描预算耗尽、模型无法判断覆盖范围，或输入超过模型长度），`on_unscanned` 决定规则报告什么：`match`、`no_match` 或 `unknown`（默认，交给决策的失败策略处理）。答案带有非文本输出（例如生成的图片、音频或提供方的服务端工具块）时，这部分输出是读取 `input.answer` 的 `stage: response` 规则未读取的输入，`on_unscanned` 同样决定其结果：
 
 ```yaml
 recipes:
