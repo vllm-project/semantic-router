@@ -1,6 +1,6 @@
-// Test Query functionality always uses backend verification.
+// Topology previews always use backend verification.
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
-import { TestQueryResult, ParsedTopology } from '../types'
+import type { TestQueryResult, ParsedTopology } from '../types'
 import { testQueryDryRun } from '../utils/api'
 import { parsePreviewEnvelope, type PreviewOptions } from '../previewRequest'
 
@@ -57,28 +57,32 @@ export function useTestQuery(
     [clearResult],
   )
 
-  const runTest = useCallback(async () => {
-    if (!hasInput || disabledReason) return
-    activeRequest.current?.abort()
-    const controller = new AbortController()
-    activeRequest.current = controller
-    setTestResult(null)
-    setIsLoading(true)
-    try {
-      const result = await runTestQueryPreview(
-        testQuery,
-        routingModel,
-        { ...parsed.envelope, recipe },
-        controller.signal,
-      )
-      if (!controller.signal.aborted && activeRequest.current === controller) setTestResult(result)
-    } finally {
-      if (activeRequest.current === controller) {
-        activeRequest.current = null
-        setIsLoading(false)
+  const runTest = useCallback(
+    async (override?: string) => {
+      const query = override ?? testQuery
+      if ((!query.trim() && !parsed.envelope?.messages?.length) || disabledReason) return
+      clearResult()
+      const controller = new AbortController()
+      activeRequest.current = controller
+      setIsLoading(true)
+      try {
+        const result = await runTestQueryPreview(
+          query,
+          routingModel,
+          { ...parsed.envelope, recipe },
+          controller.signal,
+        )
+        if (!controller.signal.aborted && activeRequest.current === controller)
+          setTestResult(result)
+      } finally {
+        if (activeRequest.current === controller) {
+          activeRequest.current = null
+          setIsLoading(false)
+        }
       }
-    }
-  }, [testQuery, routingModel, recipe, parsed.envelope, hasInput, disabledReason])
+    },
+    [testQuery, routingModel, recipe, parsed.envelope, disabledReason, clearResult],
+  )
 
   return {
     testQuery,

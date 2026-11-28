@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { parsePreviewEnvelope, previewRecipeName } from './previewRequest'
 
-it('sends the named v0.5 recipe behind the default dashboard scope', () => {
-  expect(previewRecipeName('default', 'balanced')).toBe('balanced')
-  expect(previewRecipeName('unbound', 'balanced')).toBe('unbound')
+it('uses the recipe bound to the selected Chat entrypoint', () => {
+  const entrypoints = [
+    { model_names: ['public/legacy'], recipe: 'default' },
+    { model_names: ['public/balanced'], recipe: 'balanced' },
+    { api: 'systemone', model_names: ['public/system'], recipe: 'system' },
+  ]
+  expect(previewRecipeName('default', 'public/legacy', entrypoints, 'balanced')).toBe('default')
+  expect(previewRecipeName('balanced', 'public/balanced', entrypoints, 'balanced')).toBe('balanced')
+  expect(previewRecipeName('default', 'public/system', entrypoints, 'balanced')).toBe('balanced')
+  expect(previewRecipeName('default', 'vllm-sr/auto', entrypoints, 'balanced')).toBe('balanced')
+  expect(previewRecipeName('unbound', undefined, entrypoints, 'balanced')).toBe('unbound')
   expect(previewRecipeName('default')).toBe('default')
 })
 

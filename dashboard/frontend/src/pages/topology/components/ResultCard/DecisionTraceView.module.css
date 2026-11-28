@@ -1,6 +1,6 @@
 .trace {
   font-size: 12px;
-  color: var(--text-primary);
+  color: inherit;
   overflow-wrap: anywhere;
 }
 
@@ -10,7 +10,7 @@
 }
 
 .trace details {
-  border-top: 1px solid var(--border-color, #444);
+  border-top: 1px solid var(--border);
   padding: 8px 0;
 }
 
@@ -36,5 +36,5 @@
 
 .node strong[data-state='unknown'],
 .error {
-  color: var(--color-warning, #ffb74d);
+  color: var(--warning);
 }

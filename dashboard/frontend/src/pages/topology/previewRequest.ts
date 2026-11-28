@@ -9,9 +9,20 @@ export interface PreviewOptions extends PreviewEnvelope {
   recipe?: string
 }
 
-// The dashboard's synthetic default scope can represent a named v0.5 recipe.
-export function previewRecipeName(scopeId?: string, defaultRecipeName?: string): string | undefined {
-  return scopeId === 'default' ? (defaultRecipeName ?? 'default') : scopeId
+// Keep the model and recipe from the same Chat entrypoint. A synthetic default
+// model is the only case where the dashboard must fall back to default_recipe.
+export function previewRecipeName(
+  scopeId?: string,
+  model?: string,
+  entrypoints?: Array<{ api?: string; model_names: string[]; recipe: string }>,
+  defaultRecipeName?: string,
+): string | undefined {
+  const binding = entrypoints?.find(
+    (entrypoint) =>
+      (!entrypoint.api || entrypoint.api === 'chat') &&
+      entrypoint.model_names.includes(model ?? ''),
+  )
+  return binding?.recipe ?? (scopeId === 'default' ? (defaultRecipeName ?? 'default') : scopeId)
 }
 
 export function parsePreviewEnvelope(value: string): PreviewEnvelope {
