@@ -186,7 +186,18 @@ export async function fetchTopologyConfig() {
     throw new Error(`Failed to fetch config: ${configResponse.statusText}`)
   }
 
-  const config = withRoutingView((await configResponse.json()) as ConfigData)
+  const authored = (await configResponse.json()) as ConfigData
+  const config = withRoutingView(authored)
+  // The editor aliases the configured default recipe to "default". Topology
+  // must keep authored identities, including a separate recipe named default.
+  config.entrypoints = authored.entrypoints
+  const defaultRecipe = config.default_recipe
+  if (defaultRecipe && defaultRecipe.name !== 'default') {
+    config.recipes = [
+      ...(config.recipes ?? []),
+      { ...defaultRecipe, routing: config.routing ?? {} },
+    ]
+  }
 
   if (!globalResponse.ok) {
     return config
