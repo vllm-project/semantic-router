@@ -99,7 +99,7 @@ class LedgerRecord:
         }
         if self.gates is not None:
             out["gates"] = dict(self.gates)
-        if self.bench_refs:
+        if self.tier == "live" or self.bench_refs:
             out["bench_refs"] = list(self.bench_refs)
         if self.attribution_delta is not None:
             out["attribution_delta"] = dict(self.attribution_delta)
