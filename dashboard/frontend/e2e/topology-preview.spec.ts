@@ -3,16 +3,15 @@ import { mockAuthenticatedAppShell } from './support/auth'
 
 const config = {
   version: 'v0.5',
-  default_recipe: { name: 'balanced' },
   providers: { models: [{ name: 'backend-a' }, { name: 'backend-b' }] },
   entrypoints: [
     { model_names: ['public/legacy'], recipe: 'default' },
-    { model_names: ['public/balanced'], recipe: 'balanced' },
+    { model_names: ['public/balanced'], recipe: 'balanced', default: true },
   ],
   recipes: [
-    { name: 'default', routing: { decisions: [] } },
-    { name: 'balanced', routing: { decisions: [] } },
-    { name: 'unbound', routing: { decisions: [] } },
+    { name: 'default', decisions: [] },
+    { name: 'balanced', decisions: [] },
+    { name: 'unbound', decisions: [] },
   ],
 }
 
@@ -48,7 +47,11 @@ const success = {
 
 async function chooseRecipe(page: import('@playwright/test').Page, name: string) {
   await page.getByRole('combobox', { name: 'Recipe', exact: true }).click()
-  await page.getByRole('option', { name: new RegExp(`^${name === 'default' ? 'Default routing' : name}\\b`) }).click()
+  await page
+    .getByRole('option', {
+      name: new RegExp(`^${name === 'default' ? 'Default routing' : name}\\b`),
+    })
+    .click()
 }
 
 test.beforeEach(async ({ page }) => {
@@ -143,4 +146,105 @@ test('blocks an unbound recipe and invalid request context', async ({ page }) =>
   await expect(page.getByRole('status')).toContainText('Unsupported request context field: model')
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeDisabled()
   expect(requests).toEqual([])
+})
+
+test('shows classifier timeout and unknown policy without a false zero-percent match', async ({
+  page,
+}) => {
+  await page.route('**/api/topology/test-query', (route) =>
+    route.fulfill({
+      status: 503,
+      json: {
+        ...success,
+        isAccurate: false,
+        matchedDecision: null,
+        matchedModels: [],
+        selectedModel: '',
+        selectionStatus: 'unavailable',
+        recommendedModels: [],
+        highlightedPath: ['client'],
+        warning: 'decision unresolved',
+        decisionError: 'decision unresolved',
+        signalErrors: { 'classifier:intent': 'classifier timed out' },
+        appliedUnknownPolicies: { chosen: 'fail_request' },
+        evalTrace: [
+          {
+            decision_name: 'chosen',
+            state: 'unknown',
+            matched: false,
+            confidence: 0,
+            on_unknown: 'fail_request',
+            root_trace: {
+              node_type: 'leaf',
+              signal_type: 'classifier',
+              signal_name: 'intent',
+              state: 'unknown',
+              matched: false,
+              confidence: 0,
+              signal_error: 'classifier timed out',
+            },
+          },
+        ],
+      },
+    }),
+  )
+  await page.getByRole('textbox', { name: 'Test a prompt' }).fill('hello')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await page.getByText('Preview details and decision trace').click()
+  const trace = page.getByRole('region', { name: 'Decision trace' })
+  await expect(trace).toContainText('chosen: Unknown')
+  await expect(trace).toContainText('Unknown policy: fail_request')
+  await expect(trace).toContainText('Error: classifier timed out')
+  await expect(trace).not.toContainText('0%')
+  await expect(trace).not.toContainText('No match')
+})
+
+test('discards an in-flight response after changing scope', async ({ page }) => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let completed!: () => void
+  const handled = new Promise<void>((resolve) => {
+    completed = resolve
+  })
+  await page.route('**/api/topology/test-query', async (route) => {
+    await gate
+    await route.fulfill({ json: success })
+    completed()
+  })
+  await page.getByRole('textbox', { name: 'Test a prompt' }).fill('hello')
+  const requested = page.waitForRequest('**/api/topology/test-query')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await requested
+  await chooseRecipe(page, 'unbound')
+  release()
+  await handled
+  await expect(page.getByText('Preview details and decision trace')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeDisabled()
+  await chooseRecipe(page, 'default')
+  await expect(page.getByText('Preview details and decision trace')).toHaveCount(0)
+})
+
+test('clears a completed result when the request changes', async ({ page }) => {
+  await page.route('**/api/topology/test-query', (route) => route.fulfill({ json: success }))
+  const prompt = page.getByRole('textbox', { name: 'Test a prompt' })
+  await prompt.fill('hello')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.getByText('Preview details and decision trace')).toBeVisible()
+  await prompt.fill('different request')
+  await expect(page.getByText('Preview details and decision trace')).toHaveCount(0)
+})
+
+test('keeps expanded request context usable on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/api/topology/test-query', (route) => route.fulfill({ json: success }))
+  await page.getByText('Request context (optional)').click()
+  await page
+    .getByRole('textbox', { name: 'Messages, metadata and tools (JSON)' })
+    .fill('{"metadata":{"tenant":"example"}}')
+  await page.getByRole('textbox', { name: 'Test a prompt' }).fill('hello')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await page.getByText('Preview details and decision trace').click()
+  await expect(page.getByRole('region', { name: 'Decision trace' })).toBeVisible()
 })
