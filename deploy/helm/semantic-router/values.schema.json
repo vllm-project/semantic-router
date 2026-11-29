@@ -272,6 +272,22 @@
         "allowOpenBootstrap": {
           "type": "boolean"
         },
+        "managementApi": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "existingSecret": {
+              "type": "string"
+            },
+            "existingSecretKey": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "replicaCount": {
           "type": "integer",
           "minimum": 0,
