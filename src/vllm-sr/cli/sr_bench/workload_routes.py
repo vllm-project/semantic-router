@@ -6,6 +6,7 @@ from urllib.parse import parse_qs
 from .workload_store import EventConflict
 from .workload_execution import WorkloadExecution
 from .workload_plans import freeze, preflight
+from .workload_report import report
 from .workload_views import comparison_page, plan_summary, target_summary
 
 CAPTURE_PATH = "/api/sr-bench/v1/capture/traces"
@@ -138,6 +139,9 @@ def workloads(handler, method, route, actor, query):
             if len(route) == 6 and route[5] == "cancel" and method == "POST":
                 execution.cancel(actor, project, route[4], include_details=False)
                 handler._send(200, {"cancel_requested": True})
+                return
+            if len(route) == 6 and route[5] == "report" and method == "GET":
+                handler._send(200, report(execution.run(actor, project, route[4])))
                 return
         if len(route) == 4 and route[3] == "traces" and method == "GET":
             filters = parse_qs(query, keep_blank_values=True, max_num_fields=4)

@@ -1,11 +1,65 @@
 import { useEffect, useState } from 'react'
-import { workloadComparisonApi, type ComparisonPage } from './workloadApi'
+import { workloadComparisonApi, type ComparisonArm, type ComparisonPage } from './workloadApi'
 import type { ComparisonPlan } from './workloadApi'
 import css from './WorkloadWorkspace.module.css'
 
 const active = (status: string) => status === 'queued' || status === 'running'
 const dollars = (amount: number) =>
   '$' + amount.toLocaleString(undefined, { maximumFractionDigits: 8 })
+const elapsed = (seconds: number | null) =>
+  seconds == null ? 'Unavailable' : `${Math.round(seconds * 1000)} ms`
+
+function Answer({ title, arm, score }: { title: string; arm?: ComparisonArm; score?: number }) {
+  return (
+    <section className={css.answer}>
+      <h4>{title}</h4>
+      {!arm ? (
+        <p>Answer unavailable</p>
+      ) : (
+        <>
+          <p>
+            {arm.selected_model ?? arm.model ?? 'Model unavailable'} · {arm.status}
+            {arm.decision && (
+              <>
+                {' '}
+                · Decision <code>{arm.decision}</code>
+              </>
+            )}
+          </p>
+          {arm.final && <div className={css.answerText}>{arm.final}</div>}
+          {arm.error && <p>{arm.error}</p>}
+          <dl>
+            <dt>Latency</dt>
+            <dd>{elapsed(arm.latency_s)}</dd>
+            <dt>Time to first token</dt>
+            <dd>{elapsed(arm.ttft_s)}</dd>
+            <dt>Cost</dt>
+            <dd>{arm.cost_usd == null ? 'Unknown' : dollars(arm.cost_usd)}</dd>
+            {score !== undefined && (
+              <>
+                <dt>Exact match</dt>
+                <dd>{score === 1 ? 'Match' : 'Mismatch'}</dd>
+              </>
+            )}
+          </dl>
+          {arm.usage && (
+            <details>
+              <summary>Token usage</summary>
+              <ul>
+                {Object.entries(arm.usage).map(([key, count]) => (
+                  <li key={key}>
+                    {key.replace(/_/g, ' ')}: {count}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 export default function WorkloadComparisonResult({
   project,
   run,
@@ -18,6 +72,7 @@ export default function WorkloadComparisonResult({
   rerun: (plan: ComparisonPlan) => void
 }) {
   const [data, setData] = useState<ComparisonPage>()
+  const [offset, setOffset] = useState(0)
   const [refresh, setRefresh] = useState(0)
   const [error, setError] = useState('')
   const [cancelling, setCancelling] = useState(false)
@@ -26,7 +81,7 @@ export default function WorkloadComparisonResult({
     let timer: ReturnType<typeof setTimeout>
     async function load() {
       try {
-        const result = await workloadComparisonApi.get(project, run, 0, controller.signal)
+        const result = await workloadComparisonApi.get(project, run, offset, controller.signal)
         if (controller.signal.aborted) return
         setData(result)
         setError('')
@@ -41,7 +96,7 @@ export default function WorkloadComparisonResult({
       controller.abort()
       clearTimeout(timer)
     }
-  }, [project, run, refresh])
+  }, [project, run, offset, refresh])
 
   async function cancel() {
     setCancelling(true)
@@ -52,6 +107,22 @@ export default function WorkloadComparisonResult({
       setError(String(cause))
     } finally {
       setCancelling(false)
+    }
+  }
+
+  async function download() {
+    try {
+      const report = await workloadComparisonApi.report(project, run)
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
+      )
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `workload-report-${run}.json`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+    } catch (cause) {
+      setError(String(cause))
     }
   }
 
@@ -86,8 +157,54 @@ export default function WorkloadComparisonResult({
             </button>
           )}
           {!active(data.status) && data.finished === data.total && (
-            <>{canRun && <button onClick={() => rerun(data.plan)}>Reuse run settings</button>}</>
+            <>
+              {canRun && <button onClick={() => rerun(data.plan)}>Reuse run settings</button>}
+              <button onClick={() => void download()}>Download report JSON</button>
+            </>
           )}
+          {data.cases.map((item) => (
+            <details key={item.event_id} className={css.trace} open>
+              <summary id={`workload-case-${item.event_id}`}>
+                {item.event_id} · {item.status}
+              </summary>
+              {item.error && <p>{item.error}</p>}
+              <details>
+                <summary>Request messages</summary>
+                <pre className={css.code}>{JSON.stringify(item.messages, null, 2)}</pre>
+              </details>
+              {item.quality?.reference && <p>Expected answer: {item.quality.reference}</p>}
+              <div className={css.comparisonGrid}>
+                <Answer
+                  title="Fixed model"
+                  arm={item.arms.baseline}
+                  score={item.quality?.baseline}
+                />
+                <Answer title="Router" arm={item.arms.router} score={item.quality?.router} />
+              </div>
+            </details>
+          ))}
+          <div className={css.form}>
+            {offset > 0 && (
+              <button
+                onClick={() => {
+                  setData(undefined)
+                  setOffset(offset - 10)
+                }}
+              >
+                Previous pairs
+              </button>
+            )}
+            {data.next_offset != null && (
+              <button
+                onClick={() => {
+                  setOffset(data.next_offset ?? 0)
+                  setData(undefined)
+                }}
+              >
+                Next pairs
+              </button>
+            )}
+          </div>
         </>
       )}
     </div>

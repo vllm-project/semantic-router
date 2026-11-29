@@ -48,7 +48,7 @@ class RoutedProvider(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def test_paired_run_and_restart_ledger(tmp_path):
+def test_paired_run_report_and_restart_ledger(tmp_path):
     dsn = os.environ.get("SR_WORKLOAD_TEST_DATABASE_URL")
     if not dsn:
         pytest.skip("requires disposable Postgres")
@@ -160,6 +160,11 @@ def test_paired_run_and_restart_ledger(tmp_path):
         )
         finished = await_run(run["id"])
         assert finished["status"] == "completed", finished
+        result = api("GET", "/runs/" + run["id"] + "/report")
+        assert result["verdict"] == "pass", result
+        assert result["summary"]["savings_fraction"] == pytest.approx(0.9)
+        assert result["summary"]["quality"]["delta_ci95"] == [0, 0]
+        assert result["spend"]["calls"] == plan["preflight"]["case_count"] * 2
         assert all(
             j["arms"]["router"]["decision"] == "local-test-route"
             for j in finished["cases"]
@@ -171,6 +176,9 @@ def test_paired_run_and_restart_ledger(tmp_path):
             "POST", "/runs", {"plan_id": judge_plan["id"], "request_key": "judge"}
         )
         assert await_run(judged["id"])["status"] == "completed"
+        judged_report = api("GET", "/runs/" + judged["id"] + "/report")
+        assert "judge_not_human_calibrated" in judged_report["limitations"]
+        assert judged_report["spend"]["judge_known_usd"] > 0
         # Stop the worker, then simulate an expired in-flight lease. Recovery must
         # preserve the uncertain dispatched call, fail the exhausted job, and
         # allow untouched queued cases to be claimed on restart.
