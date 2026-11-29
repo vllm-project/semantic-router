@@ -149,8 +149,6 @@ def _model_formats(doc: dict) -> dict[str, str]:
     return {name: API_FORMAT_ALIASES.get(f, f) for name, f in formats.items()}
 
 
-
-
 def _sets_default_max_tokens(decision: dict) -> bool:
     return any(
         isinstance(plugin, dict)
