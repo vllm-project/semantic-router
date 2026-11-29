@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import WorkloadComparisons from './WorkloadComparisons'
 import WorkloadInbox from './WorkloadInbox'
 import WorkloadUpload, { type ReviewedUpload } from './WorkloadUpload'
 import WorkloadSavedDatasets from './WorkloadSavedDatasets'
@@ -9,9 +10,13 @@ import workload from './WorkloadWorkspace.module.css'
 export default function WorkloadDatasets({
   project,
   canWrite,
+  canRun,
+  comparisonEnabled,
 }: {
   project: string
   canWrite: boolean
+  canRun: boolean
+  comparisonEnabled: boolean
 }) {
   const [selected, setSelected] = useState(new Set<string>())
   const [upload, setUpload] = useState<ReviewedUpload>()
@@ -193,6 +198,14 @@ export default function WorkloadDatasets({
         </>
       )}
       <WorkloadSavedDatasets project={project} revision={revision} />
+      {comparisonEnabled && (
+        <WorkloadComparisons
+          project={project}
+          revision={revision}
+          canRun={canRun}
+          canWrite={canWrite}
+        />
+      )}
     </>
   )
 }

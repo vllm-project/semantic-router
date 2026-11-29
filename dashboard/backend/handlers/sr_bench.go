@@ -133,7 +133,7 @@ func srBenchRouteMethod(path string) (string, bool) {
 	switch rest {
 	case "/health", "/catalog", "/datasets", "/datasets/selection", "/targets", "/replay-options", "/comparison-options", "/dataset-preparations/options":
 		return http.MethodGet, true
-	case "/workloads/status":
+	case "/workloads/status", "/workloads/targets":
 		return http.MethodGet, true
 	case "/workloads/projects":
 		return "GET, POST", true
@@ -149,6 +149,8 @@ func srBenchRouteMethod(path string) (string, bool) {
 		case len(parts) == 4 && parts[3] == "traces":
 			return http.MethodGet, true
 		case len(parts) == 4 && slices.Contains([]string{"rotate-token", "retention", "delete"}, parts[3]):
+			return http.MethodPost, true
+		case len(parts) == 4 && parts[3] == "plans":
 			return http.MethodPost, true
 		case len(parts) == 4 && parts[3] == "datasets":
 			return "GET, POST", true

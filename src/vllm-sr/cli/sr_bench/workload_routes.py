@@ -4,6 +4,9 @@ import os
 from urllib.parse import parse_qs
 
 from .workload_store import EventConflict
+from .workload_execution import WorkloadExecution
+from .workload_plans import freeze, preflight
+from .workload_views import plan_summary, target_summary
 
 CAPTURE_PATH = "/api/sr-bench/v1/capture/traces"
 
@@ -38,7 +41,7 @@ def workloads(handler, method, route, actor, query):
             200,
             {
                 "enabled": store is not None,
-                "comparison_enabled": False,
+                "comparison_enabled": True,
                 "capture_origin": os.getenv("SR_WORKLOAD_CAPTURE_ORIGIN")
                 or f"http://127.0.0.1:{handler.server.server_port}",
             },
@@ -51,6 +54,11 @@ def workloads(handler, method, route, actor, query):
                 "error": "Configure SR_WORKLOAD_DATABASE_URL to enable workloads",
                 "code": "workloads_unavailable",
             },
+        )
+        return
+    if route == ["workloads", "targets"] and method == "GET":
+        handler._send(
+            200, {"targets": [target_summary(t) for t in handler._registry_targets()]}
         )
         return
     if route == ["workloads", "projects"]:
@@ -78,6 +86,17 @@ def workloads(handler, method, route, actor, query):
         if method == "POST" and route[3:] == ["delete"]:
             body = handler._body_fields({"name"})
             handler._send(200, store.delete_project(actor, project, body.get("name")))
+            return
+        execution = WorkloadExecution(store)
+        if len(route) == 4 and route[3] == "plans" and method == "POST":
+            body = handler._body()
+            dataset = store.dataset(actor, project, body.get("dataset_id"))
+            plan = freeze(body, dataset, handler._registry_targets())
+            checks = preflight(plan)
+            saved = execution.save_plan(actor, project, plan) if checks["ready"] else {}
+            handler._send(
+                200, {**saved, "plan": plan_summary(plan), "preflight": checks}
+            )
             return
         if len(route) == 4 and route[3] == "traces" and method == "GET":
             filters = parse_qs(query, keep_blank_values=True, max_num_fields=4)

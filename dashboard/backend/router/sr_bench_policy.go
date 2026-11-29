@@ -27,6 +27,8 @@ func srBenchRouteContracts() []auth.RouteContract {
 	}
 	contracts = append(contracts,
 		read("/workloads/status"),
+		read("/workloads/targets"),
+		write("/workloads/projects/{id}/plans", "srbench.workload.plan.create"),
 		read("/workloads/projects/{id}/traces"),
 		write("/workloads/projects/{id}/rotate-token", "srbench.workload.token.rotate"),
 		write("/workloads/projects/{id}/retention", "srbench.workload.retention.set"),

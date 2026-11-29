@@ -9,7 +9,13 @@ function shellQuote(value: string) {
   return "'" + value.replace(/'/g, "'\\''") + "'"
 }
 
-export default function WorkloadWorkspace({ canWrite }: { canWrite: boolean }) {
+export default function WorkloadWorkspace({
+  canWrite,
+  canRun,
+}: {
+  canWrite: boolean
+  canRun: boolean
+}) {
   const [status, setStatus] = useState<CaptureStatus>()
   const [projects, setProjects] = useState<Project[]>([])
   const [selected, setSelected] = useState('')
@@ -215,7 +221,13 @@ export default function WorkloadWorkspace({ canWrite }: { canWrite: boolean }) {
         )}
       </section>
       {status?.enabled && selected && (
-        <WorkloadDatasets key={selected} project={selected} canWrite={canWrite} />
+        <WorkloadDatasets
+          key={selected}
+          project={selected}
+          canWrite={canWrite}
+          canRun={canRun}
+          comparisonEnabled={status.comparison_enabled}
+        />
       )}
     </>
   )

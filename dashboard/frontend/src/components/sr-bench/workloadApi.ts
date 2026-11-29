@@ -110,6 +110,60 @@ export const workloadDatasetApi = {
     ),
 }
 
+export interface WorkloadTarget {
+  id: string
+  kind: 'single' | 'mom'
+  model: string
+  config_hash: string | null
+  priced: boolean
+}
+
+export interface ComparisonConfig {
+  name: string
+  dataset_id: string
+  baseline: string
+  router: string
+  scorer: 'diagnostic' | 'exact_match' | 'pairwise_judge'
+  split: 'all' | 'dev' | 'holdout'
+  judge?: string
+  critical_slices?: string[]
+  thresholds?: { min_cases: number; quality_margin: number; min_savings: number; max_p95_s: number }
+  limits: { max_output_tokens: number; max_run_seconds: number; max_cost_usd: number | null }
+}
+
+export interface ComparisonPlan {
+  name: string
+  dataset_id: string
+  dataset_sha256: string
+  thresholds?: ComparisonConfig['thresholds']
+  critical_slices?: string[]
+  sha256: string
+  scorer: ComparisonConfig['scorer']
+  split: ComparisonConfig['split']
+  limits: ComparisonConfig['limits']
+  targets: { baseline: WorkloadTarget; router: WorkloadTarget; judge?: WorkloadTarget }
+}
+
+export interface ComparisonReview {
+  id?: string
+  plan: ComparisonPlan
+  preflight: {
+    ready: boolean
+    subject_reservations_usd?: number | null
+    case_count: number
+    model_calls_per_attempt: number
+    targets: Array<{ role: string; reachable: boolean }>
+    notice: string
+  }
+}
+
+export const workloadComparisonApi = {
+  targets: (signal: AbortSignal) =>
+    request<{ targets: WorkloadTarget[] }>('/workloads/targets', { signal }),
+  review: (project: string, config: ComparisonConfig) =>
+    post<ComparisonReview>(`${projectPath(project)}/plans`, config),
+}
+
 export const workloadProjectApi = {
   retention: (project: string, days: number | null) =>
     post<Project>(`${projectPath(project)}/retention`, { days }),

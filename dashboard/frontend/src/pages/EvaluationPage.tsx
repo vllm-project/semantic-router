@@ -328,7 +328,7 @@ export default function EvaluationPage() {
           </Notice>
         )}
         {tab === 'workload' ? (
-          <WorkloadWorkspace key={user?.id ?? ''} canWrite={canWrite} />
+          <WorkloadWorkspace key={user?.id ?? ''} canWrite={canWrite} canRun={canRun} />
         ) : tab === 'runs' ? (
           <RunsView
             runs={runs}

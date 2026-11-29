@@ -41,8 +41,18 @@ ALTER TABLE workload_datasets ADD COLUMN IF NOT EXISTS curation JSONB;
 INSERT INTO workload_schema(version) VALUES(3) ON CONFLICT DO NOTHING;
 """
 
+PLAN_MIGRATION = """
+CREATE TABLE IF NOT EXISTS workload_plans (
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES workload_projects(id) ON DELETE CASCADE,
+ dataset_id TEXT NOT NULL REFERENCES workload_datasets(id), payload JSONB NOT NULL,
+ sha256 TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO workload_schema(version) VALUES(4) ON CONFLICT DO NOTHING;
+"""
+
 MIGRATIONS = (
     PROJECT_MIGRATION,
     TRACE_MIGRATION,
     DATASET_MIGRATION,
+    PLAN_MIGRATION,
 )
