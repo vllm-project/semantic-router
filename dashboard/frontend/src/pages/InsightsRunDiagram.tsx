@@ -11,7 +11,7 @@ import {
   TIMELINE_EVENTS,
   type TimelineEvent,
 } from './insightsAgentEvents'
-import { AgentEventChips, AgentEventMarker } from './InsightsAgentEvents'
+import { AgentEventChips, AgentEventMarker } from './InsightsAgentEvents.tsx'
 import { sessionActionLabel, sessionReasonText } from './insightsAgentIdentity'
 import { formatTokenCount } from './insightsDisplayFormat'
 import { ModelName, modelLabel, modelText, useModelLabels } from './insightsModelLabelSupport'
