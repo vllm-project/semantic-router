@@ -110,6 +110,8 @@ effort 必须由家族列出，并且被该 Model 的每个 Provider 绑定允�
 
 在控制面板决策编辑器中，先选择 Model。UI 从其有效家族派生 mode 和 effort 选项，并禁用 Model 或 Provider 不支持的控件。没有家族的自定义 Model 保持为透传模型，并且没有控制面板推理控件。透传模型的路由日志、指标和追踪不报告推理强度，其 `routing_decision` 日志行为 `reasoning_projected: false`。其 Router Replay 记录没有 `reasoning_mode`，只在客户端发送了推理强度时才保留推理强度。
 
+推理预算在 Router 内部以中立字段 `reasoning_budget_tokens` 承载。在 vLLM Chat 后端上，它以 `thinking_token_budget` 送达模型；客户端显式提供的 `thinking_token_budget` 始终优先。如果客户端直接以 Chat `reasoning_budget_tokens` 发送的预算遇到没有原生预算控制的后端，请求会被 `unsupported_capability` 拒绝，而不是被静默丢弃。由 Messages `thinking.budget_tokens` 翻译而来的预算则在这类后端上被丢弃，并报告为 `thinking.budget_tokens` 翻译丢失警告，从而避免发往非 vLLM Chat 后端的 Claude Code 请求被拒绝。
+
 ## 为较小的输出上限关闭推理 {#turn-reasoning-off-for-small-output-limits}
 
 后端会把推理计入请求的输出上限。决策开启推理时，输出上限较小的请求可能把上限全部用于思考，最终没有回答：Messages 响应只有 thinking 块，Chat 响应的 `content` 为 `null`，Responses 响应只有 reasoning 项。设置保留决策推理所需的最小上限：

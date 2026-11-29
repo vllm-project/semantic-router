@@ -48,7 +48,7 @@ func (r *OpenAIRouter) adaptProviderRequest(
 		if err != nil {
 			return body, err
 		}
-		body, err = projectReasoningBudget(body, dispatch.targetFormat, dispatch.profile)
+		body, err = projectReasoningBudget(body, dispatch.targetFormat, dispatch.profile, ctx)
 		if err != nil {
 			return body, err
 		}
@@ -156,22 +156,65 @@ func adaptOllamaOutputLimit(body []byte, format llmprotocol.WireFormat, profile 
 // https://docs.vllm.ai/en/latest/features/reasoning_outputs/
 const vllmProviderType = "vllm"
 
+// messagesThinkingBudgetDiagnostic records a Messages thinking budget that the
+// Router carried in the neutral request but the selected Chat backend cannot
+// express. It is dropped rather than refused: on main such a budget was
+// forwarded, and refusing it would regress Claude Code requests routed to
+// non-vLLM Chat backends.
+var messagesThinkingBudgetDiagnostic = llmprotocol.Diagnostic{
+	Field: "thinking.budget_tokens", Action: llmprotocol.DiagnosticDropped,
+	Reason: "the selected Chat backend has no native reasoning-budget control",
+}
+
 // projectReasoningBudget moves the Router-neutral reasoning_budget_tokens to
 // the native field a provider reads. An explicit native value wins: the client
 // spoke the provider's dialect, so the Router must not overwrite it. A neutral
-// budget sent to a provider with no native control is refused rather than
-// silently dropped, so the caller can fall back or report the loss.
-func projectReasoningBudget(body []byte, format llmprotocol.WireFormat, profile *config.ProviderProfile) ([]byte, error) {
+// budget the client sent itself is refused when the provider has no native
+// control, so the caller can fall back or report the loss. A budget translated
+// from a Messages thinking.budget_tokens is instead dropped and reported: on
+// main it was forwarded without a native control, and refusing it now would
+// regress Clients that state a budget through Messages.
+func projectReasoningBudget(body []byte, format llmprotocol.WireFormat, profile *config.ProviderProfile, ctx *RequestContext) ([]byte, error) {
 	budget := gjson.GetBytes(body, "reasoning_budget_tokens")
 	if !budget.Exists() || gjson.GetBytes(body, "thinking_token_budget").Exists() {
 		return body, nil
 	}
-	if format != llmprotocol.OpenAIChatV1 || profile == nil ||
-		!strings.EqualFold(strings.TrimSpace(profile.Type), vllmProviderType) {
-		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
-			"the selected provider has no native reasoning-budget control", nil)
+	native := format == llmprotocol.OpenAIChatV1 && profile != nil &&
+		strings.EqualFold(strings.TrimSpace(profile.Type), vllmProviderType)
+	if native {
+		return sjson.SetRawBytes(body, "thinking_token_budget", []byte(budget.Raw))
 	}
-	return sjson.SetRawBytes(body, "thinking_token_budget", []byte(budget.Raw))
+	if messagesDerivedReasoningBudget(ctx) {
+		// The Messages codec has no reasoning_budget_tokens wire field, so a
+		// budget on a Messages ingress can only have come from thinking.
+		reportMessagesThinkingBudgetDropped(ctx, format)
+		return sjson.DeleteBytes(body, "reasoning_budget_tokens")
+	}
+	return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
+		"the selected provider has no native reasoning-budget control", nil)
+}
+
+// messagesDerivedReasoningBudget reports whether the neutral budget was
+// translated from a Messages thinking.budget_tokens rather than sent by the
+// client in the provider's Chat dialect.
+func messagesDerivedReasoningBudget(ctx *RequestContext) bool {
+	return ctx != nil && ctx.SourceFormat == llmprotocol.AnthropicMessagesV1 &&
+		ctx.SemanticRequest != nil && ctx.SemanticRequest.ReasoningBudgetTokens != nil
+}
+
+// reportMessagesThinkingBudgetDropped records the loss once per request, like
+// reportDroppedReasoningSummary, so it reaches the translation warnings and
+// Router Replay without repeating on fallback re-adaptation.
+func reportMessagesThinkingBudgetDropped(ctx *RequestContext, target llmprotocol.WireFormat) {
+	if ctx == nil {
+		return
+	}
+	diagnostic := messagesThinkingBudgetDiagnostic
+	diagnostic.Source = llmprotocol.AnthropicMessagesV1
+	diagnostic.Target = target
+	if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
+		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
+	}
 }
 
 // projectProviderRequest shares the exact provider dialect with dispatch while

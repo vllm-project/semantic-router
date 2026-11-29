@@ -147,6 +147,16 @@ On an `api_format: anthropic` backend, `enabled` thinking needs a
 backend as `thinking.type: adaptive` with `output_config.effort` set to the
 selected effort.
 
+A reasoning budget is carried inside the Router as the neutral
+`reasoning_budget_tokens` field. On a vLLM Chat backend it reaches the model as
+`thinking_token_budget`; an explicitly supplied `thinking_token_budget` always
+wins. A budget the client sent as Chat `reasoning_budget_tokens` to a backend
+with no native budget control is refused with `unsupported_capability` rather
+than silently dropped. A budget translated from Messages
+`thinking.budget_tokens` is instead dropped on such a backend and reported as
+a dropped `thinking.budget_tokens` translation warning, so a Claude Code
+request to a non-vLLM Chat backend is not rejected.
+
 In the Dashboard decision editor, select the Model first. The UI derives the
 mode and effort choices from its effective family and disables controls that
 the Model or Provider cannot support. A custom Model without a family stays a
