@@ -377,6 +377,21 @@ def test_ledger_top_metric_key_and_spec_are_exclusive(tmp_path, capsys):
     capsys.readouterr()
 
 
+def test_ledger_append_accepts_live_inconclusive_without_bench_runs(tmp_path, capsys):
+    ledger = tmp_path / "ledger.jsonl"
+    source = tmp_path / "record.json"
+    raw = _replay_record("candidate.yaml", "routed_accuracy", 0.80)
+    raw.update(tier="live", verdict="INCONCLUSIVE", metrics={}, gates={}, bench_refs=[])
+    source.write_text(json.dumps(raw), encoding="utf-8")
+
+    append_args = ["ledger", "append", "--file", str(ledger), "--record", str(source)]
+    assert main(append_args) == 0
+    stored = json.loads(capsys.readouterr().out)["record"]
+    assert stored["bench_refs"] == []
+    assert main(["ledger", "show", "--file", str(ledger), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [stored]
+
+
 def test_run_round_beyond_budget_exits_2(tmp_path, capsys):
     # A5: budget.rounds is a hard cap; the check fires before any stack work
     spec_path, cases = _write_frozen_spec(tmp_path)
