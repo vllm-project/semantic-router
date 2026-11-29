@@ -520,6 +520,12 @@ partition, the global epoch, and needs `cache.manage` and
 entries it reaches, so both report `matched_estimate` and `deleted` as `0`
 with `count_unknown: true`.
 
+Each Router process keeps these epochs in memory. They carry over a
+configuration reload, but a restart starts them again from zero, so a store
+that keeps entries across restarts, such as Redis, serves the flushed entries
+again until they expire. A flush also reaches only the replica that received
+it; send it to every replica that shares the store.
+
 Prefer scoped invalidation and a dry run before a destructive cache mutation.
 Bearer roles distinguish read, invalidate, and broader cache-management
 permissions.
