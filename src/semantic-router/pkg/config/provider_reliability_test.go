@@ -196,6 +196,9 @@ func TestProviderReliabilityRejectsInvalidTimeoutsAndRetries(t *testing.T) {
 		"zero health interval":      {HealthCheckPath: "/health", HealthCheckInterval: "0s"},
 		"negative health timeout":   {HealthCheckPath: "/health", HealthCheckTimeout: "-2s"},
 		"unparsable health timeout": {HealthCheckPath: "/health", HealthCheckTimeout: "soon"},
+		"blank ejection time":       {BaseEjectionTime: "  "},
+		"blank health interval":     {HealthCheckPath: "/health", HealthCheckInterval: " "},
+		"blank health timeout":      {HealthCheckPath: "/health", HealthCheckTimeout: "\t"},
 	} {
 		if err := validateProviderReliability("model-a", reliability); err == nil {
 			t.Errorf("%s: accepted %#v", name, reliability)

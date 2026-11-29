@@ -193,8 +193,9 @@ func providerDuration(modelName, field, value string, zeroOK bool) (time.Duratio
 
 // reliabilityDuration parses the optional reliability duration at path.
 // Empty is zero; zeroOK admits an explicit 0 that disables the timeout.
+// A whitespace-only value is refused, as the CLI refuses it.
 func reliabilityDuration(path, value string, zeroOK bool) (time.Duration, error) {
-	if strings.TrimSpace(value) == "" {
+	if value == "" {
 		return 0, nil
 	}
 	d, err := time.ParseDuration(strings.TrimSpace(value))
