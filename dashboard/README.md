@@ -315,8 +315,11 @@ and a matching `Origin`. The frontend does this on its own. Set
 `DASHBOARD_ALLOWED_ORIGINS` to a comma-separated list when the browser's origin
 differs from the backend's `Host`, as behind a reverse proxy or the Vite dev
 proxy (`http://localhost:3001`, or `http://127.0.0.1:3001` when browsing via
-the loopback IP). Unset, the origin check is advisory and the
-CSRF token is the guarantee. `Authorization: Bearer` requests are exempt.
+the loopback IP). When unset, the origin check still runs but derives the
+allowed origin from the request's `Host` — with Vite rewriting `Host` to the
+backend address, the browser's origin no longer matches, so list the frontend
+origin explicitly for the local dev setup. The CSRF token is checked as well;
+`Authorization: Bearer` requests are exempt from both.
 
 sr-bench APIs are intentionally stricter: they accept browser
 requests only when `Origin` exactly matches the request scheme and `Host`.
