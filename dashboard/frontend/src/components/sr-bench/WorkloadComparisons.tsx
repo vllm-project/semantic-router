@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import WorkloadComparisonForm from './WorkloadComparisonForm'
+import WorkloadIterations from './WorkloadIterations'
 import WorkloadComparisonResult from './WorkloadComparisonResult'
 import {
   workloadComparisonApi,
@@ -30,6 +31,7 @@ export default function WorkloadComparisons({
   project,
   revision,
   canRun,
+  canWrite,
 }: {
   project: string
   revision: number
@@ -162,12 +164,14 @@ export default function WorkloadComparisons({
       ) : (
         !listError && <p>Saved runs appear here.</p>
       )}
+      <WorkloadIterations project={project} runs={runs} openRun={setSelected} />
       {selected && (
         <WorkloadComparisonResult
           key={selected}
           project={project}
           run={selected}
           canRun={canRun}
+          canWrite={canWrite}
           rerun={(plan) => {
             setTemplate((previous) => ({ plan, revision: (previous?.revision ?? 0) + 1 }))
             setRefresh((current) => current + 1)

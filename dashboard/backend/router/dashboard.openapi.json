@@ -8226,6 +8226,44 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/sr-bench/v1/workloads/projects/{id}/iterations": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdIterations",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/iterations",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/sr-bench/v1/workloads/projects/{id}/plans": {
       "post": {
         "operationId": "postApiSrBenchV1WorkloadsProjectsIdPlans",
@@ -8519,6 +8557,52 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/overview": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdRunsRunIDOverview",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/overview",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/report": {
       "get": {
         "operationId": "getApiSrBenchV1WorkloadsProjectsIdRunsRunIDReport",
@@ -8562,6 +8646,114 @@
         "x-vllm-sr-resource-owner": "evaluation",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/review/{ordinal}": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdRunsRunIDReviewOrdinal",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/review/{ordinal}",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ordinal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdRunsRunIDReviewOrdinal",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/review/{ordinal}",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ordinal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.review.submit",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },

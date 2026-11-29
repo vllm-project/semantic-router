@@ -7,6 +7,7 @@ from .workload_store import EventConflict
 from .workload_execution import WorkloadExecution
 from .workload_plans import freeze, preflight
 from .workload_report import report
+from .workload_analysis import human_review, iterations, overview
 from .workload_views import comparison_page, plan_summary, target_summary
 
 CAPTURE_PATH = "/api/sr-bench/v1/capture/traces"
@@ -118,7 +119,41 @@ def workloads(handler, method, route, actor, query):
         if len(route) == 5 and route[3] == "plans" and method == "GET":
             handler._send(200, execution.plan(actor, project, route[4]))
             return
+        if route[3:] == ["iterations"] and method == "GET":
+            pair = parse_qs(query, max_num_fields=2)
+            if set(pair) != {"previous", "current"} or any(
+                len(x) != 1 for x in pair.values()
+            ):
+                raise ValueError("Choose a previous and current run")
+            handler._send(
+                200,
+                iterations(
+                    store, actor, project, pair["previous"][0], pair["current"][0]
+                ),
+            )
+            return
         if len(route) >= 5 and route[3] == "runs":
+            if len(route) == 6 and route[5] == "overview" and method == "GET":
+                handler._send(200, overview(store, actor, project, route[4]))
+                return
+            if len(route) == 7 and route[5] == "review":
+                ordinal = int(route[6])
+                if method == "GET":
+                    handler._send(
+                        200, human_review(store, actor, project, route[4], ordinal)
+                    )
+                    return
+                if method == "POST":
+                    body = handler._body_fields({"preference"})
+                    if not isinstance(body.get("preference"), str):
+                        raise ValueError("A preference is required")
+                    handler._send(
+                        200,
+                        human_review(
+                            store, actor, project, route[4], ordinal, body["preference"]
+                        ),
+                    )
+                    return
             if len(route) == 5 and method == "GET":
                 filters = parse_qs(query, keep_blank_values=True, max_num_fields=1)
                 if set(filters) - {"offset"} or any(

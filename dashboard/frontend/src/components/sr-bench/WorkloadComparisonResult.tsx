@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { workloadComparisonApi, type ComparisonArm, type ComparisonPage } from './workloadApi'
+import WorkloadRunOverview from './WorkloadRunOverview'
 import type { ComparisonPlan } from './workloadApi'
 import css from './WorkloadWorkspace.module.css'
 
@@ -64,11 +65,13 @@ export default function WorkloadComparisonResult({
   project,
   run,
   canRun,
+  canWrite,
   rerun,
 }: {
   project: string
   run: string
   canRun: boolean
+  canWrite: boolean
   rerun: (plan: ComparisonPlan) => void
 }) {
   const [data, setData] = useState<ComparisonPage>()
@@ -76,6 +79,12 @@ export default function WorkloadComparisonResult({
   const [refresh, setRefresh] = useState(0)
   const [error, setError] = useState('')
   const [cancelling, setCancelling] = useState(false)
+  const [inspect, setInspect] = useState('')
+  useEffect(() => {
+    if (!inspect || !data) return
+    document.getElementById(`workload-case-${inspect}`)?.focus()
+  }, [data, inspect])
+
   useEffect(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
@@ -107,22 +116,6 @@ export default function WorkloadComparisonResult({
       setError(String(cause))
     } finally {
       setCancelling(false)
-    }
-  }
-
-  async function download() {
-    try {
-      const report = await workloadComparisonApi.report(project, run)
-      const url = URL.createObjectURL(
-        new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
-      )
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `workload-report-${run}.json`
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(url), 0)
-    } catch (cause) {
-      setError(String(cause))
     }
   }
 
@@ -159,7 +152,15 @@ export default function WorkloadComparisonResult({
           {!active(data.status) && data.finished === data.total && (
             <>
               {canRun && <button onClick={() => rerun(data.plan)}>Reuse run settings</button>}
-              <button onClick={() => void download()}>Download report JSON</button>
+              <WorkloadRunOverview
+                project={project}
+                run={run}
+                canWrite={canWrite}
+                inspect={(position, eventId) => {
+                  setInspect(eventId)
+                  if (position !== offset) setOffset(position)
+                }}
+              />
             </>
           )}
           {data.cases.map((item) => (

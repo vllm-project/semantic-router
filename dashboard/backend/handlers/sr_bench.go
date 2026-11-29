@@ -148,6 +148,8 @@ func srBenchRouteMethod(path string) (string, bool) {
 		switch {
 		case len(parts) == 4 && parts[3] == "traces":
 			return http.MethodGet, true
+		case len(parts) == 4 && parts[3] == "iterations":
+			return http.MethodGet, true
 		case len(parts) == 4 && slices.Contains([]string{"rotate-token", "retention", "delete"}, parts[3]):
 			return http.MethodPost, true
 		case len(parts) == 4 && parts[3] == "plans":
@@ -156,8 +158,11 @@ func srBenchRouteMethod(path string) (string, bool) {
 			return "GET, POST", true
 		case len(parts) >= 5 && parts[3] == "runs" && strings.HasPrefix(parts[4], "eval-") &&
 			validSRBenchHexID(strings.TrimPrefix(parts[4], "eval-"), 32):
-			if len(parts) == 5 || len(parts) == 6 && (parts[5] == "report") {
+			if len(parts) == 5 || len(parts) == 6 && (parts[5] == "report" || parts[5] == "overview") {
 				return http.MethodGet, true
+			}
+			if len(parts) == 7 && parts[5] == "review" {
+				return "GET, POST", true
 			}
 			if len(parts) == 6 && parts[5] == "cancel" {
 				return http.MethodPost, true

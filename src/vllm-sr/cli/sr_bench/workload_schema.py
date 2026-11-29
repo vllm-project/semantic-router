@@ -74,10 +74,20 @@ CREATE TABLE IF NOT EXISTS workload_attempts (
 INSERT INTO workload_schema(version) VALUES(5) ON CONFLICT DO NOTHING;
 """
 
+REVIEW_MIGRATION = """
+CREATE TABLE IF NOT EXISTS workload_human_reviews (
+ run_id TEXT NOT NULL REFERENCES workload_runs(id) ON DELETE CASCADE,
+ ordinal INTEGER NOT NULL, preference TEXT NOT NULL CHECK (preference IN ('A','B','tie')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(run_id,ordinal)
+);
+INSERT INTO workload_schema(version) VALUES(6) ON CONFLICT DO NOTHING;
+"""
+
 MIGRATIONS = (
     PROJECT_MIGRATION,
     TRACE_MIGRATION,
     DATASET_MIGRATION,
     PLAN_MIGRATION,
     EXECUTION_MIGRATION,
+    REVIEW_MIGRATION,
 )

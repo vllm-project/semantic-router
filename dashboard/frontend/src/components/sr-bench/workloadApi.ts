@@ -207,8 +207,6 @@ export const workloadComparisonApi = {
       `${projectPath(project)}/runs/${encodeURIComponent(id)}?offset=${offset}`,
       { signal },
     ),
-  report: (project: string, id: string) =>
-    request<unknown>(`${projectPath(project)}/runs/${encodeURIComponent(id)}/report`),
   cancel: (project: string, id: string) =>
     post<{ cancel_requested: boolean }>(
       `${projectPath(project)}/runs/${encodeURIComponent(id)}/cancel`,
