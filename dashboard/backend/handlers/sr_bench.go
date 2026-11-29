@@ -146,7 +146,9 @@ func srBenchRouteMethod(path string) (string, bool) {
 	if len(parts) >= 4 && parts[0] == "workloads" && parts[1] == "projects" &&
 		strings.HasPrefix(parts[2], "proj-") && validSRBenchHexID(strings.TrimPrefix(parts[2], "proj-"), 32) {
 		switch {
-		case len(parts) == 4 && slices.Contains([]string{"retention", "delete"}, parts[3]):
+		case len(parts) == 4 && parts[3] == "traces":
+			return http.MethodGet, true
+		case len(parts) == 4 && slices.Contains([]string{"rotate-token", "retention", "delete"}, parts[3]):
 			return http.MethodPost, true
 		}
 	}

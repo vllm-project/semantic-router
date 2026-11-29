@@ -289,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self, method):
         try:
+            if self.path == workload_routes.CAPTURE_PATH:
+                return workload_routes.capture(self, method)
             actor, role = self._actor()
             owner = None if role == "admin" else actor
             parsed = urlparse(self.path)

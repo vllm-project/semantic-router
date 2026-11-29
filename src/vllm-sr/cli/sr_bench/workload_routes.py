@@ -1,6 +1,34 @@
 """Capture and workload endpoints for the existing sr-bench service."""
 
 import os
+from urllib.parse import parse_qs
+
+from .workload_store import EventConflict
+
+CAPTURE_PATH = "/api/sr-bench/v1/capture/traces"
+
+
+def capture(handler, method):
+    store = handler.server.workloads
+    if store is None:
+        handler._send(
+            503,
+            {
+                "error": "Workload capture is not configured",
+                "code": "workloads_unavailable",
+            },
+        )
+        return
+    if method != "POST":
+        handler._send(405, {"error": "Capture accepts POST only"})
+        return
+    token = handler.headers.get("Authorization", "").removeprefix("Bearer ")
+    try:
+        result = store.ingest(token, handler._body())
+    except EventConflict as exc:
+        handler._send(409, {"error": str(exc), "code": "event_conflict"})
+    else:
+        handler._send(200, result)
 
 
 def workloads(handler, method, route, actor, query):
@@ -35,6 +63,10 @@ def workloads(handler, method, route, actor, query):
             return
     if len(route) >= 4 and route[:2] == ["workloads", "projects"]:
         project = route[2]
+        if method == "POST" and route[3:] == ["rotate-token"]:
+            handler._body_fields(set())
+            handler._send(200, store.rotate_token(actor, project))
+            return
         if method == "POST" and route[3:] == ["retention"]:
             body = handler._body_fields({"days"})
             if "days" not in body:
@@ -46,5 +78,24 @@ def workloads(handler, method, route, actor, query):
         if method == "POST" and route[3:] == ["delete"]:
             body = handler._body_fields({"name"})
             handler._send(200, store.delete_project(actor, project, body.get("name")))
+            return
+        if len(route) == 4 and route[3] == "traces" and method == "GET":
+            filters = parse_qs(query, keep_blank_values=True, max_num_fields=4)
+            if set(filters) - {"before", "limit", "replayable", "q"} or any(
+                len(v) != 1 for v in filters.values()
+            ):
+                raise ValueError("unsupported trace filters")
+            before = int(filters["before"][0]) if "before" in filters else None
+            handler._send(
+                200,
+                store.traces(
+                    actor,
+                    project,
+                    before,
+                    int(filters.get("limit", ["50"])[0]),
+                    filters.get("replayable") == ["1"],
+                    filters.get("q", [""])[0],
+                ),
+            )
             return
     handler._send(404, {"error": "workload endpoint not found"})
