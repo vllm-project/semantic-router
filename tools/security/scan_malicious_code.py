@@ -82,6 +82,11 @@ def _is_self_path(fpath: Path) -> bool:
     return any(tuple(parts[-len(suffix) :]) == suffix for suffix in OWN_SOURCE_SUFFIXES)
 
 
+# Directory names that hold weights, checkpoints, or build output. These are
+# matched whole, never as substrings: a substring test also pruned tracked
+# source trees such as pkg/modelservice and src/model-runtime, hiding them from
+# the security gate (see #7575). Weight folders carry no source files, so a
+# whole-name match still skips everything this gate needs to skip.
 SKIP_DIR_PATTERNS = {
     "model",
     "models",
@@ -266,8 +271,7 @@ def load_signatures() -> tuple[
 def should_skip_dir(dirname: str) -> bool:
     if dirname in SKIP_DIRS:
         return True
-    dl = dirname.lower()
-    return any(p in dl for p in SKIP_DIR_PATTERNS)
+    return dirname.lower() in SKIP_DIR_PATTERNS
 
 
 def entropy(data: bytes) -> float:

@@ -177,6 +177,11 @@ OWN_SOURCE_SUFFIXES = {
     ("tools", "security", "ast_security_scanner.py"),
     ("tools", "security", "scan_malicious_code.py"),
 }
+# Directory names that hold weights, checkpoints, or build output. These are
+# matched whole, never as substrings: a substring test also pruned tracked
+# source trees such as pkg/modelservice and src/model-runtime, hiding them from
+# the security gate (see #7575). Weight folders carry no source files, so a
+# whole-name match still skips everything this gate needs to skip.
 SKIP_DIR_PATTERNS = {
     "model",
     "models",
@@ -196,8 +201,7 @@ MAX_FILE_SIZE = 2 * 1024 * 1024
 def should_skip_dir(d: str) -> bool:
     if d in SKIP_DIRS:
         return True
-    dl = d.lower()
-    return any(p in dl for p in SKIP_DIR_PATTERNS)
+    return d.lower() in SKIP_DIR_PATTERNS
 
 
 def _is_own_source(filepath: str) -> bool:

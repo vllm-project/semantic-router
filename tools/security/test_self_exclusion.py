@@ -66,6 +66,24 @@ class TestASTScannerSelfExclusion(unittest.TestCase):
 
 
 class TestRegexScannerSelfExclusion(unittest.TestCase):
+    def test_skip_dir_matches_whole_names_only(self):
+        # Both scanners must skip only whole weight/build directory names,
+        # never tracked source trees that merely contain "model" etc (#7575).
+        for scanner in (ast_scanner, regex_scanner):
+            with self.subTest(scanner=scanner.__name__):
+                for dirname in ("model", "models", "weights", "onnx", "target"):
+                    self.assertTrue(scanner.should_skip_dir(dirname))
+                    self.assertTrue(scanner.should_skip_dir(dirname.upper()))
+                for dirname in (
+                    "modelservice",
+                    "model-runtime",
+                    "modelpricing",
+                    "onnxruntime",
+                    "tiny-model",
+                    "pii_model_fine_tuning_lora",
+                ):
+                    self.assertFalse(scanner.should_skip_dir(dirname))
+
     def test_local_ignored_workspaces_are_excluded(self):
         for dirname in LOCAL_IGNORED_DIRS:
             with self.subTest(dirname=dirname):

@@ -87,6 +87,40 @@ def fetch_payload(url):
             {finding.category for finding in result.findings},
         )
 
+    def test_should_skip_dir_matches_weight_dirs_by_whole_name(self):
+        # Weight/checkpoint directories are skipped only when the whole name
+        # matches; a source tree whose name merely contains "model" must be
+        # scanned (#7575).
+        for dirname in (
+            "model",
+            "models",
+            "weights",
+            "checkpoint",
+            "onnx",
+            "safetensors",
+            "target",
+            "site-packages",
+        ):
+            with self.subTest(dirname=dirname):
+                self.assertTrue(SCANNER.should_skip_dir(dirname))
+                self.assertTrue(SCANNER.should_skip_dir(dirname.upper()))
+
+    def test_should_skip_dir_does_not_skip_tracked_source_names(self):
+        for dirname in (
+            "modelservice",
+            "model-runtime",
+            "modelpricing",
+            "model_embeddings",
+            "onnxruntime",
+            "tiny-model",
+            "model-catalog",
+            "lora_model",
+            "mmbert_32k",
+            "pii_model_fine_tuning_lora",
+        ):
+            with self.subTest(dirname=dirname):
+                self.assertFalse(SCANNER.should_skip_dir(dirname))
+
 
 if __name__ == "__main__":
     unittest.main()
