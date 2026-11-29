@@ -423,6 +423,11 @@ The chart passes the mode to the Router (`-gateway=standalone` or
 `-gateway=extproc`); `vllm-sr serve --target kubernetes --gateway ...` writes
 the same value.
 
+The primary Service rejects duplicate port and protocol pairs, including an
+overlap between `service.api.port` and a standalone listener or the ext_proc
+Service port. `service.api.targetPort` remains the Router container port and
+can differ from the Service port.
+
 **Listener TLS.** A standalone listener serves TLS when its `tls` names a
 certificate and key. Put them in a `kubernetes.io/tls` Secret and set
 `gateway.tls.secretName`; the chart mounts it at `/app/config/certs`, so the
