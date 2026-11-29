@@ -102,7 +102,10 @@ def _run_service_commands(
     stdout_chunks: list[str] = []
     stderr_chunks: list[str] = []
 
+    reused_bench = False
     for index, cmd in enumerate(commands):
+        if reused_bench and index < len(commands) - 1:
+            continue
         log.debug(f"Container command: {' '.join(cmd)}")
         try:
             result = subprocess.run(
@@ -124,6 +127,7 @@ def _run_service_commands(
                 except (ValueError, subprocess.SubprocessError) as reconciliation_error:
                     return (1, "\n".join(stdout_chunks), str(reconciliation_error))
                 if action == "reuse":
+                    reused_bench = True
                     log.info(
                         "Reusing the independent sr-bench service; active runs continue"
                     )

@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import logging
 import os
 import signal
 import threading
@@ -45,6 +46,8 @@ from .replay_validation import ReplayEligibilityError
 from .report import compare, make_report
 from .run_options import run_options
 from .store import Store
+from . import workload_routes
+from .workload_store import WorkloadStore
 
 PREFIX = "/api/sr-bench/v1"
 DEFAULT_STORE = Path.home() / ".local" / "share" / "vllm-sr" / "sr-bench"
@@ -85,8 +88,16 @@ def datasets(store):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, store, token=None, store_identity=None):
+    def __init__(
+        self,
+        address,
+        store,
+        token=None,
+        store_identity=None,
+        workloads=None,
+    ):
         self.store = store
+        self.workloads = workloads
         self.engine = Engine(store)
         self.experiments = Experiments(store)
         self.datasets = DatasetReader(store.root)
@@ -298,6 +309,10 @@ class Handler(BaseHTTPRequestHandler):
                 method == "DELETE" or (method == "POST" and route != ["comparisons"])
             ):
                 raise PermissionError("Write access is required")
+            if route[0] == "workloads":
+                return workload_routes.workloads(
+                    self, method, route, actor, parsed.query
+                )
             if (
                 route in (["replay-options"], ["comparison-options"])
                 and method == "GET"
@@ -706,7 +721,23 @@ def serve(store=DEFAULT_STORE, host="127.0.0.1", port=8090, store_identity=None)
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     except (BlockingIOError, OSError):
         raise ValueError("A service already owns this store") from None
-    server = Server((host, port), Store(root), token, store_identity)
+    workload_dsn = os.environ.get("SR_WORKLOAD_DATABASE_URL")
+    workloads = None
+    if workload_dsn:
+        try:
+            workloads = WorkloadStore(workload_dsn)
+        except Exception as exc:
+            logging.getLogger(__name__).error(
+                "Capture storage setup failed (%s). Check Postgres and restart sr-bench.",
+                type(exc).__name__,
+            )
+    server = Server(
+        (host, port),
+        Store(root),
+        token,
+        store_identity,
+        workloads,
+    )
     (root / "service.json").write_text(
         json.dumps(
             {"pid": os.getpid(), "url": f"http://{host}:{port}", "version": VERSION}

@@ -79,8 +79,10 @@ from cli.sr_bench_runtime import (
     bench_command_identity,
     dashboard_bench_env,
     prepare_bench_runtime,
+    with_workload_database,
 )
 from cli.storage_secrets import (
+    POSTGRES_PASSWORD_ENV,
     STORAGE_SECRET_ENV_NAMES,
     load_storage_secrets,
     storage_secret_env,
@@ -165,7 +167,15 @@ def container_start_vllm_sr(
         dashboard=not minimal and (services is None or "dashboard" in services),
     )
     router_secret_values.update(router_credential)
-    bench_runtime = None if minimal else prepare_bench_runtime(config_dir, stack_layout)
+    bench_runtime = (
+        None
+        if minimal
+        else with_workload_database(
+            prepare_bench_runtime(config_dir, stack_layout),
+            stack_layout,
+            router_secret_values.get(POSTGRES_PASSWORD_ENV),
+        )
+    )
     if runs_envoy(gateway):
         _render_split_envoy_config(
             runtime_paths["effective_config_path"],
@@ -780,8 +790,17 @@ def _build_bench_runtime_spec(
             "--port",
             "8090",
         ],
+        start_immediately=not bench.managed_workload_db,
         inherited_env_keys=set(worker_env),
     )
+    network_commands = ()
+    if bench.managed_workload_db:
+        network_commands = router_data_network_commands(
+            runtime,
+            stack_layout.sr_bench_container_name,
+            stack_layout.data_network_name,
+            start_now=True,
+        )
     cmd[2:2] = ["--user", f"{os.getuid()}:{os.getgid()}"]
     identity = bench_command_identity(cmd, bench.secrets)
     cmd[2:2] = ["--label", f"{BENCH_IDENTITY_LABEL}={identity}"]
@@ -803,7 +822,11 @@ def _build_bench_runtime_spec(
         "-c",
         probe,
     ]
-    return ("sr-bench", stack_layout.sr_bench_container_name, (cmd, health))
+    return (
+        "sr-bench",
+        stack_layout.sr_bench_container_name,
+        (cmd, *network_commands, health),
+    )
 
 
 def _recipe_env_binding_names(common_env: dict[str, str]) -> set[str]:

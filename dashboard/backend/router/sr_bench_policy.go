@@ -25,6 +25,14 @@ func srBenchRouteContracts() []auth.RouteContract {
 	} {
 		contracts = append(contracts, read(path))
 	}
+	contracts = append(contracts,
+		read("/workloads/status"),
+		write("/workloads/projects/{id}/retention", "srbench.workload.retention.set"),
+		write("/workloads/projects/{id}/delete", "srbench.workload.project.delete"),
+		auth.Route(base+"/workloads/projects",
+			auth.ReadPolicy(http.MethodGet, auth.PermEvalRead, auth.SensitivitySensitive, auth.ResourceOwnerEvaluation),
+			auth.MutationPolicy(http.MethodPost, auth.PermEvalWrite, "srbench.workload.project.create", auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 8<<20)),
+	)
 	for _, path := range []string{"/plans", "/replays", "/datasets/compose"} {
 		contracts = append(contracts, write(path, "srbench.write"))
 	}

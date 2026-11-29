@@ -125,6 +125,7 @@ def provision_storage_backends(
     *,
     state_root_dir: str,
     routing: bool = True,
+    workloads: bool = False,
 ) -> set[str]:
     """Detect which storage backends the config requires and start them.
 
@@ -133,6 +134,8 @@ def provision_storage_backends(
     whether the stack can run the routing pipeline (see detect_required_backends).
     """
     required = detect_required_backends(config, stack_layout, routing=routing)
+    if workloads:
+        required.add("postgres")
     return start_storage_backends(
         required,
         stack_layout,
