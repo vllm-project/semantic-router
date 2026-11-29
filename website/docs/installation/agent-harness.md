@@ -188,7 +188,9 @@ It then reports three checks, each on its own line:
   the line names the model that gave it.
 - `Streamed tool loop`: a streamed tool call, then the answer once its result
   goes back, as the harness sends them. A stream that ends in an error fails
-  it, and the check runs only after the basic reply passed.
+  it, and the check runs only after the basic reply passed. A model that
+  answers without calling the tool leaves the loop `not tested`, a warning
+  rather than a pass.
 
 On a failure the line says what failed in words: a key the gateway refused, no
 connection at that address, or no answer in time. Only the listener's own
