@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -79,6 +80,13 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	setResponseContentType(response, "application/json")
 	if warnings, ok := bufferedWarnings(ctx); ok {
 		setResponseBodyHeaderOverwrite(response, headers.VSRWarnings, warnings)
+	}
+	if ctx != nil && ctx.LooperStreamingActive && !ctx.LooperUsageSettled {
+		settleErr := err
+		if settleErr == nil {
+			settleErr = fmt.Errorf("upstream_error_%d", ctx.UpstreamStatusCode)
+		}
+		r.settleAbortedLooperStreamingUsage(ctx, settleErr)
 	}
 	r.attachRouterReplayResponse(ctx, translated.Body, true)
 	return response
