@@ -1,7 +1,7 @@
 ---
 slug: hiroute-local-d3
-title: "Routine Work Stays Local, Hard Turns Go to the Cloud"
-description: "A small HiRoute integration demo using local Decision 3.0 and Qwen3.8-27B with Qwen4-Max for harder turns."
+title: "Using the d3 Decision Model in HiRoute for Turn-by-Turn Agent Routing"
+description: "Apply the d3 decision model through System One in HiRoute to route agent turns between local Qwen3.8-27B and cloud Qwen4-Max."
 authors:
   - name: Jinyu Zhou
     title: Core maintainer of vLLM Semantic Router
@@ -28,8 +28,8 @@ The reason I wanted to try this is that most of what a coding agent does is not 
 The decision is the part of this that is easy to overlook. Something has to look at every turn and decide where it goes, and if that job is given to a large model behind an API, then every turn has already left your machine before anything has decided whether it should. You would also be paying for a round trip just to find out that the next step is an `ls`. For the arrangement to make sense, the decision model has to run locally as well, and it has to be fast and cheap enough that asking it on every turn is not a burden.
 
 <ArticleVideo
-  src="https://hiroute.ai/media/hiroute-vllm-sr-d3-en.mp4"
-  poster="https://hiroute.ai/media/hiroute-vllm-sr-d3-en-poster.jpg"
+  src="/videos/hiroute-local-d3/d3-hiroute-demo.mp4"
+  poster="/img/blog/hiroute-local-d3/demo-poster.jpg"
   title="vLLM Semantic Router d3 as HiRoute’s decision model"
   landscape
 >
