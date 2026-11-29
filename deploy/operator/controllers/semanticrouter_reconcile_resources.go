@@ -38,18 +38,13 @@ import (
 )
 
 func (r *SemanticRouterReconciler) reconcileServiceAccount(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
-	if sr.Spec.ServiceAccount.Create == nil || !*sr.Spec.ServiceAccount.Create {
+	if !createsServiceAccount(sr) {
 		return nil
-	}
-
-	saName := sr.Spec.ServiceAccount.Name
-	if saName == "" {
-		saName = sr.Name
 	}
 
 	sa := &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        saName,
+			Name:        serviceAccountName(sr),
 			Namespace:   sr.Namespace,
 			Annotations: sr.Spec.ServiceAccount.Annotations,
 		},
