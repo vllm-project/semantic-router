@@ -46,7 +46,9 @@ See the [release note](../release-notes/standalone-mode).
 
 ## What a standalone Router does
 
-- **Listeners:** each entry of `listeners` is served with HTTP/1.1 and HTTP/2
+- **Listeners:** a standalone Router needs at least one, and a config without
+  any fails `vllm-sr config validate` as it fails the start. Each entry of
+  `listeners` is served with HTTP/1.1 and HTTP/2
   (h2c in cleartext). Its `timeout` bounds reading a request, so a client that
   stops sending its body gets 408, and how long an idle connection stays open;
   it does not bound a response the backend is still streaming. A request body
@@ -79,6 +81,25 @@ See the [release note](../release-notes/standalone-mode).
         cert_file: certs/tls.crt
         key_file: certs/tls.key
   ```
+
+  For automatic renewal with `vllm-sr serve --target docker`, place the
+  certificate and key in dedicated directories and list their exact parent
+  directories in `VLLM_SR_LISTENER_TLS_DIRS` on the host. Use `:` to separate
+  multiple directories on Linux, macOS, and WSL. Relative directory entries
+  resolve from the source config's directory.
+
+  ```bash
+  VLLM_SR_LISTENER_TLS_DIRS=/etc/vllm-sr/certs:/etc/vllm-sr/keys \
+    vllm-sr serve --target docker --gateway standalone --config config.yaml
+  ```
+
+  The Router can read the entire contents of each mounted directory. The
+  `:z` mount option recursively relabels those directories on SELinux hosts.
+  Keep the directories in place and ensure the Router can read the renewed
+  files. Files outside the listed directories, certificate or key symlinks,
+  and files directly under a filesystem root use per-file mounts. Older Router
+  images always use per-file mounts. Restart the stack after an atomic
+  replacement of any file on a per-file mount.
 
 - **The edge's trust boundary:** two kinds of client-sent headers never reach
   routing or a backend:
@@ -234,6 +255,11 @@ lifecycle:
   `standalone_drain_incomplete` with how many (`in_flight`); they are cut when
   the Router exits. A drain whose requests all finished logs
   `standalone_drain_completed` with its duration.
+- Trace spans still queued after the drain get at most 2 s to reach the
+  tracing collector. Spans it has not taken by then, as when nothing answers
+  at `global.services.observability.tracing.exporter.endpoint`, are dropped
+  with a `tracing_flush_abandoned` warning, so an unreachable collector does
+  not hold a stopping Router.
 - Only standalone mode honors `drain_timeout_seconds`: behind Envoy, Envoy
   drains the client connections, and a config that sets it fails to load with
   `--gateway extproc`.

@@ -28,6 +28,11 @@ const (
 	// to /v1/images/generations, and the generated image is decoded back into
 	// the protocol-neutral GeneratedImage output item.
 	OpenAIImagesV1 WireFormat = "openai.images.v1"
+	// OpenAISpeechV1 is the OpenAI Speech API dialect (POST /v1/audio/speech)
+	// served by TTS backends such as vLLM-Omni. It is a sink dialect: the
+	// router reads the input text and forwards the other request fields, and
+	// the audio response bypasses the neutral response.
+	OpenAISpeechV1 WireFormat = "openai.speech.v1"
 )
 
 // APIName is the API a wire format serves, as clients and operators call it;
@@ -59,10 +64,10 @@ const (
 
 type ContentKind string
 
-// ReasoningScope preserves whether a provider exposed full reasoning text or
-// a user-facing summary. An empty scope means the source format did not make
-// that distinction; codecs must not guess that unspecified reasoning is a
-// summary.
+// ReasoningScope preserves whether a provider exposed full reasoning text,
+// a user-facing summary, or opaque redacted state. An empty scope means the
+// source format did not make that distinction; codecs must not guess that
+// unspecified reasoning is a summary.
 type ReasoningScope string
 
 const (
@@ -80,11 +85,19 @@ const (
 	// image supplied as model input, while this kind preserves the lifecycle of
 	// a model-hosted image generation tool.
 	ContentGeneratedImage ContentKind = "generated_image"
+	// ContentServerTool is a call or a result of a tool the provider runs
+	// itself, such as Anthropic's web search. Raw holds the block as the
+	// provider wrote it, which only the same wire format can carry.
+	ContentServerTool ContentKind = "server_tool"
 )
 
 const (
 	ReasoningScopeText    ReasoningScope = "text"
 	ReasoningScopeSummary ReasoningScope = "summary"
+	// ReasoningScopeRedacted marks opaque reasoning that the provider hid. Its
+	// payload lives in Signature and has no text-only approximation, so only a
+	// wire format that can carry the same opacity may accept it.
+	ReasoningScopeRedacted ReasoningScope = "redacted"
 )
 
 // Content is one ordered semantic block. Fields are closed by Kind. Data and
@@ -108,6 +121,10 @@ type Content struct {
 	// ReasoningDetail is a typed continuity block, distinct from display text.
 	// Its identity and opaque payload must survive routing and tool turns.
 	ReasoningDetail *ReasoningDetail
+	// Raw is a ContentServerTool block as written, and for text the
+	// citations a server tool attached to it, as a JSON array. Neither has a
+	// neutral form, so only the wire format they came from carries them.
+	Raw json.RawMessage `json:",omitempty"`
 }
 
 // CacheDirective marks a request block or tool definition as an explicit
@@ -152,10 +169,10 @@ type InstructionBlock struct {
 	Content []Content
 	Name    string // Chat Completions participant name; formats without one drop it.
 	// Position is how many conversation messages came before the instruction
-	// where the client sent it, zero for one that leads the conversation. Chat
-	// Completions and Responses decoding read a system or developer message
-	// anywhere as an instruction and record it here. Code that inserts or
-	// removes conversation messages keeps it with InsertMessages and
+	// where the client sent it, zero for one that leads the conversation.
+	// Chat and Responses decoding keep later instructions in Messages; an
+	// instruction explicitly positioned here is also supported by the system
+	// message projection. Code that inserts or removes messages keeps it with InsertMessages and
 	// KeepInstructionPositions. It is not a wire field.
 	Position int `json:",omitempty"`
 }
@@ -196,6 +213,10 @@ type ToolKind string
 
 const ToolKindCustom ToolKind = "custom"
 
+// ToolKindServer is a tool its provider defines, such as Anthropic's
+// web_search_20250305. Raw holds the definition as the client sent it.
+const ToolKindServer ToolKind = "server"
+
 type Tool struct {
 	Kind        ToolKind
 	Name        string
@@ -209,6 +230,8 @@ type Tool struct {
 	// namespace came from. Name holds the flat name every backend receives.
 	Namespace string
 	LocalName string
+	// Raw is a ToolKindServer definition as sent, in the source wire format.
+	Raw json.RawMessage `json:",omitempty"`
 }
 
 type CustomToolFormat struct {
@@ -301,12 +324,15 @@ type TrustedMetadata struct {
 }
 
 type Request struct {
-	Generation        uint64
-	Model             string
-	Instructions      []InstructionBlock
-	Messages          []Message
-	Tools             []Tool
-	ImageGeneration   *ImageGenerationOptions
+	Generation      uint64
+	Model           string
+	Instructions    []InstructionBlock
+	Messages        []Message
+	Tools           []Tool
+	ImageGeneration *ImageGenerationOptions
+	// SpeechGeneration is set for a Speech API request. Its presence requires
+	// CapabilitySpeechGeneration. The text to speak is the last user message.
+	SpeechGeneration  *SpeechGenerationOptions
 	ToolChoice        ToolChoice
 	ParallelToolCalls *bool
 	CandidateCount    *int64
@@ -352,6 +378,14 @@ type Request struct {
 	// PromptCacheKey is an OpenAI cache-routing hint. It never changes model
 	// output, but targets that cannot carry it must reject it, not drop it.
 	PromptCacheKey string
+	// ExtensionFields holds operator-whitelisted top-level request members
+	// the wire format does not declare (Policy.AllowedRequestExtensions),
+	// captured opaquely at ingress. Same-format dispatch merges them back;
+	// crossing formats drops them with a diagnostic. The Router never
+	// interprets their values.
+	ExtensionFields map[string]json.RawMessage
+	// ExtensionFieldsFormat is the wire format the members were captured from.
+	ExtensionFieldsFormat WireFormat
 	// ToolNameOrigins is decode state that no wire carries. A request that
 	// flattened a Responses namespace keeps where each tool name came from, so
 	// retained history prepended later is checked against the same names.

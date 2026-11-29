@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
@@ -18,6 +19,10 @@ const systemOneSignalErrorPrefix = "systemone_"
 // unreadToolResult is why a rule that reads the tool results read only part
 // of them: a tool result held content the Router cannot read as text.
 const unreadToolResult = "unreadable_tool_result"
+
+// unreadUserContent is why a text-only jailbreak projection left part of a
+// user message unread.
+const unreadUserContent = "unreadable_user_content"
 
 // unreadImage is why a rule that reads the images read only part of them: an
 // image no decision model decodes, such as a remote URL or a GIF.
@@ -85,9 +90,25 @@ type ConversationTurn struct {
 // a tool result held content that is not text, which toolResults leaves out,
 // and imagesIncomplete whether an image is one no decision model decodes,
 // which images leaves out.
+// tailCap keeps the last limit bytes of s behind a truncation marker. A
+// limit of 0, the config default, keeps s whole. The cut backs onto a rune
+// start: a mid-rune cut would read U+FFFD at the seam.
+func tailCap(s string, limit int) string {
+	if limit <= 0 || len(s) <= limit {
+		return s
+	}
+	const marker = "[state truncated] "
+	for len(s)-limit < len(s) && !utf8.RuneStart(s[len(s)-limit]) {
+		limit--
+	}
+	return marker + s[len(s)-limit:]
+}
+
 type systemOneReading struct {
 	request               string
+	requestIncomplete     bool
 	history               []string
+	historyIncomplete     bool
 	turns                 []ConversationTurn
 	toolResults           []string
 	toolResultsIncomplete bool
@@ -117,16 +138,17 @@ func (r systemOneReading) previousAnswer() string {
 func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request {
 	input := rule.Input
 	if !input.ReadsRequest() {
-		return modelservice.Request{State: strings.Join(r.besidesRequest(input), "\n\n")}
+		return modelservice.Request{State: tailCap(strings.Join(r.besidesRequest(input), "\n\n"), input.MaxStateBytes)}
 	}
 	if request, ok := r.spanScan(rule); ok {
 		return request
 	}
 	parts := map[string]string{}
 	add := func(name, text string) {
-		if strings.TrimSpace(text) != "" {
-			parts[name] = text
+		if strings.TrimSpace(text) == "" {
+			return
 		}
+		parts[name] = tailCap(text, input.MaxStateBytes)
 	}
 	if input.History {
 		add("history", strings.Join(r.history, "\n\n"))
@@ -151,7 +173,7 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 	if input.Answer {
 		add("answer", r.answer)
 	}
-	request := modelservice.Request{State: r.request}
+	request := modelservice.Request{State: tailCap(r.request, input.MaxStateBytes)}
 	if len(parts) > 0 {
 		add("request", r.request)
 		request = modelservice.Request{Parts: parts}
@@ -224,12 +246,13 @@ func (r systemOneReading) hasInput(rule config.SystemOneRule) bool {
 }
 
 // unread is why a full-coverage rule misses part of its input, which it then
-// resolves as on_unscanned says: a tool result it cannot read as text, or an
-// image no decision model decodes. It is empty when the rule reads it all.
+// resolves as on_unscanned says. Only the input the rule reads counts.
 func (r systemOneReading) unread(rule config.SystemOneRule) string {
 	switch {
 	case !rule.FullCoverage():
 		return ""
+	case r.requestIncomplete && rule.Input.ReadsRequest(), r.historyIncomplete && rule.Input.History:
+		return unreadUserContent
 	case r.toolResultsIncomplete && rule.Input.ToolResults:
 		return unreadToolResult
 	case r.imagesIncomplete && rule.Input.Image:
@@ -276,10 +299,14 @@ func (a askedRule) questionID() string {
 // systemOneCall is the rules a stage asks one deployment about one state.
 // requestAlone is whether that state is the request text and nothing else.
 type systemOneCall struct {
-	deployment   string
-	request      modelservice.Request
-	rules        []askedRule
-	requestAlone bool
+	deployment string
+	// fallbackChain includes the primary and is set for configured System One
+	// signals only. For these calls, request keeps the rule's input before any
+	// deployment's routing view is applied.
+	fallbackChain []string
+	request       modelservice.Request
+	rules         []askedRule
+	requestAlone  bool
 	// scan is the guard scan a window call reads a window of, and window
 	// that window's index.
 	scan   *guardScan
@@ -308,6 +335,10 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 		}
 		asked.unread = reading.unread(asked.rule)
 		deployment := c.Config.SystemOneRuleDeployment(asked.rule)
+		var chain []string
+		if asked.signalType == config.SignalTypeSystemOne && len(c.Config.ModelDeployments[deployment].Fallbacks) != 0 {
+			chain = c.Config.DecisionDeploymentChain(deployment)
+		}
 		state := reading.state(asked.rule)
 		switch {
 		case guardScanned(asked):
@@ -315,15 +346,17 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 				scan.rules = append(scan.rules, asked)
 				continue
 			}
-		case !asked.rule.FullCoverage():
+		case len(chain) == 0 && !asked.rule.FullCoverage():
 			budget, headShare := c.routingViewBudget(deployment)
 			state = boundedState(state, budget, headShare)
 		}
 		index := slices.IndexFunc(calls, func(call *systemOneCall) bool {
-			return call.scan == nil && call.deployment == deployment && sameState(call.request, state)
+			return call.scan == nil && call.deployment == deployment && sameState(call.request, state) &&
+				(len(call.fallbackChain) > 0) == (len(chain) > 0) &&
+				(len(chain) == 0 || call.rules[0].rule.FullCoverage() == asked.rule.FullCoverage())
 		})
 		if index < 0 {
-			calls = append(calls, &systemOneCall{deployment: deployment, request: state, requestAlone: state.Parts == nil && state.State == reading.request})
+			calls = append(calls, &systemOneCall{deployment: deployment, fallbackChain: chain, request: state, requestAlone: state.Parts == nil && state.State == reading.request})
 			index = len(calls) - 1
 		}
 		calls[index].rules = append(calls[index].rules, asked)
@@ -421,8 +454,8 @@ func newResponseSignalResults() *SignalResults {
 }
 
 // askSystemOneRules asks rules about reading. Rules read only the images a
-// decision model decodes. A rule whose tool results hold no text at all, only
-// content it cannot read, is not asked and resolves as its on_unscanned says.
+// decision model decodes. A rule with only unreadable input is not asked and
+// resolves as its on_unscanned says.
 func (c *Classifier) askSystemOneRules(ctx context.Context, results *SignalResults, mu *sync.Mutex, rules []askedRule, reading systemOneReading) {
 	reading.images, reading.imagesIncomplete = decodedImages(reading.images)
 	reading.videos, reading.videosIncomplete = decodedVideos(reading.videos)
@@ -520,24 +553,8 @@ func (c *Classifier) sendCall(ctx context.Context, call *systemOneCall) (modelse
 	request := call.request
 	request.MaxTokens = c.Config.ModelDeployments[deployment].ScanBudget()
 	request.Questions = callQuestions(rules)
-	remote := c.Config.IsSystemOneDeployment(deployment)
 	started := time.Now()
-	// Each attempt has the rules' timeout of its own: a request that waits
-	// for capacity (on_signal_overload) waits within the stage's deadline.
-	response, waited, err := c.askUntilCapacity(ctx, deployment, func(asking context.Context) (modelservice.Response, error) {
-		callCtx, cancel := systemOneCallContext(asking, rules, remote, c.Config.ModelDeployments[deployment].CallTimeout())
-		defer cancel()
-		if remote {
-			return askSystemOneDeployment(callCtx, c.systemOne(), deployment, request)
-		}
-		if card, ok := c.decisionTaskCard(deployment); ok {
-			return modelservice.ExecuteQuestions(callCtx, c.decider(), deployment, card, request)
-		}
-		if c.models != nil && c.models.runtime != nil && c.models.runtime.Services() != nil {
-			return modelservice.Response{}, modelservice.ErrUnavailable
-		}
-		return c.decider().Decide(callCtx, deployment, request)
-	})
+	response, waited, err := c.sendSystemOneQuestions(ctx, call, request)
 	if waited && call.scan != nil {
 		call.scan.markWaited(err == nil)
 	}
@@ -545,6 +562,35 @@ func (c *Classifier) sendCall(ctx context.Context, call *systemOneCall) (modelse
 		modelservice.RecordUnknown(deployment, modelservice.ErrorReason(err), len(rules))
 	}
 	return response, time.Since(started).Seconds(), err
+}
+
+func (c *Classifier) sendSystemOneQuestions(ctx context.Context, call *systemOneCall, request modelservice.Request) (modelservice.Response, bool, error) {
+	if len(call.fallbackChain) > 0 {
+		response, err := c.sendSystemOneFailover(ctx, call, request)
+		return response, false, err
+	}
+	deployment := call.deployment
+	remote := c.Config.IsSystemOneDeployment(deployment)
+	// Each attempt has the rules' timeout of its own: a request that waits
+	// for capacity (on_signal_overload) waits within the stage's deadline.
+	return c.askUntilCapacity(ctx, deployment, func(asking context.Context) (modelservice.Response, error) {
+		callCtx, cancel := systemOneCallContext(asking, call.rules, remote, c.Config.ModelDeployments[deployment].CallTimeout())
+		defer cancel()
+		return c.askDecisionDeployment(callCtx, deployment, request)
+	})
+}
+
+func (c *Classifier) askDecisionDeployment(ctx context.Context, deployment string, request modelservice.Request) (modelservice.Response, error) {
+	if c.Config.IsSystemOneDeployment(deployment) {
+		return askSystemOneDeployment(ctx, c.systemOne(), deployment, request)
+	}
+	if card, ok := c.decisionTaskCard(deployment); ok {
+		return modelservice.ExecuteQuestions(ctx, c.decider(), deployment, card, request)
+	}
+	if c.models != nil && c.models.runtime != nil && c.models.runtime.Services() != nil {
+		return modelservice.Response{}, modelservice.ErrUnavailable
+	}
+	return c.decider().Decide(ctx, deployment, request)
 }
 
 // answersGivenUp reports a call cancelled because its answers are no longer
@@ -600,11 +646,20 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resp
 			continue
 		}
 		c.recordGuardRead(results, asked, true)
-		if asked.unread != "" && c.resolveUnread(results, asked, deployment, asked.unread) {
+		if c.resolveUnreadCall(results, asked, deployment, answer) {
 			continue
 		}
 		c.applyRuleAnswer(results, asked, answer)
 	}
+}
+
+// resolveUnreadCall preserves a positive verdict on the text that was read,
+// just as a matching window decides a longer guard scan.
+func (c *Classifier) resolveUnreadCall(results *SignalResults, asked askedRule, deployment string, answer modelservice.Answer) bool {
+	if asked.unread == "" || (guardScanned(asked) && answer.InputCoverage == "complete" && decidedBy(asked, []windowAnswer{{answer: answer}})) {
+		return false
+	}
+	return c.resolveUnread(results, asked, deployment, asked.unread)
 }
 
 // recordGuardRead counts the coverage of a guard rule that read its input
@@ -693,7 +748,7 @@ func mergeReads(reads, more []string) []string {
 // read the whole input.
 func unscanned(reason string) bool {
 	switch reason {
-	case "scan_budget_exceeded", "input_coverage_unknown", "max_length_exceeded", "partial_scan", unreadToolResult, unreadImage:
+	case "scan_budget_exceeded", "input_coverage_unknown", "max_length_exceeded", "partial_scan", unreadToolResult, unreadUserContent, unreadImage:
 		return true
 	}
 	return false

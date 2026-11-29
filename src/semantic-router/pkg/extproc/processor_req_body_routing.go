@@ -42,6 +42,10 @@ type providerDispatch struct {
 	targetFormat   llmprotocol.WireFormat
 	decisionName   string
 	useReasoning   bool
+	// reasoningMode and reasoningEffort are the reasoning the adapted provider
+	// request carries; the mode is empty where the Router wrote none.
+	reasoningMode   string
+	reasoningEffort string
 }
 
 // prepareProviderDispatch is the only point where a neutral request becomes a
@@ -124,10 +128,17 @@ func (r *OpenAIRouter) rejectDispatchCapabilityMismatch(
 		}
 		return err
 	}
-	if err := r.validateDispatchRequirements(&projected, dispatch, ctx); err != nil {
+	if err = r.validateDispatchRequirements(&projected, dispatch, ctx); err != nil {
 		return err
 	}
-	if err := r.providerCapabilityMismatch(backendModel, dispatch.targetFormat, llmprotocol.RequiredCapabilities(projected)); err != nil {
+	err = r.providerCapabilityMismatch(backendModel, dispatch.targetFormat, llmprotocol.RequiredCapabilities(projected))
+	if err == nil {
+		// Runs after request plugins, so a request_params cap on n still applies.
+		err = protocolcodec.RequireStreamableCandidates(dispatch.targetFormat, projected)
+		// A Looper run whose every hop this refuses answers the client with it.
+		noteLooperHopRefusal(ctx, err)
+	}
+	if err != nil {
 		var protocolError *llmprotocol.ProtocolError
 		if errors.As(err, &protocolError) && ctx != nil {
 			ctx.ImmediateProtocolError = protocolError
@@ -303,6 +314,8 @@ func wireFormatForModel(apiFormat string) (llmprotocol.WireFormat, error) {
 		return llmprotocol.OpenAIResponsesV1, nil
 	case config.APIFormatImages, "openai.images", string(llmprotocol.OpenAIImagesV1):
 		return llmprotocol.OpenAIImagesV1, nil
+	case config.APIFormatSpeech, "openai.speech", string(llmprotocol.OpenAISpeechV1):
+		return llmprotocol.OpenAISpeechV1, nil
 	default:
 		return "", fmt.Errorf("unsupported API format %q", apiFormat)
 	}
@@ -413,6 +426,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 		common.HeaderMutation = &ext_proc.HeaderMutation{}
 	}
 	appendContentLengthHeader(&common.HeaderMutation.SetHeaders, prepared.byteLength())
+	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = dispatch.reasoningMode, dispatch.reasoningEffort
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
 	}
