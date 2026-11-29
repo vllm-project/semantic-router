@@ -8064,6 +8064,46 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/sr-bench/v1/workloads/projects/{id}/imports/preview": {
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdImportsPreview",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/imports/preview",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.import.preview",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/sr-bench/v1/workloads/projects/{id}/retention": {
       "post": {
         "operationId": "postApiSrBenchV1WorkloadsProjectsIdRetention",

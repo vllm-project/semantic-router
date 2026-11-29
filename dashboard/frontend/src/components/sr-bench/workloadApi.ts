@@ -50,9 +50,28 @@ export const workloadApi = {
     ),
 }
 
+export interface UploadRow {
+  line: number
+  event_id?: string
+  model?: string
+  status: 'replayable' | 'duplicate' | 'rejected' | 'not_replayable'
+  reasons: string[]
+}
+
+export interface UploadPreview {
+  preview_sha256: string
+  counts: Record<UploadRow['status'], number>
+  rows: UploadRow[]
+}
+
 const projectPath = (project: string) => `/workloads/projects/${encodeURIComponent(project)}`
 const post = <T>(path: string, body: unknown, signal?: AbortSignal) =>
   request<T>(path, { method: 'POST', body: JSON.stringify(body), signal })
+
+export const workloadDatasetApi = {
+  preview: (project: string, jsonl: string, signal: AbortSignal) =>
+    post<UploadPreview>(`${projectPath(project)}/imports/preview`, { jsonl }, signal),
+}
 
 export const workloadProjectApi = {
   retention: (project: string, days: number | null) =>

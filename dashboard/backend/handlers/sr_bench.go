@@ -150,6 +150,8 @@ func srBenchRouteMethod(path string) (string, bool) {
 			return http.MethodGet, true
 		case len(parts) == 4 && slices.Contains([]string{"rotate-token", "retention", "delete"}, parts[3]):
 			return http.MethodPost, true
+		case len(parts) == 5 && parts[3] == "imports" && parts[4] == "preview":
+			return http.MethodPost, true
 		}
 	}
 	if len(parts) == 2 && parts[0] == "dataset-preparations" &&

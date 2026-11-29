@@ -8,6 +8,7 @@ import uuid
 from contextlib import contextmanager
 
 from . import workload_contracts as contract
+from .workload_import import review_upload
 from .workload_schema import MIGRATIONS
 
 
@@ -219,3 +220,9 @@ class WorkloadStore:
             "traces": [self._public(row) for row in rows[:limit]],
             "next_cursor": rows[limit - 1]["seq"] if len(rows) > limit else None,
         }
+
+    def preview_upload(self, owner, project_id, text):
+        with self.connection() as db:
+            self._project(db, project_id, owner)
+            preview, _ = review_upload(db, project_id, text)
+            return preview

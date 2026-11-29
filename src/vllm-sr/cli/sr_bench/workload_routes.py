@@ -98,4 +98,8 @@ def workloads(handler, method, route, actor, query):
                 ),
             )
             return
+        if route[3:] == ["imports", "preview"] and method == "POST":
+            body = handler._body_fields({"jsonl"})
+            handler._send(200, store.preview_upload(actor, project, body.get("jsonl")))
+            return
     handler._send(404, {"error": "workload endpoint not found"})
