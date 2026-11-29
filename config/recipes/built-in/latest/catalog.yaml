@@ -23,7 +23,7 @@ defaults:
 assets:
 - id: mom-v1
   bundle: mom-v1
-  sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+  sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 protocols:
 - id: vllm-sr/systemone@1
   display_name: System One
@@ -11708,7 +11708,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 - id: vllm-sr/mom-v1-lite
   display_name: MoM V1 Lite
   description: Prioritizes known cost within task-specific quality bands for tools, reasoning, and economy routing.
@@ -11775,7 +11775,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 - id: vllm-sr/mom-v1-flash
   display_name: MoM V1 Flash
   description: Prioritizes measured first-token or output-token latency within task-specific quality bands.
@@ -11845,7 +11845,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 - id: vllm-sr/mom-v1-ultra
   display_name: MoM V1 Ultra
   description: Combines strict quality selection with bounded review and agent workflows.
@@ -11930,7 +11930,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 - id: vllm-sr/mom-v1-vault
   display_name: MoM V1 Vault
   description: Contains prompt attacks and routes private or sensitive work to the operator-assigned model pools.
@@ -11983,7 +11983,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 benchmarks:
 - id: tiger-ai-lab/mmlu-pro@1.0.0
   display_name: MMLU-Pro
