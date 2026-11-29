@@ -16,9 +16,13 @@ CHART = ROOT / "deploy/helm/semantic-router"
 
 FAKE_HELM = """#!/usr/bin/env bash
 case "$1" in
-  template) exec "$REAL_HELM" "$@" ;;
+  template)
+    printf '%s\\n' "$@" > "$PREFLIGHT_ARGS"
+    exec "$REAL_HELM" "$@" ;;
   list|status) exit 0 ;;
-  install) shift; exec "$REAL_HELM" template "$@" > "$INSTALL_MANIFEST" ;;
+  install)
+    printf '%s\\n' "$@" > "$INSTALL_ARGS"
+    shift; exec "$REAL_HELM" template "$@" > "$INSTALL_MANIFEST" ;;
   *) exit 1 ;;
 esac
 """
@@ -45,6 +49,8 @@ class ProductionImageTests(unittest.TestCase):
         self.set_app_version("latest")
 
         self.manifest = work / "installed.yaml"
+        self.preflight_args = work / "preflight-args.txt"
+        self.install_args = work / "install-args.txt"
         self.kube_calls = work / "kubectl.log"
         for name, contents in (("helm", FAKE_HELM), ("kubectl", FAKE_KUBECTL)):
             executable = self.tools_bin / name
@@ -57,6 +63,8 @@ class ProductionImageTests(unittest.TestCase):
             **os.environ,
             "REAL_HELM": real_helm,
             "INSTALL_MANIFEST": str(self.manifest),
+            "PREFLIGHT_ARGS": str(self.preflight_args),
+            "INSTALL_ARGS": str(self.install_args),
             "KUBECTL_CALLS": str(self.kube_calls),
             "MAKEFLAGS": "",
         }
@@ -98,6 +106,9 @@ class ProductionImageTests(unittest.TestCase):
             "image.tag=v0.4.0",
             "dashboard.image.tag=v0.4.0",
             "image.tag=v0.4.0,safetyGuards.requirePinnedImages=false",
+            'image.tag=v0.4.0,podAnnotations.note="hello world"',
+            'image.tag=v0.4.0,podAnnotations.note="hello world",'
+            "safetyGuards.requirePinnedImages=false",
         ):
             with self.subTest(overrides=overrides):
                 result = self.install(overrides)
@@ -113,6 +124,44 @@ class ProductionImageTests(unittest.TestCase):
         result = self.install("image.tag=v0.4.0,dashboard.image.tag=v0.4.1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_images("v0.4.0", "v0.4.1")
+
+    def test_preserves_quoted_spaces_in_preflight_and_install(self) -> None:
+        for quoted_value in ('"hello world"', "'hello world'"):
+            with self.subTest(quoted_value=quoted_value):
+                result = self.install(
+                    "image.tag=v0.4.0,dashboard.image.tag=v0.4.1,"
+                    f"podAnnotations.note={quoted_value}"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_images("v0.4.0", "v0.4.1")
+                router = next(
+                    doc
+                    for doc in yaml.safe_load_all(self.manifest.read_text())
+                    if doc
+                    and doc["kind"] == "Deployment"
+                    and doc["metadata"]["name"] == "semantic-router"
+                )
+                self.assertEqual(
+                    router["spec"]["template"]["metadata"]["annotations"]["note"],
+                    "hello world",
+                )
+                preflight_args = self.preflight_args.read_text().splitlines()
+                install_args = self.install_args.read_text().splitlines()
+                self.assertEqual(
+                    preflight_args[1:], install_args[1 : install_args.index("--wait")]
+                )
+                self.assertEqual(
+                    [
+                        preflight_args[index + 1]
+                        for index, arg in enumerate(preflight_args)
+                        if arg == "--set"
+                    ],
+                    [
+                        "image.tag=v0.4.0,dashboard.image.tag=v0.4.1,"
+                        "podAnnotations.note=hello world",
+                        "safetyGuards.requirePinnedImages=true",
+                    ],
+                )
 
     def test_versioned_chart_supplies_both_tags(self) -> None:
         self.set_app_version("v0.4.0")

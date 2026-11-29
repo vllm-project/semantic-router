@@ -10,6 +10,8 @@ HELM_NAMESPACE ?= vllm-semantic-router-system
 HELM_CHART_PATH ?= deploy/helm/semantic-router
 HELM_VALUES_FILE ?=
 HELM_SET_VALUES ?=
+# Enforce the production guard separately from the caller's quoted set values.
+HELM_REQUIRE_PINNED_IMAGES ?= false
 HELM_TIMEOUT ?= 10m
 HELM_TEMPLATE_OUTPUT ?= /tmp/semantic-router-helm/default-template.yaml
 HELM_BACKEND_TARGET_VALUES ?= deploy/helm/testdata/backend-target-values.yaml
@@ -119,6 +121,7 @@ helm-template:
 	@helm template $(HELM_RELEASE_NAME) $(HELM_CHART_PATH) \
 		$(if $(HELM_VALUES_FILE),-f $(HELM_VALUES_FILE)) \
 		$(if $(HELM_SET_VALUES),--set $(HELM_SET_VALUES)) \
+		$(if $(filter true,$(HELM_REQUIRE_PINNED_IMAGES)),--set safetyGuards.requirePinnedImages=true) \
 		--namespace $(HELM_NAMESPACE)
 
 helm-ci-setup: ## Prepare Helm repositories and chart dependencies for CI-style validation
@@ -269,6 +272,7 @@ helm-install: _check-k8s
 	@helm install $(HELM_RELEASE_NAME) $(HELM_CHART_PATH) \
 		$(if $(HELM_VALUES_FILE),-f $(HELM_VALUES_FILE)) \
 		$(if $(HELM_SET_VALUES),--set $(HELM_SET_VALUES)) \
+		$(if $(filter true,$(HELM_REQUIRE_PINNED_IMAGES)),--set safetyGuards.requirePinnedImages=true) \
 		--namespace $(HELM_NAMESPACE) \
 		--wait \
 		--timeout $(HELM_TIMEOUT)
@@ -373,12 +377,10 @@ helm-dev:
 helm-prod: ## Deploy with production configuration
 helm-prod:
 	@$(LOG_TARGET)
-	@set -e; \
-	values="$(HELM_CHART_PATH)/values-prod.yaml"; \
-	overrides="$(HELM_SET_VALUES)"; \
-	overrides="$${overrides:+$$overrides,}safetyGuards.requirePinnedImages=true"; \
-	$(MAKE) helm-template HELM_VALUES_FILE="$$values" HELM_SET_VALUES="$$overrides" >/dev/null; \
-	$(MAKE) helm-install HELM_VALUES_FILE="$$values" HELM_SET_VALUES="$$overrides"
+	@$(MAKE) helm-template HELM_VALUES_FILE="$(HELM_CHART_PATH)/values-prod.yaml" \
+		HELM_REQUIRE_PINNED_IMAGES=true >/dev/null
+	@$(MAKE) helm-install HELM_VALUES_FILE="$(HELM_CHART_PATH)/values-prod.yaml" \
+		HELM_REQUIRE_PINNED_IMAGES=true
 
 helm-values: ## Show computed Helm values
 helm-values:
