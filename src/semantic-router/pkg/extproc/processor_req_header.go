@@ -46,6 +46,11 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		span.SetAttributes(run.Attributes()...)
 	}
 	setRequestHeaderSpanAttributes(span, ctx, method, path)
+	// The listener's grant reads the path the client sent, before the
+	// skip-processing opt-out and before any phase rewrites it.
+	if rejected := r.listenerPathRejection(method, clientTarget, ctx); rejected != nil {
+		return rejected, nil
+	}
 	if rejected := r.benchmarkConfigPrecondition(ctx); rejected != nil {
 		return rejected, nil
 	}

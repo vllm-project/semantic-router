@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/apiregistry"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 )
 
 // CodeDuplicateAPI is the load error of an apis map that names one API twice,
@@ -206,6 +207,60 @@ func (l Listener) ServedAPIs() []string {
 		}
 	}
 	return names
+}
+
+// PathGrant answers which models the listener accepts on a request path, as
+// the listener's API answers it (APIPath). With apis, a path of an API it
+// does not serve, or of no API, is not served, and detail names the listener
+// and the APIs it serves. Both gateways apply it to the client's path.
+func (l Listener) PathGrant(path string) (models []string, detail string, served bool) {
+	refuse := func() ([]string, string, bool) {
+		return nil, fmt.Sprintf("listener %q does not serve %s; it serves %s", l.Name, path,
+			strings.Join(l.ServedAPIs(), ", ")), false
+	}
+	api, isAPI := apiregistry.ForPath(path)
+	if !isAPI {
+		if l.APIs == nil {
+			return nil, "", true
+		}
+		return refuse()
+	}
+	entry, ok := l.API(api.Name)
+	if !ok {
+		if l.APIs == nil && api.Name == apiregistry.SystemOne {
+			// The System One API answers its own 404 there, as before.
+			return nil, "", true
+		}
+		return refuse()
+	}
+	return entry.Models, "", true
+}
+
+// ListenerByName is the listener named name, and whether there is one.
+func (c *RouterConfig) ListenerByName(name string) (Listener, bool) {
+	if c == nil {
+		return Listener{}, false
+	}
+	for _, listener := range c.Listeners {
+		if listener.Name == name {
+			return listener, true
+		}
+	}
+	return Listener{}, false
+}
+
+// listenerHeaderReserved refuses name, the header that setting names, when
+// it is x-vsr-listener. The gateway names the listener there, for the Router
+// alone. The generated Envoy listener removes a client's copy of a configured
+// header after it sets that one, which would take the listener's apis off
+// every request, and a setting the Router reads would read the listener's
+// name.
+func listenerHeaderReserved(setting, name string) error {
+	name = strings.TrimSpace(name)
+	if !strings.EqualFold(name, headers.VSRListener) {
+		return nil
+	}
+	return fmt.Errorf("%s %q is reserved: an Envoy gateway names its listener to the Router in that header; name a header the authenticator sets", setting, name)
 }
 
 // LLMModels are the request models the listener's LLM APIs accept, and
