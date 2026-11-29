@@ -48,6 +48,7 @@ from .run_options import run_options
 from .store import Store
 from . import workload_routes
 from .workload_store import WorkloadStore
+from .workload_worker import WorkloadWorker
 
 PREFIX = "/api/sr-bench/v1"
 DEFAULT_STORE = Path.home() / ".local" / "share" / "vllm-sr" / "sr-bench"
@@ -95,6 +96,8 @@ class Server(ThreadingHTTPServer):
         token=None,
         store_identity=None,
         workloads=None,
+        *,
+        enable_workload_execution=True,
     ):
         self.store = store
         self.workloads = workloads
@@ -107,8 +110,17 @@ class Server(ThreadingHTTPServer):
             store_identity or hashlib.sha256(str(store.root).encode()).hexdigest()
         )
         super().__init__(address, Handler)
+        self.workload_worker = (
+            WorkloadWorker(workloads)
+            if workloads and enable_workload_execution
+            else None
+        )
+        if self.workload_worker:
+            self.workload_worker.start()
 
     def shutdown(self):
+        if self.workload_worker:
+            self.workload_worker.close()
         self.preparations.close()
         self.engine.close()
         super().shutdown()
@@ -739,6 +751,7 @@ def serve(store=DEFAULT_STORE, host="127.0.0.1", port=8090, store_identity=None)
         token,
         store_identity,
         workloads,
+        enable_workload_execution=True,
     )
     (root / "service.json").write_text(
         json.dumps(

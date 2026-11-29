@@ -50,9 +50,34 @@ CREATE TABLE IF NOT EXISTS workload_plans (
 INSERT INTO workload_schema(version) VALUES(4) ON CONFLICT DO NOTHING;
 """
 
+EXECUTION_MIGRATION = """
+CREATE TABLE IF NOT EXISTS workload_runs (
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES workload_projects(id) ON DELETE CASCADE,
+ plan_id TEXT NOT NULL REFERENCES workload_plans(id), request_key TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'queued', stop_reason TEXT,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(), started_at TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ UNIQUE(project_id,request_key)
+);
+CREATE TABLE IF NOT EXISTS workload_jobs (
+ id BIGSERIAL PRIMARY KEY, run_id TEXT NOT NULL REFERENCES workload_runs(id) ON DELETE CASCADE,
+ ordinal INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'queued', attempt INTEGER NOT NULL DEFAULT 0,
+ lease_token TEXT, lease_until TIMESTAMPTZ, result JSONB,
+ UNIQUE(run_id,ordinal)
+);
+CREATE INDEX IF NOT EXISTS workload_jobs_claim ON workload_jobs(status,lease_until);
+CREATE TABLE IF NOT EXISTS workload_attempts (
+ id TEXT PRIMARY KEY, job_id BIGINT NOT NULL REFERENCES workload_jobs(id) ON DELETE CASCADE,
+ lease_token TEXT NOT NULL, role TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'dispatched',
+ reservation DOUBLE PRECISION, cost_usd DOUBLE PRECISION, payload JSONB,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(), finished_at TIMESTAMPTZ
+);
+INSERT INTO workload_schema(version) VALUES(5) ON CONFLICT DO NOTHING;
+"""
+
 MIGRATIONS = (
     PROJECT_MIGRATION,
     TRACE_MIGRATION,
     DATASET_MIGRATION,
     PLAN_MIGRATION,
+    EXECUTION_MIGRATION,
 )

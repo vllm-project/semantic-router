@@ -28,7 +28,10 @@ func srBenchRouteContracts() []auth.RouteContract {
 	contracts = append(contracts,
 		read("/workloads/status"),
 		read("/workloads/targets"),
+		read("/workloads/projects/{id}/runs/{runID}"),
 		write("/workloads/projects/{id}/plans", "srbench.workload.plan.create"),
+		auth.ProtectedMutationRoute(base+"/workloads/projects/{id}/runs/{runID}/cancel",
+			auth.PermEvalRun, "srbench.workload.run.cancel", auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 8<<20, http.MethodPost),
 		read("/workloads/projects/{id}/traces"),
 		write("/workloads/projects/{id}/rotate-token", "srbench.workload.token.rotate"),
 		write("/workloads/projects/{id}/retention", "srbench.workload.retention.set"),
@@ -48,7 +51,7 @@ func srBenchRouteContracts() []auth.RouteContract {
 	compare := auth.ReadPolicy(http.MethodPost, auth.PermEvalRead, auth.SensitivitySensitive, auth.ResourceOwnerEvaluation)
 	compare.MaxBodyBytes = 8 << 20
 	contracts = append(contracts, auth.Route(base+"/comparisons", compare))
-	for _, path := range []string{"/runs", "/experiments/{id}/runs"} {
+	for _, path := range []string{"/runs", "/experiments/{id}/runs", "/workloads/projects/{id}/runs"} {
 		create := auth.MutationPolicy(http.MethodPost, auth.PermEvalWrite, "srbench.run.create", auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 8<<20)
 		create.AdditionalPermissions = []string{auth.PermEvalRun}
 		contracts = append(contracts, auth.Route(base+path,

@@ -6,7 +6,7 @@ from urllib.parse import parse_qs
 from .workload_store import EventConflict
 from .workload_execution import WorkloadExecution
 from .workload_plans import freeze, preflight
-from .workload_views import plan_summary, target_summary
+from .workload_views import comparison_page, plan_summary, target_summary
 
 CAPTURE_PATH = "/api/sr-bench/v1/capture/traces"
 
@@ -41,7 +41,7 @@ def workloads(handler, method, route, actor, query):
             200,
             {
                 "enabled": store is not None,
-                "comparison_enabled": True,
+                "comparison_enabled": handler.server.workload_worker is not None,
                 "capture_origin": os.getenv("SR_WORKLOAD_CAPTURE_ORIGIN")
                 or f"http://127.0.0.1:{handler.server.server_port}",
             },
@@ -87,6 +87,9 @@ def workloads(handler, method, route, actor, query):
             body = handler._body_fields({"name"})
             handler._send(200, store.delete_project(actor, project, body.get("name")))
             return
+        if route[3] in {"plans", "runs"} and handler.server.workload_worker is None:
+            handler._send(404, {"error": "Workload comparisons are not available"})
+            return
         execution = WorkloadExecution(store)
         if len(route) == 4 and route[3] == "plans" and method == "POST":
             body = handler._body()
@@ -98,6 +101,44 @@ def workloads(handler, method, route, actor, query):
                 200, {**saved, "plan": plan_summary(plan), "preflight": checks}
             )
             return
+        if len(route) == 4 and route[3] == "runs":
+            if method == "GET":
+                handler._send(200, {"runs": execution.runs(actor, project)})
+                return
+            if method == "POST":
+                body = handler._body_fields({"plan_id", "request_key"})
+                handler._send(
+                    201,
+                    execution.start(
+                        actor, project, body.get("plan_id"), body.get("request_key")
+                    ),
+                )
+                return
+        if len(route) == 5 and route[3] == "plans" and method == "GET":
+            handler._send(200, execution.plan(actor, project, route[4]))
+            return
+        if len(route) >= 5 and route[3] == "runs":
+            if len(route) == 5 and method == "GET":
+                filters = parse_qs(query, keep_blank_values=True, max_num_fields=1)
+                if set(filters) - {"offset"} or any(
+                    len(v) != 1 for v in filters.values()
+                ):
+                    raise ValueError("Unsupported comparison filters")
+                handler._send(
+                    200,
+                    comparison_page(
+                        store,
+                        actor,
+                        project,
+                        route[4],
+                        int(filters.get("offset", ["0"])[0]),
+                    ),
+                )
+                return
+            if len(route) == 6 and route[5] == "cancel" and method == "POST":
+                execution.cancel(actor, project, route[4], include_details=False)
+                handler._send(200, {"cancel_requested": True})
+                return
         if len(route) == 4 and route[3] == "traces" and method == "GET":
             filters = parse_qs(query, keep_blank_values=True, max_num_fields=4)
             if set(filters) - {"before", "limit", "replayable", "q"} or any(

@@ -152,6 +152,16 @@ func srBenchRouteMethod(path string) (string, bool) {
 			return http.MethodPost, true
 		case len(parts) == 4 && parts[3] == "plans":
 			return http.MethodPost, true
+		case len(parts) == 4 && parts[3] == "runs":
+			return "GET, POST", true
+		case len(parts) >= 5 && parts[3] == "runs" && strings.HasPrefix(parts[4], "eval-") &&
+			validSRBenchHexID(strings.TrimPrefix(parts[4], "eval-"), 32):
+			if len(parts) == 5 {
+				return http.MethodGet, true
+			}
+			if len(parts) == 6 && parts[5] == "cancel" {
+				return http.MethodPost, true
+			}
 		case len(parts) == 4 && parts[3] == "datasets":
 			return "GET, POST", true
 		case len(parts) == 5 && parts[3] == "datasets" && strings.HasPrefix(parts[4], "data-") &&

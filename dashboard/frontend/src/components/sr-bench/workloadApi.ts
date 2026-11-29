@@ -157,11 +157,61 @@ export interface ComparisonReview {
   }
 }
 
+export interface WorkloadRun {
+  id: string
+  name: string
+  status: string
+  total: number
+  finished: number
+}
+
+export interface ComparisonArm {
+  status: string
+  final: string | null
+  model: string | null
+  selected_model: string | null
+  decision: string | null
+  latency_s: number | null
+  ttft_s: number | null
+  cost_usd: number | null
+  usage: Record<string, number> | null
+  error: string | null
+}
+
+export interface ComparisonPage extends Omit<WorkloadRun, 'name'> {
+  plan: ComparisonPlan
+  stop_reason: string | null
+  spend: { known_cost_usd: number; unknown_calls: number; calls: number }
+  next_offset: number | null
+  cases: Array<{
+    event_id: string
+    messages: unknown
+    status: string
+    error: string | null
+    quality: { baseline?: number; router?: number; reference?: string } | null
+    arms: { baseline?: ComparisonArm; router?: ComparisonArm }
+  }>
+}
+
 export const workloadComparisonApi = {
   targets: (signal: AbortSignal) =>
     request<{ targets: WorkloadTarget[] }>('/workloads/targets', { signal }),
   review: (project: string, config: ComparisonConfig) =>
     post<ComparisonReview>(`${projectPath(project)}/plans`, config),
+  start: (project: string, planId: string, key: string) =>
+    post<{ id: string }>(`${projectPath(project)}/runs`, { plan_id: planId, request_key: key }),
+  list: (project: string, signal: AbortSignal) =>
+    request<{ runs: WorkloadRun[] }>(`${projectPath(project)}/runs`, { signal }),
+  get: (project: string, id: string, offset: number, signal: AbortSignal) =>
+    request<ComparisonPage>(
+      `${projectPath(project)}/runs/${encodeURIComponent(id)}?offset=${offset}`,
+      { signal },
+    ),
+  cancel: (project: string, id: string) =>
+    post<{ cancel_requested: boolean }>(
+      `${projectPath(project)}/runs/${encodeURIComponent(id)}/cancel`,
+      {},
+    ),
 }
 
 export const workloadProjectApi = {

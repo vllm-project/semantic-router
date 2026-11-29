@@ -187,6 +187,18 @@ class WorkloadStore:
             project = self._project(db, project_id, owner, lock=True)
             if confirmed_name != project["name"]:
                 raise ValueError("Enter the exact project name to delete it")
+            if db.execute(
+                """SELECT 1 FROM workload_runs r
+                WHERE r.project_id=%s AND (r.status IN ('queued','running')
+                   OR EXISTS(SELECT 1 FROM workload_jobs j WHERE j.run_id=r.id AND j.status='running'))
+                LIMIT 1""",
+                (project_id,),
+            ).fetchone():
+                raise ValueError(
+                    "Wait for active evaluations to finish before deleting this project"
+                )
+            db.execute("DELETE FROM workload_runs WHERE project_id=%s", (project_id,))
+            db.execute("DELETE FROM workload_plans WHERE project_id=%s", (project_id,))
             db.execute("DELETE FROM workload_projects WHERE id=%s", (project_id,))
         return {"deleted": True}
 

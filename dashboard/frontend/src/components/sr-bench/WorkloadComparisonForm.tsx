@@ -14,11 +14,17 @@ export default function WorkloadComparisonForm({
   project,
   datasets,
   targets,
+  submit,
+  pending,
+  busy,
   initial,
 }: {
   project: string
   datasets: WorkloadDataset[]
   targets: WorkloadTarget[]
+  submit: (planId: string) => Promise<void>
+  pending: boolean
+  busy: boolean
   initial?: ComparisonPlan
 }) {
   const baselineTargets = targets.filter((target) => target.kind === 'single')
@@ -33,7 +39,7 @@ export default function WorkloadComparisonForm({
 
   async function reviewPlan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (checking) return
+    if (checking || busy || pending) return
     const values = new FormData(event.currentTarget)
     const value = (key: string) => String(values.get(key) ?? '')
     setChecking(true)
@@ -86,7 +92,7 @@ export default function WorkloadComparisonForm({
   return (
     <>
       <form onSubmit={reviewPlan} onChange={() => setReview(undefined)}>
-        <fieldset className={css.datasetFields} disabled={checking}>
+        <fieldset className={css.datasetFields} disabled={checking || busy || pending}>
           <div className={css.comparisonGrid}>
             <label className={css.field}>
               Saved dataset
@@ -311,7 +317,15 @@ export default function WorkloadComparisonForm({
               {check.reachable ? 'Reachable' : 'Unreachable'}
             </p>
           ))}
-          <p>Model calls begin when the reviewed plan is submitted for execution.</p>
+          <button
+            disabled={busy || pending || !review.id}
+            className={styles.primary}
+            onClick={() => {
+              if (review.id) void submit(review.id).then(() => setReview(undefined))
+            }}
+          >
+            Start evaluation
+          </button>
         </div>
       )}
     </>
