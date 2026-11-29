@@ -102,4 +102,49 @@ def workloads(handler, method, route, actor, query):
             body = handler._body_fields({"jsonl"})
             handler._send(200, store.preview_upload(actor, project, body.get("jsonl")))
             return
+        if len(route) == 4 and route[3] == "datasets":
+            if method == "GET":
+                handler._send(200, {"datasets": store.datasets(actor, project)})
+                return
+            if method == "POST":
+                body = handler._body_fields(
+                    {
+                        "name",
+                        "event_ids",
+                        "upload",
+                        "upload_ids",
+                        "preview_sha256",
+                        "references",
+                        "split",
+                    }
+                )
+                handler._send(
+                    201,
+                    store.create_dataset(
+                        actor,
+                        project,
+                        body.get("name"),
+                        body.get("event_ids", []),
+                        upload=body.get("upload"),
+                        upload_ids=body.get("upload_ids"),
+                        preview_sha256=body.get("preview_sha256"),
+                        references=body.get("references"),
+                        split=body.get("split", False),
+                    ),
+                )
+                return
+        if len(route) == 5 and route[3] == "datasets" and method == "GET":
+            filters = parse_qs(query, keep_blank_values=True, max_num_fields=1)
+            if set(filters) - {"offset"} or any(len(v) != 1 for v in filters.values()):
+                raise ValueError("unsupported dataset filters")
+            handler._send(
+                200,
+                store.dataset_preview(
+                    actor,
+                    project,
+                    route[4],
+                    int(filters.get("offset", ["0"])[0]),
+                ),
+            )
+            return
     handler._send(404, {"error": "workload endpoint not found"})

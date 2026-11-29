@@ -150,6 +150,11 @@ func srBenchRouteMethod(path string) (string, bool) {
 			return http.MethodGet, true
 		case len(parts) == 4 && slices.Contains([]string{"rotate-token", "retention", "delete"}, parts[3]):
 			return http.MethodPost, true
+		case len(parts) == 4 && parts[3] == "datasets":
+			return "GET, POST", true
+		case len(parts) == 5 && parts[3] == "datasets" && strings.HasPrefix(parts[4], "data-") &&
+			validSRBenchHexID(strings.TrimPrefix(parts[4], "data-"), 32):
+			return http.MethodGet, true
 		case len(parts) == 5 && parts[3] == "imports" && parts[4] == "preview":
 			return http.MethodPost, true
 		}

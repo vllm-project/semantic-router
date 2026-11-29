@@ -118,6 +118,10 @@ def test_real_sdk_sync_async_stream_capture(tmp_path):
         traces = store.traces(owner, project["id"])["traces"]
         assert len(traces) == 4 and all(t["replayable"] for t in traces)
         assert "not-captured" not in json.dumps(traces)
+        dataset = store.create_dataset(
+            owner, project["id"], "Captured calls", [t["event_id"] for t in traces]
+        )
+        assert dataset["case_count"] == 4
     finally:
         sr_eval.close()
         for server in (service, provider):

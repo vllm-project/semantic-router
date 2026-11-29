@@ -226,3 +226,165 @@ class WorkloadStore:
             self._project(db, project_id, owner)
             preview, _ = review_upload(db, project_id, text)
             return preview
+
+    def create_dataset(
+        self,
+        owner,
+        project_id,
+        name,
+        event_ids,
+        *,
+        upload=None,
+        upload_ids=None,
+        preview_sha256=None,
+        references=None,
+        split=False,
+    ):
+        name = contract.name(name)
+        upload_ids = [] if upload_ids is None else upload_ids
+        references = {} if references is None else references
+        if not isinstance(event_ids, list) or not isinstance(upload_ids, list):
+            raise ValueError("Trace and upload selections must be lists")
+        selection = [*event_ids, *upload_ids]
+        if not 1 <= len(selection) <= contract.MAX_DATASET_CASES:
+            raise ValueError("Select between 1 and 2000 replayable cases")
+        for identity in selection:
+            contract.identifier(identity, "event_id")
+        if len(set(selection)) != len(selection):
+            raise ValueError("Select each event only once")
+        if (
+            type(split) is not bool
+            or not isinstance(references, dict)
+            or (set(references) - set(selection))
+            or any(
+                not isinstance(v, str) or not v.strip() or "\x00" in v or len(v) > 4096
+                for v in references.values()
+            )
+        ):
+            raise ValueError(
+                "References must be nonempty answers of up to 4096 characters for selected cases"
+            )
+
+        with self.connection() as db:
+            self._project(db, project_id, owner)
+            rows = db.execute(
+                "SELECT event_id,payload,replayable FROM workload_traces WHERE project_id=%s AND event_id=ANY(%s)",
+                (project_id, event_ids),
+            ).fetchall()
+            captured = {row["event_id"]: row for row in rows}
+            if len(captured) != len(event_ids) or any(
+                not row["replayable"] for row in rows
+            ):
+                raise ValueError(
+                    "Some selected traces are unavailable or cannot be replayed"
+                )
+            cases = [captured[identity]["payload"] for identity in event_ids]
+            provenance = {
+                "captured_count": len(event_ids),
+                "uploaded_count": len(upload_ids),
+            }
+            if upload_ids:
+                preview, eligible = review_upload(db, project_id, upload)
+                if preview["preview_sha256"] != preview_sha256:
+                    raise ValueError(
+                        "Upload preview changed. Preview the file again before saving."
+                    )
+                if set(upload_ids) - set(eligible):
+                    raise ValueError("Some uploaded cases cannot be replayed")
+                cases.extend(eligible[identity]["event"] for identity in upload_ids)
+                provenance["upload"] = {
+                    "sha256": preview["file_sha256"],
+                    "counts": preview["counts"],
+                    "unselected_replayable": len(eligible) - len(upload_ids),
+                }
+
+            membership = {}
+            if split:
+                for case in cases:
+                    group = case.get("session_id") or contract.digest(
+                        case["request"]["messages"]
+                    )
+                    membership[case["event_id"]] = (
+                        "holdout"
+                        if int(contract.digest(group)[:8], 16) % 5 == 0
+                        else "dev"
+                    )
+                if len(set(membership.values())) != 2:
+                    raise ValueError(
+                        "This selection does not populate both splits. Add more independent cases or save as exploratory."
+                    )
+            curation = {
+                "version": "workload-curation-v1",
+                "sources": provenance,
+                "references": references,
+                "split": "session-or-messages-hash-v1" if split else "exploratory",
+                "membership": membership,
+            }
+            dataset_id = "data-" + uuid.uuid4().hex
+            row = db.execute(
+                """INSERT INTO workload_datasets(id,project_id,name,sha256,case_count,curation)
+                VALUES(%s,%s,%s,%s,%s,%s) RETURNING *""",
+                (
+                    dataset_id,
+                    project_id,
+                    name,
+                    contract.digest({"cases": cases, "curation": curation}),
+                    len(cases),
+                    self._json(curation),
+                ),
+            ).fetchone()
+            with db.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO workload_cases(dataset_id,ordinal,event_id,payload) VALUES(%s,%s,%s,%s)",
+                    [
+                        (dataset_id, i, case["event_id"], self._json(case))
+                        for i, case in enumerate(cases)
+                    ],
+                )
+        return self._public(row)
+
+    def dataset_preview(self, owner, project_id, dataset_id, offset):
+        if not 0 <= offset < contract.MAX_DATASET_CASES:
+            raise ValueError("Invalid case offset")
+        with self.connection() as db:
+            self._project(db, project_id, owner)
+            row = db.execute(
+                "SELECT * FROM workload_datasets WHERE project_id=%s AND id=%s",
+                (project_id, dataset_id),
+            ).fetchone()
+            if not row:
+                raise KeyError(dataset_id)
+            cases = db.execute(
+                """SELECT payload FROM workload_cases WHERE dataset_id=%s AND ordinal >= %s
+                ORDER BY ordinal LIMIT 20""",
+                (dataset_id, offset),
+            ).fetchall()
+        return {
+            **self._public(row),
+            "cases": [item["payload"] for item in cases],
+            "next_offset": offset + 20 if offset + 20 < row["case_count"] else None,
+        }
+
+    def datasets(self, owner, project_id):
+        with self.connection() as db:
+            self._project(db, project_id, owner)
+            rows = db.execute(
+                "SELECT id,project_id,name,sha256,case_count,created_at FROM workload_datasets WHERE project_id=%s ORDER BY created_at DESC LIMIT 100",
+                (project_id,),
+            ).fetchall()
+        return [self._public(row) for row in rows]
+
+    def dataset(self, owner, project_id, dataset_id):
+        with self.connection() as db:
+            self._project(db, project_id, owner)
+            row = db.execute(
+                "SELECT * FROM workload_datasets WHERE project_id=%s AND id=%s",
+                (project_id, dataset_id),
+            ).fetchone()
+            if not row:
+                raise KeyError(dataset_id)
+            cases = db.execute(
+                "SELECT payload FROM workload_cases WHERE dataset_id=%s ORDER BY ordinal",
+                (dataset_id,),
+            ).fetchall()
+        return {**self._public(row), "cases": [case["payload"] for case in cases]}

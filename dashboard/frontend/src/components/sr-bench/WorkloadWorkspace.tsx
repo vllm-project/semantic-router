@@ -1,8 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { workloadApi, type CaptureStatus, type Project } from './workloadApi'
 import WorkloadProjectSettings from './WorkloadProjectSettings'
-import WorkloadInbox from './WorkloadInbox'
-import WorkloadUpload, { type ReviewedUpload } from './WorkloadUpload'
+import WorkloadDatasets from './WorkloadDatasets'
 import styles from './WorkloadWorkspace.module.css'
 import workload from './WorkloadWorkspace.module.css'
 
@@ -11,7 +10,6 @@ function shellQuote(value: string) {
 }
 
 export default function WorkloadWorkspace({ canWrite }: { canWrite: boolean }) {
-  const [upload, setUpload] = useState<ReviewedUpload>()
   const [status, setStatus] = useState<CaptureStatus>()
   const [projects, setProjects] = useState<Project[]>([])
   const [selected, setSelected] = useState('')
@@ -113,7 +111,6 @@ export default function WorkloadWorkspace({ canWrite }: { canWrite: boolean }) {
                   value={selected}
                   onChange={(event) => {
                     setSelected(event.target.value)
-                    setUpload(undefined)
                     setCopyStatus('')
                   }}
                 >
@@ -218,18 +215,7 @@ export default function WorkloadWorkspace({ canWrite }: { canWrite: boolean }) {
         )}
       </section>
       {status?.enabled && selected && (
-        <>
-          <WorkloadInbox key={selected} project={selected} selected={new Set()} disabled={false} />
-          {canWrite && (
-            <WorkloadUpload
-              key={selected}
-              project={selected}
-              value={upload}
-              onChange={setUpload}
-              disabled={false}
-            />
-          )}
-        </>
+        <WorkloadDatasets key={selected} project={selected} canWrite={canWrite} />
       )}
     </>
   )
