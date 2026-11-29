@@ -80,7 +80,7 @@ func validateConfigInto(report *configValidationReport, data []byte, gateway con
 		return err
 	}
 	report.Warnings = append(report.Warnings, config.Warnings(cfg)...)
-	if err := config.ValidateGatewayCapabilities(cfg, mode); err != nil {
+	if err := validateGatewayConfig(cfg, mode); err != nil {
 		return err
 	}
 	// A standalone Router refuses to start when its upstream topology does
@@ -92,6 +92,15 @@ func validateConfigInto(report *configValidationReport, data []byte, gateway con
 		}
 	}
 	return nil
+}
+
+// validateGatewayConfig refuses what the gateway mode cannot serve, the same
+// way at start and for -validate-config.
+func validateGatewayConfig(cfg *config.RouterConfig, mode config.GatewayMode) error {
+	if mode == config.GatewayStandalone && len(cfg.Listeners) == 0 {
+		return errStandaloneNeedsListener
+	}
+	return config.ValidateGatewayCapabilities(cfg, mode)
 }
 
 // withoutEnvironmentReferences is cfg for the upstream compiler, without the
