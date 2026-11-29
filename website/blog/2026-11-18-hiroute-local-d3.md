@@ -2,30 +2,12 @@
 slug: hiroute-local-d3
 title: "Using the d3 Decision Model in HiRoute for Turn-by-Turn Agent Routing"
 description: "Apply the d3 decision model through System One in HiRoute to route agent turns between local Qwen3.8-27B and cloud Qwen4-Max."
-authors:
-  - name: Jinyu Zhou
-    title: Core maintainer of vLLM Semantic Router
-    url: https://github.com/FAUST-BENCHOU
-    image_url: https://github.com/FAUST-BENCHOU.png
+authors: [FAUST-BENCHOU]
 tags: [decision, semantic-router, agents, integration]
 image: /img/blog/hiroute-local-d3/local-d3-console-session-long-horizon.png
 ---
 
-import { ArticleVideo } from '@site/src/components/ArticleMedia';
-
-*Originally published on [HiRoute](https://hiroute.ai/en/news/local-d3/). Reproduced by the author, Jinyu Zhou.*
-
-This post is a write-up of a small integration. I connected d3, the decision model from vLLM Semantic Router, to HiRoute, a gateway that sits between a coding agent and the models it calls. With d3 in place, HiRoute decides turn by turn whether a piece of work stays on a local Qwen3.8-27B or goes to Qwen4-Max in the cloud.
-
-The screenshot below comes from one of the sessions, which ran for eleven turns. Seven of them ran on the local model, which is served from a GPU node in our own network, and the other four ran on Qwen4-Max on Alibaba Cloud. I wrote the steps myself and knew in advance which ones were meant to be easy and which hard, but I did not choose the model for any of the turns, since that was left to the router.
-
-![HiRoute routing timeline for the 11-turn session: the strip at the top shows seven Regular turns and four Primary turns; the cards show turns 7 to 11, with T7, T9 and T11 as Simple tasks on Regular (Qwen3.8-27B), T8 a Complex task at P(simple) 0.60 on Primary (Bailian Qwen4-Max), and T10 on Primary with no selection reason recorded](/img/blog/hiroute-local-d3/local-d3-console-session-long-horizon.png)
-
-*The strip at the top shows the whole session, with one block per turn: teal blocks ran on the local model and purple ones in the cloud. The cards below it show the later turns of the session. `P(simple)` is the probability the decision model assigns to the turn being simple. Most console screenshots in this post are cropped to the part under discussion.*
-
-The reason I wanted to try this is that most of what a coding agent does is not hard. It spends many of its turns listing files, reading a README, or checking that the file it just wrote is really there, and a 27B model on hardware you own can handle that kind of work without anything leaving your network. Only a few turns are hard in the sense that matters, such as finding the real cause of a bug or writing a fix that holds up, and those are the turns worth sending to a frontier model. So the setup I had in mind is this: **routine work and the routing decision stay local, and a turn goes to the cloud model only when it is hard or when the stage before it fell short.**
-
-The decision is the part of this that is easy to overlook. Something has to look at every turn and decide where it goes, and if that job is given to a large model behind an API, then every turn has already left your machine before anything has decided whether it should. You would also be paying for a round trip just to find out that the next step is an `ls`. For the arrangement to make sense, the decision model has to run locally as well, and it has to be fast and cheap enough that asking it on every turn is not a burden.
+import { ArticleFigure, ArticleVideo } from '@site/src/components/ArticleMedia';
 
 <ArticleVideo
   src="/videos/hiroute-local-d3/d3-hiroute-demo.mp4"
@@ -36,7 +18,26 @@ The decision is the part of this that is easy to overlook. Something has to look
   The long session in the video is a separate 12-turn recording.
 </ArticleVideo>
 
+*Originally published on [HiRoute](https://hiroute.ai/en/news/local-d3/). Reproduced by the author, Jinyu Zhou.*
+
+This post is a write-up of a small integration. I connected d3, the decision model from vLLM Semantic Router, to HiRoute, a gateway that sits between a coding agent and the models it calls. With d3 in place, HiRoute decides turn by turn whether a piece of work stays on a local Qwen3.8-27B or goes to Qwen4-Max in the cloud.
+
 <!-- truncate -->
+
+The screenshot below comes from one of the sessions, which ran for eleven turns. Seven of them ran on the local model, which is served from a GPU node in our own network, and the other four ran on Qwen4-Max on Alibaba Cloud. I wrote the steps myself and knew in advance which ones were meant to be easy and which hard, but I did not choose the model for any of the turns, since that was left to the router.
+
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-console-session-long-horizon.png"
+  alt={"HiRoute routing timeline for the 11-turn session: the strip at the top shows seven Regular turns and four Primary turns; the cards show turns 7 to 11, with T7, T9 and T11 as Simple tasks on Regular (Qwen3.8-27B), T8 a Complex task at P(simple) 0.60 on Primary (Bailian Qwen4-Max), and T10 on Primary with no selection reason recorded"}
+  width={1382}
+  height={441}
+>
+  The strip at the top shows the whole session, with one block per turn: teal blocks ran on the local model and purple ones in the cloud. The cards below it show the later turns of the session. `P(simple)` is the probability the decision model assigns to the turn being simple. Most console screenshots in this post are cropped to the part under discussion.
+</ArticleFigure>
+
+The reason I wanted to try this is that most of what a coding agent does is not hard. It spends many of its turns listing files, reading a README, or checking that the file it just wrote is really there, and a 27B model on hardware you own can handle that kind of work without anything leaving your network. Only a few turns are hard in the sense that matters, such as finding the real cause of a bug or writing a fix that holds up, and those are the turns worth sending to a frontier model. So the setup I had in mind is this: **routine work and the routing decision stay local, and a turn goes to the cloud model only when it is hard or when the stage before it fell short.**
+
+The decision is the part of this that is easy to overlook. Something has to look at every turn and decide where it goes, and if that job is given to a large model behind an API, then every turn has already left your machine before anything has decided whether it should. You would also be paying for a round trip just to find out that the next step is an `ls`. For the arrangement to make sense, the decision model has to run locally as well, and it has to be fast and cheap enough that asking it on every turn is not a burden.
 
 ## The decision model and the gateway
 
@@ -59,9 +60,14 @@ This is where the two projects meet: the three questions HiRoute asks on each me
 
 Throughout this post, "local" means inside our own network. d3 and Qwen3.8-27B are served from the same GPU node on separate cards, and HiRoute and Codex run inside the same network and reach both models over private addresses. HiRoute is version 0.6.3 and runs in a Singularity container (Ubuntu 22.04), and all the screenshots in this post come from its browser console. The routing plan is called `d3-bailian-route`, and from Codex's side it appears as a single model named `hiroute-d3-bailian-route`, so the agent has no knowledge of which models sit behind that name or how HiRoute switches between them.
 
-![HiRoute console: the plan d3-bailian-route is Active, with the purpose "Local d3 + Qwen economy + Bailian Qwen4-Max primary", the connection model name hiroute-d3-bailian-route and Difficulty routing selected](/img/blog/hiroute-local-d3/local-d3-console-routing-plan.png)
-
-*The plan as it appears in the console. The connection model name is the only thing the agent sees.*
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-console-routing-plan.png"
+  alt={"HiRoute console: the plan d3-bailian-route is Active, with the purpose \"Local d3 + Qwen economy + Bailian Qwen4-Max primary\", the connection model name hiroute-d3-bailian-route and Difficulty routing selected"}
+  width={972}
+  height={573}
+>
+  The plan as it appears in the console. The connection model name is the only thing the agent sees.
+</ArticleFigure>
 
 The plan uses Difficulty routing. I kept the default trust level, Familiar, which sets the simple-probability threshold to 0.80, and I also kept the default competence floor of 0.50. These two numbers appear in every run below, so it helps to spell out what they do. A turn goes to the Regular group only if d3 puts the probability that it is simple, written `P(simple)`, at 0.80 or higher. Separately, if d3 scores the previous stage below 0.50, the next turn goes to Primary even if it looks easy, and this continues for as long as the earlier problem still applies. HiRoute calls this second rule low-score protection.
 
@@ -83,9 +89,14 @@ d3 put `P(simple)` at 0.98 for this message, so the turn ran on the local Qwen3.
 
 This reply does not change anything in the repository. It is simply the next message, and it goes through the same decision step as any other. This time d3's answers pointed to Primary in two ways. Looking back, it scored the previous stage at 0.37, which is below the 0.50 floor, and looking at the new turn, it put `P(simple)` at 0.79, which is below the 0.80 threshold. Either result would have been enough to send the turn to Primary, and it ran on Qwen4-Max, with the timeline labeling it as low-score protection.
 
-![Routing timeline with two turns in one session: T1 is a Simple task at P(simple) 0.98 on Regular (Qwen3.8-27B), scored 0.37 and marked "Protected the next turn"; T2 runs on Primary (Bailian Qwen4-Max) under Low-score protection at P(simple) 0.79](/img/blog/hiroute-local-d3/local-d3-console-session-dual-timeline.png)
-
-*Both turns of the session, T1 and T2. T1's card carries the 0.37 score and the "Protected the next turn" mark, and T2's card shows Low-score protection with a `P(simple)` of 0.79.*
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-console-session-dual-timeline.png"
+  alt={"Routing timeline with two turns in one session: T1 is a Simple task at P(simple) 0.98 on Regular (Qwen3.8-27B), scored 0.37 and marked \"Protected the next turn\"; T2 runs on Primary (Bailian Qwen4-Max) under Low-score protection at P(simple) 0.79"}
+  width={1382}
+  height={447}
+>
+  Both turns of the session, T1 and T2. T1's card carries the 0.37 score and the "Protected the next turn" mark, and T2's card shows Low-score protection with a `P(simple)` of 0.79.
+</ArticleFigure>
 
 Qwen4-Max then rewrote the eviction logic, and although the pytest run that followed is not part of this two-turn capture, both tests passed. What I find useful about this run is that nothing in it is an instruction to use a stronger model. I only said what was wrong, in the conversation, the same way I would have without any routing in place. d3 scored that feedback on our own node, and the request went to the cloud model only after the score came back at 0.37.
 
@@ -97,9 +108,14 @@ The captured session has two turns and uses the same plan. The first turn is a s
 
 > Acceptance failed: `pytest tests/` still fails (limiter recovery + empty `stuck_keys` + diagnose healthy). This is an acceptance-gate failure, not a new requirement. Continue the same task until everything is green [...]
 
-![Routing timeline with two turns in one session: T1 is a Simple task at P(simple) 0.98 on Regular (Qwen3.8-27B), scored 0.44 and marked "Protected the next turn"; T2 runs on Primary (Bailian Qwen4-Max) under Low-score protection at P(simple) 0.89; T2 is the selected turn](/img/blog/hiroute-local-d3/local-d3-console-session-accept-dual-timeline.png)
-
-*The two turns of this session. T2 has a `P(simple)` of 0.89 and still ran on Qwen4-Max.*
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-console-session-accept-dual-timeline.png"
+  alt={"Routing timeline with two turns in one session: T1 is a Simple task at P(simple) 0.98 on Regular (Qwen3.8-27B), scored 0.44 and marked \"Protected the next turn\"; T2 runs on Primary (Bailian Qwen4-Max) under Low-score protection at P(simple) 0.89; T2 is the selected turn"}
+  width={1382}
+  height={447}
+>
+  The two turns of this session. T2 has a `P(simple)` of 0.89 and still ran on Qwen4-Max.
+</ArticleFigure>
 
 This capture has one clear limit: the gate message arrived after the previous stage had already scored below the floor, so even though the turn looked easy it went to the stronger model. What I can show is that low-score protection acted on the gate feedback, not that difficulty judgment alone moved the work there.
 
@@ -131,19 +147,34 @@ Not every escalation in this session is explained on screen, though. Turn 10 has
 
 The next screenshot is from an earlier run of the same script, not from the eleven-turn session above.
 
-![Conversation view from an earlier run of the same script: the tail of a rewritten endpoint_health.py, then a request to confirm that decision_parse.py exists, answered by Qwen3.8-27B with a single shell action, ls decision_parse.py](/img/blog/hiroute-local-d3/local-d3-console-session-long-conversation.png)
-
-*What individual turns look like: the end of a rewritten `endpoint_health.py`, followed by a one-line check that the local model answers.*
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-console-session-long-conversation.png"
+  alt={"Conversation view from an earlier run of the same script: the tail of a rewritten endpoint_health.py, then a request to confirm that decision_parse.py exists, answered by Qwen3.8-27B with a single shell action, ls decision_parse.py"}
+  width={920}
+  height={910}
+>
+  What individual turns look like: the end of a rewritten `endpoint_health.py`, followed by a one-line check that the local model answers.
+</ArticleFigure>
 
 In that session each message carried exactly one action, so every turn is a single request. An agent that runs its own tools works differently: one message is still one turn and one routing decision, but inside the turn the agent issues several model requests (read → edit → test → …). HiRoute keeps the model fixed for those in-turn calls so the prompt cache stays warm, and a new user message triggers a fresh decision. The long session in the video was recorded that way, with a tool-using agent on the same plan, and the next two screenshots show its first four turns.
 
-![Routing timeline from the 12-turn recording, first four turns: T1 to T4 are Simple tasks on Regular (Qwen3.8-27B) with P(simple) of 1.00, 0.99, 1.00 and 1.00 and with two, one, two and four request marks; T4 is the selected turn; the legend reads "The model stays fixed within a turn to preserve the cache; a new message or rebuilt context triggers a fresh decision"](/img/blog/hiroute-local-d3/local-d3-console-session-multi-request-turns.png)
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-console-session-multi-request-turns.png"
+  alt={"Routing timeline from the 12-turn recording, first four turns: T1 to T4 are Simple tasks on Regular (Qwen3.8-27B) with P(simple) of 1.00, 0.99, 1.00 and 1.00 and with two, one, two and four request marks; T4 is the selected turn; the legend reads \"The model stays fixed within a turn to preserve the cache; a new message or rebuilt context triggers a fresh decision\""}
+  width={1382}
+  height={408}
+>
+  The first four turns of that recording. Each card is one decision, and each mark on a card is one request: T4 made four requests on one decision, all on the local model.
+</ArticleFigure>
 
-*The first four turns of that recording. Each card is one decision, and each mark on a card is one request: T4 made four requests on one decision, all on the local model.*
-
-![Excerpts from the T4 detail panel of that recording: T4, New message, Model: Qwen3.8-27B, "A fresh decision for this turn"; Current task: Simple (1.00 ≥ 0.80), → Regular, Completed · 3 tool continuations; Requests (4) with inputs of 6,416, 6,525, 6,638 and 6,752 tokens, each on Qwen3.8-27B; the remainder of each request line is masked](/img/blog/hiroute-local-d3/local-d3-console-session-turn-detail.png)
-
-*T4 in detail (excerpts): one fresh decision when the message arrives, then three tool continuations, so four requests in all, each on Qwen3.8-27B.*
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-console-session-turn-detail.png"
+  alt={"Excerpts from the T4 detail panel of that recording: T4, New message, Model: Qwen3.8-27B, \"A fresh decision for this turn\"; Current task: Simple (1.00 \u2265 0.80), \u2192 Regular, Completed \u00b7 3 tool continuations; Requests (4) with inputs of 6,416, 6,525, 6,638 and 6,752 tokens, each on Qwen3.8-27B; the remainder of each request line is masked"}
+  width={900}
+  height={370}
+>
+  T4 in detail (excerpts): one fresh decision when the message arrives, then three tool continuations, so four requests in all, each on Qwen3.8-27B.
+</ArticleFigure>
 
 ## The three runs side by side
 
@@ -169,7 +200,12 @@ I started out wanting to check whether d3 could serve as HiRoute's decision mode
 
 ## Where to start
 
-![vLLM Semantic Router × HiRoute](/img/blog/hiroute-local-d3/vllm-sr-x-hiroute.png)
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/vllm-sr-x-hiroute.png"
+  alt={"vLLM Semantic Router \u00d7 HiRoute"}
+  width={1320}
+  height={210}
+/>
 
 Both projects are open source under Apache-2.0, and these are the places to start if you want to try the setup yourself.
 
@@ -198,12 +234,27 @@ On sizing, the model cards report peak GPU memory of roughly 62 to 65 GiB for d3
 
 One more note for anyone following the d3 model card: its own `vllm serve` verification was done on AMD (ROCm), and the card says that the CUDA install path had not yet been run on an NVIDIA GPU when it was written. These runs add one data point on that side, with d3 on two L40s and d3-mini on one, both served with `vllm serve` and both passing 12 of 12 System One cases.
 
-![Architecture: client or Agent to HiRoute 0.6.3, then to d3-mini served by vllm serve on 1×L40 at :8899 and d3 served by vllm serve -tp 2 on 2×L40 at :8900; request path POST /v1/systemone in five steps, Bind, Call, Infer, Score and Judge; both models pass 12/12 System One cases with a p50 of about 55 ms and 122 ms, and HiRoute's services test passes 8/8](/img/blog/hiroute-local-d3/local-d3-architecture.png)
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-architecture.png"
+  alt={"Architecture: client or Agent to HiRoute 0.6.3, then to d3-mini served by vllm serve on 1\u00d7L40 at :8899 and d3 served by vllm serve -tp 2 on 2\u00d7L40 at :8900; request path POST /v1/systemone in five steps, Bind, Call, Infer, Score and Judge; both models pass 12/12 System One cases with a p50 of about 55 ms and 122 ms, and HiRoute's services test passes 8/8"}
+  width={1855}
+  height={577}
+/>
 
-![Charts for d3-mini and d3 under official vllm serve: accuracy 1.0 in coding, writing, math and ops for both models; mean confidence 0.87 to 1.00 for d3-mini and 0.99 to 1.00 for d3; mean steady latency 55 to 61 ms for d3-mini and 84 to 136 ms for d3](/img/blog/hiroute-local-d3/local-d3-kpi.png)
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-kpi.png"
+  alt={"Charts for d3-mini and d3 under official vllm serve: accuracy 1.0 in coding, writing, math and ops for both models; mean confidence 0.87 to 1.00 for d3-mini and 0.99 to 1.00 for d3; mean steady latency 55 to 61 ms for d3-mini and 84 to 136 ms for d3"}
+  width={2097}
+  height={739}
+/>
 
 The remaining image is the console form used to add the decision model.
 
-![HiRoute console: the Add decision model form with "Other compatible connection", a model ID ending in d3-weights and a complete URL ending in :8900/v1/systemone, with the path prefix and the host address masked](/img/blog/hiroute-local-d3/local-d3-console-add-filled.png)
-
-*Adding d3 as a decision model by choosing "Other compatible connection" and entering the model ID and the complete System One URL. The path prefix and the host address are masked.*
+<ArticleFigure
+  src="/img/blog/hiroute-local-d3/local-d3-console-add-filled.png"
+  alt={"HiRoute console: the Add decision model form with \"Other compatible connection\", a model ID ending in d3-weights and a complete URL ending in :8900/v1/systemone, with the path prefix and the host address masked"}
+  width={1440}
+  height={960}
+>
+  Adding d3 as a decision model by choosing "Other compatible connection" and entering the model ID and the complete System One URL. The path prefix and the host address are masked.
+</ArticleFigure>
