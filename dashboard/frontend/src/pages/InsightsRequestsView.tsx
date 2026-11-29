@@ -88,6 +88,8 @@ import { spendSummary, unpricedHint, unpricedNote } from './homeSupport'
 import { recordEvents } from './insightsAgentEvents'
 import { AgentEventChips } from './InsightsAgentEvents'
 import {
+  aggregateCostBasisHint,
+  buildCostCoverageLines,
   describeEstimateMethod,
   describeMissingAggregateCost,
   describeRecordSaving,
@@ -174,9 +176,8 @@ function spendOf(aggregate: InsightsAggregateResponse, reference: SavingsReferen
   const lead = spendSummary(aggregate)
   const compared = lead.saved !== undefined
   const unpriced = unpricedHint(lead)
-  const missing = aggregate.summary.coverage
-    ? describeMissingAggregateCost(aggregate.summary.coverage)
-    : undefined
+  const coverage = aggregate.summary.coverage
+  const missing = coverage ? describeMissingAggregateCost(coverage) : undefined
   const share =
     compared && (lead.baseline ?? 0) > 0
       ? `${formatInsightsShare(Math.abs(lead.saved ?? 0), lead.baseline ?? 0)} ${(lead.saved ?? 0) >= 0 ? 'less' : 'more'}`
@@ -190,11 +191,14 @@ function spendOf(aggregate: InsightsAggregateResponse, reference: SavingsReferen
       : 'Cost only, not a quality comparison',
     savedWhy: compared ? undefined : (missing ?? NO_COMPARISON),
     routerCalls:
-      aggregate.summary.coverage?.router_calls || lead.routerCalls
+      coverage?.router_calls || lead.routerCalls
         ? `Router’s own calls: ${formatInsightsCost(lead.routerCalls, lead.currency, { total: true })}`
         : undefined,
     unpriced,
     unpricedWhy: unpriced ? unpricedNote(lead) : undefined,
+    covers: coverage
+      ? buildCostCoverageLines(coverage, aggregate.summary.cost_record_count).join(' ')
+      : undefined,
   }
 }
 
@@ -309,12 +313,14 @@ export function RequestsSummary({
         <SummaryTile
           label="Estimated spend"
           icon={<CircleDollarSign className="text-chart-6" />}
+          info={money.covers}
+          infoLabel="What the spend covers"
           value={money.spendWhy ? <Unavailable why={money.spendWhy} /> : money.spend}
           hint={
             money.unpriced && money.unpricedWhy ? (
               <HintWithInfo text={money.unpriced} info={money.unpricedWhy} />
             ) : (
-              'Recorded tokens × configured rates'
+              aggregateCostBasisHint(aggregate.summary.coverage)
             )
           }
         />

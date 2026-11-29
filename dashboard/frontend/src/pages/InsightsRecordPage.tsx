@@ -46,7 +46,7 @@ import { formatInsightsCost } from '../utils/insightsCost'
 import { compactIdentifier, displaySessionId } from './insightsAgentIdentity'
 import InsightsAgentContext from './InsightsAgentContext'
 import { useInsightsConfig } from './insightsConfigFacts'
-import { savingVersus } from './insightsCostAccounting'
+import { costBasisHint, savingVersus } from './insightsCostAccounting'
 import { formatLatency, formatTokenCount } from './insightsDisplayFormat'
 import {
   InsightsLoadError,
@@ -68,6 +68,7 @@ import {
   buildInsightsRecordSections,
   formatInsightsDecisionName,
   getInsightsRecordPath,
+  sessionTurnCount,
 } from './insightsPageSupport'
 import type { InsightsRecord, InsightsTrajectory } from './insightsPageTypes'
 import InsightsRecordSection from './InsightsRecordSection'
@@ -276,6 +277,7 @@ function RecordInsight() {
   const selected = modelLabel(modelLabels, record.selected_model)
   const hasCost = typeof record.actual_cost === 'number' && Boolean(record.currency)
   const saved = typeof record.cost_savings === 'number' && record.currency
+  const turnCount = sessionTurnCount(record.turn_index, trajectory?.turn_count)
 
   return (
     <PageContainer key={record.id}>
@@ -423,7 +425,7 @@ function RecordInsight() {
         <MiniStat
           label="Cost"
           value={hasCost ? formatInsightsCost(record.actual_cost, record.currency) : '—'}
-          hint={hasCost ? 'Configured-rate estimate' : 'No price recorded'}
+          hint={hasCost ? costBasisHint(record.cost_accounting) : 'No price recorded'}
         />
         <MiniStat
           label="Saved"
@@ -433,11 +435,7 @@ function RecordInsight() {
         <MiniStat
           label="Turn"
           value={record.turn_index + 1}
-          hint={
-            typeof trajectory?.turn_count === 'number'
-              ? `of ${trajectory.turn_count} in the session`
-              : undefined
-          }
+          hint={turnCount ? `of ${turnCount} in the session` : undefined}
         />
       </div>
 
@@ -446,7 +444,7 @@ function RecordInsight() {
           <InsightsAgentContext
             record={record}
             run={run}
-            turnCount={trajectory?.turn_count}
+            turnCount={turnCount}
             rules={agentRules}
           />
         </div>

@@ -48,7 +48,7 @@ import {
   type AgentRuleIndex,
 } from './insightsAgentIdentity'
 import { useInsightsConfig } from './insightsConfigFacts'
-import { formatSaving, savingsReference } from './insightsCostAccounting'
+import { aggregateCostBasisHint, formatSaving, savingsReference } from './insightsCostAccounting'
 import InsightsDecisionBadge from './InsightsDecisionBadge'
 import { formatLatency } from './insightsDisplayFormat'
 import { RelativeTime } from './InsightsDisplay'
@@ -152,7 +152,7 @@ export function HomeKpis({
   const perThousand =
     aggregate.record_count > 0 && money.currency
       ? `${formatInsightsCost((money.spend / aggregate.record_count) * 1000, money.currency)} per 1k requests`
-      : 'Recorded tokens × configured rates'
+      : aggregateCostBasisHint(aggregate.summary.coverage)
   const rangeQuery = `?range=${range}`
 
   return (
