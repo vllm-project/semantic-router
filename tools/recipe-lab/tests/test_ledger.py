@@ -75,6 +75,20 @@ def test_live_requires_gates_and_bench_refs(tmp_path):
     assert stored["verdict"] == "INCONCLUSIVE"
 
 
+@pytest.mark.parametrize("as_object", [False, True], ids=["dict", "object"])
+def test_live_inconclusive_record_roundtrip(tmp_path, as_object):
+    ledger = Ledger(tmp_path / "ledger.jsonl")
+    raw = live_record(verdict="INCONCLUSIVE", metrics={}, gates={}, bench_refs=[])
+    record = LedgerRecord.from_dict(raw) if as_object else raw
+
+    stored = ledger.append(record)
+
+    assert stored["verdict"] == "INCONCLUSIVE"
+    assert stored["gates"] == {}
+    assert stored["bench_refs"] == []
+    assert ledger.read() == [stored]
+
+
 def test_missing_required_field_rejected(tmp_path):
     ledger = Ledger(tmp_path / "ledger.jsonl")
     record = base_record()
