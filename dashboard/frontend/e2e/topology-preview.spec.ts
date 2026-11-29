@@ -64,6 +64,43 @@ test.beforeEach(async ({ page }) => {
   )
 })
 
+test('runs a preview on opening Topology with a single named recipe', async ({ page }) => {
+  await page.route('**/api/router/config/all', (route) =>
+    route.fulfill({
+      json: {
+        ...config,
+        entrypoints: [config.entrypoints[1]],
+        recipes: [{ name: 'balanced', decisions: [] }],
+      },
+    }),
+  )
+  await page.route('**/api/topology/test-query', async (route) => {
+    const { model, recipe } = route.request().postDataJSON()
+    if (model !== 'public/balanced' || recipe !== 'balanced') {
+      await route.fulfill({
+        status: 409,
+        json: { ...success, isAccurate: false, warning: 'recipe scope mismatch' },
+      })
+      return
+    }
+    await route.fulfill({ json: { ...success, requestedModel: model, recipe } })
+  })
+
+  await page.goto('/topology')
+  await page.getByRole('textbox', { name: 'Test a prompt' }).fill('hello')
+  const preview = page.waitForResponse((response) =>
+    response.url().endsWith('/api/topology/test-query'),
+  )
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  const response = await preview
+  expect(response.request().postDataJSON()).toMatchObject({
+    model: 'public/balanced',
+    recipe: 'balanced',
+  })
+  expect(response.status()).toBe(200)
+  await expect(page.getByText('Preview details and decision trace')).toBeVisible()
+})
+
 test('sends the selected entrypoint with its own bound recipe', async ({ page }) => {
   const requests: Array<Record<string, unknown>> = []
   await page.route('**/api/topology/test-query', async (route) => {
