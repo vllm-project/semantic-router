@@ -110,6 +110,22 @@ _DEFAULT_IDENTITY_HEADERS = (
     "x-authz-tenant-id",
 )
 _HEADER_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+_LISTENER_HEADER = "x-vsr-listener"
+
+
+def _refuse_listener_header(setting: str, name: str) -> None:
+    """Refuse a configured header that is the one the listener is named in.
+
+    The Envoy listener names itself to the Router in x-vsr-listener, and the
+    Router applies that listener's apis. The listener removes a client's copy
+    of a configured header after it sets that one, which would take the apis
+    off every request.
+    """
+    if name == _LISTENER_HEADER:
+        raise ValueError(
+            f"{setting} {name!r} is reserved: the Envoy listener names itself "
+            "to the Router in that header; name a header the authenticator sets"
+        )
 
 
 def _identity_headers(user_config: UserConfig) -> list[str]:
@@ -135,6 +151,7 @@ def _identity_headers(user_config: UserConfig) -> list[str]:
                 f"global.services.authz.identity.{field} {value!r} is not a "
                 "header name the Envoy listener can remove"
             )
+        _refuse_listener_header(f"global.services.authz.identity.{field}", name)
         if name not in names:
             names.append(name)
     return names
@@ -189,6 +206,9 @@ def _delegated_credential_headers(user_config: UserConfig) -> list[str]:
                 "global.services.authz.delegated_credential.header must be a "
                 f"plain header name, got {configured!r}"
             )
+        _refuse_listener_header(
+            "global.services.authz.delegated_credential.header", header
+        )
         if header not in names:
             names.append(header)
     return names

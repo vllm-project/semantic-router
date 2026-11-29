@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/apiregistry"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 )
 
 // CodeDuplicateAPI is the load error of an apis map that names one API twice,
@@ -246,6 +247,20 @@ func (c *RouterConfig) ListenerByName(name string) (Listener, bool) {
 		}
 	}
 	return Listener{}, false
+}
+
+// listenerHeaderReserved refuses name, the header that setting names, when
+// it is x-vsr-listener. The gateway names the listener there, for the Router
+// alone. The generated Envoy listener removes a client's copy of a configured
+// header after it sets that one, which would take the listener's apis off
+// every request, and a setting the Router reads would read the listener's
+// name.
+func listenerHeaderReserved(setting, name string) error {
+	name = strings.TrimSpace(name)
+	if !strings.EqualFold(name, headers.VSRListener) {
+		return nil
+	}
+	return fmt.Errorf("%s %q is reserved: an Envoy gateway names its listener to the Router in that header; name a header the authenticator sets", setting, name)
 }
 
 // LLMModels are the request models the listener's LLM APIs accept, and

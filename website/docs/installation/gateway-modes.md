@@ -330,6 +330,12 @@ Without it, the Router applies no listener's `apis`, and a client can name a
 listener itself. A name the Router's configuration does not have answers
 `503`. Standalone mode ignores the header.
 
+The header name is reserved. Configuration rejects `x-vsr-listener` as an
+identity header (`global.services.authz.identity.user_id_header` or
+`user_groups_header`) and as the delegated credential `header`: the generated
+listener removes a client's copy of those headers, which would remove the
+listener's name too.
+
 ## Targets and platforms
 
 `--platform auto` detects the execution backend on the selected target.
