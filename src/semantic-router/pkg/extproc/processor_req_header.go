@@ -25,8 +25,8 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	// and an entrypoint's client keys, so a restricted listener and a
 	// configuration with client keys do not honor it.
 	method, path := captureRequestHeaders(v, ctx, r.skipProcessingEnabled() && ctx.ListenerModels == nil && !r.clientKeysRequired())
-	// A path under a listener's API prefix is read as the API's own path.
-	if canonical := r.Config.APIRequestTarget(path); canonical != path {
+	// A path under the listener's API prefix is read as the API's own path.
+	if canonical := r.apiRequestTarget(ctx, path); canonical != path {
 		ctx.Headers[":path"] = canonical
 		path = canonical
 	}
@@ -110,6 +110,19 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		mutation.RemoveHeaders = append(mutation.RemoveHeaders, azureAPIKeyHeader)
 	}
 	return newContinueRequestHeadersResponse(mutation), nil
+}
+
+// apiRequestTarget is path as the API the request asks for answers it: under
+// the prefixes of the listener the request arrived on where the session knows
+// them, else under any listener's.
+func (r *OpenAIRouter) apiRequestTarget(ctx *RequestContext, path string) string {
+	if ctx != nil && ctx.APIPath != nil {
+		return config.PrefixedRequestTarget(path, ctx.APIPath)
+	}
+	if r.Config == nil {
+		return path
+	}
+	return r.Config.APIRequestTarget(path)
 }
 
 func startRequestHeaderSpan(

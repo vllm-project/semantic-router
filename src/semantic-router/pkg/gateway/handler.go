@@ -273,7 +273,7 @@ func (h *Handler) serveListing(w http.ResponseWriter, r *http.Request, serving S
 // request models in models (nil accepts every model) and routing any other
 // as route when one is set.
 func (h *Handler) serveRouted(w http.ResponseWriter, r *http.Request, serving Serving, x *exchange, models []string, route string) {
-	ctx := routing.WithUnservedModelRoute(routing.WithListenerModels(r.Context(), models), route)
+	ctx := routing.WithUnservedModelRoute(routing.WithAPIPath(routing.WithListenerModels(r.Context(), models), serving.APIPath), route)
 	x.record.RequestID = r.Header.Get(headers.RequestID)
 	body, err := readBody(r, h.opts.MaxRequestBodyBytes)
 	if err != nil {

@@ -144,8 +144,15 @@ func (c *RouterConfig) APIPath(path string) string {
 // APIRequestTarget is APIPath of a request target, a path with its query: the
 // query is kept as the client sent it.
 func (c *RouterConfig) APIRequestTarget(target string) string {
+	return PrefixedRequestTarget(target, c.APIPath)
+}
+
+// PrefixedRequestTarget is target read under apiPath: a path apiPath mounts
+// under a prefix becomes the path the API answers there, and the query is kept
+// as the client sent it.
+func PrefixedRequestTarget(target string, apiPath func(path string) string) string {
 	path, query, hasQuery := strings.Cut(target, "?")
-	canonical := c.APIPath(path)
+	canonical := apiPath(path)
 	if canonical == path {
 		return target
 	}
