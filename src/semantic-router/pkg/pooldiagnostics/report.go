@@ -73,11 +73,12 @@ type Candidate struct {
 	Description  string `json:"reasoning_description,omitempty"`
 }
 type Evidence struct {
-	Index  string               `json:"index"`
-	Status string               `json:"status"`
-	Score  *float64             `json:"score,omitempty"`
-	Result *catalog.IndexResult `json:"result,omitempty"`
-	Gap    string               `json:"gap,omitempty"`
+	Index         string               `json:"index"`
+	Status        string               `json:"status"`
+	Score         *float64             `json:"score,omitempty"`
+	Result        *catalog.IndexResult `json:"result,omitempty"`
+	Gap           string               `json:"gap,omitempty"`
+	comparisonKey string
 }
 type DomainRole struct {
 	Role     string   `json:"role"`
@@ -126,10 +127,11 @@ func Build(cfg *config.RouterConfig, recipe, decision string, p Profile) (*Repor
 		return nil, ErrScope
 	}
 	var refs []config.ModelRef
-	found := false
+	var native, found bool
 	for _, d := range r.Profile.Decisions {
 		if d.Name == decision {
 			refs = d.ModelRefs
+			native = d.Algorithm.IsNative()
 			found = true
 			break
 		}
@@ -147,30 +149,39 @@ func Build(cfg *config.RouterConfig, recipe, decision string, p Profile) (*Repor
 	p.RequiredCapabilities = slices.Compact(p.RequiredCapabilities)
 	report := &Report{Recipe: recipe, Decision: decision, Profile: p, Candidates: make([]Row, 0, len(refs))}
 	for i, ref := range refs {
-		report.Candidates = append(report.Candidates, resolve(cfg, ref, i, p))
+		report.Candidates = append(report.Candidates, resolve(cfg, ref, i, p, native))
 	}
 	raw, err := json.Marshal(report)
 	if err != nil {
 		return nil, fmt.Errorf("encode diagnostic evidence: %w", err)
+	}
+	for _, row := range report.Candidates {
+		raw = append(raw, '\n')
+		raw = append(raw, row.Quality.comparisonKey...)
+		for _, domain := range row.Domains {
+			raw = append(raw, '\n')
+			raw = append(raw, domain.Evidence.comparisonKey...)
+		}
 	}
 	report.EvidenceRevision = fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
 	classify(report.Candidates)
 	return report, nil
 }
 
-func resolve(cfg *config.RouterConfig, ref config.ModelRef, position int, p Profile) Row {
+func resolve(cfg *config.RouterConfig, ref config.ModelRef, position int, p Profile, native bool) Row {
 	params, exists := cfg.ModelConfig[ref.Model]
 	row := Row{Candidate: Candidate{Position: position, Model: ref.Model, Catalog: params.Catalog, LoRA: ref.LoRAName, Effort: ref.ReasoningEffort, Mode: ref.ReasoningMode, Description: ref.ReasoningDescription}, Role: "unknown", DominatedBy: []int{}, Domains: []DomainRole{}, Gaps: []string{}}
 	if ref.UseReasoning != nil {
 		b := *ref.UseReasoning
 		row.Candidate.UseReasoning = &b
 	}
+	// Non-native decisions default an omitted use_reasoning to false during loading.
 	switch {
 	case !exists:
 		row.Gaps = append(row.Gaps, "model identity is absent from the configured inventory")
 	case ref.LoRAName != "":
 		row.Gaps = append(row.Gaps, "adapter-specific evidence is unavailable; base-model evidence is not substituted")
-	case ref.ReasoningMode != "" || ref.UseReasoning != nil || ref.ReasoningDescription != "":
+	case ref.ReasoningMode != "" || (ref.UseReasoning != nil && (native || *ref.UseReasoning)) || ref.ReasoningDescription != "":
 		row.Gaps = append(row.Gaps, "evaluation evidence does not identify all requested reasoning controls")
 	}
 	for _, capability := range p.RequiredCapabilities {
@@ -225,48 +236,63 @@ func resolveEvidence(params config.ModelParams, index, effort string) Evidence {
 		return e
 	}
 	e.Result = &result
-	if result.Index != index || (effort != "" && result.ReasoningEffort != effort) || result.Coverage != 1 {
+	if result.Index != index || (effort != "" && result.ReasoningEffort != effort) || !catalog.HasCompleteIndexCoverage(result.Coverage) {
 		e.Gap = "evaluation is incomplete or does not identify the requested index and effort"
 		return e
 	}
+	key := comparisonKey(params, result, make(map[string]string))
+	if key == "" {
+		e.Gap = "nested index evidence is missing, incomplete, or cannot be compared"
+		return e
+	}
+	e.comparisonKey = key
 	e.Status = "available"
 	e.Score = result.Score
 	return e
 }
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-// comparisonKey includes benchmark profiles so scores from different measured
-// workloads never establish dominance, even if they share an index name.
-func comparisonKey(e Evidence) string {
-	if e.Status != "available" || e.Result == nil {
-		return ""
+// comparisonKey fingerprints selected benchmark profiles through nested indices.
+// Memo entries are scoped to one model and effort. An empty entry also guards cycles.
+func comparisonKey(params config.ModelParams, result catalog.IndexResult, memo map[string]string) string {
+	if key, ok := memo[result.Index]; ok {
+		return key
 	}
+	memo[result.Index] = ""
 	type component struct {
-		Benchmark, Metric, Profile, Index, Status string
-		Profiles                                  []string
-		Weight                                    float64
+		Benchmark, Metric, Profile, Index, Status, ChildKey string
+		Profiles                                            []string
+		Weight                                              float64
 	}
-	parts := make([]string, 0, len(e.Result.Components))
-	for _, c := range e.Result.Components {
+	parts := make([]string, 0, len(result.Components))
+	for _, c := range result.Components {
+		var childKey string
+		if c.Index != "" {
+			child, ok := params.EvidenceResultAt(c.Index, result.ReasoningEffort)
+			if !ok || child.Index != c.Index || child.ReasoningEffort != result.ReasoningEffort ||
+				!finite(*child.Score) || !catalog.HasCompleteIndexCoverage(child.Coverage) {
+				return ""
+			}
+			childKey = comparisonKey(params, child, memo)
+			if childKey == "" {
+				return ""
+			}
+		}
 		profiles := slices.Clone(c.BenchmarkProfiles)
 		slices.Sort(profiles)
-		b, _ := json.Marshal(component{c.Benchmark, c.Metric, c.BenchmarkProfile, c.Index, c.Status, profiles, c.Weight})
-		parts = append(parts, string(b))
+		data, err := json.Marshal(component{c.Benchmark, c.Metric, c.BenchmarkProfile, c.Index, c.Status, childKey, profiles, c.Weight})
+		if err != nil {
+			return ""
+		}
+		parts = append(parts, string(data))
 	}
 	slices.Sort(parts)
-	return e.Index + "|" + strings.Join(parts, "|")
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(result.Index+"|"+strings.Join(parts, "|"))))
+	memo[result.Index] = key
+	return key
 }
 
 func classify(rows []Row) {
-	qualityKeys := make([]string, len(rows))
-	domainKeys := make([][]string, len(rows))
-	for i, row := range rows {
-		qualityKeys[i] = comparisonKey(row.Quality)
-		domainKeys[i] = make([]string, len(row.Domains))
-		for d, domain := range row.Domains {
-			domainKeys[i][d] = comparisonKey(domain.Evidence)
-		}
-	}
 	for i := range rows {
 		a := &rows[i]
 		if len(a.Gaps) > 0 {
@@ -275,7 +301,7 @@ func classify(rows []Row) {
 		if a.Quality.Status == "available" && a.Price.Cost != nil {
 			a.Role = "frontier"
 			for j, b := range rows {
-				if i == j || len(b.Gaps) > 0 || b.Price.Cost == nil || qualityKeys[i] != qualityKeys[j] {
+				if i == j || len(b.Gaps) > 0 || b.Price.Cost == nil || a.Quality.comparisonKey != b.Quality.comparisonKey {
 					continue
 				}
 				if *b.Quality.Score >= *a.Quality.Score && *b.Price.Cost <= *a.Price.Cost && (*b.Quality.Score > *a.Quality.Score || *b.Price.Cost < *a.Price.Cost) {
@@ -290,8 +316,8 @@ func classify(rows []Row) {
 				continue
 			}
 			domain.Role = "specialist"
-			for j, b := range rows {
-				if len(b.Gaps) == 0 && domainKeys[i][d] == domainKeys[j][d] && *b.Domains[d].Evidence.Score > *domain.Evidence.Score {
+			for _, b := range rows {
+				if len(b.Gaps) == 0 && domain.Evidence.comparisonKey == b.Domains[d].Evidence.comparisonKey && *b.Domains[d].Evidence.Score > *domain.Evidence.Score {
 					domain.Role = "not_specialist"
 					break
 				}

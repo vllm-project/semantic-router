@@ -25,7 +25,8 @@ Use capability names actually declared by your models. A model with no establish
 support for the profile's required capabilities remains unknown. Capability
 membership defines the comparison cohort; it does not assert live request
 eligibility. This first implementation compares complete, available index results
-with the same versioned index and benchmark-profile composition. Partial coverage,
+with the same versioned index and selected benchmark profiles, including those
+in nested indices. Partial coverage,
 unresolved effort variants, and missing evidence remain explicit gaps.
 
 Each row retains the pool position, configured model and catalog identity,
@@ -63,7 +64,8 @@ leave overall role unknown. Different currencies are not converted.
 
 Explicit effort requires evidence at that effort. An omitted effort follows the
 existing preferred-evidence resolver, with the resolved effort included in the
-index result. LoRA or additional reasoning controls whose effect is not identified
+index result. The loader’s default `use_reasoning: false` for non-native decisions
+is accepted. LoRA or additional reasoning controls whose effect is not identified
 by the evidence are reported as gaps rather than borrowing base-model results.
 
 `config_version` and `config_hash` identify the single leased configuration

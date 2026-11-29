@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -253,10 +254,10 @@ func TestPoolRetainsSeparateEffortsOfTheSameModel(t *testing.T) {
 	low.Score = &score
 	m.IndexResultsByEffort["low"] = map[string]catalog.IndexResult{quality: low}
 	c.ModelConfig["balanced"] = m
-	refs := c.Recipes[0].Profile.Decisions[0].ModelRefs[:1]
-	other := refs[0]
+	first := c.Recipes[0].Profile.Decisions[0].ModelRefs[0]
+	other := first
 	other.ReasoningEffort = "low"
-	c.Recipes[0].Profile.Decisions[0].ModelRefs = append(refs, other)
+	c.Recipes[0].Profile.Decisions[0].ModelRefs = []config.ModelRef{first, other}
 	r, err := Build(c, "public", "pool", profile())
 	require.NoError(t, err)
 	require.Equal(t, "high", r.Candidates[0].Candidate.Effort)
@@ -264,3 +265,135 @@ func TestPoolRetainsSeparateEffortsOfTheSameModel(t *testing.T) {
 	require.Equal(t, []int{0}, r.Candidates[1].DominatedBy)
 	require.Equal(t, "unknown", r.Candidates[1].Domains[0].Role)
 }
+
+func TestParsedPoolUsesComparableNestedEvidence(t *testing.T) {
+	profile := profile()
+	profile.QualityIndex = "test/outer@1"
+	profile.DomainIndices = []string{"test/outer@1"}
+
+	for _, tc := range []struct {
+		name, secondProfile, overall, domain string
+	}{
+		{"same profile", "strict", "dominated", "not_specialist"},
+		{"different profiles", "lenient", "frontier", "specialist"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			document := strings.Replace(parsedPool, "SECOND_PROFILE", tc.secondProfile, 1)
+			cfg, err := config.ParseYAMLBytes([]byte(document))
+			require.NoError(t, err)
+			report, err := Build(cfg, "default", "pool", profile)
+			require.NoError(t, err)
+			require.Len(t, report.Candidates, 2)
+			strict := report.Candidates[0]
+			require.NotNil(t, strict.Candidate.UseReasoning)
+			require.False(t, *strict.Candidate.UseReasoning)
+			require.Empty(t, strict.Gaps)
+			require.Equal(t, tc.overall, strict.Role)
+			require.Equal(t, tc.domain, strict.Domains[0].Role)
+			if tc.overall == "dominated" {
+				require.Equal(t, []int{1}, strict.DominatedBy)
+			} else {
+				require.Empty(t, strict.DominatedBy)
+			}
+			require.Equal(t, "frontier", report.Candidates[1].Role)
+			require.Equal(t, "specialist", report.Candidates[1].Domains[0].Role)
+
+			// Enabling reasoning explicitly still requires matching evidence.
+			ref := &cfg.Recipes[0].Profile.Decisions[0].ModelRefs[0]
+			enabled := true
+			ref.UseReasoning = &enabled
+			report, err = Build(cfg, "default", "pool", profile)
+			require.NoError(t, err)
+			require.Equal(t, "unknown", report.Candidates[0].Role)
+		})
+	}
+}
+
+func TestPoolTreatsRoundedCoverageAsComplete(t *testing.T) {
+	cfg := fixture()
+	result := cfg.ModelConfig["balanced"].IndexResultsByEffort["high"][quality]
+	result.Coverage = math.Nextafter(1, 0)
+	cfg.ModelConfig["balanced"].IndexResultsByEffort["high"][quality] = result
+	report, err := Build(cfg, "public", "pool", profile())
+	require.NoError(t, err)
+	require.Equal(t, "available", report.Candidates[0].Quality.Status)
+	require.Equal(t, []int{0, 1}, report.Candidates[2].DominatedBy)
+}
+
+func TestPoolRejectsIncompleteNestedEvidence(t *testing.T) {
+	cfg := fixture()
+	results := cfg.ModelConfig["balanced"].IndexResultsByEffort["high"]
+	outer := results[quality]
+	outer.Components = []catalog.IndexComponentResult{{Index: coding, Status: "available", Weight: 1}}
+	results[quality] = outer
+	child := results[coding]
+	child.Coverage = .5
+	results[coding] = child
+
+	report, err := Build(cfg, "public", "pool", profile())
+	require.NoError(t, err)
+	require.Equal(t, "unknown", report.Candidates[0].Role)
+	require.Contains(t, report.Candidates[0].Quality.Gap, "nested index evidence")
+}
+
+const parsedPool = `
+version: v0.5
+evaluation:
+  benchmarks:
+    - id: test/bench@1
+      display_name: Pool benchmark
+      domain: coding
+      default_profile: strict
+      profiles:
+        - {id: strict, display_name: Strict, description: Strict scoring}
+        - {id: lenient, display_name: Lenient, description: Lenient scoring}
+      metrics:
+        - {id: accuracy, unit: proportion, direction: higher_is_better, range: [0, 1]}
+  indices:
+    - id: test/leaf@1
+      display_name: Leaf
+      aggregation: weighted_mean
+      scale: [0, 1]
+      missing: {policy: require_all}
+      components:
+        - benchmark: test/bench@1
+          benchmark_profiles: [strict, lenient]
+          metric: accuracy
+          weight: 1
+          normalization: {type: identity}
+    - id: test/outer@1
+      display_name: Outer
+      aggregation: weighted_mean
+      scale: [0, 1]
+      missing: {policy: require_all}
+      components:
+        - index: test/leaf@1
+          weight: 1
+          normalization: {type: identity}
+  records:
+    - model: strict-model
+      benchmark: test/bench@1
+      benchmark_profile: strict
+      metrics: {accuracy: 0.7}
+    - model: second-model
+      benchmark: test/bench@1
+      benchmark_profile: SECOND_PROFILE
+      metrics: {accuracy: 0.9}
+providers:
+  models:
+    - name: strict-model
+      capabilities: [chat]
+      pricing: {currency: USD, prompt_per_1m: 2}
+      backend_refs: [{provider: vllm, endpoint: "http://127.0.0.1:8000/v1"}]
+    - name: second-model
+      capabilities: [chat]
+      pricing: {currency: USD, prompt_per_1m: 1}
+      backend_refs: [{provider: vllm, endpoint: "http://127.0.0.1:8001/v1"}]
+recipes:
+  - name: default
+    decisions:
+      - name: pool
+        modelRefs:
+          - model: strict-model
+          - model: second-model
+`
