@@ -138,7 +138,6 @@
       "properties": {
         "hfEndpoint": {
           "type": "string",
-          "minLength": 1,
           "description": "Endpoint for the Router's startup model download, rendered as the single HF_ENDPOINT container variable."
         }
       }

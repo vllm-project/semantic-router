@@ -333,7 +333,10 @@ endpoint from `HF_ENDPOINT`. A cluster that cannot reach the model hub directly
 must point that endpoint at an approved mirror.
 
 A chart release sets it from one value, which renders the single `HF_ENDPOINT`
-entry on the Router pod and defaults to `https://huggingface.co`:
+entry on the Router pod. The value is empty by default: the Router then keeps
+its own `https://huggingface.co` default and the chart renders no variable, so
+an existing release that sets `HF_ENDPOINT` through `env` or `extraEnv` keeps
+working:
 
 ```yaml
 modelDownload:
@@ -345,8 +348,9 @@ helm upgrade --install my-router deploy/helm/semantic-router \
   --set modelDownload.hfEndpoint=https://your-approved-hugging-face-mirror.example
 ```
 
-Do not add `HF_ENDPOINT` to `env` or `extraEnv`: the chart rejects it so a pod
-never carries two entries for the same name.
+Once `modelDownload.hfEndpoint` is set, do not also add `HF_ENDPOINT` to `env`
+or `extraEnv`: the chart rejects the release so a pod never carries two entries
+for the same name.
 
 An Operator-managed Router takes the same setting through the custom resource,
 where `spec.env` is the Router container environment and no chart value applies:

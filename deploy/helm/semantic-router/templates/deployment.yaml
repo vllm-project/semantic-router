@@ -47,11 +47,14 @@
 {{- fail (printf "args must not set %s: set gateway.mode instead, from which the chart derives the Router's ports, probes and Service" (toString .)) -}}
 {{- end -}}
 {{- end }}
+{{- $hfEndpoint := dig "hfEndpoint" "" (.Values.modelDownload | default dict) -}}
+{{- if $hfEndpoint -}}
 {{- range concat (.Values.env | default list) (.Values.extraEnv | default list) }}
 {{- if and (kindIs "map" .) (eq (toString (get . "name")) "HF_ENDPOINT") }}
-{{- fail "env and extraEnv must not set HF_ENDPOINT: the chart renders it from modelDownload.hfEndpoint, and a second entry would leave the pod with a duplicate key" -}}
+{{- fail "env and extraEnv must not set HF_ENDPOINT while modelDownload.hfEndpoint does: a second entry would leave the pod with a duplicate key" -}}
 {{- end -}}
 {{- end }}
+{{- end -}}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
 {{- $tlsSecret := dig "tls" "secretName" "" (.Values.gateway | default (dict)) -}}
 {{- $listeners := list -}}
@@ -164,9 +167,9 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
-          {{- with .Values.modelDownload.hfEndpoint }}
+          {{- if $hfEndpoint }}
           - name: HF_ENDPOINT
-            value: {{ . | quote }}
+            value: {{ $hfEndpoint | quote }}
           {{- end }}
         {{- with .Values.env }}
           {{- toYaml . | nindent 10 }}

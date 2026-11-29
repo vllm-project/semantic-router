@@ -583,10 +583,12 @@ env:
 # endpoint at startup; on a cluster without a direct route to the model hub,
 # point it at an approved mirror.
 modelDownload:
-  # -- Endpoint the Router's startup model download uses. It is rendered as the
-  # single HF_ENDPOINT container variable; an HF_ENDPOINT entry in `env` or
-  # `extraEnv` is rejected so the pod never carries a duplicate key.
-  hfEndpoint: "https://huggingface.co"
+  # -- Endpoint the Router's startup model download uses, rendered as the single
+  # HF_ENDPOINT container variable. Empty, the Router keeps its own
+  # https://huggingface.co default and the chart renders no variable; an
+  # HF_ENDPOINT entry in `env` or `extraEnv` is rejected only when this value
+  # sets one, so the pod never carries a duplicate key.
+  hfEndpoint: ""
 
 # Additional container env entries merged after `env` (e.g. E2E-only toggles).
 extraEnv: []
