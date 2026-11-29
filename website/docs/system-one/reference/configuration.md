@@ -89,6 +89,16 @@ and `outcome` labels. For example, a primary returning HTTP 503 increments
 `outcome="ok"`. The counter records logical attempts, not HTTP retries or
 individual answers within a batch; a successful call can still omit a rule's answer.
 
+For failover-enabled signals, `vsr_model_runtime_unknown_answers_total{deployment,reason}`
+attributes a rule left unknown by a missing answer, answer error or unknown input
+coverage to the deployment that returned the response, including a backup. This
+intentionally changes the previous primary-only attribution for incomplete backup responses.
+If the chain ends with a call error instead of an answer response, each unanswered
+rule is still counted once under its configured primary, with the final failure
+reason. Recovered attempt failures do not increment this counter. Fail-closed
+logs use the same deployment attribution. Use the attempt counter above to inspect
+individual deployment failures, rather than interpreting unknowns as attempt failures.
+
 ## Signals
 
 A `systemone` rule, under `recipes[].signals.systemone`:

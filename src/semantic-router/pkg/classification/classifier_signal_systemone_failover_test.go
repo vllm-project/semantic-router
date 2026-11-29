@@ -60,6 +60,7 @@ global:
         fallbacks: [spare, cpu-backup]
       spare:
         provider: systemone
+        schema: vllm-sr/5.0
         endpoint: %s/v1/systemone
         model: spare-model
         auth: {api_key_env: TEST_FAILOVER_SPARE_KEY}
@@ -143,6 +144,7 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 		{name: "malformed answer", status: -1, route: "ordinary", signalError: "systemone_failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			unknownBefore := systemOneFailoverUnknownCounts(t)
 			mu.Lock()
 			order = nil
 			mu.Unlock()
@@ -175,6 +177,13 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 			if got := signals.SignalDeployments["systemone:needs_tools"]; got != wantDeployment {
 				t.Fatalf("answer deployment = %q, want %q", got, wantDeployment)
 			}
+			var wantUnknown map[systemOneUnknownLabels]float64
+			if test.signalError != "" {
+				wantUnknown = map[systemOneUnknownLabels]float64{
+					{deployment: "primary", reason: strings.TrimPrefix(test.signalError, systemOneSignalErrorPrefix)}: 1,
+				}
+			}
+			assertSystemOneFailoverUnknownDelta(t, unknownBefore, wantUnknown)
 			mu.Lock()
 			asks := slices.Clone(order)
 			view := primaryView

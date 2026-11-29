@@ -564,6 +564,8 @@ func (c *Classifier) sendCall(ctx context.Context, call *systemOneCall) (systemO
 		call.scan.markWaited(err == nil)
 	}
 	if err != nil && !answersGivenUp(ctx) && !call.reread {
+		// No answer response owns these unknowns. Count each rule once under its
+		// configured primary, not once per failed deployment attempt.
 		modelservice.RecordUnknown(deployment, modelservice.ErrorReason(err), len(rules))
 	}
 	return result, time.Since(started).Seconds(), err
@@ -612,6 +614,8 @@ func answersGivenUp(ctx context.Context) bool {
 func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, result systemOneCallResult, err error, latency float64) {
 	deployment := call.deployment
 	if result.answeredBy != "" {
+		// The responding deployment owns per-rule unknowns and fail-closed
+		// logs, even when its response leaves some rules unanswered.
 		deployment = result.answeredBy
 	}
 	recordPrivacyEvidence(results, call, result.response, err)
