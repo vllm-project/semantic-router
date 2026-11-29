@@ -14,7 +14,7 @@ export interface DashboardSettings {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** Decode the same-version backend contract without inferring capabilities. */
+/** Decode explicit capabilities and optional memory metadata. */
 export const decodeDashboardSettings = (value: unknown): DashboardSettings => {
   if (!isRecord(value)) throw new Error('Dashboard settings must be an object')
 
@@ -25,11 +25,7 @@ export const decodeDashboardSettings = (value: unknown): DashboardSettings => {
     'recipeStoreWritable',
     'setupMode',
   ] as const
-  const stringFields = [
-    'platform',
-    'envoyUrl',
-    'routerEvalEndpoint',
-  ] as const
+  const stringFields = ['platform', 'envoyUrl', 'routerEvalEndpoint'] as const
 
   for (const field of booleanFields) {
     if (typeof value[field] !== 'boolean') {
@@ -42,10 +38,11 @@ export const decodeDashboardSettings = (value: unknown): DashboardSettings => {
     }
   }
 
+  const hostMemoryBytes = value.hostMemoryBytes === undefined ? 0 : value.hostMemoryBytes
   if (
-    typeof value.hostMemoryBytes !== 'number' ||
-    !Number.isFinite(value.hostMemoryBytes) ||
-    value.hostMemoryBytes < 0
+    typeof hostMemoryBytes !== 'number' ||
+    !Number.isFinite(hostMemoryBytes) ||
+    hostMemoryBytes < 0
   ) {
     throw new Error('Dashboard settings field hostMemoryBytes must be a non-negative number')
   }
@@ -59,6 +56,6 @@ export const decodeDashboardSettings = (value: unknown): DashboardSettings => {
     platform: value.platform as string,
     envoyUrl: value.envoyUrl as string,
     routerEvalEndpoint: value.routerEvalEndpoint as string,
-    hostMemoryBytes: value.hostMemoryBytes,
+    hostMemoryBytes,
   }
 }

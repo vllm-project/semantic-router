@@ -2,8 +2,11 @@ package handlers
 
 import (
 	"bufio"
+	"log"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,17 +20,51 @@ func hostMemoryBytes() int64 {
 }
 
 func hostMemoryBytesAt(root string) int64 {
-	var smallest int64
-	for _, value := range []int64{
-		readCgroupLimit(filepath.Join(root, "sys/fs/cgroup/memory.max")),
-		readCgroupLimit(filepath.Join(root, "sys/fs/cgroup/memory/memory.limit_in_bytes")),
-		readMemTotal(filepath.Join(root, "proc/meminfo")),
-	} {
+	smallest := readMemTotal(filepath.Join(root, "proc/meminfo"))
+	for _, path := range hostCgroupLimitPaths(root) {
+		value := readCgroupLimit(path)
 		if value > 0 && (smallest == 0 || value < smallest) {
 			smallest = value
 		}
 	}
 	return smallest
+}
+
+func hostCgroupLimitPaths(root string) []string {
+	cgroupRoot := filepath.Join(root, "sys/fs/cgroup")
+	paths := []string{
+		filepath.Join(cgroupRoot, "memory.max"),
+		filepath.Join(cgroupRoot, "memory/memory.limit_in_bytes"),
+	}
+	data, err := os.ReadFile(filepath.Join(root, "proc/self/cgroup"))
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("process cgroup read failed: %v", err)
+		}
+		return paths
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		fields := strings.SplitN(line, ":", 3)
+		if len(fields) != 3 {
+			log.Printf("invalid process cgroup membership")
+			continue
+		}
+		base, filename := cgroupRoot, "memory.max"
+		if slices.Contains(strings.Split(fields[1], ","), "memory") {
+			base, filename = filepath.Join(cgroupRoot, "memory"), "memory.limit_in_bytes"
+		} else if fields[0] != "0" || fields[1] != "" {
+			continue
+		}
+		relative := strings.TrimPrefix(fields[2], "/")
+		if !path.IsAbs(fields[2]) || (relative != "" && !filepath.IsLocal(relative)) {
+			log.Printf("ignoring invalid process cgroup path %q", fields[2])
+			continue
+		}
+		for directory := filepath.Join(base, relative); directory != base; directory = filepath.Dir(directory) {
+			paths = append(paths, filepath.Join(directory, filename))
+		}
+	}
+	return paths
 }
 
 // readCgroupLimit returns 0 for a missing file or an unlimited cgroup ("max").

@@ -60,3 +60,71 @@ func TestHostMemoryBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestHostMemoryNestedCgroups(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		membership string
+		files      map[string]string
+		want       int64
+	}{
+		{
+			name:       "v2 process limit",
+			membership: "0::/pod/router\n",
+			files:      map[string]string{"sys/fs/cgroup/pod/router/memory.max": "8268021760\n"},
+			want:       8268021760,
+		},
+		{
+			name:       "v2 ancestor limit",
+			membership: "0::/pod/router\n",
+			files: map[string]string{
+				"sys/fs/cgroup/pod/router/memory.max": "max\n",
+				"sys/fs/cgroup/pod/memory.max":        "4294967296\n",
+			},
+			want: 4294967296,
+		},
+		{
+			name:       "v1 process limit",
+			membership: "5:cpu:/other\n7:memory:/pod/router\n",
+			files: map[string]string{
+				"sys/fs/cgroup/memory/pod/router/memory.limit_in_bytes": "8268021760\n",
+				"sys/fs/cgroup/memory/other/memory.limit_in_bytes":      "1073741824\n",
+			},
+			want: 8268021760,
+		},
+		{
+			name:       "v1 shared-controller ancestor limit",
+			membership: "7:cpu,memory:/pod/router\n",
+			files: map[string]string{
+				"sys/fs/cgroup/memory/pod/router/memory.limit_in_bytes": "8268021760\n",
+				"sys/fs/cgroup/memory/pod/memory.limit_in_bytes":        "4294967296\n",
+			},
+			want: 4294967296,
+		},
+		{
+			name:       "ignore paths outside the hierarchy",
+			membership: "0::/../../outside\n",
+			files:      map[string]string{"sys/outside/memory.max": "1073741824\n"},
+			want:       17179869184,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeHostFile(t, root, "proc/meminfo", "MemTotal: 16777216 kB\n")
+			writeHostFile(t, root, "proc/self/cgroup", tc.membership)
+			writeHostFile(t, root, "sys/fs/cgroup/memory.max", "max\n")
+			writeHostFile(t, root, "sys/fs/cgroup/memory/memory.limit_in_bytes", "9223372036854771712\n")
+			for name, content := range tc.files {
+				writeHostFile(t, root, name, content)
+			}
+			got := hostMemoryBytesAt(root)
+			t.Logf("membership=%q memory_bytes=%d", tc.membership, got)
+			if got != tc.want {
+				t.Fatalf("hostMemoryBytesAt() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

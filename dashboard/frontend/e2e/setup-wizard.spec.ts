@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mockAuthenticatedAppShell } from './support/auth'
+import { dashboardSettingsResponse, mockAuthenticatedAppShell } from './support/auth'
 
 const importedConfig = {
   version: 'v0.5',
@@ -557,6 +557,40 @@ test.describe('Setup wizard routing import', () => {
 })
 
 test.describe('Setup wizard decision model', () => {
+  test('allows activation when an older settings response omits memory metadata', async ({
+    page,
+  }) => {
+    await mockFirstRunSetup(page)
+    await page.route('**/api/settings', async (route) => {
+      await route.fulfill({
+        json: dashboardSettingsResponse({ setupMode: true, hostMemoryBytes: undefined }),
+      })
+    })
+    await page.route('**/api/setup/validate', async (route) => {
+      const payload = route.request().postDataJSON() as { config: unknown }
+      await route.fulfill({
+        json: {
+          valid: true,
+          config: payload.config,
+          models: 1,
+          decisions: 1,
+          signals: 0,
+          canActivate: true,
+        },
+      })
+    })
+
+    await page.goto('/setup')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
+
+    const choices = page.getByRole('radiogroup', { name: 'Decision model' })
+    await expect(choices.getByRole('radio', { checked: true })).toContainText('Vela 3.1 fast')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('button', { name: 'Activate router' })).toBeEnabled()
+    await expect(page.getByText('Read-only dashboard', { exact: true })).toHaveCount(0)
+  })
+
   test('recommends a CPU-friendly decision model when the dashboard has no GPU platform', async ({
     page,
   }) => {
