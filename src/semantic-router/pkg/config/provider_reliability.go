@@ -220,16 +220,8 @@ func validateProviderOutlierDetection(
 			modelName,
 		)
 	}
-	if reliability.BaseEjectionTime != "" {
-		if _, err := time.ParseDuration(reliability.BaseEjectionTime); err != nil {
-			return fmt.Errorf(
-				"providers.models[%s].reliability.base_ejection_time is invalid: %w",
-				modelName,
-				err,
-			)
-		}
-	}
-	return nil
+	_, err := providerDuration(modelName, "base_ejection_time", reliability.BaseEjectionTime, false)
+	return err
 }
 
 func validateProviderHealthCheck(
@@ -243,20 +235,12 @@ func validateProviderHealthCheck(
 			modelName,
 		)
 	}
-	for field, value := range map[string]string{
-		"health_check_interval": reliability.HealthCheckInterval,
-		"health_check_timeout":  reliability.HealthCheckTimeout,
+	for _, field := range []struct{ name, value string }{
+		{"health_check_interval", reliability.HealthCheckInterval},
+		{"health_check_timeout", reliability.HealthCheckTimeout},
 	} {
-		if value == "" {
-			continue
-		}
-		if _, err := time.ParseDuration(value); err != nil {
-			return fmt.Errorf(
-				"providers.models[%s].reliability.%s is invalid: %w",
-				modelName,
-				field,
-				err,
-			)
+		if _, err := providerDuration(modelName, field.name, field.value, false); err != nil {
+			return err
 		}
 	}
 	return nil
