@@ -15,7 +15,7 @@ import {
   SectionLabel,
   useRetainedValue,
 } from '../ui'
-import { TraceWaterfall } from './TraceWaterfall'
+import { TraceWaterfall } from './TraceWaterfall.tsx'
 import {
   formatMicros,
   serviceColor,

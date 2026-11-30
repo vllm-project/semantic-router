@@ -340,6 +340,8 @@ class ServedModel:
         self.precision = "float32"
         # The dtype the golden references checking an ``auto`` model are recorded at, when not ``auto``.
         self.golden_dtype: str | None = None
+        # The approximate CPU kernels a BF16 ``auto`` model's references name (dtypes.on_host).
+        self.golden_kernels: tuple[str, ...] = ()
         # Why an ``auto`` model computes in FP32 on a CPU class with BF16 references.
         self.bf16_refused: str | None = None
         self.shared = False
@@ -406,6 +408,7 @@ class ServedModel:
         process = self.runtime.config
         config = self.config
         self.golden_dtype = None
+        self.golden_kernels = ()
         check_device(config.model, config.device)
         self.health.set("loading", "resolving the model")
         options = RegistryOptions(
@@ -460,8 +463,14 @@ class ServedModel:
             if cpu_bf16
             else spec
         )
-        # BF16 on a CPU class with its own BF16 references, checked against them.
+        # BF16 on a CPU class with its own BF16 references, checked against them:
+        # the ones that name its approximate kernels, if it runs any (dtypes.on_host).
         self.golden_dtype = "bfloat16" if host is not spec else None
+        self.golden_kernels = (
+            dtypes.approximate_sources(host, placement.accelerator, device)
+            if host is not spec
+            else ()
+        )
         spec = host
         self.dtype = dtypes.resolve(self.args.dtype, spec.dtype, gpu)
         self.precision = (
@@ -641,7 +650,10 @@ class ServedModel:
             model.golden_compare,
             self.family.golden(self.package),
             placement.device.accelerator,
-            placement.accelerator.golden_references(placement.device),
+            tuple(
+                dtypes.with_kernels(key, self.golden_kernels)
+                for key in placement.accelerator.golden_references(placement.device)
+            ),
             self.golden_dtype or self.dtype,
         )
         if self.dtype != "auto" and self.health.golden.status == "unverified":
@@ -1085,7 +1097,10 @@ class Runtime:
         loader = self._thread
         if loader is not None and loader is not threading.current_thread():
             loader.join(max(0.0, deadline - time.monotonic()))
-        loading = self._loading if loader is not None and loader.is_alive() else None
+        with self._lifecycle_lock:
+            loading = (
+                self._loading if loader is not None and loader.is_alive() else None
+            )
         abandoned = (
             [] if loading is None else [f"{loading.label}: its load has not finished"]
         )
@@ -1147,11 +1162,29 @@ class Runtime:
         for attempt in range(1, attempts + 1):
             retry = []
             for served in pending:
-                if self._stopping.is_set():
-                    return
-                self._loading = served
+                with self._lifecycle_lock:
+                    if self._stopping.is_set():
+                        return
+                    self._loading = served
                 try:
                     served.load()
+
+                    # Atomically decide whether the loader or Runtime.stop()
+                    # owns cleanup.
+                    with self._lifecycle_lock:
+                        stopping = self._stopping.is_set()
+                        if not stopping:
+                            self._loading = None
+
+                    if stopping:
+                        # Loading completed after shutdown began. Runtime.stop()
+                        # may have abandoned this model after its join timeout,
+                        # so the loader must release it.
+                        running = served.stop()
+                        if running is None:
+                            served.scheduler = None
+                            served.model = None
+                        return
                 except _RuntimeStoppingError:
                     return
                 except (PackageError, UnsupportedDeviceError, VerificationError) as exc:
@@ -1172,7 +1205,9 @@ class Runtime:
                         )
                         retry.append(served)
                 finally:
-                    self._loading = None
+                    with self._lifecycle_lock:
+                        if self._loading is served:
+                            self._loading = None
                 self._ready_gauge()
             freeze_heap()
             if not retry:
