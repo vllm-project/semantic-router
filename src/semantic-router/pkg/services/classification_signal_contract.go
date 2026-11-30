@@ -9,6 +9,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	modelselection "github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
@@ -43,6 +44,12 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 
 	wantTrace := req.Options != nil && req.Options.Trace
 	input.requestFacts.Context = ctx
+	signalFacts := input.requestFacts
+	if input.semanticRequest != nil && len(classifier.Config.ContextRules) > 0 {
+		// Live context signals count input on the decoded request. Keep the
+		// envelope estimate for callers that supply shapes the codec cannot decode.
+		signalFacts.ContextTokenFloor = llmprotocol.EstimateInput(input.semanticRequest).Tokens
+	}
 	signals := classifier.EvaluateAllSignalsWithRequestFacts(
 		input.evaluationText,
 		input.contextText,
@@ -55,7 +62,7 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 		nil,
 		input.conversationFacts,
 		input.imageURL,
-		input.requestFacts,
+		signalFacts,
 	)
 
 	var decisionResult *decision.DecisionResult

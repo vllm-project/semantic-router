@@ -1,0 +1,139 @@
+version: v0.5
+listeners:
+  - name: http-8899
+    address: 0.0.0.0
+    port: 8899
+    timeout: 30s
+providers:
+  defaults:
+    model: general-model
+  models:
+    - name: greeting-model
+      provider_model_id: greeting-model
+      api_format: openai
+      backend_refs:
+        - name: greeting-model
+          endpoint: 127.0.0.1:8001
+          protocol: http
+          provider: vllm
+    - name: general-model
+      provider_model_id: general-model
+      api_format: openai
+      backend_refs:
+        - name: general-model
+          endpoint: 127.0.0.1:8002
+          protocol: http
+          provider: vllm
+recipes:
+  - name: default
+    signals:
+      keywords:
+        - name: standalone_greeting
+          operator: OR
+          method: regex
+          keywords:
+            - ^[\s\v\p{Z}\x{0085}]*(hi|hello|hey|good[\s\p{Zs}]{1,3}(morning|afternoon|evening)|你好|您好|早上好|下午好|晚上好)[!！?？.。,，]{0,3}[\s\v\p{Z}\x{0085}]*$
+          case_sensitive: false
+      context:
+        - name: greeting_short_request
+          max_tokens: 16
+      conversation:
+        - name: greeting_one_user
+          feature:
+            type: count
+            source:
+              type: message
+              role: user
+          predicate:
+            gte: 1
+            lte: 1
+        - name: greeting_non_user
+          feature:
+            type: exists
+            source:
+              type: message
+              role: non_user
+        - name: greeting_tools
+          feature:
+            type: exists
+            source:
+              type: tool_definition
+        - name: greeting_tool_required
+          feature:
+            type: exists
+            source:
+              type: tool_choice_required
+        - name: greeting_tool_calls
+          feature:
+            type: exists
+            source:
+              type: assistant_tool_call
+        - name: greeting_tool_results
+          feature:
+            type: exists
+            source:
+              type: assistant_tool_cycle
+      input_modality:
+        - name: greeting_text
+          modality: text
+        - name: greeting_image
+          modality: image
+        - name: greeting_audio
+          modality: audio
+        - name: greeting_video
+          modality: video
+    decisions:
+      - name: standalone_greeting
+        priority: 20
+        rules:
+          operator: AND
+          conditions:
+            - type: keyword
+              name: standalone_greeting
+            - type: context
+              name: greeting_short_request
+            - type: conversation
+              name: greeting_one_user
+            - type: input_modality
+              name: greeting_text
+            - operator: NOT
+              conditions:
+                - operator: OR
+                  conditions:
+                    - type: conversation
+                      name: greeting_non_user
+                    - type: conversation
+                      name: greeting_tools
+                    - type: conversation
+                      name: greeting_tool_required
+                    - type: conversation
+                      name: greeting_tool_calls
+                    - type: conversation
+                      name: greeting_tool_results
+                    - type: input_modality
+                      name: greeting_image
+                    - type: input_modality
+                      name: greeting_audio
+                    - type: input_modality
+                      name: greeting_video
+        modelRefs:
+          - model: greeting-model
+          - model: general-model
+        algorithm:
+          type: static
+      - name: general
+        priority: 10
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: general-model
+        algorithm:
+          type: static
+    fallback:
+      enabled: true
+      max_attempts: 2
+      retryable_status_codes:
+        - 502
+        - 503
+        - 504
