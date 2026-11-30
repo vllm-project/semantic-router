@@ -150,6 +150,14 @@ func TestEngineListenerGrantCases(t *testing.T) {
 			name: "an API under the listener's prefix", listener: "claude", method: "POST", target: "/anthropic/v1/messages",
 			apis: config.ListenerAPIs{"messages": {Prefix: "/anthropic"}},
 		},
+		{
+			name: "the model listing under the listener's prefix", listener: "claude", method: "GET", target: "/anthropic/v1/models",
+			apis: config.ListenerAPIs{"messages": {Prefix: "/anthropic"}},
+		},
+		{
+			name: "the model listing under a prefix the listener does not mount", listener: "claude", method: "GET",
+			target: "/anthropic/v1/models", refused: true,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			apis := tt.apis

@@ -514,6 +514,9 @@ type RequestContext struct {
 	// on, from x-vsr-listener on the ext_proc stream; empty when it names
 	// none, and always empty for an in-process session.
 	GatewayListener string
+	// APIPath, when set, reads the request's path under the API prefixes of the
+	// listener it arrived on, so a prefix mounts an API only there.
+	APIPath func(path string) string
 	// UnservedModelRoute, when set, is the model a request naming a model
 	// the listener does not accept or the Router does not serve is routed
 	// as, and RequestedModel the name such a request gave.
