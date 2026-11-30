@@ -6,8 +6,9 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from recipe_lab.contract import ContractError, ExperimentSpec
-from recipe_lab.ledger import Ledger, LedgerRecord
+
+from recipe_lab.core.contract import ContractError, ExperimentSpec
+from recipe_lab.evidence.ledger import Ledger, LedgerRecord
 from tests.fixtures import VALID_SPEC
 
 
@@ -314,7 +315,7 @@ def test_record_split_field_roundtrip_and_validation(tmp_path):
 
 
 def test_record_id_is_stable_content_identity(tmp_path):
-    from recipe_lab.ledger import compute_record_id
+    from recipe_lab.evidence.ledger import compute_record_id
 
     first = compute_record_id(base_record())
     assert first.startswith("rec-") and len(first) == len("rec-") + 12
@@ -423,7 +424,9 @@ def test_duplicate_append_stores_once_and_returns_the_stored_row(tmp_path):
 def test_record_id_collision_is_rejected(tmp_path, monkeypatch):
     path = tmp_path / "ledger.jsonl"
     ledger = Ledger(path)
-    monkeypatch.setattr("recipe_lab.ledger.compute_record_id", lambda raw: "rec-same")
+    monkeypatch.setattr(
+        "recipe_lab.evidence.ledger.compute_record_id", lambda raw: "rec-same"
+    )
     ledger.append(base_record())
     with pytest.raises(ContractError, match="collision"):
         ledger.append(base_record(round=4))
@@ -439,7 +442,7 @@ def test_failed_publication_leaves_the_ledger_intact(tmp_path, monkeypatch):
     def refuse(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr("recipe_lab.ledger.os.replace", refuse)
+    monkeypatch.setattr("recipe_lab.evidence.ledger.os.replace", refuse)
     with pytest.raises(OSError, match="disk full"):
         ledger.append(base_record(round=4))
     assert path.read_bytes() == before

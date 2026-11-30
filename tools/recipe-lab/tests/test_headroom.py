@@ -11,7 +11,7 @@ from pathlib import Path
 from statistics import stdev
 
 from recipe_lab import loop
-from recipe_lab.loop_evidence import digest
+from recipe_lab.core.loop_evidence import digest
 
 
 class HeadroomTest(unittest.TestCase):

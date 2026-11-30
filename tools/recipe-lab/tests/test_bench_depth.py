@@ -8,8 +8,9 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from recipe_lab import bench_depth, cli
-from recipe_lab.loop_evidence import digest
+from recipe_lab import cli
+from recipe_lab.core.loop_evidence import digest
+from recipe_lab.eval import bench_depth
 from tests.fixtures import DEPTH_FAST, DEPTH_PUBLIC, DEPTH_STRONG, depth_doc
 
 

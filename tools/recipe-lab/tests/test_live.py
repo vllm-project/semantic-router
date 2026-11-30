@@ -11,10 +11,17 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
+
 from recipe_lab.cli import main
-from recipe_lab.contract import ContractError, CostBasis, ExperimentSpec, References
-from recipe_lab.ledger import Ledger, LedgerRecord
-from recipe_lab.live import (
+from recipe_lab.core.contract import (
+    ContractError,
+    CostBasis,
+    ExperimentSpec,
+    References,
+)
+from recipe_lab.eval.verdict import PairedStats, evaluate_verdict
+from recipe_lab.evidence.ledger import Ledger, LedgerRecord
+from recipe_lab.run.live import (
     _merge_paired_stats,
     _pair_metrics,
     _worst_rates,
@@ -28,7 +35,6 @@ from recipe_lab.live import (
     resolve_gates,
     verify_live,
 )
-from recipe_lab.verdict import PairedStats, evaluate_verdict
 from tests.fixtures import VALID_SPEC, VALID_SPLITS_SPEC
 from tests.test_contract import _write_splits_dataset
 
@@ -134,7 +140,7 @@ def test_measurements_from_rows_rejects_floors_and_unknown_keys():
 
 
 def test_resolve_gates_numeric_floor_pass_and_breach():
-    from recipe_lab.contract import Gate
+    from recipe_lab.core.contract import Gate
 
     gates = [Gate(name="pii-recall-floor", metric="guard.pii.recall", floor=0.95)]
     guards, _undeclared = resolve_gates(
@@ -244,7 +250,7 @@ def test_pair_metrics_ambiguous_is_incomplete():
 
 
 def _spec():
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     return ExperimentSpec.from_dict(VALID_SPEC)
 
@@ -906,7 +912,7 @@ def test_verify_cli_requires_targets(tmp_path, capsys):
 
 def _seed_replay_ledger(tmp_path) -> tuple[str, str]:
     """An empty ledger with one replay record; returns (ledger_path, record_id)."""
-    from recipe_lab.ledger import Ledger, LedgerRecord
+    from recipe_lab.evidence.ledger import Ledger, LedgerRecord
 
     ledger_path = tmp_path / "seed-ledger.jsonl"
     stored = Ledger(ledger_path).append(
@@ -1143,7 +1149,7 @@ def test_guard_violation_is_listed_before_constraint_violation():
 
 
 def test_numeric_bound_and_tolerance_relax_in_permissive_direction():
-    from recipe_lab.verdict import evaluate_verdict
+    from recipe_lab.eval.verdict import evaluate_verdict
 
     # tolerance 10% on an lte baseline bound of 5.0 -> 5.5 allowed
     evidence = [
@@ -1283,7 +1289,7 @@ def test_live_verdict_rejects_frozen_test_without_final(tmp_path, capsys):
 
 def test_live_verdict_final_cites_frozen_test(monkeypatch, tmp_path, capsys):
     from recipe_lab import cli
-    from recipe_lab.ledger import compute_record_id
+    from recipe_lab.evidence.ledger import compute_record_id
 
     spec_path = str(_write_splits_dataset(tmp_path))
 
@@ -1428,7 +1434,7 @@ def test_live_verdict_accepts_bare_hexdigest_dataset_hash():
 
 def _srbench_bound_spec():
     """The dev split declares the sr-bench rendering of the same cases."""
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     raw = copy.deepcopy(VALID_SPLITS_SPEC)
     raw["workload"]["splits"]["dev"]["srbench_dataset"] = "dev.srbench.jsonl"
@@ -2761,7 +2767,7 @@ def test_verify_manifest_check_binds_srbench_rendering(tmp_path):
 
 
 def _agentic_workload():
-    from recipe_lab.contract import Workload
+    from recipe_lab.core.contract import Workload
 
     return Workload(
         profile="quick",
@@ -2782,7 +2788,7 @@ _SETUP_READY = {
 
 
 def test_agentic_harness_check_names_install_command():
-    from recipe_lab.live import _agentic_harness_ready
+    from recipe_lab.run.live import _agentic_harness_ready
 
     workload = _agentic_workload()
     missing = VerifyStub()
@@ -3314,7 +3320,7 @@ def test_verify_live_agentic_fetches_arm_replays_by_session_id(tmp_path, monkeyp
             },
         ]
 
-    monkeypatch.setattr("recipe_lab.live.fetch_replays", fake_fetch)
+    monkeypatch.setattr("recipe_lab.run.live.fetch_replays", fake_fetch)
     stub = VerifyStub(
         registry=[
             {
@@ -3416,7 +3422,7 @@ def test_verify_live_agentic_replay_fetch_failure_stays_incomplete(
     def broken_fetch(url: str):
         raise ReplayFetchError(f"management api unreachable: {url}")
 
-    monkeypatch.setattr("recipe_lab.live.fetch_replays", broken_fetch)
+    monkeypatch.setattr("recipe_lab.run.live.fetch_replays", broken_fetch)
     stub = VerifyStub(
         registry=[
             {

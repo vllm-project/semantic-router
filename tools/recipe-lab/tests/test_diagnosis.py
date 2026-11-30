@@ -13,8 +13,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab import diagnose
-from recipe_lab.contract import ContractError, dataset_content_hash
+
+from recipe_lab.core.contract import ContractError, dataset_content_hash
+from recipe_lab.report import diagnose
 from tests.fixtures import pilot_rows
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

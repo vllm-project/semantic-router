@@ -7,8 +7,14 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from recipe_lab.contract import ContractError
-from recipe_lab.srbench import SrbenchCli, SrbenchError, extract_metric, require_metric
+
+from recipe_lab.core.contract import ContractError
+from recipe_lab.eval.srbench import (
+    SrbenchCli,
+    SrbenchError,
+    extract_metric,
+    require_metric,
+)
 
 
 def fake_run(returncode: int = 0, stdout: str = "{}", stderr: str = ""):
@@ -207,7 +213,7 @@ def test_submit_without_run_id_is_an_error():
 def _read_candidate(tmp_path, proposer, receipt):
     import types
 
-    from recipe_lab.srbench import read_candidate
+    from recipe_lab.eval.srbench import read_candidate
 
     candidate = tmp_path / "candidate.yaml"
     candidate.write_text("version: v0.5\nrecipes: []\n", encoding="utf-8")
@@ -225,7 +231,7 @@ def _read_candidate(tmp_path, proposer, receipt):
 
 
 def test_read_candidate_accepts_agent_provenance(tmp_path):
-    from recipe_lab.loop_evidence import digest
+    from recipe_lab.core.loop_evidence import digest
 
     receipt = {}
     source = _read_candidate(tmp_path, "agent:planner", receipt)

@@ -17,11 +17,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from recipe_lab import API_VERSION
-from recipe_lab.classification import load_classification_source
 from recipe_lab.cli import main
-from recipe_lab.contract import ContractError
-from recipe_lab.observe_labels import (
+from recipe_lab.core.contract import ContractError
+from recipe_lab.run.classification import load_classification_source
+from recipe_lab.run.observe_labels import (
     FALLBACK_DECISION_NAME,
     OTHER_LABEL,
     REQUEST_ID_PREFIX,
@@ -36,7 +37,7 @@ from recipe_lab.observe_labels import (
     write_labels,
     write_seed_config,
 )
-from recipe_lab.runner import RunnerEnv
+from recipe_lab.run.runner import RunnerEnv
 
 # The shared classification source (a minimal stand-in for the maintained
 # config/config.yaml): the section the Y2 same-source rule requires, in its
