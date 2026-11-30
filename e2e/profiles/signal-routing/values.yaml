@@ -19,7 +19,7 @@ config:
             weight: 1
   # One recipe per signal, each behind its own entrypoint, so the signals'
   # decisions never compete for priority (#3178) and one deployment serves all
-  # six cases.
+  # seven cases.
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: structure
@@ -36,6 +36,8 @@ config:
       recipe: preference
     - model_names: [vllm-sr/user-feedback]
       recipe: user_feedback
+    - model_names: [vllm-sr/fact-check]
+      recipe: fact_check
   recipes:
     # From the former structure-routing profile.
     - name: structure
@@ -317,14 +319,74 @@ config:
           modelRefs:
             - model: general-expert
               use_reasoning: false
+    - name: fact_check
+      signals:
+        # The System One fixture answers the fact-check preset with the option
+        # a case's __SYSTEMONE_CHOICE__ marker names, else its first option,
+        # NO_FACT_CHECK_NEEDED, at probability 0.97 (the other gets 0.03).
+        fact_check:
+          - name: needs_fact_check
+            description: Requests whose answer relies on factual claims that should be verified.
+          - name: no_fact_check_needed
+            description: Creative or rewriting requests that need no fact verification.
+            labels: [NO_FACT_CHECK_NEEDED]
+          # Above the fixture's 0.97, so it never matches: the predicate, not
+          # the label alone, decides a match.
+          - name: strict_fact_check
+            description: Requests that need fact checking with near certainty.
+            predicate:
+              gte: 0.99
+      decisions:
+        - name: strict_grounded_answer
+          description: Route requests the strict_fact_check rule matches.
+          priority: 110
+          rules:
+            operator: AND
+            conditions:
+              - type: fact_check
+                name: strict_fact_check
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: grounded_answer
+          description: Route requests whose answer needs fact checking.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: fact_check
+                name: needs_fact_check
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: creative_answer
+          description: Route requests whose answer needs no fact checking.
+          priority: 90
+          rules:
+            operator: AND
+            conditions:
+              - type: fact_check
+                name: no_fact_check_needed
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests the decision model left unanswered.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
   global:
     router:
       strategy: priority
     model_catalog:
       deployments:
         # provider-mocker's System One fixture answers the complexity,
-        # preference and user_feedback rules, so each case's label is pinned by its
-        # __SYSTEMONE_CHOICE__ marker
+        # preference, user_feedback and fact_check rules, so each case's label is
+        # pinned by its __SYSTEMONE_CHOICE__ marker
         # (tools/test/services/provider-mocker/README.md).
         fake-systemone:
           provider: systemone
@@ -337,6 +399,7 @@ config:
       bindings:
         complexity: fake-systemone
         user_feedback: fake-systemone
+        fact_check: fake-systemone
     services:
       response_api:
         enabled: true
