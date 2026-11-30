@@ -180,7 +180,10 @@ type ServiceAccountSpec struct {
 	// +optional
 	Create *bool `json:"create,omitempty"`
 
-	// Name of the service account to use
+	// Name of the service account the pods run as. When empty, the pods use the
+	// service account the operator creates, which is named after the
+	// SemanticRouter, or the namespace's default service account when create
+	// is false.
 	// +optional
 	Name string `json:"name,omitempty"`
 
