@@ -24,6 +24,7 @@ import {
   type Tone,
 } from '../../ui'
 import RoutingScopeSelector from '../../components/RoutingScopeSelector'
+import { DecisionTraceView } from './components/ResultCard/DecisionTraceView'
 import type { RoutingScope } from '../../utils/routingScopes'
 import { signalTypeIcon, signalTypeLabel } from '../configPageSignalCatalog'
 import { algorithmMeta, pluginLabel } from '../configPageDecisionPresentation'
@@ -534,6 +535,32 @@ export function ResultStrip({
             </span>
           ) : null}
         </div>
+      ) : null}
+      {result.evalTrace?.length ||
+      result.algorithm ||
+      result.recommendedModels?.length ||
+      result.decisionError ||
+      Object.keys(result.signalErrors ?? {}).length ? (
+        <details className="max-h-56 overflow-y-auto border-b border-border px-3.5 py-2 text-xs">
+          <summary className="cursor-pointer font-medium">
+            Preview details and decision trace
+          </summary>
+          <div className="mt-2 space-y-1 text-muted-foreground">
+            {result.recipe ? <p>Recipe: {result.recipe}</p> : null}
+            {result.algorithm ? <p>Algorithm: {result.algorithm}</p> : null}
+            {result.selectedModel ? <p>Selected model: {result.selectedModel}</p> : null}
+            {result.recommendedModels?.length ? (
+              <p>Candidate pool: {result.recommendedModels.join(', ')}</p>
+            ) : null}
+            {result.decisionError ? <p>Decision error: {result.decisionError}</p> : null}
+            {Object.entries(result.signalErrors ?? {}).map(([signal, error]) => (
+              <p key={signal}>
+                {signal}: {error}
+              </p>
+            ))}
+            <DecisionTraceView trace={result.evalTrace} selectedDecision={result.matchedDecision} />
+          </div>
+        </details>
       ) : null}
       <div className="flex items-center gap-3 border-b border-border px-3.5 py-1.5 text-xs text-muted-foreground">
         <span className="min-w-0 flex-1 truncate" title={ran ? reason : undefined}>
