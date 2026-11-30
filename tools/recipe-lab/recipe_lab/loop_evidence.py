@@ -25,6 +25,100 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def is_number(value):
+    """A finite int or float - the shared bounded-numeric predicate."""
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+OUTPUT_LIMIT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+TRUNCATED_FINISH = {"length"}
+FILTERED_FINISH = {"content_filter"}
+
+
+def call_evidence(request, reply):
+    """Read the optional generation and stream fields of one receipt pair.
+
+    `params` is the recorded request body and `wire_fields` the keys that
+    reached the wire. The Router's applied value is only observable when the
+    caller set it, so a missing or conflicting reservation stays None.
+    """
+    params = request.get("params")
+    if not isinstance(params, dict):
+        override = limit = effort = None
+    else:
+        fields = request.get("wire_fields")
+        scoped = (
+            set(fields)
+            if isinstance(fields, list) and all(isinstance(key, str) for key in fields)
+            else None
+        )
+
+        def present(key):
+            return key in params and (scoped is None or key in scoped)
+
+        limits = [params[key] for key in OUTPUT_LIMIT_KEYS if present(key)]
+        usable = all(type(value) is int and value > 0 for value in limits)
+        limit = limits[0] if limits and usable and len(set(limits)) == 1 else None
+        value = params.get("reasoning_effort") if present("reasoning_effort") else None
+        effort = value if isinstance(value, str) and value else None
+        override = bool(limits) or effort is not None
+    finish = reply.get("finish")
+    finish = finish if isinstance(finish, str) else None
+    done = reply.get("http") == HTTP_OK and reply.get("done") is True
+    ttfb = reply.get("ttfb_ms")
+    return {
+        "explicit_override": override,
+        "effective_max_tokens": limit,
+        "reasoning_effort": effort,
+        "completed": done,
+        "truncated": done and finish in TRUNCATED_FINISH,
+        "content_filtered": done and finish in FILTERED_FINISH,
+        "ttfb_ms": ttfb if is_number(ttfb) and ttfb >= 0 else None,
+    }
+
+
+def timing_summary(values):
+    """Describe recorded first-byte timings without inventing missing samples."""
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    middle = len(ordered) // 2
+    median = (
+        ordered[middle]
+        if len(ordered) % 2
+        else (ordered[middle - 1] + ordered[middle]) / 2
+    )
+    return {
+        "count": len(ordered),
+        "min": ordered[0],
+        "median": median,
+        "max": ordered[-1],
+    }
+
+
+def fit_status(requested, prompt, context_limit, output_limit):
+    """Classify one request against the fast backend's token budget.
+
+    `requested` is the caller's single unambiguous output reservation (or
+    None), `prompt` the observed prompt-token estimate (or None); the two
+    limits come from the backend card. Statuses are honest about unknown
+    inputs: any missing piece yields `unknown`, never a rejection.
+    """
+    if requested is not None and output_limit is not None and requested > output_limit:
+        return "requested_output_exceeds_output_limit"
+    if (
+        requested is not None
+        and context_limit is not None
+        and requested > context_limit
+    ):
+        return "requested_output_exceeds_context"
+    if None in (requested, prompt, context_limit, output_limit):
+        return "unknown"
+    if prompt + requested > context_limit:
+        return "source_token_estimate_exceeds_context"
+    return "source_token_estimate_within_limits"
+
+
 class InvalidExecutionError(ValueError):
     """An infrastructure failure cannot establish task quality."""
 
@@ -166,6 +260,8 @@ def traffic(raw, result, public, cards, strong):
     )
     selected, returned = Counter(), Counter()
     tools = strong_tools = near_cutoff = incomplete = 0
+    override_calls = unreadable = completed = truncated = filtered = 0
+    limits, efforts, ttfb = Counter(), Counter(), []
     for call, request in dispatch.items():
         reply = responses[call]
         check(request["model"] == public, "public request model mismatch")
@@ -192,6 +288,20 @@ def traffic(raw, result, public, cards, strong):
                 and NEAR_CUTOFF_LOW_S <= reply["elapsed_s"] <= NEAR_CUTOFF_HIGH_S
             ):
                 near_cutoff += 1
+        evidence = call_evidence(request, reply)
+        if evidence["explicit_override"] is None:
+            unreadable += 1
+        elif evidence["explicit_override"]:
+            override_calls += 1
+        if evidence["effective_max_tokens"] is not None:
+            limits[str(evidence["effective_max_tokens"])] += 1
+        if evidence["reasoning_effort"] is not None:
+            efforts[evidence["reasoning_effort"]] += 1
+        completed += evidence["completed"]
+        truncated += evidence["truncated"]
+        filtered += evidence["content_filtered"]
+        if evidence["ttfb_ms"] is not None:
+            ttfb.append(evidence["ttfb_ms"])
     return {
         "selected_models": dict(selected),
         "returned_models": dict(returned),
@@ -199,6 +309,26 @@ def traffic(raw, result, public, cards, strong):
         "strong_tool_results": strong_tools,
         "near_300s_incomplete": near_cutoff,
         "incomplete_responses": incomplete,
+        "generation": {
+            "calls": len(dispatch),
+            "explicit_override_calls": override_calls,
+            "unreadable_calls": unreadable,
+            "effective_max_tokens": {
+                "values": dict(limits),
+                "not_explicit_calls": len(dispatch) - sum(limits.values()),
+            },
+            "reasoning_effort": {
+                "values": dict(efforts),
+                "not_explicit_calls": len(dispatch) - sum(efforts.values()),
+            },
+        },
+        "reliability": {
+            "completed_calls": completed,
+            "truncated_calls": truncated,
+            "content_filtered_calls": filtered,
+            "ttfb_ms": timing_summary(ttfb),
+            "ttfb_unavailable_calls": len(dispatch) - len(ttfb),
+        },
     }
 
 

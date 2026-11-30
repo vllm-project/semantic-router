@@ -130,7 +130,7 @@ The [sr-bench walkthrough](SCENARIOS.md#tune-speed-using-an-existing-sr-bench-de
 
 `recipe-lab loop --workspace "$WORK" plan-dev --base "$PARENT" --fast "$FAST" --depth-evidence depth.json --out-candidate candidate.yaml` considers one binary SystemOne signal on a priority recipe with reasoning, competing and fallback decisions. The proposed edit preserves the other rules and provider bindings. Add `--prefixes "$OTHER_PARENT_MEASUREMENT"` for independent guard repetitions.
 
-The `recipe-lab-depth-evidence-v1` JSON object identifies the `base_config_sha256`, `public_model` and `signal`. Each entry in `observations` names its development `measurement`, `task`, `trace_sha256` (the exact requests JSONL), and integer `call`. Supply the observed `score` (0 to 1 or explicitly null), `matched_other_decisions` (conditional decisions other than the depth branch), and `fast_eligible` for that request. Keep the native observations and independently graded source runs so the plan can be replayed. The planner checks that the predicted old decision and backend agree with the recorded parent.
+The `recipe-lab-depth-evidence-v1` JSON object identifies the `base_config_sha256`, `public_model` and `signal`. Each entry in `observations` names its development `measurement`, `task`, `trace_sha256` (the exact requests JSONL), and integer `call`. Supply the observed `score` (0 to 1 or explicitly null), `matched_other_decisions` (conditional decisions other than the depth branch), and `fast_eligible` for that request. Keep the native observations and independently graded source runs so the plan can be replayed. The planner checks that the predicted old decision and backend agree with the recorded parent. An optional `input_fingerprint` binds the packet to the exact `global.router.routing_input` object the scores were captured under. A packet without it stays readable and the plan reports `input_unbound: true` with the expected fingerprint under `depth_evidence`; a mismatched or malformed fingerprint is refused.
 
 For the verified schedule, use the normal `--probe-receipt` flow. A depth receipt also binds the `parent_source_sha` and includes paired parent and candidate responses to the same wire request. Exercise a changed score, a protected higher score, competition, an unavailable score, a tool round trip and applicable capability limits. Record the observed score, other matched branches, backend eligibility, decision, selected backend, returned identity and completion state on each side. A plan that verifies the probe and reproduces a distinct guard can enter the [paired development schedule](#schedule-a-paired-development-experiment).
 
@@ -158,6 +158,16 @@ or a verifier timeout invalidates the arm for quality comparison. On old ledgers
 identifies the affected records under `excluded_measurements` and omits their
 comparisons. A recovered request error or the task author's deadline can still
 produce a valid measurement.
+
+A dispatch receipt may also record `params` (the request body) and
+`wire_fields` (the keys that reached the wire); a response receipt may record
+`finish`, `usage` and `ttfb_ms`. `record` reports these optional fields under
+`generation` (explicit output reservation, reasoning effort and whether the
+caller overrode a setting) and `reliability` (completed streams, `length`
+truncation, content filtering and first-byte timing). A receipt without them
+stays readable: the affected count is reported as unavailable and the value as
+`null`, never inferred. `plan-space` reports both families as
+`attributed_from_receipts` and names the fields it reads.
 
 If the frozen task packet declares `split`, import uses that allocation.
 An explicit `--split` must agree. For older packets without this field, pass
@@ -202,6 +212,40 @@ pinned `--edit-space FILE` to generate the allowed variants through the same
 editors as `propose --space`. Expanding an eligible fast window from 1–3 to
 1–8 exposes counts 4–8. Complex or narrowing edits stay available for paired
 gateway probes. Use `--anchor-entry PUBLIC CONFIG` for a multi-entry anchor.
+
+Recognition follows the configuration's signals, not one lane count. Any
+SystemOne signal that exactly one static decision consumes directly is
+reported as a depth target; signals shared by several decisions or consumed
+through a projection are excluded because moving their predicate would not be
+the cutoff. An ordered-fallback site is editable through
+`plan-dev --depth-evidence`; a direct predicate is reported with
+`editable: false` because no editor materializes it yet. A first-tool target
+needs one decision conjunction that requires an offered tool and an enabled
+tool choice (an absent assistant-message guard is allowed), and the tool-result
+handoff is appended above the unique catch-all decision. The top level reports
+`supported` and `unsupported_reasons`, listing each edit target that has no
+editable path and why.
+
+Three structural editors extend the same declared-space contract. A
+`recipe-lab-priority-space-v1` edit moves one rule-bearing decision to a free
+integer rank that crosses a neighbour; a `recipe-lab-choice-space-v1` edit
+swaps the one declared choice label a static decision reads; a
+`recipe-lab-projection-space-v1` edit moves a boundary shared by two adjacent
+threshold bands and updates both `lt` and `gte`. Each space pins the parent
+hash and lists the allowed classes, which `plan-space` reports as
+`decision_priorities`, `choice_labels` and `projection_boundaries`. Supply one
+to `propose --space` with the matching `--decision-priority`, `--choice-label`
+or `--projection-band` value.
+
+Add `--signal-evidence PACKET` to `plan-space` to count how many recorded
+requests each edit class would re-route. The packet is the deterministic output
+of `signal-evidence`. Decision rank, choice label and first-tool classes are
+replayed against the observed decision and signal values; a row whose parent
+replay disagrees with its recorded decision is reported under
+`parent_mismatches` and excluded from `changed_requests`. Projection boundaries
+are listed without a count because the packet records projection names, not
+the scores a moved boundary needs. Without the flag the inventory is
+unchanged.
 
 ```bash
 python recipe_lab/loop.py --workspace "$WORK" plan-space \
@@ -691,3 +735,17 @@ bench_refs). `record-draft` produces a docs/records draft from the latest
 PASS live record for human review; drafts are never merged automatically.
 `next` exports the agent context with the untrusted-material header and the
 citable refs described above.
+
+## Speed depth receipts
+
+`recipe-lab suggest-depth` prints and saves one
+`recipe-lab-sr-bench-depth-v1` receipt: `status` (`proposed` / `keep-parent`
+/ `inconclusive`), the run and target identity (`dev_run`, `parent_target`,
+`fast_target`), `parent_sha256`, `deployed_source_sha256`,
+`parent_runtime_hash` and `output_policy`, the per-case `observations`
+(`role` `move` / `protect` / `skip`, both finish reasons, the comparable
+opening-request hash and whole-task seconds; case IDs only, never task
+text), and when a threshold separates the observations `before`, `after`,
+`candidate` and `candidate_sha256`. `report --evidence` renders the receipt
+in supplied order; the saved receipt never changes shape even when Markdown
+delivery fails (`report_error` on the receipt, evidence still on disk).
