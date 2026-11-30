@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -193,6 +194,39 @@ func TestProviderReliabilityRejectsInvalidTimeoutsAndRetries(t *testing.T) {
 		if err := validateProviderReliability("model-a", reliability); err == nil {
 			t.Errorf("%s: accepted %#v", name, reliability)
 		}
+	}
+}
+
+func TestProviderReliabilityRejectsNonPositiveOutlierAndHealthCheckDurations(t *testing.T) {
+	for name, reliability := range map[string]ProviderReliability{
+		"negative base ejection time":    {BaseEjectionTime: "-30s"},
+		"zero base ejection time":        {BaseEjectionTime: "0s"},
+		"unparsable base ejection time":  {BaseEjectionTime: "soon"},
+		"negative health check interval": {HealthCheckInterval: "-1s"},
+		"zero health check interval":     {HealthCheckInterval: "0s"},
+		"negative health check timeout":  {HealthCheckTimeout: "-2s"},
+		"zero health check timeout":      {HealthCheckTimeout: "0s"},
+	} {
+		err := validateProviderReliability("model-a", reliability)
+		if err == nil {
+			t.Errorf("%s: accepted %#v", name, reliability)
+			continue
+		}
+		if !strings.Contains(err.Error(), "must be a positive duration such as 30s") {
+			t.Errorf("%s: error %q does not use the other reliability durations' wording", name, err)
+		}
+	}
+}
+
+func TestProviderReliabilityAcceptsPositiveOutlierAndHealthCheckDurations(t *testing.T) {
+	err := validateProviderReliability("model-a", ProviderReliability{
+		BaseEjectionTime:    "45s",
+		HealthCheckPath:     "/health",
+		HealthCheckInterval: "15s",
+		HealthCheckTimeout:  "3s",
+	})
+	if err != nil {
+		t.Fatalf("positive durations must be accepted: %v", err)
 	}
 }
 
