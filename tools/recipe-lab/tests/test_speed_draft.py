@@ -11,7 +11,7 @@ import yaml
 LAB = Path(__file__).resolve().parents[1]
 # Test these checkout bytes even when a historical recipe_lab is installed.
 spec = importlib.util.spec_from_file_location(
-    "speed_draft", LAB / "recipe_lab/speed_draft.py"
+    "speed_draft", LAB / "recipe_lab/authoring/speed_draft.py"
 )
 assert spec is not None and spec.loader is not None
 speed_draft = importlib.util.module_from_spec(spec)

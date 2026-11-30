@@ -54,7 +54,7 @@ def test_compile_two_backends_with_real_offline_cli_and_router(
         [
             sys.executable,
             "-B",
-            str(LAB / "recipe_lab/speed_draft.py"),
+            str(LAB / "recipe_lab/authoring/speed_draft.py"),
             "--providers",
             str(provider_input),
             "--strong",

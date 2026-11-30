@@ -11,7 +11,12 @@ import copy
 
 import pytest
 import yaml
-from recipe_lab.semantic_depth import propose_threshold, score_value, threshold_sites
+
+from recipe_lab.actions.semantic_depth import (
+    propose_threshold,
+    score_value,
+    threshold_sites,
+)
 from tests.fixtures import DEPTH_FAST, DEPTH_PUBLIC, DEPTH_STRONG, depth_doc
 
 

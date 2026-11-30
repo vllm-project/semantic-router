@@ -2,7 +2,7 @@
 
 Round trips use one small fixture per source shape (sr-bench normalized
 dataset rows and raw office-style MCQ rows). The conversion is validated
-against the facts encoded in recipe_lab/model_eval_tasks.py's docstring
+against the facts encoded in recipe_lab/eval/model_eval_tasks.py's docstring
 (model_eval reads task_id/prompt_user only; mcq_judge compares the answer
 letter exactly, A-J uppercase).
 """
@@ -13,8 +13,13 @@ import hashlib
 import json
 
 from recipe_lab.cli import main
-from recipe_lab.contract import dataset_content_hash
-from recipe_lab.splitting import load_cases, parse_ratios, split_cases, write_splits
+from recipe_lab.core.contract import dataset_content_hash
+from recipe_lab.evidence.splitting import (
+    load_cases,
+    parse_ratios,
+    split_cases,
+    write_splits,
+)
 
 SRBENCH_SOURCE = (
     {

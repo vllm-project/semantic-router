@@ -16,11 +16,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab.classification import classification_projection_hash
+
 from recipe_lab.cli import main
-from recipe_lab.contract import API_VERSION
-from recipe_lab.ledger import Ledger
-from recipe_lab.report import render_promotion_draft
+from recipe_lab.core.contract import API_VERSION
+from recipe_lab.evidence.ledger import Ledger
+from recipe_lab.report.report import render_promotion_draft
+from recipe_lab.run.classification import classification_projection_hash
 
 EXIT_CONTRACT_ERROR = 2
 
@@ -316,7 +317,7 @@ BUNDLE_FILES = {
 def test_template_bundle_uses_bindings_without_skeleton(
     tmp_path, monkeypatch, candidate_hash
 ):
-    from recipe_lab import bundle
+    from recipe_lab.evidence import bundle
 
     spec_path = _write_spec(tmp_path)
     ledger_path, record_id = _write_ledger(tmp_path, _pass_record())
@@ -371,7 +372,7 @@ def test_template_bundle_uses_bindings_without_skeleton(
 def test_validation_renders_only_the_known_input_path(tmp_path, monkeypatch):
     import subprocess
 
-    from recipe_lab import bundle
+    from recipe_lab.evidence import bundle
 
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     path = tmp_path / "experiment" / "candidate.yaml"
