@@ -43,6 +43,16 @@ type catalogReasoningWireCase struct {
 func TestBuiltInCatalogReasoningWireContracts(t *testing.T) {
 	tests := []catalogReasoningWireCase{
 		{
+			name: "Fireworks Muse Spark Open default effort", catalog: "meta/muse-spark-open", provider: "fireworks",
+			enabled: true, wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "xhigh"},
+		},
+		{
+			name: "Fireworks Muse Spark Open low effort", catalog: "meta/muse-spark-open", provider: "fireworks",
+			enabled: true, effort: "low", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
+			wantControls: map[string]interface{}{"reasoning_effort": "low"},
+		},
+		{
 			name: "Azure Astra Chat xhigh effort", catalog: "openai/gpt-6-astra", provider: "azure-openai",
 			providerModelID: "astra-prod",
 			enabled:         true, effort: "xhigh", wantTransport: modelcatalog.ReasoningTransportTopLevelEffort,
@@ -432,6 +442,22 @@ func TestBuiltInCatalogSpecializedReasoningWireContracts(t *testing.T) {
 		},
 		{
 			name: "Nemotron 3.5 Bolt switch disabled", catalog: "nvidia/nemotron-3.5-bolt", provider: "vllm",
+			enabled: false, mode: config.ReasoningModeDisabled,
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": false,
+			}},
+		},
+		{
+			name: "SGLang Ling 3.1 Flash thinking switch", catalog: "inclusionai/ling-3.1-flash", provider: "sglang",
+			enabled: true, mode: config.ReasoningModeEnabled,
+			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
+			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
+				"enable_thinking": true,
+			}},
+		},
+		{
+			name: "vLLM Ling 3.0 Flash thinking disabled", catalog: "inclusionai/ling-3.0-flash", provider: "vllm",
 			enabled: false, mode: config.ReasoningModeDisabled,
 			wantTransport: modelcatalog.ReasoningTransportChatTemplate,
 			wantControls: map[string]interface{}{"chat_template_kwargs": map[string]interface{}{
