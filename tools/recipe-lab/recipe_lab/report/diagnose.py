@@ -36,7 +36,7 @@ Output: build_diagnosis returns a `recipe-lab-diagnosis-v1` dict;
 write_diagnosis renders it byte-stably to diagnosis.json + diagnosis.md. The
 diagnosis reads one recipe of the canonical v0.5 document
 (``recipes[].decisions`` and ``recipes[].signals``): a document with
-several recipes needs the recipe selected (see :mod:`recipe_lab.layout`).
+several recipes needs the recipe selected (see :mod:`recipe_lab.core.layout`).
 The top-level dead_decisions / rare_decisions / unreachable_sites arrays carry
 the alerting subset (expect_rare decisions excluded) in the exact shape
 rl/04's `next --diagnosis` context consumes, so the two layers converge
@@ -55,9 +55,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .contract import ContractError
-from .layout import RecipeRef, select_recipe
-from .proposers import rule_threshold
+from recipe_lab.core.contract import ContractError
+from recipe_lab.core.layout import RecipeRef, select_recipe
+from recipe_lab.proposers import rule_threshold
 
 DIAGNOSIS_KIND = "recipe-lab-diagnosis-v1"
 DEFAULT_RARE_PCT = 1.0

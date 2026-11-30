@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from recipe_lab.bank import BankEntry, apply_bank, grade, load_bank, write_bank
-from recipe_lab.contract import ContractError
+
+from recipe_lab.core.contract import ContractError
+from recipe_lab.evidence.bank import BankEntry, apply_bank, grade, load_bank, write_bank
 
 
 def test_grade_substring_case_insensitive():
@@ -25,7 +26,8 @@ def test_grade_substring_case_insensitive():
 
 def test_grade_mcq_uses_extracted_letter(monkeypatch):
     monkeypatch.setattr(
-        "recipe_lab.bank._MCQ_LETTER", lambda text: "A" if "Option A" in text else None
+        "recipe_lab.evidence.bank._MCQ_LETTER",
+        lambda text: "A" if "Option A" in text else None,
     )
     case = {"grader": "mcq", "expected": "a", "case_id": "c1"}
     assert grade("Option A is correct", case) is True  # expected letter is normalized
@@ -36,7 +38,7 @@ def test_grade_mcq_uses_extracted_letter(monkeypatch):
 
 
 def test_grade_mcq_requires_judge_module(monkeypatch):
-    monkeypatch.setattr("recipe_lab.bank._MCQ_LETTER", None)
+    monkeypatch.setattr("recipe_lab.evidence.bank._MCQ_LETTER", None)
     import builtins
 
     real_import = builtins.__import__

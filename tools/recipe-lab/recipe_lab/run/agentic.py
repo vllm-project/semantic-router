@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
 
-from .session_attribution import (
+from recipe_lab.evidence.session_attribution import (
     SESSION_CLASS_SELECTION_FAILED,
     SESSION_CLASS_TOOL_LOOP_INTERRUPTED,
 )

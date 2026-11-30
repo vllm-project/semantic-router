@@ -12,13 +12,13 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .agentic_driver import (
+from recipe_lab.core.contract import ContractError, dataset_content_hash
+from recipe_lab.run.agentic_driver import (
     HeaderForwardProxy,
     atomic_write,
     completed_checkpoint,
     run_task,
 )
-from .contract import ContractError, dataset_content_hash
 
 
 def retry_reason(result):

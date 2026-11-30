@@ -33,7 +33,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab.layout import find_signal, select_recipe
+
+from recipe_lab.core.layout import find_signal, select_recipe
 
 RECIPE_LAB_ROOT = Path(__file__).resolve().parents[2]
 SMOKE_DIR = RECIPE_LAB_ROOT / "examples" / "smoke"

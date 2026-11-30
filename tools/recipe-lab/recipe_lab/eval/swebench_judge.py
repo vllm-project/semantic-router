@@ -26,8 +26,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .agentic_driver import task_result_rows
-from .contract import ContractError
+from recipe_lab.core.contract import ContractError
+from recipe_lab.run.agentic_driver import task_result_rows
 
 DEFAULT_JUDGE_COMMAND = (
     "{python} -m swebench.harness.run_evaluation"

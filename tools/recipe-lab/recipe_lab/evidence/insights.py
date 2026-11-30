@@ -20,10 +20,10 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from .contract import ContractError, dataset_content_hash
+from recipe_lab.core.contract import ContractError, dataset_content_hash
 
 if TYPE_CHECKING:
-    from .ledger import Ledger
+    from recipe_lab.evidence.ledger import Ledger
 
 _REC_RE = re.compile(r"^rec-[0-9a-f]{12}$")
 _BENCH_RE = re.compile(r"^bench:[A-Za-z0-9][A-Za-z0-9._-]*$")

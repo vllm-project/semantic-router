@@ -12,10 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .contract import (
-    LONG_CONTEXT_MIN_TOKENS,
-    ContractError,
-)
+from recipe_lab.core.contract import LONG_CONTEXT_MIN_TOKENS, ContractError
 
 LANE_CAPABILITY_REQUIREMENTS: dict[str, dict[str, Any]] = {
     "vision": {"capabilities": ("vision",), "min_context_window": None},

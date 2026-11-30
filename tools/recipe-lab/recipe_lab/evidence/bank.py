@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .contract import ContractError
+from recipe_lab.core.contract import ContractError
 
 _MCQ_LETTER: Any = None
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from .loop_evidence import check, digest
+from recipe_lab.core.loop_evidence import check, digest
 
 
 def _service_defaults(stack):

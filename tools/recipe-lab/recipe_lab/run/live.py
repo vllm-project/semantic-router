@@ -79,20 +79,12 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import abba
-from .adapters.router_replay import (
+from recipe_lab.adapters.router_replay import (
     ReplayFetchError,
     fetch_replays,
     session_rows_for_run,
 )
-from .agentic import (
-    AgenticGateResult,
-    SwitchEvidence,
-    agentic_cost_summary,
-    agentic_gate_results,
-    replay_switch_evidence,
-)
-from .contract import (
+from recipe_lab.core.contract import (
     Constraint,
     ContractError,
     CostBasis,
@@ -102,13 +94,21 @@ from .contract import (
     References,
     Workload,
 )
-from .session_attribution import analyze_sessions
-from .srbench import SrbenchCli, extract_metric_values
-from .verdict import (
+from recipe_lab.eval import abba
+from recipe_lab.eval.srbench import SrbenchCli, extract_metric_values
+from recipe_lab.eval.verdict import (
     GuardResult,
     PairedStats,
     evaluate_verdict,
     evidence_quality_reasons,
+)
+from recipe_lab.evidence.session_attribution import analyze_sessions
+from recipe_lab.run.agentic import (
+    AgenticGateResult,
+    SwitchEvidence,
+    agentic_cost_summary,
+    agentic_gate_results,
+    replay_switch_evidence,
 )
 
 _MEASUREMENT_KEYS = ("name", "candidate", "baseline")

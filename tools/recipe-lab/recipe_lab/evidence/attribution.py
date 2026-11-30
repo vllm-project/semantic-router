@@ -63,7 +63,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .contract import (
+from recipe_lab.core.contract import (
     ContractError,
     Expectation,
     OraclePolicy,

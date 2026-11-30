@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .contract import ContractError
+from recipe_lab.core.contract import ContractError
 
 
 @dataclass(frozen=True)

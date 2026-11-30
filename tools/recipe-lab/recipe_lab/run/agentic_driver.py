@@ -42,7 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from .contract import ContractError
+from recipe_lab.core.contract import ContractError
 
 # AG0 pilot guidance, verbatim: dependencies are not installed in the base
 # checkout, so the agent is told to fix by editing and verify by reading.
@@ -644,7 +644,7 @@ def run_driver(args: Any) -> int:
         if getattr(args, "retry_policy", None):
             # PLC0415: the optional policy module loads only when the run
             # declares a retry policy.
-            from .agentic_retry import retry_executor  # noqa: PLC0415
+            from recipe_lab.run.agentic_retry import retry_executor
 
             execute = stack.enter_context(retry_executor(args))
         else:

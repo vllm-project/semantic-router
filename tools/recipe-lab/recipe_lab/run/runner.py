@@ -67,21 +67,21 @@ from typing import Any
 
 import yaml
 
-from .adapters.router_replay import (
+from recipe_lab.adapters.router_replay import (
     CaseJoin,
     fetch_replays,
     records_to_cases,
     records_to_cases_by_request_id,
     records_to_rows,
 )
-from .agentic import SwitchEvidence, agentic_gate_results
-from .attribution import CaseInput, attribute, summarize
-from .bank import apply_bank
-from .contract import ContractError, OraclePolicy
-from .loop_evidence import HTTP_OK
-from .session_attribution import analyze_sessions, ordered_sessions
-from .session_cases import TOOL_LOOP_PHASE
-from .verdict import resolve_constraint
+from recipe_lab.core.contract import ContractError, OraclePolicy
+from recipe_lab.core.loop_evidence import HTTP_OK
+from recipe_lab.eval.verdict import resolve_constraint
+from recipe_lab.evidence.attribution import CaseInput, attribute, summarize
+from recipe_lab.evidence.bank import apply_bank
+from recipe_lab.evidence.session_attribution import analyze_sessions, ordered_sessions
+from recipe_lab.evidence.session_cases import TOOL_LOOP_PHASE
+from recipe_lab.run.agentic import SwitchEvidence, agentic_gate_results
 
 # HTTP response classes a replay row may carry: 2xx served, 4xx rejected.
 _HTTP_SUCCESS_CEILING = 300

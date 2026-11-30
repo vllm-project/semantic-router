@@ -41,8 +41,8 @@ from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
 from typing import Any
 
-from .bindings import plan_lane
-from .layout import select_recipe
+from recipe_lab.authoring.bindings import plan_lane
+from recipe_lab.core.layout import select_recipe
 
 PROFILE_KIND = "recipe-lab-agentic-profile-v1"
 BOOTSTRAP_KIND = "recipe-lab-agentic-bootstrap-v1"

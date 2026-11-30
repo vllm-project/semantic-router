@@ -6,11 +6,15 @@ import contextlib
 import math
 import re
 
-from .agentic import AgenticGateResult
-from .contract import ContractError, ExperimentSpec, Workload
-from .ledger import compute_record_id, validate_record
-from .live import measurements_from_rows, paired_stats_from_comparison, resolve_gates
-from .verdict import evaluate_verdict, evidence_quality_reasons
+from recipe_lab.core.contract import ContractError, ExperimentSpec, Workload
+from recipe_lab.eval.verdict import evaluate_verdict, evidence_quality_reasons
+from recipe_lab.evidence.ledger import compute_record_id, validate_record
+from recipe_lab.run.agentic import AgenticGateResult
+from recipe_lab.run.live import (
+    measurements_from_rows,
+    paired_stats_from_comparison,
+    resolve_gates,
+)
 
 
 def _number(value, field):
