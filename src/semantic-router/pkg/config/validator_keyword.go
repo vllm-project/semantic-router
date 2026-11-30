@@ -15,9 +15,9 @@ func validateKeywordContracts(cfg *RouterConfig) (err error) {
 	return nil
 }
 
-// ValidateKeywordRuleContract checks a keyword rule's count or density
-// against its operator and method; the keyword classifier checks the other
-// fields when it compiles the rule. The DSL compiler shares it.
+// ValidateKeywordRuleContract checks a keyword rule's method, and its count or
+// density against its operator and method; the keyword classifier checks the
+// other fields when it compiles the rule. The DSL compiler shares it.
 //
 // A count is the number of places the rule's keywords occur, which only
 // literal and regex matching locate: BM25 and n-gram rules score how similar
@@ -28,6 +28,9 @@ func ValidateKeywordRuleContract(rule KeywordRule) error {
 		// An AND rule over no keyword matches every text by accident, while
 		// the catch-all is an explicit empty pattern: keywords: [""].
 		return fmt.Errorf("rule needs at least one keyword; an empty pattern is the catch-all")
+	}
+	if err := validateKeywordRuleMethod(rule); err != nil {
+		return err
 	}
 	measure, predicate := "count", rule.Count
 	switch {
@@ -51,6 +54,25 @@ func ValidateKeywordRuleContract(rule KeywordRule) error {
 		return fmt.Errorf("%s counts occurrences, which fuzzy_match does not locate", measure)
 	}
 	return nil
+}
+
+// keywordRuleMethods names the methods newKeywordRule compiles. An empty
+// method matches the keywords literally, and fuzzy matching is a flag on that
+// literal or regex rule rather than a method of its own, so neither appears
+// here: a config that writes method: fuzzy reached startup and failed there
+// instead of in validation.
+var keywordRuleMethods = []string{"regex", "bm25", "ngram"}
+
+// validateKeywordRuleMethod reports a method the keyword classifier refuses to
+// compile, so validation catches the value that would otherwise abort startup
+// after -validate-config reported the config valid.
+func validateKeywordRuleMethod(rule KeywordRule) error {
+	switch strings.ToLower(strings.TrimSpace(rule.Method)) {
+	case "", "regex", "bm25", "ngram":
+		return nil
+	}
+	return fmt.Errorf("unsupported method %q; use %s, or leave it empty for literal matching",
+		rule.Method, strings.Join(keywordRuleMethods, ", "))
 }
 
 // KeywordRuleFindsText reports why a rule cannot say where in a text it

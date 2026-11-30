@@ -72,3 +72,29 @@ func TestKeywordRuleCountAndDensityContract(t *testing.T) {
 		t.Fatalf("the error names the rule: %v", err)
 	}
 }
+
+// method is the one field the classifier refuses to compile: it accepts regex,
+// bm25 and n-gram, and fuzzy matching is a flag on a literal rule rather than a
+// method. Validation must reject the same values, or -validate-config approves
+// a config that aborts startup (issue #7614).
+func TestKeywordRuleMethodContract(t *testing.T) {
+	rule := func(method string) KeywordRule {
+		return KeywordRule{Name: "fuzzy_sensitive_keywords", Operator: "OR", Method: method, Keywords: []string{"credit card"}, FuzzyMatch: true, FuzzyThreshold: 82}
+	}
+	for _, method := range []string{"", "regex", "bm25", "ngram", "REGEX", " ngram "} {
+		if err := ValidateKeywordRuleContract(rule(method)); err != nil {
+			t.Errorf("method %q: %v", method, err)
+		}
+	}
+	for _, method := range []string{"fuzzy", "semantic", "vector"} {
+		err := ValidateKeywordRuleContract(rule(method))
+		if err == nil || !strings.Contains(err.Error(), "unsupported method") || !strings.Contains(err.Error(), method) {
+			t.Errorf("method %q: err = %v, want it rejected as unsupported", method, err)
+		}
+	}
+	cfg := &RouterConfig{}
+	cfg.KeywordRules = []KeywordRule{rule("fuzzy")}
+	if err := validateKeywordContracts(cfg); err == nil || !strings.HasPrefix(err.Error(), `recipes[default].signals.keywords["fuzzy_sensitive_keywords"]: unsupported method`) {
+		t.Fatalf("the error names the rule: %v", err)
+	}
+}

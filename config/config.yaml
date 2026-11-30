@@ -389,7 +389,6 @@ recipes:
           ngram_arity: 3
         - name: fuzzy_sensitive_keywords
           operator: OR
-          method: fuzzy
           keywords: ["social security", "credit card", "password", "api key"]
           case_sensitive: false
           fuzzy_match: true
