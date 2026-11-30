@@ -104,11 +104,15 @@ func TestMultiFactorObserveEstimatesLeaveTheSelectionUnchanged(t *testing.T) {
 				direct.Source != selectiontrace.EstimateSourceSystemOne || direct.Deployment != "primary" {
 				t.Fatalf("direct estimate = %+v", direct)
 			}
-			if *high.SuccessProbability != .86 || *high.ExpectedOutputTokens != 1600 {
+			// The band probabilities are recorded as answered; no capacity is
+			// known for these candidates.
+			if *high.SuccessProbability != .86 || *high.ExpectedOutputTokens != 1600 ||
+				!reflect.DeepEqual(high.OutputLengthProbabilities, lengths(0, .5, .5, 0)) || high.OutputCapacity != nil {
 				t.Fatalf("high-effort estimate = %+v", high)
 			}
 			if late.Status != selectiontrace.EstimateDeadlineExceeded || late.Reason != "timeout" ||
-				late.SuccessProbability != nil || late.ExpectedOutputTokens != nil || late.EstimatedCost != nil {
+				late.SuccessProbability != nil || late.ExpectedOutputTokens != nil || late.EstimatedCost != nil ||
+				late.OutputLengthProbabilities != nil || late.OutputCapacity != nil {
 				t.Fatalf("late estimate = %+v", late)
 			}
 		})
@@ -123,9 +127,12 @@ func TestCandidateEstimateIsBoundedByOutputCapacity(t *testing.T) {
 	// forecast; it does not bound the estimate.
 	forecast := 512
 	cfg.ExpectedOutputTokens = &forecast
+	// A key outside the preset's bands is not recorded.
+	extra := lengths(0, 0, 0, 1)
+	extra["unknown"] = .5
 	cfg.Estimates = (&estimateRecorder{answers: map[string]CandidateAnswer{
 		"bounded/": {Status: selectiontrace.EstimateAvailable, SuccessProbability: .5, OutputLength: lengths(0, 0, 0, 1)},
-		"capped/":  {Status: selectiontrace.EstimateAvailable, SuccessProbability: .5, OutputLength: lengths(0, 0, 0, 1)},
+		"capped/":  {Status: selectiontrace.EstimateAvailable, SuccessProbability: .5, OutputLength: extra},
 		"free/":    {Status: selectiontrace.EstimateAvailable, SuccessProbability: .5, OutputLength: lengths(0, 0, 0, 1)},
 	}}).estimates()
 	selector := buildMFSelector(cfg, map[string]config.ModelParams{
@@ -143,6 +150,17 @@ func TestCandidateEstimateIsBoundedByOutputCapacity(t *testing.T) {
 	estimates := result.MultiFactor.Estimates.Candidates
 	if *estimates[0].ExpectedOutputTokens != 3000 || *estimates[1].ExpectedOutputTokens != 2000 || *estimates[2].ExpectedOutputTokens != 8192 {
 		t.Fatalf("capacity bounds: %d %d %d", *estimates[0].ExpectedOutputTokens, *estimates[1].ExpectedOutputTokens, *estimates[2].ExpectedOutputTokens)
+	}
+	// The capacity that bounded the bands is recorded with the answer, so an
+	// offline evaluation can recompute the expectation for other band
+	// representatives.
+	if *estimates[0].OutputCapacity != 3000 || *estimates[1].OutputCapacity != 2000 || estimates[2].OutputCapacity != nil {
+		t.Fatalf("capacities: %+v %+v %+v", estimates[0], estimates[1], estimates[2])
+	}
+	for _, estimate := range estimates {
+		if !reflect.DeepEqual(estimate.OutputLengthProbabilities, lengths(0, 0, 0, 1)) {
+			t.Fatalf("band probabilities: %v", estimate.OutputLengthProbabilities)
+		}
 	}
 	// Without rates there is no cost; explicit zero rates price a model free.
 	if estimates[0].EstimatedCost != nil || estimates[2].EstimatedCost == nil || *estimates[2].EstimatedCost != 0 {

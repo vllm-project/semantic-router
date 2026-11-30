@@ -1,7 +1,11 @@
 // Package selectiontrace contains data-only explanations of model selection.
 package selectiontrace
 
-import "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+import (
+	"maps"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+)
 
 type StageAction string
 
@@ -78,6 +82,15 @@ type CandidateEstimate struct {
 	// ExpectedOutputTokens is the output length the model expects, bounded
 	// by the candidate's output capacity.
 	ExpectedOutputTokens *int `json:"expected_output_tokens,omitempty"`
+	// OutputLengthProbabilities is the output_length answer: each band's
+	// probability by band key, as answered. ExpectedOutputTokens weights the
+	// bands by these probabilities over their sum.
+	OutputLengthProbabilities map[string]float64 `json:"output_length_probabilities,omitempty"`
+	// OutputCapacity is the capacity that bounded the bands; it is absent
+	// when none was known. With the probabilities, it lets an offline
+	// evaluation recompute expected output tokens for other band
+	// representatives.
+	OutputCapacity *int `json:"output_capacity,omitempty"`
 	// EstimatedCost prices the request's input tokens and the expected
 	// output tokens at the candidate's rates; it is absent without rates.
 	EstimatedCost *float64 `json:"estimated_cost,omitempty"`
@@ -155,6 +168,8 @@ func (estimates *CandidateEstimates) clone() *CandidateEstimates {
 			row.Candidate = cloneCandidate(estimate.Candidate)
 			row.SuccessProbability = clonePointer(estimate.SuccessProbability)
 			row.ExpectedOutputTokens = clonePointer(estimate.ExpectedOutputTokens)
+			row.OutputLengthProbabilities = maps.Clone(estimate.OutputLengthProbabilities)
+			row.OutputCapacity = clonePointer(estimate.OutputCapacity)
 			row.EstimatedCost = clonePointer(estimate.EstimatedCost)
 			cloned.Candidates[i] = row
 		}

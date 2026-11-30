@@ -22139,6 +22139,17 @@
                                               "nullable": true,
                                               "type": "integer"
                                             },
+                                            "output_capacity": {
+                                              "nullable": true,
+                                              "type": "integer"
+                                            },
+                                            "output_length_probabilities": {
+                                              "nullable": true,
+                                              "type": "object",
+                                              "additionalProperties": {
+                                                "type": "number"
+                                              }
+                                            },
                                             "reason": {
                                               "type": "string"
                                             },
@@ -29977,6 +29988,17 @@
                                         "nullable": true,
                                         "type": "integer"
                                       },
+                                      "output_capacity": {
+                                        "nullable": true,
+                                        "type": "integer"
+                                      },
+                                      "output_length_probabilities": {
+                                        "nullable": true,
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "number"
+                                        }
+                                      },
                                       "reason": {
                                         "type": "string"
                                       },
@@ -37170,6 +37192,17 @@
                                     "nullable": true,
                                     "type": "integer"
                                   },
+                                  "output_capacity": {
+                                    "nullable": true,
+                                    "type": "integer"
+                                  },
+                                  "output_length_probabilities": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "number"
+                                    }
+                                  },
                                   "reason": {
                                     "type": "string"
                                   },
@@ -38874,6 +38907,17 @@
                                       "expected_output_tokens": {
                                         "nullable": true,
                                         "type": "integer"
+                                      },
+                                      "output_capacity": {
+                                        "nullable": true,
+                                        "type": "integer"
+                                      },
+                                      "output_length_probabilities": {
+                                        "nullable": true,
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "number"
+                                        }
                                       },
                                       "reason": {
                                         "type": "string"

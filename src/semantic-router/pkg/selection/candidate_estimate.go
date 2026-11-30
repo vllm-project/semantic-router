@@ -64,7 +64,9 @@ func (s *MultiFactorSelector) estimateCandidates(
 
 // candidateEstimate types one answer: the success probability as answered,
 // the expected output tokens bounded by the candidate's output capacity, and
-// the request's cost at those tokens.
+// the request's cost at those tokens. It also records the band probabilities
+// and the capacity, so that an offline evaluation can reprice the estimate
+// under other band representatives.
 func (s *MultiFactorSelector) candidateEstimate(
 	candidate config.ModelRef,
 	answer CandidateAnswer,
@@ -90,17 +92,33 @@ func (s *MultiFactorSelector) candidateEstimate(
 	case math.IsNaN(answer.SuccessProbability) || answer.SuccessProbability < 0 || answer.SuccessProbability > 1:
 		return unavailable("invalid_success_probability")
 	}
-	expected, ok := presets.ExpectedOutputTokens(answer.OutputLength, s.outputCapacity(candidate.Model, selCtx))
+	capacity := s.outputCapacity(candidate.Model, selCtx)
+	expected, ok := presets.ExpectedOutputTokens(answer.OutputLength, capacity)
 	if !ok {
 		return unavailable("invalid_output_length")
 	}
 	probability, tokens := answer.SuccessProbability, int(math.Round(expected))
 	estimate.Reason = ""
 	estimate.SuccessProbability, estimate.ExpectedOutputTokens = &probability, &tokens
+	estimate.OutputLengthProbabilities = bandProbabilities(answer.OutputLength)
+	if capacity > 0 {
+		estimate.OutputCapacity = &capacity
+	}
 	if cost, currency, priced := s.estimatedCost(candidate.Model, tokens, selCtx); priced {
 		estimate.EstimatedCost, estimate.Currency = &cost, currency
 	}
 	return estimate
+}
+
+// bandProbabilities copies the output_length answer's band probabilities,
+// keeping only the preset's bands.
+func bandProbabilities(answer map[string]float64) map[string]float64 {
+	bands := presets.OutputLengthBands()
+	probabilities := make(map[string]float64, len(bands))
+	for _, band := range bands {
+		probabilities[band.Key] = answer[band.Key]
+	}
+	return probabilities
 }
 
 // outputCapacity is the most a candidate can write for this request: the

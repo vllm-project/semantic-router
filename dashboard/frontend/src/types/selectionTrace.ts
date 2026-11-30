@@ -38,6 +38,10 @@ export interface SelectionCandidateEstimate {
   success_probability?: number
   calibrated: boolean
   expected_output_tokens?: number
+  /** The output_length answer: each band's probability by band key. */
+  output_length_probabilities?: Record<string, number>
+  /** The capacity that bounded the bands, when one was known. */
+  output_capacity?: number
   estimated_cost?: number
   currency?: string
   source: string

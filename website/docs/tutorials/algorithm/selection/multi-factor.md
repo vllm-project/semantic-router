@@ -243,7 +243,7 @@ The model answers two zero-shot presets about each candidate:
 | Preset | Type | Recorded as |
 | --- | --- | --- |
 | `candidate_success` | Yes/no | `success_probability`, the probability of yes |
-| `output_length` | Choice of four bands | `expected_output_tokens` |
+| `output_length` | Choice of four bands | `expected_output_tokens`, and each band's probability in `output_length_probabilities` |
 
 - **Exact candidates.** Each candidate is its own state, described by its
   model, description, adapter and reasoning setting, so two reasoning efforts
@@ -252,6 +252,8 @@ The model answers two zero-shot presets about each candidate:
   tokens. Each is capped at the candidate's output capacity (the request's
   output budget, the provider-rendered budget or the model's
   `max_output_tokens`, whichever is lowest), then weighted by its probability.
+  That capacity is recorded as `output_capacity`, so an offline evaluation can
+  recompute the expected tokens and cost for other band representatives.
 - **Estimated cost.** The request's input tokens and the expected output tokens
   at the model's configured rates. A model without rates has no estimated cost.
 - **Not calibrated.** `success_probability` is the model's own answer, and
