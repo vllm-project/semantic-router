@@ -22,6 +22,18 @@ Create a default fully qualified app name.
 {{- end }}
 
 {{/*
+Create a release-unique name for the cluster-scoped RBAC objects.
+
+ClusterRoles and ClusterRoleBindings live outside any namespace, so two
+releases that share a release name in different namespaces would otherwise
+claim the same objects and the second install fails Helm's ownership check.
+Appending the release namespace keeps every install addressable.
+*/}}
+{{- define "semantic-router.clusterRBACName" -}}
+{{- printf "%s-%s" (include "semantic-router.fullname" .) .Release.Namespace | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "semantic-router.chart" -}}
