@@ -13,6 +13,7 @@ import yaml
 CHART = Path(__file__).resolve().parent / "semantic-router"
 RELEASE = "integration-semantic-router"
 TOKEN_ENV = "VLLM_SR_DASHBOARD_RECIPE_TOKEN"
+TOKEN_HEX_LENGTH = 64
 MANAGEMENT_SECRET = f"{RELEASE}-dashboard-management"
 
 
@@ -73,9 +74,8 @@ class DashboardManagementTest(unittest.TestCase):
         secret = manifests["Secret", MANAGEMENT_SECRET]
         encoded = secret["data"]["token"]
         token = base64.b64decode(encoded, validate=True)
-        self.assertTrue(
-            len(token) == 64 and all(byte in b"0123456789abcdef" for byte in token)
-        )
+        self.assertEqual(len(token), TOKEN_HEX_LENGTH)
+        self.assertTrue(all(byte in b"0123456789abcdef" for byte in token))
         self.assertFalse(
             token.decode()
             in manifests["ConfigMap", f"{RELEASE}-config"]["data"]["config.yaml"],
