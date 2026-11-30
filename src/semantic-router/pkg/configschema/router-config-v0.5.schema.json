@@ -1233,6 +1233,7 @@
               "content.file",
               "tools.defer_loading",
               "reasoning.signature",
+              "reasoning_budget_tokens",
               "store"
             ]
           },
@@ -6325,7 +6326,16 @@
     "RouterReplayConfig": {
       "properties": {
         "store_backend": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "",
+            "file",
+            "memory",
+            "redis",
+            "postgres",
+            "milvus",
+            "qdrant"
+          ]
         },
         "ttl_seconds": {
           "type": "integer"

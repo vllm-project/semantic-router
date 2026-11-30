@@ -19,7 +19,7 @@ import {
   traceToolNames,
   type AgentRuleIndex,
 } from './insightsAgentIdentity'
-import { HarnessLogo, RequestClassBadge, ToolChips } from './InsightsHarness'
+import { HarnessLogo, RequestClassBadge, ToolChips } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo } from './insightsHarness'
 import { ModelChip } from './insightsModelLabelSupport'
 import type { InsightsRecord } from './insightsPageTypes'

@@ -18,5 +18,11 @@ recipe-lab = "recipe_lab.cli:main"
 [tool.setuptools.packages.find]
 include = ["recipe_lab*"]
 
+[tool.setuptools.package-data]
+recipe_lab = ["cases.json", "locales/*/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "integration: real-component tests (V2); need RECIPE_LAB_ROUTER_BIN (and RECIPE_LAB_SRBENCH_URL for verify)",
+]

@@ -59,6 +59,12 @@ class LedgerRecord:
     # B: which frozen split the record's data came from (calib/dev/frozen_test).
     # Legacy single-dataset records omit the field (equivalent to "dev").
     split: str | None = None
+    legacy_workload: bool = (
+        False  # M1: legacy single-dataset workloads record split: null
+    )
+    # M5: which declared workload (spec.workloads[].name) the record's data
+    # came from; single anonymous legacy workloads omit the field.
+    workload: str | None = None
     # A5: present only when the trial produced no usable metric (e.g.
     # "timeout" when the stack exceeded budget.max_minutes_per_trial).
     # best_replay / top_replay exclude records carrying a status.
@@ -73,6 +79,11 @@ class LedgerRecord:
     # violates a declared constraint. best_replay / top_replay exclude warned
     # candidates from the ranking hand-off.
     constraint_warning: bool = False
+    # M2: paired comparison statistics in the sr-bench compare
+    # `comparisons[]` shape (paired_cases / quality_delta / quality_delta_ci95
+    # / quality_delta_bootstrap_ci95 / wins / losses / ties), recorded
+    # verbatim for report replay; None when the payload carried none.
+    paired: dict | None = None
 
     def to_dict(self) -> dict:
         out: dict[str, Any] = {
@@ -88,7 +99,7 @@ class LedgerRecord:
         }
         if self.gates is not None:
             out["gates"] = dict(self.gates)
-        if self.bench_refs:
+        if self.tier == "live" or self.bench_refs:
             out["bench_refs"] = list(self.bench_refs)
         if self.attribution_delta is not None:
             out["attribution_delta"] = dict(self.attribution_delta)
@@ -100,12 +111,18 @@ class LedgerRecord:
             out["notes"] = self.notes
         if self.split:
             out["split"] = self.split
+        if self.legacy_workload:
+            out["legacy_workload"] = True
+        if self.workload:
+            out["workload"] = self.workload
         if self.status:
             out["status"] = self.status
         if self.constraints is not None:
             out["constraints"] = dict(self.constraints)
         if self.constraint_warning:
             out["constraint_warning"] = True
+        if self.paired is not None:
+            out["paired"] = dict(self.paired)
         return out
 
     @classmethod
@@ -137,6 +154,9 @@ class LedgerRecord:
                 dict(raw["constraints"]) if raw.get("constraints") is not None else None
             ),
             constraint_warning=bool(raw.get("constraint_warning", False)),
+            legacy_workload=bool(raw.get("legacy_workload", False)),
+            workload=raw.get("workload"),
+            paired=dict(raw["paired"]) if raw.get("paired") is not None else None,
         )
 
 
@@ -190,6 +210,8 @@ def validate_record(raw: dict) -> None:
         raise ContractError(
             f"split must be one of {sorted(SPLIT_NAMES)}, got {raw['split']!r}"
         )
+    if "workload" in raw and raw["workload"] is not None:
+        _require_nonempty_str(raw["workload"], "workload")
     if "status" in raw and raw["status"] is not None:
         _require_nonempty_str(raw["status"], "status")
         # A5: "timeout" - the trial exceeded its budget. H: "incomplete" - the
@@ -214,16 +236,45 @@ def _require_nonempty_str(value: Any, name: str) -> None:
         raise ContractError(f"{name} must be a non-empty string")
 
 
-def _best_replay(records: list[dict], metric_key: str) -> dict | None:
+def scoped_records(records: list[dict]) -> list[dict]:
+    """Records comparable with the newest replay candidate.
+
+    Metrics are only comparable within one dataset and split, so exports rank
+    candidates against the newest replay-tier record's ``dataset_hash`` and
+    ``split``: a high replay score measured on another dataset or split cannot
+    win, and a live verdict appended afterwards (for example on frozen_test)
+    does not hide the replay candidates it judged. A dimension the anchor does
+    not declare stays unfiltered; a ledger with no replay record is returned
+    unchanged (there is nothing to rank).
+    """
+    anchor = next(
+        (record for record in reversed(records) if record.get("tier") == "replay"),
+        None,
+    )
+    if anchor is None:
+        return list(records)
+    dataset_hash = anchor.get("dataset_hash")
+    split = anchor.get("split")
+    return [
+        record
+        for record in records
+        if (dataset_hash is None or record.get("dataset_hash") == dataset_hash)
+        and (split is None or record.get("split") == split)
+    ]
+
+
+def best_replay(records: list[dict], metric_key: str) -> dict | None:
     """A2: pure best-replay selection over raw ledger records.
 
     Highest ``metrics[metric_key]`` among tier "replay" / verdict "RANKED"
-    records; coverage_warning records, A5 status records (a trial that
+    records; coverage_warning records and A5 status records (a trial that
     produced no usable metric) and E2 constraint_warning records (a
     candidate that violates a declared constraint under the replay cost
     proxy) are excluded. Ties keep the earliest record.
-    Shared by ``Ledger.top_replay`` and the ``next`` context export so the
-    hand-off to the live tier and the agent context always agree.
+    Shared by ``Ledger.top_replay``, the ``next`` context export and the
+    provenance manifest so every reader of the ledger ranks the same
+    candidate. Callers that rank across rounds pass ``scoped_records`` so
+    only same-dataset / same-split candidates compete.
     """
     best: dict | None = None
     best_value: float | None = None
@@ -373,8 +424,9 @@ class Ledger:
         return out
 
     def top_replay(self, metric_key: str) -> dict | None:
-        """Best replay-tier candidate: highest metric, coverage_warning excluded.
+        """Best replay-tier candidate of the newest replay round.
 
         This is the hand-off contract to the live tier (Sub-issue 3); A2 routes
-        it through the shared pure `best_replay` selection."""
-        return _best_replay(self.read(), metric_key)
+        it through the shared pure `best_replay` selection, scoped to the same
+        dataset/split as `next` and `provenance` so an older dataset cannot win."""
+        return best_replay(scoped_records(self.read()), metric_key)
