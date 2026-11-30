@@ -42,7 +42,7 @@ import {
 import type { RouterConfig } from './dashboardPageTypes'
 import { HOME_RANGE_LABEL, topShares, type HomeAggregate, type HomeRange } from './homeSupport'
 import type { HomeTraffic } from './homeTraffic'
-import { HarnessLogo } from './InsightsHarness'
+import { HarnessLogo } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo, sortHarnessIds } from './insightsHarness'
 import { modelProviderId } from './insightsConfigFacts'
 import { modelLabel, useModelLabels } from './insightsModelLabelSupport'
