@@ -84,6 +84,19 @@ func (r *SemanticRouterReconciler) reconcilePVC(ctx context.Context, sr *vllmv1a
 		return nil
 	}
 
+	// The StorageClass provisions the claim's volume, so it is needed only
+	// where the claim is created. A claim that is already there keeps the
+	// volume it was given, and the class a cluster retired cannot take that
+	// back: reconciliation continues to the Deployment update it was asked for
+	// (issue #7415).
+	existing, err := r.managedPVC(ctx, sr)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		return nil
+	}
+
 	validatedStorageClass, err := validateStorageClass(ctx, r.Client, sr.Spec.Persistence.StorageClassName)
 	if err != nil {
 		return fmt.Errorf("StorageClass validation failed: %w", err)
@@ -106,6 +119,20 @@ func (r *SemanticRouterReconciler) reconcilePVC(ctx context.Context, sr *vllmv1a
 	}
 
 	return err
+}
+
+// managedPVC returns the claim the Operator manages for the Router's model
+// volume, or nil when the cluster does not have one yet.
+func (r *SemanticRouterReconciler) managedPVC(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) (*corev1.PersistentVolumeClaim, error) {
+	found := &corev1.PersistentVolumeClaim{}
+	err := r.Get(ctx, types.NamespacedName{Name: modelPVCName(sr), Namespace: sr.Namespace}, found)
+	switch {
+	case errors.IsNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("failed to get the model claim %q: %w", modelPVCName(sr), err)
+	}
+	return found, nil
 }
 
 func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {

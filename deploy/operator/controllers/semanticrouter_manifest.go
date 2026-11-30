@@ -28,6 +28,12 @@ import (
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 )
 
+// modelPVCName names the claim the Operator manages for the Router's model
+// volume.
+func modelPVCName(sr *vllmv1alpha1.SemanticRouter) string {
+	return sr.Name + "-models"
+}
+
 func (r *SemanticRouterReconciler) generatePVC(sr *vllmv1alpha1.SemanticRouter) (*corev1.PersistentVolumeClaim, error) {
 	storageClass := sr.Spec.Persistence.StorageClassName
 	size := sr.Spec.Persistence.Size
@@ -42,7 +48,7 @@ func (r *SemanticRouterReconciler) generatePVC(sr *vllmv1alpha1.SemanticRouter) 
 
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        sr.Name + "-models",
+			Name:        modelPVCName(sr),
 			Namespace:   sr.Namespace,
 			Annotations: sr.Spec.Persistence.Annotations,
 		},
