@@ -3,6 +3,7 @@ package dsl
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -89,6 +90,21 @@ func formatStringArray(items []string) string {
 		quoted[i] = fmt.Sprintf("%q", item)
 	}
 	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+// formatFloat renders v as a plain decimal literal. The DSL lexer only
+// accepts [0-9]+(\.[0-9]+)? number tokens, so the exponent notation that %g
+// and %v switch to below 1e-4 (and from 1e6 up) would emit DSL that Parse
+// rejects (issue #7571).
+func formatFloat(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// formatFloat32 is formatFloat for float32 fields: the shortest literal that
+// round-trips at 32-bit precision, so 0.00001 stays 0.00001 rather than the
+// widened binary expansion.
+func formatFloat32(v float32) string {
+	return strconv.FormatFloat(float64(v), 'f', -1, 32)
 }
 
 func stringsToArray(items []string) ArrayValue {

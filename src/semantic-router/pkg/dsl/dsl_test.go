@@ -3498,6 +3498,68 @@ ROUTE r{PRIORITY 100 WHEN domain("math") MODEL "m:1b"(reasoning=true)}`
 	}
 }
 
+// Format must not hand the lexer exponent notation: it only accepts
+// [0-9]+(\.[0-9]+)? number tokens, so %g-style output such as 1e-05 produced
+// DSL that Parse and sr-dsl validate rejected (issue #7571).
+func TestFormatRoundTripsSmallFloatLiterals(t *testing.T) {
+	input := `
+MODEL "m:1b" { param_size: "1b" }
+
+SIGNAL language lang_en {
+  description: "English"
+  threshold: 0.00001
+}
+
+SIGNAL keyword kw_small {
+  operator: "OR"
+  keywords: ["carefully"]
+  bm25_threshold: 0.00001
+  ngram_threshold: 0.00001
+}
+
+PROJECTION score tiny_score {
+  method: "weighted_sum"
+  inputs: [
+    { type: "keyword", name: "kw_small", weight: 0.00001, match: 0.00001, miss: 0.00001 }
+  ]
+}
+
+PROJECTION mapping tiny_band {
+  source: "tiny_score"
+  method: "threshold_bands"
+  calibration: { method: "sigmoid_distance", slope: 0.00001 }
+  outputs: [
+    { name: "tiny_low", lt: 0.00001 },
+    { name: "tiny_high", gte: 0.00001 }
+  ]
+}
+
+PROJECTION partition tiny_partition {
+  semantics: "softmax_exclusive"
+  temperature: 0.00001
+  members: ["tiny_low", "tiny_high"]
+  default: "tiny_low"
+}
+
+ROUTE tiny_route {
+  PRIORITY 100
+  WHEN projection("tiny_high")
+  MODEL "m:1b" (weight = 0.00001)
+}
+`
+
+	formatted, err := Format(input)
+	if err != nil {
+		t.Fatalf("format error: %v", err)
+	}
+	if strings.Contains(strings.ToLower(formatted), "e-0") || strings.Contains(strings.ToLower(formatted), "e+0") {
+		t.Fatalf("formatted output still uses exponent notation:\n%s", formatted)
+	}
+	if _, errs := Parse(formatted); len(errs) > 0 {
+		t.Fatalf("Parse(Format(input)) failed: %v\n%s", errs, formatted)
+	}
+}
+
 func TestFormatIdempotency(t *testing.T) {
 	// Format once to get canonical form, then format again — second and third should be identical
 	input := fullDSLExample

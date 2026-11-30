@@ -84,7 +84,7 @@ func formatProjectionScoreInputs(inputs []config.ProjectionScoreInput) string {
 	for _, input := range inputs {
 		fields := []string{
 			fmt.Sprintf("type: %q", input.Type),
-			fmt.Sprintf("weight: %g", input.Weight),
+			fmt.Sprintf("weight: %s", formatFloat(input.Weight)),
 		}
 		if input.Name != "" {
 			fields = append(fields, fmt.Sprintf("name: %q", input.Name))
@@ -93,10 +93,10 @@ func formatProjectionScoreInputs(inputs []config.ProjectionScoreInput) string {
 			fields = append(fields, fmt.Sprintf("value_source: %q", input.ValueSource))
 		}
 		if input.Match != nil {
-			fields = append(fields, fmt.Sprintf("match: %g", *input.Match))
+			fields = append(fields, fmt.Sprintf("match: %s", formatFloat(*input.Match)))
 		}
 		if input.Miss != 0 {
-			fields = append(fields, fmt.Sprintf("miss: %g", input.Miss))
+			fields = append(fields, fmt.Sprintf("miss: %s", formatFloat(input.Miss)))
 		}
 		parts = append(parts, "{ "+strings.Join(fields, ", ")+" }")
 	}
@@ -112,7 +112,7 @@ func formatProjectionMappingCalibration(calibration *config.ProjectionMappingCal
 		fields = append(fields, fmt.Sprintf("method: %q", calibration.Method))
 	}
 	if calibration.Slope != 0 {
-		fields = append(fields, fmt.Sprintf("slope: %g", calibration.Slope))
+		fields = append(fields, fmt.Sprintf("slope: %s", formatFloat(calibration.Slope)))
 	}
 	return "{ " + strings.Join(fields, ", ") + " }"
 }
@@ -122,16 +122,16 @@ func formatProjectionMappingOutputs(outputs []config.ProjectionMappingOutput) st
 	for _, output := range outputs {
 		fields := []string{fmt.Sprintf("name: %q", output.Name)}
 		if output.GT != nil {
-			fields = append(fields, fmt.Sprintf("gt: %g", *output.GT))
+			fields = append(fields, fmt.Sprintf("gt: %s", formatFloat(*output.GT)))
 		}
 		if output.GTE != nil {
-			fields = append(fields, fmt.Sprintf("gte: %g", *output.GTE))
+			fields = append(fields, fmt.Sprintf("gte: %s", formatFloat(*output.GTE)))
 		}
 		if output.LT != nil {
-			fields = append(fields, fmt.Sprintf("lt: %g", *output.LT))
+			fields = append(fields, fmt.Sprintf("lt: %s", formatFloat(*output.LT)))
 		}
 		if output.LTE != nil {
-			fields = append(fields, fmt.Sprintf("lte: %g", *output.LTE))
+			fields = append(fields, fmt.Sprintf("lte: %s", formatFloat(*output.LTE)))
 		}
 		parts = append(parts, "{ "+strings.Join(fields, ", ")+" }")
 	}
