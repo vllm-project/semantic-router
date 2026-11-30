@@ -452,7 +452,25 @@ class TestK8sBackend:
         monkeypatch.setattr(
             backend, "_cleanup_obsolete_env_secrets", lambda **_kwargs: None
         )
-        monkeypatch.setattr(backend, "_run", lambda *a, **kw: None)
+
+        def fake_run(cmd, **kwargs):
+            if len(cmd) > 2 and cmd[2] == "configmap":
+                return subprocess.CompletedProcess(
+                    args=cmd,
+                    returncode=0,
+                    stdout="",
+                    stderr="",
+                )
+
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=1,
+                stdout="",
+                stderr="",
+            )
+
+        monkeypatch.setattr(backend, "_run", fake_run)
+
         monkeypatch.setattr(backend, "_wait_for_pods", lambda: None)
         monkeypatch.setattr(backend, "_log_k8s_summary", lambda _port: None)
         monkeypatch.setattr(

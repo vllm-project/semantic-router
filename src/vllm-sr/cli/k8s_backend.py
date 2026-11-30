@@ -13,6 +13,7 @@ import yaml
 
 from cli import __version__
 from cli.config_translator import (
+    _environment_reference_names,
     load_profile_values,
     temporary_helm_values_file,
     translate_config_to_helm_values,
@@ -36,6 +37,7 @@ from cli.k8s_env_secret import (
     is_managed_env_secret_name,
     managed_env_secret_names,
     manifest_env_secret_names,
+    missing_preserved_env_secret_keys,
     referenced_secret_names,
 )
 from cli.logo import print_vllm_logo
@@ -75,6 +77,34 @@ K8S_SERVICE_TO_LABEL: dict[str, str] = {
     "dashboard": "app.kubernetes.io/component=dashboard",
     "envoy": "app.kubernetes.io/component=envoy",
 }
+
+
+def _kubectl_json_or_raise(
+    result: subprocess.CompletedProcess,
+    *,
+    resource: str,
+) -> dict[str, Any] | None:
+    """Parse kubectl JSON output, distinguishing missing resources from errors."""
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip() or f"exit code {result.returncode}"
+        raise RuntimeError(f"Failed to inspect Kubernetes {resource}: {detail}")
+
+    if not result.stdout.strip():
+        return None
+
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"kubectl returned invalid JSON while inspecting {resource}"
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise RuntimeError(
+            f"kubectl returned an unexpected response while inspecting {resource}"
+        )
+
+    return payload
 
 
 def _external_dashboard_management_entry(
@@ -182,6 +212,157 @@ class K8sBackend:
         # read the release, so none of them needs one.
         self.chart_dir = chart_dir
 
+    def _validate_preserved_config_credentials(
+        self,
+        *,
+        values: dict[str, Any],
+        replacement_secret_plan: EnvSecretPlan | None,
+    ) -> None:
+        """Reject upgrades that remove credentials still required by a preserved ConfigMap."""
+        config_map_values = values.get("configMap") or {}
+        requested_revision = str(config_map_values.get("applyValuesRevision") or "")
+
+        config_map_name = f"{self.release_name}-semantic-router-config"
+
+        result = self._run(
+            [
+                *self._kubectl_base_cmd(),
+                "get",
+                "configmap",
+                config_map_name,
+                "--namespace",
+                self.namespace,
+                "-o",
+                "json",
+                "--ignore-not-found=true",
+            ],
+            check=False,
+            capture_output=True,
+        )
+
+        live_config_map = _kubectl_json_or_raise(
+            result,
+            resource=f"ConfigMap {config_map_name}",
+        )
+
+        if live_config_map is None:
+            return
+
+        annotations = live_config_map.get("metadata", {}).get("annotations", {})
+        applied_revision = annotations.get(
+            "semantic-router.vllm.ai/chart-config-revision", ""
+        )
+
+        # Helm will replace the ConfigMap when the revision changes.
+        if requested_revision != applied_revision:
+            return
+
+        config_text = live_config_map.get("data", {}).get("config.yaml", "")
+        live_config = yaml.safe_load(config_text) or {}
+
+        required_env_names = _environment_reference_names(live_config)
+
+        if not required_env_names:
+            return
+
+        try:
+            current_secret_refs = self._current_release_env_secret_refs()
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
+            raise RuntimeError(
+                "Cannot validate preserved Router ConfigMap credentials: "
+                "failed to inspect the current Deployment's Secret references: "
+                f"{detail}"
+            ) from exc
+
+        try:
+            managed_secret_names = self._list_managed_env_secrets()
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
+            raise RuntimeError(
+                "Cannot validate preserved Router ConfigMap credentials: "
+                f"failed to list CLI-managed Secrets: {detail}"
+            ) from exc
+
+        # The legacy Secret predates revisioned ownership labels.
+        legacy_secret_refs = current_secret_refs & {LEGACY_ENV_SECRET_NAME}
+
+        # A referenced revisioned Secret missing from the managed inventory
+        # cannot safely be treated as an external Secret.
+        missing_managed_refs = (
+            current_secret_refs - managed_secret_names - legacy_secret_refs
+        )
+        if missing_managed_refs:
+            names = ", ".join(sorted(missing_managed_refs))
+            raise RuntimeError(
+                "Cannot validate preserved Router ConfigMap credentials: "
+                f"referenced managed Secret(s) are missing from the inventory: {names}."
+            )
+
+        previous_managed_keys: set[str] = set()
+
+        secrets_to_inspect = managed_secret_names & current_secret_refs
+        secrets_to_inspect |= legacy_secret_refs
+
+        for secret_name in secrets_to_inspect:
+            secret_result = self._run(
+                [
+                    *self._kubectl_base_cmd(),
+                    "get",
+                    "secret",
+                    secret_name,
+                    "--namespace",
+                    self.namespace,
+                    "-o",
+                    "json",
+                    "--ignore-not-found=true",
+                ],
+                check=False,
+                capture_output=True,
+            )
+
+            secret_payload = _kubectl_json_or_raise(
+                secret_result,
+                resource=f"Secret {secret_name}",
+            )
+
+            if secret_payload is None:
+                raise RuntimeError(
+                    "Cannot validate preserved Router ConfigMap credentials: "
+                    f"referenced Secret {secret_name} no longer exists."
+                )
+
+            secret_data = secret_payload.get("data", {})
+            previous_managed_keys.update(secret_data.keys())
+
+        replacement_keys = (
+            set(replacement_secret_plan.keys) if replacement_secret_plan else set()
+        )
+
+        additional_env_names = {
+            entry["name"]
+            for key in ("env", "extraEnv")
+            for entry in values.get(key, [])
+            if isinstance(entry, dict) and entry.get("name")
+        }
+
+        missing = missing_preserved_env_secret_keys(
+            required_env_names=required_env_names,
+            previous_managed_secret_keys=previous_managed_keys,
+            replacement_secret_keys=replacement_keys,
+            additional_env_names=additional_env_names,
+        )
+
+        if missing:
+            names = ", ".join(sorted(missing))
+            raise RuntimeError(
+                "Cannot upgrade Kubernetes release: the existing Router "
+                "ConfigMap will be preserved, but the replacement credential "
+                f"Secret no longer provides required environment variable(s): {names}. "
+                "Keep the existing variable names or change "
+                "configMap.applyValuesRevision to explicitly replace the ConfigMap."
+            )
+
     # -- Deployment operations ------------------------------------------------
 
     def deploy(
@@ -235,6 +416,11 @@ class K8sBackend:
             readonly=readonly,
             gateway=gateway,
             platform=platform,
+        )
+
+        self._validate_preserved_config_credentials(
+            values=values,
+            replacement_secret_plan=secret_plan,
         )
 
         self._bind_env_secret_revision(values, secret_name)

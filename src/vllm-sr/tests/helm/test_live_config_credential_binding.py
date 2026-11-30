@@ -1,0 +1,221 @@
+"""Helm regression tests for preserved Router config and credential bindings."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
+import yaml
+from cli.commands.runtime_support import sensitive_env_names
+from cli.k8s_env_secret import build_env_secret_plan
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+CHART_DIR = REPO_ROOT / "deploy/helm/semantic-router"
+RELEASE = "test-release"
+NAMESPACE = "upgrade-fixture"
+CONFIGMAP_NAME = f"{RELEASE}-semantic-router-config"
+
+
+@pytest.fixture
+def fake_kubernetes_api():
+    configmap = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": CONFIGMAP_NAME,
+            "namespace": NAMESPACE,
+            "annotations": {
+                "semantic-router.vllm.ai/chart-config-revision": "revision-1",
+                "semantic-router.vllm.ai/decision-model": "",
+            },
+        },
+        "data": {"config.yaml": ""},
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlsplit(self.path).path
+
+            if path.endswith(f"/{CONFIGMAP_NAME}"):
+                response = configmap
+            elif path in ("/api", "/api/v1", "/version"):
+                response = {"versions": ["v1"], "gitVersion": "v1.30.0"}
+            else:
+                self.send_error(404)
+                return
+
+            body = json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, fmt, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        yield server.server_address[1], configmap
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize(
+    ("existing_env_name", "new_env_name", "old_value", "new_value"),
+    [
+        pytest.param(
+            "OLD_TEST_KEY",
+            "NEW_TEST_KEY",
+            "dummy-old-value",
+            "dummy-new-value",
+            id="credential-variable-rename",
+        ),
+        pytest.param(
+            "PROVIDER_KEY",
+            "PROVIDER_KEY",
+            "dummy-old-value",
+            "dummy-new-value",
+            id="same-name-value-rotation",
+        ),
+    ],
+)
+def test_upgrade_preserves_live_config_and_binds_new_secret(
+    tmp_path,
+    fake_kubernetes_api,
+    existing_env_name,
+    new_env_name,
+    old_value,
+    new_value,
+):
+    helm = shutil.which("helm")
+    if helm is None:
+        pytest.skip("Helm is required for this regression test")
+
+    port, configmap = fake_kubernetes_api
+
+    old_config = (
+        "providers:\n"
+        "  models:\n"
+        "    - name: test-model\n"
+        "      auth:\n"
+        f"        api_key_env: {existing_env_name}\n"
+    )
+    new_config = (
+        "providers:\n"
+        "  models:\n"
+        "    - name: test-model\n"
+        "      auth:\n"
+        f"        api_key_env: {new_env_name}\n"
+    )
+
+    configmap["data"]["config.yaml"] = old_config
+
+    new_config_path = tmp_path / "new-config.yaml"
+    new_config_path.write_text(new_config, encoding="utf-8")
+
+    # Mirror the production CLI: discover sensitive names from the new config.
+    sensitive_names = sensitive_env_names(new_config_path)
+
+    secret_plan = build_env_secret_plan(
+        namespace=NAMESPACE,
+        release_name=RELEASE,
+        env_vars={new_env_name: new_value},
+        sensitive_names=sensitive_names,
+    )
+    assert secret_plan is not None
+
+    secret_manifest = json.loads(secret_plan.manifest)
+    assert secret_manifest["immutable"] is True
+    assert secret_manifest["stringData"][new_env_name] == new_value
+    assert secret_plan.keys == frozenset({new_env_name})
+
+    values_file = tmp_path / "upgrade-values.yaml"
+    values_file.write_text(
+        "configMap:\n"
+        '  applyValuesRevision: "revision-1"\n'
+        "envFromSecrets:\n"
+        f"  - {secret_plan.name}\n"
+        "gateway:\n"
+        "  mode: extproc\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [
+            helm,
+            "template",
+            RELEASE,
+            str(CHART_DIR),
+            "--namespace",
+            NAMESPACE,
+            "--is-upgrade",
+            "--dry-run=server",
+            "--kube-apiserver",
+            f"http://127.0.0.1:{port}",
+            "--kube-insecure-skip-tls-verify",
+            "-f",
+            str(values_file),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    resources = [
+        resource
+        for resource in yaml.safe_load_all(result.stdout)
+        if isinstance(resource, dict)
+    ]
+
+    rendered_configmap = next(
+        resource
+        for resource in resources
+        if resource.get("kind") == "ConfigMap"
+        and resource.get("metadata", {}).get("name") == CONFIGMAP_NAME
+    )
+    rendered_deployment = next(
+        resource for resource in resources if resource.get("kind") == "Deployment"
+    )
+
+    preserved_config = rendered_configmap["data"]["config.yaml"]
+    assert f"api_key_env: {existing_env_name}" in preserved_config
+    assert (
+        rendered_configmap["metadata"]["annotations"][
+            "semantic-router.vllm.ai/chart-config-revision"
+        ]
+        == "revision-1"
+    )
+
+    containers = rendered_deployment["spec"]["template"]["spec"]["containers"]
+    router_container = containers[0]
+    secret_refs = [
+        item["secretRef"]["name"]
+        for item in router_container.get("envFrom", [])
+        if "secretRef" in item
+    ]
+
+    assert secret_plan.name in secret_refs
+
+    # The preserved config's referenced variable must exist in the staged Secret.
+    if existing_env_name == new_env_name:
+        assert existing_env_name in secret_plan.keys
+        assert secret_manifest["stringData"][existing_env_name] == new_value
+        assert new_value != old_value
+    else:
+        assert existing_env_name not in secret_plan.keys
+        assert new_env_name in secret_plan.keys
