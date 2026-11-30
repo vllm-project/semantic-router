@@ -18,8 +18,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from recipe_lab.bundle import scan_private_content
+
 from recipe_lab.cli import build_parser
+from recipe_lab.evidence.bundle import scan_private_content
 
 SCRIPT = Path(__file__).resolve().parents[1] / "examples/cold-start/cold-start.sh"
 

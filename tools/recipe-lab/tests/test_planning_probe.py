@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from recipe_lab.planning_probe import assess_probe
+from recipe_lab.planning.planning_probe import assess_probe
 
 
 def sha(value):

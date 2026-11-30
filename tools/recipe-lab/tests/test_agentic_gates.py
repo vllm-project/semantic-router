@@ -11,7 +11,11 @@ from __future__ import annotations
 import json
 
 import pytest
-from recipe_lab.agentic import (
+
+from recipe_lab.core.contract import DEFAULT_AGENTIC_GATES, ContractError, Workload
+from recipe_lab.eval.verdict import evaluate_verdict
+from recipe_lab.evidence.session_attribution import analyze_sessions
+from recipe_lab.run.agentic import (
     TOOL_LOOP_PHASE,
     AgenticGateResult,
     SwitchEvidence,
@@ -20,9 +24,6 @@ from recipe_lab.agentic import (
     replay_switch_evidence,
     session_random_mix_stats,
 )
-from recipe_lab.contract import DEFAULT_AGENTIC_GATES, ContractError, Workload
-from recipe_lab.session_attribution import analyze_sessions
-from recipe_lab.verdict import evaluate_verdict
 
 
 def _continuity(
@@ -537,7 +538,7 @@ def test_cost_summary_reports_missing_comparison_entry():
 
 
 def test_truncated_tasks_turn_the_verdict_inconclusive():
-    from recipe_lab.verdict import evidence_quality_reasons
+    from recipe_lab.eval.verdict import evidence_quality_reasons
 
     reasons = evidence_quality_reasons(
         "candidate",

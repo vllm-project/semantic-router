@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab import bindings as bindings_mod
-from recipe_lab.contract import ContractError
-from recipe_lab.observe_lanes import (
+
+from recipe_lab.authoring import bindings as bindings_mod
+from recipe_lab.core.contract import ContractError
+from recipe_lab.run.observe_lanes import (
     capability_satisfied,
     lane_requirements,
 )
@@ -230,7 +231,7 @@ def fake_run_json_factory(outputs: dict[str, str]):
 
 def plan(tmp_path, *, profile_dir, lam, exclude=(), spec_path=None):
     spec_path = spec_path or write_spec(tmp_path)
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     profile = json.loads((profile_dir / "profile.json").read_text(encoding="utf-8"))
@@ -309,7 +310,7 @@ def test_frontier_requires_two_distinct_candidates(tmp_path):
 def test_capability_filter_refuses_unsatisfied_lane_without_explicit_exclude(tmp_path):
     profile_dir = golden_profile(tmp_path)
     spec_path = write_spec(tmp_path, capabilities={})
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     with pytest.raises(ContractError, match="agentic"):
@@ -345,7 +346,7 @@ def test_capability_filter_with_explicit_exclude(tmp_path):
 
 def test_long_context_requires_declared_window(tmp_path):
     requirement = lane_requirements("long_context")
-    from recipe_lab.contract import ModelCapabilities
+    from recipe_lab.core.contract import ModelCapabilities
 
     assert not capability_satisfied(
         requirement, ModelCapabilities(context_window=131072)
@@ -383,7 +384,7 @@ def test_tools_lane_never_binds_a_model_without_tool_capability(tmp_path):
             "local/model-b": {"tools": True, "context_window": 262144},
         },
     )
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     template = {
         "recipe": "speed",
@@ -417,7 +418,7 @@ def test_no_routing_space_report_and_no_candidates(tmp_path, monkeypatch):
     }
     profile_dir = write_profile(tmp_path, lane_stats=lane_stats, overall=overall)
     spec_path = write_spec(tmp_path, lambdas=[0.0])
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     monkeypatch.setattr(bindings_mod, "template_info", lambda **kwargs: fake_template())
@@ -448,7 +449,7 @@ def test_run_bindings_generates_and_validates_candidates(tmp_path, monkeypatch):
         },
         lambdas=[0.0, 100.0],
     )
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     monkeypatch.setattr(bindings_mod, "template_info", lambda **kwargs: fake_template())
@@ -544,7 +545,7 @@ def test_lambda_above_zero_without_costs_is_rejected(tmp_path):
     }
     profile_dir = write_profile(tmp_path, lane_stats=lane_stats, overall=overall)
     spec_path = write_spec(tmp_path, lambdas=[0.5])
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     with pytest.raises(ContractError, match="cost"):
@@ -561,7 +562,7 @@ def test_lambda_above_zero_without_costs_is_rejected(tmp_path):
 def test_unknown_exclude_lane_is_rejected(tmp_path):
     profile_dir = golden_profile(tmp_path)
     spec_path = write_spec(tmp_path)
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     with pytest.raises(ContractError, match="does not declare"):
@@ -684,7 +685,7 @@ def test_routing_space_classifies_unmeasured_and_unpriced_lanes():
 def test_bindings_output_is_byte_stable(tmp_path, monkeypatch):
     profile_dir = golden_profile(tmp_path)
     spec_path = write_spec(tmp_path, lambdas=[0.0])
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     monkeypatch.setattr(bindings_mod, "template_info", lambda **kwargs: fake_template())
@@ -741,7 +742,7 @@ def test_bindings_output_is_byte_stable(tmp_path, monkeypatch):
     "bad_card", [None, "max_output_tokens", "context_window_size", "capabilities"]
 )
 def test_bindings_checks_rendered_strict_model_cards(tmp_path, monkeypatch, bad_card):
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(write_spec(tmp_path))
     profile = golden_profile(tmp_path)
@@ -912,7 +913,7 @@ def test_card_preflight_reads_facts_from_the_provider_entries(tmp_path):
 
 
 def test_bindings_validates_and_hashes_effective_replay_store(tmp_path, monkeypatch):
-    from recipe_lab.contract import ExperimentSpec, dataset_content_hash
+    from recipe_lab.core.contract import ExperimentSpec, dataset_content_hash
 
     spec = ExperimentSpec.from_yaml(write_spec(tmp_path))
     template = fake_template()

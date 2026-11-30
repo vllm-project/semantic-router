@@ -10,8 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
+
 from recipe_lab import loop
-from recipe_lab.loop_evidence import digest
+from recipe_lab.core.loop_evidence import digest
 
 
 class LedgerTest(unittest.TestCase):
@@ -614,7 +615,7 @@ class LoopTest(unittest.TestCase):
         )
         with (
             patch(
-                "recipe_lab.loop_evidence.episode",
+                "recipe_lab.core.loop_evidence.episode",
                 side_effect=AssertionError("read holdout"),
             ),
             self.assertRaises(SystemExit),
@@ -647,7 +648,7 @@ class LoopTest(unittest.TestCase):
                 put(frozen, {**get(frozen), "split": value})
                 with (
                     patch(
-                        "recipe_lab.loop_evidence.episode",
+                        "recipe_lab.core.loop_evidence.episode",
                         side_effect=AssertionError("read cases"),
                     ),
                     self.assertRaises(SystemExit),
@@ -703,7 +704,7 @@ class LoopTest(unittest.TestCase):
         result = self.root / "draft/dsh/runs/task/draft/main/result.json"
         put(result, {**get(result), "termination": "model_endpoint_error"})
         # Previous importers accepted a valid grade regardless of the stop reason.
-        with patch("recipe_lab.loop_evidence.check_termination"):
+        with patch("recipe_lab.core.loop_evidence.check_termination"):
             stale = self.record("draft")
         ledger = loop.Ledger(self.workspace)
         ledger.append(

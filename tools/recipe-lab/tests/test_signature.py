@@ -6,9 +6,11 @@ import unittest
 
 import test_loop as fixtures
 import yaml
-from recipe_lab import loop, signature
-from recipe_lab.loop_evidence import digest
-from recipe_lab.window_action import apply_window
+
+from recipe_lab import loop
+from recipe_lab.actions.window_action import apply_window
+from recipe_lab.core.loop_evidence import digest
+from recipe_lab.evidence import signature
 
 
 def receipts(counts):

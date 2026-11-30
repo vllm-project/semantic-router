@@ -9,13 +9,18 @@ import sys
 from pathlib import Path
 
 import pytest
-from recipe_lab.runner import RunnerEnv, evaluate_route_replay, route_replay_evidence
-from recipe_lab.session_cases import (
+
+from recipe_lab.evidence.session_cases import (
     TOOL_LOOP_PHASE,
     USER_TURN_PHASE,
     cases_from_replays,
     load_route_cases,
     request_phase_of,
+)
+from recipe_lab.run.runner import (
+    RunnerEnv,
+    evaluate_route_replay,
+    route_replay_evidence,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -335,8 +340,8 @@ def test_evidence_splits_drift_releases_from_unprotected():
 
 
 def test_behavior_truth_space_constrains_the_model_route_only():
-    from recipe_lab.attribution import attribute
-    from recipe_lab.contract import OraclePolicy
+    from recipe_lab.core.contract import OraclePolicy
+    from recipe_lab.evidence.attribution import attribute
 
     # a behavior label ("correct" outcome) mapped to a model: the mapping
     # constrains the route only - a decision-name mismatch is not a thing
@@ -401,7 +406,7 @@ def test_behavior_truth_space_constrains_the_model_route_only():
 def test_contract_truth_space_validation():
     import copy
 
-    from recipe_lab.contract import ContractError, ExperimentSpec
+    from recipe_lab.core.contract import ContractError, ExperimentSpec
     from tests.fixtures import VALID_SPEC
 
     spec_dict = copy.deepcopy(VALID_SPEC)

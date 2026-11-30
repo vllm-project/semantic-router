@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from recipe_lab.skill_replay import run
+from recipe_lab.evidence.skill_replay import run
 from tests import test_schedule
 from tests.test_loop import get, put
 

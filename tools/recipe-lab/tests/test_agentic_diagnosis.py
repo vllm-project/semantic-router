@@ -6,9 +6,10 @@ from __future__ import annotations
 import json
 
 import pytest
+
 from recipe_lab.adapters.router_replay import records_to_rows
-from recipe_lab.contract import ContractError
-from recipe_lab.diagnose import (
+from recipe_lab.core.contract import ContractError
+from recipe_lab.report.diagnose import (
     agent_separation,
     build_diagnosis,
     failure_disclosure,

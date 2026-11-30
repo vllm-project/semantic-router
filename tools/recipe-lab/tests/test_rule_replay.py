@@ -2,7 +2,7 @@
 
 import copy
 
-from recipe_lab import rule_replay
+from recipe_lab.search import rule_replay
 
 RECIPE = {
     "name": "balance",
