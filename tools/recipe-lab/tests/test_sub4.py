@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 from recipe_lab.contract import ExperimentSpec
+from recipe_lab.ledger import Ledger
 from recipe_lab.next import render_next_context
 from recipe_lab.provenance import build_run_manifest
 from recipe_lab.report import render_run_report
@@ -682,6 +683,62 @@ def test_provenance_scopes_to_the_latest_replay_record(tmp_path):
     )
     manifest = build_run_manifest(str(ledger), records)
     assert manifest["best_replay_candidate"]["record_id"] == "rec-cccccccccccc"
+    assert manifest["best_replay_candidate"]["score"] == 0.8
+
+
+def test_ledger_top_scopes_to_the_newest_replay_dataset(tmp_path):
+    # review regression: `ledger top` ranked across every dataset, so an older
+    # 95% candidate beat the current dataset's 80% one while `next` and
+    # `provenance` already used the replay scope.
+    ledger = Ledger(tmp_path / "ledger.jsonl")
+    old = ledger.append(
+        dict(
+            REPLAY,
+            baseline_ref="config-revision@main",
+            round=1,
+            dataset_hash="sha256:aa",
+            metrics={"routed_accuracy": 0.95},
+        )
+    )
+    current = ledger.append(
+        dict(
+            REPLAY,
+            baseline_ref="config-revision@main",
+            round=2,
+            dataset_hash="sha256:bb",
+            metrics={"routed_accuracy": 0.8},
+        )
+    )
+    best = ledger.top_replay("routed_accuracy")
+    assert best is not None
+    assert best["record_id"] == current["record_id"] != old["record_id"]
+    assert best["metrics"]["routed_accuracy"] == 0.8
+
+
+def test_provenance_dataset_ref_follows_the_replay_scope(tmp_path):
+    # review regression: the manifest ranked the current dataset but its
+    # dataset_ref still cited records[0], the older dataset.
+    old = dict(
+        REPLAY,
+        round=1,
+        dataset_hash="sha256:aa",
+        metrics={"routed_accuracy": 0.95},
+    )
+    current = dict(
+        REPLAY,
+        record_id="rec-bbbbbbbbbbbb",
+        round=2,
+        dataset_hash="sha256:bb",
+        metrics={"routed_accuracy": 0.8},
+    )
+    records = [old, current]
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(
+        "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
+    )
+    manifest = build_run_manifest(str(ledger), records)
+    assert manifest["dataset_ref"]["content_hash"] == "sha256:bb"
+    assert manifest["best_replay_candidate"]["record_id"] == "rec-bbbbbbbbbbbb"
     assert manifest["best_replay_candidate"]["score"] == 0.8
 
 

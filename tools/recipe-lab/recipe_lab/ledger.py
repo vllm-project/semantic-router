@@ -424,8 +424,9 @@ class Ledger:
         return out
 
     def top_replay(self, metric_key: str) -> dict | None:
-        """Best replay-tier candidate: highest metric, coverage_warning excluded.
+        """Best replay-tier candidate of the newest replay round.
 
         This is the hand-off contract to the live tier (Sub-issue 3); A2 routes
-        it through the shared pure `best_replay` selection."""
-        return best_replay(self.read(), metric_key)
+        it through the shared pure `best_replay` selection, scoped to the same
+        dataset/split as `next` and `provenance` so an older dataset cannot win."""
+        return best_replay(scoped_records(self.read()), metric_key)

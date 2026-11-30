@@ -68,14 +68,18 @@ def build_run_manifest(
     # A2: the manifest names the same best candidate the report and the
     # agent context rank - the shared pure selection over the newest
     # dataset/split scope, so a flagged or cross-dataset record cannot win.
-    best = best_replay(scoped_records(records), metric_key)
+    scoped = scoped_records(records)
+    best = best_replay(scoped, metric_key)
+    # the dataset reference must name the dataset that was ranked, not
+    # whichever dataset happened to be appended to the ledger first
+    scoped_hash = scoped[-1].get("dataset_hash") if scoped else None
     return {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "kind": MANIFEST_KIND,
         "id": f"recipe-lab-run:{ledger_file.stem}",
         "task": "routing-recipe-improvement",
         "dataset_ref": {
-            "content_hash": records[0].get("dataset_hash") if records else None,
+            "content_hash": scoped_hash,
             "note": "frozen workload from the experiment spec; see the ledger's dataset_hash",
         },
         "harness": {
