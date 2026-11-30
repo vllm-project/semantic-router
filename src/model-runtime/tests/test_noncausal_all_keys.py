@@ -6,7 +6,6 @@ from vllm_srun.accel.kernels import reference_kernels
 from vllm_srun.engines.native import fast
 from vllm_srun.engines.native.models.common import ALL_KEYS, attention
 from vllm_srun.engines.native.models.qwen3_5 import noncausal_masks
-from vllm_srun.testing.decision3 import write_quantized_fixture
 
 from tests.conftest import start_runtime
 
@@ -58,9 +57,8 @@ def test_only_unpadded_rows_over_the_threshold_drop_the_mask(
         assert torch.equal(full, attention_mask.bool()[:, None, None, :])
 
 
-def test_the_cpu_keeps_the_mask_for_a_quantized_package(tmp_path, d3_text_package):
-    package = write_quantized_fixture(d3_text_package, tmp_path / "int4")
-    runtime = start_runtime(package)
+def test_the_cpu_keeps_the_mask_with_approximate_kernels(d3_text_package):
+    runtime = start_runtime(d3_text_package)
     try:
         engine = runtime.lookup(None).model.engine_model
         assert engine.kernels.allow_approximate
