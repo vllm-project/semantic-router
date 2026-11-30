@@ -181,7 +181,7 @@ for operator-defined evidence.
 | Cost part | Source |
 | --- | --- |
 | Input | The request's pre-routing token estimate |
-| Output | `max_output_tokens`, when the caller supplies it |
+| Output | The output limit the backend receives: the caller's `max_tokens` or `max_completion_tokens` after the decision's `request_params`, when there is one |
 | Neither known | The configured per-million-token rates |
 
 The same request mix feeds the cost factor, `max_cost_per_1m` and the
@@ -249,18 +249,22 @@ The model answers two zero-shot presets about each candidate:
   model, description, adapter and reasoning setting, so two reasoning efforts
   of one model are estimated separately. All states go in one call.
 - **Expected output tokens.** The bands stand for 128, 640, 2,560 and 8,192
-  tokens. Each is capped at the candidate's output capacity (the request's
-  output budget, the provider-rendered budget or the model's
+  tokens. Each is capped at the candidate's output capacity (the output limit
+  the backend receives, the provider-rendered budget or the model's
   `max_output_tokens`, whichever is lowest), then weighted by its probability.
-  That capacity is recorded as `output_capacity`, so an offline evaluation can
-  recompute the expected tokens and cost for other band representatives.
+  The output limit is the caller's `max_tokens` or `max_completion_tokens`
+  after the decision's `request_params`, so a `max_tokens_limit` caps it, in
+  live selection and in Preview alike. That capacity is recorded as
+  `output_capacity`, so an offline evaluation can recompute the expected
+  tokens and cost for other band representatives.
 - **Estimated cost.** The request's input tokens and the expected output tokens
   at the model's configured rates. A model without rates has no estimated cost.
 - **Not calibrated.** `success_probability` is the model's own answer, and
   `calibrated` stays `false`.
 
-`timeout_ms` bounds the whole call; the estimates are asked before the
-objective runs, so they add up to that much latency to the request. A
+`timeout_ms` bounds the whole call. The estimates are asked once the
+selection is made, so they add up to that much latency to the request but
+cannot change the load and latency signals the selection reads. A
 candidate whose answer is late is recorded as `deadline_exceeded`, and one the
 model could not answer as `unavailable` with its reason. Neither fails the
 request.

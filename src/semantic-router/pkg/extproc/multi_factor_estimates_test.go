@@ -2,14 +2,20 @@ package extproc
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
 
+	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 )
 
 // estimateDecider answers both estimate questions about each candidate, by
@@ -174,5 +180,110 @@ func TestMultiFactorEstimatesWithoutACard(t *testing.T) {
 		if estimate.Status != selectiontrace.EstimateUnavailable || estimate.Reason != "not_ready" {
 			t.Fatalf("estimate = %+v", estimate)
 		}
+	}
+}
+
+// budgetEstimatesConfig is a multi_factor decision with estimates over two
+// models that price only output, small at $1,000 and large at $4,000 per
+// million tokens, with the decision's plugins as YAML.
+func budgetEstimatesConfig(t *testing.T, plugins string) *config.RouterConfig {
+	t.Helper()
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+providers:
+  defaults: {model: small}
+  models:
+    - name: small
+      pricing: {currency: USD, completion_per_1m: 1000}
+      backend_refs: [{name: small, endpoint: "127.0.0.1:8000", protocol: http, weight: 1}]
+    - name: large
+      pricing: {currency: USD, completion_per_1m: 4000}
+      backend_refs: [{name: large, endpoint: "127.0.0.1:8001", protocol: http, weight: 1}]
+recipes:
+  - name: default
+    decisions:
+      - name: choose
+        priority: 100
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: small}, {model: large}]
+        algorithm:
+          type: multi_factor
+          multi_factor:
+            estimates: {mode: observe}
+` + plugins + `
+global:
+  model_catalog:
+    system:
+      decision_model: {deployment: primary}
+    deployments:
+      primary:
+        provider: model_runtime
+        artifact: vllm-sr/Vela-2.0-4B
+`))
+	require.NoError(t, err)
+	return cfg
+}
+
+// Live selection and Preview bound each estimate by the output budget the
+// backend receives: the caller's max_tokens or max_completion_tokens, after
+// the decision's max_tokens_limit, without candidate requirements. The
+// estimating model answers 25% under_256 and 75% 256_to_1k, 512 tokens
+// unbounded.
+func TestLiveAndPreviewEstimateWithinTheEffectiveOutputBudget(t *testing.T) {
+	capped := `        plugins:
+          - type: request_params
+            configuration: {max_tokens_limit: 128}`
+	for _, test := range []struct {
+		name, limit, plugins string
+		capacity, expected   int
+	}{
+		{name: "max_tokens", limit: `"max_tokens":256`, capacity: 256, expected: 224},
+		{name: "max_completion_tokens", limit: `"max_completion_tokens":256`, capacity: 256, expected: 224},
+		{name: "decision max_tokens_limit", limit: `"max_tokens":1024`, plugins: capped, capacity: 128, expected: 128},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := budgetEstimatesConfig(t, test.plugins)
+			decider := &estimateDecider{success: map[string]float64{"small": .6, "large": .8}}
+			cards, err := prepareDecisionSelectionCards(cfg, decider)
+			require.NoError(t, err)
+			router := &OpenAIRouter{Config: cfg, CredentialResolver: newTestCredentialResolver(cfg), decisionDecider: decider, decisionCards: cards}
+			classifier, err := classification.NewClassifier(cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = classifier.Close() })
+			router.Classifier = classifier
+			body := `{"model":"vllm-sr/auto",` + test.limit + `,"messages":[{"role":"user","content":"Summarize the plot of Hamlet."}]}`
+
+			ctx := &RequestContext{Headers: map[string]string{}}
+			require.NoError(t, router.processRequestHeaders(NewMockStream(nil), newRequestHeaders("POST", "/v1/chat/completions"), ctx))
+			stream := NewMockStream(nil)
+			require.NoError(t, router.processRequestBody(stream, &ext_proc.ProcessingRequest_RequestBody{
+				RequestBody: &ext_proc.HttpBody{Body: []byte(body), EndOfStream: true},
+			}, ctx))
+			require.NotEmpty(t, stream.Responses)
+			require.Nil(t, stream.Responses[len(stream.Responses)-1].GetImmediateResponse())
+
+			service := services.NewClassificationService(classifier, cfg)
+			service.SetEvalModelSelector(router)
+			var request services.IntentRequest
+			require.NoError(t, json.Unmarshal([]byte(body), &request))
+			preview, err := service.ClassifyIntentForEval(context.Background(), request)
+			require.NoError(t, err)
+			require.Equal(t, services.EvalSelectionSelected, preview.SelectionStatus, preview.SelectionReason)
+			require.Equal(t, ctx.VSRSelectedModel, preview.SelectedModel)
+
+			for name, trace := range map[string]*selectiontrace.MultiFactorObjective{"live": ctx.VSRSelectionTrace, "preview": preview.SelectionTrace} {
+				require.NotNil(t, trace, name)
+				require.NotNil(t, trace.Estimates, name)
+				require.Len(t, trace.Estimates.Candidates, 2, name)
+				for _, estimate := range trace.Estimates.Candidates {
+					require.Equal(t, selectiontrace.EstimateAvailable, estimate.Status, "%s: %+v", name, estimate)
+					require.NotNil(t, estimate.OutputCapacity, name)
+					require.Equal(t, test.capacity, *estimate.OutputCapacity, name)
+					require.Equal(t, test.expected, *estimate.ExpectedOutputTokens, name)
+					require.NotNil(t, estimate.EstimatedCost, name)
+					price := map[string]float64{"small": 1000, "large": 4000}[estimate.Candidate.Model]
+					require.InDelta(t, float64(test.expected)*price/1_000_000, *estimate.EstimatedCost, 1e-12, name)
+				}
+			}
+		})
 	}
 }

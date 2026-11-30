@@ -162,10 +162,9 @@ func (s *MultiFactorSelector) InitializeFromConfig(modelConfig map[string]config
 
 // Select applies hard eligibility filters, then the configured objective.
 // With candidate estimates on, it asks for the estimates of the candidates
-// within the SLO ceilings and records them in the trace; in observe mode
-// they do not change the selection. They are asked before the quality
-// floor and evidence policy, which read the catalog index the estimates
-// may later stand in for.
+// within the SLO ceilings only after the selection is made, and records them
+// in the trace. In observe mode the selection, including the live load and
+// latency it reads, is the one made without estimates.
 func (s *MultiFactorSelector) Select(ctx context.Context, selCtx *SelectionContext) (*SelectionResult, error) {
 	if len(selCtx.CandidateDemands) > 0 && s.config.ExpectedOutputTokens == nil {
 		return nil, fmt.Errorf("automatic output requires multi_factor.expected_output_tokens as a cost forecast")
@@ -177,26 +176,32 @@ func (s *MultiFactorSelector) Select(ctx context.Context, selCtx *SelectionConte
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	kept, dropped := s.applySLOFilter(selCtx.CandidateModels, selCtx)
+	eligible, dropped := s.applySLOFilter(selCtx.CandidateModels, selCtx)
+	result, err := s.selectWithinSLO(selCtx, eligible, dropped)
+	if err != nil || len(eligible) == 0 {
+		return result, err
+	}
+	return resultWithEstimates(result, s.estimateCandidates(ctx, selCtx, eligible)), nil
+}
+
+// selectWithinSLO chooses among the candidates within the SLO ceilings:
+// quality floor and evidence policy, then the objective, or the
+// no-candidate policy when no candidate remains.
+func (s *MultiFactorSelector) selectWithinSLO(selCtx *SelectionContext, kept, dropped []config.ModelRef) (*SelectionResult, error) {
 	if len(kept) == 0 {
 		return s.applyNoCandidatePolicy(selCtx, "slo", len(dropped))
 	}
-	estimates := s.estimateCandidates(ctx, selCtx, kept)
-
 	signals := s.gatherSignals(kept, selCtx)
 	kept, signals, qualityFloorExcluded := s.applyQualityFloor(kept, signals)
 	if len(kept) == 0 {
-		result, err := s.applyNoCandidatePolicy(selCtx, "quality_floor", qualityFloorExcluded)
-		return resultWithEstimates(result, estimates), err
+		return s.applyNoCandidatePolicy(selCtx, "quality_floor", qualityFloorExcluded)
 	}
 	kept, signals, qualityExcluded, qualityDisabled := s.applyQualityEvidencePolicy(kept, signals)
 	if len(kept) == 0 {
-		result, err := s.applyNoCandidatePolicy(selCtx, "quality_evidence", qualityExcluded)
-		return resultWithEstimates(result, estimates), err
+		return s.applyNoCandidatePolicy(selCtx, "quality_evidence", qualityExcluded)
 	}
 	mins, maxs := signalExtrema(signals)
 	bestIdx, allScores, bestScore, secondBest, survivors, trace := s.chooseCandidate(signals, mins, maxs, selCtx.CacheAffinityCtx)
-	trace = withEstimates(trace, estimates)
 
 	chosen := kept[bestIdx]
 	confidence := 0.5

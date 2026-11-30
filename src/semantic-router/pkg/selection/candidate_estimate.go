@@ -37,7 +37,9 @@ type MultiFactorEstimates struct {
 }
 
 // estimateCandidates asks for the estimates of the candidates within the SLO
-// ceilings; nil when the decision turns no estimates on.
+// ceilings; nil when the decision turns no estimates on. Select calls it once
+// the selection is made, so waiting for the answers cannot change the live
+// signals the selection reads.
 func (s *MultiFactorSelector) estimateCandidates(
 	ctx context.Context,
 	selCtx *SelectionContext,
@@ -122,8 +124,8 @@ func bandProbabilities(answer map[string]float64) map[string]float64 {
 }
 
 // outputCapacity is the most a candidate can write for this request: the
-// least of the request's output budget, the provider-rendered budget and the
-// model's maximum output; zero when none is known.
+// least of the output limit the backend receives, the provider-rendered
+// budget and the model's maximum output; zero when none is known.
 func (s *MultiFactorSelector) outputCapacity(model string, selCtx *SelectionContext) int {
 	capacity := 0
 	bound := func(limit int) {
@@ -174,8 +176,8 @@ func withEstimates(trace *selectiontrace.MultiFactorObjective, estimates *select
 	return trace
 }
 
-// resultWithEstimates records the estimates in a no-candidate policy's
-// result.
+// resultWithEstimates records the estimates in a selection's result, made by
+// the objective or by the no-candidate policy.
 func resultWithEstimates(result *SelectionResult, estimates *selectiontrace.CandidateEstimates) *SelectionResult {
 	if result != nil {
 		result.MultiFactor = withEstimates(result.MultiFactor, estimates)

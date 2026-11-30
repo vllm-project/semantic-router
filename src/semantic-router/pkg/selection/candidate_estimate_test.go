@@ -119,6 +119,48 @@ func TestMultiFactorObserveEstimatesLeaveTheSelectionUnchanged(t *testing.T) {
 	}
 }
 
+// The estimates are asked after the selection, so live load that changes
+// while they are pending cannot change it: a waits on no request and b on
+// four until the estimating call swaps them.
+func TestObserveEstimatesDoNotDelayTheLiveSignals(t *testing.T) {
+	objectives := map[string]MultiFactorObjective{
+		config.MultiFactorObjectiveWeighted: {Strategy: config.MultiFactorObjectiveWeighted},
+		config.MultiFactorObjectiveLexicographic: {
+			Strategy:   config.MultiFactorObjectiveLexicographic,
+			Priorities: []MultiFactorPriority{{Factor: config.MultiFactorFactorLoad}},
+		},
+	}
+	for name, objective := range objectives {
+		t.Run(name, func(t *testing.T) {
+			load := map[string]int{"a": 0, "b": 4}
+			cfg := DefaultMultiFactorConfig()
+			cfg.Objective = objective
+			cfg.Estimates = &MultiFactorEstimates{
+				Mode: config.MultiFactorEstimatesModeObserve,
+				Estimate: func(_ context.Context, _ string, refs []config.ModelRef) []CandidateAnswer {
+					load["a"], load["b"] = load["b"], load["a"]
+					answers := make([]CandidateAnswer, len(refs))
+					for i := range answers {
+						answers[i] = CandidateAnswer{Status: selectiontrace.EstimateAvailable, SuccessProbability: .5, OutputLength: lengths(1, 0, 0, 0)}
+					}
+					return answers
+				},
+			}
+			selector := buildMFSelector(cfg, nil, func(model string) int { return load[model] }, nil, nil)
+			result, err := selector.Select(context.Background(), &SelectionContext{CandidateModels: candidates("a", "b")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.SelectedModel != "a" {
+				t.Fatalf("selected %s after the estimates changed the load", result.SelectedModel)
+			}
+			if load["a"] != 4 || result.MultiFactor == nil || result.MultiFactor.Estimates == nil || len(result.MultiFactor.Estimates.Candidates) != 2 {
+				t.Fatalf("estimates were not asked after the selection: %+v", result.MultiFactor)
+			}
+		})
+	}
+}
+
 // Expected output tokens stay within the candidate's output capacity: the
 // request's budget, the provider-rendered budget and the model's maximum.
 func TestCandidateEstimateIsBoundedByOutputCapacity(t *testing.T) {

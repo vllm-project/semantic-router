@@ -207,6 +207,18 @@ func (r *OpenAIRouter) buildSelectionContext(
 	}
 }
 
+// decisionOutputBudget is the output limit the selected backend receives:
+// the caller's max_tokens or max_completion_tokens after the decision's
+// request_params default, block or cap it, as Preview's demand counts it;
+// zero when the request carries none.
+func decisionOutputBudget(request *llmprotocol.Request, decision *config.Decision) int {
+	view, err := selection.EffectiveCandidateRequest(request, decision)
+	if err != nil || view == nil || view.Sampling.MaxOutputTokens == nil || *view.Sampling.MaxOutputTokens <= 0 {
+		return 0
+	}
+	return int(*view.Sampling.MaxOutputTokens)
+}
+
 func selectionTokenBudget(reqCtx *RequestContext) (int, int) {
 	if reqCtx == nil {
 		return 0, 0
