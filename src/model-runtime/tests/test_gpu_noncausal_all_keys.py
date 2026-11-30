@@ -66,7 +66,7 @@ def test_padded_batches_and_short_rows_keep_the_mask(accelerator, lengths, width
 @pytest.mark.parametrize(
     ("quantized", "dtype", "threshold"),
     [
-        (True, None, fast.MAX_GRAPH_TOKENS),
+        (True, None, None if torch.version.hip else fast.MAX_GRAPH_TOKENS),
         (True, "float32", None),
         (False, None, None),
     ],
@@ -74,7 +74,7 @@ def test_padded_batches_and_short_rows_keep_the_mask(accelerator, lengths, width
 def test_only_approximate_kernels_drop_the_mask(
     accelerator, tmp_path, d3_text_package, quantized, dtype, threshold
 ):
-    """A quantized package at ``--dtype auto``; another dtype (exact kernels only) and BF16 keep it."""
+    """A quantized package at ``--dtype auto`` on CUDA; ROCm, another dtype (exact kernels only) and BF16 keep it."""
     from vllm_srun.config import ModelConfig, ServeConfig
     from vllm_srun.runtime import Runtime
 

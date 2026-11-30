@@ -204,10 +204,13 @@ class NativeEngineModel(EngineModel):
             options.exact_kernels_only,
         )
         self.kernels.use_variants(spec.kernel_variants)
-        # Unpadded noncausal forwards longer than a graph holds attend to every key.
+        # Unpadded noncausal forwards longer than a graph holds attend to every key;
+        # measured on CUDA only, so ROCm keeps the mask.
         self.unmasked_above = (
             fast.MAX_GRAPH_TOKENS
-            if self.kernels.allow_approximate and self.device.type == "cuda"
+            if self.kernels.allow_approximate
+            and self.device.type == "cuda"
+            and torch.version.hip is None
             else None
         )
         fused_int4 = self.kernels.allow_approximate and torch.version.hip is None
