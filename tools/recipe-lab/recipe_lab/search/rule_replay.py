@@ -86,7 +86,25 @@ def leaf_state(recipe, row, condition):
         key = SIGNAL_LIST_KINDS.get(kind)
         if key is None:
             return None
-        return name in ((row.get("signals") or {}).get(key) or [])
+        declared = signal_definition(recipe, kind, name) or {}
+        feature = declared.get("feature") or {}
+        value = (row.get("signal_values") or {}).get(f"{kind}:{name}")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if feature.get("type") == "exists":
+                return value > 0
+            if feature.get("type") == "count":
+                predicate = declared.get("predicate")
+                return None if predicate is None else _matches(value, predicate)
+        if name in ((row.get("signals") or {}).get(key) or []):
+            return True
+        # A packet that carries numeric signal values for this kind can tell
+        # "the condition did not match" from "the capture never published it".
+        if any(
+            str(signal_key).startswith(f"{kind}:")
+            for signal_key in (row.get("signal_values") or {})
+        ):
+            return None
+        return False
     declared = signal_definition(recipe, "systemone", name) or {}
     question = declared.get("question") or {}
     question_type = question.get("type")

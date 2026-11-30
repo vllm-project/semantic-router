@@ -14,14 +14,17 @@ unknown rather than unchanged.
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 
+from recipe_lab.actions import condition_action
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.first_tool_action import first_tool_edit
 from recipe_lab.actions.priority_action import apply_priority
 from recipe_lab.actions.projection_action import apply_projection
 from recipe_lab.actions.semantic_space import apply_semantic
+from recipe_lab.actions.window_action import apply_window, load_space, window_bounds
 from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.core.loop_evidence import target as route_target
 from recipe_lab.search import rule_replay
@@ -75,9 +78,83 @@ def _materialize(doc, action, raw, value, *, base_sha, public):
         changed, _ = apply_projection(doc, raw, value=value, **kwargs)
     elif action == "semantic_cutoff":
         changed, _ = apply_semantic(doc, raw, cutoff=value, **kwargs)
-    else:
+    elif action == "tool_result_window_upper":
+        changed, _ = apply_window(doc, load_space(raw), upper=value, **kwargs)
+    elif action == "toggle_conversation_condition":
+        changed, _ = condition_action.apply_condition(doc, raw, present=value, **kwargs)
+    elif action == "first_tool_model":
         changed, _ = first_tool_edit(doc, raw, model=value, **kwargs)
+    else:
+        raise ValueError(f"unsupported exposure edit action: {action}")
     return changed
+
+
+def _window_entries(doc, recipe_name, base_sha, public, spaces):
+    """Declared window uppers that are not the parent's current bound."""
+    for raw in spaces:
+        try:
+            space = load_space(raw)
+        except ValueError:
+            continue
+        if (
+            space["base_config_sha256"] != base_sha
+            or space["public_model"] != public
+            or space["recipe"] != recipe_name
+        ):
+            continue
+        try:
+            lower, before = window_bounds(doc, space)
+        except ValueError:
+            continue
+        for upper in space["allowed_upper"]:
+            if upper == before:
+                continue
+            yield (
+                {
+                    "family": "tool_result_window_upper",
+                    "decision": space["decision"],
+                    "class": upper,
+                    "lower": lower,
+                    "before": before,
+                },
+                "tool_result_window_upper",
+                raw,
+                upper,
+            )
+
+
+def _condition_entries(doc, recipe_name, base_sha, public, spaces):
+    """Declared conversation conditions whose opposite state is a candidate."""
+    recipe = route_target(doc, public)
+    for raw in spaces:
+        try:
+            space = condition_action.load_space(raw)
+        except ValueError:
+            continue
+        if (
+            space["base_config_sha256"] != base_sha
+            or space["public_model"] != public
+            or space["recipe"] != recipe_name
+        ):
+            continue
+        try:
+            current = condition_action.condition_state(recipe, space)
+        except ValueError:
+            continue
+        for state in space["allowed_states"]:
+            if state == current:
+                continue
+            yield (
+                {
+                    "family": "conversation_condition",
+                    "decision": space["decision"],
+                    "signal": space["condition"]["signal"],
+                    "class": state,
+                },
+                "toggle_conversation_condition",
+                raw,
+                state,
+            )
 
 
 def _entries(inventory, recipe_name, base_sha, public):
@@ -282,7 +359,7 @@ def _directions(changed, strong, fast):
     return counts
 
 
-def annotate(doc, space, path, *, public, strong, fast, base_sha):
+def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()):
     """Count changed routes for every re-playable edit class on this parent."""
     check(strong != fast, "distinct planning models are required")
     raw_packet, rows = load(path)
@@ -298,9 +375,16 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha):
             continue
         parent_routes.append((row, rule_replay.route(decision)))
     entries = []
-    for entry, action, raw, value in _entries(
-        inventory, inventory["recipe"], base_sha, public
-    ):
+    recorded = {str(key) for row in rows for key in (row.get("signal_values") or {})}
+    spaces = [
+        raw if isinstance(raw, bytes) else Path(raw).read_bytes() for raw in edit_spaces
+    ]
+    candidates = itertools.chain(
+        _entries(inventory, inventory["recipe"], base_sha, public),
+        _window_entries(doc, inventory["recipe"], base_sha, public, spaces),
+        _condition_entries(doc, inventory["recipe"], base_sha, public, spaces),
+    )
+    for entry, action, raw, value in candidates:
         if action is None:
             entries.append(entry)
             continue
@@ -356,6 +440,18 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha):
                     directions=None,
                     reason="mapping source score missing on some requests",
                 )
+        if action == "toggle_conversation_condition":
+            if f"conversation:{entry['signal']}" not in recorded:
+                summary.update(
+                    changed_requests=None,
+                    signature=None,
+                    exposure_seconds=None,
+                    directions=None,
+                    reason="condition signal not recorded",
+                    unreplayable=True,
+                )
+            elif child_unknown:
+                summary["partial"] = True
         entries.append(summary)
     return {
         "schema": SCHEMA,

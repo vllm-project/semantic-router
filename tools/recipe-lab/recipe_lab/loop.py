@@ -17,6 +17,7 @@ from pathlib import Path
 import yaml
 
 from recipe_lab.actions.choice_action import apply_choice
+from recipe_lab.actions.condition_action import apply_condition
 from recipe_lab.actions.first_tool_action import first_tool_edit
 from recipe_lab.actions.priority_action import apply_priority
 from recipe_lab.actions.projection_action import apply_projection
@@ -330,6 +331,7 @@ def propose(ledger, args):
         "choice_label": args.choice_label,
         "projection_boundary": args.projection_band,
         "semantic_cutoff": args.semantic_cutoff,
+        "toggle_conversation_condition": args.condition,
     }
     if args.space is not None:
         raw = args.space.read_bytes()
@@ -359,6 +361,10 @@ def propose(ledger, args):
             doc, action = apply_choice(doc, raw, label=values[declared], **kwargs)
         elif declared == "semantic_cutoff":
             doc, action = apply_semantic(doc, raw, cutoff=values[declared], **kwargs)
+        elif declared == "toggle_conversation_condition":
+            doc, action = apply_condition(
+                doc, raw, present=values[declared] == "on", **kwargs
+            )
         else:
             doc, action = apply_projection(doc, raw, value=values[declared], **kwargs)
         edit = {
@@ -525,6 +531,18 @@ def main(argv=None, *, prog=None):
     tree.add_argument("--schedule-card", type=Path, action="append", default=[])
     tree.add_argument("--signal-evidence", type=Path)
     tree.add_argument("--headroom", type=Path)
+    tree.add_argument(
+        "--edit-space",
+        type=Path,
+        action="append",
+        default=[],
+        help="pinned native edit space that declares untried candidate classes",
+    )
+    tree.add_argument(
+        "--legacy-comparisons",
+        action="store_true",
+        help="normalize historical comparison rows into read-only studies",
+    )
     state = subs.add_parser(
         "state", help="derive the read-only search state and mode from the ledger"
     )
@@ -533,6 +551,47 @@ def main(argv=None, *, prog=None):
     state.add_argument("--schedule-card", type=Path, action="append", default=[])
     state.add_argument("--signal-evidence", type=Path)
     state.add_argument("--headroom", type=Path)
+    state.add_argument(
+        "--edit-space",
+        type=Path,
+        action="append",
+        default=[],
+        help="pinned native edit space that declares untried candidate classes",
+    )
+    state.add_argument(
+        "--legacy-comparisons",
+        action="store_true",
+        help="normalize historical comparison rows into read-only studies",
+    )
+    capture = subs.add_parser(
+        "capture",
+        help="capture and bind one live signal-evidence packet",
+    )
+    capture.add_argument("--management-url", required=True)
+    capture.add_argument("--output", type=Path, required=True)
+    capture.add_argument("--expect-config-sha256", required=True)
+    capture.add_argument("--expect-decision-model")
+    capture.add_argument("--config", type=Path)
+    decide = subs.add_parser(
+        "decide", help="select the next edit class with PUCT (suggestion only)"
+    )
+    decide.add_argument("--parent", required=True)
+    decide.add_argument("--fast", required=True)
+    decide.add_argument("--schedule-card", type=Path, action="append", default=[])
+    decide.add_argument("--signal-evidence", type=Path)
+    decide.add_argument("--headroom", type=Path)
+    decide.add_argument(
+        "--edit-space",
+        type=Path,
+        action="append",
+        default=[],
+        help="pinned native edit space that declares untried candidate classes",
+    )
+    decide.add_argument(
+        "--legacy-comparisons",
+        action="store_true",
+        help="normalize historical comparison rows into read-only studies",
+    )
     planner.add_arguments(subs)
     improver_eval.add_arguments(subs)
     search_accounting.add_arguments(subs)
@@ -575,6 +634,11 @@ def main(argv=None, *, prog=None):
         "--semantic-cutoff",
         type=float,
         help="new direct SystemOne confidence cutoff declared by the space",
+    )
+    value.add_argument(
+        "--condition",
+        choices=("on", "off"),
+        help="add or remove the declared negated conversation condition",
     )
     prop.add_argument("--out", type=Path, required=True)
     comp = subs.add_parser("compare", help="record paired strict/task timing evidence")
@@ -683,6 +747,8 @@ def main(argv=None, *, prog=None):
                 cards=args.schedule_card,
                 signal_evidence=args.signal_evidence,
                 headroom=args.headroom,
+                edit_spaces=args.edit_space,
+                legacy=args.legacy_comparisons,
             )
         elif args.cmd == "state":
             from recipe_lab.search import (  # noqa: PLC0415
@@ -700,11 +766,44 @@ def main(argv=None, *, prog=None):
                 cards=args.schedule_card,
                 signal_evidence=args.signal_evidence,
                 headroom=args.headroom,
+                edit_spaces=args.edit_space,
+                legacy=args.legacy_comparisons,
             )
             result = search_state.build(tree, headroom=args.headroom)
             result["mode"] = mode_control.diagnose(
                 result, mode_control.previous_from_tree(tree)
             )
+        elif args.cmd == "decide":
+            from recipe_lab.search import (  # noqa: PLC0415
+                allocator,
+                mode_control,
+                search_state,
+            )
+            from recipe_lab.search import (  # noqa: PLC0415
+                search_tree as tree_module,
+            )
+
+            tree = tree_module.build(
+                ledger,
+                args.parent,
+                fast=args.fast,
+                cards=args.schedule_card,
+                signal_evidence=args.signal_evidence,
+                headroom=args.headroom,
+                edit_spaces=args.edit_space,
+                legacy=args.legacy_comparisons,
+            )
+            state = search_state.build(tree, headroom=args.headroom)
+            mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
+            result = {
+                "schema": "recipe-lab-decide-v1",
+                "mode": mode,
+                "receipt": allocator.select(tree, state, mode),
+            }
+        elif args.cmd == "capture":
+            from recipe_lab.evidence import capture as capture_module  # noqa: PLC0415
+
+            result = capture_module.run(args)
         elif args.cmd in ("plan-space", "plan-dev"):
             result = planner.run(ledger, args)
         elif args.cmd == "search-freeze":

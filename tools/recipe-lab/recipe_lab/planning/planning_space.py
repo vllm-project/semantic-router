@@ -2,7 +2,7 @@
 
 import re
 
-from recipe_lab.actions import semantic_space
+from recipe_lab.actions import condition_action, semantic_space
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
 from recipe_lab.actions.first_tool_action import first_tool_edit, verify_guards
@@ -1022,6 +1022,29 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             )
             candidate["predicate_scope"] = "semantic_cutoff"
             candidates.append((cutoff, changed, edit, candidate))
+    elif space.get("action") == "toggle_conversation_condition":
+        space = condition_action.load_space(raw_space)
+        decision = named(recipe["decisions"], space.get("decision"), "decision")
+        current = condition_action.condition_state(recipe, space)
+        for state in space["allowed_states"]:
+            if state == current:
+                continue
+            changed, edit = condition_action.apply_condition(
+                doc, raw_space, present=state, **args
+            )
+            candidate = _descriptor(
+                "requires_probe",
+                "the guard changes which requests match this decision; "
+                "replay signal values or probe the gateway",
+                predicate={
+                    "feature": "conversation_condition",
+                    "decision": decision["name"],
+                    "signal": space["condition"]["signal"],
+                    "present": state,
+                },
+            )
+            candidate["predicate_scope"] = "conversation_condition"
+            candidates.append((state, changed, edit, candidate))
     else:
         raise ValueError("unsupported native edit space")
     result = []

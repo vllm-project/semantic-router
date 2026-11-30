@@ -227,26 +227,28 @@ handoff is appended above the unique catch-all decision. The top level reports
 `supported` and `unsupported_reasons`, listing each edit target that has no
 editable path and why.
 
-Four structural editors extend the same declared-space contract. A
+Five structural editors extend the same declared-space contract. A
 `recipe-lab-priority-space-v1` edit moves one rule-bearing decision to a free
 integer rank that crosses a neighbour; a `recipe-lab-choice-space-v1` edit
 swaps the one declared choice label a static decision reads; a
 `recipe-lab-projection-space-v1` edit moves a boundary shared by two adjacent
 threshold bands and updates both `lt` and `gte`; a
 `recipe-lab-semantic-space-v1` edit moves one direct SystemOne `gte` cutoff,
-with classes at the midpoints between adjacent observed scores. Each space pins
-the parent hash and lists the allowed classes, which `plan-space` reports as
-`decision_priorities`, `choice_labels`, `projection_boundaries` and the
-`semantic_thresholds` classes. Supply one to `propose --space` with the
-matching `--decision-priority`, `--choice-label`, `--projection-band` or
-`--semantic-cutoff` value.
+with classes at the midpoints between adjacent observed scores; a
+`recipe-lab-condition-space-v1` edit adds or removes one declared negated
+message-count guard on an AND decision. Each space pins the parent hash and
+lists the allowed classes, which `plan-space` reports as
+`decision_priorities`, `choice_labels`, `projection_boundaries`,
+`semantic_thresholds` and the condition state. Supply one to `propose --space`
+with the matching `--decision-priority`, `--choice-label`,
+`--projection-band`, `--semantic-cutoff` or `--condition` value.
 
 Add `--signal-evidence PACKET` to `plan-space` to count how many recorded
 requests each edit class would re-route. The packet is the deterministic output
-of `signal-evidence`. Decision rank, choice label, first-tool, projection and
-direct-semantic classes are replayed against the observed decision and signal
-values; a row whose parent replay disagrees with its recorded decision is
-reported under `parent_mismatches` and excluded from `changed_requests`.
+of `signal-evidence`. Decision rank, choice label, first-tool, projection,
+direct-semantic and condition classes are replayed against the observed decision
+and signal values; a row whose parent replay disagrees with its recorded decision
+is reported under `parent_mismatches` and excluded from `changed_requests`.
 Projection classes are counted when the packet records the mapping source
 score; unscored rows are reported as `partial` instead of being read as
 unchanged. Without the flag the inventory is unchanged.
@@ -440,6 +442,72 @@ the repository's static `cases.json` automatically.
 `plan-dev`'s `next` now reports `mode` (`STOP`/`MEASURE`/`EXPLORE`/`EXPLOIT`)
 from the same action-to-mode table used by `state`; the chosen action is
 unchanged.
+
+`tree`, `state` and `decide` accept `--edit-space FILE` (repeatable) to add the
+untried classes a pinned window or condition space declares, and
+`--legacy-comparisons` to normalize older `kind=comparison` rows. Legacy rows
+are rebuilt from each measurement's `cases`: `wins`/`losses` must agree with the
+recorded strict results, only a single recognizable config edit is attached,
+and everything else is reported under `unmatched` or `conflicts` instead of
+being guessed. A window upper is inferred only when the parent and child differ
+in one count `assistant_tool_cycle` signal and one decision consumes it as the
+negated upper guard.
+
+A conversation condition space declares the signal and its state, not a second
+predicate:
+
+```yaml
+schema: recipe-lab-condition-space-v1
+action: toggle_conversation_condition
+base_config_sha256: "<SHA-256 of the measured parent config>"
+public_model: vllm-sr/real-ab
+recipe: speed
+decision: early_tool_fast
+condition: {signal: past_first_assistant_batch, negated: true}
+allowed_states: [true, false]
+```
+
+The signal must already be a declared count over `message` with a role, and the
+decision must be a top-level `AND`. `propose --space condition.yaml --condition
+on|off` materializes the state change. When a packet has no recorded value for
+that signal, the class is reported as unreplayable and is never allocated or
+pruned.
+
+`decide` selects one class with PUCT and writes a
+`recipe-lab-allocator-receipt-v1`; it never dispatches a study or writes the
+ledger.
+
+```bash
+python recipe_lab/loop.py --workspace "$WORK" decide \
+  --parent "$PARENT" --fast "$FAST" --signal-evidence packet.json \
+  --edit-space window.yaml --legacy-comparisons > receipt.json
+```
+
+Mode gates the candidate set: `STOP` and `MEASURE` allocate nothing, `EXPLOIT`
+only offers classes adjacent to the best scored class inside one ordered family
+(numeric representatives only), and `EXPLORE` excludes those adjacent classes
+and already tried unordered classes. A class proven inert by the packet
+(`changed_requests == 0`) is not allocated. A guard-regressed `drop` with a
+declared mechanism downweights more aggressive classes in the same family and
+direction; a more aggressive class that already earned a positive reward lifts
+the downweight. Two recent non-positive scored studies in one ordered family
+cap further `EXPLOIT` there. The receipt lists every candidate with `Q`, `N`,
+prior parts and score, plus `excluded` reasons, `pruning` and `cap`.
+
+`capture` fetches replays from a live management API and binds them to one
+measurement:
+
+```bash
+python recipe_lab/loop.py --workspace "$WORK" capture \
+  --management-url http://127.0.0.1:8080 --output signals.json \
+  --expect-config-sha256 "$CONFIG_SHA" --config parent-config.yaml \
+  --expect-decision-model vllm-sr/vela3.1-fast
+```
+
+It verifies `/api/v1/config/hash` against the expected measurement, records the
+decision-model artifact and router config hash in the packet, and refuses an
+empty or mismatched capture. The packet is evidence only; pass it explicitly to
+`tree`/`state`/`decide`.
 
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development

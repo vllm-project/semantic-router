@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from recipe_lab.search import search_tree
+
 SCHEMA = "recipe-lab-mode-v1"
 
 # AutoEP-style mapping of the existing next_probe actions. Kept as data so the
@@ -37,15 +39,7 @@ def previous_from_tree(tree, limit=3):
     as exploration/exploitation without a gain. This is only used to feed the
     conservative brake; it never changes the current feature values.
     """
-    studies = [
-        study
-        for family in tree["root"]["families"]
-        for item in family["classes"]
-        for study in item["trials"]
-    ]
-    studies.extend(tree["root"]["unmatched_studies"])
-    for entry in tree["root"].get("ancestry") or []:
-        studies.extend(entry.get("studies") or [])
+    studies = search_tree.local_studies(tree)
     counted = sorted(
         (study for study in studies if study["counted"]),
         key=lambda item: item["order"],
