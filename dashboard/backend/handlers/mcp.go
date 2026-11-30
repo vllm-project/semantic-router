@@ -118,6 +118,10 @@ func (h *MCPHandler) CreateServerHandler() http.HandlerFunc {
 			return
 		}
 		if err := h.manager.AddServer(&config); err != nil {
+			if errors.Is(err, mcp.ErrServerAlreadyExists) {
+				http.Error(w, "Server already exists", http.StatusConflict)
+				return
+			}
 			writeMCPInternalError(w, "Add server", err)
 			return
 		}
