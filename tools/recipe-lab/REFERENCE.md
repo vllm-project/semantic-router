@@ -131,6 +131,7 @@ The [sr-bench walkthrough](SCENARIOS.md#tune-speed-using-an-existing-sr-bench-de
 `recipe-lab loop --workspace "$WORK" plan-dev --base "$PARENT" --fast "$FAST" --depth-evidence depth.json --out-candidate candidate.yaml` considers one binary SystemOne signal on a priority recipe with reasoning, competing and fallback decisions. The proposed edit preserves the other rules and provider bindings. Add `--prefixes "$OTHER_PARENT_MEASUREMENT"` for independent guard repetitions.
 
 The `recipe-lab-depth-evidence-v1` JSON object identifies the `base_config_sha256`, `public_model` and `signal`. Each entry in `observations` names its development `measurement`, `task`, `trace_sha256` (the exact requests JSONL), and integer `call`. Supply the observed `score` (0 to 1 or explicitly null), `matched_other_decisions` (conditional decisions other than the depth branch), and `fast_eligible` for that request. Keep the native observations and independently graded source runs so the plan can be replayed. The planner checks that the predicted old decision and backend agree with the recorded parent.
+The `recipe-lab-depth-evidence-v1` JSON object identifies the `base_config_sha256`, `public_model` and `signal`. Each entry in `observations` names its development `measurement`, `task`, `trace_sha256` (the exact requests JSONL), and integer `call`. Supply the observed `score` (0 to 1 or explicitly null), `matched_other_decisions` (conditional decisions other than the depth branch), and `fast_eligible` for that request. Keep the native observations and independently graded source runs so the plan can be replayed. The planner checks that the predicted old decision and backend agree with the recorded parent. An optional `input_fingerprint` binds the packet to the exact `global.router.routing_input` object the scores were captured under. A packet without it stays readable and the plan reports `input_unbound: true` with the expected fingerprint under `depth_evidence`; a mismatched or malformed fingerprint is refused.
 
 For the verified schedule, use the normal `--probe-receipt` flow. A depth receipt also binds the `parent_source_sha` and includes paired parent and candidate responses to the same wire request. Exercise a changed score, a protected higher score, competition, an unavailable score, a tool round trip and applicable capability limits. Record the observed score, other matched branches, backend eligibility, decision, selected backend, returned identity and completion state on each side. A plan that verifies the probe and reproduces a distinct guard can enter the [paired development schedule](#schedule-a-paired-development-experiment).
 
@@ -691,3 +692,17 @@ bench_refs). `record-draft` produces a docs/records draft from the latest
 PASS live record for human review; drafts are never merged automatically.
 `next` exports the agent context with the untrusted-material header and the
 citable refs described above.
+
+## Speed depth receipts
+
+`recipe-lab suggest-depth` prints and saves one
+`recipe-lab-sr-bench-depth-v1` receipt: `status` (`proposed` / `keep-parent`
+/ `inconclusive`), the run and target identity (`dev_run`, `parent_target`,
+`fast_target`), `parent_sha256`, `deployed_source_sha256`,
+`parent_runtime_hash` and `output_policy`, the per-case `observations`
+(`role` `move` / `protect` / `skip`, both finish reasons, the comparable
+opening-request hash and whole-task seconds; case IDs only, never task
+text), and when a threshold separates the observations `before`, `after`,
+`candidate` and `candidate_sha256`. `report --evidence` renders the receipt
+in supplied order; the saved receipt never changes shape even when Markdown
+delivery fails (`report_error` on the receipt, evidence still on disk).
