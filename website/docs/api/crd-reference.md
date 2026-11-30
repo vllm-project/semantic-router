@@ -1061,7 +1061,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `create` _boolean_ | Create specifies whether to create a service account | true | Optional: \{\} <br /> |
-| `name` _string_ | Name of the service account to use |  | Optional: \{\} <br /> |
+| `name` _string_ | Name of the service account the pods run as. When empty, the pods use the<br />service account the operator creates, which is named after the<br />SemanticRouter, or the namespace's default service account when create<br />is false. |  | Optional: \{\} <br /> |
 | `annotations` _object (keys:string, values:string)_ | Annotations for the service account |  | Optional: \{\} <br /> |
 
 #### ServiceBackend
