@@ -43,7 +43,7 @@ from typing import Any
 
 import yaml
 
-from recipe_lab.contract import DEFAULT_AGENTIC_GATES
+from recipe_lab.core.contract import DEFAULT_AGENTIC_GATES
 
 # The agent identity header Claude Code natively sends on delegated
 # subagents (AG0-W2).

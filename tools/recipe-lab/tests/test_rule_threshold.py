@@ -12,9 +12,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from recipe_lab.cli import main
-from recipe_lab.contract import ContractError
-from recipe_lab.layout import select_recipe
+from recipe_lab.core.contract import ContractError
+from recipe_lab.core.layout import select_recipe
 from recipe_lab.proposers import rule_threshold
 from tests.test_cli import _write_frozen_spec
 

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from recipe_lab.cli import build_parser, main, verdict_exit_code
 from tests.fixtures import VALID_SPEC, VALID_WORKLOADS_SPEC
 
@@ -190,7 +191,7 @@ def test_verify_and_live_verdict_reject_transfer_without_final(tmp_path, capsys)
 
 
 def test_ledger_records_carry_the_workload_field(tmp_path):
-    from recipe_lab.ledger import Ledger, LedgerRecord
+    from recipe_lab.evidence.ledger import Ledger, LedgerRecord
 
     ledger = Ledger(tmp_path / "ledger.jsonl")
     stored = ledger.append(
