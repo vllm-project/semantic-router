@@ -216,7 +216,9 @@ not imply that a generation backend was selected or called.
 
 When no decision matches, Preview reports the model the live router uses for an
 unmatched request: `selected_model` is `providers.defaults.model`, with
-`selection_status: fallback` and `selection_method: default`.
+`selection_status: fallback` and `selection_method: default`. A configuration
+with no routing decisions is the exception: the live router answers no route
+for it, so Preview leaves `selected_model` empty.
 
 Guard and PII report `input_limit` in `signal_errors` when input exceeds their
 configured inference budget. Check the effective model and deployment limits

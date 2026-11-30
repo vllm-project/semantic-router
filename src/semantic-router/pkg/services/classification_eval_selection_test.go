@@ -204,3 +204,30 @@ func TestPopulateEvalModelSelectionLeavesUnmatchedEmptyWithoutConfig(t *testing.
 		t.Fatalf("no config: got model %q status %q, want both empty", response.SelectedModel, response.SelectionStatus)
 	}
 }
+
+func TestClassifyIntentForEvalSelectsNothingWithoutRoutingDecisions(t *testing.T) {
+	// The live router stops before decision evaluation when no recipe declares
+	// decisions and answers no route (HTTP 400), so Preview must not advertise
+	// providers.defaults.model for that request.
+	cfg := &config.RouterConfig{}
+	cfg.DefaultModel = "default-model"
+	classifier, err := classification.NewClassifier(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewClassificationService(classifier, cfg)
+	t.Cleanup(func() {
+		if closeErr := service.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	response, err := service.ClassifyIntentForEval(t.Context(), IntentRequest{Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.SelectedModel != "" || response.SelectionStatus != "" {
+		t.Fatalf("no routing decisions: got model %q status %q, want both empty",
+			response.SelectedModel, response.SelectionStatus)
+	}
+}
