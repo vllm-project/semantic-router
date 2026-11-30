@@ -20,8 +20,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .contract import DEFAULT_REPLAY_METRIC
-from .ledger import best_replay, scoped_records
+from recipe_lab.core.contract import DEFAULT_REPLAY_METRIC
+from recipe_lab.evidence.ledger import best_replay, scoped_records
 
 MANIFEST_SCHEMA_VERSION = "v1"
 MANIFEST_KIND = "recipe-lab-run"

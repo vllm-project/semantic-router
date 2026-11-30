@@ -27,9 +27,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from recipe_lab.cli import main
-from recipe_lab.splitting import load_cases
-from recipe_lab.srbench import cases_to_srbench_rows
+from recipe_lab.eval.srbench import cases_to_srbench_rows
+from recipe_lab.evidence.splitting import load_cases
 
 pytestmark = [
     pytest.mark.integration,

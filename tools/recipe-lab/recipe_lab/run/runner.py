@@ -63,16 +63,16 @@ from typing import Any
 
 import yaml
 
-from .adapters.router_replay import (
+from recipe_lab.adapters.router_replay import (
     CaseJoin,
     fetch_replays,
     records_to_cases,
     records_to_cases_by_request_id,
 )
-from .attribution import CaseInput, attribute, summarize
-from .bank import apply_bank
-from .contract import ContractError, OraclePolicy
-from .verdict import resolve_constraint
+from recipe_lab.core.contract import ContractError, OraclePolicy
+from recipe_lab.eval.verdict import resolve_constraint
+from recipe_lab.evidence.attribution import CaseInput, attribute, summarize
+from recipe_lab.evidence.bank import apply_bank
 
 
 class RunnerError(RuntimeError):

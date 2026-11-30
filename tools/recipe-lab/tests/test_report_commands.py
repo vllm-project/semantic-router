@@ -6,8 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from recipe_lab import cli, loop, report_delivery, srbench
-from recipe_lab.loop_evidence import digest
+
+from recipe_lab import cli, loop
+from recipe_lab.core.loop_evidence import digest
+from recipe_lab.eval import srbench
+from recipe_lab.report import report_delivery
 
 CONFIG = "4" * 64
 

@@ -8,7 +8,8 @@ import json
 
 import pytest
 import yaml
-from recipe_lab.contract import (
+
+from recipe_lab.core.contract import (
     ContractError,
     ExperimentSpec,
     OraclePolicy,

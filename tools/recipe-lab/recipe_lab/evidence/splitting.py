@@ -14,7 +14,7 @@ import random
 from pathlib import Path
 from typing import Any
 
-from .contract import SPLIT_NAMES, ContractError, dataset_content_hash
+from recipe_lab.core.contract import SPLIT_NAMES, ContractError, dataset_content_hash
 
 SPLIT_FILES = {
     "calib": "calib.jsonl",
