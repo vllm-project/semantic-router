@@ -948,7 +948,9 @@
   "e2e/profiles/signal-routing/values.yaml": {
     "signals": {
       "complexity/complexity.task_difficulty": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
-      "preference/systemone.preference": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
+      "preference/systemone.preference": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "user_feedback/user_feedback.need_clarification": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "user_feedback/user_feedback.wrong_answer": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
     }
   },
   "e2e/profiles/streaming/values.yaml": {
