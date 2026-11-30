@@ -25,6 +25,7 @@ frozen_test case content is never exported; only split names and hashes.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -32,7 +33,7 @@ from typing import Any
 
 from .attribution import ALL_CLASSES, summarize
 from .casebook import search_cases
-from .contract import ContractError, ExperimentSpec, dataset_content_hash
+from .contract import ContractError, ExperimentSpec
 from .ledger import Ledger, best_replay, scoped_records
 
 UNTRUSTED_HEADER = (
@@ -62,6 +63,11 @@ _UNSAFE_ANCHOR_RE = re.compile(r"[^A-Za-z0-9._/-]+")
 def _anchor(text: Any) -> str:
     cleaned = _UNSAFE_ANCHOR_RE.sub("-", str(text)).strip("-.")
     return cleaned or "item"
+
+
+def _sha256(data: bytes) -> str:
+    """The dataset identity of exactly these bytes (no re-read)."""
+    return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
 def _num(value: Any) -> str:
@@ -319,8 +325,8 @@ def render_next_context(
     # A2: the best replay candidate is picked by the shared pure selection
     # (highest replay_metric, coverage_warning excluded), not by recency -
     # an earlier candidate with a higher metric must win over a later one.
-    # Only candidates measured on the newest record's dataset and split are
-    # comparable, so the ranking is scoped before it starts.
+    # Only candidates measured on the newest replay record's dataset and
+    # split are comparable, so the ranking is scoped before it starts.
     replay_best = best_replay(scoped_records(records), spec.objective.replay_metric)
     lines = [UNTRUSTED_HEADER, *_contract_summary(spec, records)]
     lines += ["", "## Ledger tail (most recent last)", ""]
@@ -377,20 +383,23 @@ def _load_attribution_summary(
     path = match.group("path")
     expected = f"sha256:{match.group('hex')}"
     try:
-        actual = dataset_content_hash(path)
+        data = Path(path).read_bytes()
     except OSError as exc:
         raise ContractError(
             f"cannot read attribution artifact {path!r}: {exc}"
         ) from exc
+    # one read, one hash, one parse: a regenerated artifact between a hash
+    # check and a second read would otherwise be summarized under the old ref
+    actual = _sha256(data)
     if actual != expected:
         raise ContractError(
             f"attribution_ref hash mismatch for {path!r}: ref={expected} file={actual}"
         )
     try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
         raise ContractError(
-            f"cannot read attribution artifact {path!r}: {exc}"
+            f"attribution artifact {path!r} is not valid UTF-8: {exc}"
         ) from exc
     rows: list[dict[str, Any]] = []
     for number, line in enumerate(text.splitlines(), 1):
@@ -413,10 +422,17 @@ def _load_attribution_summary(
 def _load_diagnosis(path: str) -> tuple[dict[str, Any], str]:
     """Load a diagnosis.json artifact and pin its content hash for citations."""
     try:
-        raw = Path(path).read_text(encoding="utf-8")
-        digest = dataset_content_hash(path)
+        data = Path(path).read_bytes()
     except OSError as exc:
         raise ContractError(f"cannot read diagnosis file {path!r}: {exc}") from exc
+    # the digest always covers the bytes that are parsed below
+    digest = _sha256(data)
+    try:
+        raw = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ContractError(
+            f"diagnosis file {path!r} is not valid UTF-8: {exc}"
+        ) from exc
     try:
         diagnosis = json.loads(raw)
     except json.JSONDecodeError as exc:

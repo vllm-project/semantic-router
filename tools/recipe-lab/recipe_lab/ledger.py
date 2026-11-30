@@ -237,18 +237,24 @@ def _require_nonempty_str(value: Any, name: str) -> None:
 
 
 def scoped_records(records: list[dict]) -> list[dict]:
-    """Records comparable with the newest one.
+    """Records comparable with the newest replay candidate.
 
     Metrics are only comparable within one dataset and split, so exports rank
-    candidates against the newest record's ``dataset_hash`` and ``split``: a
-    higher-scoring candidate measured on another dataset or split cannot win.
-    A dimension the newest record does not declare stays unfiltered.
+    candidates against the newest replay-tier record's ``dataset_hash`` and
+    ``split``: a high replay score measured on another dataset or split cannot
+    win, and a live verdict appended afterwards (for example on frozen_test)
+    does not hide the replay candidates it judged. A dimension the anchor does
+    not declare stays unfiltered; a ledger with no replay record is returned
+    unchanged (there is nothing to rank).
     """
-    if not records:
-        return []
-    latest = records[-1]
-    dataset_hash = latest.get("dataset_hash")
-    split = latest.get("split")
+    anchor = next(
+        (record for record in reversed(records) if record.get("tier") == "replay"),
+        None,
+    )
+    if anchor is None:
+        return list(records)
+    dataset_hash = anchor.get("dataset_hash")
+    split = anchor.get("split")
     return [
         record
         for record in records

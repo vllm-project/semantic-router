@@ -196,6 +196,31 @@ def test_next_best_replay_is_scoped_to_the_newest_dataset_and_split():
     assert "rec-dddddddddddd" not in best_section
     assert "rec-eeeeeeeeeeee" not in best_section
 
+
+def test_next_ranks_replay_candidates_when_the_ledger_ends_with_a_live_record():
+    # review regression: the scope anchor was the newest record overall, so a
+    # final frozen_test live verdict hid every dev replay candidate.
+    spec = ExperimentSpec.from_dict(VALID_SPLITS_SPEC)
+    dev = dict(
+        REPLAY,
+        record_id="rec-cccccccccccc",
+        round=1,
+        split="dev",
+        dataset_hash="sha256:aa",
+        metrics={"routed_accuracy": 0.8},
+    )
+    final = dict(
+        LIVE,
+        record_id="rec-dddddddddddd",
+        round=2,
+        split="frozen_test",
+        dataset_hash="sha256:cc",
+    )
+    context = render_next_context([dev, final], spec)
+    best_section = context.split("## Best replay-tier candidate")[1].split("##")[0]
+    assert "rec-cccccccccccc" in best_section
+    assert "none yet" not in best_section
+
     # A2: coverage_warning records and timeout trials never rank.
     spec = ExperimentSpec.from_dict(VALID_SPLITS_SPEC)
     good = dict(
@@ -456,6 +481,73 @@ def test_next_derives_the_attribution_summary_from_verified_rows(tmp_path):
     assert second.read_text(encoding="utf-8") == without_summary
 
 
+def test_next_reads_the_attribution_artifact_once(tmp_path, monkeypatch):
+    # review regression: the hash check and the parse were two separate
+    # reads, so an artifact regenerated between them was summarized under
+    # the old ref. One read now supplies both the digest and the rows.
+    from pathlib import Path as PathType
+
+    from recipe_lab.cli import main
+
+    spec_path = _next_spec(tmp_path)
+    attr_dir = tmp_path / "attr"
+    attr_dir.mkdir()
+    artifact = attr_dir / "attribution.jsonl"
+    artifact.write_bytes(ATTR_BYTES)
+    ref = f"{artifact}@sha256:{hashlib.sha256(ATTR_BYTES).hexdigest()}"
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(
+        json.dumps(dict(REPLAY, attribution_ref=ref)) + "\n", encoding="utf-8"
+    )
+
+    regenerated = "".join(
+        json.dumps(
+            {
+                "case_id": row["case_id"],
+                "error_class": "decision_mismatch",
+                "answer_ok": False,
+                "expected_decision": "math",
+                "matched_decision": "code",
+                "routed": "local/model-code",
+                "expected": "local/model-math",
+            }
+        )
+        + "\n"
+        for row in ATTR_ROWS
+    ).encode()
+
+    original_read_bytes = PathType.read_bytes
+    reads = {"count": 0}
+
+    def read_then_regenerate(path_obj):
+        data = original_read_bytes(path_obj)
+        if path_obj == artifact:
+            reads["count"] += 1
+            if reads["count"] == 1:
+                artifact.write_bytes(regenerated)
+        return data
+
+    monkeypatch.setattr(PathType, "read_bytes", read_then_regenerate)
+    output = tmp_path / "ctx.md"
+    assert (
+        main(
+            [
+                "next",
+                "--spec",
+                spec_path,
+                "--ledger",
+                str(ledger),
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    context = output.read_text(encoding="utf-8")
+    assert reads["count"] == 1  # hashed and parsed from the same bytes
+    assert "accuracy: 50.00%" in context  # the bytes the ref pins
+
+
 def test_next_diagnosis_sections_and_citable_refs(tmp_path):
     from recipe_lab.cli import main
     from recipe_lab.insights import _DIAG_RE, resolve_insight_refs
@@ -563,6 +655,33 @@ def test_provenance_uses_the_shared_eligible_selection(tmp_path):
     manifest = build_run_manifest(str(ledger), records)
     assert manifest["best_replay_candidate"]["record_id"] == "rec-cccccccccccc"
     assert manifest["best_replay_candidate"]["ref"] == "c1.yaml"
+    assert manifest["best_replay_candidate"]["score"] == 0.8
+
+
+def test_provenance_scopes_to_the_latest_replay_record(tmp_path):
+    # review regression: a trailing frozen_test live record moved the scope
+    # away from dev and the best replay candidate disappeared.
+    dev = dict(
+        REPLAY,
+        record_id="rec-cccccccccccc",
+        round=1,
+        split="dev",
+        metrics={"routed_accuracy": 0.8},
+    )
+    final = dict(
+        LIVE,
+        record_id="rec-dddddddddddd",
+        round=2,
+        split="frozen_test",
+        dataset_hash="sha256:cc",
+    )
+    records = [dev, final]
+    ledger = tmp_path / "ledger.jsonl"
+    ledger.write_text(
+        "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
+    )
+    manifest = build_run_manifest(str(ledger), records)
+    assert manifest["best_replay_candidate"]["record_id"] == "rec-cccccccccccc"
     assert manifest["best_replay_candidate"]["score"] == 0.8
 
 
