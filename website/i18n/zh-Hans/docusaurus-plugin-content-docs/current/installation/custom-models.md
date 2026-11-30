@@ -5,7 +5,7 @@ description: 为私有、自托管或新发布的模型配置可选元数据和�
 translation:
   source_commit: "9156d5bc1ed9edff626b95a2b8260a77cb1712c5"
   source_file: "docs/installation/custom-models.md"
-  outdated: false
+  outdated: true
 ---
 
 # 自定义模型
