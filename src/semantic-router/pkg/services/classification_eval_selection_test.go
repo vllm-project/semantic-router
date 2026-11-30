@@ -163,3 +163,44 @@ func TestEvalCancellationAfterSelectionCannotReturnLateSuccess(t *testing.T) {
 		t.Fatal("selector lost HTTP request context")
 	}
 }
+
+func TestClassifyIntentForEvalReportsDefaultModelWhenNoDecisionMatches(t *testing.T) {
+	cfg := &config.RouterConfig{IntelligentRouting: config.IntelligentRouting{
+		Signals:   config.Signals{ContextRules: []config.ContextRule{{Name: "long", MinTokens: "100K", MaxTokens: "200K"}}},
+		Decisions: []config.Decision{{Name: "long", Rules: config.RuleNode{Type: config.SignalTypeContext, Name: "long"}, ModelRefs: []config.ModelRef{{Model: "long-model"}}}},
+	}}
+	cfg.DefaultModel = "default-model"
+	classifier, err := classification.NewClassifier(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewClassificationService(classifier, cfg)
+	t.Cleanup(func() {
+		if closeErr := service.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	response, err := service.ClassifyIntentForEval(t.Context(), IntentRequest{Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.DecisionResult != nil && response.DecisionResult.DecisionName != "" {
+		t.Fatalf("expected no matched decision, got %q", response.DecisionResult.DecisionName)
+	}
+	if response.SelectedModel != "default-model" ||
+		response.SelectionStatus != EvalSelectionFallback ||
+		response.SelectionMethod != "default" {
+		t.Fatalf("unmatched preview = model %q status %q method %q; want default-model fallback default",
+			response.SelectedModel, response.SelectionStatus, response.SelectionMethod)
+	}
+}
+
+func TestPopulateEvalModelSelectionLeavesUnmatchedEmptyWithoutConfig(t *testing.T) {
+	service := &ClassificationService{}
+	response := &EvalResponse{}
+	service.populateEvalModelSelection(response, intentSignalInput{}, &decision.DecisionResult{}, nil)
+	if response.SelectedModel != "" || response.SelectionStatus != "" {
+		t.Fatalf("no config: got model %q status %q, want both empty", response.SelectedModel, response.SelectionStatus)
+	}
+}

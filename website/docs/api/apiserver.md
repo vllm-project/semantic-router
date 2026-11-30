@@ -214,6 +214,10 @@ When the matched decision uses `fast_response`, Preview reports
 capability/context admission. The client-facing response model identifier does
 not imply that a generation backend was selected or called.
 
+When no decision matches, Preview reports the model the live router uses for an
+unmatched request: `selected_model` is `providers.defaults.model`, with
+`selection_status: fallback` and `selection_method: default`.
+
 Guard and PII report `input_limit` in `signal_errors` when input exceeds their
 configured inference budget. Check the effective model and deployment limits
 before retrying. Other inference failures retain their bounded signal error
