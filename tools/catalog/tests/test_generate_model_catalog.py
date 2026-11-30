@@ -749,6 +749,48 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             "inclusionAI/Ling-3.1-flash",
         )
 
+    def test_mistral_large_4_binding_distribution_and_high_evidence(self) -> None:
+        _, resources, _ = catalog.load_and_validate()
+        models = {item["id"]: item for item in resources["models"]}
+        providers = {item["id"]: item for item in resources["providers"]}
+
+        card = models["mistral/mistral-large-4"]
+        self.assertEqual(
+            card["distribution"],
+            {
+                "type": "open_weights",
+                "source": "https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B",
+                "license": "Mistral Ecosystem Open-Weight License",
+            },
+        )
+        mistral_bindings = {
+            binding["catalog"]: binding for binding in providers["mistral"]["models"]
+        }
+        binding = mistral_bindings["mistral/mistral-large-4"]
+        self.assertEqual(binding["id"], "mistral-large-4-0")
+        self.assertEqual(binding["relationship"], "first_party")
+        self.assertEqual(binding["reasoning_transport"], "top_level_effort")
+
+        expected = {
+            "artificial-analysis/gdp-pdf@1.0.0": ("all_pass", 0.176),
+            "harbor/terminal-bench@4.0.0": ("resolved", 0.247474747474747),
+            "artificial-analysis/briefcase@1.1.0": ("elo", 1347.08),
+            "artificial-analysis/omniscience@1.1.0": ("accuracy", 0.26),
+            "cais/hle-diamond@1.0.0": ("accuracy", 0.173),
+        }
+        records = [
+            r
+            for r in resources["evaluations"]
+            if r["model"] == "mistral/mistral-large-4"
+            and r["subject"].get("source_model_slug") == "mistral-large-4"
+        ]
+        self.assertEqual({r["benchmark"] for r in records}, set(expected))
+        for record in records:
+            self.assertEqual(record["reasoning_effort"], "high")
+            self.assertEqual(record["evidence"]["provenance"], "third_party")
+            metric, score = expected[record["benchmark"]]
+            self.assertEqual(record["metrics"][metric], score)
+
     def test_stepfun_creator_has_exact_efforts_and_real_bindings(self) -> None:
         manifest, resources, _ = catalog.load_and_validate()
         stepfun_models = {
@@ -1058,6 +1100,11 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertEqual(families["mistral-none-high"]["levels"], ["high"])
         self.assertEqual(families["mistral-none-high"]["disabled"], "none")
         self.assertEqual(
+            families["mistral-large-4"]["levels"], ["low", "medium", "high"]
+        )
+        self.assertEqual(families["mistral-large-4"]["default"], "high")
+        self.assertEqual(families["mistral-large-4"]["modes"], ["enabled"])
+        self.assertEqual(
             families["gemini-flash-four-level-minimal"]["levels"],
             ["minimal", "low", "medium", "high"],
         )
@@ -1083,6 +1130,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             "meituan/longcat-2.5": "longcat-2.5",
             "meituan/longcat-2.0": "longcat-2.0",
             "meta/muse-glimmer-30b": "muse-glimmer",
+            "mistral/mistral-large-4": "mistral-large-4",
             "mistral/mistral-medium-3.5": "mistral-none-high",
             "mistral/mistral-small-4": "mistral-none-high",
             "qwen/qwen3.8-27b": "qwen3.8",

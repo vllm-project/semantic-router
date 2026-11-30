@@ -108,6 +108,7 @@ inventory:
           - minimax/minimax-m2.7
       - publisher: Mistral AI
         representative_models:
+          - mistral/mistral-large-4
           - mistral/mistral-small-4
           - mistral/mistral-medium-3.5
           - mistral/mistral-large-3

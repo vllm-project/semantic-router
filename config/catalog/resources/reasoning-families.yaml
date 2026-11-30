@@ -221,6 +221,13 @@
   disabled: none
   modes: [enabled, disabled]
   default_mode: disabled
+- id: mistral-large-4
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [low, medium, high]
+  default: high
+  modes: [enabled]
+  default_mode: enabled
 - id: mimo
   type: chat_template_kwargs
   parameter: enable_thinking
