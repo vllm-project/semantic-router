@@ -19,7 +19,7 @@ config:
             weight: 1
   # One recipe per signal, each behind its own entrypoint, so the signals'
   # decisions never compete for priority (#3178) and one deployment serves all
-  # five cases.
+  # six cases.
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: structure
@@ -34,6 +34,8 @@ config:
       recipe: complexity
     - model_names: [vllm-sr/preference]
       recipe: preference
+    - model_names: [vllm-sr/user-feedback]
+      recipe: user_feedback
   recipes:
     # From the former structure-routing profile.
     - name: structure
@@ -255,13 +257,57 @@ config:
           modelRefs:
             - model: general-expert
               use_reasoning: false
+    - name: user_feedback
+      signals:
+        # The System One fixture answers the feedback preset with the option
+        # a case's __SYSTEMONE_CHOICE__ marker names, else SAT, which no rule
+        # lists.
+        user_feedbacks:
+          - name: wrong_answer
+            description: User says the previous answer was wrong or did not work.
+            labels: [WRONG_ANSWER]
+          - name: need_clarification
+            description: User asks for clarification of the previous answer.
+            labels: [NEED_CLARIFICATION]
+      decisions:
+        - name: wrong_answer_escalation
+          description: Route turns the user_feedback signal reads as a correction.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: user_feedback
+                name: wrong_answer
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: clarification_followup
+          description: Route turns the user_feedback signal reads as a request for clarification.
+          priority: 90
+          rules:
+            operator: AND
+            conditions:
+              - type: user_feedback
+                name: need_clarification
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for turns matching no feedback rule.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
   global:
     router:
       strategy: priority
     model_catalog:
       deployments:
-        # provider-mocker's System One fixture answers the complexity and
-        # preference rules, so each case's label is pinned by its
+        # provider-mocker's System One fixture answers the complexity,
+        # preference and user_feedback rules, so each case's label is pinned by its
         # __SYSTEMONE_CHOICE__ marker
         # (tools/test/services/provider-mocker/README.md).
         fake-systemone:
@@ -274,6 +320,7 @@ config:
             question_types: [choice, noul, span]
       bindings:
         complexity: fake-systemone
+        user_feedback: fake-systemone
     services:
       response_api:
         enabled: true
