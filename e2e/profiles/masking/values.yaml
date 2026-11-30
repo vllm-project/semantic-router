@@ -34,6 +34,8 @@ config:
       default: true
     - model_names: ["vllm-sr/masking"]
       recipe: masking
+    - model_names: ["vllm-sr/masking-rules"]
+      recipe: masking-rules
     - model_names: ["vllm-sr/agent-session"]
       recipe: agent-session
   recipes:
@@ -79,6 +81,53 @@ config:
                 signal: personal_data
                 entity_types: []
                 placeholders: {}
+    # Masks what the recipe's own rules find, with no pii rule: a regex
+    # keyword rule, and a span rule asked of the System One fixture.
+    - name: masking-rules
+      signals:
+        keywords:
+          - name: employee_id
+            description: An employee ID such as E-104233.
+            operator: OR
+            method: regex
+            keywords: ['\bE-\d{6}\b']
+          - {name: template_collision, operator: OR, keywords: ["e2e-template-collision"]}
+        systemone:
+          - name: customer_account
+            description: A customer's account number.
+            deployment: fake-systemone
+            question:
+              type: span
+              instructions: Which spans are named entities of these types?
+              labels: [{key: account}]
+      decisions:
+        - name: mask_template_collision
+          priority: 200
+          rules: {operator: AND, conditions: [{type: keyword, name: template_collision}]}
+          modelRefs: [{model: openai/mock-model, use_reasoning: false}]
+          plugins:
+            - type: masking
+              configuration:
+                enabled: true
+                rules:
+                  - {type: keyword, name: employee_id}
+                  - {type: systemone, name: customer_account}
+                placeholders:
+                  employee_id: "[V{index}X0]"
+                  customer_account: "[V0X{index}]"
+        - name: mask_rules
+          priority: 100
+          rules: {operator: AND, conditions: []}
+          modelRefs: [{model: openai/mock-model, use_reasoning: false}]
+          plugins:
+            - type: masking
+              configuration:
+                enabled: true
+                rules:
+                  - {type: keyword, name: employee_id}
+                  - {type: systemone, name: customer_account}
+                placeholders:
+                  employee_id: "[EMPLOYEE_{index}]"
     # Two decisions that allow the same two models in opposite order, so a
     # fresh decision on the second turn picks the other model and only
     # session protection keeps the first one.
@@ -129,7 +178,10 @@ config:
           endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1/systemone
           model: e2e/fake-systemone
           schema: vllm-sr/4.0
-          timeout_ms: 5000
+          # Above the cluster resolver's 5 s retry, so one lost DNS answer on
+          # the first scan of a case is not a masking outage. A fixture that
+          # is down still fails at once, and one that hangs at 10 s.
+          timeout_ms: 10000
           capabilities:
             question_types: [choice, noul, span]
       # The PII signal asks only the fixture, so a detection here is

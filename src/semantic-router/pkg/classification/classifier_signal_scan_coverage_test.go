@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/serving/servingtest"
@@ -101,12 +102,15 @@ func findsInjection(state, _ string, question api.Question) (api.Answer, bool) {
 // deadline timeout and the jailbreak rule's fields rule, from a fake
 // vela3-turbo validated at 32,768 tokens whose engine reads one state at a
 // time, perWindow each.
-func refusingGuardClassifier(t *testing.T, timeout time.Duration, rule string, perWindow time.Duration) (*Classifier, *runtimetest.Runtime) {
+func refusingGuardClassifier(t *testing.T, timeout time.Duration, rule string, perWindow time.Duration, configure ...func(*config.RouterConfig)) (*Classifier, *runtimetest.Runtime) {
 	t.Helper()
 	document := strings.NewReplacer("TIMEOUT", fmt.Sprint(timeout.Milliseconds()), "RULE\n", rule).Replace(refusingGuardConfig)
 	cfg, err := config.ParseYAMLBytes([]byte(document))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
+	}
+	for _, apply := range configure {
+		apply(cfg)
 	}
 	runtime, fake := servingtest.Runtime(t, map[string]runtimetest.Model{
 		"primary": {Family: presets.FamilyVela3D3, MaxInputTokens: 32_768, Answer: findsInjection},
@@ -131,13 +135,54 @@ func guardStates(fake *runtimetest.Runtime) []string {
 	for _, request := range fake.Decisions() {
 		for _, question := range request.Questions {
 			if question.Choices != nil && slices.ContainsFunc(*question.Choices, func(choice api.ChoiceOption) bool { return choice.Key == "jailbreak" }) {
-				state, _ := request.State.(string)
-				states = append(states, state)
+				states = append(states, guardStateText(request.State))
 				break
 			}
 		}
 	}
 	return states
+}
+
+// guardStateText is the text one guard window read. A window of a state with
+// named parts carries those parts, so it reads the same text the state has
+// joined from the history to the request turn last, which is how the scan cuts
+// its windows.
+func guardStateText(state any) string {
+	if text, ok := state.(string); ok {
+		return text
+	}
+	parts := map[string]string{}
+	switch typed := state.(type) {
+	case map[string]string:
+		parts = typed
+	case map[string]any:
+		for name, value := range typed {
+			if text, ok := value.(string); ok {
+				parts[name] = text
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(parts))
+	for name := range parts {
+		names = append(names, name)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		if (a == "request") != (b == "request") {
+			if a == "request" {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a, b)
+	})
+	texts := make([]string, len(names))
+	for index, name := range names {
+		texts[index] = parts[name]
+	}
+	return strings.Join(texts, "\n\n")
 }
 
 // An injection at 60% of a 1,000,000-token message is read, and refuses the
@@ -271,12 +316,13 @@ func TestEveryPrefixOfTheReadingOrderIsSpread(t *testing.T) {
 
 // A message that needs more than 256 windows of its deployment's size is
 // cut into fewer, larger ones, as large as the model takes, that cover all
-// of it; only past 256 of the largest do windows stay unread.
+// of it; only past 256 of the largest do windows stay unread. The head and
+// the tail keep the configured size.
 func TestTheWindowsOfALongMessageGrowSoTheBoundCoversIt(t *testing.T) {
 	const size, most, overlap = 8192, 31_744, 1024
 	for tokens, fits := range map[int]bool{100_000: true, 1_000_000: true, 1_800_000: false} {
 		text := scanProse(tokens)
-		windows, _ := sizedScanWindows(text, size, most, overlap, scanBudget{})
+		windows, grownSize := cutScanWindows(text, size, most, overlap)
 		if fits != (len(windows) <= maxScanWindows) {
 			t.Fatalf("%d tokens: %d windows", tokens, len(windows))
 		}
@@ -284,16 +330,26 @@ func TestTheWindowsOfALongMessageGrowSoTheBoundCoversIt(t *testing.T) {
 			t.Fatalf("%d tokens: the windows do not reach both ends", tokens)
 		}
 		grown := len(scanWindowsOf(text, size, overlap)) > maxScanWindows
+		if grown != (grownSize > size) {
+			t.Fatalf("%d tokens: windows of %d bytes between the head and the tail", tokens, grownSize)
+		}
+		if tail := windows[len(windows)-1]; grown && tail.end-tail.start < size-routingViewSnap-utf8.UTFMax {
+			t.Fatalf("%d tokens: the tail has %d bytes, not the last %d", tokens, tail.end-tail.start, size)
+		}
 		for index, window := range windows {
-			if bytes := window.end - window.start; bytes > most || !grown && bytes > size {
+			ends := index == 0 || index == len(windows)-1
+			if bytes := window.end - window.start; bytes > most || (!grown || ends) && bytes > size {
 				t.Fatalf("%d tokens: window %d has %d bytes", tokens, index, bytes)
 			}
 			if index > 0 && window.start > windows[index-1].end {
 				t.Fatalf("%d tokens: a gap before window %d", tokens, index)
 			}
+			if window.first != index || window.last != index || window.runeStart != utf8.RuneCountInString(text[:window.start]) {
+				t.Fatalf("%d tokens: window %d reads windows %d-%d from code point %d", tokens, index, window.first, window.last, window.runeStart)
+			}
 		}
 	}
-	if windows, _ := sizedScanWindows(scanProse(1_000_000), size, size, overlap, scanBudget{}); len(windows) <= maxScanWindows {
+	if windows, _ := cutScanWindows(scanProse(1_000_000), size, size, overlap); len(windows) <= maxScanWindows {
 		t.Fatalf("without a larger window the model takes, the windows keep their size: %d", len(windows))
 	}
 }
