@@ -6,7 +6,8 @@ apply the next serve keeps the CLI's access to the management API (#4698). A
 change the running Router can't take is saved for the next serve, as the
 Dashboard saves one (#4699). `vllm-sr config validate` runs the Router's own
 validation from the stack's image, and prints the warnings the Router logs
-(#4696, #4697).
+(#4696, #4697). `vllm-sr serve` refuses a listener on the management API's
+port before it stops the running Router (#7428).
 """
 
 import json
@@ -257,6 +258,50 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
         finally:
             self.run_cli(["stop"], timeout=120)
         self.print_test_result(True, "apply activated on a --minimal stack")
+
+    def test_serve_refuses_a_listener_on_the_management_port_before_stopping(self):
+        self.print_test_header(
+            "serve with a listener on the management API port",
+            "serve refuses the port clash and the running Router keeps serving",
+        )
+        self._write_config(f"{self.runtime_stack.stack_name}-port-upstream")
+        self._serve("--minimal")
+        try:
+            served = self._cli_json("config", "get", "--format", "json")["config"]
+
+            def move_listener(document):
+                # The config sets no management API port, so the API keeps
+                # its default port (8080, `DEFAULT_API_PORT` in `cli.consts`).
+                document["listeners"][0]["port"] = 8080
+
+            self._edit_config(move_listener)
+            code, stdout, stderr = self.run_cli(
+                [
+                    "serve",
+                    "--gateway",
+                    self.SERVE_GATEWAY,
+                    "--config",
+                    "config.yaml",
+                    "--minimal",
+                    "--image-pull-policy",
+                    "ifnotpresent",
+                ],
+                timeout=300,
+            )
+            self.assertNotEqual(code, 0, stdout + stderr)
+            self.assertIn(
+                "management API host port conflicts with a listener host port",
+                stdout + stderr,
+            )
+            # Before #7428 serve stopped and removed the Router, then refused.
+            self.assertEqual(
+                self.container_status(self.ROUTER_CONTAINER_NAME), "running"
+            )
+            active = self._cli_json("config", "get", "--format", "json")["config"]
+            self.assertEqual(active["listeners"], served["listeners"])
+        finally:
+            self.run_cli(["stop"], timeout=120)
+        self.print_test_result(True, "serve refused the clash and kept the Router")
 
     def test_a_restart_required_apply_waits_for_serve(self):
         self.print_test_header(
