@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 )
@@ -177,7 +178,7 @@ func TestIngressAndRouteSendClientsToTheInferenceListener(t *testing.T) {
 	}
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr).Build()
 	r := &SemanticRouterReconciler{Client: cl, Scheme: s, isOpenShift: &openShift}
-	if err := r.reconcileOwnedResources(context.Background(), sr, logr.Discard()); err != nil {
+	if err := r.reconcileOwnedResources(context.Background(), sr, logr.Discard(), false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -195,6 +196,25 @@ func TestIngressAndRouteSendClientsToTheInferenceListener(t *testing.T) {
 	if got := route.Spec.Port.TargetPort; got != intstr.FromString("http-8801") {
 		t.Errorf("Route target port = %s, want the listener's http-8801", got.String())
 	}
+
+	// A migrated Service keeps its original port name in EndpointSlices.
+	svc := &corev1.Service{}
+	if err := cl.Get(t.Context(), key, svc); err != nil {
+		t.Fatal(err)
+	}
+	svc.Spec.Ports[0].Name = "envoy-http"
+	if err := cl.Update(t.Context(), svc); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcileOwnedResources(t.Context(), sr, logr.Discard(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(t.Context(), key, route); err != nil {
+		t.Fatal(err)
+	}
+	if got := route.Spec.Port.TargetPort; got != intstr.FromString("envoy-http") {
+		t.Fatalf("Route targets %v after migration", got)
+	}
 }
 
 // Migrating a Service created by an older operator must not leave the Route
@@ -208,26 +228,33 @@ func TestRouteTargetsTheServiceListenerPortAfterMigration(t *testing.T) {
 	_ = routev1.AddToScheme(s)
 	openShift := true
 	sr := &vllmv1alpha1.SemanticRouter{
-		ObjectMeta: metav1.ObjectMeta{Name: "sr", Namespace: "ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "sr", Namespace: "ns", UID: "sr-uid"},
 		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Service:   vllmv1alpha1.ServiceSpec{Type: corev1.ServiceTypeNodePort},
 			OpenShift: &vllmv1alpha1.OpenShiftSpec{Routes: &vllmv1alpha1.RouteConfig{Enabled: true}},
 		},
 	}
+	const legacyListenerName = "legacy-inference"
 	legacy := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
 		Spec: corev1.ServiceSpec{
+			Type: corev1.ServiceTypeNodePort,
 			Ports: []corev1.ServicePort{{
-				Name:       "envoy-http",
+				Name:       legacyListenerName,
+				Protocol:   corev1.ProtocolTCP,
 				Port:       DefaultListenerPort,
-				TargetPort: intstr.FromInt32(8801),
+				TargetPort: intstr.FromString("envoy-http"),
 				NodePort:   31234,
 			}},
 		},
 	}
 
+	if err := controllerutil.SetControllerReference(sr, legacy, s); err != nil {
+		t.Fatal(err)
+	}
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, legacy).Build()
 	r := &SemanticRouterReconciler{Client: cl, Scheme: s, isOpenShift: &openShift}
-	if err := r.reconcileOwnedResources(context.Background(), sr, logr.Discard()); err != nil {
+	if err := r.reconcileOwnedResources(t.Context(), sr, logr.Discard(), false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -239,10 +266,10 @@ func TestRouteTargetsTheServiceListenerPortAfterMigration(t *testing.T) {
 	if err := cl.Get(context.Background(), key, route); err != nil {
 		t.Fatal(err)
 	}
-	if got := svc.Spec.Ports[0].Name; got != "envoy-http" {
-		t.Errorf("Service listener port name = %s, want the preserved envoy-http", got)
+	if port := svc.Spec.Ports[0]; port.Name != legacyListenerName || port.NodePort != 31234 || port.TargetPort != intstr.FromInt32(DefaultListenerPort) {
+		t.Errorf("Service did not preserve the listener name and NodePort with a numeric target: %+v", port)
 	}
-	if got := route.Spec.Port.TargetPort; got != intstr.FromString("envoy-http") {
-		t.Errorf("Route target port = %s, want the Service's envoy-http", got.String())
+	if got := route.Spec.Port.TargetPort; got != intstr.FromString(legacyListenerName) {
+		t.Errorf("Route target port = %s, want %s", got.String(), legacyListenerName)
 	}
 }
