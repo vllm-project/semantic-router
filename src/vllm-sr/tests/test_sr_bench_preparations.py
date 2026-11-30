@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import requests
+
 from cli.sr_bench import preparation_runtime as runtime
 from cli.sr_bench import preparation_worker as worker
 from cli.sr_bench import preparations
@@ -399,6 +400,16 @@ def test_redact_removes_credential_shaped_values(monkeypatch):
     assert "kept" in text and "example.test/x" in text
 
 
+def test_redact_removes_full_quoted_credential_values():
+    text = runtime.redact(
+        "token=\"first secret phrase\" --api-key 'second secret phrase' "
+        'Bearer "third secret phrase" kept'
+    )
+    for secret in ("first", "second", "third", "secret phrase"):
+        assert secret not in text
+    assert "kept" in text
+
+
 def test_worker_records_exception_class_and_detail(tmp_path, monkeypatch, capsys):
     def fail(**kwargs):
         raise RuntimeError("parquet schema mismatch")
@@ -487,4 +498,27 @@ def test_service_logs_redacted_unexpected_error(tmp_path, caplog, monkeypatch):
     assert "OSError" not in job["error"]
     assert "OSError: connect failed with <redacted>" in caplog.text
     assert "service-private-value" not in caplog.text
+    manager.close()
+
+
+def test_service_redacts_quoted_credentials_in_log_and_file(tmp_path, caplog):
+    def execute(body, store, progress, stop):
+        raise OSError(
+            'download failed: token="first secret phrase" '
+            "--api-key 'second secret phrase' Bearer \"third secret phrase\""
+        )
+
+    manager = preparations.Preparations(tmp_path, execute)
+    with caplog.at_level("WARNING", logger=preparations.__name__):
+        job = wait_for(
+            manager, manager.submit({"benchmark": "mmlu-pro"})["id"], "failed"
+        )
+    diagnostic_file = manager.root / (job["id"] + ".log")
+    for output in (caplog.text, diagnostic_file.read_text()):
+        assert "download failed" in output
+        assert output.count("<redacted>") >= 3
+        for secret in ("first", "second", "third", "secret phrase"):
+            assert secret not in output
+    assert "secret phrase" not in json.dumps(job)
+    assert diagnostic_file.stat().st_mode & 0o777 == 0o600
     manager.close()

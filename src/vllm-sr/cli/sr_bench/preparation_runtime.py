@@ -24,17 +24,20 @@ PHASES = {"checking_dependencies", "installing_dependencies", "downloading", "fr
 
 
 SECRET_NAME = r"(?:[\w-]*(?:api[_-]?key|token|password|passwd|secret|authorization|cookie|credentials?)[\w-]*)"
+SECRET_VALUE = (
+    r"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|["'][^\r\n]*|[^\s"'&,;]+)"""
+)
 SECRET_PATTERNS = (
-    (re.compile(r"(?i)\b(Bearer|Basic)\s+[^\s\"',;]+"), r"\1 <redacted>"),
+    (re.compile(r"(?i)\b(Bearer|Basic)\s+" + SECRET_VALUE), r"\1 <redacted>"),
     (re.compile(r"\bhf_[A-Za-z0-9]{8,}"), "<redacted>"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"), "<redacted>"),
     (
-        re.compile(r"(?i)(--?" + SECRET_NAME + r"(?:\s+|=))[^\s\"'&,;]+"),
+        re.compile(r"(?i)(--?" + SECRET_NAME + r"(?:\s+|=))" + SECRET_VALUE),
         r"\1<redacted>",
     ),
     (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1<redacted>@"),
     (
-        re.compile(r"(?i)(" + SECRET_NAME + r"[\"']?\s*[:=]\s*[\"']?)[^\s\"'&,;]+"),
+        re.compile(r"(?i)(" + SECRET_NAME + r"[\"']?\s*[:=]\s*)" + SECRET_VALUE),
         r"\1<redacted>",
     ),
 )
