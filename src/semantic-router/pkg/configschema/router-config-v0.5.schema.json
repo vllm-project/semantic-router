@@ -1233,6 +1233,7 @@
               "content.file",
               "tools.defer_loading",
               "reasoning.signature",
+              "reasoning_budget_tokens",
               "store"
             ]
           },
@@ -1437,6 +1438,9 @@
         },
         "tool_sessions": {
           "$ref": "#/$defs/ToolSessionStoreConfig"
+        },
+        "guard_verdicts": {
+          "$ref": "#/$defs/GuardVerdictStoreConfig"
         }
       },
       "additionalProperties": false,
@@ -3035,6 +3039,54 @@
         "use_reasoning"
       ]
     },
+    "GuardVerdictRedisConfig": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password_env": {
+          "type": "string",
+          "pattern": "^[A-Z_][A-Z0-9_]*$"
+        },
+        "database": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tls": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "GuardVerdictStoreConfig": {
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "local",
+            "redis"
+          ]
+        },
+        "hmac_key_env": {
+          "type": "string",
+          "pattern": "^([A-Z_][A-Z0-9_]*)?$"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 1
+        },
+        "redis": {
+          "$ref": "#/$defs/GuardVerdictRedisConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "HallucinationRule": {
       "properties": {
         "name": {
@@ -3608,6 +3660,18 @@
         },
         "flow": {
           "$ref": "#/$defs/FlowRuntimeConfig"
+        },
+        "streaming": {
+          "$ref": "#/$defs/LooperStreamingConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "LooperStreamingConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -4393,6 +4457,13 @@
         },
         "max_retries": {
           "type": "integer"
+        },
+        "fallbacks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
         },
         "tls": {
           "$ref": "#/$defs/DeploymentTLS"
@@ -6255,7 +6326,16 @@
     "RouterReplayConfig": {
       "properties": {
         "store_backend": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "",
+            "file",
+            "memory",
+            "redis",
+            "postgres",
+            "milvus",
+            "qdrant"
+          ]
         },
         "ttl_seconds": {
           "type": "integer"
@@ -8465,6 +8545,15 @@
         "path": [
           "stores",
           "tool_sessions"
+        ]
+      },
+      {
+        "key": "guard_verdicts",
+        "layer": "stores",
+        "display_name": "Guard Verdicts",
+        "path": [
+          "stores",
+          "guard_verdicts"
         ]
       },
       {
