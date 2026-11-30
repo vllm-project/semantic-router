@@ -2,7 +2,7 @@
 
 import unittest
 
-from recipe_lab import control_map
+from recipe_lab.search import control_map
 
 
 def item(

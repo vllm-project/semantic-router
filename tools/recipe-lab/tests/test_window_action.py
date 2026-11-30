@@ -7,8 +7,9 @@ from contextlib import redirect_stderr
 
 import test_loop
 import yaml
-from recipe_lab.loop_evidence import digest
-from recipe_lab.window_action import apply_window, load_space, window_bounds
+
+from recipe_lab.actions.window_action import apply_window, load_space, window_bounds
+from recipe_lab.core.loop_evidence import digest
 
 
 class WindowTest(unittest.TestCase):

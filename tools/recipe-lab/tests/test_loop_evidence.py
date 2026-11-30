@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 
 import pytest
-from recipe_lab.loop_evidence import call_evidence, fit_status, is_number, traffic
+
+from recipe_lab.core.loop_evidence import call_evidence, fit_status, is_number, traffic
 
 
 @pytest.mark.parametrize(

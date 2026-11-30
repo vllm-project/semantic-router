@@ -9,8 +9,12 @@ from pathlib import Path
 import pytest
 import test_speed_draft as speed
 import yaml
-from recipe_lab import cli, loop, report_delivery, speed_draft, srbench
-from recipe_lab.loop_evidence import digest
+
+from recipe_lab import cli, loop
+from recipe_lab.authoring import speed_draft
+from recipe_lab.core.loop_evidence import digest
+from recipe_lab.eval import srbench
+from recipe_lab.report import report_delivery
 
 CONFIG = "4" * 64
 

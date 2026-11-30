@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab import observe_lanes as ol
-from recipe_lab.contract import ContractError
+
+from recipe_lab.core.contract import ContractError
+from recipe_lab.run import observe_lanes as ol
 
 
 def fake_list_document():

@@ -4,8 +4,9 @@ import json
 
 import pytest
 
-from recipe_lab import exposure, semantic_space
-from recipe_lab.planning_space import build_space, native_edits
+from recipe_lab.actions import semantic_space
+from recipe_lab.planning.planning_space import build_space, native_edits
+from recipe_lab.search import exposure
 from tests.fixtures import DEPTH_FAST, DEPTH_PUBLIC, DEPTH_STRONG, depth_doc
 
 SHA = "a" * 64

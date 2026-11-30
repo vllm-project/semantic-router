@@ -19,7 +19,7 @@ recipe-lab = "recipe_lab.cli:main"
 include = ["recipe_lab*"]
 
 [tool.setuptools.package-data]
-recipe_lab = ["cases.json", "control_map.yaml", "locales/*/*.json"]
+"recipe_lab.search" = ["control_map.yaml", "cases.json", "locales/*/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

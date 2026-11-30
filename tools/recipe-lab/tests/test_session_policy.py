@@ -9,6 +9,7 @@ import sys
 
 import pytest
 import yaml
+
 from recipe_lab.proposers.session_policy import (
     propose_session_policy,
     session_policy_handoffs,
@@ -289,7 +290,7 @@ def test_out_of_lock_flap_candidate_switches_less_on_replay(tmp_path):
 
 
 def evaluate(config, env, tmp_path, name, *, identity):
-    from recipe_lab.runner import evaluate_route_replay
+    from recipe_lab.run.runner import evaluate_route_replay
     from tests.test_route_replay import _session_case_post_loop
 
     env = RunnerEnvLike(env, tmp_path, name)

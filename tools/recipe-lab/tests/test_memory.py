@@ -6,7 +6,9 @@ import unittest
 from contextlib import redirect_stdout
 
 import test_schedule
-from recipe_lab import loop, memory, search_tree
+
+from recipe_lab import loop
+from recipe_lab.search import memory, search_tree
 
 
 class MemoryTest(unittest.TestCase):

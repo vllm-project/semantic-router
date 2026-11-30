@@ -8,10 +8,11 @@ from pathlib import Path
 
 import test_loop as fixtures
 import yaml
-from recipe_lab.loop_evidence import digest
-from recipe_lab.planning_space import render_handoff
 from test_planning_probe import sample as probe_sample
 from test_signature import encode_rows, receipts
+
+from recipe_lab.core.loop_evidence import digest
+from recipe_lab.planning.planning_space import render_handoff
 
 
 class PlannerTest(unittest.TestCase):

@@ -9,9 +9,9 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from recipe_lab import search_accounting as accounting
+from recipe_lab.core.loop_evidence import digest
 from recipe_lab.loop import Ledger
-from recipe_lab.loop_evidence import digest
+from recipe_lab.search import search_accounting as accounting
 from tests.test_loop import get, put
 
 

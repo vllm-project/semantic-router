@@ -12,11 +12,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab import diagnose
+
 from recipe_lab.cli import main
-from recipe_lab.contract import dataset_content_hash
-from recipe_lab.insights import resolve_insight_refs
+from recipe_lab.core.contract import dataset_content_hash
+from recipe_lab.evidence.insights import resolve_insight_refs
 from recipe_lab.proposers import distribution_calibration, rule_threshold
+from recipe_lab.report import diagnose
 from tests.fixtures import pilot_rows_jsonl
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

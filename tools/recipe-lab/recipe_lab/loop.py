@@ -1,5 +1,11 @@
 """A development loop over independently graded, source-bound v0.5 gateway runs."""
 
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import argparse
 import json
 import os
@@ -10,72 +16,35 @@ from pathlib import Path
 
 import yaml
 
-if __package__:
-    from . import (
-        decision_summary,
-        improver_eval,
-        planner,
-        search_accounting,
-        search_protocol,
-        skill_replay,
-    )
-    from . import schedule as experiment_schedule
-    from . import signature as window_signature
-    from .casebook import search_cases
-    from .choice_action import apply_choice
-    from .dev_screen import screen_dev
-    from .first_tool_action import first_tool_edit
-    from .headroom import headroom
-    from .loop_evidence import (
-        HTTP_OK,
-        FrozenSplitMismatchError,
-        InvalidExecutionError,
-        check,
-        check_client,
-        check_termination,
-        digest,
-        packet_split,
-        read_run,
-        require_isolated,
-        target,
-    )
-    from .report_delivery import snapshot
-    from .priority_action import apply_priority
-    from .projection_action import apply_projection
-    from .semantic_space import apply_semantic
-    from .window_action import apply_window, load_space, space_mapping
-else:
-    import decision_summary
-    import improver_eval
-    import planner
-    import schedule as experiment_schedule
-    import search_accounting
-    import search_protocol
-    import signature as window_signature
-    import skill_replay
-    from casebook import search_cases
-    from choice_action import apply_choice
-    from dev_screen import screen_dev
-    from first_tool_action import first_tool_edit
-    from headroom import headroom
-    from loop_evidence import (
-        HTTP_OK,
-        FrozenSplitMismatchError,
-        InvalidExecutionError,
-        check,
-        check_client,
-        check_termination,
-        digest,
-        packet_split,
-        read_run,
-        require_isolated,
-        target,
-    )
-    from priority_action import apply_priority
-    from projection_action import apply_projection
-    from report_delivery import snapshot
-    from semantic_space import apply_semantic
-    from window_action import apply_window, load_space, space_mapping
+from recipe_lab.actions.choice_action import apply_choice
+from recipe_lab.actions.first_tool_action import first_tool_edit
+from recipe_lab.actions.priority_action import apply_priority
+from recipe_lab.actions.projection_action import apply_projection
+from recipe_lab.actions.semantic_space import apply_semantic
+from recipe_lab.actions.window_action import apply_window, load_space, space_mapping
+from recipe_lab.core.loop_evidence import (
+    HTTP_OK,
+    FrozenSplitMismatchError,
+    InvalidExecutionError,
+    check,
+    check_client,
+    check_termination,
+    digest,
+    packet_split,
+    read_run,
+    require_isolated,
+    target,
+)
+from recipe_lab.eval import improver_eval
+from recipe_lab.evidence import decision_summary, skill_replay
+from recipe_lab.evidence import schedule as experiment_schedule
+from recipe_lab.evidence import signature as window_signature
+from recipe_lab.planning import planner
+from recipe_lab.planning.dev_screen import screen_dev
+from recipe_lab.planning.headroom import headroom
+from recipe_lab.report.report_delivery import snapshot
+from recipe_lab.search import search_accounting, search_protocol
+from recipe_lab.search.casebook import search_cases
 
 
 def record_id(row):
@@ -680,12 +649,9 @@ def main(argv=None, *, prog=None):
                     args.parent and args.fast,
                     "--memory selective requires --parent and --fast",
                 )
-                if __package__:
-                    from . import memory as memory_module
-                    from . import search_tree as tree_module
-                else:
-                    import memory as memory_module
-                    import search_tree as tree_module
+                from recipe_lab.search import memory as memory_module
+                from recipe_lab.search import search_tree as tree_module
+
                 tree = tree_module.build(
                     ledger,
                     args.parent,
@@ -707,10 +673,8 @@ def main(argv=None, *, prog=None):
                         *(item for item in extra if item["id"] not in known),
                     ]
         elif args.cmd == "tree":
-            if __package__:
-                from . import search_tree as tree_module
-            else:
-                import search_tree as tree_module
+            from recipe_lab.search import search_tree as tree_module
+
             result = tree_module.build(
                 ledger,
                 args.parent,
@@ -720,12 +684,14 @@ def main(argv=None, *, prog=None):
                 headroom=args.headroom,
             )
         elif args.cmd == "state":
-            if __package__:
-                from . import mode_control, search_state, search_tree as tree_module
-            else:
-                import mode_control
-                import search_state
-                import search_tree as tree_module
+            from recipe_lab.search import (
+                mode_control,
+                search_state,
+            )
+            from recipe_lab.search import (
+                search_tree as tree_module,
+            )
+
             tree = tree_module.build(
                 ledger,
                 args.parent,

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 
 import pytest
-from recipe_lab.attribution import (
+
+from recipe_lab.core.contract import ContractError, OraclePolicy
+from recipe_lab.evidence.attribution import (
     CORRECT,
     DECISION_MISMATCH,
     E1_SIGNAL,
@@ -22,7 +24,6 @@ from recipe_lab.attribution import (
     summarize,
     write_jsonl,
 )
-from recipe_lab.contract import ContractError, OraclePolicy
 from tests.fixtures import (
     ATTRIBUTION_CASES,
     POLICY,

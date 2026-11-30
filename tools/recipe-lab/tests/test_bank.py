@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab.bank import BankEntry, apply_bank, grade, load_bank, write_bank
-from recipe_lab.contract import API_VERSION, ContractError
+
+from recipe_lab.core.contract import API_VERSION, ContractError
+from recipe_lab.evidence.bank import BankEntry, apply_bank, grade, load_bank, write_bank
 
 
 def test_grade_substring_case_insensitive():
@@ -26,7 +27,8 @@ def test_grade_substring_case_insensitive():
 
 def test_grade_mcq_uses_extracted_letter(monkeypatch):
     monkeypatch.setattr(
-        "recipe_lab.bank._MCQ_LETTER", lambda text: "A" if "Option A" in text else None
+        "recipe_lab.evidence.bank._MCQ_LETTER",
+        lambda text: "A" if "Option A" in text else None,
     )
     case = {"grader": "mcq", "expected": "a", "case_id": "c1"}
     assert grade("Option A is correct", case) is True  # expected letter is normalized
@@ -37,7 +39,7 @@ def test_grade_mcq_uses_extracted_letter(monkeypatch):
 
 
 def test_grade_mcq_requires_judge_module(monkeypatch):
-    monkeypatch.setattr("recipe_lab.bank._MCQ_LETTER", None)
+    monkeypatch.setattr("recipe_lab.evidence.bank._MCQ_LETTER", None)
     import builtins
 
     real_import = builtins.__import__
@@ -133,7 +135,7 @@ def test_grade_mcq_with_real_judge():
 
 
 def test_import_judged_converts_rows():
-    from recipe_lab.bank import import_judged
+    from recipe_lab.evidence.bank import import_judged
 
     judged = [
         {
@@ -168,7 +170,7 @@ def test_import_judged_converts_rows():
 
 
 def test_import_judged_rejects_duplicate_task_id():
-    from recipe_lab.bank import import_judged
+    from recipe_lab.evidence.bank import import_judged
 
     judged = [
         {"task_id": "q1", "is_correct": True, "completion": "x"},
@@ -179,7 +181,7 @@ def test_import_judged_rejects_duplicate_task_id():
 
 
 def test_import_judged_rejects_missing_or_unjudged_rows():
-    from recipe_lab.bank import import_judged
+    from recipe_lab.evidence.bank import import_judged
 
     with pytest.raises(ContractError, match="without a task_id"):
         import_judged("m", [{"is_correct": True}])
@@ -265,7 +267,7 @@ def _write_import_spec(tmp_path: Path) -> str:
 
 
 def _write_profile_dev(tmp_path: Path) -> Path:
-    from recipe_lab.profile import results_dirname
+    from recipe_lab.eval.profile import results_dirname
 
     profile_dir = tmp_path / "profile"
     fixtures = {

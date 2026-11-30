@@ -27,9 +27,10 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
-from recipe_lab.agentic_driver import HeaderForwardProxy, task_result_rows
+
 from recipe_lab.cli import main
-from recipe_lab.swebench_judge import JudgeError, parse_report
+from recipe_lab.eval.swebench_judge import JudgeError, parse_report
+from recipe_lab.run.agentic_driver import HeaderForwardProxy, task_result_rows
 
 MOCK_MESSAGE = {
     "id": "msg_mock",

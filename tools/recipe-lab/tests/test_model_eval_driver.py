@@ -5,20 +5,21 @@ import json
 from pathlib import Path
 
 import pytest
+
 from recipe_lab.adapters.router_replay import (
     ReplayFetchError,
     routing_shares_from_replays,
 )
-from recipe_lab.contract import API_VERSION, ContractError, ExperimentSpec
-from recipe_lab.live import paired_stats_from_comparison
-from recipe_lab.model_eval_driver import (
+from recipe_lab.core.contract import API_VERSION, ContractError, ExperimentSpec
+from recipe_lab.eval.model_eval_driver import (
     arm_quality_rates,
     paired_stats_from_judged,
     random_mix_paired_stats,
     run_arm,
     verify_live_model_eval,
 )
-from recipe_lab.verdict import compute_paired_stats
+from recipe_lab.eval.verdict import compute_paired_stats
+from recipe_lab.run.live import paired_stats_from_comparison
 
 BASE_ENDPOINT = "http://127.0.0.1:9001/v1"
 CAND_ENDPOINT = "http://127.0.0.1:9002/v1"
@@ -40,7 +41,7 @@ def _candidate_config(tmp_path, monkeypatch):
     path.write_text("api_version: v1alpha1\n", encoding="utf-8")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     monkeypatch.setattr(
-        "recipe_lab.model_eval_driver.fetch_config_hash",
+        "recipe_lab.eval.model_eval_driver.fetch_config_hash",
         lambda url, **kwargs: {
             "activation_status": "active",
             "source_config_hash": digest,
@@ -386,7 +387,7 @@ def test_run_arm_argv_outputs_and_missing_script(tmp_path, monkeypatch):
         out = Path(argv[argv.index("--out") + 1])
         out.write_text("", encoding="utf-8")
 
-    monkeypatch.setattr("recipe_lab.model_eval_driver._run", fake_run)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver._run", fake_run)
     judged = run_arm(
         python_bin="python",
         model_eval_dir=model_eval_dir,
@@ -452,11 +453,13 @@ def test_verify_live_model_eval_end_to_end(tmp_path, monkeypatch):
     _write_labels(labels_path)
     _, plan = _golden_plan()
     fake, calls = _fake_run_arm(plan)
-    monkeypatch.setattr("recipe_lab.model_eval_driver.run_arm", fake)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.run_arm", fake)
     spec = ExperimentSpec.from_dict(_spec_dict())
     run_cache = tmp_path / "run-cache.json"
     # an empty replay store: R stays unevaluable with the gap named
-    monkeypatch.setattr("recipe_lab.model_eval_driver.fetch_replays", lambda url: [])
+    monkeypatch.setattr(
+        "recipe_lab.eval.model_eval_driver.fetch_replays", lambda url: []
+    )
 
     result = verify_live_model_eval(
         spec=spec,
@@ -593,7 +596,7 @@ def test_verify_live_model_eval_random_mix(tmp_path, monkeypatch):
     _write_labels(labels_path)
     _, plan = _golden_plan()
     fake, _ = _fake_run_arm(plan)
-    monkeypatch.setattr("recipe_lab.model_eval_driver.run_arm", fake)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.run_arm", fake)
     fetch_urls: list[str] = []
 
     def fake_fetch(url):
@@ -606,7 +609,7 @@ def test_verify_live_model_eval_random_mix(tmp_path, monkeypatch):
             for i in range(N_TASKS)
         ]
 
-    monkeypatch.setattr("recipe_lab.model_eval_driver.fetch_replays", fake_fetch)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.fetch_replays", fake_fetch)
     spec_dict = _spec_dict()
     # price the weak model too, so R's expected cost is computable
     spec_dict["cost_basis"]["assumed_pricing"][WEAK] = {
@@ -684,7 +687,7 @@ def test_verify_live_model_eval_random_mix_unknown_model(tmp_path, monkeypatch):
     _write_labels(labels_path)
     _, plan = _golden_plan()
     fake, _ = _fake_run_arm(plan)
-    monkeypatch.setattr("recipe_lab.model_eval_driver.run_arm", fake)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.run_arm", fake)
 
     def fake_fetch(url):
         return [
@@ -692,7 +695,7 @@ def test_verify_live_model_eval_random_mix_unknown_model(tmp_path, monkeypatch):
             for i in range(N_TASKS)
         ]
 
-    monkeypatch.setattr("recipe_lab.model_eval_driver.fetch_replays", fake_fetch)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.fetch_replays", fake_fetch)
     spec_dict = _spec_dict()
     spec_dict["objective"]["constraints"] = [
         {
@@ -740,7 +743,7 @@ def test_verify_live_model_eval_random_mix_replay_gaps(tmp_path, monkeypatch):
     _write_labels(labels_path)
     _, plan = _golden_plan()
     fake, _ = _fake_run_arm(plan)
-    monkeypatch.setattr("recipe_lab.model_eval_driver.run_arm", fake)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.run_arm", fake)
     spec_dict = _spec_dict()
     spec_dict["objective"]["constraints"] = [
         {
@@ -769,13 +772,13 @@ def test_verify_live_model_eval_random_mix_replay_gaps(tmp_path, monkeypatch):
     def broken_fetch(url):
         raise ReplayFetchError("management API returned HTTP 500")
 
-    monkeypatch.setattr("recipe_lab.model_eval_driver.fetch_replays", broken_fetch)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.fetch_replays", broken_fetch)
     fetch_failed = verify_live_model_eval(
         **common, management_endpoint="http://127.0.0.1:8080"
     )
 
     monkeypatch.setattr(
-        "recipe_lab.model_eval_driver.fetch_replays",
+        "recipe_lab.eval.model_eval_driver.fetch_replays",
         lambda url: [{"prompt": "unrelated", "selected_model": "m-a"}],
     )
     no_match = verify_live_model_eval(
@@ -888,7 +891,7 @@ def test_verify_live_model_eval_rewrites_categories_from_labels(tmp_path, monkey
         )
         return judged
 
-    monkeypatch.setattr("recipe_lab.model_eval_driver.run_arm", fake)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.run_arm", fake)
     spec = ExperimentSpec.from_dict(_spec_dict())
     result = verify_live_model_eval(
         spec=spec,
@@ -983,7 +986,7 @@ def test_verify_live_model_eval_candidate_config_guards(tmp_path, monkeypatch):
     def broken(url, **kwargs):
         raise ReplayFetchError("management API returned HTTP 503")
 
-    monkeypatch.setattr("recipe_lab.model_eval_driver.fetch_config_hash", broken)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.fetch_config_hash", broken)
     with pytest.raises(
         ContractError, match="cannot check the candidate router's config"
     ):
@@ -991,7 +994,7 @@ def test_verify_live_model_eval_candidate_config_guards(tmp_path, monkeypatch):
     # the pending test uses the file's own hash: the failure is about the
     # activation status, not a mismatch
     monkeypatch.setattr(
-        "recipe_lab.model_eval_driver.fetch_config_hash",
+        "recipe_lab.eval.model_eval_driver.fetch_config_hash",
         lambda url, **kwargs: {
             "activation_status": "pending",
             "source_config_hash": hashlib.sha256(config_path.read_bytes()).hexdigest(),
@@ -1000,7 +1003,7 @@ def test_verify_live_model_eval_candidate_config_guards(tmp_path, monkeypatch):
     with pytest.raises(ContractError, match="not active"):
         verify_live_model_eval(**common, management_endpoint="http://127.0.0.1:8080")
     monkeypatch.setattr(
-        "recipe_lab.model_eval_driver.fetch_config_hash",
+        "recipe_lab.eval.model_eval_driver.fetch_config_hash",
         lambda url, **kwargs: {
             "activation_status": "active",
             "source_config_hash": "f" * 64,
@@ -1037,7 +1040,7 @@ def test_verify_live_model_eval_empty_arm_is_inconclusive(tmp_path, monkeypatch)
             )
         return judged
 
-    monkeypatch.setattr("recipe_lab.model_eval_driver.run_arm", fake)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.run_arm", fake)
     spec = ExperimentSpec.from_dict(_spec_dict())
     result = verify_live_model_eval(
         spec=spec,
@@ -1067,7 +1070,7 @@ def test_verify_live_model_eval_constraint_not_measurable(tmp_path, monkeypatch)
     _write_labels(labels_path)
     _, plan = _golden_plan()
     fake, _ = _fake_run_arm(plan)
-    monkeypatch.setattr("recipe_lab.model_eval_driver.run_arm", fake)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.run_arm", fake)
     spec_dict = _spec_dict()
     spec_dict["objective"]["constraints"] = [
         {"name": "cheap", "metric": "routed_cost_index", "op": "lte", "bound": 1.0}

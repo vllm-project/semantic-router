@@ -7,7 +7,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import test_schedule
-from recipe_lab import control_map, loop, search_tree
+
+from recipe_lab import loop
+from recipe_lab.search import control_map, search_tree
 
 
 class SearchTreeTest(unittest.TestCase):

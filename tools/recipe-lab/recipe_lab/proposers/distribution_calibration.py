@@ -32,11 +32,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..contract import ContractError
-from ..diagnose import DIAGNOSIS_KIND, percentile
-from ..insights import resolve_insight_refs
-from ..layout import select_recipe
-from . import rule_threshold
+from recipe_lab.core.contract import ContractError
+from recipe_lab.core.layout import select_recipe
+from recipe_lab.evidence.insights import resolve_insight_refs
+from recipe_lab.proposers import rule_threshold
+from recipe_lab.report.diagnose import DIAGNOSIS_KIND, percentile
 
 _ANCHOR_SAFE = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 

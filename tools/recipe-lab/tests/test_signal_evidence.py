@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from recipe_lab import signal_evidence
+from recipe_lab.evidence import signal_evidence
 
 
 def record(**overrides):

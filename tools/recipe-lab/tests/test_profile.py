@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab.bundle import _BASE_PRIVATE_PATTERNS
+
 from recipe_lab.cli import main
-from recipe_lab.contract import API_VERSION, ContractError
-from recipe_lab.model_eval_tasks import load_source_rows
-from recipe_lab.profile import (
+from recipe_lab.core.contract import API_VERSION, ContractError
+from recipe_lab.eval.model_eval_tasks import load_source_rows
+from recipe_lab.eval.profile import (
     PROFILE_SCHEMA,
     _portable_commands,
     _portable_path,
@@ -27,6 +27,7 @@ from recipe_lab.profile import (
     rewrite_task_categories,
     run_profile,
 )
+from recipe_lab.evidence.bundle import _BASE_PRIVATE_PATTERNS
 
 STUB_MULTI = """\
 import argparse, json, os
@@ -366,7 +367,7 @@ def test_run_profile_stub_end_to_end(tmp_path):
         },
     )
     stub_dir = _write_stub_scripts(tmp_path)
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     cases_paths = {
@@ -478,7 +479,7 @@ def test_run_profile_refuses_missing_generation(tmp_path):
         {"calib": CALIB_CASES},
         with_generation=False,
     )
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     with pytest.raises(ContractError, match="generation"):
@@ -497,7 +498,7 @@ def test_run_profile_refuses_missing_generation(tmp_path):
 def test_run_profile_truncation_gate(tmp_path, monkeypatch):
     monkeypatch.setenv("PROFILE_STUB_MODE", "truncate")
     spec_path = _write_profile_spec(tmp_path, {"calib": CALIB_CASES})
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     with pytest.raises(ContractError, match="truncation rate"):
@@ -516,7 +517,7 @@ def test_run_profile_truncation_gate(tmp_path, monkeypatch):
 def test_run_profile_no_answer_gate(tmp_path, monkeypatch):
     monkeypatch.setenv("PROFILE_STUB_MODE", "noanswer")
     spec_path = _write_profile_spec(tmp_path, {"calib": CALIB_CASES})
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     spec = ExperimentSpec.from_yaml(spec_path)
     with pytest.raises(ContractError, match="no-answer rate"):

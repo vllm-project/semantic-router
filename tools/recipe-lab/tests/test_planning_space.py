@@ -5,14 +5,14 @@ import json
 import unittest
 from unittest.mock import patch
 
-from recipe_lab.planning_space import (
+from recipe_lab.actions.window_action import apply_window
+from recipe_lab.planning.planning_space import (
     build_space,
     extract_candidate,
     extract_reference,
     native_edits,
     render_handoff,
 )
-from recipe_lab.window_action import apply_window
 
 ARGS = {"public_model": "public", "strong": "a", "fast": "b"}
 
@@ -62,7 +62,7 @@ class PlanningSpaceTest(unittest.TestCase):
     def test_planner_uses_routing_reference_metadata_without_a_specific_case(self):
         doc = parent()
         with patch(
-            "recipe_lab.planning_space.load_cases",
+            "recipe_lab.planning.planning_space.load_cases",
             return_value=[{"id": "observation"}],
         ):
             space = build_space(doc, **ARGS)
@@ -81,7 +81,7 @@ class PlanningSpaceTest(unittest.TestCase):
         ):
             card["provider_model_id"] = model_id
         with patch(
-            "recipe_lab.planning_space.load_cases",
+            "recipe_lab.planning.planning_space.load_cases",
             return_value=[{"id": "documents", "routing_references": [ref]}],
         ):
             space = build_space(doc, **ARGS)

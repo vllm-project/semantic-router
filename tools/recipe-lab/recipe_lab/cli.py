@@ -30,6 +30,12 @@ Subcommands:
 
 from __future__ import annotations
 
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import argparse
 import hashlib
 import json
@@ -43,37 +49,20 @@ from typing import NoReturn
 
 import yaml
 
-from . import __version__
-from .adapters.router_replay import (
+from recipe_lab import __version__
+from recipe_lab.adapters.router_replay import (
     fetch_replays,
     records_to_cases,
     records_to_rows,
     write_cases,
 )
-from .agentic_bootstrap import (
-    CLIENTS,
-    PROFILE_KIND,
-    bootstrap_agentic_config,
-    profile_from_reports,
-)
-from .agentic_driver import run_driver
-from .attribution import (
-    attribute,
-    load_records,
-    render_markdown,
-    summarize,
-    write_jsonl,
-)
-from .bank import apply_bank, build_bank, import_judged, load_bank, write_bank
-from .bindings import run_bindings
-from .bootstrap import (
+from recipe_lab.authoring.bindings import run_bindings
+from recipe_lab.authoring.bootstrap import (
     DEFAULT_LAMBDAS,
     DEFAULT_LISTENER_PORT,
     run_bootstrap,
 )
-from .bundle import build_bundle
-from .classification import load_classification_source
-from .contract import (
+from recipe_lab.core.contract import (
     DEFAULT_AGENTIC_GATES,
     RUNNABLE_SPLITS,
     ContractError,
@@ -82,7 +71,60 @@ from .contract import (
     check_runnable_split,
     dataset_content_hash,
 )
-from .diagnose import (
+from recipe_lab.core.layout import select_recipe
+from recipe_lab.core.provenance import promotion_candidate, write_run_manifest
+from recipe_lab.eval.model_eval_driver import verify_live_model_eval
+from recipe_lab.eval.model_eval_tasks import (
+    load_source_rows,
+    rows_to_model_eval_tasks,
+    write_tasks,
+)
+from recipe_lab.eval.profile import results_dirname, run_profile
+from recipe_lab.eval.srbench import SrbenchCli, cases_to_srbench_rows
+from recipe_lab.eval.srbench import evaluate as srbench_evaluate
+from recipe_lab.eval.swebench_judge import DEFAULT_JUDGE_COMMAND, judge_run
+from recipe_lab.evidence.attribution import (
+    attribute,
+    load_records,
+    render_markdown,
+    summarize,
+    write_jsonl,
+)
+from recipe_lab.evidence.bank import (
+    apply_bank,
+    build_bank,
+    import_judged,
+    load_bank,
+    write_bank,
+)
+from recipe_lab.evidence.bundle import build_bundle
+from recipe_lab.evidence.insights import (
+    merge_insight_refs,
+    parse_insight_refs,
+    resolve_insight_refs,
+)
+from recipe_lab.evidence.ledger import Ledger, LedgerRecord
+from recipe_lab.evidence.session_attribution import write_session_report
+from recipe_lab.evidence.session_cases import (
+    DEFAULT_DUPLICATE_WARN_PCT,
+    GRANULARITIES,
+    cases_from_replays,
+    load_route_cases,
+)
+from recipe_lab.evidence.splitting import (
+    default_split_rule,
+    load_cases,
+    parse_ratios,
+    split_cases,
+    write_splits,
+)
+from recipe_lab.proposers import (
+    distribution_calibration,
+    rule_threshold,
+    threshold_search,
+)
+from recipe_lab.proposers import session_policy as session_policy_proposer
+from recipe_lab.report.diagnose import (
     DEFAULT_MIN_SAMPLE,
     DEFAULT_RARE_PCT,
     DEFAULT_UTILIZATION_WARN,
@@ -91,14 +133,23 @@ from .diagnose import (
     load_diagnostic_rows,
     write_diagnosis,
 )
-from .insights import merge_insight_refs, parse_insight_refs, resolve_insight_refs
-from .layout import select_recipe
-from .ledger import Ledger, LedgerRecord
-from .live import live_verdict_from_runs, measurements_from_rows, verify_live
-from .model_eval_driver import verify_live_model_eval
-from .model_eval_tasks import load_source_rows, rows_to_model_eval_tasks, write_tasks
-from .next import write_next_context
-from .observe_labels import (
+from recipe_lab.report.next import write_next_context
+from recipe_lab.report.report import render_promotion_draft, write_run_report
+from recipe_lab.report.report_delivery import write_report
+from recipe_lab.run.agentic_bootstrap import (
+    CLIENTS,
+    PROFILE_KIND,
+    bootstrap_agentic_config,
+    profile_from_reports,
+)
+from recipe_lab.run.agentic_driver import run_driver
+from recipe_lab.run.classification import load_classification_source
+from recipe_lab.run.live import (
+    live_verdict_from_runs,
+    measurements_from_rows,
+    verify_live,
+)
+from recipe_lab.run.observe_labels import (
     build_seed_config,
     observe_split,
     seed_config_fingerprint,
@@ -106,7 +157,7 @@ from .observe_labels import (
     write_labels_summary,
     write_seed_config,
 )
-from .observe_lanes import (
+from recipe_lab.run.observe_lanes import (
     OBSERVE_MODEL_NAME,
     build_observation_config,
     observation_config_fingerprint,
@@ -116,13 +167,7 @@ from .observe_lanes import (
     write_lanes,
     write_lanes_summary,
 )
-from .profile import results_dirname, run_profile
-from .proposers import distribution_calibration, rule_threshold, threshold_search
-from .proposers import session_policy as session_policy_proposer
-from .provenance import promotion_candidate, write_run_manifest
-from .report import render_promotion_draft, write_run_report
-from .report_delivery import write_report
-from .runner import (
+from recipe_lab.run.runner import (
     COST_PROXY_METRIC,
     HotReloadSession,
     RunnerEnv,
@@ -136,23 +181,6 @@ from .runner import (
     replay_metric_value,
     routed_cost_index,
 )
-from .session_attribution import write_session_report
-from .session_cases import (
-    DEFAULT_DUPLICATE_WARN_PCT,
-    GRANULARITIES,
-    cases_from_replays,
-    load_route_cases,
-)
-from .splitting import (
-    default_split_rule,
-    load_cases,
-    parse_ratios,
-    split_cases,
-    write_splits,
-)
-from .srbench import SrbenchCli, cases_to_srbench_rows
-from .srbench import evaluate as srbench_evaluate
-from .swebench_judge import DEFAULT_JUDGE_COMMAND, judge_run
 
 
 def _print_json(value: object) -> None:
@@ -2615,14 +2643,14 @@ def cmd_signal_evidence(args: argparse.Namespace) -> int:
     on choice, score or projection signals can be replayed offline. Records
     that did not carry a field are reported as excluded with a reason.
     """
-    from . import signal_evidence
+    from recipe_lab.evidence import signal_evidence
 
     if bool(args.records) == bool(args.management_url):
         _fail("pass exactly one of --records or --management-url")
     if args.records:
         records = signal_evidence.load_records(args.records)
     else:
-        from .adapters.router_replay import fetch_replays
+        from recipe_lab.adapters.router_replay import fetch_replays
 
         records = fetch_replays(args.management_url)
     packet = signal_evidence.normalize(records)
@@ -4466,17 +4494,17 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "suggest-depth":
         # the depth proposal owns its own argparse surface and receipt policy
-        from .bench_depth import main as suggest_depth  # noqa: PLC0415
+        from recipe_lab.eval.bench_depth import main as suggest_depth
 
         return suggest_depth(argv[1:])
     if argv and argv[0] == "draft":
         # the starter draft owns its own argparse surface and receipt policy
-        from .speed_draft import main as draft  # noqa: PLC0415
+        from recipe_lab.authoring.speed_draft import main as draft
 
         return draft(argv[1:], prog="recipe-lab draft")
     if argv and argv[0] == "loop":
         # the development ledger owns its own argparse surface and receipt policy
-        from .loop import main as dev_loop  # noqa: PLC0415
+        from recipe_lab.loop import main as dev_loop
 
         return dev_loop(argv[1:], prog="recipe-lab loop")
     parser = build_parser()

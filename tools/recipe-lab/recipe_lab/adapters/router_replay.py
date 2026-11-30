@@ -62,8 +62,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..contract import ContractError
-from ..session_cases import request_phase_of
+from recipe_lab.core.contract import ContractError
+from recipe_lab.evidence.session_cases import request_phase_of
 
 REPLAYS_PATH = "/api/v1/observability/replays"
 

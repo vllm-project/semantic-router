@@ -7,8 +7,9 @@ from unittest.mock import patch
 
 import test_schedule
 import test_signature
-from recipe_lab.decision_summary import summarize
 from test_loop import get, put
+
+from recipe_lab.evidence.decision_summary import summarize
 
 
 class DecisionReadbackTest(unittest.TestCase):

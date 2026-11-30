@@ -17,15 +17,16 @@ import pytest
 import test_loop as fixtures
 import test_planner
 import yaml
-from recipe_lab.loop_evidence import digest
-from recipe_lab.semantic_depth import (
+from test_planning_probe import sample
+from test_speed_draft import compiled
+
+from recipe_lab.actions.semantic_depth import (
     input_fingerprint,
     propose_threshold,
     score_value,
     threshold_sites,
 )
-from test_planning_probe import sample
-from test_speed_draft import compiled
+from recipe_lab.core.loop_evidence import digest
 from tests.fixtures import DEPTH_FAST, DEPTH_PUBLIC, DEPTH_STRONG, depth_doc
 
 
