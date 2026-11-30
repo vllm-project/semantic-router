@@ -20,7 +20,8 @@ from urllib.parse import quote
 
 import pytest
 import yaml
-from recipe_lab.bootstrap import (
+
+from recipe_lab.authoring.bootstrap import (
     FALLBACK_DECISION_NAME,
     complete_candidate,
     lambda_tag,
@@ -29,9 +30,9 @@ from recipe_lab.bootstrap import (
     validate_config,
 )
 from recipe_lab.cli import main
-from recipe_lab.contract import API_VERSION, ContractError, ExperimentSpec
-from recipe_lab.profile import PROFILE_SCHEMA, results_dirname
-from recipe_lab.runner import RunnerEnv
+from recipe_lab.core.contract import API_VERSION, ContractError, ExperimentSpec
+from recipe_lab.eval.profile import PROFILE_SCHEMA, results_dirname
+from recipe_lab.run.runner import RunnerEnv
 from tests.test_observe_labels import (
     FAKE_ROUTER_TEXT,
     _free_port,

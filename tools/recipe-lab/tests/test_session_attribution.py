@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-from recipe_lab.session_attribution import (
+from recipe_lab.evidence.session_attribution import (
     SESSION_CLASS_LANE_FLAP,
     SESSION_CLASS_SELECTION_FAILED,
     SESSION_CLASS_TOOL_LOOP_INTERRUPTED,

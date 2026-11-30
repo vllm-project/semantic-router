@@ -17,9 +17,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from recipe_lab.cli import main
-from recipe_lab.ledger import Ledger, LedgerRecord
-from recipe_lab.runner import (
+from recipe_lab.evidence.ledger import Ledger, LedgerRecord
+from recipe_lab.run.runner import (
     HotReloadSession,
     RunnerEnv,
     RunnerError,
@@ -286,8 +287,8 @@ def test_same_contract_feeds_replay_then_live(monkeypatch, tmp_path, capsys):
     A run that scored the cases file instead is refused on the same contract.
     """
     from recipe_lab import cli as cli_module
-    from recipe_lab.contract import ContractError, ExperimentSpec
-    from recipe_lab.live import live_verdict_from_runs
+    from recipe_lab.core.contract import ContractError, ExperimentSpec
+    from recipe_lab.run.live import live_verdict_from_runs
     from tests.fixtures import VALID_SPLITS_SPEC
 
     cases = tmp_path / "dev.jsonl"

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from recipe_lab.cli import build_parser, main, verdict_exit_code
 from tests.fixtures import VALID_SPEC, VALID_WORKLOADS_SPEC
 
@@ -78,7 +79,8 @@ def test_plan_accepts_the_v3_multi_workload_contract(tmp_path, capsys):
 def test_observe_lanes_keeps_separate_configs_for_splits_and_retries(
     tmp_path, monkeypatch
 ):
-    from recipe_lab import cli, observe_lanes
+    from recipe_lab import cli
+    from recipe_lab.run import observe_lanes
 
     spec_path = Path(_write_workloads_spec(tmp_path))
     spec = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
@@ -264,7 +266,7 @@ def test_verify_and_live_verdict_reject_transfer_without_final(tmp_path, capsys)
 
 
 def test_ledger_records_carry_the_workload_field(tmp_path):
-    from recipe_lab.ledger import Ledger, LedgerRecord
+    from recipe_lab.evidence.ledger import Ledger, LedgerRecord
 
     ledger = Ledger(tmp_path / "ledger.jsonl")
     stored = ledger.append(

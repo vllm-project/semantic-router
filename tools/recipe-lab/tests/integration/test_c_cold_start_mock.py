@@ -33,10 +33,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from recipe_lab.cli import main
-from recipe_lab.contract import API_VERSION
-from recipe_lab.model_eval_tasks import render_mcq_prompt
-from recipe_lab.observe_lanes import OBSERVE_MODEL_NAME
+from recipe_lab.core.contract import API_VERSION
+from recipe_lab.eval.model_eval_tasks import render_mcq_prompt
+from recipe_lab.run.observe_lanes import OBSERVE_MODEL_NAME
 
 pytestmark = [pytest.mark.integration]
 

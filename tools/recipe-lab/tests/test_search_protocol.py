@@ -7,8 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from recipe_lab import loop, search_protocol
-from recipe_lab.loop_evidence import digest
+from recipe_lab import loop
+from recipe_lab.core.loop_evidence import digest
+from recipe_lab.search import search_protocol
 from tests import test_loop as fixtures
 from tests.test_signature import encode_rows, receipts
 

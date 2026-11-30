@@ -5,9 +5,9 @@ import io
 import shutil
 import unittest
 
-from recipe_lab.improver_eval import METHODS
-from recipe_lab.loop_evidence import digest
-from recipe_lab.schedule import canonical
+from recipe_lab.core.loop_evidence import digest
+from recipe_lab.eval.improver_eval import METHODS
+from recipe_lab.evidence.schedule import canonical
 from tests import test_loop as fixtures
 from tests import test_schedule as scheduling
 from tests import test_signature as prefixes

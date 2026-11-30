@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab.contract import Constraint, ContractError, OraclePolicy
-from recipe_lab.runner import (
+
+from recipe_lab.core.contract import Constraint, ContractError, OraclePolicy
+from recipe_lab.run.runner import (
     RunnerEnv,
     RunnerError,
     RunnerTimeoutError,
@@ -211,7 +212,7 @@ def test_rejected_case_records_exact_evidence_and_no_partial_score(
     import urllib.error
     import urllib.request
 
-    from recipe_lab import runner
+    from recipe_lab.run import runner
 
     cfg = tmp_path / "candidate.yaml"
     cfg.write_text("routing: {}")
@@ -299,7 +300,7 @@ def test_rejected_case_records_exact_evidence_and_no_partial_score(
 def test_restart_prompt_fallback_only_accepts_legacy_dedicated_records(
     tmp_path, monkeypatch, backend, rid, eligible
 ):
-    from recipe_lab import runner
+    from recipe_lab.run import runner
 
     cfg = tmp_path / "candidate.yaml"
     cfg.write_text(
@@ -335,7 +336,7 @@ def test_restart_prompt_fallback_only_accepts_legacy_dedicated_records(
 def test_restart_shared_and_unknown_stores_isolate_repeated_trials(
     tmp_path, monkeypatch, backend
 ):
-    from recipe_lab import runner
+    from recipe_lab.run import runner
 
     cfg = tmp_path / "candidate.yaml"
     cfg.write_text(

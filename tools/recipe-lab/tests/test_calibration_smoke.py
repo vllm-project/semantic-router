@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 import yaml
+
 from recipe_lab.cli import main
 from recipe_lab.proposers import rule_threshold
 from tests.fixtures import pilot_rows_jsonl

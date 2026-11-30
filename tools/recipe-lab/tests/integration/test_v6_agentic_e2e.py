@@ -85,10 +85,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from recipe_lab.adapters.router_replay import fetch_replays, records_to_rows
-from recipe_lab.agentic import session_random_mix_stats
-from recipe_lab.contract import ExperimentSpec
-from recipe_lab.live import verify_live
+from recipe_lab.core.contract import ExperimentSpec
+from recipe_lab.run.agentic import session_random_mix_stats
+from recipe_lab.run.live import verify_live
 
 pytestmark = [pytest.mark.integration]
 
@@ -275,7 +276,7 @@ class RouterArm:
         hf_home: str | None,
         work_dir: Path,
     ) -> None:
-        from recipe_lab.runner import _patch_ports
+        from recipe_lab.run.runner import _patch_ports
 
         self.name = name
         self.work_dir = Path(work_dir)

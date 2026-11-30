@@ -4,7 +4,7 @@ import hashlib
 import json
 import unittest
 
-from recipe_lab.planning_replay import replay_task
+from recipe_lab.planning.planning_replay import replay_task
 
 
 def pair(call, roles, start, end, model="strong"):

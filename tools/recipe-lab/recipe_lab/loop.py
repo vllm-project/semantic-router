@@ -1,5 +1,11 @@
 """A development loop over independently graded, source-bound v0.5 gateway runs."""
 
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import argparse
 import json
 import os
@@ -10,66 +16,32 @@ from pathlib import Path
 
 import yaml
 
-if __package__:
-    from . import (
-        decision_summary,
-        improver_eval,
-        planner,
-        search_accounting,
-        search_protocol,
-        skill_replay,
-    )
-    from . import schedule as experiment_schedule
-    from . import signature as window_signature
-    from .casebook import search_cases
-    from .dev_screen import screen_dev
-    from .first_tool_action import first_tool_edit
-    from .headroom import headroom
-    from .loop_evidence import (
-        HTTP_OK,
-        FrozenSplitMismatchError,
-        InvalidExecutionError,
-        check,
-        check_client,
-        check_runtime_result,
-        check_termination,
-        digest,
-        packet_split,
-        read_run,
-        require_isolated,
-        target,
-    )
-    from .report_delivery import snapshot
-    from .window_action import apply_window, load_space
-else:
-    import decision_summary
-    import improver_eval
-    import planner
-    import schedule as experiment_schedule
-    import search_accounting
-    import search_protocol
-    import signature as window_signature
-    import skill_replay
-    from casebook import search_cases
-    from dev_screen import screen_dev
-    from first_tool_action import first_tool_edit
-    from headroom import headroom
-    from loop_evidence import (
-        HTTP_OK,
-        FrozenSplitMismatchError,
-        InvalidExecutionError,
-        check,
-        check_client,
-        check_runtime_result,
-        check_termination,
-        digest,
-        packet_split,
-        read_run,
-        require_isolated,
-        target,
-    )
-    from report_delivery import snapshot
-    from window_action import apply_window, load_space
+from recipe_lab.actions.first_tool_action import first_tool_edit
+from recipe_lab.actions.window_action import apply_window, load_space
+from recipe_lab.core.loop_evidence import (
+    HTTP_OK,
+    FrozenSplitMismatchError,
+    InvalidExecutionError,
+    check,
+    check_client,
+    check_runtime_result,
+    check_termination,
+    digest,
+    packet_split,
+    read_run,
+    require_isolated,
+    target,
+)
+from recipe_lab.eval import improver_eval
+from recipe_lab.evidence import decision_summary, skill_replay
+from recipe_lab.evidence import schedule as experiment_schedule
+from recipe_lab.evidence import signature as window_signature
+from recipe_lab.planning import planner
+from recipe_lab.planning.dev_screen import screen_dev
+from recipe_lab.planning.headroom import headroom
+from recipe_lab.report.report_delivery import snapshot
+from recipe_lab.search import search_accounting, search_protocol
+from recipe_lab.search.casebook import search_cases
 
 
 def record_id(row):
