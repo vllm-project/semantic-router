@@ -102,6 +102,49 @@ func TestPopulateEvalModelSelectionDoesNotInventFirstRecommendedModel(t *testing
 	}
 }
 
+func TestPopulateEvalModelSelectionReportsTheDefaultModelFallback(t *testing.T) {
+	service := &ClassificationService{config: &config.RouterConfig{BackendModels: config.BackendModels{DefaultModel: "fake-small"}}}
+	response := &EvalResponse{Recipe: "default"}
+	service.populateEvalModelSelection(response, intentSignalInput{}, nil, nil)
+
+	if response.SelectedModel != "fake-small" || response.SelectionStatus != EvalSelectionFallback {
+		t.Fatalf("unmatched request selection = %+v", response)
+	}
+	encoded, err := json.Marshal(response)
+	if err != nil ||
+		!strings.Contains(string(encoded), `"selected_model":"fake-small"`) ||
+		!strings.Contains(string(encoded), `"selection_status":"fallback"`) {
+		t.Fatalf("fallback selection missing from API response: %s (%v)", encoded, err)
+	}
+}
+
+// A decision result without a matched decision takes the same default-model
+// path as no decision result at all.
+func TestPopulateEvalModelSelectionFallsBackWhenNoDecisionMatches(t *testing.T) {
+	service := &ClassificationService{config: &config.RouterConfig{BackendModels: config.BackendModels{DefaultModel: "fake-small"}}}
+	response := &EvalResponse{Recipe: "default"}
+	service.populateEvalModelSelection(
+		response,
+		intentSignalInput{},
+		&decision.DecisionResult{Decision: nil},
+		nil,
+	)
+
+	if response.SelectedModel != "fake-small" || response.SelectionStatus != EvalSelectionFallback {
+		t.Fatalf("unmatched decision selection = %+v", response)
+	}
+}
+
+func TestPopulateEvalModelSelectionWithoutADefaultModelStaysUnavailable(t *testing.T) {
+	service := &ClassificationService{config: &config.RouterConfig{}}
+	response := &EvalResponse{Recipe: "default"}
+	service.populateEvalModelSelection(response, intentSignalInput{}, nil, nil)
+
+	if response.SelectedModel != "" || response.SelectionStatus != EvalSelectionUnavailable {
+		t.Fatalf("missing providers.defaults.model invented a selection: %+v", response)
+	}
+}
+
 func TestPreviewContextValidatesAndPassesProtectionFacts(t *testing.T) {
 	for _, identity := range []string{strings.Repeat("a", 1025), "invalid\nidentity"} {
 		_, err := (IntentRequest{Text: "test", PreviewContext: &PreviewContext{SessionID: identity}}).resolveSignalInput()

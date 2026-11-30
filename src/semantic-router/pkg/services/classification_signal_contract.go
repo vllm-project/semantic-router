@@ -100,7 +100,11 @@ func (s *ClassificationService) populateEvalModelSelection(
 	decisionResult *decision.DecisionResult,
 	previewContext *PreviewContext,
 ) {
-	if response == nil || decisionResult == nil || decisionResult.Decision == nil {
+	if response == nil {
+		return
+	}
+	if decisionResult == nil || decisionResult.Decision == nil {
+		s.populateEvalFallbackModelSelection(response)
 		return
 	}
 	selector := s.evalModelSelectorSnapshot()
@@ -130,6 +134,22 @@ func (s *ClassificationService) populateEvalModelSelection(
 	response.SelectionReason = selection.Reason
 	response.SelectionProvenance = selection.Provenance
 	response.SelectionTrace = selection.MultiFactor
+}
+
+// populateEvalFallbackModelSelection reports where an unmatched request goes.
+// The live router sends it to providers.defaults.model, so the preview names
+// that model with the fallback selection status instead of leaving the
+// selection undetermined.
+func (s *ClassificationService) populateEvalFallbackModelSelection(response *EvalResponse) {
+	_, runtimeConfig := s.runtimeSnapshot()
+	if runtimeConfig == nil || strings.TrimSpace(runtimeConfig.DefaultModel) == "" {
+		response.SelectionStatus = EvalSelectionUnavailable
+		response.SelectionReason = "no decision matched and no providers.defaults.model is configured"
+		return
+	}
+	response.SelectedModel = runtimeConfig.DefaultModel
+	response.SelectionStatus = EvalSelectionFallback
+	response.SelectionReason = "no decision matched; the request falls back to providers.defaults.model"
 }
 
 func evalDecisionCategory(matchedRules []string) string {
