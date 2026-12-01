@@ -28,7 +28,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -153,6 +155,67 @@ func TestDeploymentWaitsForMountedConfiguration(t *testing.T) {
 	r, sr := deploymentConfigTestRouter(t)
 	if err := r.reconcileDeployment(context.Background(), sr, GatewayModeStandalone); err == nil {
 		t.Fatal("missing mounted configuration must not produce an unversioned deployment")
+	}
+}
+
+func TestImageUpgradeUsesStrategyForMountedModelClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		existing string
+		enabled  bool
+		access   corev1.PersistentVolumeAccessMode
+		want     appsv1.DeploymentStrategyType
+	}{
+		{name: "external exclusive claim", existing: "external", enabled: true, access: corev1.ReadWriteOncePod, want: appsv1.RecreateDeploymentStrategyType},
+		{name: "managed exclusive claim", enabled: true, access: corev1.ReadWriteOncePod, want: appsv1.RecreateDeploymentStrategyType},
+		{name: "shared claim", existing: "external", enabled: true, access: corev1.ReadWriteMany},
+		{name: "node-scoped single writer", enabled: true, access: corev1.ReadWriteOnce},
+		{name: "missing external claim", existing: "external", enabled: true},
+		{name: "ephemeral storage", existing: "external", access: corev1.ReadWriteOncePod},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, sr := deploymentConfigTestRouter(t)
+			sr.Spec.Persistence.Enabled = ptr.To(tc.enabled)
+			sr.Spec.Persistence.ExistingClaim = tc.existing
+			sr.Spec.Image.Repository = "example.invalid/router"
+			sr.Spec.Image.Tag = "v1"
+			if tc.access != "" {
+				claimName := sr.Name + "-models"
+				if tc.existing != "" {
+					claimName = tc.existing
+				}
+				claim := &corev1.PersistentVolumeClaim{
+					ObjectMeta: metav1.ObjectMeta{Name: claimName, Namespace: sr.Namespace},
+					Spec:       corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{tc.access}},
+				}
+				if err := r.Create(context.Background(), claim); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := reconcileDeploymentConfigTest(t, r, sr, GatewayModeStandalone)
+			if before.Spec.Strategy.Type != tc.want || before.Spec.Strategy.RollingUpdate != nil {
+				t.Fatalf("initial strategy = %+v, want type %q with no explicit rolling parameters", before.Spec.Strategy, tc.want)
+			}
+			// Model a Deployment created before the Operator selected a strategy for the claim.
+			before.Spec.Strategy = appsv1.DeploymentStrategy{
+				Type: appsv1.RollingUpdateDeploymentStrategyType,
+				RollingUpdate: &appsv1.RollingUpdateDeployment{
+					MaxSurge: ptr.To(intstr.FromString("25%")), MaxUnavailable: ptr.To(intstr.FromString("25%")),
+				},
+			}
+			if err := r.Update(context.Background(), before); err != nil {
+				t.Fatal(err)
+			}
+
+			sr.Spec.Image.Tag = "v2"
+			after := reconcileDeploymentConfigTest(t, r, sr, GatewayModeStandalone)
+			if after.Spec.Strategy.Type != tc.want || after.Spec.Strategy.RollingUpdate != nil {
+				t.Fatalf("strategy = %+v, want type %q with no explicit rolling parameters", after.Spec.Strategy, tc.want)
+			}
+			if image := after.Spec.Template.Spec.Containers[0].Image; image != "example.invalid/router:v2" {
+				t.Fatalf("image = %s, want the requested image tag", image)
+			}
+		})
 	}
 }
 

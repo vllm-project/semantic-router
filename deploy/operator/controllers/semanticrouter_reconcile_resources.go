@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
@@ -112,6 +113,9 @@ func (r *SemanticRouterReconciler) reconcilePVC(ctx context.Context, sr *vllmv1a
 func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
 	deployment := r.generateDeployment(sr, gatewayMode)
 	hpaEnabled := sr.Spec.Autoscaling.Enabled != nil && *sr.Spec.Autoscaling.Enabled
+	if err := r.setDeploymentStrategyForClaims(ctx, deployment); err != nil {
+		return err
+	}
 	if err := r.annotateDeploymentConfig(ctx, sr, deployment); err != nil {
 		return err
 	}
@@ -161,6 +165,29 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 		})
 	}
 
+	return nil
+}
+
+func (r *SemanticRouterReconciler) setDeploymentStrategyForClaims(ctx context.Context, deployment *appsv1.Deployment) error {
+	for _, volume := range deployment.Spec.Template.Spec.Volumes {
+		if volume.PersistentVolumeClaim == nil {
+			continue
+		}
+		key := types.NamespacedName{Namespace: deployment.Namespace, Name: volume.PersistentVolumeClaim.ClaimName}
+		var claim corev1.PersistentVolumeClaim
+		if err := r.Get(ctx, key, &claim); err != nil {
+			if errors.IsNotFound(err) {
+				// A referenced claim may be provisioned after the Deployment.
+				continue
+			}
+			return fmt.Errorf("read PVC %s for Deployment strategy: %w", key, err)
+		}
+		if slices.Contains(claim.Spec.AccessModes, corev1.ReadWriteOncePod) {
+			// The old Pod must release this claim before the replacement starts.
+			deployment.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
+			break
+		}
+	}
 	return nil
 }
 

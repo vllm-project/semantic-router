@@ -214,6 +214,12 @@ Read status conditions before inspecting generated pods. They distinguish an
 invalid CR, unresolved backend or Gateway, storage failure, and rollout
 failure more clearly than pod readiness alone.
 
+For a Router using a `ReadWriteOncePod` model claim, the Operator selects the
+Deployment's `Recreate` strategy. The old Pod exits before the replacement can
+use the claim, so a single-replica Router is unavailable during the switch.
+Use one replica with this access mode. Shared model claims use Kubernetes'
+default rolling update strategy.
+
 ## Remove a development install
 
 Delete test `SemanticRouter` resources before removing the controller. Remove
