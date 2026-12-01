@@ -91,9 +91,9 @@ func testStandaloneHelmUpgrade(ctx context.Context, client *kubernetes.Clientset
 func upgradeStandaloneRouter(ctx context.Context, client *kubernetes.Clientset, deployer *helm.Deployer, release helm.InstallOptions) error {
 	const component = "app.kubernetes.io/component"
 	deployments := client.AppsV1().Deployments(release.Namespace)
-	installed, err := deployments.Get(ctx, release.ReleaseName, metav1.GetOptions{})
-	if err != nil {
-		return err
+	installed, lookupErr := deployments.Get(ctx, release.ReleaseName, metav1.GetOptions{})
+	if lookupErr != nil {
+		return lookupErr
 	}
 	if installed.Spec.Selector.MatchLabels[component] != "router" {
 		if installed.Spec.Template.Labels[component] != "router" {
