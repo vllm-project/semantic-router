@@ -75,6 +75,19 @@ Create a separate values file for environment-specific endpoints, images,
 resources, Secret references, storage classes, and ingress. Avoid editing
 `values.yaml` for one cluster.
 
+## Model storage
+
+Fresh installs leave `persistence.storageClassName` empty so Kubernetes can
+select the cluster's default StorageClass. Set it to a class name to choose
+one explicitly, or `"-"` to request storage without a class. Set
+`persistence.existingClaim` to mount a separately managed PVC instead.
+
+On upgrades, an empty setting preserves the existing model PVC's class,
+including an explicit empty class. Helm needs permission to get that PVC.
+Offline rendering cannot look up the claim; supply its current class
+explicitly, or `"-"` for a claim without a class. Changing this setting does
+not migrate an existing volume to another StorageClass.
+
 ## Grafana Live behind an external proxy
 
 If a proxy forwards an internal `Host` while the browser sends the public
@@ -186,7 +199,11 @@ shows. After resolving chart dependencies, run them directly:
 ```bash
 .venv-agent/bin/python -m unittest discover -s deploy/helm -p test_grafana_live.py -v
 .venv-agent/bin/python -m unittest discover -s deploy/helm -p test_data_volume.py -v
+.venv-agent/bin/python -m unittest discover -s deploy/helm -p test_model_storage.py -v
 ```
+
+The model-storage tests use real Helm rendering and a loopback Kubernetes API
+fixture for upgrade lookups. They do not test PV binding or provisioning.
 
 When a chart value changes, update `values.yaml`, `values.schema.json`, the
 affected templates, and the generated
