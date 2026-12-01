@@ -64,6 +64,7 @@ global:
         provider: systemone
         endpoint: https://systemone.example.com/v1/systemone
         model: vllm-sr/d3-ultra
+        schema: vllm-sr/5.0
         auth: {api_key_env: SYSTEMONE_API_KEY}
         timeout_ms: 1500
     system:
@@ -80,7 +81,7 @@ intended device, the dev cases still preview to the intended decisions, and
 `routing_latency_ms` moved the way you wanted. The engine arguments
 (`vllm-sr serve --max-num-seqs`, `--max-num-batched-tokens`,
 `--batch-window-ms`, `--dtype`, `-dp N`) tune throughput; see
-[Choose a model, size and hardware](https://vllm-sr.ai/docs/model-runtime/choose-a-model).
+[Choose a model, size and hardware](https://vllm-sr.ai/docs/model-runtime/get-started/choose-a-model).
 
 ## Tune the recipe
 
@@ -143,7 +144,7 @@ report.json` writes the quality, usage, latency and limitations.
   before you read the hash and plan; it changes the user's stack, so ask
   unless the user already allowed changes to it. Restore the previous value
   after the run when the user wants the trace off. Without it the run fails
-  with `Frozen runtime identity verification failed`.
+  with `Router withheld its receipts`.
 - `capability_only` permits unknown prices and so proves no savings; priced
   runs need complete `prices` on registered targets.
 - Repeating the same idempotency key returns the same run without new model

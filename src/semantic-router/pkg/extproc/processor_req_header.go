@@ -10,7 +10,9 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
 )
@@ -19,17 +21,36 @@ import (
 func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_RequestHeaders, ctx *RequestContext) (*ext_proc.ProcessingResponse, error) {
 	ctx.StartTime = time.Now()
 
-	span := startRequestHeaderSpan(v, ctx)
-
-	// The skip-processing opt-out would bypass a listener's model allow-list,
-	// so a restricted listener does not honor it.
-	method, path := captureRequestHeaders(v, ctx, r.skipProcessingEnabled() && ctx.ListenerModels == nil)
+	// The skip-processing opt-out would bypass a listener's model allow-list
+	// and an entrypoint's client keys, so a restricted listener and a
+	// configuration with client keys do not honor it.
+	method, path := captureRequestHeaders(v, ctx, r.skipProcessingEnabled() && ctx.ListenerModels == nil && !r.clientKeysRequired())
+	clientTarget := path
+	// A path under the listener's API prefix is read as the API's own path.
+	if canonical := r.apiRequestTarget(ctx, path); canonical != path {
+		ctx.Headers[":path"] = canonical
+		path = canonical
+	}
 	r.captureDelegatedCredential(ctx)
+	r.captureCallerCredential(ctx)
 	if r.Config != nil {
 		ctx.sessionIDHeaders = r.Config.Headers.SessionIDHeaderNames()
+		ctx.identity = r.Config.Authz.Identity
 	}
 	r.gateDebugHeaders(ctx)
+	// A request without trace context joins its agent run's trace.
+	run := r.requestTraceRun(ctx)
+	ctx.TraceContext = tracing.WithRunParent(tracing.ExtractTraceContext(ctx.TraceContext, ctx.Headers), run)
+	span := startRequestHeaderSpan(v, ctx)
+	if run.SessionID != "" {
+		span.SetAttributes(run.Attributes()...)
+	}
 	setRequestHeaderSpanAttributes(span, ctx, method, path)
+	// The listener's grant reads the path the client sent, before the
+	// skip-processing opt-out and before any phase rewrites it.
+	if rejected := r.listenerPathRejection(method, clientTarget, ctx); rejected != nil {
+		return rejected, nil
+	}
 	if rejected := r.benchmarkConfigPrecondition(ctx); rejected != nil {
 		return rejected, nil
 	}
@@ -52,7 +73,7 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	// also short-circuit in the no-op path.
 	if ctx.SkipProcessing {
 		detectStreamingExpectation(ctx)
-		mutation := buildLooperInternalHeaderRemovalMutation()
+		mutation := buildLooperInternalHeaderRemovalMutation(ctx.identity)
 		r.appendDelegatedCredentialRemoval(mutation)
 		mutation.RemoveHeaders = append(mutation.RemoveHeaders, r.protectionReleaseHeaderForRemoval()...)
 		// Per-user keys reach a provider only as its credential, which a
@@ -61,6 +82,8 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		if isAzureOpenAIPath(path) {
 			mutation.RemoveHeaders = append(mutation.RemoveHeaders, azureAPIKeyHeader)
 		}
+		// No later reply sets a provider path for a skipped request.
+		forwardAPIPath(mutation, clientTarget, path)
 		response := newContinueRequestHeadersResponse(mutation)
 		if requestCarriesHeader(v, headers.VSRRouteModel) {
 			// A caller-supplied route key may have selected a provider route
@@ -87,14 +110,43 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	if requiresBody && v.RequestHeaders.GetEndOfStream() {
 		return r.rejectBodylessInferenceRequest(ctx), nil
 	}
-	mutation := buildIdentityEncodingRequestMutation()
+	mutation := buildIdentityEncodingRequestMutation(ctx.identity)
 	r.appendDelegatedCredentialRemoval(mutation)
 	mutation.RemoveHeaders = append(mutation.RemoveHeaders, r.protectionReleaseHeaderForRemoval()...)
 	if isAzureOpenAIPath(path) {
 		// The Azure client key authenticates to the Router, never to a provider.
 		mutation.RemoveHeaders = append(mutation.RemoveHeaders, azureAPIKeyHeader)
 	}
+	// The request-body reply sets the provider's path over this one. Setting
+	// it here too keeps the prefix from the upstream whichever reply follows.
+	forwardAPIPath(mutation, clientTarget, path)
 	return newContinueRequestHeadersResponse(mutation), nil
+}
+
+// apiRequestTarget is path as the API the request asks for answers it: under
+// the prefixes of the listener the request arrived on where the session knows
+// them, else under any listener's.
+func (r *OpenAIRouter) apiRequestTarget(ctx *RequestContext, path string) string {
+	if ctx != nil && ctx.APIPath != nil {
+		return config.PrefixedRequestTarget(path, ctx.APIPath)
+	}
+	if r.Config == nil {
+		return path
+	}
+	return r.Config.APIRequestTarget(path)
+}
+
+// forwardAPIPath makes a request-header reply forward the API's own path when
+// the client sent it under a listener's API prefix. The request-body reply
+// sets the provider's path, but a reply that sets none would leave the
+// gateway forwarding the prefix, which no provider serves.
+func forwardAPIPath(mutation *ext_proc.HeaderMutation, clientTarget, apiTarget string) {
+	if apiTarget == clientTarget {
+		return
+	}
+	mutation.SetHeaders = append(mutation.SetHeaders, &core.HeaderValueOption{Header: &core.HeaderValue{
+		Key: ":path", RawValue: []byte(apiTarget),
+	}})
 }
 
 func startRequestHeaderSpan(
@@ -117,6 +169,11 @@ func startRequestHeaderSpan(
 		trace.WithSpanKind(trace.SpanKindServer),
 	)
 	ctx.TraceContext = spanCtx
+	// Internal hops charge auxiliary calls to the inherited parent meter;
+	// their own replay records defer generation costs to that parent too.
+	if ctx.Hop == nil {
+		ctx.TraceContext, ctx.ModelCallMeter = modelservice.WithRequestMeter(spanCtx)
+	}
 	ctx.RequestSpan = span
 	return span
 }
@@ -243,7 +300,7 @@ func extractHeaderValue(header interface {
 	return headerValue
 }
 
-func buildIdentityEncodingRequestMutation() *ext_proc.HeaderMutation {
+func buildIdentityEncodingRequestMutation(identity config.IdentityConfig) *ext_proc.HeaderMutation {
 	return &ext_proc.HeaderMutation{
 		SetHeaders: []*core.HeaderValueOption{{
 			Header: &core.HeaderValue{
@@ -251,7 +308,7 @@ func buildIdentityEncodingRequestMutation() *ext_proc.HeaderMutation {
 				Value: "identity",
 			},
 		}},
-		RemoveHeaders: providerBoundRemovals(),
+		RemoveHeaders: providerBoundRemovals(identity),
 	}
 }
 

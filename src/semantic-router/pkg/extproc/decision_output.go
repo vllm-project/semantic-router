@@ -3,6 +3,7 @@ package extproc
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
@@ -14,6 +15,11 @@ import (
 // imagesGenerationsPath is the Images API entry: its requests are routed on
 // their prompt and answered with the image an image decision's model generates.
 const imagesGenerationsPath = "/v1/images/generations"
+
+// audioSpeechPath is the Speech API entry. Unlike images, it is not gated on
+// a decision output kind: a backend that cannot speak fails closed with
+// unsupported_capability.
+const audioSpeechPath = "/v1/audio/speech"
 
 // applyDecisionOutput adds the operation the selected decision's output
 // contract produces to the request before its candidates are qualified, so a
@@ -27,7 +33,14 @@ func (r *OpenAIRouter) applyDecisionOutput(ctx *RequestContext) error {
 	}
 	decision, request := ctx.VSRSelectedDecision, ctx.SemanticRequest
 	if ctx.SourceFormat == llmprotocol.OpenAIImagesV1 {
-		return applyImagesEntryDecision(ctx, decision, request)
+		return r.applyImagesEntryDecision(ctx, decision, request)
+	}
+	client := ctx.SourceFormat
+	if client == "" {
+		client = llmprotocol.OpenAIChatV1
+	}
+	if err := r.refuseUnreturnableRatings(ctx, decision, client); err != nil {
+		return err
 	}
 	if !decision.Output.GeneratesImages() {
 		return nil
@@ -36,13 +49,9 @@ func (r *OpenAIRouter) applyDecisionOutput(ctx *RequestContext) error {
 		return refuseDecisionOutput(ctx, decision, llmprotocol.ErrorInvalidRequest, "image_generation_forbidden",
 			"the matched route answers with a generated image, and the request's tool_choice none forbids the image_generation operation")
 	}
-	client := ctx.SourceFormat
-	if client == "" {
-		client = llmprotocol.OpenAIChatV1
-	}
 	if supported, ok := r.codecCapabilitiesForFormat(client); !ok || !supported.Supports(llmprotocol.CapabilityImageGeneration) {
 		return refuseDecisionOutput(ctx, decision, llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
-			fmt.Sprintf("the matched route answers with a generated image, which the %s API cannot return; call the Responses API or the Images API", clientAPIName(client)))
+			fmt.Sprintf("the matched route answers with a generated image, which the %s API cannot return; call the Responses API or the Images API", client.APIName()))
 	}
 	if selection.ApplyDecisionOutput(request, decision) {
 		request.Generation++
@@ -52,17 +61,47 @@ func (r *OpenAIRouter) applyDecisionOutput(ctx *RequestContext) error {
 
 // applyImagesEntryDecision admits an Images API request only to a decision
 // that generates images. The image is the only answer the Images API returns,
-// so the request forces the image_generation operation on any model.
-func applyImagesEntryDecision(ctx *RequestContext, decision *config.Decision, request *llmprotocol.Request) error {
+// so the request forces the image_generation operation on any model. One
+// Responses call generates one image, so n above 1 needs one of the decision's
+// models on a wire that takes n, which only the Images API does.
+func (r *OpenAIRouter) applyImagesEntryDecision(ctx *RequestContext, decision *config.Decision, request *llmprotocol.Request) error {
 	if !decision.Output.GeneratesImages() {
 		failure := routingFailureImageRouteRequired
 		return refuseDecisionOutput(ctx, decision, failure.category, failure.code, failure.message)
+	}
+	severalImages := llmprotocol.Capabilities(llmprotocol.CapabilityImageGeneration, llmprotocol.CapabilityMultipleCandidates)
+	generatesSeveral := func(ref config.ModelRef) bool { return r.modelCanServeCapabilities(ref.Model, severalImages) }
+	if request.CandidateCount != nil && *request.CandidateCount > 1 && len(decision.ModelRefs) > 0 && !slices.ContainsFunc(decision.ModelRefs, generatesSeveral) {
+		// The decision's request_params can cap or drop n before any model sees it.
+		effective, err := selection.EffectiveCandidateRequest(request, decision)
+		if err != nil {
+			return err
+		}
+		if n := effective.CandidateCount; n != nil && *n > 1 {
+			return refuseDecisionOutput(ctx, decision, llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
+				"n above 1 needs a model on the Images API; a Responses API model generates one image per call")
+		}
 	}
 	if request.ToolChoice.Name == "" && (request.ToolChoice.Mode == "" || request.ToolChoice.Mode == llmprotocol.ToolChoiceAuto) {
 		request.ToolChoice = llmprotocol.ToolChoice{Mode: llmprotocol.ToolChoiceImageGeneration}
 		request.Generation++
 	}
 	return nil
+}
+
+// refuseUnreturnableRatings refuses, before any model is called, a ratings
+// run whose answer, one choice per candidate model, the client's API cannot
+// carry.
+func (r *OpenAIRouter) refuseUnreturnableRatings(ctx *RequestContext, decision *config.Decision, client llmprotocol.WireFormat) error {
+	if !r.shouldUseLooper(decision) || decision.Algorithm.Type != config.DecisionAlgorithmRatings {
+		return nil
+	}
+	if supported, ok := r.codecCapabilitiesForFormat(client); ok && supported.Supports(llmprotocol.CapabilityMultipleCandidates) {
+		return nil
+	}
+	logRoutingFailure(ctx, "decision_output_refused", "unsupported_capability", fmt.Errorf("decision %q runs ratings", decision.Name))
+	return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
+		fmt.Sprintf("the matched route answers with one choice per candidate model, which the %s API cannot return; call the Chat Completions API", clientAPIName(client)), nil)
 }
 
 // imagesEntryRejection refuses an Images API request that reached no decision
@@ -100,6 +139,8 @@ func clientAPIName(format llmprotocol.WireFormat) string {
 		return "Chat Completions"
 	case llmprotocol.AnthropicMessagesV1:
 		return "Anthropic Messages"
+	case llmprotocol.OpenAIResponsesV1:
+		return "Responses"
 	default:
 		return string(format)
 	}

@@ -7,6 +7,9 @@ description: Define isolated routing policies that share provider models and pla
 
 ## Overview
 
+To start from a use case, [browse the maintained Recipes](/recipes) for
+copyable configurations, backend requirements, and decision-model evidence.
+
 A recipe is a complete routing-policy boundary. It owns the evidence and
 control flow used for one objective: signals, projections, decisions, routing
 strategy, selection or looper algorithms, and route-local plugins.
@@ -49,7 +52,7 @@ recipes:
     signals:
       pii:
         - name: sensitive-input
-          threshold: 0.5
+          predicate: {gte: 0.5}
     decisions:
       - name: local-sensitive-route
         description: Keep detected PII on the local backend.
@@ -85,7 +88,7 @@ definition.
 | --- | --- |
 | Signals and their thresholds | Provider models and backend endpoints |
 | Projections and dependency graph | Model facts on `providers.models` |
-| Decisions, priorities, and routing strategy | Shared classifier and embedding assets |
+| Decisions, priorities, and routing strategy | The Router's decision and embedding models |
 | Selection and looper policy | API, identity, observability, and transport settings |
 | Route-local plugins | External stores and integration services |
 | Cache, replay, learning, session, and metric namespaces | Model files and service connections |

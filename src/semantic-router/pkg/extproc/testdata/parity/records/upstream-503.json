@@ -60,6 +60,8 @@
             "x-user-vertex-ai-key",
             "x-vsr-bench-expected-config-hash",
             "x-vsr-bench-max-inference-calls",
+            "x-vsr-budget-remaining",
+            "x-vsr-budget-scope",
             "x-vsr-cache-control",
             "x-vsr-compression-control",
             "x-vsr-config-hash",
@@ -72,6 +74,7 @@
             "x-vsr-kv-cache-id",
             "x-vsr-kv-mapper-id",
             "x-vsr-kv-source-pod",
+            "x-vsr-listener",
             "x-vsr-memory",
             "x-vsr-outcome-principal",
             "x-vsr-outcome-source",
@@ -127,7 +130,13 @@
             }
           ],
           "remove": [
+            "api-key",
+            "api-subscription-key",
+            "chatgpt-account-id",
             "content-length",
+            "ocp-apim-subscription-key",
+            "x-api-key",
+            "x-goog-api-key",
             "x-user-anthropic-key",
             "x-user-azure-openai-key",
             "x-user-bedrock-key",
@@ -187,6 +196,10 @@
             {
               "name": "x-vsr-selected-model",
               "value": "general-large"
+            },
+            {
+              "name": "x-vsr-replay-id",
+              "value": "<volatile>"
             }
           ]
         }
@@ -298,6 +311,10 @@
       {
         "name": "x-vsr-selected-model",
         "value": "general-large"
+      },
+      {
+        "name": "x-vsr-replay-id",
+        "value": "<volatile>"
       },
       {
         "name": "content-type",

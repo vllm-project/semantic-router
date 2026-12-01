@@ -18,6 +18,8 @@
             "x-user-vertex-ai-key",
             "x-vsr-bench-expected-config-hash",
             "x-vsr-bench-max-inference-calls",
+            "x-vsr-budget-remaining",
+            "x-vsr-budget-scope",
             "x-vsr-cache-control",
             "x-vsr-compression-control",
             "x-vsr-config-hash",
@@ -30,6 +32,7 @@
             "x-vsr-kv-cache-id",
             "x-vsr-kv-mapper-id",
             "x-vsr-kv-source-pod",
+            "x-vsr-listener",
             "x-vsr-memory",
             "x-vsr-outcome-principal",
             "x-vsr-outcome-source",
@@ -62,7 +65,7 @@
   },
   {
     "immediateResponse": {
-      "bodyText": "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"model_not_found\",\"message\":\"the requested model is not available\",\"param\":null}}",
+      "bodyText": "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"model_not_found\",\"message\":\"The model `vllm-sr/flow` does not exist or you do not have access to it.\",\"param\":null}}",
       "headers": {
         "setHeaders": [
           {
@@ -92,7 +95,7 @@
         ]
       },
       "status": {
-        "code": "BadRequest"
+        "code": "NotFound"
       }
     }
   }

@@ -59,6 +59,7 @@ export type BoolExprNode =
       type: 'signal_ref'
       signalType: string
       signalName: string
+      /** Condition qualifiers written in the reference, such as label or predicate. */
       fields?: DSLFieldObject
       pos: ASTPosition
     }
@@ -179,6 +180,8 @@ export interface ASTTestBlockDecl {
 }
 
 export interface ASTEntrypointDecl {
+  reviewModel?: string
+  memoryModel?: string
   modelNames: string[]
   recipe: string
   pos: ASTPosition
@@ -258,10 +261,14 @@ export interface DeployProgress {
   message: string
 }
 
+/** How a saved deployment reached the running Router. */
+export type DeployOutcome = 'reloaded' | 'reload-unknown' | 'restart-required' | 'persisted'
+
 export interface DeployResult {
   status: 'success' | 'error'
   version?: string
   message: string
+  outcome?: DeployOutcome
   /** The Router's warnings about the deployed configuration. */
   warnings?: RouterConfigWarning[]
 }

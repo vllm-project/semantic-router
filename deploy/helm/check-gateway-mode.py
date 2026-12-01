@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -137,6 +138,47 @@ def check_extproc(chart: str) -> None:
     assert service_ports(documents, f"{ROUTER}-headless") == {"grpc": (50051, 50051)}
 
 
+def check_extproc_grpc_tls(chart: str) -> None:
+    # kubelet's native gRPC probe speaks plaintext, so a TLS ext_proc listener
+    # refuses it: the startup check fails until the container is killed, and a
+    # readiness check keeps the Pod out of Service traffic. The Operator
+    # answers the same listener with a TCP probe.
+    container = router_container(
+        render(chart, {"args": ["--secure=true"]}, "gateway.mode=extproc")
+    )
+    assert probe_targets(container) == {
+        "startupProbe": {"tcpSocket": {"port": 50051}},
+        "livenessProbe": {"tcpSocket": {"port": 50051}},
+        "readinessProbe": {"tcpSocket": {"port": 50051}},
+    }, probe_targets(container)
+
+    # The Router's own flag syntax and last-value-wins behavior apply, and a
+    # bare "--" ends its arguments.
+    for args, expected in (
+        (["--secure=false"], "grpc"),
+        (["--secure=true"], "tcpSocket"),
+        (["--secure=true", "--secure=false"], "grpc"),
+        (["--secure=false", "--secure=true"], "tcpSocket"),
+        (["--secure"], "tcpSocket"),
+        (["-secure=true"], "tcpSocket"),
+        (["--secure=1"], "tcpSocket"),
+        (["--secure=0"], "grpc"),
+        (["--", "--secure=true"], "grpc"),
+        (["--secure=true", "--"], "tcpSocket"),
+    ):
+        container = router_container(
+            render(chart, {"args": args}, "gateway.mode=extproc")
+        )
+        got = next(iter(probe_targets(container)["startupProbe"]))
+        assert got == expected, (args, got, expected)
+
+    # A standalone Router answers HTTP, so ext_proc TLS changes nothing there.
+    container = router_container(render(chart, {"args": ["--secure=true"]}))
+    assert probe_targets(container)["startupProbe"] == {
+        "httpGet": {"path": "/ready", "port": "http-8899", "scheme": "HTTP"}
+    }, probe_targets(container)
+
+
 def check_listener_ports_fail_closed(chart: str) -> None:
     def config_with(*listeners: dict) -> dict:
         return {"config": {"listeners": list(listeners)}}
@@ -222,9 +264,9 @@ def check_listener_tls(chart: str) -> None:
 def check_cli_kubernetes_values(chart: str) -> None:
     # The keys the CLI's kubernetes target writes for --gateway and --platform.
     for platform, repository, resource in (
-        ("amd", "ghcr.io/vllm-project/semantic-router/vllm-sr-rocm", "amd.com/gpu"),
+        ("rocm", "ghcr.io/vllm-project/semantic-router/vllm-sr-rocm", "amd.com/gpu"),
         (
-            "nvidia",
+            "cuda",
             "ghcr.io/vllm-project/semantic-router/vllm-sr-cuda",
             "nvidia.com/gpu",
         ),
@@ -278,13 +320,29 @@ def check_dashboard_and_ingress(chart: str) -> None:
     )
 
 
+def check_config_override_version(chart: str) -> None:
+    # A configOverride without a version gets the schema the Router loads.
+    source = Path(__file__).resolve().parents[2] / (
+        "src/semantic-router/pkg/config/canonical_config.go"
+    )
+    current = re.search(
+        r'CanonicalConfigVersion = "([^"]+)"', source.read_text()
+    ).group(1)
+    documents = render(chart, {"configOverride": {"listeners": [CLI_LISTENER]}})
+    config_map = find(documents, "ConfigMap", f"{ROUTER}-config")
+    config = yaml.safe_load(config_map["data"]["config.yaml"])
+    assert config["version"] == current, (config["version"], current)
+
+
 CHECKS = (
     check_standalone_default,
     check_extproc,
+    check_extproc_grpc_tls,
     check_listener_ports_fail_closed,
     check_listener_tls,
     check_cli_kubernetes_values,
     check_dashboard_and_ingress,
+    check_config_override_version,
 )
 
 

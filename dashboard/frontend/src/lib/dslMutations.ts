@@ -665,26 +665,25 @@ export function serializeBoolExpr(expr: BoolExprNode | null): string {
   }
 }
 
-// Signal fields follow the name: classifier("risk", label: "unsafe", predicate: { gte: 0.5 }).
+// The compiler AST and the visual rule tree use the same inline DSL syntax.
 export function formatSignalRef(
   signalType: string,
   signalName: string,
-  fields: DSLFieldObject = {},
+  fields: Record<string, unknown> = {},
 ): string {
   return `${signalType}(${[quoteDSLString(signalName), ...inlineFieldEntries(fields)].join(', ')})`
 }
 
-function inlineFieldEntries(fields: DSLFieldObject): string[] {
+function inlineFieldEntries(fields: object): string[] {
   return Object.entries(fields).flatMap(([key, value]) =>
     value === undefined || value === null ? [] : [`${key}: ${serializeInlineValue(value)}`],
   )
 }
 
-function serializeInlineValue(value: DSLFieldValue): string {
+function serializeInlineValue(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(serializeInlineValue).join(', ')}]`
-  if (isDSLFieldObject(value)) {
-    const entries = inlineFieldEntries(value)
-    return entries.length > 0 ? `{ ${entries.join(', ')} }` : '{}'
+  if (typeof value === 'object' && value !== null) {
+    return `{${inlineFieldEntries(value).join(', ')}}`
   }
   if (typeof value === 'number') return formatDslNumber(value)
   return typeof value === 'string' ? quoteDSLString(value) : String(value)

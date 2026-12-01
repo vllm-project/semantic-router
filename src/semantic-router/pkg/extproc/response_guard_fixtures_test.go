@@ -13,6 +13,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
@@ -38,24 +39,42 @@ const (
 // responseStageDecider is the decision model of the response-stage tests: it
 // answers the jailbreak preset with the attack probability and the
 // hallucination preset with the unsupported spans it finds in the answer, or
-// fails every call when fail is set. It counts its calls.
+// fails every call when fail is set. A delegated one refuses a call made for
+// a request without a delegated credential. It counts its calls.
 type responseStageDecider struct {
 	jailbreak float32
 	spans     []string
 	fail      bool
+	delegated bool
 	calls     atomic.Int32
+	// canary, when set, scores jailbreak from whether the answer contains it
+	// (0.95 if it does, 0.01 if it does not) instead of the jailbreak field.
+	canary string
+	answer atomic.Value
 }
 
-func (d *responseStageDecider) Decide(_ context.Context, _ string, request modelservice.Request) (modelservice.Response, error) {
+func (d *responseStageDecider) Decide(ctx context.Context, _ string, request modelservice.Request) (modelservice.Response, error) {
 	d.calls.Add(1)
+	d.answer.Store(request.Parts["answer"])
 	if d.fail {
 		return modelservice.Response{}, modelservice.ErrUnavailable
+	}
+	if d.delegated {
+		if _, err := principal.Delegated(ctx); err != nil {
+			return modelservice.Response{}, err
+		}
 	}
 	answers := map[string]modelservice.Answer{}
 	for _, question := range request.Questions {
 		switch question.ID {
 		case "preset:jailbreak":
 			attack := float64(d.jailbreak)
+			if d.canary != "" {
+				attack = 0.01
+				if strings.Contains(request.Parts["answer"], d.canary) {
+					attack = 0.95
+				}
+			}
 			answer := modelservice.Answer{Type: "choice", Choice: "benign", Probabilities: map[string]float64{"jailbreak": attack, "benign": 1 - attack}, InputCoverage: "complete"}
 			if attack >= 0.5 {
 				answer.Choice = "jailbreak"
@@ -76,6 +95,11 @@ func (d *responseStageDecider) Decide(_ context.Context, _ string, request model
 	return modelservice.Response{Answers: answers}, nil
 }
 
+func (d *responseStageDecider) lastAnswer() string {
+	text, _ := d.answer.Load().(string)
+	return text
+}
+
 // newJailbreakDecider is a decision model that answers the jailbreak
 // preset with the given attack probability.
 func newJailbreakDecider(jailbreak float32) *responseStageDecider {
@@ -91,6 +115,12 @@ func newCountingJailbreakDecider(jailbreak float32) (*responseStageDecider, *ato
 // newFailingDecider is a decision model whose every call fails.
 func newFailingDecider() *responseStageDecider {
 	return &responseStageDecider{fail: true}
+}
+
+// newDelegatedDecider is a decision model whose deployment takes the
+// requesting user's delegated credential.
+func newDelegatedDecider() *responseStageDecider {
+	return &responseStageDecider{delegated: true}
 }
 
 // newHallucinationDecider is a decision model that finds the given
@@ -194,7 +224,8 @@ func matchedJailbreakGuardRun(t *testing.T) *responseGuardRun {
 func routerWithSelectedDecision(cfg *config.RouterConfig, classifier *classification.Classifier, decision string) (*OpenAIRouter, *RequestContext) {
 	router := &OpenAIRouter{Config: cfg, Classifier: classifier}
 	ctx := &RequestContext{
-		TraceContext:            context.Background(),
+		// The client request carries no delegated credential.
+		TraceContext:            principal.ForRequest(context.Background(), ""),
 		Headers:                 map[string]string{},
 		VSRSelectedDecision:     &cfg.Decisions[0],
 		VSRSelectedDecisionName: decision,
@@ -224,15 +255,16 @@ func groundedGuard(action string, details bool, onUnknown string) config.Respons
 }
 
 // newHallucinationSignalRouter wires a single-profile router whose decision
-// model is decider, with one hallucination rule and one keyword-selected
-// decision carrying guard. The request needs fact checking and carried the
-// grounding context as a tool result.
-func newHallucinationSignalRouter(t *testing.T, decider *responseStageDecider, guard config.ResponseGuardPluginConfig) (*OpenAIRouter, *RequestContext) {
+// model is decider, with one hallucination rule, the given jailbreak rules,
+// and one keyword-selected decision carrying guard. The request needs fact
+// checking and carried the grounding context as a tool result.
+func newHallucinationSignalRouter(t *testing.T, decider *responseStageDecider, guard config.ResponseGuardPluginConfig, jailbreak ...config.JailbreakRule) (*OpenAIRouter, *RequestContext) {
 	t.Helper()
 	cfg := &config.RouterConfig{}
 	cfg.KeywordRules = []config.KeywordRule{responseStageKeyword()}
 	cfg.FactCheckRules = []config.FactCheckRule{{Name: "needs_fact_check"}}
 	cfg.HallucinationRules = []config.HallucinationRule{{Name: hallucinationRuleName}}
+	cfg.JailbreakRules = jailbreak
 	cfg.Decisions = []config.Decision{keywordDecision(hallucinationRouteName, guardPlugin(guard))}
 	router, ctx := routerWithSelectedDecision(cfg, responseStageClassifier(t, cfg, decider), hallucinationRouteName)
 	ctx.ResponseStage = classification.ResponseInput{Request: hallucinationQuestion}
