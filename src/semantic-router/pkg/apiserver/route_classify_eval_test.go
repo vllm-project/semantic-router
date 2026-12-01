@@ -425,3 +425,27 @@ func containsString(values []string, wanted string) bool {
 	}
 	return false
 }
+
+func TestHandleEvalClassification_ReportsDefaultModelForUnmatchedRequest(t *testing.T) {
+	cfg := contextEvalRouterConfig()
+	cfg.DefaultModel = "default-model"
+	apiServer := newContextEvalServer(t, cfg)
+
+	body := mustMarshalEvalRequest(t, map[string]any{"text": "hello"})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/routing/preview", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	apiServer.handleEvalClassification(rr, req)
+
+	requireEvalHTTPStatus(t, rr)
+	var payload map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := payload["selected_model"]; got != "default-model" {
+		t.Fatalf("selected_model = %v, want default-model; body=%s", got, rr.Body.String())
+	}
+	if got := payload["selection_status"]; got != "fallback" {
+		t.Fatalf("selection_status = %v, want fallback", got)
+	}
+}

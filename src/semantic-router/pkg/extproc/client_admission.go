@@ -35,6 +35,16 @@ func (r *OpenAIRouter) clientAdmissionRefusal(ctx *RequestContext, model string)
 		return nil
 	}
 	served, active := r.clientPolicies()
+	model = strings.TrimSpace(model)
+	target := r.unservedRouteTarget(model, ctx)
+	if target != model && served.EntrypointsOnly() != active.EntrypointsOnly() {
+		return r.supersededResponse(ctx)
+	}
+	// Compatibility mode checks the key of the entrypoint the fallback reaches.
+	// Strict mode checks the name the client supplied before any fallback.
+	if !served.EntrypointsOnly() {
+		model = target
+	}
 	switch clientauth.Admit(served, active, config.ChatAPI, model, headerValueCI(ctx, headers.Authorization)) {
 	case clientauth.TargetNotAllowed:
 		const message = "The model is not an explicitly configured entrypoint on this API."
@@ -51,17 +61,8 @@ func (r *OpenAIRouter) clientAdmissionRefusal(ctx *RequestContext, model string)
 	case clientauth.Superseded:
 		return r.supersededResponse(ctx)
 	}
-	// In compatibility mode a listener can rewrite a withheld name to its
-	// catch-all entrypoint. In strict mode the client must name the actual
-	// entrypoint on that listener, not a different alias served elsewhere.
-	model = strings.TrimSpace(model)
-	if ctx.UnservedModelRoute != "" && ctx.ListenerModels != nil && !ctx.ListenerModels.Allows(model) {
-		if served.EntrypointsOnly() != active.EntrypointsOnly() {
-			return r.supersededResponse(ctx)
-		}
-		if served.EntrypointsOnly() {
-			return r.listenerModelRejection(model, ctx)
-		}
+	if served.EntrypointsOnly() && ctx.UnservedModelRoute != "" {
+		return r.listenerModelRejection(model, ctx)
 	}
 	return nil
 }
