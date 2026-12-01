@@ -174,9 +174,11 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 	@echo "Model deployment and recipe binding rendering verified"
 	@"$(AGENT_PYTHON)" deploy/helm/check-gateway-mode.py $(HELM_CHART_PATH)
 	@echo "Standalone and extproc gateway modes verified"
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_service_ports.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_data_volume.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_key_secret.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_dashboard_management.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_grafana_live.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_fetch_dependencies.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_production_images.py -v
