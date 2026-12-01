@@ -68,18 +68,18 @@ responses. The Router coordinates the semantic work between them.
 
 ## Start with what you want to do
 
-- **Run it locally:** follow the [Quickstart](/docs/v0.4/installation) and send a
+- **Run it locally:** follow the [Quickstart](./installation/installation.md) and send a
   request through the Router.
-- **Find the pattern for your workload:** explore [use cases](/docs/v0.4/overview/use-cases)
+- **Find the pattern for your workload:** explore [use cases](./overview/use-cases.md)
   from cloud and data center to edge and enterprise deployments.
 - **Understand the system:** read the [System
-  Overview](/docs/v0.4/overview/semantic-router-overview) and [Routing
-  Pipeline](/docs/v0.4/overview/signal-driven-decisions).
+  Overview](./overview/semantic-router-overview.md) and [Routing
+  Pipeline](./overview/signal-driven-decisions.md).
 - **Create a stable model experience:** learn how [entrypoints and
-  recipes](/docs/v0.4/tutorials/global/entrypoints-and-recipes) turn one shared model pool
+  recipes](./tutorials/global/entrypoints-and-recipes.md) turn one shared model pool
   into purpose-built virtual models.
 - **Choose an environment:** compare [Docker, Kubernetes, and hardware
-  paths](/docs/v0.4/installation/deployment-options).
+  paths](./installation/deployment-options.md).
 
 ## Project
 
