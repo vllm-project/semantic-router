@@ -141,7 +141,10 @@ func (r *OpenAIRouter) learningExperience(ctx *RequestContext, decision string, 
 	return defaultRouterLearningModelExperience()
 }
 
-func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput, decision *config.Decision) (*RequestContext, error) {
+// newEvalRequestContext is an eval request's context for the window filter:
+// the request, decision, recipe and context count, without Router Learning
+// state.
+func (r *OpenAIRouter) newEvalRequestContext(input services.EvalModelSelectionInput, decision *config.Decision) (*RequestContext, error) {
 	request, err := selection.EffectiveCandidateRequest(input.SemanticRequest, nil)
 	if err != nil {
 		return nil, err
@@ -156,6 +159,14 @@ func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput
 	}
 	if recipe, ok := r.Config.RecipeByName(input.Recipe); ok {
 		ctx.Routing.SelectRecipe(recipe)
+	}
+	return ctx, nil
+}
+
+func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput, decision *config.Decision) (*RequestContext, error) {
+	ctx, err := r.newEvalRequestContext(input, decision)
+	if err != nil {
+		return nil, err
 	}
 	seed := int64(0)
 	if input.PreviewContext != nil {
