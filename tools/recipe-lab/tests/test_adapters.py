@@ -7,7 +7,6 @@ import urllib.error
 from unittest import mock
 
 import pytest
-
 from recipe_lab import cli
 from recipe_lab.adapters.router_replay import (
     fetch_replays,

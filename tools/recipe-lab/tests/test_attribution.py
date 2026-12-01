@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from recipe_lab.core.contract import ContractError, OraclePolicy
 from recipe_lab.evidence.attribution import (
     CORRECT,
