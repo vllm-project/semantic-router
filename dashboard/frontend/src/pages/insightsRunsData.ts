@@ -21,7 +21,7 @@ export function runHarnessValue(run: Pick<RunSummary, 'harness'>): string {
   return normalizeHarnessId(run.harness) || API_RUN_FILTER
 }
 
-/** The runs list's filters, as the page URL keeps them. */
+/** The runs list's filters, including the Requests page's session and model. */
 export interface RunFilters {
   search: string
   range: RequestRange
@@ -29,6 +29,7 @@ export interface RunFilters {
   status: string[]
   /** One session's full id, as the Requests page's session filter names it. */
   session?: string
+  model?: string
 }
 
 const csv = (value: string | null) =>
@@ -64,7 +65,7 @@ export function writeRunFilters(
   return next
 }
 
-/** The runs API filters by search and time; harness and status are read in the browser. */
+/** Harness and status filters are applied in the browser. */
 export function hasRunClientFilters(filters: RunFilters): boolean {
   return filters.harness.length > 0 || filters.status.length > 0
 }
@@ -76,15 +77,16 @@ export function matchesRunFilters(run: RunSummary, filters: RunFilters): boolean
   )
 }
 
-/** The runs query: the search or session, and with a range the runs that made a call since it began. */
+/** Filter runs by the calls that match the search, session, model and time range. */
 export function runsQuery(
-  filters: Pick<RunFilters, 'search' | 'range' | 'session'>,
+  filters: Pick<RunFilters, 'search' | 'range' | 'session' | 'model'>,
   minute: number,
 ): string {
   const query = new URLSearchParams()
   const search = filters.search.trim()
   if (search) query.set('search', search)
   if (filters.session) query.set('session_id', filters.session)
+  if (filters.model) query.set('model', filters.model)
   const since = requestRangeSince(filters.range, minute)
   if (since) query.set('since', since)
   return query.toString()
@@ -140,7 +142,12 @@ export function useRunsData({
 }): RunsData {
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / MINUTE))
   const query = runsQuery(filters, minute)
-  const scope = `${filters.search.trim()}|${filters.session ?? ''}|${filters.range}`
+  const scope = JSON.stringify([
+    filters.search.trim(),
+    filters.session,
+    filters.model,
+    filters.range,
+  ])
   const clientMode = hasRunClientFilters(filters)
 
   const listRead = useReplayRead<RunListResponse>(
