@@ -72,6 +72,31 @@ def fake_kubernetes_api():
         thread.join(timeout=2)
 
 
+@pytest.fixture
+def dependency_free_chart(tmp_path):
+    chart_copy = tmp_path / "semantic-router"
+
+    shutil.copytree(
+        CHART_DIR,
+        chart_copy,
+        ignore=shutil.ignore_patterns("charts"),
+    )
+
+    chart_metadata_path = chart_copy / "Chart.yaml"
+    chart_metadata = yaml.safe_load(chart_metadata_path.read_text(encoding="utf-8"))
+
+    chart_metadata.pop("dependencies", None)
+
+    chart_metadata_path.write_text(
+        yaml.safe_dump(chart_metadata, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    (chart_copy / "Chart.lock").unlink(missing_ok=True)
+
+    return chart_copy
+
+
 @pytest.mark.parametrize(
     ("existing_env_name", "new_env_name", "old_value", "new_value"),
     [
@@ -94,6 +119,7 @@ def fake_kubernetes_api():
 def test_upgrade_preserves_live_config_and_binds_new_secret(
     tmp_path,
     fake_kubernetes_api,
+    dependency_free_chart,
     existing_env_name,
     new_env_name,
     old_value,
@@ -157,7 +183,7 @@ def test_upgrade_preserves_live_config_and_binds_new_secret(
             helm,
             "template",
             RELEASE,
-            str(CHART_DIR),
+            str(dependency_free_chart),
             "--namespace",
             NAMESPACE,
             "--is-upgrade",
