@@ -26,6 +26,10 @@ func TestAssistantTextIncompleteNamesOutputTheTextLeavesOut(t *testing.T) {
 		{"video", answer(text, Content{Kind: ContentVideo, URL: "https://example.com/cat.mp4"}), true},
 		{"file", answer(text, Content{Kind: ContentFile, FileID: "file_1"}), true},
 		{"server tool", answer(Content{Kind: ContentServerTool, Raw: []byte(`{"type":"server_tool_use"}`)}, text), true},
+		{"generated image in a later item", &Response{Output: []OutputItem{
+			{Role: RoleAssistant, Content: []Content{text}},
+			{Role: RoleAssistant, Content: []Content{{Kind: ContentGeneratedImage, GeneratedImage: &GeneratedImage{Status: ImageGenerationCompleted}}}},
+		}}, true},
 		{"a tool output item", &Response{Output: []OutputItem{
 			{Role: RoleAssistant, Content: []Content{text}},
 			{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{CallID: "call_1"}}}},

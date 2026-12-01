@@ -53,6 +53,12 @@ func TestResponseGuardDoesNotPassOutputThatIsNotTextAsFullyRead(t *testing.T) {
 		{"tool call and image", func() *llmprotocol.Response {
 			return withContent(assistantToolCallResponse("render", `{"subject":"a cat"}`, ""), generatedImage())
 		}, true, true},
+		{"text and a later generated image item", func() *llmprotocol.Response {
+			return &llmprotocol.Response{Output: []llmprotocol.OutputItem{
+				{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: benignAnswer}}},
+				{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{generatedImage()}},
+			}}
+		}, true, true},
 		{"audio", func() *llmprotocol.Response {
 			return withContent(hallucinationAssistantResponse(benignAnswer), llmprotocol.Content{Kind: llmprotocol.ContentAudio, MediaType: "audio/wav", Data: "UklGRg=="})
 		}, true, true},
@@ -169,5 +175,36 @@ func TestLiveStreamRecordsAPartlyReadAnswer(t *testing.T) {
 	}
 	if got := ctx.ResponseGuard.warnings(); len(got) != 1 || got[0] != headers.WarningJailbreak {
 		t.Fatalf("warnings = %v, want %q for the partly read answer", got, headers.WarningJailbreak)
+	}
+}
+
+// A finding in the text the guard did read is kept when the answer also has
+// output it cannot read: an ungrounded span still blocks or warns, and a
+// jailbreak still blocks even when on_unscanned would otherwise settle the
+// rule as no_match or unknown.
+func TestResponseGuardKeepsATextFindingBesideUnreadOutput(t *testing.T) {
+	t.Run("ungrounded answer with an image is blocked", func(t *testing.T) {
+		server, _ := newHallucinationDecider([]string{"450 meters"}, false)
+		router, ctx := newHallucinationSignalRouter(t, server, groundedGuard(config.ResponseGuardBlock, false, ""))
+		plan := guardResponse(t, router, ctx, withContent(hallucinationAssistantResponse(hallucinationAnswer), generatedImage()))
+		assertBlockedWith(t, plan, "not supported by its grounding context")
+	})
+	t.Run("ungrounded answer with an image is annotated", func(t *testing.T) {
+		server, _ := newHallucinationDecider([]string{"450 meters"}, false)
+		router, ctx := newHallucinationSignalRouter(t, server, groundedGuard(config.ResponseGuardAnnotate, true, ""))
+		response := withContent(hallucinationAssistantResponse(hallucinationAnswer), generatedImage())
+		assertDelivered(t, ctx, guardResponse(t, router, ctx, response), headers.WarningHallucination)
+		if text := semanticAssistantContent(response); !strings.Contains(text, "[Hallucination Warning]") || !strings.Contains(text, "450 meters") {
+			t.Fatalf("answer = %s, want the note naming the unsupported span", text)
+		}
+	})
+	for _, onUnscanned := range []string{config.SystemOneUnscannedNoMatch, config.SystemOneUnscannedUnknown} {
+		t.Run("jailbreak on_unscanned "+onUnscanned, func(t *testing.T) {
+			rule := responseStageRule()
+			rule.OnUnscanned = onUnscanned
+			router, ctx := newResponseStageRouter(t, newJailbreakDecider(0.95), "", config.ResponseGuardBlock, rule)
+			plan := guardResponse(t, router, ctx, withContent(hallucinationAssistantResponse(unsafeAnswer), generatedImage()))
+			assertBlockedWith(t, plan, "jailbreak content detected")
+		})
 	}
 }

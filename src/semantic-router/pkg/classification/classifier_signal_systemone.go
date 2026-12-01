@@ -666,10 +666,11 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resp
 	}
 }
 
-// resolveUnreadCall preserves a positive verdict on the text that was read,
-// just as a matching window decides a longer guard scan.
+// resolveUnreadCall preserves a decisive finding from a complete reading
+// within a guard scan or within the readable text of an incomplete answer.
 func (c *Classifier) resolveUnreadCall(results *SignalResults, asked askedRule, deployment string, answer modelservice.Answer) bool {
-	if asked.unread == "" || (guardScanned(asked) && answer.InputCoverage == "complete" && decidedBy(asked, []windowAnswer{{answer: answer}})) {
+	canKeepMatch := guardScanned(asked) || asked.unread == unreadAnswer
+	if asked.unread == "" || (canKeepMatch && answer.InputCoverage == "complete" && decidedBy(asked, []windowAnswer{{answer: answer}})) {
 		return false
 	}
 	return c.resolveUnread(results, asked, deployment, asked.unread)

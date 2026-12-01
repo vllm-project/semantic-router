@@ -284,6 +284,36 @@ func TestResponseCacheMissesEntriesPredatingToolArgumentInspection(t *testing.T)
 	require.False(t, hit.Found, "the current guard must miss the old entry")
 }
 
+func TestResponseCacheMissesEntriesFromTheToolArgumentRevision(t *testing.T) {
+	guard := guardPlugin(jailbreakGuard(config.ResponseGuardBlock, ""))
+	ctx := &RequestContext{
+		VSRSelectedDecision:   &config.Decision{Name: "guarded", Plugins: []config.DecisionPlugin{guard}},
+		SourceFormat:          llmprotocol.OpenAIChatV1,
+		CacheExactFingerprint: "weather",
+	}
+	current := responseCacheIdentity(ctx, "guarded-model")
+	previous := current
+	guardConfig, err := cache.FingerprintValue(requestResponseGuard(ctx))
+	require.NoError(t, err)
+	// The previous revision inspected tool-call arguments but still passed
+	// output that is not text as fully read.
+	previous.Partition.Epoch = cache.CombineFingerprints("", "assistant-tool-arguments-v1", guardConfig)
+
+	backend := cache.NewInMemoryCache(cache.InMemoryCacheOptions{Enabled: true, MaxEntries: 1})
+	t.Cleanup(func() { _ = backend.Close() })
+	service, err := newResponseCacheService(nil, backend, "", nil)
+	require.NoError(t, err)
+	require.NoError(t, service.StoreExact(t.Context(), cache.CacheWrite{
+		Identity: previous, ResponseBody: []byte(chatWeatherReply), TTL: cache.DefaultTTL(),
+	}))
+	hit, err := service.LookupExact(t.Context(), cache.ExactLookup{Identity: previous})
+	require.NoError(t, err)
+	require.True(t, hit.Found, "the fixture must be readable under the v1 partition")
+	hit, err = service.LookupExact(t.Context(), cache.ExactLookup{Identity: current})
+	require.NoError(t, err)
+	require.False(t, hit.Found, "the current guard must miss the v1 entry")
+}
+
 func TestResponseCacheSkipsToolOnlyReplyWithHeaderWarning(t *testing.T) {
 	cfg, err := config.ParseYAMLBytes([]byte(guardCacheConfig))
 	require.NoError(t, err)

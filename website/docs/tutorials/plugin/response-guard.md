@@ -23,13 +23,18 @@ model said. `response_guard` is the step after the answer: it reads the
 response-stage signals over the answer and the request-stage ones over the
 request, and refuses, flags or passes the answer accordingly. From the primary
 answer it reads assistant text, refusals, and the name and arguments of each
-function or custom tool call sent to the client. Hidden reasoning stays separate.
-Other client-visible output, such as a generated image, audio, a file or a
-provider's server tool block, is not read, and the guard does not pass it as
-read: a response-stage rule with `coverage: full` resolves such an answer as
-its `on_unscanned` says. A jailbreak or safety rule's `best_effort` decides on
-the text alone, and a hallucination rule is unknown, for `on_unknown`. An
-answer made only of such output is not sent to the detector.
+function or custom tool call sent to the client. Reasoning and user-facing
+reasoning summaries stay outside that projection.
+
+Other client-visible output, such as generated images, audio, files, and
+provider server-tool blocks, counts as unread. A response-stage rule with
+`coverage: full` follows its `on_unscanned` policy when the readable text
+leaves the rule undecided. A detected jailbreak or unsupported claim in
+that text still matches. Jailbreak and safety rules with `best_effort`
+decide on the available text. A hallucination rule with unread output and
+no decisive match stays unknown, so the guard applies `on_unknown`.
+An answer made entirely of unread output takes the policy path without a
+detector call.
 
 ## When to Use
 
@@ -170,9 +175,9 @@ use `mode: exact` for that decision's cache.
 
 A tool-call-only reply has no text block for an inline note. With `annotate`
 and `details: true`, the router delivers the warning in `x-vsr-warnings` and
-skips the cache write. Upgrading from a router that did not inspect tool-call
-arguments, or that passed output that is not text as read, starts a new cache
-partition for decisions with a response guard.
+skips the cache write. Upgrading from earlier guard behavior starts a new
+cache partition for decisions with a response guard. This covers changes
+to tool-call argument inspection and the policy for unread output.
 
 Changing the guard starts the decision's cache fresh. Changing a signal it
 reads, such as a jailbreak rule's `predicate`, does not: set a new
