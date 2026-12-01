@@ -176,6 +176,7 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 	@echo "Standalone and extproc gateway modes verified"
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_service_ports.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_data_volume.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_model_claim_rollout.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_key_secret.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_dashboard_management.py -v
