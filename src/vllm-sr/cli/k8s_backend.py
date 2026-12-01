@@ -460,7 +460,14 @@ class K8sBackend:
         address = self._dashboard_service_query(
             "jsonpath={.items[0].spec.clusterIP}:{.items[0].spec.ports[0].port}"
         )
-        return f"http://{address}" if address else None
+        if address is None:
+            return None
+        host, _, port = address.rpartition(":")
+        if not host or not port:
+            return None
+        if ":" in host:
+            host = f"[{host}]"
+        return f"http://{host}:{port}"
 
     def get_dashboard_port_forward(self) -> str | None:
         """Return the command that makes the Dashboard reachable locally."""
