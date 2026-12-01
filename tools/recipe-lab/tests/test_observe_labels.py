@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab import API_VERSION
 from recipe_lab.cli import main
 from recipe_lab.core.contract import ContractError

@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab.core.contract import Constraint, ContractError, OraclePolicy
 from recipe_lab.run.runner import (
     RunnerEnv,

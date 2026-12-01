@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab.core.contract import ContractError
 from recipe_lab.core.layout import find_signal, recipe_signals, select_recipe
 from recipe_lab.proposers import rule_threshold

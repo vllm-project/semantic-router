@@ -4442,12 +4442,12 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "suggest-depth":
         # the depth proposal owns its own argparse surface and receipt policy
-        from recipe_lab.eval.bench_depth import main as suggest_depth
+        from recipe_lab.eval.bench_depth import main as suggest_depth  # noqa: PLC0415
 
         return suggest_depth(argv[1:])
     if argv and argv[0] == "draft":
         # the starter draft owns its own argparse surface and receipt policy
-        from recipe_lab.authoring.speed_draft import main as draft
+        from recipe_lab.authoring.speed_draft import main as draft  # noqa: PLC0415
 
         return draft(argv[1:], prog="recipe-lab draft")
     parser = build_parser()
