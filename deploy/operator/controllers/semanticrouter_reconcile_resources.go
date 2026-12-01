@@ -19,6 +19,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -57,13 +58,18 @@ func (r *SemanticRouterReconciler) reconcileServiceAccount(ctx context.Context, 
 	found := &corev1.ServiceAccount{}
 	err := r.Get(ctx, types.NamespacedName{Name: sa.Name, Namespace: sa.Namespace}, found)
 	if err != nil && errors.IsNotFound(err) {
+		sa.Annotations = managedObjectAnnotations(nil, sa.Annotations)
 		return r.Create(ctx, sa)
 	} else if err != nil {
 		return err
 	}
 
-	if !reflect.DeepEqual(found.Annotations, sa.Annotations) {
-		found.Annotations = sa.Annotations
+	// Other actors annotate the ServiceAccount too, and the Operator is
+	// notified of every change to it. Replacing their keys would have both
+	// sides undo each other without end.
+	annotations := managedObjectAnnotations(found.Annotations, sa.Annotations)
+	if !maps.Equal(found.Annotations, annotations) {
+		found.Annotations = annotations
 		return r.Update(ctx, found)
 	}
 
@@ -113,9 +119,14 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 		return err
 	}
 
+	// The pod annotations the Operator sets: spec.podAnnotations and the
+	// configuration checksum.
+	podAnnotations := deployment.Spec.Template.Annotations
+
 	found := &appsv1.Deployment{}
 	err := r.Get(ctx, types.NamespacedName{Name: deployment.Name, Namespace: deployment.Namespace}, found)
 	if err != nil && errors.IsNotFound(err) {
+		deployment.Annotations = recordManagedAnnotations(nil, managedPodAnnotationsAnnotation, podAnnotations)
 		return r.Create(ctx, deployment)
 	} else if err != nil {
 		return err
@@ -127,8 +138,13 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	if hpaEnabled {
 		deployment.Spec.Replicas = found.Spec.Replicas
 	}
+	// Other actors annotate the pod template too: kubectl rollout restart
+	// records the restart time there. Keep their keys in the desired spec so
+	// ordinary reconciles do not undo the restart.
+	keepOtherPodAnnotations(deployment, found, podAnnotations)
+	annotations := recordManagedAnnotations(found.Annotations, managedPodAnnotationsAnnotation, podAnnotations)
 
-	if !reflect.DeepEqual(found.Spec, deployment.Spec) {
+	if !reflect.DeepEqual(found.Spec, deployment.Spec) || !maps.Equal(found.Annotations, annotations) {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			if err := r.Get(ctx, types.NamespacedName{Name: deployment.Name, Namespace: deployment.Namespace}, found); err != nil {
 				return err
@@ -137,12 +153,22 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 				// Re-read after conflicts so an HPA scale between attempts is kept.
 				deployment.Spec.Replicas = found.Spec.Replicas
 			}
+			// Likewise for a pod annotation another actor wrote between attempts.
+			keepOtherPodAnnotations(deployment, found, podAnnotations)
 			found.Spec = deployment.Spec
+			found.Annotations = recordManagedAnnotations(found.Annotations, managedPodAnnotationsAnnotation, podAnnotations)
 			return r.Update(ctx, found)
 		})
 	}
 
 	return nil
+}
+
+// keepOtherPodAnnotations sets the desired Deployment's pod annotations to the
+// found Deployment's, with the Operator's own keys brought to podAnnotations.
+func keepOtherPodAnnotations(desired, found *appsv1.Deployment, podAnnotations map[string]string) {
+	desired.Spec.Template.Annotations = mergeManagedAnnotations(
+		found.Spec.Template.Annotations, podAnnotations, found.Annotations[managedPodAnnotationsAnnotation])
 }
 
 // retiredEnvoyConfigSuffix names the ConfigMap that the Envoy sidecar of
@@ -284,20 +310,30 @@ func (r *SemanticRouterReconciler) reconcileIngress(ctx context.Context, sr *vll
 		return err
 	}
 
+	// The annotations the Operator sets: spec.ingress.annotations.
+	desired := ing.Annotations
+
 	found := &networkingv1.Ingress{}
 	err := r.Get(ctx, types.NamespacedName{Name: ing.Name, Namespace: ing.Namespace}, found)
 	if err != nil && errors.IsNotFound(err) {
+		ing.Annotations = managedObjectAnnotations(nil, desired)
 		return r.Create(ctx, ing)
 	} else if err != nil {
 		return err
 	}
 
-	if !reflect.DeepEqual(found.Spec, ing.Spec) {
+	// An Ingress controller reads its settings from the annotations, so a
+	// change to spec.ingress.annotations has to reach an Ingress that exists.
+	if !reflect.DeepEqual(found.Spec, ing.Spec) ||
+		!maps.Equal(found.Annotations, managedObjectAnnotations(found.Annotations, desired)) {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			if err := r.Get(ctx, types.NamespacedName{Name: ing.Name, Namespace: ing.Namespace}, found); err != nil {
 				return err
 			}
 			found.Spec = ing.Spec
+			// Merge into the Ingress just read, so that an annotation another
+			// actor wrote between attempts is kept.
+			found.Annotations = managedObjectAnnotations(found.Annotations, desired)
 			return r.Update(ctx, found)
 		})
 	}
