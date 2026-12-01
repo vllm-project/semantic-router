@@ -214,6 +214,12 @@ When the matched decision uses `fast_response`, Preview reports
 capability/context admission. The client-facing response model identifier does
 not imply that a generation backend was selected or called.
 
+When no decision matches, Preview reports the model the live router uses for an
+unmatched request: `selected_model` is `providers.defaults.model`, with
+`selection_status: fallback` and `selection_method: default`. A configuration
+with no routing decisions is the exception: the live router answers no route
+for it, so Preview leaves `selected_model` empty.
+
 Guard and PII report `input_limit` in `signal_errors` when input exceeds their
 configured inference budget. Check the effective model and deployment limits
 before retrying. Other inference failures retain their bounded signal error
@@ -519,6 +525,12 @@ partition, the global epoch, and needs `cache.manage` and
 `"confirm": "flush response cache"`. Neither call deletes or counts the
 entries it reaches, so both report `matched_estimate` and `deleted` as `0`
 with `count_unknown: true`.
+
+Each Router process keeps these epochs in memory. They carry over a
+configuration reload, but a restart starts them again from zero, so a store
+that keeps entries across restarts, such as Redis, serves the flushed entries
+again until they expire. A flush also reaches only the replica that received
+it; send it to every replica that shares the store.
 
 Prefer scoped invalidation and a dry run before a destructive cache mutation.
 Bearer roles distinguish read, invalidate, and broader cache-management
