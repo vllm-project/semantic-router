@@ -32,14 +32,14 @@ def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
             isinstance(space[k], str) and space[k].strip()
             for k in (*identity, *signals)
         )
-        and len({space[k] for k in signals}) == 3,
+        and len({space[k] for k in signals}) == 3,  # noqa: PLR2004
         "expected named targets and three distinct conversation signals",
     )
     allowed = space["allowed_models"]
     check(
         isinstance(allowed, list)
         and all(isinstance(v, str) and v.strip() for v in allowed)
-        and len(allowed) >= 2
+        and len(allowed) >= 2  # noqa: PLR2004
         and len(set(allowed)) == len(allowed)
         and model in allowed,
         "choose a model from the declared first-tool space",

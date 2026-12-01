@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 
 import yaml
-
 from recipe_lab.core.contract import ExperimentSpec
 from recipe_lab.core.provenance import build_run_manifest
 from recipe_lab.evidence.ledger import Ledger

@@ -44,7 +44,7 @@ def requests_and_terminal(row, task):
     call = next(reversed(dispatch))
     params = dispatch[call].get("params")
     reply = response[call]
-    complete = reply.get("http") == 200 and reply.get("done") is True
+    complete = reply.get("http") == 200 and reply.get("done") is True  # noqa: PLR2004
     usage = reply.get("usage") if complete else None
     details = (
         usage.get("completion_tokens_details") if isinstance(usage, dict) else None
@@ -91,7 +91,7 @@ def route_receipt(ledger, item):
         reply = response[call]
         model = None
         if (
-            reply.get("http") == 200
+            reply.get("http") == 200  # noqa: PLR2004
             and reply.get("done") is True
             and reply.get("returned_model")
         ):

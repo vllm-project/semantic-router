@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import test_loop as fixtures
 import test_signature
 import test_window_action
-
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.evidence.schedule import canonical, decision, schedule
 from recipe_lab.evidence.signature import signature

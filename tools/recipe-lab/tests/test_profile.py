@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab.cli import main
 from recipe_lab.core.contract import API_VERSION, ContractError
 from recipe_lab.eval.model_eval_tasks import load_source_rows

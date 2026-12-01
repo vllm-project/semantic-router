@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab.cli import main
 from recipe_lab.core.contract import ContractError
 from recipe_lab.core.layout import select_recipe

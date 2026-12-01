@@ -272,7 +272,7 @@ def freeze(ledger, args):
 
 
 def loop_io():
-    from recipe_lab import loop
+    from recipe_lab import loop  # noqa: PLC0415
 
     return loop
 
