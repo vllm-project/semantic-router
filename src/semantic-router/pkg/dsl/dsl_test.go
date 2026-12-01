@@ -2405,7 +2405,7 @@ func TestLargeScaleInput(t *testing.T) {
 
 func TestAllSignalTypesRoundTrip(t *testing.T) {
 	input := `
-SIGNAL keyword kw { operator: "any" keywords: ["test"] case_sensitive: true method: "exact" }
+SIGNAL keyword kw { operator: "any" keywords: ["test"] case_sensitive: true method: "regex" }
 SIGNAL jailbreak emb { predicate: { gte: 0.75 } }
 SIGNAL domain dom { description: "test" labels: ["math"] }
 SIGNAL fact_check fc { description: "fact check" }

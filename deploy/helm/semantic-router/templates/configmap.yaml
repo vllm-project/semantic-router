@@ -88,6 +88,37 @@
 {{- $liveConfig := include "semantic-router.liveConfig" . -}}
 {{- $appliedDecisionModel := include "semantic-router.appliedDecisionModel" . -}}
 {{- $configMapPolicy := .Values.configMap | default (dict) -}}
+{{- $dashboardManagement := eq (include "semantic-router.dashboardManagementEnabled" .) "true" -}}
+{{- if and (not $dashboardManagement) (ne (trim $liveConfig) "") -}}
+{{- $current := lookup "v1" "ConfigMap" (include "semantic-router.namespace" .) (include "semantic-router.configMapName" .) -}}
+{{- if eq (dig "metadata" "annotations" "semantic-router.vllm.ai/dashboard-management" "" $current) "true" -}}
+{{- fail "disabling chart-managed Dashboard management requires a new configMap.applyValuesRevision to replace the live configuration before removing its credential" -}}
+{{- end -}}
+{{- end -}}
+{{- $renderedConfig := toYaml $config -}}
+{{- if and (ne (trim $liveConfig) "") $decisionModel (ne $decisionModel $appliedDecisionModel) -}}
+{{- $live := fromYaml $liveConfig -}}
+{{- $liveGlobal := (get $live "global") | default (dict) -}}
+{{- $liveCatalog := (get $liveGlobal "model_catalog") | default (dict) -}}
+{{- $liveSystem := (get $liveCatalog "system") | default (dict) -}}
+{{- $desiredCatalog := (get $global "model_catalog") | default (dict) -}}
+{{- $desiredDeployments := (get $desiredCatalog "deployments") | default (dict) -}}
+{{- if hasKey $desiredDeployments $decisionModel -}}
+{{- $liveDeployments := (get $liveCatalog "deployments") | default (dict) -}}
+{{- $_ := set $liveDeployments $decisionModel (get $desiredDeployments $decisionModel) -}}
+{{- $_ := set $liveCatalog "deployments" $liveDeployments -}}
+{{- end -}}
+{{- $_ := set $liveSystem "decision_model" (dict "deployment" $decisionModel) -}}
+{{- $_ := set $liveCatalog "system" $liveSystem -}}
+{{- $_ := set $liveGlobal "model_catalog" $liveCatalog -}}
+{{- $_ := set $live "global" $liveGlobal -}}
+{{- $renderedConfig = toYaml $live -}}
+{{- else if ne (trim $liveConfig) "" -}}
+{{- $renderedConfig = $liveConfig -}}
+{{- end -}}
+{{- if $dashboardManagement -}}
+{{- $renderedConfig = include "semantic-router.dashboardManagementConfig" (dict "root" . "config" ($renderedConfig | fromYaml)) -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -97,30 +128,14 @@ metadata:
     {{- include "semantic-router.labels" . | nindent 4 }}
   annotations:
     semantic-router.vllm.ai/chart-config-revision: {{ get $configMapPolicy "applyValuesRevision" | default "" | quote }}
+    semantic-router.vllm.ai/dashboard-management: {{ $dashboardManagement | quote }}
     semantic-router.vllm.ai/decision-model: {{ $decisionModel | default $appliedDecisionModel | quote }}
 data:
-  {{- if and (ne (trim $liveConfig) "") $decisionModel (ne $decisionModel $appliedDecisionModel) }}
-  {{- $live := fromYaml $liveConfig }}
-  {{- $liveGlobal := (get $live "global") | default (dict) }}
-  {{- $liveCatalog := (get $liveGlobal "model_catalog") | default (dict) }}
-  {{- $liveSystem := (get $liveCatalog "system") | default (dict) }}
-  {{- $desiredCatalog := (get $global "model_catalog") | default (dict) }}
-  {{- $desiredDeployments := (get $desiredCatalog "deployments") | default (dict) }}
-  {{- if hasKey $desiredDeployments $decisionModel }}
-  {{- $liveDeployments := (get $liveCatalog "deployments") | default (dict) }}
-  {{- $_ := set $liveDeployments $decisionModel (get $desiredDeployments $decisionModel) }}
-  {{- $_ := set $liveCatalog "deployments" $liveDeployments }}
-  {{- end }}
-  {{- $_ := set $liveSystem "decision_model" (dict "deployment" $decisionModel) }}
-  {{- $_ := set $liveCatalog "system" $liveSystem }}
-  {{- $_ := set $liveGlobal "model_catalog" $liveCatalog }}
-  {{- $_ := set $live "global" $liveGlobal }}
-  config.yaml: {{ toYaml $live | toJson }}
-  {{- else if ne (trim $liveConfig) "" }}
-  config.yaml: {{ $liveConfig | toJson }}
+  {{- if ne (trim $liveConfig) "" }}
+  config.yaml: {{ $renderedConfig | toJson }}
   {{- else }}
   config.yaml: |
-    {{- toYaml $config | nindent 4 }}
+    {{- $renderedConfig | nindent 4 }}
   {{- end }}
   tools_db.json: |
     {{- toJson .Values.toolsDb | nindent 4 }}

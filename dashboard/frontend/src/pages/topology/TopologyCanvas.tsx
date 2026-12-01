@@ -45,6 +45,7 @@ import {
 } from '../../ui'
 import { useTopologyData } from './hooks/useTopologyData'
 import { useTestQuery } from './hooks/useTestQuery'
+import { previewRecipeName } from './previewRequest'
 import {
   buildTopology,
   topologyModel,
@@ -124,10 +125,24 @@ function TopologyCanvas() {
   const selectedScope =
     routingScopes.find((scope) => scope.id === selectedScopeId) ?? routingScopes[0]
   const routingModel = selectedScope?.entrypointModelNames[0]
-  const { testQuery, setTestQuery, testResult, isLoading, runTest, clearResult } = useTestQuery(
-    data,
+  const recipe = previewRecipeName(
+    selectedScope?.id,
     routingModel,
+    rawConfig?.entrypoints,
+    rawConfig?.default_recipe?.name,
   )
+  const {
+    testQuery,
+    setTestQuery,
+    requestContext,
+    setRequestContext,
+    testResult,
+    isLoading,
+    runTest,
+    clearResult,
+    disabledReason,
+    hasInput,
+  } = useTestQuery(data, routingModel, recipe)
   const [density, setDensity] = React.useState<Density>('comfortable')
   const [layers, setLayers] = React.useState<Record<Layer, boolean>>({
     signals: true,
@@ -508,6 +523,36 @@ function TopologyCanvas() {
                 />
               ) : null}
             </AnimatePresence>
+            <details className="border-b border-border px-3.5 py-2 text-xs">
+              <summary className="cursor-pointer text-muted-foreground">
+                Request context (optional)
+              </summary>
+              <label
+                htmlFor="topology-request-context"
+                className="mt-2 block text-muted-foreground"
+              >
+                Messages, metadata and tools (JSON)
+              </label>
+              <textarea
+                id="topology-request-context"
+                aria-label="Messages, metadata and tools (JSON)"
+                value={requestContext}
+                onChange={(event) => setRequestContext(event.target.value)}
+                rows={4}
+                className="mt-1 w-full resize-y rounded-lg border border-border bg-surface p-2 font-mono text-xs text-foreground"
+                placeholder='{"metadata":{"tenant":"example"}}'
+              />
+              {disabledReason ? (
+                <p role="status" className="mt-1 text-warning">
+                  {disabledReason}
+                </p>
+              ) : null}
+            </details>
+            {disabledReason && !requestContext ? (
+              <p role="status" className="px-3.5 py-1 text-xs text-warning">
+                {disabledReason}
+              </p>
+            ) : null}
             <form
               className="flex items-center gap-1.5 p-1.5"
               onSubmit={(event) => {
@@ -564,7 +609,12 @@ function TopologyCanvas() {
                   </Button>
                 </Tooltip>
               ) : null}
-              <Button size="sm" type="submit" loading={isLoading} disabled={!testQuery.trim()}>
+              <Button
+                size="sm"
+                type="submit"
+                loading={isLoading}
+                disabled={!hasInput || Boolean(disabledReason)}
+              >
                 {isLoading ? null : <Play />}
                 Run
               </Button>
