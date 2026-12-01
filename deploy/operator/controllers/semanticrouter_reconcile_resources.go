@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
@@ -109,6 +110,38 @@ func (r *SemanticRouterReconciler) reconcilePVC(ctx context.Context, sr *vllmv1a
 	return err
 }
 
+// standaloneUpgradeUsesLegacyImage reports whether switching the existing
+// Deployment to standalone mode would pass -gateway=standalone to a Router
+// image that was pinned before the flag existed. The Pod template is the
+// reliable signal: a running Pod started without the flag cannot accept it
+// after an Operator upgrade, and reusing the same pinned image guarantees the
+// replacement would crash too (issue #7485). Fresh installs and releases whose
+// image was updated alongside the mode change are unaffected.
+func standaloneUpgradeUsesLegacyImage(found *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) bool {
+	if gatewayMode != GatewayModeStandalone || sr.Spec.Image.Repository == "" {
+		return false
+	}
+	if len(found.Spec.Template.Spec.Containers) == 0 {
+		return false
+	}
+	image := semanticRouterImage(sr)
+	old := found.Spec.Template.Spec.Containers[0]
+	if old.Image != image {
+		return false // image changed together with the mode: assume compatible
+	}
+	return !slices.Contains(old.Args, "-gateway=standalone")
+}
+
+// preserveLegacyGatewayArgs keeps the running Pod's args when a pinned legacy
+// image cannot serve standalone mode yet, so the existing Pod stays ready and
+// the managed Service keeps its inference endpoint until the image is updated.
+func preserveLegacyGatewayArgs(desired, found *appsv1.Deployment) {
+	if len(desired.Spec.Template.Spec.Containers) == 0 || len(found.Spec.Template.Spec.Containers) == 0 {
+		return
+	}
+	desired.Spec.Template.Spec.Containers[0].Args = slices.Clone(found.Spec.Template.Spec.Containers[0].Args)
+}
+
 func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
 	deployment := r.generateDeployment(sr, gatewayMode)
 	hpaEnabled := sr.Spec.Autoscaling.Enabled != nil && *sr.Spec.Autoscaling.Enabled
@@ -130,6 +163,16 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 		return r.Create(ctx, deployment)
 	} else if err != nil {
 		return err
+	}
+
+	// A pinned image that predates -gateway=standalone cannot start the
+	// replacement Pod. Keep the old args so the running Pod stays ready and the
+	// Service keeps its inference endpoint until the image is updated.
+	if standaloneUpgradeUsesLegacyImage(found, sr, gatewayMode) {
+		preserveLegacyGatewayArgs(deployment, found)
+		log.FromContext(ctx).Info(
+			"Deferring standalone gateway args for a pinned legacy image; update spec.image to complete the migration",
+			"image", semanticRouterImage(sr))
 	}
 
 	// The HPA owns Deployment replicas while autoscaling is enabled. Keep the
