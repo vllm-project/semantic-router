@@ -1289,9 +1289,22 @@ def cmd_provenance(args: argparse.Namespace) -> int:
 
 def cmd_record_draft(args: argparse.Namespace) -> int:
     ledger = Ledger(args.ledger)
-    records = ledger.filter(tier="live", verdict="PASS")
+    live = ledger.filter(tier="live")
+    # A later FAIL for the same candidate, such as its --final frozen_test
+    # verdict, withdraws an earlier PASS.
+    records: list[dict] = []
+    for r in live:
+        ref = (r.get("candidate") or {}).get("ref")
+        if r.get("verdict") == "PASS":
+            records.append(r)
+        elif r.get("verdict") == "FAIL":
+            records = [
+                p for p in records if (p.get("candidate") or {}).get("ref") != ref
+            ]
     if not records:
-        raise SystemExit("no PASS live record in the ledger; nothing to draft")
+        raise SystemExit(
+            "no PASS live record that a later FAIL did not withdraw; nothing to draft"
+        )
     record = records[-1]
     draft = render_promotion_draft(record)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
