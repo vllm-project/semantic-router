@@ -50,8 +50,8 @@ recipes:
 
 Exactly one predicate comparator is required. Request metadata values are
 strings and are evaluated before decision matching. Rule names and keys must be
-trimmed. Requests accept at most 32 entries, 128-byte keys, and 1024-byte
-values.
+trimmed. Requests accept at most 256 entries, 256-byte keys, 8 KiB values,
+and 64 KiB of keys and values in total.
 
 Chat Completions, Anthropic Messages, `/api/v1/diagnostics/classify/intent`, and
 `/api/v1/routing/preview` all accept the same top-level string map:

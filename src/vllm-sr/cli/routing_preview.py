@@ -37,9 +37,12 @@ OPTION_FIELDS = {
     "include_explanation",
     "trace",
 }
-MAX_METADATA_ENTRIES = 32
-MAX_METADATA_KEY_BYTES = 128
-MAX_METADATA_VALUE_BYTES = 1024
+# The live router's request metadata limits (llmprotocol.DefaultPolicy), which
+# the Preview API also applies, so a request it routes can be previewed.
+MAX_METADATA_ENTRIES = 256
+MAX_METADATA_KEY_BYTES = 256
+MAX_METADATA_VALUE_BYTES = 8 * 1024
+MAX_METADATA_BYTES = 64 * 1024
 MAX_IDENTITY_BYTES = 1024
 
 
@@ -60,6 +63,8 @@ def _metadata(value):
             or len(item.encode()) > MAX_METADATA_VALUE_BYTES
             for key, item in value.items()
         )
+        or sum(len(key.encode()) + len(item.encode()) for key, item in value.items())
+        > MAX_METADATA_BYTES
     ):
         raise ValueError("Request metadata must be a bounded map of strings")
 

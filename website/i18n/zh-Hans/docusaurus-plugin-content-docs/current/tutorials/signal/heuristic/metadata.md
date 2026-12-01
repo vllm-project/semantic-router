@@ -49,7 +49,7 @@ recipes:
             exists: true
 ```
 
-必须恰好一个谓词比较器。请求元数据值是字符串，在决策匹配前求值。规则名与键必须已去空白。请求最多接受 32 个条目、128 字节的键和 1024 字节的值。
+必须恰好一个谓词比较器。请求元数据值是字符串，在决策匹配前求值。规则名与键必须已去空白。请求最多接受 256 个条目、256 字节的键、8 KiB 的值，键和值合计最多 64 KiB。
 
 Chat Completions、Anthropic Messages、`/api/v1/diagnostics/classify/intent` 与 `/api/v1/routing/preview` 都接受同一顶层字符串映射：
 

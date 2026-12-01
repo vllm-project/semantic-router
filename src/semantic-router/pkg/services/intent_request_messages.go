@@ -14,11 +14,10 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/imageurl"
 )
 
-const (
-	maxIntentMetadataEntries    = 32
-	maxIntentMetadataKeyBytes   = 128
-	maxIntentMetadataValueBytes = 1024
-)
+// intentMetadataLimits are the request metadata limits of live ingress, which
+// decodes requests with llmprotocol.DefaultPolicy, so that Preview and intent
+// diagnostics accept the same metadata the live router routes on.
+var intentMetadataLimits = llmprotocol.DefaultPolicy().Limits
 
 type IntentMessage struct {
 	Role             string            `json:"role"`
@@ -698,29 +697,39 @@ func joinIntentMessageRawTextParts(parts []intentMessageContentPart) string {
 }
 
 func validateIntentMetadata(metadata map[string]string) error {
-	if len(metadata) > maxIntentMetadataEntries {
+	limits := intentMetadataLimits
+	if len(metadata) > limits.MetadataEntries {
 		return fmt.Errorf(
 			"%w: metadata cannot contain more than %d entries",
 			ErrInvalidRequestFacts,
-			maxIntentMetadataEntries,
+			limits.MetadataEntries,
 		)
 	}
+	totalBytes := 0
 	for key, value := range metadata {
-		if len(key) == 0 || len(key) > maxIntentMetadataKeyBytes {
+		if len(key) == 0 || len(key) > limits.MetadataKeyBytes {
 			return fmt.Errorf(
 				"%w: metadata key length must be between 1 and %d bytes",
 				ErrInvalidRequestFacts,
-				maxIntentMetadataKeyBytes,
+				limits.MetadataKeyBytes,
 			)
 		}
-		if len(value) > maxIntentMetadataValueBytes {
+		if len(value) > limits.MetadataValueBytes {
 			return fmt.Errorf(
 				"%w: metadata value for key %q exceeds %d bytes",
 				ErrInvalidRequestFacts,
 				key,
-				maxIntentMetadataValueBytes,
+				limits.MetadataValueBytes,
 			)
 		}
+		totalBytes += len(key) + len(value)
+	}
+	if totalBytes > limits.MetadataBytes {
+		return fmt.Errorf(
+			"%w: metadata keys and values cannot exceed %d bytes in total",
+			ErrInvalidRequestFacts,
+			limits.MetadataBytes,
+		)
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 func mustMessageContent(t *testing.T, value interface{}) json.RawMessage {
@@ -611,11 +613,64 @@ func TestIntentRequestResolveSignalInput_PreservesTopLevelWhitespaceForTextBytes
 
 func TestIntentRequestResolveSignalInput_RejectsOversizedMetadata(t *testing.T) {
 	req := IntentRequest{
-		Metadata: map[string]string{"cohort": strings.Repeat("x", maxIntentMetadataValueBytes+1)},
+		Metadata: map[string]string{"cohort": strings.Repeat("x", intentMetadataLimits.MetadataValueBytes+1)},
 	}
 
 	_, err := req.resolveSignalInput()
 	require.ErrorIs(t, err, ErrInvalidRequestFacts)
+}
+
+func TestIntentRequestResolveSignalInput_MetadataLimitsMatchLiveIngress(t *testing.T) {
+	live := llmprotocol.DefaultPolicy().Limits
+	metadataWithEntries := func(count int) map[string]string {
+		metadata := make(map[string]string, count)
+		for index := 0; index < count; index++ {
+			metadata[fmt.Sprintf("key-%03d", index)] = "v"
+		}
+		return metadata
+	}
+	// nine values at the value limit, under the entry limit, over the total
+	overTotal := make(map[string]string, 9)
+	for index := 0; index < 9; index++ {
+		overTotal[fmt.Sprintf("k%d", index)] = strings.Repeat("x", live.MetadataValueBytes)
+	}
+
+	accepted := map[string]map[string]string{
+		"33 entries":         metadataWithEntries(33),
+		"entry limit":        metadataWithEntries(live.MetadataEntries),
+		"129-byte key":       {strings.Repeat("k", 129): "v"},
+		"key at the limit":   {strings.Repeat("k", live.MetadataKeyBytes): "v"},
+		"1025-byte value":    {"cohort": strings.Repeat("x", 1025)},
+		"value at the limit": {"cohort": strings.Repeat("x", live.MetadataValueBytes)},
+	}
+	for name, metadata := range accepted {
+		t.Run("accepts "+name, func(t *testing.T) {
+			require.NoError(t, validateIntentMetadata(metadata))
+			liveRequest := llmprotocol.Request{
+				Generation: 1,
+				Model:      "m",
+				Metadata:   metadata,
+				Messages: []llmprotocol.Message{{
+					Role:    llmprotocol.RoleUser,
+					Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "hi"}},
+				}},
+			}
+			require.NoError(t, llmprotocol.ValidateRequest(liveRequest, live), "live ingress accepts it too")
+		})
+	}
+
+	rejected := map[string]map[string]string{
+		"one entry over the limit": metadataWithEntries(live.MetadataEntries + 1),
+		"key over the limit":       {strings.Repeat("k", live.MetadataKeyBytes+1): "v"},
+		"value over the limit":     {"cohort": strings.Repeat("x", live.MetadataValueBytes+1)},
+		"total over the limit":     overTotal,
+		"empty key":                {"": "v"},
+	}
+	for name, metadata := range rejected {
+		t.Run("rejects "+name, func(t *testing.T) {
+			require.ErrorIs(t, validateIntentMetadata(metadata), ErrInvalidRequestFacts)
+		})
+	}
 }
 
 func TestClassificationServiceClassifyIntentForEval_AcceptsMessagesWithoutText(t *testing.T) {

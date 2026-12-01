@@ -243,3 +243,37 @@ def test_benchmark_preview_and_initial_subject_keep_identical_request_inputs(
     assert live["max_tokens"] == 17
     assert preview["preview_context"] == document["preview_context"]
     assert "NEVER_SEND_REFERENCE" not in json.dumps(endpoint.seen)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {f"key-{index:03d}": "v" for index in range(256)},
+        {"k" * 256: "v"},
+        {"cohort": "x" * 8192},
+    ],
+    ids=["256 entries", "256-byte key", "8 KiB value"],
+)
+def test_preview_accepts_the_metadata_the_live_router_accepts(metadata):
+    payload = build_preview_request(
+        {"messages": [{"role": "user", "content": "hello"}], "metadata": metadata}
+    )
+    assert payload["metadata"] == metadata
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {f"key-{index:03d}": "v" for index in range(257)},
+        {"k" * 257: "v"},
+        {"cohort": "x" * 8193},
+        {f"k{index}": "x" * 8192 for index in range(9)},
+        {"": "v"},
+    ],
+    ids=["257 entries", "257-byte key", "value over 8 KiB", "over 64 KiB", "empty key"],
+)
+def test_preview_rejects_metadata_over_the_live_router_limits(metadata):
+    with pytest.raises(ValueError, match="metadata"):
+        build_preview_request(
+            {"messages": [{"role": "user", "content": "hello"}], "metadata": metadata}
+        )
