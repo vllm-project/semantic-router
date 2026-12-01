@@ -122,9 +122,10 @@ func TestHistoryTokenFallbackUsesInputAndOutput(t *testing.T) {
 }
 
 // The retained Responses chain is cumulative: each response's InputTokens
-// already includes every earlier turn, so summing the chain grew quadratically
-// (5,000 vs 2,000 at four turns) and a gte gate fired far earlier for
-// Responses clients than for Chat clients. The newest response is the history.
+// already includes every earlier turn, so summing every usage grew
+// quadratically (5,000 vs 2,000 at four turns) and a gte gate fired far
+// earlier for Responses clients than for Chat clients. The newest usage is the
+// history; responses after it carry only their own turn and are estimated.
 func TestHistoryTokensFromResponsesChainMatchesChat(t *testing.T) {
 	const (
 		userChars      = 1600 // 400 tokens at four bytes per token
@@ -161,6 +162,30 @@ func TestHistoryTokensFromResponsesChainMatchesChat(t *testing.T) {
 	}
 	if got := historyTokensFromStoredResponses(history); got != want {
 		t.Fatalf("responses history tokens = %d, want %d (newest retained usage, not the chain sum)", got, want)
+	}
+
+	// A snapshot without usage keeps only its own turn's input, so every such
+	// response must be estimated and added; four turns match Chat, not one.
+	noUsage := make([]*responseapi.StoredResponse, 0, 4)
+	for turn := 0; turn < 4; turn++ {
+		noUsage = append(noUsage, &responseapi.StoredResponse{
+			Input: []responseapi.InputItem{{
+				Type: responseapi.ItemTypeMessage, Role: responseapi.RoleUser,
+				Content: json.RawMessage(`"` + strings.Repeat("x", userChars) + `"`),
+			}},
+			OutputText: strings.Repeat("x", assistantChars),
+		})
+	}
+	if got := historyTokensFromStoredResponses(noUsage); got != want {
+		t.Fatalf("no-usage chain tokens = %d, want %d", got, want)
+	}
+
+	// A mixed chain adds the estimated turns newer than the newest usage, which
+	// already covers everything before it.
+	mixed := []*responseapi.StoredResponse{history[len(history)-1], noUsage[len(noUsage)-1]}
+	const mixedWant = want + userChars/4 + assistantChars/4
+	if got := historyTokensFromStoredResponses(mixed); got != mixedWant {
+		t.Fatalf("mixed chain tokens = %d, want %d", got, mixedWant)
 	}
 }
 

@@ -269,21 +269,25 @@ func sessionTransitionMessages(messages []llmprotocol.Message) []sessiontelemetr
 // historyTokensFromStoredResponses returns the history size a Responses
 // continuation carries. The retained chain is cumulative: every response's
 // InputTokens already covers the turns before it, and the object store replays
-// the whole chain to the backend, so summing the chain would grow
-// quadratically. The newest retained response is the history size; only a
-// response without Usage falls back to its per-turn estimate.
+// the whole chain to the backend, so summing every response's usage would grow
+// quadratically. Walk back from the newest response instead, adding the
+// estimate of each response that carries no Usage, and return that total plus
+// the first usage found. A chain without any Usage falls back to the sum of its
+// per-turn estimates, matching the Chat path: a no-Usage snapshot keeps only
+// its own turn's input, so one estimate alone would measure a single turn.
 func historyTokensFromStoredResponses(history []*responseapi.StoredResponse) int {
+	total := 0
 	for i := len(history) - 1; i >= 0; i-- {
 		resp := history[i]
 		if resp == nil {
 			continue
 		}
 		if resp.Usage != nil {
-			return resp.Usage.InputTokens + resp.Usage.OutputTokens
+			return total + resp.Usage.InputTokens + resp.Usage.OutputTokens
 		}
-		return estimateStoredResponseTokens(resp)
+		total += estimateStoredResponseTokens(resp)
 	}
-	return 0
+	return total
 }
 
 func estimateStoredResponseTokens(resp *responseapi.StoredResponse) int {
