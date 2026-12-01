@@ -132,7 +132,7 @@ func (r *OpenAIRouter) evalContextEligibleModelRefs(input *services.EvalModelSel
 	if input.SemanticRequest == nil {
 		return r.evalEstimatedContextEligibleModelRefs(input, decision)
 	}
-	ctx, err := r.prepareEvalRequest(*input, decision)
+	ctx, err := r.newEvalRequestContext(*input, decision)
 	if err != nil {
 		return nil, 0, err.Error()
 	}

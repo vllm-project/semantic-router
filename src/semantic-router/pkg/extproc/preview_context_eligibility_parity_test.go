@@ -16,6 +16,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection/lookuptable"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 )
 
@@ -27,22 +28,27 @@ func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 		name      string
 		refs      []string
 		text      string
+		image     bool
 		maxTokens int64
 		want      string
 	}{
-		{"single candidate, small output limit", []string{"large"}, "What is 2 + 2?", 64, "large"},
-		{"single candidate, output limit near the window", []string{"large"}, "What is 2 + 2?", 32_764, "large"},
-		{"two candidates, small output limit", []string{"small", "large"}, "Hi!", 64, "small"},
-		{"two candidates, output limit near the smaller window", []string{"small", "large"}, "Hi!", 2_044, "small"},
-		{"input beyond every window", []string{"small"}, strings.Repeat("describe ", 5_000), 64, ""},
+		{"single candidate, small output limit", []string{"large"}, "What is 2 + 2?", false, 64, "large"},
+		{"single candidate, output limit near the window", []string{"large"}, "What is 2 + 2?", false, 32_764, "large"},
+		{"two candidates, small output limit", []string{"small", "large"}, "Hi!", false, 64, "small"},
+		{"two candidates, output limit near the smaller window", []string{"small", "large"}, "Hi!", false, 2_044, "small"},
+		// Media leaves no count, so the input estimate decides: it fits the
+		// smaller window, and only the output limit would put it above.
+		{"uncounted media, the estimate decides", []string{"medium", "huge"}, strings.Repeat("describe ", 3_400), true, 2_000, "medium"},
+		{"input beyond every window", []string{"small"}, strings.Repeat("describe ", 5_000), false, 64, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			router := routingTestRouter("small")
 			small := router.Config.ModelConfig["small"]
 			small.ContextWindowSize = 2_048
-			large := small
-			large.ContextWindowSize = 32_768
+			large, medium, huge := small, small, small
+			large.ContextWindowSize, medium.ContextWindowSize, huge.ContextWindowSize = 32_768, 16_384, 65_536
 			router.Config.ModelConfig["small"], router.Config.ModelConfig["large"] = small, large
+			router.Config.ModelConfig["medium"], router.Config.ModelConfig["huge"] = medium, huge
 			router.ModelSelector = selection.NewRegistry()
 			router.ModelSelector.Register(selection.MethodStatic, selection.NewStaticSelector(nil))
 			refs := make([]config.ModelRef, 0, len(test.refs))
@@ -59,6 +65,10 @@ func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 			router.Classifier = classifier
 
 			request := testNeutralRequest("vllm-sr/auto", test.text)
+			if test.image {
+				request.Messages[0].Content = append(request.Messages[0].Content,
+					llmprotocol.Content{Kind: llmprotocol.ContentImage, URL: "https://example.invalid/image"})
+			}
 			request.Sampling.MaxOutputTokens = llmprotocol.Int64(test.maxTokens)
 			ctx := routingTestContext(llmprotocol.OpenAIChatV1, request)
 			encoded, err := protocolcodec.NewBuiltinEngine().EncodeRequest(llmprotocol.OpenAIChatV1, *request, llmprotocol.Envelope{})
@@ -73,6 +83,12 @@ func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 			service := services.NewClassificationService(classifier, router.Config)
 			service.SetEvalModelSelector(router)
 			content, err := json.Marshal(test.text)
+			if test.image {
+				content, err = json.Marshal([]map[string]any{
+					{"type": "text", "text": test.text},
+					{"type": "image_url", "image_url": map[string]any{"url": "https://example.invalid/image"}},
+				})
+			}
 			require.NoError(t, err)
 			preview, err := service.ClassifyIntentForEval(context.Background(), services.IntentRequest{
 				Model:     "vllm-sr/auto",
@@ -137,4 +153,26 @@ func contextWindowChecksRecorded(t *testing.T) float64 {
 		}
 	}
 	return total
+}
+
+// The window filter needs no Router Learning snapshot, so a snapshot that
+// cannot be taken does not turn a decision Preview answers before selection
+// into an unavailable one.
+func TestPreviewWindowFilterNeedsNoLearningSnapshot(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{}}
+	router.Config.RouterLearning.Enabled = true
+	router.LookupTable = struct{ lookuptable.LookupTable }{}
+	decision := &config.Decision{
+		Name:      "fusion-route",
+		ModelRefs: []config.ModelRef{{Model: "model-a"}, {Model: "model-b"}},
+		Algorithm: &config.AlgorithmConfig{Type: "fusion"},
+	}
+	request := testNeutralRequest("vllm-sr/auto", "Hi!")
+	estimate := llmprotocol.EstimateInput(request)
+
+	result := router.SelectModelForEval(services.EvalModelSelectionInput{
+		Decision: decision, SemanticRequest: request,
+		ContextTokenCount: estimate.Tokens, ContextReserveTokens: estimate.ReserveTokens,
+	})
+	require.Equal(t, services.EvalSelectionExecutionRequired, result.Status, result.Reason)
 }
