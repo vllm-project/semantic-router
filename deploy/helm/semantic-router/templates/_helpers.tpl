@@ -261,6 +261,24 @@ Resolve Response API Milvus address for dependency-based deployments.
 {{- end }}
 
 {{/*
+Resolve the bundled Prometheus server URL from the Service port the
+prometheus subchart renders (prometheus.server.service.servicePort).
+*/}}
+{{- define "semantic-router.prometheus.url" -}}
+{{- $port := dig "server" "service" "servicePort" 80 (.Values.prometheus | default (dict)) -}}
+{{- printf "http://%s-prometheus-server:%d" .Release.Name (int $port) -}}
+{{- end }}
+
+{{/*
+Resolve the bundled Grafana URL from the Service port the grafana subchart
+renders (grafana.service.port).
+*/}}
+{{- define "semantic-router.grafana.url" -}}
+{{- $port := dig "service" "port" 80 (.Values.grafana | default (dict)) -}}
+{{- printf "http://%s-grafana:%d" .Release.Name (int $port) -}}
+{{- end }}
+
+{{/*
 Resolve Jaeger OTLP endpoint for dependency-based deployments.
 */}}
 {{- define "semantic-router.jaeger.otlpEndpoint" -}}

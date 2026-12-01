@@ -115,11 +115,11 @@ spec:
         {{- end }}
         {{- if .Values.dependencies.observability.prometheus.enabled }}
         - name: TARGET_PROMETHEUS_URL
-          value: "http://{{ .Release.Name }}-prometheus-server:80"
+          value: {{ include "semantic-router.prometheus.url" . | quote }}
         {{- end }}
         {{- if .Values.dependencies.observability.grafana.enabled }}
         - name: TARGET_GRAFANA_URL
-          value: "http://{{ .Release.Name }}-grafana:80"
+          value: {{ include "semantic-router.grafana.url" . | quote }}
         {{- end }}
         {{- if .Values.dependencies.observability.jaeger.enabled }}
         - name: TARGET_JAEGER_URL
