@@ -218,7 +218,7 @@ def _deploy_serve_backend(
         router_image=router_image,
         envoy_image=envoy_image,
         dashboard_image=dashboard_image,
-        pull_policy=image_pull_policy,
+        pull_policy=image_pull_policy if resolved_target == TARGET_DOCKER else None,
         enable_observability=observability,
         minimal=minimal,
         readonly=readonly,
