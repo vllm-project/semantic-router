@@ -152,6 +152,7 @@ func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput
 		VSRContextTokenCount:    input.ContextTokenCount,
 		VSRContextReserveTokens: input.ContextReserveTokens,
 		TraceContext:            input.Context,
+		contextPreview:          true,
 	}
 	if recipe, ok := r.Config.RecipeByName(input.Recipe); ok {
 		ctx.Routing.SelectRecipe(recipe)

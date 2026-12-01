@@ -191,8 +191,10 @@ func TestSelectModelForEvalRefusesOnlyWithoutReservesAboveEveryWindow(t *testing
 	assert.Equal(t, services.EvalSelectionSelected, selection.Status)
 	assert.Equal(t, "small", selection.SelectedModel)
 
+	// Without a decoded request the estimate decides, and without reserves it
+	// stays above the window.
 	selection = router.SelectModelForEval(services.EvalModelSelectionInput{
-		Decision: decisionConfig, SemanticRequest: request, ContextTokenCount: estimate.Tokens,
+		Decision: decisionConfig, ContextTokenCount: estimate.Tokens,
 	})
 	assert.Equal(t, services.EvalSelectionUnavailable, selection.Status)
 }
