@@ -21,9 +21,10 @@ decision's rules do, and applies its action when its condition holds.
 Routing picks a model before it answers, so a decision cannot act on what the
 model said. `response_guard` is the step after the answer: it reads the
 response-stage signals over the answer and the request-stage ones over the
-request, and refuses, flags or passes the answer accordingly. From the primary
-answer it reads assistant text, refusals, and the name and arguments of each
-function or custom tool call sent to the client. Hidden reasoning stays separate.
+request, and refuses, flags or passes the answer accordingly. From each choice
+of the answer it reads assistant text, refusals, and the name and arguments of
+each function or custom tool call sent to the client. Hidden reasoning stays
+separate.
 
 ## When to Use
 
@@ -170,7 +171,8 @@ use `mode: exact` for that decision's cache.
 A tool-call-only reply has no text block for an inline note. With `annotate`
 and `details: true`, the router delivers the warning in `x-vsr-warnings` and
 skips the cache write. Upgrading from a router that did not inspect tool-call
-arguments starts a new cache partition for decisions with a response guard.
+arguments, or that read only the first choice, starts a new cache partition for
+decisions with a response guard.
 
 Changing the guard starts the decision's cache fresh. Changing a signal it
 reads, such as a jailbreak rule's `predicate`, does not: set a new
