@@ -167,6 +167,15 @@ class ModelConfig:
         return replace(defaults, **own)
 
 
+class OptionError(ValueError):
+    """A ``ServeConfig`` field outside its range: ``field`` names it, ``requirement`` says what it must be."""
+
+    def __init__(self, name: str, requirement: str) -> None:
+        super().__init__(f"{name} {requirement}")
+        self.field = name
+        self.requirement = requirement
+
+
 @dataclass(frozen=True)
 class ServeConfig:
     """Process options; ``memory_budget_gib`` and ``engine_args`` apply to the models that set none.
@@ -233,14 +242,14 @@ class ServeConfig:
                 continue
             if isinstance(value, bool) or not isinstance(value, int) or value < least:
                 kind = "positive" if least else "non-negative"
-                raise ValueError(f"{name} must be a {kind} integer")
+                raise OptionError(name, f"must be a {kind} integer")
         if self.memory_budget_gib is not None and (
             isinstance(self.memory_budget_gib, bool)
             or not isinstance(self.memory_budget_gib, (int, float))
             or not math.isfinite(self.memory_budget_gib)
             or self.memory_budget_gib <= 0
         ):
-            raise ValueError("memory_budget_gib must be a positive number of GiB")
+            raise OptionError("memory_budget_gib", "must be a positive number of GiB")
         for name in (
             "load_retry_seconds",
             "forward_timeout_seconds",
@@ -253,7 +262,7 @@ class ServeConfig:
                 or not math.isfinite(value)
                 or value < 0
             ):
-                raise ValueError(f"{name} must be a non-negative number of seconds")
+                raise OptionError(name, "must be a non-negative number of seconds")
 
     def served_models(self) -> tuple[ModelConfig, ...]:
         """The models this process serves, in load order."""

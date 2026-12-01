@@ -106,7 +106,9 @@ a frontend attaches to, or for direct runtime development:
 with a message that names the option. `--threads`, `--max-request-bytes` and
 `--max-bundle-tasks` take a whole number above zero, and `--memory-budget` a
 size above zero. `--max-queue`, `--max-queued-tokens`, `--result-cache-entries`
-and the options counted in seconds also accept zero.
+and the options counted in seconds also accept zero. To keep the default of
+`--threads` (all cores) or `--memory-budget` (no budget), leave the flag out:
+`0` is refused.
 
 ## Other commands
 

@@ -19,6 +19,7 @@ from .config import (
     DTYPES,
     EngineArgs,
     ModelConfig,
+    OptionError,
     ServeConfig,
     load_models_file,
     spin_count,
@@ -373,11 +374,10 @@ def config_from_args(args: argparse.Namespace) -> ServeConfig:
             forward_timeout_seconds=args.forward_timeout_seconds,
             shutdown_grace_seconds=args.shutdown_grace_seconds,
         )
-    except ValueError as exc:
-        # ServeConfig names the field it refuses first; the operator set a flag.
-        name, _, requirement = str(exc).partition(" ")
-        flag = SERVE_FLAGS.get(name, f"--{name.replace('_', '-')}")
-        raise SystemExit(f"{flag} {requirement}") from exc
+    except OptionError as exc:
+        # ServeConfig names the field it refuses; the operator set a flag.
+        flag = SERVE_FLAGS.get(exc.field, f"--{exc.field.replace('_', '-')}")
+        raise SystemExit(f"{flag} {exc.requirement}") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:

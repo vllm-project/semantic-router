@@ -3,7 +3,7 @@ import os
 import pytest
 from vllm_srun import cli
 from vllm_srun.cli import build_parser, config_from_args, main
-from vllm_srun.config import EngineArgs, ServeConfig
+from vllm_srun.config import EngineArgs, OptionError, ServeConfig
 from vllm_srun.plugins import registry
 
 
@@ -159,8 +159,20 @@ def test_out_of_range_serve_options_are_refused(flag, field, value, requirement)
     with pytest.raises(SystemExit, match=f"^{flag} must be {requirement}$"):
         config_from_args(args)
     parsed = getattr(args, flag[2:].replace("-", "_"))
-    with pytest.raises(ValueError, match=f"^{field} must be {requirement}$"):
+    with pytest.raises(
+        OptionError, match=f"^{field} must be {requirement}$"
+    ) as refusal:
         ServeConfig(**{field: parsed})
+    assert refusal.value.field == field
+
+
+def test_a_refusal_that_names_no_option_keeps_its_message():
+    args = build_parser().parse_args(["serve", "m"])
+    # The parser refuses this value itself; set it past the parser.
+    args.systemone_schema = "vllm-sr/3.0"
+    with pytest.raises(ValueError, match="^systemone_schema is vllm-sr/5.0") as refusal:
+        config_from_args(args)
+    assert not isinstance(refusal.value, OptionError)
 
 
 @pytest.mark.parametrize(
