@@ -81,6 +81,7 @@ func TestSessionIdentityPriority(t *testing.T) {
 		t.Fatalf("semantic metadata session = %q", got)
 	}
 	for _, step := range []struct{ header, value string }{
+		{"x-litellm-session-id", "litellm-session"},
 		{headers.XClaudeCodeSessionID, "claude-session"},
 		{headers.XSessionID, "client-session"},
 		{headers.VSRSessionID, "pinned"},
@@ -95,9 +96,13 @@ func TestSessionIdentityPriority(t *testing.T) {
 
 func TestOperatorsChooseTheAcceptedSessionHeaders(t *testing.T) {
 	ctx := &RequestContext{
-		Headers:          map[string]string{headers.XClaudeCodeSessionID: "claude-session", "x-tenant-thread": "thread-7"},
+		Headers:          map[string]string{headers.XClaudeCodeSessionID: "claude-session", "x-litellm-session-id": "litellm-session"},
 		sessionIDHeaders: config.RouterHeadersConfig{SessionIDHeaders: []string{"x-tenant-thread"}}.SessionIDHeaderNames(),
 	}
+	if sid, header := pinnedSessionID(ctx); sid != "" || header != "" {
+		t.Fatalf("pinned session = %q from %q, want no accepted header", sid, header)
+	}
+	ctx.Headers["x-tenant-thread"] = "thread-7"
 	if sid, header := pinnedSessionID(ctx); sid != "thread-7" || header != "x-tenant-thread" {
 		t.Fatalf("pinned session = %q from %q, want the configured header's", sid, header)
 	}

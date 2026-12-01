@@ -42,11 +42,11 @@ type RouterHeadersConfig struct {
 	DebugPrincipals DebugPrincipals `yaml:"debug_principals,omitempty"`
 	// SessionIDHeaders are the client headers the Router reads a session id
 	// from, in order, when a request carries no x-vsr-session-id. Unset, they
-	// are x-session-id and x-claude-code-session-id.
+	// are x-session-id, x-claude-code-session-id and x-litellm-session-id.
 	SessionIDHeaders []string `yaml:"session_id_headers,omitempty"`
 }
 
-var defaultSessionIDHeaders = []string{headers.XSessionID, headers.XClaudeCodeSessionID}
+var defaultSessionIDHeaders = []string{headers.XSessionID, headers.XClaudeCodeSessionID, "x-litellm-session-id"}
 
 // SessionIDHeaderNames are the headers a request's session id is read from,
 // in order: x-vsr-session-id, then the accepted client headers.

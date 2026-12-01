@@ -46,6 +46,7 @@ configured, because protection reads what they send:
 | Codex CLI | `session-id` | `thread-id`; on a root thread it equals `session-id` |
 | OpenCode | `x-session-id`, a `session_id_headers` default; on a subagent's calls `x-parent-session-id` | on a subagent's calls, its own session in `x-session-id` |
 | Pi, with the provider `vllm-sr connect pi` writes, and the VS Code extension | `x-session-id`, a `session_id_headers` default | none |
+| OpenHands SDK and other clients that send the header | `x-litellm-session-id`, a `session_id_headers` default | none |
 | DeepSeek Harness | none | none |
 | Cursor, with a custom OpenAI base URL | none | none |
 | OpenClaw | none | none |
@@ -121,8 +122,10 @@ protection.
 When the request is not a Responses API request, the first available source in
 this order becomes the router session id:
 
-1. `x-session-id` supplied by the agent harness, another client, or a trusted gateway.
-2. `x-claude-code-session-id` on Anthropic Messages requests.
+1. An explicit `x-vsr-session-id` pin.
+2. The first present header in `session_id_headers`. The default order is
+   `x-session-id`, `x-claude-code-session-id`, then `x-litellm-session-id`.
+   An explicit list replaces these client header defaults.
 3. Anthropic `metadata.user_id`, stored with an `ant-md-` prefix.
 4. A fingerprint of the first user message and the authenticated user identity.
 5. Without an authenticated user, a fingerprint of how the conversation
@@ -152,9 +155,9 @@ one.
 
 ## Privacy and stability
 
-`x-session-id` and `x-claude-code-session-id` pass through after whitespace is
-trimmed; the router does not hash or namespace them. Do not send secrets or raw
-personal data in either header.
+Accepted session header values are trimmed and used as supplied. The Router
+does not hash or namespace them. Do not send secrets or raw personal data in
+these headers.
 
 If identifiers must be tenant-scoped or pseudonymous, transform them in the
 client or trusted gateway and write the result to `x-session-id`. Because that
