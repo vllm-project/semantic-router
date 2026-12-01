@@ -253,6 +253,14 @@ Resolve semantic cache Milvus host for dependency-based deployments.
 {{- end }}
 
 {{/*
+Resolve Response API Redis address for dependency-based deployments.
+*/}}
+{{- define "semantic-router.responseApi.redisAddress" -}}
+{{- $host := .Values.dependencies.responseApi.redis.host | default (printf "%s-response-api-redis-master" .Release.Name) -}}
+{{- printf "%s:%d" $host (int .Values.dependencies.responseApi.redis.port) -}}
+{{- end }}
+
+{{/*
 Resolve Response API Milvus address for dependency-based deployments.
 */}}
 {{- define "semantic-router.responseApi.milvusAddress" -}}

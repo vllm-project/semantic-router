@@ -46,6 +46,24 @@
 {{- $_ := set $responseCache "milvus" $cacheMilvus -}}
 {{- end -}}
 
+{{- if and $responseEnabled .Values.dependencies.responseApi.redis.enabled (eq $responseBackend "redis") -}}
+{{- $responseRedis := (get $responseAPI "redis") | default (dict) -}}
+{{- $responseRedisValues := .Values.dependencies.responseApi.redis -}}
+{{- if not (or (get $responseRedis "address") (get $responseRedis "cluster_addresses") (get $responseRedis "config_path")) -}}
+{{- $_ := set $responseRedis "address" (include "semantic-router.responseApi.redisAddress" .) -}}
+{{- if not (hasKey $responseRedis "db") -}}
+{{- $_ := set $responseRedis "db" (int ($responseRedisValues.database | default 0)) -}}
+{{- end -}}
+{{- if and $responseRedisValues.password (not (get $responseRedis "password")) -}}
+{{- $_ := set $responseRedis "password" $responseRedisValues.password -}}
+{{- end -}}
+{{- if and (dig "tls" "enabled" false $responseRedisValues) (not (hasKey $responseRedis "tls_enabled")) -}}
+{{- $_ := set $responseRedis "tls_enabled" true -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $responseAPI "redis" $responseRedis -}}
+{{- end -}}
+
 {{- if and $responseEnabled .Values.dependencies.responseApi.milvus.enabled (eq $responseBackend "milvus") -}}
 {{- $milvus := (get $responseAPI "milvus") | default (dict) -}}
 {{- $_ := set $milvus "address" (include "semantic-router.responseApi.milvusAddress" .) -}}
