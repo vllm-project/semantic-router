@@ -173,9 +173,10 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 	return responseCacheIdentity(ctx, model).Partition.Key()
 }
 
-// responseGuardCacheRevision changes when the same guard would judge a stored
-// answer differently. "2": it reads every choice.
-const responseGuardCacheRevision = "2"
+// Version guard behavior separately from its configuration. Earlier routers
+// omitted tool arguments from the answer they inspected, then read only the
+// first choice.
+const responseGuardCacheRevision = "assistant-every-choice-v1"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))

@@ -16,8 +16,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
 
-// structuredOutputCallTimeout bounds the second call of a turn whose decision
-// and model set no timeout: the route timeout of a listener that sets none.
+// structuredOutputCallTimeout is the second call's fallback timeout. The
+// upstream route deadline can bound it further.
 const structuredOutputCallTimeout = 300 * time.Second
 
 // structuredOutputPass is a turn with callable tools and a JSON output format
@@ -28,6 +28,7 @@ const structuredOutputCallTimeout = 300 * time.Second
 type structuredOutputPass struct {
 	dispatch *providerDispatch
 	body     []byte
+	deadline time.Time
 	// answered reports that the second call's answer replaced the first.
 	answered bool
 }
@@ -154,7 +155,15 @@ func (r *OpenAIRouter) sendStructuredOutputCall(ctx *RequestContext, pass *struc
 	if callCtx == nil {
 		callCtx = context.Background()
 	}
+	if !pass.deadline.IsZero() {
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithDeadline(callCtx, pass.deadline)
+		defer cancel()
+	}
 	dispatch := pass.dispatch
+	if err := callCtx.Err(); err != nil {
+		return nil, &structuredOutputCallError{attempt: failedCandidateAttempt(dispatch, 0, nil, err)}
+	}
 	body, status, err := r.dispatchProviderHTTP(callCtx, ctx, dispatch, providerCall{
 		name:    "structured_output_pass",
 		body:    pass.body,
@@ -167,16 +176,21 @@ func (r *OpenAIRouter) sendStructuredOutputCall(ctx *RequestContext, pass *struc
 	return body, nil
 }
 
-// structuredOutputTimeout bounds the second call by the shortest timeout the
-// matched decision and the model set, else by structuredOutputCallTimeout.
+// structuredOutputTimeout picks the shortest positive bound from the effective
+// total timeout and the configured per-try timeouts. A decision's explicit zero
+// disables the inherited model total timeout.
 func (r *OpenAIRouter) structuredOutputTimeout(ctx *RequestContext, dispatch *providerDispatch) time.Duration {
 	var bounds []*time.Duration
-	if override := callReliability(ctx.VSRSelectedDecision); override != nil {
+	override := callReliability(ctx.VSRSelectedDecision)
+	if override != nil {
 		bounds = append(bounds, override.TotalTimeout, override.PerTryTimeout)
 	}
 	if r.Config != nil {
 		reliability := r.Config.ModelConfig[dispatch.effectiveBackendModel()].Reliability
-		bounds = append(bounds, reliabilityDuration(reliability.TotalTimeout), reliabilityDuration(reliability.PerTryTimeout))
+		if override == nil || override.TotalTimeout == nil {
+			bounds = append(bounds, reliabilityDuration(reliability.TotalTimeout))
+		}
+		bounds = append(bounds, reliabilityDuration(reliability.PerTryTimeout))
 	}
 	timeout := time.Duration(0)
 	for _, bound := range bounds {

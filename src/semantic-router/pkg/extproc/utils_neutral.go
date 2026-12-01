@@ -12,18 +12,16 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/imageurl"
 )
 
-// semanticAssistantContent returns the ordered, client-visible assistant text
-// from the primary neutral output. Reasoning stays separate: guardrails and
-// memory must not mistake hidden chain-of-thought for the delivered answer.
+// semanticAssistantContent returns the ordered, client-visible assistant
+// output from the primary alternative: text, refusals, and each tool call's
+// name and arguments. Reasoning stays separate: guardrails and memory must
+// not mistake hidden chain-of-thought for the delivered answer.
 func semanticAssistantContent(response *llmprotocol.Response) string {
-	if response == nil {
-		return ""
-	}
-	return semanticOutputContent(response.Output)
+	return response.AssistantText(nil)
 }
 
-// semanticAlternativeContents returns the client-visible assistant text of
-// each alternative, in order: the choices after the first that a Chat client
+// semanticAlternativeContents returns each alternative rendered like the
+// primary answer, in order: the choices after the first that a Chat client
 // receives.
 func semanticAlternativeContents(response *llmprotocol.Response) []string {
 	if response == nil {
@@ -31,42 +29,9 @@ func semanticAlternativeContents(response *llmprotocol.Response) []string {
 	}
 	contents := make([]string, 0, len(response.Alternatives))
 	for _, alternative := range response.Alternatives {
-		contents = append(contents, semanticOutputContent(alternative))
+		contents = append(contents, (&llmprotocol.Response{Output: alternative}).AssistantText(nil))
 	}
 	return contents
-}
-
-func semanticOutputContent(items []llmprotocol.OutputItem) string {
-	var text strings.Builder
-	for _, item := range items {
-		if item.Role != llmprotocol.RoleAssistant {
-			continue
-		}
-		for _, content := range item.Content {
-			switch content.Kind {
-			case llmprotocol.ContentText, llmprotocol.ContentRefusal:
-				text.WriteString(content.Text)
-			}
-		}
-	}
-	return text.String()
-}
-
-// prependSemanticAssistantText mutates every assistant alternative in place so
-// a response warning remains protocol-neutral until the inbound codec renders
-// it. It returns false when the response has no client-visible text block.
-func prependSemanticAssistantText(response *llmprotocol.Response, prefix string) bool {
-	if response == nil || prefix == "" {
-		return false
-	}
-	changed := prependSemanticOutputText(response.Output, prefix)
-	for index := range response.Alternatives {
-		changed = prependSemanticOutputText(response.Alternatives[index], prefix) || changed
-	}
-	if changed {
-		response.Generation++
-	}
-	return changed
 }
 
 func prependSemanticOutputText(output []llmprotocol.OutputItem, prefix string) bool {
@@ -140,6 +105,7 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 	result.Images = requestImages(request)
 	result.UserVideos = requestVideos(request)
 	result.ToolDefinitionCount = len(request.Tools)
+	result.InvalidToolCalls = classification.InvalidRecentToolCalls(request)
 	estimate := llmprotocol.EstimateInput(request)
 	result.ContextTokenFloor = estimate.Tokens
 	result.ContextTextBytes = estimate.TextBytes

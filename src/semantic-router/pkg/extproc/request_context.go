@@ -14,6 +14,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/masking"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/tasks"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
@@ -96,25 +97,28 @@ type RequestContext struct {
 	CacheExactFingerprint         string
 	CacheCompatibilityFingerprint string
 	CacheIdentity                 cache.CacheIdentity
-	CacheSelectedModel            string
-	CacheSemanticSafe             bool
-	CacheReadBypass               bool
-	CacheWriteBypass              bool
-	CacheMaxAgeSeconds            *int
-	CacheWriteTTLSeconds          *int
-	ContextCompressionApplied     bool
-	ContextCompressionBefore      int
-	ContextCompressionAfter       int
-	ContextCompressionMessages    int
-	ContextCompressionFormat      string
-	ContextCompressionOmitted     int
-	ContextCompressionSkipReason  string
-	StartTime                     time.Time
-	ProcessingStartTime           time.Time
-	RoutingLatency                time.Duration
-	RequestCost                   float64
-	RequestCostCurrency           string
-	RequestCostPriced             bool
+	// CacheLease is the lookup's singleflight lease; Process releases it when
+	// the request ends, unless a store completed its key first.
+	CacheLease                   cache.SingleflightLease
+	CacheSelectedModel           string
+	CacheSemanticSafe            bool
+	CacheReadBypass              bool
+	CacheWriteBypass             bool
+	CacheMaxAgeSeconds           *int
+	CacheWriteTTLSeconds         *int
+	ContextCompressionApplied    bool
+	ContextCompressionBefore     int
+	ContextCompressionAfter      int
+	ContextCompressionMessages   int
+	ContextCompressionFormat     string
+	ContextCompressionOmitted    int
+	ContextCompressionSkipReason string
+	StartTime                    time.Time
+	ProcessingStartTime          time.Time
+	RoutingLatency               time.Duration
+	RequestCost                  float64
+	RequestCostCurrency          string
+	RequestCostPriced            bool
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -293,6 +297,8 @@ type RequestContext struct {
 	// fallbackExecutedByCaller is set when the native gateway runs the
 	// request's fallback chain; the response phases then never fall back.
 	fallbackExecutedByCaller bool
+	// nativeFallbackResponse awaits validation after a candidate's 2xx headers.
+	nativeFallbackResponse *nativeFallbackResponse
 	// fallbackLastFailure is the last fallback candidate's failed upstream
 	// answer; a chain that ends without a success answers the client with it.
 	fallbackLastFailure *failedAttempt
@@ -320,6 +326,16 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
+	// protectionKeyApart marks a request protection holds under a key of its
+	// own in the session: a subagent's or a side request's.
+	protectionKeyApart bool
+	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
+	// request's provider dispatch carried; empty while nothing was sent.
+	dispatchReasoningMode   string
+	dispatchReasoningEffort string
+	// committedSessionDecision is the ownership the dispatch committed, which a
+	// fallback candidate that answers takes over.
+	committedSessionDecision *sessiontelemetry.SessionDecisionParams
 
 	// ResponsePath records how the final response was produced, surfaced as the
 	// v0.4 keystone x-vsr-response-path header (one of the headers.ResponsePath*
@@ -480,11 +496,27 @@ type RequestContext struct {
 	LooperTrace *looperTrace
 	// ToolsSelection is what the tools plugin's selection did, for
 	// x-vsr-trace.
-	ToolsSelection *toolsSelection
+	ToolsSelection            *toolsSelection
+	LooperStreamingActive     bool              // True when a native streaming final stage is dispatched through Envoy
+	LooperTargetModel         string            // Physical target model executing the streamed final stage
+	LooperSynthesisTextBytes  int               // Semantic text bytes of the dispatched synthesis request for token calibration
+	LooperIntermediateUsage   looper.TokenUsage // Token usage accumulated from intermediate panel/analysis stages
+	LooperExecutionTrace      any               // Execution trace from intermediate stages (e.g. *looper.FusionTrace, *workflowTrace, []RoundResponse)
+	LooperModelsUsed          []string          // All model identifiers dispatched across intermediate and final streaming stages
+	LooperIterations          int               // Total looper call/iteration count including dispatched final streaming stage
+	LooperAuditedOutputTokens int               // Estimated output tokens audited from SSE deltas before disconnect
+	LooperUsageSettled        bool              // True once terminal or aborted Looper streaming usage has been settled
 
 	// ListenerModels, when set, are the only request models the listener the
 	// client request arrived on accepts.
 	ListenerModels routing.ListenerModels
+	// GatewayListener is the listener an Envoy gateway received the request
+	// on, from x-vsr-listener on the ext_proc stream; empty when it names
+	// none, and always empty for an in-process session.
+	GatewayListener string
+	// APIPath, when set, reads the request's path under the API prefixes of the
+	// listener it arrived on, so a prefix mounts an API only there.
+	APIPath func(path string) string
 	// UnservedModelRoute, when set, is the model a request naming a model
 	// the listener does not accept or the Router does not serve is routed
 	// as, and RequestedModel the name such a request gave.

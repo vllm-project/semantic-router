@@ -72,3 +72,55 @@ func TestKeywordRuleCountAndDensityContract(t *testing.T) {
 		t.Fatalf("the error names the rule: %v", err)
 	}
 }
+
+// Every keyword rule's method and regex patterns are checked even when neither
+// count nor density is set, so load-time validation refuses the same rules
+// that NewKeywordClassifier refuses at startup.
+func TestKeywordRuleMethodAndRegexContract(t *testing.T) {
+	valid := map[string]KeywordRule{
+		"literal default": {Name: "k", Operator: "OR", Keywords: []string{"urgent"}},
+		"literal fuzzy":   {Name: "fuzzy_sensitive_keywords", Operator: "OR", Keywords: []string{"password"}, FuzzyMatch: true, FuzzyThreshold: 82},
+		"regex":           {Name: "k", Operator: "OR", Method: "regex", Keywords: []string{`(?m)^\d+\.`}},
+		"regex upper":     {Name: "k", Operator: "OR", Method: "REGEX", Keywords: []string{`[?？]`}},
+		"bm25":            {Name: "k", Operator: "AND", Method: "bm25", Keywords: []string{"code", "debug"}},
+		"ngram":           {Name: "k", Operator: "OR", Method: "NGRAM", Keywords: []string{"urgent"}},
+	}
+	for name, rule := range valid {
+		if err := ValidateKeywordRuleContract(rule); err != nil {
+			t.Errorf("%s: unexpected error: %v", name, err)
+		}
+	}
+
+	invalid := map[string]struct {
+		rule KeywordRule
+		want string
+	}{
+		"fuzzy with fuzzy_match": {
+			KeywordRule{Name: "fuzzy_sensitive_keywords", Operator: "OR", Method: "fuzzy", Keywords: []string{"password"}, FuzzyMatch: true, FuzzyThreshold: 82},
+			`unsupported keyword rule method: "fuzzy"`,
+		},
+		"fuzzy alone": {
+			KeywordRule{Name: "k", Operator: "OR", Method: "fuzzy", Keywords: []string{"password"}},
+			`unsupported keyword rule method: "fuzzy"`,
+		},
+		"unknown method": {
+			KeywordRule{Name: "k", Operator: "OR", Method: "bogus", Keywords: []string{"password"}},
+			`unsupported keyword rule method: "bogus"`,
+		},
+		"invalid regex": {
+			KeywordRule{Name: "bad_regex", Operator: "OR", Method: "regex", Keywords: []string{"[unclosed"}},
+			"invalid regex keyword",
+		},
+	}
+	for name, tc := range invalid {
+		if err := ValidateKeywordRuleContract(tc.rule); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+
+	cfg := &RouterConfig{}
+	cfg.KeywordRules = []KeywordRule{invalid["fuzzy with fuzzy_match"].rule}
+	if err := validateKeywordContracts(cfg); err == nil || !strings.Contains(err.Error(), `recipes[default].signals.keywords["fuzzy_sensitive_keywords"]: unsupported keyword rule method: "fuzzy"`) {
+		t.Fatalf("validateKeywordContracts err = %v, want rule-scoped unsupported method error", err)
+	}
+}

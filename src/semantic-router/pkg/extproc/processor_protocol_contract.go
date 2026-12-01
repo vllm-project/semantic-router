@@ -159,6 +159,11 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	if err != nil {
 		return nil, r.ingressDecodeErrorResponse(ctx, err)
 	}
+	// Admission takes the model decoding parsed, which routing uses too,
+	// before any observer, stored object or session reads the request.
+	if refused := r.clientAdmissionRefusal(ctx, request.Model); refused != nil {
+		return nil, refused
+	}
 	request.Trusted.SourceFormat = ctx.SourceFormat
 	request.Trusted.CorrelationID = ctx.RequestID
 	ctx.IngressBodyBytes = len(body)
@@ -267,7 +272,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, projectionDiagnostics...)
+	appendRequestProjectionDiagnostics(ctx, projectionDiagnostics)
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
 	body, err := r.encodeKVHandoff(encoded.Body, format, ctx)
 	if err != nil {
@@ -445,6 +450,8 @@ func requestWireProtocol(format llmprotocol.WireFormat) string {
 		return "anthropic/messages@1"
 	case llmprotocol.OpenAIImagesV1:
 		return "openai/images@1"
+	case llmprotocol.OpenAISpeechV1:
+		return "openai/audio-speech@1"
 	default:
 		return "openai/chat-completions@1"
 	}

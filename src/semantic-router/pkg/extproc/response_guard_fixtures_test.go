@@ -37,22 +37,25 @@ const (
 )
 
 // responseStageDecider is the decision model of the response-stage tests: it
-// answers the jailbreak preset with the attack probability or, when unsafe is
-// set, only for an answer that contains it, and the hallucination preset with
-// the unsupported spans it finds in the answer, or fails every call when fail
-// is set. A delegated one refuses a call made for a request without a
-// delegated credential. It counts its calls.
+// answers the jailbreak preset with the attack probability and the
+// hallucination preset with the unsupported spans it finds in the answer, or
+// fails every call when fail is set. A delegated one refuses a call made for
+// a request without a delegated credential. It counts its calls.
 type responseStageDecider struct {
 	jailbreak float32
-	unsafe    string
 	spans     []string
 	fail      bool
 	delegated bool
 	calls     atomic.Int32
+	// canary, when set, scores jailbreak from whether the answer contains it
+	// (0.95 if it does, 0.01 if it does not) instead of the jailbreak field.
+	canary string
+	answer atomic.Value
 }
 
 func (d *responseStageDecider) Decide(ctx context.Context, _ string, request modelservice.Request) (modelservice.Response, error) {
 	d.calls.Add(1)
+	d.answer.Store(request.Parts["answer"])
 	if d.fail {
 		return modelservice.Response{}, modelservice.ErrUnavailable
 	}
@@ -66,8 +69,11 @@ func (d *responseStageDecider) Decide(ctx context.Context, _ string, request mod
 		switch question.ID {
 		case "preset:jailbreak":
 			attack := float64(d.jailbreak)
-			if d.unsafe != "" && !strings.Contains(request.Parts["answer"], d.unsafe) {
+			if d.canary != "" {
 				attack = 0.01
+				if strings.Contains(request.Parts["answer"], d.canary) {
+					attack = 0.95
+				}
 			}
 			answer := modelservice.Answer{Type: "choice", Choice: "benign", Probabilities: map[string]float64{"jailbreak": attack, "benign": 1 - attack}, InputCoverage: "complete"}
 			if attack >= 0.5 {
@@ -89,6 +95,11 @@ func (d *responseStageDecider) Decide(ctx context.Context, _ string, request mod
 	return modelservice.Response{Answers: answers}, nil
 }
 
+func (d *responseStageDecider) lastAnswer() string {
+	text, _ := d.answer.Load().(string)
+	return text
+}
+
 // newJailbreakDecider is a decision model that answers the jailbreak
 // preset with the given attack probability.
 func newJailbreakDecider(jailbreak float32) *responseStageDecider {
@@ -104,7 +115,7 @@ func newCountingJailbreakDecider(jailbreak float32) (*responseStageDecider, *ato
 // newAnswerJailbreakDecider is a decision model that finds a jailbreak only
 // in an answer that holds unsafe, with its call count.
 func newAnswerJailbreakDecider(unsafe string) (*responseStageDecider, *atomic.Int32) {
-	decider := &responseStageDecider{jailbreak: 0.95, unsafe: unsafe}
+	decider := &responseStageDecider{canary: unsafe}
 	return decider, &decider.calls
 }
 
