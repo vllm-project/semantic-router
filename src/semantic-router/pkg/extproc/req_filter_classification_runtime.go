@@ -447,6 +447,8 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		if demand.MaxOutputTokens != nil {
 			selCtx.ExpectedOutputTokens = int(*demand.MaxOutputTokens)
 		}
+	} else {
+		selCtx.ExpectedOutputTokens = decisionOutputBudget(ctx.SemanticRequest, result.Decision)
 	}
 	selCtx.CandidateDemands = ctx.AutomaticCandidateDemands
 	selectedModelRef, usedMethod, err := r.selectModelFromCandidates(
