@@ -44,7 +44,7 @@ def fingerprint(value):
 
 def revision_evidence(ledger, ids, known_episodes):
     """Validate source chronology before opening its task evidence."""
-    from recipe_lab.loop import comparable, verify
+    from recipe_lab.loop import comparable, verify  # noqa: PLC0415
 
     if not ids:
         return
@@ -155,7 +155,7 @@ def validate_choices(file, packet):
 
 
 def freeze_choices(workspace, packet, choices):
-    from recipe_lab.loop import publish_config
+    from recipe_lab.loop import publish_config  # noqa: PLC0415
 
     folder = workspace / "skill-replays"
     folder.mkdir(parents=True, exist_ok=True)

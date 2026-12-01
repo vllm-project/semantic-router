@@ -185,7 +185,6 @@ def verify(row):
     warnings = history_warnings(row)
     if warnings:
         raise warnings[0]
-    return None
 
 
 def baseline_config(row):
@@ -649,8 +648,10 @@ def main(argv=None, *, prog=None):
                     args.parent and args.fast,
                     "--memory selective requires --parent and --fast",
                 )
-                from recipe_lab.search import memory as memory_module
-                from recipe_lab.search import search_tree as tree_module
+                from recipe_lab.search import memory as memory_module  # noqa: PLC0415
+                from recipe_lab.search import (  # noqa: PLC0415
+                    search_tree as tree_module,
+                )
 
                 tree = tree_module.build(
                     ledger,
@@ -673,7 +674,7 @@ def main(argv=None, *, prog=None):
                         *(item for item in extra if item["id"] not in known),
                     ]
         elif args.cmd == "tree":
-            from recipe_lab.search import search_tree as tree_module
+            from recipe_lab.search import search_tree as tree_module  # noqa: PLC0415
 
             result = tree_module.build(
                 ledger,
@@ -684,11 +685,11 @@ def main(argv=None, *, prog=None):
                 headroom=args.headroom,
             )
         elif args.cmd == "state":
-            from recipe_lab.search import (
+            from recipe_lab.search import (  # noqa: PLC0415
                 mode_control,
                 search_state,
             )
-            from recipe_lab.search import (
+            from recipe_lab.search import (  # noqa: PLC0415
                 search_tree as tree_module,
             )
 

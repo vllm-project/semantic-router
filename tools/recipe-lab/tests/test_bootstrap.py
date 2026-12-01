@@ -20,7 +20,6 @@ from urllib.parse import quote
 
 import pytest
 import yaml
-
 from recipe_lab.authoring.bootstrap import (
     FALLBACK_DECISION_NAME,
     complete_candidate,

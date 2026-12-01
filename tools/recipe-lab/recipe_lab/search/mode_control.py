@@ -69,19 +69,22 @@ def diagnose(state, previous=()):
         _value(state, name) for name in ("F2", "F3", "F4", "F5", "F7")
     )
     basis, overrides = [], []
-    if f7 is not None and f7 > 0.2:
+    if f7 is not None and f7 > 0.2:  # noqa: PLR2004
         mode = "STOP"
         basis.append(f"F7={f7} (invalid attempts)")
-    elif f4 is not None and f4 > 0.3:
+    elif f4 is not None and f4 > 0.3:  # noqa: PLR2004
         mode = "MEASURE"
         basis.append(f"F4={f4} (deferred studies)")
     elif (
         (
             f3 is not None
-            and (f3["mean_reward"] <= 0 or f3["studies_since_positive"] >= 2)
+            and (
+                f3["mean_reward"] <= 0
+                or f3["studies_since_positive"] >= 2  # noqa: PLR2004
+            )
         )
-        or (f5 is not None and f5 > 0.34)
-        or (f2 is not None and f2 > 0.5)
+        or (f5 is not None and f5 > 0.34)  # noqa: PLR2004
+        or (f2 is not None and f2 > 0.5)  # noqa: PLR2004
     ):
         mode = "EXPLORE"
         if f3 is not None:
@@ -93,20 +96,24 @@ def diagnose(state, previous=()):
             basis.append(f"F5={f5} (regressions)")
         if f2 is not None:
             basis.append(f"F2={f2} (untried classes)")
-    elif f3 is not None and f3["mean_reward"] > 0 and (f5 is None or f5 <= 0.34):
+    elif (
+        f3 is not None
+        and f3["mean_reward"] > 0
+        and (f5 is None or f5 <= 0.34)  # noqa: PLR2004
+    ):
         mode = "EXPLOIT"
         basis.append(f"F3={f3['mean_reward']} (recent reward)")
     else:
         mode = "EXPLORE"
         basis.append("insufficient evidence for a trend; start with exploration")
     tail = list(previous)[-3:]
-    if len(tail) >= 2 and all(
+    if len(tail) >= 2 and all(  # noqa: PLR2004
         item.get("mode") in ("EXPLORE", "EXPLOIT") and (item.get("reward") or 0) <= 0
         for item in tail[-2:]
     ):
         mode = "MEASURE"
         overrides.append("two consecutive non-positive exploration/exploitation rounds")
-    elif len(tail) == 3 and all(
+    elif len(tail) == 3 and all(  # noqa: PLR2004
         item.get("mode") in ("EXPLORE", "EXPLOIT", "MEASURE")
         and (item.get("reward") or 0) <= 0
         for item in tail

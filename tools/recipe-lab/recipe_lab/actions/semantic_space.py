@@ -8,6 +8,7 @@ the enumeration, decides whether that separation changes any route.
 """
 
 import json
+from itertools import pairwise
 from pathlib import Path
 
 from recipe_lab.actions.semantic_depth import _static, references
@@ -48,7 +49,7 @@ def classes(site, scores):
         {float(item) for item in scores if is_number(item) and 0 <= item <= 1}
     )
     result = []
-    for lower, higher in zip(values, values[1:]):
+    for lower, higher in pairwise(values):
         cutoff = round((lower + higher) / 2, 6)
         if cutoff in (lower, higher) or cutoff == site["before"]:
             continue

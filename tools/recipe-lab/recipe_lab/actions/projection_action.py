@@ -14,8 +14,8 @@ def _shifted(floor, before, ceiling):
     if is_number(ceiling) and ceiling > before:
         values.append((before + ceiling) / 2)
     result = []
-    for value in values:
-        value = round(value, 6)
+    for raw_value in values:
+        value = round(raw_value, 6)
         if value == before:
             continue
         if is_number(floor) and value <= floor:
@@ -28,7 +28,7 @@ def _shifted(floor, before, ceiling):
 
 def _bands(mapping):
     outputs = mapping.get("outputs")
-    if not isinstance(outputs, list) or len(outputs) < 2:
+    if not isinstance(outputs, list) or len(outputs) < 2:  # noqa: PLR2004
         return None
     if any(not isinstance(output, dict) for output in outputs):
         return None

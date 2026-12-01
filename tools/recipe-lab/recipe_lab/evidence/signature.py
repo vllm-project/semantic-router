@@ -168,9 +168,16 @@ def prefix_receipts(prefixes):
 def signature(ledger, args):
     # The CLI imports this module to register arguments. Resolve its evidence
     # helpers when handling the command, after the loop module is initialized.
-    from recipe_lab.actions.window_action import apply_window, load_space
-    from recipe_lab.loop import baseline_config, comparable, released_assignments
-    from recipe_lab.planning.planner import independent_dev_row
+    from recipe_lab.actions.window_action import (  # noqa: PLC0415
+        apply_window,
+        load_space,
+    )
+    from recipe_lab.loop import (  # noqa: PLC0415
+        baseline_config,
+        comparable,
+        released_assignments,
+    )
+    from recipe_lab.planning.planner import independent_dev_row  # noqa: PLC0415
 
     base = ledger.measure(args.base)
     prefixes = ledger.measure(args.prefixes)

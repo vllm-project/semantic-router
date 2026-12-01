@@ -22,7 +22,8 @@ from recipe_lab.actions.first_tool_action import first_tool_edit
 from recipe_lab.actions.priority_action import apply_priority
 from recipe_lab.actions.projection_action import apply_projection
 from recipe_lab.actions.semantic_space import apply_semantic
-from recipe_lab.core.loop_evidence import check, digest, target
+from recipe_lab.core.loop_evidence import check, digest
+from recipe_lab.core.loop_evidence import target as route_target
 from recipe_lab.search import rule_replay
 
 SCHEMA = "recipe-lab-exposure-v1"
@@ -286,7 +287,7 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha):
     check(strong != fast, "distinct planning models are required")
     raw_packet, rows = load(path)
     inventory = space["inventory"]
-    parent = target(doc, public)
+    parent = route_target(doc, public)
     unknown = {}
     parent_routes = []
     mismatches = 0
@@ -310,7 +311,7 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha):
         except ValueError as error:
             entries.append({**entry, "materialization_blocker": str(error)})
             continue
-        child = target(changed, public)
+        child = route_target(changed, public)
         child_unknown = {}
         changed_rows, scored = [], 0
         for row, before in parent_routes:

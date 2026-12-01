@@ -2643,14 +2643,14 @@ def cmd_signal_evidence(args: argparse.Namespace) -> int:
     on choice, score or projection signals can be replayed offline. Records
     that did not carry a field are reported as excluded with a reason.
     """
-    from recipe_lab.evidence import signal_evidence
+    from recipe_lab.evidence import signal_evidence  # noqa: PLC0415
 
     if bool(args.records) == bool(args.management_url):
         _fail("pass exactly one of --records or --management-url")
     if args.records:
         records = signal_evidence.load_records(args.records)
     else:
-        from recipe_lab.adapters.router_replay import fetch_replays
+        from recipe_lab.adapters.router_replay import fetch_replays  # noqa: PLC0415
 
         records = fetch_replays(args.management_url)
     packet = signal_evidence.normalize(records)
@@ -4494,17 +4494,17 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "suggest-depth":
         # the depth proposal owns its own argparse surface and receipt policy
-        from recipe_lab.eval.bench_depth import main as suggest_depth
+        from recipe_lab.eval.bench_depth import main as suggest_depth  # noqa: PLC0415
 
         return suggest_depth(argv[1:])
     if argv and argv[0] == "draft":
         # the starter draft owns its own argparse surface and receipt policy
-        from recipe_lab.authoring.speed_draft import main as draft
+        from recipe_lab.authoring.speed_draft import main as draft  # noqa: PLC0415
 
         return draft(argv[1:], prog="recipe-lab draft")
     if argv and argv[0] == "loop":
         # the development ledger owns its own argparse surface and receipt policy
-        from recipe_lab.loop import main as dev_loop
+        from recipe_lab.loop import main as dev_loop  # noqa: PLC0415
 
         return dev_loop(argv[1:], prog="recipe-lab loop")
     parser = build_parser()

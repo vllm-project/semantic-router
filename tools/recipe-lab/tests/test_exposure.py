@@ -5,11 +5,10 @@ import json
 from contextlib import redirect_stdout
 
 import yaml
-from test_planning_space import balance_like
-
 from recipe_lab import loop
 from recipe_lab.planning.planning_space import build_space
 from recipe_lab.search.exposure import annotate
+from test_planning_space import balance_like
 
 ARGS = {"public_model": "public", "strong": "a", "fast": "b"}
 SHA = "a" * 64

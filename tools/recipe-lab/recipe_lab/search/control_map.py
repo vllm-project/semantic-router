@@ -10,6 +10,7 @@ observed when the edit is replayed on recorded request evidence.
 from __future__ import annotations
 
 import hashlib
+from itertools import pairwise
 from pathlib import Path
 
 import yaml
@@ -85,18 +86,18 @@ def _nested(left, right):
 
 def _nesting(classes):
     evidence = [item for item in classes if item.get("signature") is not None]
-    if len(evidence) < 2:
+    if len(evidence) < 2:  # noqa: PLR2004
         return None, "fewer than two classes carry signature evidence"
     groups = {}
     for item in evidence:
         groups.setdefault(item.get("direction") or "ambiguous", []).append(item)
     checked = False
     for direction, group in sorted(groups.items()):
-        if len(group) < 2:
+        if len(group) < 2:  # noqa: PLR2004
             continue
         checked = True
         ordered = sorted(group, key=_key)
-        for before, after in zip(ordered, ordered[1:]):
+        for before, after in pairwise(ordered):
             if not _nested(before["signature"], after["signature"]):
                 return (
                     False,
@@ -147,9 +148,9 @@ def verify(document, classes):
                 verified, reason = False, nesting_reason
             elif agreement is False:
                 verified, reason = False, agreement_reason
-            elif nesting is True:
-                verified, reason = True, None
-            elif agreement is True and item["check"] == "target_binding":
+            elif nesting is True or (
+                agreement is True and item["check"] == "target_binding"
+            ):
                 verified, reason = True, None
             else:
                 verified, reason = None, nesting_reason or agreement_reason

@@ -151,7 +151,7 @@ def confirm_task_manifest(row, declared, prompt_map, identity_binding):
 
 
 def preflight(ledger, args):
-    from recipe_lab.loop import (
+    from recipe_lab.loop import (  # noqa: PLC0415
         baseline_config,
         check_visible,
         comparable,
@@ -321,7 +321,7 @@ def preflight(ledger, args):
             "missing_instruction_sha256": sorted(missing),
             **active,
         }
-    if active["distinct_new_classes"] < 2:
+    if active["distinct_new_classes"] < 2:  # noqa: PLR2004
         blockers.insert(0, "insufficient_distinguishable_new_actions")
     remaining_classes = None
     selection_headroom = "unknown"

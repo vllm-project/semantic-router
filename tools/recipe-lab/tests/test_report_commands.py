@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 import test_speed_draft as speed
 import yaml
-
 from recipe_lab import cli, loop
 from recipe_lab.authoring import speed_draft
 from recipe_lab.core.loop_evidence import digest

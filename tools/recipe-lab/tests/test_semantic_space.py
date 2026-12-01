@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from recipe_lab.actions import semantic_space
 from recipe_lab.planning.planning_space import build_space, native_edits
 from recipe_lab.search import exposure

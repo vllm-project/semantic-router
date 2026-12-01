@@ -76,7 +76,7 @@ def _f1(tree, headroom):
             [],
             "headroom report lacks mde.independent_tasks",
         )
-    if independent < 8:
+    if independent < 8:  # noqa: PLR2004
         return _feature(
             None,
             "high -> continue",
@@ -144,7 +144,7 @@ def build(tree, *, window=WINDOW, headroom=None):
             "no class has non-zero signal-evidence exposure",
         )
 
-    if len(recent_scored) < 2:
+    if len(recent_scored) < 2:  # noqa: PLR2004
         f3 = _feature(
             None,
             "high -> exploit",

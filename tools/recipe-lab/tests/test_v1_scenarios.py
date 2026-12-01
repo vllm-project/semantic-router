@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab.cli import main
 from recipe_lab.evidence.ledger import Ledger, LedgerRecord
 from recipe_lab.run.runner import (

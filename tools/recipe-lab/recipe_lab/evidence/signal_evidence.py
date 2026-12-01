@@ -51,8 +51,8 @@ def load_records(path):
             raise ValueError("replay file must hold a JSON array or JSONL objects")
         return [row for row in data if isinstance(row, dict)]
     records = []
-    for line in stripped.splitlines():
-        line = line.strip()
+    for raw_line in stripped.splitlines():
+        line = raw_line.strip()
         if not line:
             continue
         row = json.loads(line)

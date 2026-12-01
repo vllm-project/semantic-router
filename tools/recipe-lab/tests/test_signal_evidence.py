@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from recipe_lab.evidence import signal_evidence
 
 

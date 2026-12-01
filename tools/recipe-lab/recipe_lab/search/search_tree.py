@@ -23,7 +23,7 @@ REWARD_THETA = 0.10
 
 
 def _loop():
-    from recipe_lab import loop
+    from recipe_lab import loop  # noqa: PLC0415
 
     return loop
 
@@ -53,7 +53,7 @@ def _semantic_direction(site, after, strong, fast):
 
 def _window_bounds(inventory, class_id):
     parts = class_id.split(":")
-    if len(parts) != 3 or parts[0] != "window":
+    if len(parts) != 3 or parts[0] != "window":  # noqa: PLR2004
         return None
     _, lower, upper = parts
     after = None if upper == "open" else float(upper)
@@ -88,7 +88,7 @@ def _class_direction(family, class_id, inventory, control, strong, fast):
             None,
         )
         after = None
-        if len(parts) >= 4 and parts[2] == "direct_predicate":
+        if len(parts) >= 4 and parts[2] == "direct_predicate":  # noqa: PLR2004
             try:
                 after = float(parts[3])
             except ValueError:

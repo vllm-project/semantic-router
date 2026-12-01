@@ -6,7 +6,6 @@ import unittest
 from contextlib import redirect_stdout
 
 import test_schedule
-
 from recipe_lab import loop
 from recipe_lab.search import mode_control, search_state, search_tree
 
