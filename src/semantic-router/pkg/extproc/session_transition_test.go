@@ -94,6 +94,13 @@ func TestSessionIdentityPriority(t *testing.T) {
 	}
 }
 
+func TestLiteLLMTraceHeaderDoesNotPinSession(t *testing.T) {
+	ctx := &RequestContext{Headers: map[string]string{"x-litellm-trace-id": "trace-1"}}
+	if sid, header := pinnedSessionID(ctx); sid != "" || header != "" {
+		t.Fatalf("pinned session = %q from %q, want no accepted header", sid, header)
+	}
+}
+
 func TestOperatorsChooseTheAcceptedSessionHeaders(t *testing.T) {
 	ctx := &RequestContext{
 		Headers:          map[string]string{headers.XClaudeCodeSessionID: "claude-session", "x-litellm-session-id": "litellm-session"},

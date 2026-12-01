@@ -46,10 +46,16 @@ configured, because protection reads what they send:
 | Codex CLI | `session-id` | `thread-id`; on a root thread it equals `session-id` |
 | OpenCode | `x-session-id`, a `session_id_headers` default; on a subagent's calls `x-parent-session-id` | on a subagent's calls, its own session in `x-session-id` |
 | Pi, with the provider `vllm-sr connect pi` writes, and the VS Code extension | `x-session-id`, a `session_id_headers` default | none |
-| OpenHands SDK and other clients that send the header | `x-litellm-session-id`, a `session_id_headers` default | none |
+| LiteLLM session convention (for example, OpenHands SDK) | `x-litellm-session-id`, a `session_id_headers` default | none |
 | DeepSeek Harness | none | none |
 | Cursor, with a custom OpenAI base URL | none | none |
 | OpenClaw | none | none |
+
+LiteLLM-compatible clients can send `x-litellm-session-id` with the caller's
+conversation ID on each request. The Router accepts it through its existing
+session header list. LiteLLM also uses `x-litellm-trace-id` for tracing.
+That header does not pin a Router session by default, and this convention
+does not supply a separate Router agent identity.
 
 - **Session.** With `identity.headers.session` unset, protection reads the
   session the request pins, `x-vsr-session-id` or a `session_id_headers`
