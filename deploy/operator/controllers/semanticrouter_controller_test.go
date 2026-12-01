@@ -35,6 +35,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -754,37 +755,128 @@ func TestFinalizeSemanticRouter(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test",
 			Namespace: "default",
+			UID:       "router-uid",
 		},
 		Spec: vllmv1alpha1.SemanticRouterSpec{
 			Persistence: vllmv1alpha1.PersistenceSpec{
-				Enabled: func() *bool { b := true; return &b }(),
+				Enabled: ptr.To(true),
 			},
 		},
 	}
+	owner := metav1.NewControllerRef(sr, vllmv1alpha1.GroupVersion.WithKind("SemanticRouter"))
+	previousOwner := *owner
+	previousOwner.UID = "previous-router-uid"
 
-	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-models",
-			Namespace: "default",
+	for _, tc := range []struct {
+		name          string
+		owner         *metav1.OwnerReference
+		existingClaim string
+		wantDeleted   bool
+	}{
+		{name: "controlled", owner: owner, wantDeleted: true},
+		{name: "unmanaged"},
+		{name: "controlled by a previous Router with the same name", owner: &previousOwner},
+		{name: "explicit existing claim", owner: owner, existingClaim: "test-models"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := sr.DeepCopy()
+			router.Spec.Persistence.ExistingClaim = tc.existingClaim
+			pvc := &corev1.PersistentVolumeClaim{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-models", Namespace: router.Namespace, UID: "pvc-uid"},
+			}
+			if tc.owner != nil {
+				pvc.OwnerReferences = []metav1.OwnerReference{*tc.owner}
+			}
+			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(router, pvc).Build()
+			r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+			if err := r.finalizeSemanticRouter(t.Context(), router); err != nil {
+				t.Fatalf("finalizeSemanticRouter() failed: %v", err)
+			}
+			got := &corev1.PersistentVolumeClaim{}
+			err := cl.Get(t.Context(), client.ObjectKeyFromObject(pvc), got)
+			if tc.wantDeleted {
+				if !apierrors.IsNotFound(err) {
+					t.Fatalf("expected PVC to be deleted, got %v", err)
+				}
+				return
+			}
+			if err != nil || got.UID != pvc.UID {
+				t.Fatalf("expected original PVC %q to be kept, got UID %q, err=%v", pvc.UID, got.UID, err)
+			}
+		})
+	}
+}
+
+func TestFinalizeSemanticRouterPreservesPVCOnStaleRead(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: "router-uid"},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Persistence: vllmv1alpha1.PersistenceSpec{Enabled: ptr.To(true)},
 		},
 	}
-
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, pvc).Build()
-	r := &SemanticRouterReconciler{
-		Client: cl,
-		Scheme: s,
+	stale := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-models", Namespace: sr.Namespace, UID: "claim-uid", ResourceVersion: "1"},
+	}
+	if err := controllerutil.SetControllerReference(sr, stale, s); err != nil {
+		t.Fatal(err)
 	}
 
-	err := r.finalizeSemanticRouter(context.Background(), sr)
-	if err != nil {
-		t.Fatalf("finalizeSemanticRouter() failed: %v", err)
-	}
-
-	// Verify PVC was deleted
-	foundPVC := &corev1.PersistentVolumeClaim{}
-	err = cl.Get(context.Background(), types.NamespacedName{Name: "test-models", Namespace: "default"}, foundPVC)
-	if err == nil {
-		t.Error("expected PVC to be deleted, but it still exists")
+	for _, tc := range []struct {
+		name string
+		uid  types.UID
+	}{
+		{name: "replaced", uid: "replacement-uid"},
+		{name: "ownership changed", uid: stale.UID},
+		{name: "already deleted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := stale.DeepCopy()
+			current.UID, current.ResourceVersion = tc.uid, "2"
+			current.OwnerReferences = nil
+			builder := fake.NewClientBuilder().WithScheme(s)
+			if tc.uid != "" {
+				builder.WithObjects(current)
+			}
+			api := builder.Build()
+			cached := interceptor.NewClient(api, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if claim, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+						stale.DeepCopyInto(claim)
+						return nil
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					// The fake client enforces only the resource-version precondition.
+					p := (&client.DeleteOptions{}).ApplyOptions(opts).Preconditions
+					if p == nil || p.UID == nil || *p.UID != stale.UID || p.ResourceVersion == nil || *p.ResourceVersion != stale.ResourceVersion {
+						t.Errorf("delete must use the cached UID and resource version as preconditions, got %+v", p)
+					}
+					return c.Delete(ctx, obj, opts...)
+				},
+			})
+			r := &SemanticRouterReconciler{Client: cached, Scheme: s}
+			err := r.finalizeSemanticRouter(t.Context(), sr)
+			if tc.uid == "" {
+				if err != nil {
+					t.Fatalf("expected idempotent cleanup after deletion, got %v", err)
+				}
+				return
+			}
+			if !apierrors.IsConflict(err) {
+				t.Fatalf("finalizeSemanticRouter() error = %v, want a Conflict", err)
+			}
+			got := &corev1.PersistentVolumeClaim{}
+			if err := api.Get(t.Context(), client.ObjectKeyFromObject(current), got); err != nil {
+				t.Fatalf("expected current PVC to be kept, got %v", err)
+			}
+			if got.UID != current.UID || got.ResourceVersion != current.ResourceVersion {
+				t.Fatalf("PVC identity = %s @ %s, want %s @ %s", got.UID, got.ResourceVersion, current.UID, current.ResourceVersion)
+			}
+		})
 	}
 }
 

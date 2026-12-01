@@ -433,9 +433,16 @@ func (r *SemanticRouterReconciler) deleteOwnedPVCIfPresent(ctx context.Context, 
 	if err != nil {
 		return err
 	}
+	if !metav1.IsControlledBy(pvc, sr) {
+		return nil
+	}
 
 	logger.Info("Deleting PVC", "name", pvcName)
-	if err := r.Delete(ctx, pvc); err != nil {
+	// The cached claim may have changed or been replaced since the ownership check.
+	if err := client.IgnoreNotFound(r.Delete(ctx, pvc, client.Preconditions{
+		UID:             &pvc.UID,
+		ResourceVersion: &pvc.ResourceVersion,
+	})); err != nil {
 		logger.Error(err, "Failed to delete PVC", "name", pvcName)
 		return err
 	}
