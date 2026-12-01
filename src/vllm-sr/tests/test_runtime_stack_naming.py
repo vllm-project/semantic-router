@@ -220,6 +220,7 @@ def test_container_start_rejects_listener_overflow_before_preparing_paths(
 
 def test_start_vllm_sr_uses_state_root_override(monkeypatch, tmp_path):
     calls = []
+    monkeypatch.setattr(core, "get_runtime_images", lambda **_: {})
     state_root = tmp_path / "workspace-root"
     state_root.mkdir()
 

@@ -240,10 +240,12 @@ def main() -> None:
     )
     run(python, "tools/release/stage_model_catalog_package.py", "--check")
     dist = output / "dist"
-    check(
-        "package.build",
-        lambda: run(python, "-m", "build", "src/vllm-sr", "--outdir", str(dist)),
-    )
+
+    def build_package() -> None:
+        run(python, "tools/ci/source_install_rebuild.py")
+        run(python, "-m", "build", "src/vllm-sr", "--outdir", str(dist))
+
+    check("package.build", build_package)
     wheels, sources = list(dist.glob("*.whl")), list(dist.glob("*.tar.gz"))
     if len(wheels) != 1 or len(sources) != 1:
         raise ValueError("Expected exactly one wheel and one source distribution")

@@ -71,7 +71,7 @@ def record_checkout_revision(build_lib: Path) -> None:
 
     if REVISION_RECORDER.is_file():
         record = runpy.run_path(str(REVISION_RECORDER))["record_checkout_revision"]
-        record(build_lib, REPOSITORY_ROOT)
+        record(build_lib, REPOSITORY_ROOT, PROJECT_ROOT)
 
 
 class BuildPy(build_py):

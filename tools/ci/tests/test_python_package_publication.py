@@ -130,6 +130,9 @@ class SourceInstallRevisionTests(unittest.TestCase):
     def checkout(self) -> tuple[Path, str]:
         repository = self.root / "checkout"
         repository.mkdir()
+        source_module = repository / "src/vllm-sr/cli/source_revision.py"
+        source_module.parent.mkdir(parents=True)
+        source_module.write_text(self.source, encoding="utf-8")
 
         def git(*args: str) -> str:
             return subprocess.run(
@@ -142,7 +145,7 @@ class SourceInstallRevisionTests(unittest.TestCase):
 
         git("init", "-q")
         (repository / "README.md").write_text("checkout\n", encoding="utf-8")
-        git("add", "README.md")
+        git("add", ".")
         git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", ".")
         return repository, git("rev-parse", "HEAD")
 
@@ -151,7 +154,7 @@ class SourceInstallRevisionTests(unittest.TestCase):
         checkout_module = REPO_ROOT / "src/vllm-sr/cli/source_revision.py"
         before = checkout_module.read_text(encoding="utf-8")
 
-        record_checkout_revision(self.build_lib, repository)
+        record_checkout_revision(self.build_lib, repository, repository / "src/vllm-sr")
 
         self.assertEqual(
             self.module.read_text(encoding="utf-8"),
@@ -162,18 +165,55 @@ class SourceInstallRevisionTests(unittest.TestCase):
         self.assertEqual(checkout_module.read_text(encoding="utf-8"), before)
 
     def test_a_tree_without_git_metadata_records_nothing(self) -> None:
-        record_checkout_revision(self.build_lib, self.root / "sdist")
+        source_project = self.root / "sdist"
+        source_module = source_project / "cli/source_revision.py"
+        source_module.parent.mkdir(parents=True)
+        source_module.write_text(self.source, encoding="utf-8")
+        record_checkout_revision(self.build_lib, source_project, source_project)
 
         self.assertEqual(self.module.read_text(encoding="utf-8"), self.source)
 
     def test_keeps_the_commit_a_package_build_already_recorded(self) -> None:
         repository, _ = self.checkout()
+        source_project = repository / "src/vllm-sr"
+        record_source_revision(source_project, COMMIT)
         record_source_revision(self.build_lib, COMMIT)
         recorded = self.module.read_text(encoding="utf-8")
 
-        record_checkout_revision(self.build_lib, repository)
+        record_checkout_revision(self.build_lib, repository, source_project)
 
         self.assertEqual(self.module.read_text(encoding="utf-8"), recorded)
+
+    def test_reused_build_output_records_the_new_checkout_commit(self) -> None:
+        repository, first = self.checkout()
+        source_project = repository / "src/vllm-sr"
+        record_checkout_revision(self.build_lib, repository, source_project)
+        self.assertIn(first, self.module.read_text(encoding="utf-8"))
+
+        (repository / "README.md").write_text("next commit\n", encoding="utf-8")
+        subprocess.run(["git", "add", "README.md"], cwd=repository, check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-qm",
+                "next",
+            ],
+            cwd=repository,
+            check=True,
+        )
+        second = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repository, text=True
+        ).strip()
+        record_checkout_revision(self.build_lib, repository, source_project)
+
+        self.assertNotEqual(first, second)
+        self.assertIn(second, self.module.read_text(encoding="utf-8"))
+        self.assertNotIn(first, self.module.read_text(encoding="utf-8"))
 
 
 class PythonPublisherContractTests(unittest.TestCase):

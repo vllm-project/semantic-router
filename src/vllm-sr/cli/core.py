@@ -9,7 +9,7 @@ from cli.commands.runtime_management_credentials import (
     management_credential_env_names,
 )
 from cli.commands.runtime_paths import _runtime_config_filename, resolve_state_root_dir
-from cli.consts import HEALTH_CHECK_TIMEOUT, IMAGE_PULL_POLICY_NEVER
+from cli.consts import HEALTH_CHECK_TIMEOUT
 from cli.container_cli import (
     container_logs,
     container_logs_output,
@@ -136,8 +136,6 @@ def ensure_runtime_images_for_pull_policy(
     include_envoy=True,
 ):
     env_vars = env_vars or {}
-    if pull_policy != IMAGE_PULL_POLICY_NEVER:
-        return
     get_runtime_images(
         image=image,
         router_image=router_image,

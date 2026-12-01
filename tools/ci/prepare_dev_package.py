@@ -91,20 +91,28 @@ def checkout_revision(repository: Path) -> str:
     return revision if COMMIT.fullmatch(revision) else ""
 
 
-def record_checkout_revision(project: Path, repository: Path) -> None:
+def record_checkout_revision(
+    project: Path, repository: Path, source_project: Path
+) -> None:
     """Pin a source install's default images to its checkout's commit.
 
     Without a commit the CLI runs the moving `latest` images, which can
     already reject the config this checkout writes. Main publishes images for
     its commits, so a checkout of one runs the images built from the same
     source; a commit without published images fails at the pull, before
-    anything starts. The package build calls this on its build output, so the
-    checkout keeps its empty SOURCE_REVISION, and a package that already
-    recorded its commit keeps that one.
+    anything starts. The source module distinguishes a publisher-stamped
+    package from stale build output left by an earlier checkout build.
     """
+    source = source_project / "cli" / "source_revision.py"
     path = project / "cli" / "source_revision.py"
-    if not path.is_file() or not REVISION_LINE.search(path.read_text("utf-8")):
+    if not source.is_file() or not path.is_file():
         return
+    content = source.read_text(encoding="utf-8")
+    if not REVISION_LINE.search(content):
+        return
+    # setuptools may reuse build/lib when source_revision.py has not changed.
+    # Restore that source before recording the current checkout revision.
+    path.write_text(content, encoding="utf-8")
     revision = checkout_revision(repository)
     if revision:
         record_source_revision(project, revision)
