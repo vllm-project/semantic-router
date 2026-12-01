@@ -644,7 +644,7 @@ def run_driver(args: Any) -> int:
         if getattr(args, "retry_policy", None):
             # PLC0415: the optional policy module loads only when the run
             # declares a retry policy.
-            from recipe_lab.run.agentic_retry import retry_executor
+            from recipe_lab.run.agentic_retry import retry_executor  # noqa: PLC0415
 
             execute = stack.enter_context(retry_executor(args))
         else:

@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from recipe_lab.evidence.session_cases import (
     TOOL_LOOP_PHASE,
     USER_TURN_PHASE,

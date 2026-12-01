@@ -11,7 +11,6 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
-
 from recipe_lab.cli import main
 from recipe_lab.core.contract import (
     ContractError,
