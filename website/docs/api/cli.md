@@ -646,6 +646,9 @@ Usage: vllm-sr benchmark target register [OPTIONS]
 
 Replace the local registry from a JSON list of credential references.
 
+A mom target needs config_hash: the active_runtime_hash that the Router
+reports at GET /api/v1/config/hash on its management API (port 8080).
+
 | Parameter | Description |
 | --- | --- |
 | `--file PATH` | [required] |
@@ -1301,6 +1304,8 @@ Bind one installed recipe to explicit models and validate the new config.
 
 No model, endpoint, capability, or candidate pool is invented. Every recipe
 decision must meet its declared minimum_candidates before this succeeds.
+A --catalog-version made for another CLI release is refused; list and
+export still read it.
 
 | Parameter | Description |
 | --- | --- |
@@ -1440,7 +1445,8 @@ Usage: vllm-sr request chat [OPTIONS] [MESSAGE]...
 
 Send a one-shot chat completion through the Envoy-routed HTTP API.
 
-Uses the first listener port in config.yaml plus the stack port offset.
+Uses the first listener port in config.yaml plus the stack port offset,
+over https when that listener has tls.
 The default model is the namespaced automatic-routing alias vllm-sr/auto.
 
 Examples:

@@ -76,10 +76,20 @@ export function useTopologyData(): UseTopologyDataResult {
     }
   }, [fetchData])
 
+  const scopes = listRoutingScopes(rawConfig as RoutingScopedConfigLike | null)
+  const defaultRecipe = scopes.find((scope) => scope.id === rawConfig?.default_recipe?.name)
+  // A top-level scope represents the configured default recipe. Keep its
+  // authored bindings instead of the editor's synthetic model.
+  const routingScopes = scopes.map((scope) =>
+    scope.source === 'routing' && defaultRecipe && defaultRecipe !== scope
+      ? { ...scope, entrypointModelNames: defaultRecipe.entrypointModelNames }
+      : scope,
+  )
+
   return {
     data,
     rawConfig,
-    routingScopes: listRoutingScopes(rawConfig as RoutingScopedConfigLike | null),
+    routingScopes,
     selectedScopeId,
     setSelectedScopeId,
     loading,

@@ -25,14 +25,13 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from functools import partial
 from http import HTTPStatus
-from pathlib import Path
 from typing import Any
 
 from . import assets as assetlib
 from . import dtypes, media
 from .accel.autotune import KernelChoices, freeze_autotune
 from .accel.cpu import cap_threads
-from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig
+from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
 from .errors import (
     PackageError,
     RuntimeServiceError,
@@ -315,10 +314,6 @@ class ResultCache:
                 self._values.popitem(last=False)
 
 
-def _name_of(artifact: str) -> str:
-    return Path(artifact.rstrip("/")).name or artifact
-
-
 class ServedModel:
     """One model of the process: its configuration, loaded model, scheduler and health."""
 
@@ -361,16 +356,42 @@ class ServedModel:
     def served_id(self) -> str | None:
         if self.config.name:
             return self.config.name
+        if len(self.runtime.served) > 1:
+            return self.label
         return self.model.info.id if self.model else None
 
     @property
     def label(self) -> str:
-        return self.served_id or _name_of(self.config.model)
+        return self.config.name or name_of(self.config.model)
 
     def names(self) -> set[str]:
-        names = {self.config.name, self.config.model, _name_of(self.config.model)}
+        names = {self.config.name, self.config.model, name_of(self.config.model)}
         if self.model is not None:
-            names |= {self.model.info.id, self.model.info.repo}
+            if not any(
+                other is not self
+                and (
+                    other.config.name == self.model.info.id
+                    or other.config.model == self.config.model
+                    or (
+                        other.model is not None
+                        and other.model.info.id == self.model.info.id
+                    )
+                )
+                for other in self.runtime.served
+            ):
+                names.add(self.model.info.id)
+            if self.model.info.repo and not any(
+                other is not self
+                and (
+                    other.config.name == self.model.info.repo
+                    or (
+                        other.model is not None
+                        and other.model.info.repo == self.model.info.repo
+                    )
+                )
+                for other in self.runtime.served
+            ):
+                names.add(self.model.info.repo)
         return {name for name in names if name}
 
     def accepts(self, name: str) -> bool:
@@ -890,7 +911,7 @@ class ServedModel:
     def card(self, plugins: list[dict[str, Any]]) -> dict[str, Any]:
         if self.model is None or self.placement is None or self.package is None:
             return {
-                "id": self.config.name or self.config.model,
+                "id": self.served_id or self.config.name or self.config.model,
                 "object": "model",
                 "family": self.family.name if self.family else "unknown",
                 "surfaces": [],
@@ -1044,7 +1065,7 @@ class Runtime:
         self._planning: dict[object, float] = {}
         self._planning_lock = threading.Lock()
         self.served = [ServedModel(self, model) for model in config.served_models()]
-        labels = [served.config.name for served in self.served if served.config.name]
+        labels = [served.label for served in self.served]
         if len(labels) != len(set(labels)):
             raise ValueError("served model names must be unique")
         self.health = ProcessHealth(self)
@@ -1097,7 +1118,10 @@ class Runtime:
         loader = self._thread
         if loader is not None and loader is not threading.current_thread():
             loader.join(max(0.0, deadline - time.monotonic()))
-        loading = self._loading if loader is not None and loader.is_alive() else None
+        with self._lifecycle_lock:
+            loading = (
+                self._loading if loader is not None and loader.is_alive() else None
+            )
         abandoned = (
             [] if loading is None else [f"{loading.label}: its load has not finished"]
         )
@@ -1159,11 +1183,29 @@ class Runtime:
         for attempt in range(1, attempts + 1):
             retry = []
             for served in pending:
-                if self._stopping.is_set():
-                    return
-                self._loading = served
+                with self._lifecycle_lock:
+                    if self._stopping.is_set():
+                        return
+                    self._loading = served
                 try:
                     served.load()
+
+                    # Atomically decide whether the loader or Runtime.stop()
+                    # owns cleanup.
+                    with self._lifecycle_lock:
+                        stopping = self._stopping.is_set()
+                        if not stopping:
+                            self._loading = None
+
+                    if stopping:
+                        # Loading completed after shutdown began. Runtime.stop()
+                        # may have abandoned this model after its join timeout,
+                        # so the loader must release it.
+                        running = served.stop()
+                        if running is None:
+                            served.scheduler = None
+                            served.model = None
+                        return
                 except _RuntimeStoppingError:
                     return
                 except (PackageError, UnsupportedDeviceError, VerificationError) as exc:
@@ -1184,7 +1226,9 @@ class Runtime:
                         )
                         retry.append(served)
                 finally:
-                    self._loading = None
+                    with self._lifecycle_lock:
+                        if self._loading is served:
+                            self._loading = None
                 self._ready_gauge()
             freeze_heap()
             if not retry:
@@ -1215,6 +1259,9 @@ class Runtime:
             )
         if not isinstance(name, str):
             raise RuntimeServiceError("invalid_request", "model must be a string")
+        for served in self.served:
+            if served.served_id == name:
+                return served
         for served in self.served:
             if served.accepts(name):
                 return served
