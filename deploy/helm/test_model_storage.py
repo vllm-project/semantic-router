@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import yaml
@@ -46,6 +47,8 @@ def upgrade_render(
         "--dry-run=server",
         # This fixture serves lookups, not Kubernetes OpenAPI schemas.
         "--disable-openapi-validation",
+        "--namespace",
+        "default",
         "--kubeconfig",
         os.devnull,
         "--kube-apiserver",
@@ -216,6 +219,7 @@ class ModelStorageTest(unittest.TestCase):
                     requests,
                 )
 
+    @patch.dict(in_dict=os.environ, values={"HELM_NAMESPACE": "test-namespace"})
     def test_upgrade_without_a_class_leaves_it_unspecified(self) -> None:
         for status in (HTTPStatus.OK, HTTPStatus.NOT_FOUND):
             with self.subTest(status=status), pvc_api(
