@@ -223,8 +223,14 @@ func (r *OpenAIRouter) projectProviderRequest(
 	if dispatch.decisionName == "" && !explicitDisable {
 		return body, nil, nil
 	}
+	model := dispatch.effectiveBackendModel()
+	if dispatch.targetFormat == llmprotocol.OpenAIChatV1 && !explicitDisable && model != "" {
+		if _, hasFamily := r.Config.GetModelReasoningFamilyName(model); !hasFamily {
+			return body, nil, nil
+		}
+	}
 	if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !explicitDisable {
-		family := r.getModelReasoningFamily(dispatch.effectiveBackendModel())
+		family := r.getModelReasoningFamily(model)
 		transport := resolveProviderReasoningTransport(dispatch.profile)
 		if dispatch.targetFormat != llmprotocol.OpenAIResponsesV1 || family == nil ||
 			transport != modelcatalog.ReasoningTransportChatTemplate {
@@ -233,7 +239,7 @@ func (r *OpenAIRouter) projectProviderRequest(
 	}
 	return r.projectReasoningRequest(
 		body,
-		dispatch.effectiveBackendModel(),
+		model,
 		dispatch.useReasoning && !explicitDisable,
 		ctx.decisionForBackend(dispatch.logicalModel),
 		dispatch.profile,
