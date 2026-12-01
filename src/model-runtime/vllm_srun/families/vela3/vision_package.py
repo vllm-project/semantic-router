@@ -54,6 +54,7 @@ PROCESSOR_FLAGS = (
     "do_resize",
 )
 LANCZOS = 1
+RGB_CHANNELS = 3
 # Idefics3's bound on a resized side.
 MAX_IMAGE_SIZE = 4096
 IMAGE_TOKEN = "<image>"
@@ -147,7 +148,7 @@ def check_config(config: dict[str, Any]) -> None:
         raise PackageError(
             "config.json: the UltraBERT text encoder must have no biases"
         )
-    if vision.get("num_channels", 3) != 3:
+    if vision.get("num_channels", RGB_CHANNELS) != RGB_CHANNELS:
         raise PackageError("config.json: the vision encoder must read RGB images")
     if not isinstance(config.get("connector_norm"), bool):
         raise PackageError("config.json: connector_norm must be true or false")
@@ -193,7 +194,12 @@ def backbone_layout(config: dict[str, Any]) -> dict[str, list[int]]:
         ],
         "text_model.embed_tokens.weight": [text["vocab_size"], hidden],
         "text_model.norm.weight": [hidden],
-        "vision_model.embeddings.patch_embedding.weight": [width, 3, patch, patch],
+        "vision_model.embeddings.patch_embedding.weight": [
+            width,
+            RGB_CHANNELS,
+            patch,
+            patch,
+        ],
         "vision_model.embeddings.patch_embedding.bias": [width],
         "vision_model.embeddings.position_embedding.weight": [positions, width],
         "vision_model.post_layernorm.weight": [width],
@@ -359,7 +365,7 @@ def _per_channel(
 ) -> tuple[float, ...]:
     if (
         not isinstance(values, list)
-        or len(values) != 3
+        or len(values) != RGB_CHANNELS
         or not all(
             isinstance(v, (int, float)) and not isinstance(v, bool) for v in values
         )

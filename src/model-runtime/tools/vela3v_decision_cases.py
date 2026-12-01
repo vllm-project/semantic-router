@@ -103,7 +103,7 @@ DECISIONS: list[dict[str, Any]] = [
     },
     {
         "images": ["square_512", "half_1024x512", "tiny_7x5"],
-        "state": "Three pages.\nPage one has a header.\n\tPage two has a footer.",
+        "state": "Three pages.\nPage one has a header.\n\tPage two\u00a0has a footer.",
         "question": {
             "type": "choice",
             "instructions": "How many pages show a table?",

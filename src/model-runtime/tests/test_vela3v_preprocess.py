@@ -92,7 +92,8 @@ def test_every_frame_matches_the_package_bit_for_bit(loaded, name) -> None:
 @pytest.mark.parametrize("case", CASES["multi"], ids=lambda case: str(case["names"]))
 def test_several_images_follow_request_order(loaded, case) -> None:
     images = [loaded[name] for name in case["names"]]
-    assert sum((_digests(image) for image in images), []) == case["tile_sha256"]
+    digests = [digest for image in images for digest in _digests(image)]
+    assert digests == case["tile_sha256"]
     grids = [(image.rows, image.cols) for image in images]
     assert vision_images.prompt(grids, 64) == case["prompt"]
 
@@ -112,7 +113,7 @@ def test_a_worker_result_crosses_processes_unchanged() -> None:
 
 def test_lanczos_needs_pytorch_2_12(monkeypatch) -> None:
     monkeypatch.setattr(vision_images.torch, "__version__", TorchVersion("2.10.0"))
-    with pytest.raises(RuntimeError, match="needs PyTorch 2.12 or newer"):
+    with pytest.raises(RuntimeError, match=r"needs PyTorch 2\.12 or newer"):
         vision_images.load(_url("tiny_7x5"), SETTINGS)
 
 
@@ -140,7 +141,7 @@ def _request_question(question: dict[str, Any]) -> dict[str, Any]:
     """A recorded question in the request API's shape: listed options become undescribed criteria."""
     criteria = question.get("criteria")
     if isinstance(criteria, list):
-        criteria = {name: None for name in criteria}
+        criteria = dict.fromkeys(criteria)
     if isinstance(criteria, dict):
         criteria = {name: value or None for name, value in criteria.items()}
     return {**question, **({"criteria": criteria} if criteria is not None else {})}
