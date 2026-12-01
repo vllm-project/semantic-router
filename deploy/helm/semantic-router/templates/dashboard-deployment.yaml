@@ -73,6 +73,9 @@ spec:
           value: {{ include "semantic-router.keySecretName" . | quote }}
         - name: TARGET_ROUTER_API_URL
           value: "http://{{ include "semantic-router.fullname" . }}:{{ .Values.service.api.port }}"
+        {{- if eq (include "semantic-router.dashboardManagementEnabled" .) "true" }}
+        {{- include "semantic-router.dashboardManagementEnv" . | nindent 8 }}
+        {{- end }}
         - name: TARGET_ROUTER_METRICS_URL
           value: "http://{{ include "semantic-router.fullname" . }}-metrics:{{ .Values.service.metrics.port }}/metrics"
         - name: VLLM_SR_GATEWAY
