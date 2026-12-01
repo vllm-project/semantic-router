@@ -25,6 +25,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -160,23 +161,33 @@ func TestDeploymentWaitsForMountedConfiguration(t *testing.T) {
 
 func TestImageUpgradeUsesStrategyForMountedModelClaim(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		existing string
-		enabled  bool
-		access   corev1.PersistentVolumeAccessMode
-		want     appsv1.DeploymentStrategyType
+		name       string
+		existing   string
+		enabled    bool
+		access     corev1.PersistentVolumeAccessMode
+		replicas   *int32
+		autoscale  bool
+		max        *int32
+		want       appsv1.DeploymentStrategyType
+		wantNotice bool
 	}{
 		{name: "external exclusive claim", existing: "external", enabled: true, access: corev1.ReadWriteOncePod, want: appsv1.RecreateDeploymentStrategyType},
 		{name: "managed exclusive claim", enabled: true, access: corev1.ReadWriteOncePod, want: appsv1.RecreateDeploymentStrategyType},
-		{name: "shared claim", existing: "external", enabled: true, access: corev1.ReadWriteMany},
+		{name: "exclusive claim with two replicas", enabled: true, access: corev1.ReadWriteOncePod, replicas: ptr.To(int32(2)), want: appsv1.RecreateDeploymentStrategyType, wantNotice: true},
+		{name: "exclusive claim with default autoscaling maximum", enabled: true, access: corev1.ReadWriteOncePod, autoscale: true, want: appsv1.RecreateDeploymentStrategyType, wantNotice: true},
+		{name: "exclusive claim with autoscaling capped at one", enabled: true, access: corev1.ReadWriteOncePod, autoscale: true, max: ptr.To(int32(1)), want: appsv1.RecreateDeploymentStrategyType},
+		{name: "shared claim", existing: "external", enabled: true, access: corev1.ReadWriteMany, replicas: ptr.To(int32(2)), autoscale: true},
 		{name: "node-scoped single writer", enabled: true, access: corev1.ReadWriteOnce},
 		{name: "missing external claim", existing: "external", enabled: true},
-		{name: "ephemeral storage", existing: "external", access: corev1.ReadWriteOncePod},
+		{name: "exclusive claim is not mounted", existing: "external", access: corev1.ReadWriteOncePod, replicas: ptr.To(int32(2))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, sr := deploymentConfigTestRouter(t)
 			sr.Spec.Persistence.Enabled = ptr.To(tc.enabled)
 			sr.Spec.Persistence.ExistingClaim = tc.existing
+			sr.Spec.Replicas = tc.replicas
+			sr.Spec.Autoscaling.Enabled = ptr.To(tc.autoscale)
+			sr.Spec.Autoscaling.MaxReplicas = tc.max
 			sr.Spec.Image.Repository = "example.invalid/router"
 			sr.Spec.Image.Tag = "v1"
 			if tc.access != "" {
@@ -196,6 +207,10 @@ func TestImageUpgradeUsesStrategyForMountedModelClaim(t *testing.T) {
 			if before.Spec.Strategy.Type != tc.want || before.Spec.Strategy.RollingUpdate != nil {
 				t.Fatalf("initial strategy = %+v, want type %q with no explicit rolling parameters", before.Spec.Strategy, tc.want)
 			}
+			notice := meta.FindStatusCondition(sr.Status.Conditions, "ModelStorageConflict")
+			if (notice != nil) != tc.wantNotice || (notice != nil && notice.Status != metav1.ConditionTrue) {
+				t.Errorf("model storage conflict condition = %+v, want present and true: %t", notice, tc.wantNotice)
+			}
 			// Model a Deployment created before the Operator selected a strategy for the claim.
 			before.Spec.Strategy = appsv1.DeploymentStrategy{
 				Type: appsv1.RollingUpdateDeploymentStrategyType,
@@ -214,6 +229,14 @@ func TestImageUpgradeUsesStrategyForMountedModelClaim(t *testing.T) {
 			}
 			if image := after.Spec.Template.Spec.Containers[0].Image; image != "example.invalid/router:v2" {
 				t.Fatalf("image = %s, want the requested image tag", image)
+			}
+			if tc.wantNotice {
+				sr.Spec.Replicas = ptr.To(int32(1))
+				sr.Spec.Autoscaling.MaxReplicas = ptr.To(int32(1))
+				reconcileDeploymentConfigTest(t, r, sr, GatewayModeStandalone)
+				if notice := meta.FindStatusCondition(sr.Status.Conditions, "ModelStorageConflict"); notice != nil {
+					t.Errorf("model storage conflict condition remains after limiting the rollout to one replica: %+v", notice)
+				}
 			}
 		})
 	}

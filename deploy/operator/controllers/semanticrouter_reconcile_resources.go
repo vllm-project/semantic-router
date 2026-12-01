@@ -32,6 +32,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -116,6 +117,7 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	if err := r.setDeploymentStrategyForClaims(ctx, deployment); err != nil {
 		return err
 	}
+	updateModelStorageCondition(sr, deployment, hpaEnabled)
 	if err := r.annotateDeploymentConfig(ctx, sr, deployment); err != nil {
 		return err
 	}
@@ -189,6 +191,23 @@ func (r *SemanticRouterReconciler) setDeploymentStrategyForClaims(ctx context.Co
 		}
 	}
 	return nil
+}
+
+func updateModelStorageCondition(sr *vllmv1alpha1.SemanticRouter, deployment *appsv1.Deployment, hpaEnabled bool) {
+	// The strategy above is Recreate when the Deployment mounts a ReadWriteOncePod claim.
+	exceedsClaimLimit := ptr.Deref(deployment.Spec.Replicas, DefaultReplicas) > 1 ||
+		(hpaEnabled && ptr.Deref(sr.Spec.Autoscaling.MaxReplicas, DefaultHPAMaxReplicas) > 1)
+	if deployment.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType || !exceedsClaimLimit {
+		meta.RemoveStatusCondition(&sr.Status.Conditions, typeModelStorageConflict)
+		return
+	}
+	meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+		ObservedGeneration: sr.Generation,
+		Type:               typeModelStorageConflict,
+		Status:             metav1.ConditionTrue,
+		Reason:             "ReadWriteOncePodReplicaLimit",
+		Message:            "A ReadWriteOncePod model claim can be mounted by only one Pod. Limit replicas and the HPA maximum to one, or use shared model storage.",
+	})
 }
 
 // keepOtherPodAnnotations sets the desired Deployment's pod annotations to the
