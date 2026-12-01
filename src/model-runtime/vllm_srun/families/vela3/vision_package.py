@@ -442,7 +442,13 @@ def verify(root: Path, expected: dict[str, str] | None) -> Vela3VPackage:
         )
         if wrong:
             raise PackageError(f"files differ from the pinned revision: {wrong[:5]}")
-    sums = read_sums(root)
+    # A Hub snapshot of a pinned revision holds only the pinned files, checked
+    # above; an unpinned package's SHA256SUMS must list every file read here.
+    sums = read_sums(root, required=expected is None)
+    if expected is None:
+        unlisted = sorted(name for name in files if name not in sums)
+        if unlisted:
+            raise PackageError(f"{SUMS_FILE} does not list {unlisted[:5]}")
     mismatched = sorted(
         name for name, digest in files.items() if name in sums and sums[name] != digest
     )

@@ -1,14 +1,15 @@
-"""Record vela3-fast-vision's own decision preprocessing on fixed inputs, for the bit-level tests of the runtime's port.
+"""Record vela3-fast-vision's decision preprocessing on fixed inputs, for the bit-level tests of the runtime's port.
 
     python3 -I tools/vela3v_decision_cases.py --package DIR \\
         --output vllm_srun/testing/data/vela3v_decision_cases.json
 
 Run it with the package's requirements (Transformers 5.20.2) and a torchvision
 of 0.27 or newer, on a CPU: an older torchvision makes Transformers fall back
-from Lanczos to bicubic, and the tool refuses to record such a run. The
-package's ``uvb_core.py`` and, through ``trust_remote_code``, its image
-processor are imported from ``DIR`` by this tool only. No model runs. The
-output holds, per ``vllm_srun.testing.vela3v.pattern_image`` case (alone or
+from Lanczos to bicubic, and the tool refuses to record such a run. Like the
+runtime, it never imports or runs the package's Python: it reads ``DIR`` as
+data, sets Transformers' own Idefics3 processor up as the package does and
+builds each sequence as ``uvb_core.decision_example`` does. No model runs.
+The output holds, per ``vllm_srun.testing.vela3v.pattern_image`` case (alone or
 several in order), the SHA-256 of every FP32 frame and the image prompt text;
 per question, the input IDs, option spans and the tokenizer's IDs of every text
 the sequence tokenizes; and the release's configs and weight layout digests.
@@ -17,9 +18,12 @@ the sequence tokenizes; and the release's configs and weight layout digests.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import io
 import json
 import logging
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -160,6 +164,117 @@ def layout_digest(path: Path) -> str:
     )
 
 
+# UltraVBertImageProcessor is Idefics3ImageProcessor plus a cap that lowers the
+# longest edge until an image fits in max_image_tiles; ``processor`` refuses a
+# package where that cap could act at the decision edge.
+PACKAGE_PROCESSOR = "UltraVBertImageProcessor"
+PACKAGE_TOKENIZER = "GPT2Tokenizer"
+BASE_VOCAB = 49152
+MAX_INPUT_TOKENS = 32768
+
+
+def processor(package: Path, edge: int) -> Any:
+    """The package's processor at ``edge``, set up as ``uvb_core.Proc.get`` does, from stock Transformers classes."""
+    from transformers import GPT2Tokenizer
+    from transformers.models.idefics3.image_processing_idefics3 import (
+        Idefics3ImageProcessor,
+    )
+    from transformers.models.idefics3.processing_idefics3 import Idefics3Processor
+
+    config = json.loads((package / "processor_config.json").read_text(encoding="utf-8"))
+    released = config["image_processor"]
+    settings = {
+        key: value
+        for key, value in released.items()
+        if key not in ("image_processor_type", "auto_map", "max_image_tiles")
+    }
+    tile = settings["max_image_size"]["longest_edge"]
+    if (
+        released.get("image_processor_type") != PACKAGE_PROCESSOR
+        or math.ceil(edge / tile) ** 2 > released["max_image_tiles"]
+    ):
+        raise SystemExit(
+            f"the package's image processor may differ from Idefics3's at edge {edge}"
+        )
+    tokenizer_config = json.loads(
+        (package / "tokenizer_config.json").read_text(encoding="utf-8")
+    )
+    if (
+        tokenizer_config.get("tokenizer_class") != PACKAGE_TOKENIZER
+        or tokenizer_config.get("vocab_size") != BASE_VOCAB
+    ):
+        raise SystemExit(
+            f"the package's tokenizer is not a {PACKAGE_TOKENIZER} of {BASE_VOCAB} base tokens"
+        )
+    image_processor = Idefics3ImageProcessor(**settings)
+    image_processor.size = {"longest_edge": edge}
+    if edge <= tile:
+        image_processor.do_image_splitting = False
+    return Idefics3Processor(
+        image_processor=image_processor,
+        tokenizer=GPT2Tokenizer.from_pretrained(str(package)),
+        image_seq_len=config["image_seq_len"],
+    )
+
+
+def load_image(url: str) -> Any:
+    """``uvb_core.load_image`` for a data URL: the bytes PIL opens, converted to RGB unless already RGB."""
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1])))
+    return image if image.mode == "RGB" else image.convert("RGB")
+
+
+def text_ids(tok: Any, text: str) -> list[int]:
+    """``uvb_core.Text.ids``: the tokenizer's IDs without special tokens, an added token read as ``?``."""
+    question_mark = tok.convert_tokens_to_ids("?")
+    return [
+        question_mark if token >= BASE_VOCAB else token
+        for token in tok(text, add_special_tokens=False)["input_ids"]
+    ]
+
+
+def image_prefix(proc: Any, pictures: list[Any]) -> tuple[list[int], Any, Any]:
+    """``uvb_core.image_prefix``: the processor's IDs, FP32 frames and pixel mask for the images in order."""
+    inputs = proc(
+        text="<image>" * len(pictures), images=[pictures], return_tensors="pt"
+    )
+    pixels = inputs["pixel_values"][0]
+    flat = (pixels == 0).flatten(1).all(1)
+    if flat.any():
+        pixels[flat, 0, 0, 0] = 1e-3
+    return inputs["input_ids"][0].tolist(), pixels, inputs["pixel_attention_mask"][0]
+
+
+def decision_example(
+    proc: Any,
+    pictures: list[Any],
+    state: str,
+    instructions: str,
+    options: list[str],
+    max_state_tokens: int,
+) -> dict[str, Any]:
+    """``uvb_core.decision_example``: <image>* "Input: {state}" " Question: {instructions}" (<sep> " {option}")* <sep>, never cut."""
+    tok = proc.tokenizer
+    prefix = image_prefix(proc, pictures)[0] if pictures else [0]
+    state_ids = (
+        text_ids(tok, "Input: " + state.strip()) if state and state.strip() else []
+    )
+    if len(state_ids) > max_state_tokens:
+        raise ValueError(f"state {len(state_ids)} > {max_state_tokens} tokens")
+    sequence = prefix + state_ids + text_ids(tok, " Question: " + instructions.strip())
+    spans = []
+    for option in options:
+        sequence.append(tok.sep_token_id)
+        start = len(sequence)
+        sequence += text_ids(tok, " " + str(option))
+        spans.append((start, len(sequence)))
+    sequence.append(tok.sep_token_id)
+    if len(sequence) > MAX_INPUT_TOKENS:
+        raise ValueError(f"sequence {len(sequence)} > {MAX_INPUT_TOKENS} tokens")
+    return {"input_ids": sequence, "spans": spans}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -173,7 +288,6 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     package = args.package.resolve()
-    sys.path.insert(0, str(package))
 
     import numpy as np
     import PIL
@@ -181,7 +295,6 @@ def main() -> None:
     import torch
     import torchvision
     import transformers
-    import uvb_core as core  # the package's own runtime, from --package
     from vllm_srun.testing.vela3v import data_url, pattern_image
 
     warnings: list[str] = []
@@ -194,7 +307,7 @@ def main() -> None:
     transformers.logging.get_logger().addHandler(Capture())
     vela3v = json.loads((package / "vela3v_config.json").read_text(encoding="utf-8"))
     task = vela3v["tasks"]["decision"]
-    proc = core.Proc.get(str(package), task["edge"])
+    proc = processor(package, task["edge"])
     tok = proc.tokenizer
     prompts: list[str] = []
     tokenizer_type = type(tok)
@@ -208,7 +321,7 @@ def main() -> None:
         del prompts[:]
         tokenizer_type.__call__ = recording
         try:
-            ids, pixels, mask = core.image_prefix(proc, images)
+            ids, pixels, mask = image_prefix(proc, images)
         finally:
             tokenizer_type.__call__ = original
         if not bool(mask.bool().all()):
@@ -225,7 +338,7 @@ def main() -> None:
         }
 
     loaded = {
-        case["name"]: core.load_image(
+        case["name"]: load_image(
             data_url(
                 pattern_image(case["width"], case["height"], case["mode"], case["salt"])
             )
@@ -246,8 +359,8 @@ def main() -> None:
     for case in DECISIONS:
         st, ins, names, opts = reference_strings(case["state"], case["question"])
         pictures = [loaded[name] for name in case["images"]]
-        example = core.decision_example(
-            proc, pictures, st, ins, opts, max_state_tokens=task["max_state_tokens"]
+        example = decision_example(
+            proc, pictures, st, ins, opts, task["max_state_tokens"]
         )
         shown = prefix(pictures) if pictures else {"prompt": "", "prefix_ids": [0]}
         if example["input_ids"][: len(shown["prefix_ids"])] != shown["prefix_ids"]:
@@ -282,9 +395,9 @@ def main() -> None:
 
     record = {
         "about": (
-            f"vllm-sr/vela3-fast-vision@{args.revision[:8]} decision preprocessing (uvb_core.image_prefix and "
-            "decision_example, CPU) on vllm_srun.testing.vela3v.pattern_image PNGs, recorded by "
-            "tools/vela3v_decision_cases.py."
+            f"vllm-sr/vela3-fast-vision@{args.revision[:8]} decision preprocessing (its processor from "
+            "Transformers' Idefics3 classes and uvb_core.decision_example's sequences, CPU) on "
+            "vllm_srun.testing.vela3v.pattern_image PNGs, recorded by tools/vela3v_decision_cases.py."
         ),
         "reference": {
             "package": f"vllm-sr/vela3-fast-vision@{args.revision}",

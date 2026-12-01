@@ -59,6 +59,11 @@ RELEASE_SPECIALS = Specials(
     base_vocab=49152,
 )
 LIMIT = 32768
+# test_lanczos_needs_pytorch_2_12 checks the refusal these tests skip on.
+needs_lanczos = pytest.mark.skipif(
+    not vision_images.has_lanczos(),
+    reason="the image path needs PyTorch 2.12 or newer",
+)
 
 
 def _url(name: str) -> str:
@@ -80,6 +85,7 @@ def loaded() -> dict[str, LoadedImage]:
     return {name: vision_images.load(_url(name), SETTINGS) for name in IMAGES}
 
 
+@needs_lanczos
 @pytest.mark.parametrize("name", sorted(IMAGES))
 def test_every_frame_matches_the_package_bit_for_bit(loaded, name) -> None:
     image = loaded[name]
@@ -89,6 +95,7 @@ def test_every_frame_matches_the_package_bit_for_bit(loaded, name) -> None:
     )
 
 
+@needs_lanczos
 @pytest.mark.parametrize("case", CASES["multi"], ids=lambda case: str(case["names"]))
 def test_several_images_follow_request_order(loaded, case) -> None:
     images = [loaded[name] for name in case["names"]]
@@ -98,6 +105,7 @@ def test_several_images_follow_request_order(loaded, case) -> None:
     assert vision_images.prompt(grids, 64) == case["prompt"]
 
 
+@needs_lanczos
 def test_a_worker_result_crosses_processes_unchanged() -> None:
     url = _url("odd_777x333")
     image = media.outcome(
@@ -147,6 +155,7 @@ def _request_question(question: dict[str, Any]) -> dict[str, Any]:
     return {**question, **({"criteria": criteria} if criteria is not None else {})}
 
 
+@needs_lanczos
 @pytest.mark.parametrize("case", CASES["decisions"])
 def test_a_question_reads_the_packages_sequence(loaded, case) -> None:
     encoder = RecordedEncoder(case)

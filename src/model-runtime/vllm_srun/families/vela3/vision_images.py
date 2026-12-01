@@ -1,6 +1,6 @@
 """vela3-fast-vision image inputs: decoding and the package's image processor at the decision edge.
 
-Images decode as Decision 3.0's do (``decision3.images.decode``). The
+Images decode through ``families.image_decode``, as Decision 3.0's do. The
 processor reproduces the package's ``UltraVBertImageProcessor`` (Idefics3) as
 Transformers 5.20 runs it on the CPU, at the decision task's edge instead of
 the processor's generic ``size``:
@@ -26,7 +26,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from ..decision3.images import decode
+from ..image_decode import decode
 
 LANCZOS_SINCE = (2, 12)
 
@@ -53,9 +53,14 @@ class LoadedImage:
     digest: str
 
 
-def require_lanczos() -> None:
+def has_lanczos() -> bool:
+    """Whether the running PyTorch has the Lanczos interpolation the image path resizes with."""
     major, minor = torch.__version__.split(".")[:2]
-    if (int(major), int(minor)) < LANCZOS_SINCE:
+    return (int(major), int(minor)) >= LANCZOS_SINCE
+
+
+def require_lanczos() -> None:
+    if not has_lanczos():
         raise RuntimeError(
             "vela3-fast-vision resizes images with PyTorch's Lanczos interpolation, which needs "
             f"PyTorch {LANCZOS_SINCE[0]}.{LANCZOS_SINCE[1]} or newer (this is {torch.__version__})"

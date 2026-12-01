@@ -277,6 +277,29 @@ def test_a_package_outside_the_decision_contract_is_refused(package, case) -> No
         verify(package, None)
 
 
+def test_an_unpinned_package_lists_every_decision_file_in_its_sums(package) -> None:
+    sums = package / "SHA256SUMS"
+    listed = sums.read_text(encoding="utf-8").splitlines()
+    sums.write_text(
+        "".join(f"{line}\n" for line in listed if "processor_config.json" not in line),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        PackageError, match=r"does not list \['processor_config.json'\]"
+    ):
+        verify(package, None)
+    sums.unlink()
+    with pytest.raises(PackageError, match="has no SHA256SUMS"):
+        verify(package, None)
+
+
+def test_a_pinned_package_needs_no_sums(package) -> None:
+    """A Hub snapshot of a pinned revision holds only the pinned files."""
+    pins = verify(package, None).files
+    (package / "SHA256SUMS").unlink()
+    assert verify(package, pins).files == pins
+
+
 def test_a_file_that_differs_from_the_pin_is_refused(package) -> None:
     pins = verify(package, None).files
     with pytest.raises(PackageError, match="differ from the pinned revision"):

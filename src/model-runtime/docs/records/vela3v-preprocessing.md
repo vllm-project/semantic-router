@@ -6,7 +6,7 @@ sequence per question (`vision_render.py`). This record compares them with
 what the package's runtime (`uvb_core.image_prefix` and `decision_example`,
 through its `UltraVBertImageProcessor`) computes. No forward runs here.
 
-- **Date:** 2026-11-30.
+- **Date:** 2026-11-30, re-recorded without package code on 2026-12-01.
 - **Package:** `vllm-sr/vela3-fast-vision` at `1e13154c`, every file the
   decision task reads matching the registry pin.
 - **Reference:** Transformers 5.20.2 (the release's tested version), PyTorch
@@ -21,6 +21,12 @@ through its `UltraVBertImageProcessor`) computes. No forward runs here.
   markers typed in the state; JSON instructions; Noul; described and
   undescribed Choice options). `tests/test_vela3v_preprocess.py` checks the
   runtime against them.
+- **No package code:** the tool reads the package only as data. It sets up
+  Transformers' own `Idefics3ImageProcessor`, `Idefics3Processor` and
+  `GPT2Tokenizer` as `uvb_core.Proc.get` does and builds each sequence as
+  `uvb_core.decision_example` does. It reproduced every value of the first
+  recording, which ran the package's `uvb_core.py` and, through
+  `trust_remote_code`, its image processor.
 
 ## Criterion
 
@@ -57,6 +63,11 @@ the head, 254,681,857 in all.
   is larger than the 512 px tile, so an image is 1 × 2, 2 × 1 or 2 × 2 tiles
   plus the global view, well inside `max_image_tiles` (27), and every pixel
   mask is all true. Verification refuses a package where either would change.
+- **The package's image processor is Idefics3's plus a tile cap.**
+  `UltraVBertImageProcessor` only lowers the longest edge until an image fits
+  in `max_image_tiles`. At the decision edge an image has at most 4 tiles, so
+  the cap never acts and Transformers' `Idefics3ImageProcessor` computes the
+  same frames; the tool refuses a package where the cap could act.
 - **The image prefix starts with `<|endoftext|>`**, which the tokenizer's
   template adds; a request without images is `<|endoftext|>` alone.
 - **Typed added tokens read as `?`.** `uvb_core` maps IDs of 49,152 and above
