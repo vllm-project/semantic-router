@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
@@ -117,6 +120,8 @@ func TestConfigWrittenAsTheServerReportsServingIsReloaded(t *testing.T) {
 func TestConfigWatchFollowsSymlinkUpdates(t *testing.T) {
 	for _, layout := range []string{"target file", "ancestor link", "dangling link", "link added after startup"} {
 		t.Run(layout, func(t *testing.T) {
+			core, events := observer.New(zap.InfoLevel)
+			t.Cleanup(zap.ReplaceGlobals(zap.New(core)))
 			server, _, _ := newLifecycleTestServer(t)
 			stubPassingReload(t)
 			runtimeDir, managedDir := t.TempDir(), t.TempDir()
@@ -178,6 +183,13 @@ func TestConfigWatchFollowsSymlinkUpdates(t *testing.T) {
 				replaceConfigSymlink(t, target, configPath)
 			}
 			waitForWatchedConfig(t, server, "B")
+			pollStarts := events.FilterMessage(configWatcherPollingLink).All()
+			if len(pollStarts) != 1 {
+				t.Fatalf("got %d symlink poll starts, want one", len(pollStarts))
+			}
+			if got := pollStarts[0].ContextMap()["interval_ms"]; got != int64(3000) {
+				t.Errorf("symlink poll interval = %v ms, want 3000 ms", got)
+			}
 			advance("C")
 			waitForWatchedConfig(t, server, "C")
 		})

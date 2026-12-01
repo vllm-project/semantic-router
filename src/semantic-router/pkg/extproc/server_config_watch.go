@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	configReloadDebounceWindow = 250 * time.Millisecond
-	configReloadSettleDelay    = 300 * time.Millisecond
-	configReloadPollInterval   = time.Second
-	configWatcherPollingLink   = "config_watcher_polling_symlink"
+	configReloadDebounceWindow      = 250 * time.Millisecond
+	configReloadSettleDelay         = 300 * time.Millisecond
+	configReloadPollInterval        = time.Second
+	configReloadSymlinkPollInterval = 3 * time.Second
+	configWatcherPollingLink        = "config_watcher_polling_symlink"
 )
 
 type configFileReloadLoop struct {
@@ -46,11 +47,11 @@ func (s *Server) prepareConfigWatch() func(context.Context) {
 	// A watch on a symlink's target can disappear when the target is replaced.
 	// Poll the configured path so both file and directory links are resolved again.
 	if configPathUsesSymlink(s.configPath) {
-		return s.prepareFileConfigPoll(configWatcherPollingLink)
+		return s.prepareFileConfigPoll(configWatcherPollingLink, configReloadSymlinkPollInterval)
 	}
 	watcher, cfgDir, ok := newConfigFileWatcher(s.configPath)
 	if !ok {
-		return s.prepareFileConfigPoll("config_watcher_polling_fallback")
+		return s.prepareFileConfigPoll("config_watcher_polling_fallback", configReloadPollInterval)
 	}
 	loop := configFileReloadLoop{
 		server:  s,
@@ -62,7 +63,7 @@ func (s *Server) prepareConfigWatch() func(context.Context) {
 		followLink := loop.run(ctx)
 		_ = watcher.Close()
 		if followLink {
-			loop.poll(ctx, configFileBaseline{}, configWatcherPollingLink)
+			loop.poll(ctx, configFileBaseline{}, configWatcherPollingLink, configReloadSymlinkPollInterval)
 		}
 	}
 }
@@ -83,7 +84,7 @@ func configPathUsesSymlink(path string) bool {
 	}
 }
 
-func (s *Server) prepareFileConfigPoll(event string) func(context.Context) {
+func (s *Server) prepareFileConfigPoll(event string, interval time.Duration) func(context.Context) {
 	baseline := newConfigFileBaseline(s.configPath)
 	if cfg := s.CurrentConfig(); baseline.ok && cfg != nil && cfg.DocumentHash != "" {
 		// The active configuration was loaded before the watcher was prepared.
@@ -94,16 +95,16 @@ func (s *Server) prepareFileConfigPoll(event string) func(context.Context) {
 	}
 	return func(ctx context.Context) {
 		loop := configFileReloadLoop{server: s, cfgFile: s.configPath}
-		loop.poll(ctx, baseline, event)
+		loop.poll(ctx, baseline, event, interval)
 	}
 }
 
-func (l *configFileReloadLoop) poll(ctx context.Context, baseline configFileBaseline, event string) {
+func (l *configFileReloadLoop) poll(ctx context.Context, baseline configFileBaseline, event string, interval time.Duration) {
 	logging.ComponentEvent("extproc", event, map[string]interface{}{
 		"file":        l.cfgFile,
-		"interval_ms": int(configReloadPollInterval / time.Millisecond),
+		"interval_ms": int(interval / time.Millisecond),
 	})
-	ticker := time.NewTicker(configReloadPollInterval)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	pollConfigFileChanges(ctx, l.cfgFile, baseline, ticker.C, func(revision configFileRevision) bool {
 		finish, ok := l.server.lifecycle.startReload()
