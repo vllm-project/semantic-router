@@ -76,6 +76,14 @@ K8S_SERVICE_TO_LABEL: dict[str, str] = {
     "envoy": "app.kubernetes.io/component=envoy",
 }
 
+DASHBOARD_SERVICE_LABELS = "app.kubernetes.io/component=dashboard"
+# The chart gives the Router Service only its common labels. `app` leaves out
+# the Services of chart dependencies; the other two leave out the chart's
+# headless, metrics and Dashboard Services.
+ROUTER_SERVICE_LABELS = (
+    "app=semantic-router,!service,app.kubernetes.io/component!=dashboard"
+)
+
 
 def _external_dashboard_management_entry(
     entry: dict[str, object], owner: str
@@ -437,7 +445,8 @@ class K8sBackend:
             return None
         return None
 
-    def _dashboard_service_query(self, jsonpath: str) -> str | None:
+    def _service_query(self, labels: str, jsonpath: str) -> str | None:
+        """Query the release's Services that also carry ``labels``."""
         cmd = [
             *self._kubectl_base_cmd(),
             "get",
@@ -445,8 +454,7 @@ class K8sBackend:
             "--namespace",
             self.namespace,
             "-l",
-            f"app.kubernetes.io/instance={self.release_name},"
-            "app.kubernetes.io/component=dashboard",
+            f"app.kubernetes.io/instance={self.release_name},{labels}",
             "-o",
             jsonpath,
         ]
@@ -454,6 +462,19 @@ class K8sBackend:
         if result.returncode != 0 or not result.stdout.strip():
             return None
         return result.stdout.strip()
+
+    def _dashboard_service_query(self, jsonpath: str) -> str | None:
+        return self._service_query(DASHBOARD_SERVICE_LABELS, jsonpath)
+
+    def _router_service_name(self) -> str | None:
+        """Return the name the chart gave the Router Service, or None.
+
+        ``fullnameOverride`` and ``nameOverride`` rename it, so the release
+        name is not the Service name.
+        """
+        return self._service_query(
+            ROUTER_SERVICE_LABELS, "jsonpath={.items[0].metadata.name}"
+        )
 
     def get_dashboard_url(self) -> str | None:
         """Return the in-cluster Dashboard address, not reachable from outside."""
@@ -871,6 +892,9 @@ class K8sBackend:
         echo("  vllm-sr status --target kubernetes")
         echo("  vllm-sr logs router --target kubernetes [-f]")
         echo("  vllm-sr stop --target kubernetes")
+        service = self._router_service_name()
+        if service is None:
+            return
         echo()
         heading("Local access")
         fields(
@@ -878,7 +902,7 @@ class K8sBackend:
                 (
                     "Port forward",
                     f"kubectl port-forward -n {self.namespace} "
-                    f"svc/{self.release_name} {client_port}:{client_port}",
+                    f"svc/{service} {client_port}:{client_port}",
                 ),
             )
         )
