@@ -9,6 +9,7 @@ from recipe_lab.cli import main
 from recipe_lab.ledger import Ledger
 from recipe_lab.provenance import write_run_manifest
 from recipe_lab.report import render_promotion_draft, render_run_report
+from tests.test_contract import _write_splits_dataset
 from tests.test_ledger import base_record, live_record
 
 
@@ -52,6 +53,50 @@ def test_record_draft_refuses_when_every_pass_was_withdrawn(tmp_path):
                 str(tmp_path / "d.md"),
             ]
         )
+
+
+def test_record_draft_matches_a_final_fail_that_stored_a_portable_ref(
+    tmp_path, monkeypatch
+):
+    # One candidate JSON verified twice: the dev PASS keeps its absolute ref,
+    # the --final frozen_test FAIL stores it as ~/..., and the FAIL still wins.
+    from recipe_lab import cli
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(cli, "SrbenchCli", lambda **kwargs: object())
+    monkeypatch.setattr(
+        cli,
+        "verify_live",
+        lambda **kwargs: {
+            "verdict": "PASS" if kwargs["workload_split"] == "dev" else "FAIL",
+            "metrics": {"candidate": 0.7, "baseline": 0.6},
+            "reasons": [],
+            "gates": {},
+            "constraints": [],
+            "bench_refs": ["run-b", "run-c"],
+        },
+    )
+    spec = str(_write_splits_dataset(tmp_path))
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(
+        json.dumps({**_candidate(str(tmp_path / "cand.yaml")), "kind": "config"}),
+        encoding="utf-8",
+    )
+    ledger = tmp_path / "ledger.jsonl"
+    verify = [
+        "verify",
+        *("--spec", spec, "--baseline-run-id", "run-b"),
+        *("--candidate", str(candidate), "--candidate-targets", "tgt"),
+        *("--ledger", str(ledger), "--work-dir", str(tmp_path / "work")),
+    ]
+    assert main([*verify, "--split", "dev"]) == 0
+    assert main([*verify, "--split", "frozen_test", "--final", "--round", "2"]) == 1
+    refs = [r["candidate"]["ref"] for r in Ledger(ledger).read()]
+    assert refs == [str(tmp_path / "cand.yaml"), "~/cand.yaml"]
+    output = tmp_path / "draft.md"
+    with pytest.raises(SystemExit):
+        main(["record-draft", "--ledger", str(ledger), "--output", str(output)])
+    assert not output.exists()
 
 
 def test_promotion_draft_says_when_no_gates_were_declared():

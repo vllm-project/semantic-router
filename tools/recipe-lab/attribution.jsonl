@@ -1,1 +1,0 @@
-{"case_id": "c1", "truth": "math", "matched_decision": "math", "routed": "local/model-math", "expected": "local/model-math", "expected_decision": "math", "expected_models": ["local/model-math"], "family": null, "answer_ok": true, "error_class": "correct", "dataset_hash": "sha256:2378a5559d0d6954eefc04aae738edfb3ddffdf39f35a534bc5e3b9fb0d2c5ef"}
