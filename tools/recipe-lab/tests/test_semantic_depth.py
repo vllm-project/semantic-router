@@ -11,7 +11,6 @@ import copy
 
 import pytest
 import yaml
-
 from recipe_lab.actions.semantic_depth import (
     propose_threshold,
     score_value,

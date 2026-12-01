@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from recipe_lab.core.contract import ContractError
 from recipe_lab.evidence.bank import BankEntry, apply_bank, grade, load_bank, write_bank
 

@@ -3140,7 +3140,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "suggest-depth":
         # the depth proposal owns its own argparse surface and receipt policy
-        from recipe_lab.eval.bench_depth import main as suggest_depth
+        from recipe_lab.eval.bench_depth import main as suggest_depth  # noqa: PLC0415
 
         return suggest_depth(argv[1:])
     parser = build_parser()

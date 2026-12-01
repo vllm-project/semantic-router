@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab.run.agentic_bootstrap import (
     PROFILE_KIND,
     bootstrap_agentic_config,

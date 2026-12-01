@@ -382,7 +382,7 @@ class Ledger:
         cannot be taken does not block a read. An append without its lock
         would race a concurrent writer into a lost record, so a lock
         failure fails the append instead of proceeding unlocked."""
-        from recipe_lab.loop import writer_lock
+        from recipe_lab.loop import writer_lock  # noqa: PLC0415
 
         lock_path = self.path.with_suffix(".lock")
         with ExitStack() as stack:

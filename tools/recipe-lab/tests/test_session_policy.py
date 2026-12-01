@@ -9,7 +9,6 @@ import sys
 
 import pytest
 import yaml
-
 from recipe_lab.proposers.session_policy import (
     propose_session_policy,
     session_policy_handoffs,
