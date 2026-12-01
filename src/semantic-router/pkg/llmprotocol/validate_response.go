@@ -278,7 +278,8 @@ func ValidateUsage(usage Usage) error {
 	counts := []TokenCount{
 		usage.InputUncached, usage.InputCacheRead, usage.InputCacheWrite,
 		usage.InputCacheWrite5m, usage.InputCacheWrite1h,
-		usage.OutputReasoning, usage.OutputOther, usage.InputTotal, usage.OutputTotal, usage.Total,
+		usage.OutputReasoning, usage.OutputOther, usage.OutputAudio,
+		usage.InputTotal, usage.OutputTotal, usage.Total,
 	}
 	hasValue := false
 	for _, count := range counts {

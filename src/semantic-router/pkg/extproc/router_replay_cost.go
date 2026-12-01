@@ -42,6 +42,10 @@ func (r *OpenAIRouter) buildReplayUsageCost(ctx *RequestContext, usage responseU
 		accounting.UnpricedReason = store.UnpricedPricingNotConfigured
 		return snapshot
 	}
+	if !responseUsagePricable(usage) {
+		accounting.UnpricedReason = store.UnpricedUsageIncomplete
+		return snapshot
+	}
 	actualCost := costForResponseUsage(usage, *selectedPricing)
 	currency := normalizeReplayCurrency(selectedPricing.Currency)
 	snapshot.ActualCost = replayFloat64Ptr(actualCost)

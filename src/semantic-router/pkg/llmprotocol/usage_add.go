@@ -24,6 +24,7 @@ func AddUsage(left, right Usage) (Usage, error) {
 		{left.InputCacheWrite1h, right.InputCacheWrite1h, &result.InputCacheWrite1h},
 		{left.OutputReasoning, right.OutputReasoning, &result.OutputReasoning},
 		{left.OutputOther, right.OutputOther, &result.OutputOther},
+		{left.OutputAudio, right.OutputAudio, &result.OutputAudio},
 		{left.InputTotal, right.InputTotal, &result.InputTotal},
 		{left.OutputTotal, right.OutputTotal, &result.OutputTotal},
 		{left.Total, right.Total, &result.Total},

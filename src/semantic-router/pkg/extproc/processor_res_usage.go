@@ -25,6 +25,7 @@ type responseUsageMetrics struct {
 	cacheWrite1hTokensReported bool
 	completionTokens           int
 	completionTokensReported   bool
+	completionAudioTokens      int
 	totalTokens                int
 	totalTokensReported        bool
 	invalid                    bool
@@ -48,6 +49,15 @@ func responseUsageHasPricableBreakdown(usage responseUsageMetrics) bool {
 		return false
 	}
 	return !usage.totalTokensReported || usage.totalTokens == componentTotal
+}
+
+// responseUsagePricable reports whether the configured rates can price the
+// report exactly. Audio output is billed at a provider rate the pricing block
+// has no field for, so an answer that carries audio tokens is unpriced: never
+// free, and never the text rate wrongly applied to it. Its tokens are still
+// counted.
+func responseUsagePricable(usage responseUsageMetrics) bool {
+	return usage.completionAudioTokens == 0 && responseUsageHasPricableBreakdown(usage)
 }
 
 func recordModelUsageTokens(model string, usage responseUsageMetrics) {
@@ -294,7 +304,7 @@ func (r *OpenAIRouter) recordResponseCost(
 	if r.Config != nil {
 		pricing, ok := r.Config.GetFullModelPricing(ctx.RequestModel)
 		if ok {
-			if !responseUsageHasPricableBreakdown(usage) {
+			if !responseUsagePricable(usage) {
 				eventFields["pricing"] = "usage_breakdown_unavailable"
 				logging.LogEvent("llm_usage", eventFields)
 				return replayUsage

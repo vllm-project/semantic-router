@@ -273,7 +273,7 @@ func (r *OpenAIRouter) hopCost(ctx *RequestContext, response *llmprotocol.Respon
 	}
 	usage := responseUsageFromSemanticUsage(response.Usage)
 	pricing, priced := r.Config.GetFullModelPricing(ctx.RequestModel)
-	if usage.invalid || !priced || !responseUsageHasPricableBreakdown(usage) {
+	if usage.invalid || !priced || !responseUsagePricable(usage) {
 		return 0, "", false
 	}
 	return costForResponseUsage(usage, pricing), normalizeReplayCurrency(pricing.Currency), true

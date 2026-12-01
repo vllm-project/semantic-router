@@ -434,9 +434,13 @@ type Usage struct {
 	InputCacheWrite1h TokenCount
 	OutputReasoning   TokenCount
 	OutputOther       TokenCount
-	InputTotal        TokenCount
-	OutputTotal       TokenCount
-	Total             TokenCount
+	// OutputAudio counts the audio tokens inside OutputOther, which some
+	// providers bill at their own rate: a price list with a single
+	// completion rate cannot say what they cost.
+	OutputAudio TokenCount
+	InputTotal  TokenCount
+	OutputTotal TokenCount
+	Total       TokenCount
 }
 
 type UsageState string
