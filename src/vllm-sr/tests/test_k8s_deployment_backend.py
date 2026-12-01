@@ -480,8 +480,48 @@ class TestK8sBackend:
 
 
 # ---------------------------------------------------------------------------
-# CLI integration — serve --target routes to correct backend
+# CLI integration — Kubernetes target routing and output
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cluster_ip", "expected_url"),
+    [
+        ("10.73.144.133", "http://10.73.144.133:8700"),
+        ("fd90:7707:3::5986", "http://[fd90:7707:3::5986]:8700"),
+    ],
+    ids=["ipv4", "ipv6"],
+)
+def test_dashboard_prints_cluster_url_and_port_forward(
+    monkeypatch, cluster_ip, expected_url
+):
+    service_outputs = {
+        "jsonpath={.items[0].spec.clusterIP}:{.items[0].spec.ports[0].port}": (
+            f"{cluster_ip}:8700"
+        ),
+        "jsonpath={.items[0].metadata.name}:{.items[0].spec.ports[0].port}": (
+            "semantic-router-dashboard:8700"
+        ),
+    }
+
+    def run(cmd, **_kwargs):
+        if cmd[:2] == ["helm", "status"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="{}")
+        assert cmd[:3] == ["kubectl", "get", "svc"]
+        return subprocess.CompletedProcess(cmd, 0, stdout=service_outputs[cmd[-1]])
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+    result = CliRunner().invoke(
+        main, ["dashboard", "--target", "kubernetes", "--namespace", "test-ns"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert f"In cluster  {expected_url}" in result.stdout
+    assert (
+        "kubectl port-forward --namespace test-ns "
+        "svc/semantic-router-dashboard 8700:8700" in result.stdout
+    )
 
 
 class TestCLITargetRouting:
