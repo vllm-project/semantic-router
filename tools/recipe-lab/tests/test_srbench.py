@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-
 from recipe_lab.core.contract import ContractError
 from recipe_lab.eval.srbench import (
     SrbenchCli,

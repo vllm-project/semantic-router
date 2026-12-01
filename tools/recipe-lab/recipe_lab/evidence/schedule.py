@@ -34,7 +34,7 @@ def meaningful(value):
 
 
 def validated_plan(ledger, card, plan, candidate_path):
-    from recipe_lab.planning.planner import replay_plan
+    from recipe_lab.planning.planner import replay_plan  # noqa: PLC0415
 
     check(
         plan["schema"] == "recipe-lab-development-plan-v1"
@@ -130,7 +130,7 @@ def _protocol(ledger, path):
     hypotheses = card["hypotheses"]
     check(
         isinstance(hypotheses, list)
-        and len(hypotheses) == 2
+        and len(hypotheses) == 2  # noqa: PLR2004
         and all(map(meaningful, hypotheses))
         and hypotheses[0].strip() != hypotheses[1].strip(),
         "record two different explanations",
@@ -188,7 +188,7 @@ def _protocol(ledger, path):
 
 
 def measurements_for(ledger, attempt, parent, config_hash):
-    from recipe_lab.loop import verify
+    from recipe_lab.loop import verify  # noqa: PLC0415
 
     row = ledger.measure(attempt["measurement"])
     check(row["split"] == "dev", "scheduled measurement must be development evidence")
@@ -335,7 +335,7 @@ def invalid_attempt(attempt, parent, config_hash):
         for n in ("result.json", "requests.jsonl")
         if (folder / n).is_file()
     }
-    if len(files) != 2:
+    if len(files) != 2:  # noqa: PLR2004
         files.update(
             {
                 n: meta[str((folder / n).relative_to(root))]
@@ -586,7 +586,7 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
 
 
 def schedule(ledger, args):
-    from recipe_lab.loop import writer_lock
+    from recipe_lab.loop import writer_lock  # noqa: PLC0415
 
     card, card_hash, report, parent = checked_protocol(ledger, args.card)
     workspace = ledger.path.parent / "schedules" / card["study"]

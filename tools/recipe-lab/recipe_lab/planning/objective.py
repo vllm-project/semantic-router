@@ -71,7 +71,7 @@ def evaluate_objective(path, manifest, fixed):
     if mde_pair is not None:
         check(
             isinstance(mde_pair, list)
-            and len(mde_pair) == 2
+            and len(mde_pair) == 2  # noqa: PLR2004
             and mde_pair[0] != mde_pair[1]
             and all(arm in arms for arm in mde_pair),
             "objective MDE pair must name two distinct arms",

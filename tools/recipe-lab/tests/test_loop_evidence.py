@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from recipe_lab.core.loop_evidence import fit_status, is_number
 
 

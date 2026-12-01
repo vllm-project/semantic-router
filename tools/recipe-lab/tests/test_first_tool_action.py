@@ -6,7 +6,6 @@ import unittest
 
 import test_loop
 import yaml
-
 from recipe_lab.actions.first_tool_action import first_tool_edit
 from recipe_lab.core.loop_evidence import digest
 

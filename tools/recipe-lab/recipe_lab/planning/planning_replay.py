@@ -79,7 +79,7 @@ def token_fit(request, response, fast_context, fast_max_output):
 
 
 def source_binding(response, fast, strong, aliases):
-    if response.get("http") != 200 or response.get("done") is not True:
+    if response.get("http") != 200 or response.get("done") is not True:  # noqa: PLR2004
         return None
     selected = response.get("selected_model")
     returned = response.get("returned_model")
@@ -176,12 +176,12 @@ def replay_task(
         elapsed = interval(request, response)
         spans[call] = elapsed
         http, done = response.get("http"), response.get("done")
-        complete = http == 200 and done is True
+        complete = http == 200 and done is True  # noqa: PLR2004
         if not complete:
             marked["transport_failure_calls"].append(call)
-            if http == 429:
+            if http == 429:  # noqa: PLR2004
                 marked["rate_limited_calls"].append(call)
-            if http == 200:
+            if http == 200:  # noqa: PLR2004
                 marked["incomplete_calls"].append(call)
 
         count = None

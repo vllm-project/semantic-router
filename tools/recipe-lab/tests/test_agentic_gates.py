@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from recipe_lab.core.contract import DEFAULT_AGENTIC_GATES, ContractError, Workload
 from recipe_lab.eval.verdict import evaluate_verdict
 from recipe_lab.evidence.session_attribution import analyze_sessions

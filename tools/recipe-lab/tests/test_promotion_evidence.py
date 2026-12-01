@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from recipe_lab.core.contract import ContractError, ExperimentSpec
 from recipe_lab.evidence.ledger import compute_record_id
 from recipe_lab.evidence.promotion_evidence import verify_promotion_evidence

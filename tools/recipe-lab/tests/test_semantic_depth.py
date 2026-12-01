@@ -17,9 +17,6 @@ import pytest
 import test_loop as fixtures
 import test_planner
 import yaml
-from test_planning_probe import sample
-from test_speed_draft import compiled
-
 from recipe_lab.actions.semantic_depth import (
     input_fingerprint,
     propose_threshold,
@@ -27,6 +24,8 @@ from recipe_lab.actions.semantic_depth import (
     threshold_sites,
 )
 from recipe_lab.core.loop_evidence import digest
+from test_planning_probe import sample
+from test_speed_draft import compiled
 from tests.fixtures import DEPTH_FAST, DEPTH_PUBLIC, DEPTH_STRONG, depth_doc
 
 

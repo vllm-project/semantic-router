@@ -6,7 +6,6 @@ import unittest
 
 import test_loop as fixtures
 import yaml
-
 from recipe_lab import loop
 from recipe_lab.actions.window_action import apply_window
 from recipe_lab.core.loop_evidence import digest
