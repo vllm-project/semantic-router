@@ -500,14 +500,26 @@ func (p *IngestionPipeline) processJob(ctx context.Context, job IngestionJob) {
 		return
 	}
 
-	// Mark as completed.
-	p.setFileStatus(job.VectorStoreFileID, "completed", nil)
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = p.manager.UpdateFileCounts(persistCtx, job.VectorStoreID, func(fc *FileCounts) {
+	err = p.manager.UpdateFileCounts(persistCtx, job.VectorStoreID, func(fc *FileCounts) {
+		// Keep the attachment locked across both changes so a concurrent
+		// detach decrements the count for the status it removes.
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		vsf := p.fileStatuses[job.VectorStoreFileID]
+		if vsf == nil {
+			return
+		}
 		fc.InProgress--
 		fc.Completed++
+		vsf.Status = "completed"
+		vsf.LastError = nil
 	})
+	if errors.Is(err, ErrStoreNotFound) {
+		// The store disappeared after insertion, so there is no count to publish.
+		p.setFileStatus(job.VectorStoreFileID, "failed", &FileError{Code: "storage_error", Message: err.Error()})
+	}
 }
 
 // embedChunks embeds each chunk, checking ctx before each embedding call so a
