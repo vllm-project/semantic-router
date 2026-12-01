@@ -21,7 +21,7 @@ const maxAgentTypeBytes = 128
 // Claude Code's x-claude-code-request-class, or the class an OpenCode, Codex
 // or OpenClaw call's built-in prompts show.
 func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) classification.AgentFacts {
-	facts := classification.AgentFacts{Harness: agentHarness(ctx)}
+	facts := classification.AgentFacts{Harness: requestHarness(ctx)}
 	if facts.Harness == config.AgentHarnessClaudeCode {
 		facts.RequestClass = boundedHeader(ctx, headers.XClaudeCodeRequestClass)
 	}
@@ -41,12 +41,6 @@ func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) 
 		facts.RequestClass = openClawRequestClass(ctx.SemanticRequest, subagent)
 	}
 	return facts
-}
-
-// agentHarness names the harness whose identity headers the request carries,
-// the one Router Replay records.
-func agentHarness(ctx *RequestContext) string {
-	return requestHarness(ctx)
 }
 
 func subagentType(ctx *RequestContext, harness string) string {

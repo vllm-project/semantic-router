@@ -130,7 +130,7 @@ func TestAgentHarnessNeedsCodexSessionID(t *testing.T) {
 		{"Cursor/2.0", config.AgentHarnessCursor},
 	} {
 		ctx := &RequestContext{Headers: map[string]string{"thread-id": "t1", "user-agent": tc.userAgent}}
-		if got := agentHarness(ctx); got != tc.want {
+		if got := agentFacts(ctx, config.RouterLearningProtectionConfig{}).Harness; got != tc.want {
 			t.Fatalf("user agent %q: agent signal harness %q, want %q as Replay records it", tc.userAgent, got, tc.want)
 		}
 	}

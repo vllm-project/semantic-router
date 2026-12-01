@@ -208,3 +208,24 @@ func TestExtractToolResultTextsReadsServerToolResults(t *testing.T) {
 		})
 	}
 }
+
+// serverToolResultTexts reads every field but the metadata, so a field a
+// later tool version adds is scanned, and it reports what it could not read.
+func TestServerToolResultTexts(t *testing.T) {
+	for name, test := range map[string]struct {
+		raw      string
+		texts    []string
+		complete bool
+	}{
+		"the call":       {`{"type":"server_tool_use","id":"srvtoolu_1","input":{"query":"alice@example.com"}}`, nil, true},
+		"code output":    {`{"type":"code_execution_tool_result","tool_use_id":"srvtoolu_1","content":{"type":"code_execution_result","stdout":"bob@example.com","stderr":"","return_code":0}}`, []string{"bob@example.com"}, true},
+		"a new field":    {`{"type":"web_fetch_tool_result","tool_use_id":"srvtoolu_1","content":{"type":"web_fetch_result","summary":"carol@example.com"}}`, []string{"carol@example.com"}, true},
+		"not JSON":       {`{"type":`, nil, false},
+		"a base64 image": {`{"type":"web_fetch_tool_result","content":{"type":"document","source":{"type":"base64","data":"iVBORw0K"}}}`, nil, false},
+	} {
+		texts, complete := serverToolResultTexts([]byte(test.raw))
+		if complete != test.complete || !reflect.DeepEqual(texts, test.texts) {
+			t.Errorf("%s: texts %q complete %v, want %q %v", name, texts, complete, test.texts, test.complete)
+		}
+	}
+}

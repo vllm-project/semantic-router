@@ -27,31 +27,35 @@ func (d *shadowDispatcher) admitShadowGroup(jobs []*shadowJob, budget config.Sha
 		}
 		return nil
 	}
-	prepared := jobs[:0:0]
+	prepared := make([]*shadowJob, 0, len(jobs))
+	calls := make([]*preparedShadowCall, 0, len(jobs))
 	for _, job := range jobs {
 		call, reason, err := d.prepareShadowCall(job)
 		if err != nil {
 			d.record(job, d.failShadow(shadowResult{startedAt: d.now()}, reason, err))
 			continue
 		}
-		job.prepared = call
-		prepared = append(prepared, job)
+		prepared, calls = append(prepared, job), append(calls, call)
 	}
-	if !d.withinShadowBudget(prepared, budget) {
+	if !d.withinShadowBudget(prepared, calls, budget) {
 		return nil
+	}
+	for i, job := range prepared {
+		job.prepared = calls[i]
 	}
 	return prepared
 }
 
-func (d *shadowDispatcher) withinShadowBudget(jobs []*shadowJob, budget config.ShadowBudgetConfig) bool {
+// withinShadowBudget checks the group's budget over the prepared calls of its
+// jobs, calls[i] being jobs[i]'s, and records a refusal on every job.
+func (d *shadowDispatcher) withinShadowBudget(jobs []*shadowJob, calls []*preparedShadowCall, budget config.ShadowBudgetConfig) bool {
 	var remainingTokens int64
 	if budget.MaxEstimatedTokens != nil {
 		remainingTokens = int64(*budget.MaxEstimatedTokens)
 	}
 	totalCost := 0.0
-	for _, job := range jobs {
-		prepared := job.prepared
-		tokens, err := prepared.estimateTokens(job.engine)
+	for i, job := range jobs {
+		tokens, err := calls[i].estimateTokens(job.engine)
 		if err != nil {
 			d.recordShadowBudgetRefusal(jobs, shadowReasonBudgetUnbounded, err)
 			return false

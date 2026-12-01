@@ -121,10 +121,11 @@ func (r *OpenAIRouter) guardsContent(ctx *RequestContext) bool {
 	if masking := config.MaskingPluginOf(plugins); masking != nil && masking.Enabled {
 		return true
 	}
-	for _, plugin := range plugins {
-		if plugin.Type == config.DecisionPluginTools || plugin.Type == config.DecisionPluginFastResponse {
-			return true
-		}
+	if tools := config.ToolsPluginOf(plugins); tools != nil && tools.Enabled {
+		return true
+	}
+	if config.FastResponsePluginOf(plugins) != nil {
+		return true
 	}
 	recipe := ctx.Routing.SelectedRecipe()
 	if recipe == nil {

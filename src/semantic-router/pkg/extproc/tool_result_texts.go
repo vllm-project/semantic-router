@@ -68,28 +68,39 @@ var serverToolResultMetadata = map[string]bool{
 	"media_type": true, "retrieved_at": true, "file_id": true,
 }
 
-// addServerToolResult reads the text an Anthropic server tool returned, such
-// as a fetched page or a code run's output, which the codec keeps as written.
-// Its call, server_tool_use, carries no result. A base64 document, such as a
-// fetched PDF, and a search result's encrypted_content reach the model but
-// not the detector, so they leave the scan incomplete.
+// addServerToolResult adds the text an Anthropic server tool returned, as
+// serverToolResultTexts reads it.
 func (e *toolResultTextExtraction) addServerToolResult(raw json.RawMessage) {
-	var block map[string]any
-	if json.Unmarshal(raw, &block) != nil {
+	texts, complete := serverToolResultTexts(raw)
+	e.texts = append(e.texts, texts...)
+	if !complete {
 		e.incomplete = true
 		e.skippedBlocks++
-		return
+	}
+}
+
+// serverToolResultTexts reads the text an Anthropic server tool returned, such
+// as a fetched page or a code run's output, which the codec keeps as written,
+// and reports whether it read all of it. Its call, server_tool_use, carries
+// no result. A base64 document, such as a fetched PDF, and a search result's
+// encrypted_content reach the model but not the detector, so they leave the
+// read incomplete. Every field but the metadata is read, so a field a later
+// tool version adds is scanned rather than skipped.
+func serverToolResultTexts(raw json.RawMessage) (texts []string, complete bool) {
+	var block map[string]any
+	if json.Unmarshal(raw, &block) != nil {
+		return nil, false
 	}
 	if block["type"] == "server_tool_use" {
-		return
+		return nil, true
 	}
-	unread := false
+	complete = true
 	var walk func(value any)
 	walk = func(value any) {
 		switch value := value.(type) {
 		case string:
 			if value != "" {
-				e.texts = append(e.texts, value)
+				texts = append(texts, value)
 			}
 		case []any:
 			for _, item := range value {
@@ -97,7 +108,7 @@ func (e *toolResultTextExtraction) addServerToolResult(raw json.RawMessage) {
 			}
 		case map[string]any:
 			if _, encrypted := value["encrypted_content"]; encrypted || value["type"] == "base64" {
-				unread = true
+				complete = false
 				return
 			}
 			for _, key := range slices.Sorted(maps.Keys(value)) {
@@ -108,8 +119,5 @@ func (e *toolResultTextExtraction) addServerToolResult(raw json.RawMessage) {
 		}
 	}
 	walk(block)
-	if unread {
-		e.incomplete = true
-		e.skippedBlocks++
-	}
+	return texts, complete
 }

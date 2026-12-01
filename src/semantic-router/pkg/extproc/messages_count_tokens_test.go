@@ -355,3 +355,22 @@ func TestCountTokensEstimatesForAConcreteModelUnderGlobalPlugins(t *testing.T) {
 		require.Nil(t, response.GetRequestBody().GetResponse(), "count_tokens forwarded content a global %s plugin guards", name)
 	}
 }
+
+// A disabled tools or fast_response plugin keeps nothing from the backend, so
+// count_tokens forwards.
+func TestCountTokensForwardsUnderDisabledDefaultPlugins(t *testing.T) {
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	for name, plugin := range map[string]config.DecisionPlugin{
+		"a disabled tools plugin":         {Type: config.DecisionPluginTools, Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false})},
+		"a disabled fast_response plugin": {Type: config.DecisionPluginFastResponse, Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false, "message": "x"})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			router := routingTestRouter("test-model")
+			router.Config.DefaultPlugins = []config.DecisionPlugin{plugin}
+			sessiontelemetry.RecordLastModel(sessiontelemetry.RoutingSessionKey(config.DefaultRecipeName, "s"), "test-model")
+			response, _ := sendCountTokens(t, router, "s", countTokensTestBody)
+			require.NotNil(t, response.GetRequestBody().GetResponse(), name+" stopped the count_tokens forward")
+		})
+	}
+}
