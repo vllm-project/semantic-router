@@ -1,4 +1,4 @@
-"""Helm-gate contracts for the Router Service's exposed ports (offline)."""
+"""Helm-gate contracts for the Router Service's ports and labels (offline)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,9 @@ RELEASE = "ports"
 PRIMARY_SERVICE = f"{RELEASE}-semantic-router"
 
 
-def helm(values: dict) -> subprocess.CompletedProcess[str]:
+def helm(
+    values: dict, templates: tuple[str, ...] = ("templates/service.yaml",)
+) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory() as directory:
         values_file = Path(directory) / "values.yaml"
         values_file.write_text(yaml.safe_dump(values), encoding="utf-8")
@@ -24,8 +26,7 @@ def helm(values: dict) -> subprocess.CompletedProcess[str]:
                 "template",
                 RELEASE,
                 str(CHART),
-                "--show-only",
-                "templates/service.yaml",
+                *(arg for template in templates for arg in ("--show-only", template)),
                 "-f",
                 str(values_file),
             ],
@@ -33,6 +34,17 @@ def helm(values: dict) -> subprocess.CompletedProcess[str]:
             text=True,
             check=False,
         )
+
+
+def matches_cli_router_selector(service: dict) -> bool:
+    """ROUTER_SERVICE_LABELS of src/vllm-sr/cli/k8s_backend.py, for RELEASE."""
+    labels = service["metadata"].get("labels") or {}
+    return (
+        labels.get("app.kubernetes.io/instance") == RELEASE
+        and labels.get("app") == "semantic-router"
+        and "service" not in labels
+        and labels.get("app.kubernetes.io/component") != "dashboard"
+    )
 
 
 class ServicePortsTest(unittest.TestCase):
@@ -121,6 +133,53 @@ class ServicePortsTest(unittest.TestCase):
         self.assertEqual(
             services[f"{PRIMARY_SERVICE}-metrics"]["spec"]["ports"][0]["port"], 50051
         )
+
+
+class RouterServiceSelectorTest(unittest.TestCase):
+    """`vllm-sr serve` prints a port-forward to the Service its selector finds."""
+
+    def chart_services(self, values: dict) -> dict[str, dict]:
+        result = helm(
+            {
+                "dashboard": {"enabled": True},
+                "service": {"metrics": {"enabled": True}},
+                **values,
+            },
+            ("templates/service.yaml", "templates/dashboard-service.yaml"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return {
+            doc["metadata"]["name"]: doc
+            for doc in yaml.safe_load_all(result.stdout)
+            if isinstance(doc, dict) and doc.get("kind") == "Service"
+        }
+
+    def test_the_selector_finds_only_the_primary_service_under_any_name(self):
+        for values, primary in (
+            ({}, PRIMARY_SERVICE),
+            ({"fullnameOverride": "custom-router"}, "custom-router"),
+            ({"nameOverride": "edge"}, f"{RELEASE}-edge"),
+        ):
+            for mode, siblings in (
+                ("standalone", ("metrics", "dashboard")),
+                ("extproc", ("headless", "metrics", "dashboard")),
+            ):
+                with self.subTest(values=values, mode=mode):
+                    services = self.chart_services(
+                        {"gateway": {"mode": mode}, **values}
+                    )
+                    self.assertEqual(
+                        sorted(services),
+                        sorted([primary, *(f"{primary}-{s}" for s in siblings)]),
+                    )
+                    self.assertEqual(
+                        [
+                            name
+                            for name, service in services.items()
+                            if matches_cli_router_selector(service)
+                        ],
+                        [primary],
+                    )
 
 
 if __name__ == "__main__":
