@@ -251,6 +251,8 @@ func recordUserInputModalities(result *requestSignalSnapshot, contents []llmprot
 			facts.AudioContentCount++
 		case llmprotocol.ContentVideo:
 			facts.VideoContentCount++
+		case llmprotocol.ContentFile:
+			facts.FileContentCount++
 		}
 	}
 }

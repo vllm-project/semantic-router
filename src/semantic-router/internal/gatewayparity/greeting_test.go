@@ -87,9 +87,14 @@ func newGreetingGateway(t *testing.T, configYAML string, native bool) (*gateway.
 
 func routeGreeting(t *testing.T, frontend http.Handler, request map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
+	return routeGreetingAt(t, frontend, "/v1/chat/completions", request)
+}
+
+func routeGreetingAt(t *testing.T, frontend http.Handler, path string, request map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
 	body, err := json.Marshal(request)
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	frontend.ServeHTTP(response, req)
@@ -136,6 +141,15 @@ const greetingSchemaTask = `{
   }
 }`
 
+// A short provider file reference and a small inline text file, each well
+// inside the greeting input budget.
+var (
+	greetingFileID     = map[string]any{"type": "file", "file": map[string]any{"file_id": "file-1"}}
+	greetingInlineFile = map[string]any{"type": "file", "file": map[string]any{
+		"filename": "question.txt", "file_data": "data:text/plain;base64,MisyPT8=",
+	}}
+)
+
 func withoutGreetingDecision(document *config.CanonicalConfig) {
 	recipe := &document.Recipes[0]
 	recipe.Decisions = slices.DeleteFunc(recipe.Decisions, func(decision config.Decision) bool {
@@ -171,6 +185,67 @@ func TestStandaloneGreetingRouting(t *testing.T) {
 						return
 					}
 					enabledCall := assertGreetingDispatch(t, enabledGateway, enabledBackend, tc.request, tc.baselineDecision, "general-model")
+					require.JSONEq(t, string(baselineCall.Request.Body), string(enabledCall.Request.Body))
+				})
+			}
+		})
+	}
+}
+
+// greetingResponsesAPI enables the Responses endpoint as its own top-level key;
+// the recipe declares no global section, and setting the Go struct would
+// serialize every other global default as an explicit zero.
+const greetingResponsesAPI = `
+global:
+  services:
+    response_api:
+      enabled: true
+      store_backend: memory
+`
+
+// Responses input_file parts and Anthropic document blocks carry files too, so
+// a greeting with one routes like the rule-disabled configuration.
+func TestStandaloneGreetingFilesAcrossProtocols(t *testing.T) {
+	withGreeting := greetingConfig(t, nil) + greetingResponsesAPI
+	baseline := greetingConfig(t, withoutGreetingDecision) + greetingResponsesAPI
+	responses := func(parts ...any) map[string]any {
+		return map[string]any{"model": "vllm-sr/auto", "input": []any{
+			map[string]any{"type": "message", "role": "user", "content": parts},
+		}}
+	}
+	anthropic := func(parts ...any) map[string]any {
+		return map[string]any{"model": "vllm-sr/auto", "max_tokens": 32, "messages": []any{
+			map[string]any{"role": "user", "content": parts},
+		}}
+	}
+	responsesText := map[string]any{"type": "input_text", "text": "Hi!"}
+	anthropicText := map[string]any{"type": "text", "text": "Hi!"}
+	for _, native := range []bool{true, false} {
+		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
+			enabledGateway, enabledBackend := newGreetingGateway(t, withGreeting, native)
+			baselineGateway, baselineBackend := newGreetingGateway(t, baseline, native)
+			for _, tc := range []struct {
+				name, path string
+				request    map[string]any
+				greeting   bool
+			}{
+				{"responses greeting", "/v1/responses", responses(responsesText), true},
+				{"responses file id", "/v1/responses", responses(responsesText, map[string]any{"type": "input_file", "file_id": "file-1"}), false},
+				{"responses inline file", "/v1/responses", responses(responsesText, map[string]any{
+					"type": "input_file", "filename": "question.txt", "file_data": "data:text/plain;base64,MisyPT8=",
+				}), false},
+				{"anthropic greeting", "/v1/messages", anthropic(anthropicText), true},
+				{"anthropic file id", "/v1/messages", anthropic(anthropicText, map[string]any{
+					"type": "document", "source": map[string]any{"type": "file", "file_id": "file-1"},
+				}), false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					baselineCall := assertGreetingDispatchAt(t, baselineGateway, baselineBackend, tc.path, tc.request, "general", "general-model")
+					if tc.greeting {
+						assertGreetingDispatchAt(t, enabledGateway, enabledBackend, tc.path, tc.request, "standalone_greeting", "greeting-model")
+						return
+					}
+					enabledCall := assertGreetingDispatchAt(t, enabledGateway, enabledBackend, tc.path, tc.request, "general", "general-model")
 					require.JSONEq(t, string(baselineCall.Request.Body), string(enabledCall.Request.Body))
 				})
 			}
@@ -216,12 +291,10 @@ func greetingRoutingCases() []greetingCase {
 		greetingCase{"second text part", "general", greetingRequest([]any{text, map[string]any{"type": "text", "text": "Review my code."}}), false},
 		greetingCase{"image", "existing_image_route", greetingRequest([]any{text, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://example.com/image.png"}}}), false},
 		greetingCase{"audio", "general", greetingRequest([]any{text, map[string]any{"type": "input_audio", "input_audio": map[string]any{"data": "aGVsbG8=", "format": "wav"}}}), false},
-		// File parts count toward the input budget byte for byte, so a
-		// provider file reference or inline document exceeds it.
-		greetingCase{"file reference", "general", greetingRequest([]any{text, map[string]any{"type": "file", "file": map[string]any{"file_id": "file-6F2ksmvXxt4VdoqmPRw6kD"}}}), false},
-		greetingCase{"inline file", "general", greetingRequest([]any{text, map[string]any{"type": "file", "file": map[string]any{
-			"filename": "notes.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCg==",
-		}}}), false},
+		// Both files fit inside the input budget, so only the file
+		// modality keeps them off a text-only greeting backend.
+		greetingCase{"short file reference", "general", greetingRequest([]any{text, greetingFileID}), false},
+		greetingCase{"small inline file", "general", greetingRequest([]any{text, greetingInlineFile}), false},
 	)
 	for _, role := range []string{"user", "assistant", "system", "developer"} {
 		request := greetingRequest("Hi!")
@@ -254,8 +327,13 @@ func greetingRoutingCases() []greetingCase {
 
 func assertGreetingDispatch(t *testing.T, frontend http.Handler, backend *greetingUpstream, request map[string]any, decision, model string) *routing.Call {
 	t.Helper()
+	return assertGreetingDispatchAt(t, frontend, backend, "/v1/chat/completions", request, decision, model)
+}
+
+func assertGreetingDispatchAt(t *testing.T, frontend http.Handler, backend *greetingUpstream, path string, request map[string]any, decision, model string) *routing.Call {
+	t.Helper()
 	backend.calls = nil
-	response := routeGreeting(t, frontend, request)
+	response := routeGreetingAt(t, frontend, path, request)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Equal(t, decision, response.Header().Get(headers.VSRSelectedDecision))
 	require.Equal(t, model, response.Header().Get(headers.VSRSelectedModel))
@@ -272,17 +350,31 @@ func TestStandaloneGreetingPreview(t *testing.T) {
 	require.NoError(t, err)
 	service := services.NewRecipeClassificationService(classifiers, cfg)
 
+	text := map[string]any{"type": "text", "text": "Hi!"}
+	// Preview sizes requests as Chat, so Responses and Anthropic file parts
+	// also exceed the input budget there; the file signal shows each is seen.
 	for _, tc := range []struct {
-		name, text, decision string
-		format, maxTokens    json.RawMessage
+		name, decision    string
+		content           any
+		format, maxTokens json.RawMessage
+		file              bool
 	}{
-		{"outer padding", strings.Repeat(" ", 17) + "Hi!", "standalone_greeting", nil, nil},
-		{"padding over budget", strings.Repeat(" ", 128) + "Hi!", "general", nil, nil},
-		{"structured schema task", "Hi!", "general", json.RawMessage(greetingSchemaTask), nil},
-		{"explicit output limit", "Hi!", "standalone_greeting", nil, json.RawMessage(`64`)},
+		{"outer padding", "standalone_greeting", strings.Repeat(" ", 17) + "Hi!", nil, nil, false},
+		{"padding over budget", "general", strings.Repeat(" ", 128) + "Hi!", nil, nil, false},
+		{"structured schema task", "general", "Hi!", json.RawMessage(greetingSchemaTask), nil, false},
+		{"explicit output limit", "standalone_greeting", "Hi!", nil, json.RawMessage(`64`), false},
+		{"short file reference", "general", []any{text, greetingFileID}, nil, nil, true},
+		{"small inline file", "general", []any{text, greetingInlineFile}, nil, nil, true},
+		{"responses file part", "general", []any{
+			map[string]any{"type": "input_text", "text": "Hi!"},
+			map[string]any{"type": "input_file", "file_id": "file-1"},
+		}, nil, nil, true},
+		{"anthropic document", "general", []any{
+			text, map[string]any{"type": "document", "source": map[string]any{"type": "file", "file_id": "file-1"}},
+		}, nil, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			content, err := json.Marshal(tc.text)
+			content, err := json.Marshal(tc.content)
 			require.NoError(t, err)
 			response, err := service.ClassifyIntentForEval(t.Context(), services.IntentRequest{
 				Model:          "vllm-sr/auto",
@@ -293,6 +385,8 @@ func TestStandaloneGreetingPreview(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, response.DecisionResult)
 			require.Equal(t, tc.decision, response.DecisionResult.DecisionName)
+			matched := response.DecisionResult.MatchedSignals
+			require.Equal(t, tc.file, matched != nil && slices.Contains(matched.InputModality, "greeting_file"))
 		})
 	}
 }

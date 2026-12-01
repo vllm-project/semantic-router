@@ -44,7 +44,7 @@ Decisions are tried by priority, and the first that matches wins.
 
 The greeting decision requires exactly one user message, no other message roles,
 no tool definitions, required tool choice, tool calls, or tool results, and text
-without image, audio, or video content.
+without image, audio, video, or file content.
 
 The phrase list is `hi`, `hello`, `hey`, `good morning`, `good afternoon`,
 `good evening`, `你好`, `您好`, `早上好`, `下午好`, and `晚上好`. Matching is
@@ -125,11 +125,11 @@ selects `general` and `general-model`.
 
 ## Evaluation
 
-The 22 probes cover English and Chinese greetings with case, punctuation,
+The 24 probes cover English and Chinese greetings with case, punctuation,
 Unicode whitespace, and padding variations, and requests that keep the general
 route: greetings with a task in either language, quotations, acknowledgements,
 unsupported phrases, extra spacing or punctuation, prior turns, tools, required
-tool choice, tool history, and image, audio, and video parts. They assert every
+tool choice, tool history, and image, audio, video, and file parts. They assert every
 configured signal and need no decision model.
 
 The [gateway integration tests](../../../src/semantic-router/internal/gatewayparity/greeting_test.go)

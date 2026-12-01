@@ -649,7 +649,7 @@ class InputModalityRule(BaseModel):
 
     name: str
     description: Optional[str] = None
-    modality: Literal["text", "image", "audio", "video"]
+    modality: Literal["text", "image", "audio", "video", "file"]
 
     @model_validator(mode="after")
     def validate_canonical_names(self):

@@ -82,6 +82,8 @@ recipes:
           modality: audio
         - name: greeting_video
           modality: video
+        - name: greeting_file
+          modality: file
     decisions:
       - name: standalone_greeting
         priority: 20
@@ -116,6 +118,8 @@ recipes:
                       name: greeting_audio
                     - type: input_modality
                       name: greeting_video
+                    - type: input_modality
+                      name: greeting_file
         modelRefs:
           - model: greeting-model
           - model: general-model

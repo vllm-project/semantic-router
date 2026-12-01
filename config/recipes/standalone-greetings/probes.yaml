@@ -211,3 +211,28 @@ decisions:
         expected_signals:
           input_modality:
             - greeting_video
+      - id: inline-file
+        messages:
+          - role: user
+            content:
+              - type: text
+                text: Hi!
+              - type: file
+                file:
+                  filename: question.txt
+                  file_data: data:text/plain;base64,MisyPT8=
+        expected_signals:
+          input_modality:
+            - greeting_file
+      - id: file-id
+        messages:
+          - role: user
+            content:
+              - type: text
+                text: Hi!
+              - type: file
+                file:
+                  file_id: file-1
+        expected_signals:
+          input_modality:
+            - greeting_file

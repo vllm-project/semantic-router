@@ -53,13 +53,17 @@ SIGNAL input_modality greeting_video {
   modality: "video"
 }
 
+SIGNAL input_modality greeting_file {
+  modality: "file"
+}
+
 # =============================================================================
 # ROUTES
 # =============================================================================
 
 ROUTE standalone_greeting {
   PRIORITY 20
-  WHEN keyword("standalone_greeting") AND context("greeting_short_request") AND conversation("greeting_one_user") AND input_modality("greeting_text") AND NOT (conversation("greeting_non_user") OR conversation("greeting_tools") OR conversation("greeting_tool_required") OR conversation("greeting_tool_calls") OR conversation("greeting_tool_results") OR input_modality("greeting_image") OR input_modality("greeting_audio") OR input_modality("greeting_video"))
+  WHEN keyword("standalone_greeting") AND context("greeting_short_request") AND conversation("greeting_one_user") AND input_modality("greeting_text") AND NOT (conversation("greeting_non_user") OR conversation("greeting_tools") OR conversation("greeting_tool_required") OR conversation("greeting_tool_calls") OR conversation("greeting_tool_results") OR input_modality("greeting_image") OR input_modality("greeting_audio") OR input_modality("greeting_video") OR input_modality("greeting_file"))
   MODEL "greeting-model" (reasoning = false),
         "general-model" (reasoning = false)
   ALGORITHM static
