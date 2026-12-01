@@ -83,6 +83,11 @@ def _get(doc: Any, *keys: str) -> Any:
 
 
 PROTECTION_NEED = "session protection, so each session and subagent keeps its model"
+ADAPTATION_NEED = (
+    "learning.adaptation set either way: left out, it is on and samples a decision's"
+    " models on a session's first calls, so the main agent can start on another of"
+    " its models; false keeps the decision's own choice"
+)
 IDENTITY_NEED = (
     "session protection on this harness's identity headers, which the configuration"
     " names otherwise, so each session and subagent keeps its model"
@@ -114,9 +119,10 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
         and protection.get("scope") == "session"
         and reads
     ):
-        return None
+        return _adaptation_finding(learning)
     snippet = (
-        "global:\n  router:\n    learning:\n      enabled: true\n      protection:\n"
+        "global:\n  router:\n    learning:\n      enabled: true\n"
+        "      adaptation:\n        enabled: false\n      protection:\n"
         "        enabled: true\n        scope: session"
     )
     if reads:
@@ -125,6 +131,18 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
     return RouterFinding(
         IDENTITY_NEED,
         snippet + "\n        identity:\n          headers:\n" + lines,
+    )
+
+
+def _adaptation_finding(learning: dict) -> RouterFinding | None:
+    """Learning turns adaptation on unless the configuration says otherwise, and
+    adaptation samples a decision's models on a session's first calls, so the
+    main agent can start on another of its models."""
+    if "enabled" in (learning.get("adaptation") or {}):
+        return None
+    return RouterFinding(
+        ADAPTATION_NEED,
+        "global:\n  router:\n    learning:\n      adaptation:\n        enabled: false",
     )
 
 

@@ -516,6 +516,7 @@ def test_a_preview_cuts_a_long_line_short():
 def _learning(headers, enabled=True):
     return {
         "enabled": enabled,
+        "adaptation": {"enabled": False},
         "protection": {
             "enabled": True,
             "scope": "session",
@@ -525,7 +526,11 @@ def _learning(headers, enabled=True):
 
 
 def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
-    session = {"enabled": True, "protection": {"enabled": True, "scope": "session"}}
+    session = {
+        "enabled": True,
+        "adaptation": {"enabled": False},
+        "protection": {"enabled": True, "scope": "session"},
+    }
     max_tokens = [
         {"type": "request_params", "configuration": {"default_max_tokens": 32000}}
     ]
@@ -549,6 +554,23 @@ def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
     narrowed["global"]["router"]["headers"] = {"session_id_headers": ["x-session-id"]}
     (finding,) = rc.check_router_config(narrowed, "claude-code")
     assert "session: x-claude-code-session-id" in finding.snippet
+
+
+def test_router_check_asks_to_set_adaptation_either_way():
+    learning = _learning(rc.CLAUDE_HEADERS)
+    learning.pop("adaptation")
+    doc = _router(["tools.defer_loading"], learning)
+    # left out, adaptation is on and samples the decision's models
+    (finding,) = rc.check_router_config(doc, "claude-code")
+    assert finding.need == rc.ADAPTATION_NEED
+    assert finding.snippet.endswith("adaptation:\n        enabled: false")
+    # set either way, the operator chose
+    for enabled in (True, False):
+        learning["adaptation"] = {"enabled": enabled}
+        assert rc.check_router_config(doc, "claude-code") == []
+    # the protection advice already sets it, so following it settles both
+    (finding,) = rc.check_router_config(_router(["tools.defer_loading"]), "claude-code")
+    assert "adaptation:\n        enabled: false" in finding.snippet
 
 
 def test_router_check_for_claude_code():

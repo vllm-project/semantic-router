@@ -632,10 +632,19 @@ global:
     allow_lossy_translation: [tools.defer_loading]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
 ```
+
+Session protection keeps each session and each subagent on the model it was
+given. `learning.enabled` also turns on adaptation unless the configuration
+sets it, and adaptation samples a decision's models on a session's first calls,
+so a main agent can start on another of its models. Set
+`adaptation.enabled: false` to keep the decision's own choice, or `true` to keep
+sampling; `vllm-sr connect` asks for one or the other.
 
 Claude Code's tool search marks tools for loading on demand. Without
 `tools.defer_loading` the Router refuses the first calls of every session, and
@@ -733,6 +742,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -855,6 +866,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -955,6 +968,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1102,6 +1117,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1536,6 +1553,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
