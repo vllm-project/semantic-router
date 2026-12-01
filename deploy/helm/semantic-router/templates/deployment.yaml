@@ -42,13 +42,18 @@
 {{- $customConfigMount = true -}}
 {{- end -}}
 {{- end }}
+{{- $dashboardManagement := eq (include "semantic-router.dashboardManagementEnabled" .) "true" -}}
 {{- range .Values.args -}}
 {{- if regexMatch "^--?(gateway|listener-address)(=|$)" (toString .) -}}
 {{- fail (printf "args must not set %s: set gateway.mode instead, from which the chart derives the Router's ports, probes and Service" (toString .)) -}}
 {{- end -}}
+{{- if and $dashboardManagement (regexMatch "^--?(enable-api|api-port|api-bind|management-remote-exposure|management-auth-mode)(=|$)" (toString .)) -}}
+{{- fail (printf "args must not set %s when dashboard.managementApi.enabled is true: set the management API in config and service.api.targetPort" (toString .)) -}}
+{{- end -}}
 {{- end }}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
 {{- $tlsSecret := dig "tls" "secretName" "" (.Values.gateway | default (dict)) -}}
+{{- $extprocGRPCTLS := and (not $standalone) (eq (include "semantic-router.extprocGRPCTLS" .) "true") -}}
 {{- $listeners := list -}}
 {{- $primary := dict -}}
 {{- if $standalone -}}
@@ -144,6 +149,9 @@ spec:
           name: classify-api
           protocol: TCP
         env:
+          {{- if $dashboardManagement }}
+          {{- include "semantic-router.dashboardManagementEnv" . | nindent 10 }}
+          {{- end }}
           # Persist management API config writes through the Kubernetes API;
           # the mounted ConfigMap file cannot be replaced in place.
           - name: VLLM_SR_K8S_CONFIGMAP_NAME
@@ -225,6 +233,12 @@ spec:
             path: /ready
             port: {{ $primary.portName }}
             scheme: {{ upper $primary.scheme }}
+          {{- else if $extprocGRPCTLS }}
+          # kubelet's native gRPC probe is plaintext, and a TLS ext_proc
+          # listener refuses it, which fails the startup check until the
+          # container is killed. Verify the port accepts connections instead.
+          tcpSocket:
+            port: {{ .Values.service.grpc.targetPort }}
           {{- else }}
           grpc:
             port: {{ .Values.service.grpc.targetPort }}
@@ -256,6 +270,11 @@ spec:
             path: /ready
             port: {{ $primary.portName }}
             scheme: {{ upper $primary.scheme }}
+          {{- else if $extprocGRPCTLS }}
+          # A TLS ext_proc listener refuses the plaintext native gRPC check,
+          # which would keep the Pod unready for Service traffic.
+          tcpSocket:
+            port: {{ .Values.service.grpc.targetPort }}
           {{- else }}
           grpc:
             port: {{ .Values.service.grpc.targetPort }}

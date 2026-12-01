@@ -60,6 +60,7 @@ const (
 	shadowReasonResponseTooLarge     = "response_too_large"
 	shadowReasonMalformedResponse    = "malformed_response"
 	shadowReasonBudgetExhausted      = "budget_exhausted"
+	shadowReasonTokenExhausted       = "budget_tokens_exhausted" //nolint:gosec // outcome reason code
 	shadowReasonBudgetUnpriced       = "budget_unpriced"
 	shadowReasonBudgetUnbounded      = "budget_unbounded_output"
 
@@ -301,7 +302,14 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 				return nil, err
 			}
 		}
-		return adaptOllamaOutputLimit(body, target.format, target.profile)
+		body, err = r.adaptChatReasoningBudget(body, &providerDispatch{
+			logicalModel: target.logicalModel, backendModel: target.logicalModel,
+			profile: target.profile, targetFormat: target.format,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return adaptMaxTokensOutputLimit(body, target.format, target.profile)
 	}
 }
 
@@ -528,7 +536,8 @@ func (d *shadowDispatcher) enqueueGroup(key string, jobs []*shadowJob, cancel co
 			}
 		}
 		defer func() { <-lane.groups }()
-		if limit := first.cfg.Budget.MaxEstimatedCost; limit != nil && !d.admitShadowGroup(jobs, *limit) {
+		budget := first.cfg.Budget
+		if (budget.MaxEstimatedCost != nil || budget.MaxEstimatedTokens != nil) && !d.admitShadowGroup(jobs, budget) {
 			return
 		}
 		var workers sync.WaitGroup

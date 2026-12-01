@@ -54,7 +54,7 @@ import {
   LifecycleStatus,
   RefreshButton,
 } from './InsightsDisplay'
-import { HarnessName } from './InsightsHarness'
+import { HarnessName } from './InsightsHarness.tsx'
 import { InsightsDataProviders, modelLabel, useModelLabels } from './insightsModelLabelSupport'
 import {
   fetchInsightsRecord,
