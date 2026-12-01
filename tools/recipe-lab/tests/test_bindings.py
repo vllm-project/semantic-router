@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab.authoring import bindings as bindings_mod
 from recipe_lab.core.contract import ContractError
 from recipe_lab.run.observe_lanes import (

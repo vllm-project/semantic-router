@@ -181,7 +181,7 @@ def _routing_shape(recipe, strong, fast, *, historical):
         )
     predicate = _count_predicate(recipe, lane)
     if predicate is None or (
-        not historical and (len(lanes) != 2 or not _guarded(recipe))
+        not historical and (len(lanes) != 2 or not _guarded(recipe))  # noqa: PLR2004
     ):
         return _descriptor(
             "requires_probe", "requires complete rules and target eligibility checks"
@@ -874,7 +874,7 @@ def _window_change(recipe, lane, edit, strong, fast):
     actual = _count_predicate(recipe, lane)
     if (
         recipe.get("strategy") != "priority"
-        or len(lane["rules"]["conditions"]) != 2
+        or len(lane["rules"]["conditions"]) != 2  # noqa: PLR2004
         or actual
         != {"feature": "tool_results", "lower": edit["lower"], "upper": before}
     ):
@@ -939,7 +939,7 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
         allowed = space.get("allowed_models")
         check(
             isinstance(allowed, list)
-            and len(allowed) == 2
+            and len(allowed) == 2  # noqa: PLR2004
             and set(allowed) == {strong, fast},
             "the first-tool edit must declare the two planning models",
         )

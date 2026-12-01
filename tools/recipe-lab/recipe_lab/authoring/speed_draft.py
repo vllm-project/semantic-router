@@ -216,15 +216,15 @@ def _dump(path, value):
 
 def generate(args):
     try:
-        from recipe_lab.report.report_delivery import write_report
+        from recipe_lab.report.report_delivery import write_report  # noqa: PLC0415
     except ImportError:
         # This file also runs standalone (the scenario pages call it by path
         # and the regression test loads it directly); resolve the report
         # helper through whichever layout is active.
         try:
-            from report_delivery import write_report
+            from report_delivery import write_report  # noqa: PLC0415
         except ImportError:
-            from recipe_lab.report.report_delivery import write_report
+            from recipe_lab.report.report_delivery import write_report  # noqa: PLC0415
 
     cli, router = _tool(args.vllm_sr), _tool(args.router)
     agent_streaming = getattr(args, "agent_streaming", False)

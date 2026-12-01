@@ -172,7 +172,7 @@ def reference_candidate(
     selected_cards = model_cards(doc) if "providers" in doc else {}
     if source_models:
         check(
-            len(set(source_models)) == 2
+            len(set(source_models)) == 2  # noqa: PLR2004
             and all(n in selected_cards for n in source_models),
             "anchor models must be distinct provider names from the reference",
         )
@@ -244,7 +244,7 @@ def inventory_for(doc, source_sha, public, strong, args):
     space = build_space(doc, public_model=public, strong=strong, fast=fast)
     packet = getattr(args, "signal_evidence", None)
     if packet:
-        from recipe_lab.search.exposure import annotate
+        from recipe_lab.search.exposure import annotate  # noqa: PLC0415
 
         space["exposure"] = annotate(
             doc,
@@ -260,7 +260,7 @@ def inventory_for(doc, source_sha, public, strong, args):
     candidates = list(space["candidates"])
     configs = {}
     if args.edit_space:
-        from recipe_lab.planning.planning_space import native_edits
+        from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
 
         used = set()
         for path in args.edit_space:
@@ -413,7 +413,7 @@ def preserves_parent(parent, child):
     lanes = parent.get("decisions", [])
     if (
         len(lanes) != 1
-        or len(child["decisions"]) != 2
+        or len(child["decisions"]) != 2  # noqa: PLR2004
         or lanes[0] not in child["decisions"]
         or parent.get("signals")
     ):
@@ -453,7 +453,7 @@ def pending_assignment(row, released):
 
 
 def independent_dev_row(row, released):
-    from recipe_lab.loop import verify
+    from recipe_lab.loop import verify  # noqa: PLC0415
 
     check(row["split"] == "dev", "planning requires development measurements")
     check(
@@ -511,7 +511,7 @@ def control_hash(case):
 
 
 def prior_results(ledger, ids, base, candidate_hashes, released, current_controls):
-    from recipe_lab.loop import comparable
+    from recipe_lab.loop import comparable  # noqa: PLC0415
 
     feedback = []
     rows = ledger.rows()
@@ -913,7 +913,7 @@ def routing_projection(raw):
 
 
 def after_gateway(path, step, space, evidence, cards, source_config, projected_config):
-    from recipe_lab.planning.planning_probe import assess_probe
+    from recipe_lab.planning.planning_probe import assess_probe  # noqa: PLC0415
 
     check(
         step["action"] == "probe_public_route",
@@ -1000,7 +1000,7 @@ def after_gateway(path, step, space, evidence, cards, source_config, projected_c
         repeatable = [
             t
             for t, rows in observations.items()
-            if len(rows) >= 2
+            if len(rows) >= 2  # noqa: PLR2004
             and all(
                 r["parent_strict"]
                 and r["parent_termination"] == "natural_completion"
@@ -1121,7 +1121,11 @@ def replay_plan(ledger, report):
 
 
 def run(ledger, args):
-    from recipe_lab.loop import baseline_config, publish_config, released_assignments
+    from recipe_lab.loop import (  # noqa: PLC0415
+        baseline_config,
+        publish_config,
+        released_assignments,
+    )
 
     if args.cmd == "plan-space":
         raw = args.config.read_bytes()

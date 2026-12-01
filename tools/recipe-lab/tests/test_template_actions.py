@@ -4,8 +4,6 @@ import copy
 
 import pytest
 import yaml
-from test_planning_space import balance_like
-
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
 from recipe_lab.actions.priority_action import (
@@ -21,6 +19,7 @@ from recipe_lab.actions.projection_action import (
     targets as projection_targets,
 )
 from recipe_lab.planning.planning_space import native_edits
+from test_planning_space import balance_like
 
 SHA = "a" * 64
 ARGS = {

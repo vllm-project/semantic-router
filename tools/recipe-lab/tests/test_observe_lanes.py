@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from recipe_lab.core.contract import ContractError
 from recipe_lab.run import observe_lanes as ol
 

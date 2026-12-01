@@ -43,7 +43,7 @@ def first_tool_edit(doc, raw, *, public_model, config_sha256, model):
     check(
         isinstance(allowed, list)
         and all(isinstance(v, str) and v.strip() for v in allowed)
-        and len(allowed) >= 2
+        and len(allowed) >= 2  # noqa: PLR2004
         and len(set(allowed)) == len(allowed)
         and model in allowed,
         "choose a model from the declared first-tool space",

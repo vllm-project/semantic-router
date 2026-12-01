@@ -6,7 +6,6 @@ import hashlib
 import json
 
 import pytest
-
 from recipe_lab.cli import main
 from recipe_lab.core.contract import ContractError
 from recipe_lab.evidence.insights import (

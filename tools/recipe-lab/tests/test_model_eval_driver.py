@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from recipe_lab.adapters.router_replay import (
     ReplayFetchError,
     routing_shares_from_replays,

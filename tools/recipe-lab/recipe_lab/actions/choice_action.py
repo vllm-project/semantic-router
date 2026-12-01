@@ -32,7 +32,7 @@ def _choices(signal):
         for choice in question.get("choices") or []
         if isinstance(choice, dict)
     ]
-    if len(keys) < 2 or len(set(keys)) != len(keys):
+    if len(keys) < 2 or len(set(keys)) != len(keys):  # noqa: PLR2004
         return None
     return keys
 

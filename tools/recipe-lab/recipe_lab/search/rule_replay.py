@@ -110,7 +110,11 @@ def leaf_state(recipe, row, condition):
             if decision is False:
                 return False
             choices = question.get("choices") or []
-            return decision if isinstance(choices, list) and len(choices) == 2 else None
+            return (
+                decision
+                if isinstance(choices, list) and len(choices) == 2  # noqa: PLR2004
+                else None
+            )
         if question_type in ("set", "span"):
             return (
                 None if signal_predicate is None else _matches(value, signal_predicate)

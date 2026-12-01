@@ -115,9 +115,11 @@ def task_summary(rows):
         **summarize(rows),
         "mixed_strict_over_repeats": 0 < len(passed) < len(times),
         "all_wall_seconds_range": [min(times), max(times)],
-        "all_wall_cv": stdev(times) / mean(times) if len(times) >= 2 else None,
+        "all_wall_cv": (
+            stdev(times) / mean(times) if len(times) >= 2 else None  # noqa: PLR2004
+        ),
         "successful_wall_cv": (
-            stdev(passed) / mean(passed) if len(passed) >= 2 else None
+            stdev(passed) / mean(passed) if len(passed) >= 2 else None  # noqa: PLR2004
         ),
     }
 
@@ -208,12 +210,12 @@ def mde(fixed, tasks, repeats, pair):
         mean_paired_delta_seconds_by_task=differences,
     )
     # A conservative pilot reporting threshold, not a power guarantee.
-    if n < 8:
+    if n < 8:  # noqa: PLR2004
         return {
             **result,
             "reason": "fewer than eight independent jointly successful tasks",
         }
-    if any(pair_counts[t] < 2 for t in differences):
+    if any(pair_counts[t] < 2 for t in differences):  # noqa: PLR2004
         return {**result, "reason": "fewer than two joint repeats on an included task"}
     sigma = stdev(differences.values())
     if sigma == 0:
@@ -229,7 +231,7 @@ def mde(fixed, tasks, repeats, pair):
 
 
 def headroom(args):
-    from recipe_lab.planning.objective import evaluate_objective
+    from recipe_lab.planning.objective import evaluate_objective  # noqa: PLC0415
 
     manifest, manifest_hash, fixed = read_matrix(args.manifest, args.scope)
     tasks, arms, repeats = manifest["tasks"], manifest["arms"], manifest["repeats"]

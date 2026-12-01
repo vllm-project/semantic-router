@@ -10,7 +10,7 @@ from recipe_lab.search import search_protocol
 
 
 def io():
-    from recipe_lab import loop
+    from recipe_lab import loop  # noqa: PLC0415
 
     return loop
 
