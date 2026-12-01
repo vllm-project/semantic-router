@@ -1200,6 +1200,21 @@ def test_cli_takes_the_gateway_from_the_configurations_listener(tmp_path, monkey
     assert f'"ANTHROPIC_BASE_URL": "http://{host}:{port}"' in result.output
 
 
+def test_cli_takes_https_for_a_listener_that_serves_tls(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    (tmp_path / "config.yaml").write_text(
+        "version: v0.5\nlisteners:\n"
+        "  - name: https\n    address: 0.0.0.0\n    port: 8899\n"
+        "    tls: {cert_file: certs/tls.crt, key_file: certs/tls.key}\n"
+    )
+    host, port = chat_client.resolve_listener_host_port("config.yaml")
+    result = CliRunner().invoke(main, ["connect", "claude-code", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert f'"ANTHROPIC_BASE_URL": "https://{host}:{port}"' in result.output
+
+
 def test_vsr_is_pointed_at_the_listeners_system_one(monkeypatch, capsys):
     connect_command = importlib.import_module("cli.commands.connect")
     doc = {
