@@ -69,6 +69,7 @@ def test_every_api_is_served_under_its_prefix_and_nowhere_else():
         "messages": ["/v1/messages", "/v1/messages/count_tokens"],
         "images": ["/v1/images/generations"],
         "speech": ["/v1/audio/speech"],
+        "videos": ["/v1/videos", "/v1/videos/video_1", "/v1/videos/video_1/content"],
         "systemone": [
             "/v1/systemone",
             "/v1/systemone/batch",
@@ -92,7 +93,7 @@ def test_every_api_is_served_under_its_prefix_and_nowhere_else():
                 prefixes[name] + path + "x",
                 prefixes[name] * 2 + path,
             ]
-            if path.endswith("/resp_1"):
-                del misses[1]  # resp_1x is another response id
+            if path.endswith(("/resp_1", "/video_1")):
+                del misses[1]  # resp_1x and video_1x are other ids
             for miss in misses:
                 assert not regex.fullmatch(miss), miss

@@ -97,6 +97,9 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	if responseAPIResp, err := r.handleResponseAPIRequestHeaders(method, path, ctx); err != nil || responseAPIResp != nil {
 		return responseAPIResp, err
 	}
+	if videosResp, err := r.handleVideosRequestHeaders(method, path, ctx); err != nil || videosResp != nil {
+		return videosResp, err
+	}
 	validationResp, requiresBody := r.classifyRequestHeaders(method, path)
 	if validationResp != nil {
 		return validationResp, nil
@@ -105,6 +108,14 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	if requiresBody && v.RequestHeaders.GetEndOfStream() {
 		return r.rejectBodylessInferenceRequest(ctx), nil
 	}
+	mutation := r.buildRequestHeadersMutation(ctx, path)
+	// The request-body reply sets the provider's path over this one. Setting
+	// it here too keeps the prefix from the upstream whichever reply follows.
+	forwardAPIPath(mutation, clientTarget, path)
+	return newContinueRequestHeadersResponse(mutation), nil
+}
+
+func (r *OpenAIRouter) buildRequestHeadersMutation(ctx *RequestContext, path string) *ext_proc.HeaderMutation {
 	mutation := buildIdentityEncodingRequestMutation(ctx.identity)
 	r.appendDelegatedCredentialRemoval(mutation)
 	mutation.RemoveHeaders = append(mutation.RemoveHeaders, r.protectionReleaseHeaderForRemoval()...)
@@ -112,10 +123,7 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		// The Azure client key authenticates to the Router, never to a provider.
 		mutation.RemoveHeaders = append(mutation.RemoveHeaders, azureAPIKeyHeader)
 	}
-	// The request-body reply sets the provider's path over this one. Setting
-	// it here too keeps the prefix from the upstream whichever reply follows.
-	forwardAPIPath(mutation, clientTarget, path)
-	return newContinueRequestHeadersResponse(mutation), nil
+	return mutation
 }
 
 // apiRequestTarget is path as the API the request asks for answers it: under
