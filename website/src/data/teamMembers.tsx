@@ -23,24 +23,6 @@ export interface TeamMember {
 
 export const steeringCommitteeMembers: TeamMember[] = [
   {
-    name: 'Steve Liu',
-    role: <Translate id="team.members.SteveLiu.role">@MBZUAI / McGill / Mila</Translate>,
-    avatar: 'https://agentic-in.ai/people/steve-liu.jpeg',
-    linkedin: 'https://ca.linkedin.com/in/xueliu',
-    externalLinks: [
-      { label: 'MBZUAI', href: 'https://mbzuai.ac.ae/study/faculty/steve-liu/' },
-      { label: 'Google Scholar', href: 'https://scholar.google.com/citations?user=rfLIRakAAAAJ&hl=en' },
-    ],
-    bio: <Translate id="team.members.SteveLiu.bio">Fellow CAE & IEEE; Associate VPR @ MBZUAI; Prof @ McGill; Mila; ex-VP R&D @ Samsung AI; Chair ACM SIGBED.</Translate>,
-    expertise: [
-      <Translate id="team.members.SteveLiu.expertise.aiml">AI and machine learning</Translate>,
-      <Translate id="team.members.SteveLiu.expertise.systems">Intelligent systems</Translate>,
-      <Translate id="team.members.SteveLiu.expertise.cps">Cyber-physical systems</Translate>,
-    ],
-    memberType: 'steering',
-    steeringTrack: 'industry',
-  },
-  {
     name: 'Xunzhuo Liu',
     role: <Translate id="team.members.XunzhuoLiu.role">@AMD</Translate>,
     avatar: '/img/team/xunzhuo.png',
@@ -113,6 +95,24 @@ export const steeringCommitteeMembers: TeamMember[] = [
     github: 'https://github.com/FAUST-BENCHOU',
     bio: <Translate id="team.members.FAUST-BENCHOU.bio">Cloud-native contributor working on Kubernetes orchestration and LLM serving across Karmada, Volcano, and Kthena. LFX mentor for Kthena.</Translate>,
     memberType: 'maintainer',
+  },
+  {
+    name: 'Steve Liu',
+    role: <Translate id="team.members.SteveLiu.role">@MBZUAI / McGill / Mila</Translate>,
+    avatar: 'https://agentic-in.ai/people/steve-liu.jpeg',
+    linkedin: 'https://ca.linkedin.com/in/xueliu',
+    externalLinks: [
+      { label: 'MBZUAI', href: 'https://mbzuai.ac.ae/study/faculty/steve-liu/' },
+      { label: 'Google Scholar', href: 'https://scholar.google.com/citations?user=rfLIRakAAAAJ&hl=en' },
+    ],
+    bio: <Translate id="team.members.SteveLiu.bio">Fellow CAE & IEEE; Associate VPR @ MBZUAI; Prof @ McGill; Mila; ex-VP R&D @ Samsung AI; Chair ACM SIGBED.</Translate>,
+    expertise: [
+      <Translate id="team.members.SteveLiu.expertise.aiml">AI and machine learning</Translate>,
+      <Translate id="team.members.SteveLiu.expertise.systems">Intelligent systems</Translate>,
+      <Translate id="team.members.SteveLiu.expertise.cps">Cyber-physical systems</Translate>,
+    ],
+    memberType: 'steering',
+    steeringTrack: 'academic',
   },
   {
     name: 'Bowei He',
