@@ -52,7 +52,7 @@ import { formatSaving, savingsReference } from './insightsCostAccounting'
 import InsightsDecisionBadge from './InsightsDecisionBadge'
 import { formatLatency } from './insightsDisplayFormat'
 import { RelativeTime } from './InsightsDisplay'
-import { HarnessLogo, RequestClassBadge } from './InsightsHarness'
+import { HarnessLogo, RequestClassBadge } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo } from './insightsHarness'
 import { ModelChip, useModelLabels } from './insightsModelLabelSupport'
 import {

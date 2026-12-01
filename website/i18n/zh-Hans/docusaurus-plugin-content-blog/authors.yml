@@ -114,3 +114,9 @@ subin9:
   title: Router Models & Inference Runtime Lead @ vLLM Semantic Router
   url: https://github.com/subin9
   image_url: https://github.com/subin9.png
+
+FAUST-BENCHOU:
+  name: Jinyu Zhou
+  title: Core maintainer of vLLM Semantic Router
+  url: https://github.com/FAUST-BENCHOU
+  image_url: https://github.com/FAUST-BENCHOU.png
