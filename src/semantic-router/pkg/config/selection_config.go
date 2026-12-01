@@ -113,6 +113,10 @@ const (
 
 	MultiFactorObjectiveWeighted      = "weighted"
 	MultiFactorObjectiveLexicographic = "lexicographic"
+	// MultiFactorObjectiveUtility chooses the candidate with the highest
+	// value_per_success * success_probability - estimated_cost. It reads the
+	// candidate estimates, so it needs them.
+	MultiFactorObjectiveUtility = "utility"
 
 	MultiFactorFactorQuality = "quality"
 	MultiFactorFactorLatency = "latency"
@@ -120,19 +124,26 @@ const (
 	MultiFactorFactorLoad    = "load"
 )
 
-// MultiFactorEstimatesModeObserve records the candidate estimates in Router
-// Replay's selection_trace and leaves the selection unchanged.
-const MultiFactorEstimatesModeObserve = "observe"
+const (
+	// MultiFactorEstimatesModeObserve records the candidate estimates, and the
+	// candidate the objective would choose with them, in Router Replay's
+	// selection_trace, and leaves the selection unchanged.
+	MultiFactorEstimatesModeObserve = "observe"
+	// MultiFactorEstimatesModeApply lets the objective choose with the
+	// estimates: estimated success probability as quality, estimated request
+	// cost as cost, and the estimated cost ceiling. Experimental.
+	MultiFactorEstimatesModeApply = "apply"
+)
 
 // MultiFactorEstimatesConfig turns on per-request candidate estimates: one
 // System One call asks the candidate_success and output_length presets about
 // each candidate within the SLO ceilings, one state per candidate, so a
 // candidate's estimate never depends on the others. Without a Deployment the
-// decision model answers. Observe is the only mode: the estimates are
-// recorded, and a missing or late answer marks that candidate's estimate
-// unavailable without failing the request.
+// decision model answers. A missing or late answer marks that candidate's
+// estimate unavailable without failing the request. In apply mode, a
+// selection that lacks an estimate it reads is made as without estimates.
 type MultiFactorEstimatesConfig struct {
-	Mode       string `yaml:"mode" jsonschema:"required,enum=observe"`
+	Mode       string `yaml:"mode" jsonschema:"required,enum=observe,enum=apply"`
 	Deployment string `yaml:"deployment,omitempty"`
 	TimeoutMs  int    `yaml:"timeout_ms,omitempty"`
 }
@@ -154,10 +165,15 @@ func (a *AlgorithmConfig) MultiFactorEstimates() *MultiFactorEstimatesConfig {
 // MultiFactorObjectiveConfig chooses how factor utilities are compared. The
 // weighted strategy uses Weights. Lexicographic compares priorities in order,
 // retaining candidates within each relative tolerance before considering the
-// next factor.
+// next factor. Utility compares ValuePerSuccess * success_probability -
+// estimated_cost over the candidate estimates; when the estimates do not
+// choose, it compares the candidates with Weights.
 type MultiFactorObjectiveConfig struct {
 	Strategy   string                      `yaml:"strategy,omitempty"`
 	Priorities []MultiFactorPriorityConfig `yaml:"priorities,omitempty"`
+	// ValuePerSuccess is the utility objective's value of one correct
+	// answer, in the candidates' pricing currency.
+	ValuePerSuccess float64 `yaml:"value_per_success,omitempty"`
 }
 
 // MultiFactorPriorityConfig is one lexicographic comparison step. Tolerance is
@@ -184,4 +200,8 @@ type MultiFactorSLOConfig struct {
 	MaxTTFTMs    float64 `yaml:"max_ttft_ms,omitempty"`
 	MaxCostPer1M float64 `yaml:"max_cost_per_1m,omitempty"`
 	MaxInflight  int     `yaml:"max_inflight,omitempty"`
+	// MaxEstimatedCost removes candidates whose estimated request cost, from
+	// the candidate estimates, exceeds it. It reads the estimates, so it
+	// needs them, and holds only when they choose the selection.
+	MaxEstimatedCost float64 `yaml:"max_estimated_cost,omitempty"`
 }

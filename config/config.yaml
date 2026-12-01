@@ -1968,6 +1968,7 @@ recipes:
             on_no_candidates: cheapest
             # Ask the decision model, per candidate, for P(success) and the
             # output length; recorded in Router Replay, selection unchanged.
+            # mode: apply (experimental) lets the objective choose with them.
             estimates:
               mode: observe
               timeout_ms: 1000
