@@ -31,8 +31,8 @@ PROVIDER_MOCKER_SCENARIO ?= default
 PROVIDER_MOCKER_MODEL ?= Model-A
 
 # Build all Docker images
-# Note: the GPU router images are excluded because they are x86_64 only and
-# carry the ROCm or CUDA PyTorch wheels. Build them explicitly with
+# Note: the GPU router images are excluded because they carry the ROCm or
+# CUDA PyTorch wheels (ROCm is x86_64 only). Build them explicitly with
 # make docker-build-vllm-sr-rocm or make docker-build-vllm-sr-cuda.
 docker-build-all: ## Build all Docker images
 docker-build-all: docker-build-vllm-sr docker-build-provider-mocker docker-build-dashboard docker-build-precommit
