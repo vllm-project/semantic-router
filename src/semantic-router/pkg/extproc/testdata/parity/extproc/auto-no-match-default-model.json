@@ -23,6 +23,7 @@
             "x-vsr-cache-control",
             "x-vsr-compression-control",
             "x-vsr-config-hash",
+            "x-vsr-config-tag",
             "x-vsr-config-version",
             "x-vsr-cost",
             "x-vsr-cost-currency",

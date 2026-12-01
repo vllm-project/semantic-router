@@ -41,6 +41,17 @@
       "doc": "Version of the configuration snapshot that served the request."
     },
     {
+      "name": "x-vsr-config-tag",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "config",
+      "version": "v0.5",
+      "doc": "Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none."
+    },
+    {
       "name": "x-vsr-config-hash",
       "direction": [
         "response"
@@ -1050,6 +1061,7 @@
     "x-vsr-schema-version",
     "x-vsr-response-path",
     "x-vsr-config-version",
+    "x-vsr-config-tag",
     "x-vsr-config-hash",
     "x-vsr-warnings",
     "x-vsr-selected-recipe",

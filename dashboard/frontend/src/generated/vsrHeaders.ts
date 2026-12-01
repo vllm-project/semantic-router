@@ -196,6 +196,9 @@ export const X_VSR_COMPRESSION_CONTROL = 'x-vsr-compression-control'
 /** SHA-256 of the active runtime document, on routing previews and `GET /api/v1/config`. Surface: public. */
 export const X_VSR_CONFIG_HASH = 'x-vsr-config-hash'
 
+/** Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none. Surface: public. */
+export const X_VSR_CONFIG_TAG = 'x-vsr-config-tag'
+
 /** Version of the configuration snapshot that served the request. Surface: public. */
 export const X_VSR_CONFIG_VERSION = 'x-vsr-config-version'
 

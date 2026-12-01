@@ -119,4 +119,24 @@ func (s *ClassificationAPIServer) setActiveConfigHeaders(w http.ResponseWriter) 
 	if snapshot.Hash() != "" {
 		w.Header().Set(headers.VSRConfigHash, snapshot.Hash())
 	}
+	if tag := snapshotTag(snapshot); tag != "" {
+		w.Header().Set(headers.VSRConfigTag, tag)
+	}
+}
+
+// activeConfigTag is the operator-chosen tag of the document that
+// serves the given hash, "" when another document serves or it sets none.
+func (s *ClassificationAPIServer) activeConfigTag(hash string) string {
+	snapshot := s.activeConfigSnapshot()
+	if snapshot == nil || hash == "" || snapshot.Hash() != hash {
+		return ""
+	}
+	return snapshotTag(snapshot)
+}
+
+func snapshotTag(snapshot *configsnapshot.Snapshot) string {
+	if snapshot == nil || snapshot.Config() == nil {
+		return ""
+	}
+	return snapshot.Config().Tag
 }

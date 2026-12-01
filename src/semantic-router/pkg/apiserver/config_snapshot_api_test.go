@@ -51,7 +51,11 @@ func (publishingWarmed) Discard() {}
 
 func newSnapshotAPIServer(t *testing.T, reject error) (*ClassificationAPIServer, *configsnapshot.Manager, string) {
 	t.Helper()
-	path := writeDeployTestBaseConfig(t)
+	return newSnapshotAPIServerAt(t, writeDeployTestBaseConfig(t), reject)
+}
+
+func newSnapshotAPIServerAt(t *testing.T, path string, reject error) (*ClassificationAPIServer, *configsnapshot.Manager, string) {
+	t.Helper()
 	startup, err := config.Parse(path)
 	if err != nil {
 		t.Fatal(err)
@@ -201,5 +205,41 @@ func TestConfigMutationNACKCarriesRedactedReasons(t *testing.T) {
 	hash := readConfigHash(t, server)
 	if hash.ActiveVersion != 1 || hash.LastRejection == nil || hash.LastRejection.Reasons[0].Message != reason.Message {
 		t.Fatalf("config hash after NACK = %+v", hash)
+	}
+}
+
+// An operator-chosen tag names the serving document on the hash read and
+// on config reads, so a config can be quoted by name instead of by hash.
+func TestConfigReadNamesTheServingTag(t *testing.T) {
+	path := writeDeployTestBaseConfig(t)
+	document, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document = append(document, []byte("tag: cfg-7\n")...)
+	if err := os.WriteFile(path, document, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	server, _, _ := newSnapshotAPIServerAt(t, path, nil)
+	recorder := httptest.NewRecorder()
+	server.setupRoutes().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, apiConfigPath, nil))
+	if got := recorder.Header().Get(headers.VSRConfigTag); got != "cfg-7" {
+		t.Fatalf("%s = %q, want cfg-7", headers.VSRConfigTag, got)
+	}
+	hash := readConfigHash(t, server)
+	if hash.ActiveTag != "cfg-7" {
+		t.Fatalf("active tag = %q", hash.ActiveTag)
+	}
+}
+
+func TestConfigReadOmitsAnUnsetTag(t *testing.T) {
+	server, _, _ := newSnapshotAPIServer(t, nil)
+	recorder := httptest.NewRecorder()
+	server.setupRoutes().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, apiConfigPath, nil))
+	if got, ok := recorder.Header()[http.CanonicalHeaderKey(headers.VSRConfigTag)]; ok {
+		t.Fatalf("%s = %q without a tag", headers.VSRConfigTag, got)
+	}
+	if hash := readConfigHash(t, server); hash.ActiveTag != "" {
+		t.Fatalf("active tag = %q without one", hash.ActiveTag)
 	}
 }

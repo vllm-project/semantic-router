@@ -139,6 +139,8 @@ type RouterConfig struct {
 	// records for canonical export. Compiled results live in
 	// EffectiveModelRegistry.
 	Evaluation *CanonicalEvaluation `yaml:"-" json:"-"`
+	// Tag is the operator-chosen tag of the document (CanonicalConfig.Tag).
+	Tag string `yaml:"-" json:"-"`
 }
 
 // AuthzConfig configures how the router resolves per-user LLM API keys.

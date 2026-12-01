@@ -504,7 +504,7 @@
     "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"frontend\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"workers\" in top level; unknown field \"x-gpu-tolerations\" in top level"
   },
   "deploy/kubernetes/dynamo/helm-chart/values.yaml": {
-    "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"dynamoConfig\" in top level; unknown field \"frontend\" in top level; unknown field \"huggingface\" in top level; unknown field \"image\" in top level; unknown field \"imagePullSecrets\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"platform\" in top level; unknown field \"security\" in top level; unknown field \"service\" in top level; unknown field \"volumes\" in top level; unknown field \"workers\" in top level"
+    "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"dynamoConfig\" in top level; unknown field \"frontend\" in top level; unknown field \"huggingface\" in top level; unknown field \"image\" in top level; did you mean \"tag\"?; unknown field \"imagePullSecrets\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"platform\" in top level; unknown field \"security\" in top level; unknown field \"service\" in top level; unknown field \"volumes\" in top level; unknown field \"workers\" in top level"
   },
   "deploy/kubernetes/dynamo/semantic-router-values/values.yaml": {
     "signals": {

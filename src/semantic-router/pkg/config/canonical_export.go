@@ -19,6 +19,7 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 		Version:    CanonicalConfigVersion,
 		Listeners:  append([]Listener(nil), cfg.Listeners...),
 		Evaluation: cloneCanonicalEvaluation(cfg.Evaluation),
+		Tag:        cfg.Tag,
 		Providers: CanonicalProviders{
 			Defaults: CanonicalProviderDefaults{
 				DefaultModel:             cfg.DefaultModel,
