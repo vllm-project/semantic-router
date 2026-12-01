@@ -84,6 +84,9 @@ func (r *OpenAIRouter) newRoutingSession(ctx context.Context, release func()) *r
 			session.ctx.ListenerModels = models
 		}
 		session.ctx.UnservedModelRoute = routing.UnservedModelRouteFrom(ctx)
+		if apiPath, ok := routing.APIPathFrom(ctx); ok {
+			session.ctx.APIPath = apiPath
+		}
 	}
 	return session
 }
