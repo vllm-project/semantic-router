@@ -21,6 +21,7 @@ from cli.container_cli import (
     container_stop_container,
 )
 from cli.container_images import get_runtime_images
+from cli.container_management_listener import reject_listener_on_management_port
 from cli.container_mounts import (
     ContainerMountsUnavailableError,
     inspect_container_mounts,
@@ -265,6 +266,8 @@ def _start_vllm_sr_locked(
             listener["port"],
             name=f"listener {listener.get('name', 'unknown')} host port",
         )
+    # Refuse a port clash here, before the old containers are removed.
+    reject_listener_on_management_port(management_port, listeners, stack_layout)
     readiness_token_env = _readiness_token_env(
         user_config, env_vars, runtime_config_file, state_root_dir, stack_layout
     )
