@@ -14,12 +14,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/imageurl"
 )
 
-const (
-	maxIntentMetadataEntries    = 32
-	maxIntentMetadataKeyBytes   = 128
-	maxIntentMetadataValueBytes = 1024
-)
-
 type IntentMessage struct {
 	Role             string            `json:"role"`
 	Name             string            `json:"name,omitempty"`
@@ -697,30 +691,11 @@ func joinIntentMessageRawTextParts(parts []intentMessageContentPart) string {
 	return strings.Join(textParts, " ")
 }
 
+// validateIntentMetadata applies the live listener's metadata limits, so
+// Preview and classify accept the same metadata a routed request does.
 func validateIntentMetadata(metadata map[string]string) error {
-	if len(metadata) > maxIntentMetadataEntries {
-		return fmt.Errorf(
-			"%w: metadata cannot contain more than %d entries",
-			ErrInvalidRequestFacts,
-			maxIntentMetadataEntries,
-		)
-	}
-	for key, value := range metadata {
-		if len(key) == 0 || len(key) > maxIntentMetadataKeyBytes {
-			return fmt.Errorf(
-				"%w: metadata key length must be between 1 and %d bytes",
-				ErrInvalidRequestFacts,
-				maxIntentMetadataKeyBytes,
-			)
-		}
-		if len(value) > maxIntentMetadataValueBytes {
-			return fmt.Errorf(
-				"%w: metadata value for key %q exceeds %d bytes",
-				ErrInvalidRequestFacts,
-				key,
-				maxIntentMetadataValueBytes,
-			)
-		}
+	if err := llmprotocol.ValidateMetadata(metadata, llmprotocol.DefaultPolicy().Limits); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequestFacts, err)
 	}
 	return nil
 }

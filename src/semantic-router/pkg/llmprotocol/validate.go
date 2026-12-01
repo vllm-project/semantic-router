@@ -82,7 +82,7 @@ func validateRequestEnvelope(request Request, limits Limits) (int, error) {
 	for _, instruction := range request.Instructions {
 		blocks += len(instruction.Content)
 	}
-	if err := validateMetadata(request.Metadata, limits); err != nil {
+	if err := ValidateMetadata(request.Metadata, limits); err != nil {
 		return 0, err
 	}
 	return blocks, nil
@@ -144,7 +144,9 @@ func validateCandidateCount(candidateCount *int64, limit int) error {
 	return nil
 }
 
-func validateMetadata(metadata map[string]string, limits Limits) error {
+// ValidateMetadata applies the request metadata limits that ingress decoding
+// enforces, so other entry points can accept exactly the same metadata.
+func ValidateMetadata(metadata map[string]string, limits Limits) error {
 	metadataBytes := 0
 	if limits.MetadataEntries > 0 && len(metadata) > limits.MetadataEntries {
 		return NewError(ErrorInvalidRequest, "metadata_entries_limit", "metadata entry limit exceeded", nil)
