@@ -92,20 +92,35 @@ class OwnershipTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
-    def run_check(self, registry: dict[str, bytes], date: str = "20261105") -> str:
+    def run_check(
+        self,
+        registry: dict[str, bytes],
+        date: str = "20261105",
+        *,
+        reused_rocm: bool = False,
+    ) -> str:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for image, digest in (("vllm-sr", AMD64), ("dashboard", ARM64)):
+            receipts = {
+                image: receipt(("linux/amd64", digest))
+                for image, digest in (("vllm-sr", AMD64), ("dashboard", ARM64))
+            }
+            if reused_rocm:
+                receipts["vllm-sr-rocm"] = {
+                    **receipt(("linux/amd64", BARE_DIGEST)),
+                    "reused_from": {"run_id": 42},
+                }
+            for image, built in receipts.items():
                 path = root / f"ci-build-image-{image}" / "manifest.json"
                 path.parent.mkdir()
-                path.write_text(json.dumps(receipt(("linux/amd64", digest))))
+                path.write_text(json.dumps(built))
             output = root / "output"
             argv = [
                 "nightly_tags.py",
                 "--date",
                 date,
                 "--images",
-                json.dumps(["vllm-sr", "dashboard"]),
+                json.dumps(list(receipts)),
                 "--receipts",
                 str(root),
                 "--registry",
@@ -140,6 +155,24 @@ class CommandTests(unittest.TestCase):
             "ghcr.io/o/charts/semantic-router:0.0.0-nightly.20261105": b"{}",
         }
         self.assertEqual(self.run_check(registry), "publish=true\n")
+
+    def test_a_matching_reused_rocm_tag_cannot_claim_an_existing_date(self) -> None:
+        registry = {"ghcr.io/o/semantic-router/vllm-sr-rocm:nightly-20261105": BARE}
+        self.assertEqual(self.run_check(registry, reused_rocm=True), "publish=false\n")
+        registry["ghcr.io/o/charts/semantic-router:0.0.0-nightly.20261105"] = b"{}"
+        self.assertEqual(self.run_check(registry, reused_rocm=True), "publish=false\n")
+
+    def test_reused_rocm_can_publish_on_a_free_date_or_resume_with_a_fresh_match(
+        self,
+    ) -> None:
+        self.assertEqual(self.run_check({}, reused_rocm=True), "publish=true\n")
+        registry = {
+            "ghcr.io/o/semantic-router/vllm-sr-rocm:nightly-20261105": BARE,
+            "ghcr.io/o/semantic-router/vllm-sr:nightly-20261105": index(
+                ("linux/amd64", AMD64)
+            ),
+        }
+        self.assertEqual(self.run_check(registry, reused_rocm=True), "publish=true\n")
 
     def test_images_must_carry_the_runs_date(self) -> None:
         with self.assertRaisesRegex(ValueError, "built for 20261105, not 20261106"):
