@@ -25,6 +25,12 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	// and an entrypoint's client keys, so a restricted listener and a
 	// configuration with client keys do not honor it.
 	method, path := captureRequestHeaders(v, ctx, r.skipProcessingEnabled() && ctx.ListenerModels == nil && !r.clientKeysRequired())
+	clientTarget := path
+	// A path under the listener's API prefix is read as the API's own path.
+	if canonical := r.apiRequestTarget(ctx, path); canonical != path {
+		ctx.Headers[":path"] = canonical
+		path = canonical
+	}
 	r.captureDelegatedCredential(ctx)
 	r.captureCallerCredential(ctx)
 	if r.Config != nil {
@@ -71,6 +77,8 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		if isAzureOpenAIPath(path) {
 			mutation.RemoveHeaders = append(mutation.RemoveHeaders, azureAPIKeyHeader)
 		}
+		// No later reply sets a provider path for a skipped request.
+		forwardAPIPath(mutation, clientTarget, path)
 		response := newContinueRequestHeadersResponse(mutation)
 		if requestCarriesHeader(v, headers.VSRRouteModel) {
 			// A caller-supplied route key may have selected a provider route
@@ -104,7 +112,36 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		// The Azure client key authenticates to the Router, never to a provider.
 		mutation.RemoveHeaders = append(mutation.RemoveHeaders, azureAPIKeyHeader)
 	}
+	// The request-body reply sets the provider's path over this one. Setting
+	// it here too keeps the prefix from the upstream whichever reply follows.
+	forwardAPIPath(mutation, clientTarget, path)
 	return newContinueRequestHeadersResponse(mutation), nil
+}
+
+// apiRequestTarget is path as the API the request asks for answers it: under
+// the prefixes of the listener the request arrived on where the session knows
+// them, else under any listener's.
+func (r *OpenAIRouter) apiRequestTarget(ctx *RequestContext, path string) string {
+	if ctx != nil && ctx.APIPath != nil {
+		return config.PrefixedRequestTarget(path, ctx.APIPath)
+	}
+	if r.Config == nil {
+		return path
+	}
+	return r.Config.APIRequestTarget(path)
+}
+
+// forwardAPIPath makes a request-header reply forward the API's own path when
+// the client sent it under a listener's API prefix. The request-body reply
+// sets the provider's path, but a reply that sets none would leave the
+// gateway forwarding the prefix, which no provider serves.
+func forwardAPIPath(mutation *ext_proc.HeaderMutation, clientTarget, apiTarget string) {
+	if apiTarget == clientTarget {
+		return
+	}
+	mutation.SetHeaders = append(mutation.SetHeaders, &core.HeaderValueOption{Header: &core.HeaderValue{
+		Key: ":path", RawValue: []byte(apiTarget),
+	}})
 }
 
 func startRequestHeaderSpan(

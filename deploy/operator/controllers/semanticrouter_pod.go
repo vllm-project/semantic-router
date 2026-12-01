@@ -24,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 )
@@ -35,11 +36,6 @@ func (r *SemanticRouterReconciler) generateDeployment(sr *vllmv1alpha1.SemanticR
 	}
 
 	labels := semanticRouterLabels(sr)
-
-	saName := sr.Name
-	if sr.Spec.ServiceAccount.Name != "" {
-		saName = sr.Spec.ServiceAccount.Name
-	}
 
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -57,7 +53,7 @@ func (r *SemanticRouterReconciler) generateDeployment(sr *vllmv1alpha1.SemanticR
 					Annotations: sr.Spec.PodAnnotations,
 				},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: saName,
+					ServiceAccountName: serviceAccountName(sr),
 					SecurityContext:    r.getPodSecurityContext(sr),
 					ImagePullSecrets:   sr.Spec.ImagePullSecrets,
 					Containers:         r.generateContainers(sr, gatewayMode),
@@ -76,6 +72,28 @@ func semanticRouterLabels(sr *vllmv1alpha1.SemanticRouter) map[string]string {
 		"app.kubernetes.io/name":     "semantic-router",
 		"app.kubernetes.io/instance": sr.Name,
 	}
+}
+
+// createsServiceAccount reports whether the operator creates the Router's
+// ServiceAccount.
+func createsServiceAccount(sr *vllmv1alpha1.SemanticRouter) bool {
+	return ptr.Deref(sr.Spec.ServiceAccount.Create, false)
+}
+
+// serviceAccountName is the ServiceAccount the Router pods run as: the one the
+// spec names, else the one the operator creates, which is named after the
+// SemanticRouter. With no name and nothing created it is empty, and the pods
+// run as the namespace's default ServiceAccount. Naming the SemanticRouter
+// there would point the pods at a ServiceAccount nobody creates, and the
+// ReplicaSet could not create them.
+func serviceAccountName(sr *vllmv1alpha1.SemanticRouter) string {
+	if name := sr.Spec.ServiceAccount.Name; name != "" {
+		return name
+	}
+	if createsServiceAccount(sr) {
+		return sr.Name
+	}
+	return ""
 }
 
 func (r *SemanticRouterReconciler) getPodSecurityContext(sr *vllmv1alpha1.SemanticRouter) *corev1.PodSecurityContext {
