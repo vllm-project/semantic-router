@@ -86,7 +86,7 @@ import {
 } from './InsightsDisplay'
 import { spendSummary, unpricedHint, unpricedNote } from './homeSupport'
 import { recordEvents } from './insightsAgentEvents'
-import { AgentEventChips } from './InsightsAgentEvents'
+import { AgentEventChips } from './InsightsAgentEvents.tsx'
 import {
   aggregateCostBasisHint,
   buildCostCoverageLines,
@@ -97,7 +97,7 @@ import {
   savingsReference,
   type SavingsReference,
 } from './insightsCostAccounting'
-import { HarnessLogo, ToolChips } from './InsightsHarness'
+import { HarnessLogo, ToolChips } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo } from './insightsHarness'
 import { readPage, readPageSize, writePage } from './insightsListData'
 import { ModelChip, modelText, useModelLabels } from './insightsModelLabelSupport'

@@ -65,7 +65,7 @@ import {
   SummaryStrip,
   SummaryTile,
 } from './InsightsDisplay'
-import { HarnessLogo, HarnessName } from './InsightsHarness'
+import { HarnessLogo, HarnessName } from './InsightsHarness.tsx'
 import { DEFAULT_PAGE_SIZE, pageHolding } from './insightsListData'
 import { InsightsDataProviders, modelLabel, useModelLabels } from './insightsModelLabelSupport'
 import { getReviewsPath, getSessionRequestsPath } from './insightsReviewSupport'
