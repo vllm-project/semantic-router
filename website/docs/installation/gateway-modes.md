@@ -326,9 +326,14 @@ when a filter ahead of ext_proc sets the header the same way:
           append_action: OVERWRITE_IF_EXISTS_OR_ADD
 ```
 
-Without it, the Router applies no listener's `apis`, and a client can name a
-listener itself. A name the Router's configuration does not have answers
-`503`. Standalone mode ignores the header.
+An API's `prefix` follows the same header: the Router reads a request under the
+prefixes of the listener Envoy names, so `/anthropic/v1/messages` is the
+Messages API only on the listener that mounts `messages` under `/anthropic`.
+
+Without the header, the Router applies no listener's `apis`, reads a request
+under every listener's prefixes, and a client can name a listener itself. A
+name the Router's configuration does not have answers `503`. Standalone mode
+ignores the header.
 
 The header name is reserved. Configuration rejects `x-vsr-listener` as an
 identity header (`global.services.authz.identity.user_id_header` or
