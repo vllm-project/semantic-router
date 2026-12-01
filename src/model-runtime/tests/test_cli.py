@@ -170,7 +170,9 @@ def test_a_refusal_that_names_no_option_keeps_its_message():
     args = build_parser().parse_args(["serve", "m"])
     # The parser refuses this value itself; set it past the parser.
     args.systemone_schema = "vllm-sr/3.0"
-    with pytest.raises(ValueError, match="^systemone_schema is vllm-sr/5.0") as refusal:
+    with pytest.raises(
+        ValueError, match=r"^systemone_schema is vllm-sr/5\.0"
+    ) as refusal:
         config_from_args(args)
     assert not isinstance(refusal.value, OptionError)
 
