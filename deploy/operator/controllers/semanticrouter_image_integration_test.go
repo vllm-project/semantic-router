@@ -1,3 +1,5 @@
+//go:build integration
+
 /*
 Copyright 2026 vLLM Semantic Router Contributors.
 
@@ -38,12 +40,13 @@ import (
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 )
 
-// Run with KUBEBUILDER_ASSETS pointing to setup-envtest's Kubernetes binaries.
+// Run with -tags=integration and KUBEBUILDER_ASSETS pointing to setup-envtest's
+// Kubernetes binaries.
 // envtest provides real CRD admission and persisted reconciliation objects; it
 // does not run workload controllers, kubelets, or registry pulls.
 func TestRouterImageAdmissionAndReconciliation(t *testing.T) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		t.Skip("set KUBEBUILDER_ASSETS to run the API-server integration test")
+		t.Fatal("set KUBEBUILDER_ASSETS to run the API-server integration test")
 	}
 	env := &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join("..", "config", "crd", "bases")}, ErrorIfCRDPathMissing: true}
 	cfg, startErr := env.Start()
