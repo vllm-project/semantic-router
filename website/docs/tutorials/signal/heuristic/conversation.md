@@ -108,6 +108,11 @@ recipes:
             gte: 2
 ```
 
+`turn_index` counts user turns, not tool steps: a tool result the client sends
+as user content is grouped with the turn that started it, so a single-prompt
+coding-agent session keeps `turn_index: 0` for its whole tool loop. Gate agent
+loops on `assistant_tool_cycle` or `session_history_tokens` instead.
+
 ## Decision Usage
 
 ```yaml

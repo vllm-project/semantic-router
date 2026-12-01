@@ -19,7 +19,8 @@ func TestPopulateSessionTransitionFieldsUsesRetainedObjectHistory(t *testing.T) 
 		PreviousResponseID: "resp-abc",
 		ConversationHistory: []*responseapi.StoredResponse{
 			{Model: "model-a", Usage: &responseapi.Usage{InputTokens: 100, OutputTokens: 50}},
-			{Model: "model-b", Usage: &responseapi.Usage{InputTokens: 20, OutputTokens: 10}},
+			// a Responses continuation carries the earlier turn in its input
+			{Model: "model-b", Usage: &responseapi.Usage{InputTokens: 170, OutputTokens: 10}},
 		},
 	}}
 	populateSessionTransitionFields(ctx)
@@ -117,6 +118,49 @@ func TestHistoryTokenFallbackUsesInputAndOutput(t *testing.T) {
 	}
 	if got := historyTokensFromStoredResponses([]*responseapi.StoredResponse{nil, stored}); got != 4 {
 		t.Fatalf("history tokens = %d", got)
+	}
+}
+
+// The retained Responses chain is cumulative: each response's InputTokens
+// already includes every earlier turn, so summing the chain grew quadratically
+// (5,000 vs 2,000 at four turns) and a gte gate fired far earlier for
+// Responses clients than for Chat clients. The newest response is the history.
+func TestHistoryTokensFromResponsesChainMatchesChat(t *testing.T) {
+	const (
+		userChars      = 1600 // 400 tokens at four bytes per token
+		assistantChars = 400  // 100 tokens
+		want           = 2000 // four prior turns of 400 + 100
+	)
+	messages := make([]llmprotocol.Message, 0, 9)
+	history := make([]*responseapi.StoredResponse, 0, 4)
+	cumulativeInput := 0
+	for turn := 0; turn < 4; turn++ {
+		messages = append(messages,
+			llmprotocol.Message{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{
+				Kind: llmprotocol.ContentText, Text: strings.Repeat("x", userChars),
+			}}},
+			llmprotocol.Message{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{
+				Kind: llmprotocol.ContentText, Text: strings.Repeat("x", assistantChars),
+			}}},
+		)
+		// each request carries every earlier turn plus this turn's user message
+		cumulativeInput += userChars / 4
+		history = append(history, &responseapi.StoredResponse{
+			Usage: &responseapi.Usage{InputTokens: cumulativeInput, OutputTokens: assistantChars / 4},
+		})
+		cumulativeInput += assistantChars / 4
+	}
+	// the current user turn is not part of the history
+	messages = append(messages, llmprotocol.Message{
+		Role:    llmprotocol.RoleUser,
+		Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "next"}},
+	})
+
+	if got := historyTokensFromConversation(contextcompression.ConversationHistory{Messages: messages}); got != want {
+		t.Fatalf("chat history tokens = %d, want %d", got, want)
+	}
+	if got := historyTokensFromStoredResponses(history); got != want {
+		t.Fatalf("responses history tokens = %d, want %d (newest retained usage, not the chain sum)", got, want)
 	}
 }
 
