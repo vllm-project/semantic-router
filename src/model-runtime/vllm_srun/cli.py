@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import math
 import os
 import pwd
 import sys
@@ -40,6 +39,8 @@ REMOVED_FLAGS = {
     ),
     "--max-batch-tokens": "it is --max-num-batched-tokens",
 }
+# ServeConfig fields set by a flag that is not the field's name with dashes.
+SERVE_FLAGS = {"memory_budget_gib": "--memory-budget"}
 
 
 class RemovedFlag(argparse.Action):
@@ -345,40 +346,38 @@ def _models(
 def config_from_args(args: argparse.Namespace) -> ServeConfig:
     engine_args = _engine_args(args)
     models = _models(args, engine_args)
-    if args.media_workers is not None and args.media_workers < 0:
-        raise SystemExit("--media-workers must be a non-negative integer")
-    for flag in ("forward_timeout_seconds", "shutdown_grace_seconds"):
-        value = getattr(args, flag)
-        if not math.isfinite(value) or value < 0:
-            raise SystemExit(
-                f"--{flag.replace('_', '-')} must be a non-negative number of seconds"
-            )
-    return ServeConfig(
-        models=models,
-        host=args.host,
-        port=args.port,
-        uds=args.uds,
-        max_bundle_tasks=args.max_bundle_tasks,
-        load_attempts=args.load_attempts,
-        load_retry_seconds=args.load_retry_seconds,
-        result_cache_entries=args.result_cache_entries,
-        threads=args.threads,
-        memory_budget_gib=args.memory_budget,
-        max_queue=args.max_queue,
-        max_queued_tokens=args.max_queued_tokens,
-        engine_args=engine_args,
-        max_request_bytes=args.max_request_bytes,
-        systemone_schema=args.systemone_schema,
-        cache_dir=args.cache_dir,
-        offline=args.offline,
-        base_path=args.base_path,
-        accept_licences=tuple(args.accept_licence),
-        log_level=args.log_level,
-        autotune_cache=args.autotune_cache,
-        media_workers=args.media_workers,
-        forward_timeout_seconds=args.forward_timeout_seconds,
-        shutdown_grace_seconds=args.shutdown_grace_seconds,
-    )
+    try:
+        return ServeConfig(
+            models=models,
+            host=args.host,
+            port=args.port,
+            uds=args.uds,
+            max_bundle_tasks=args.max_bundle_tasks,
+            load_attempts=args.load_attempts,
+            load_retry_seconds=args.load_retry_seconds,
+            result_cache_entries=args.result_cache_entries,
+            threads=args.threads,
+            memory_budget_gib=args.memory_budget,
+            max_queue=args.max_queue,
+            max_queued_tokens=args.max_queued_tokens,
+            engine_args=engine_args,
+            max_request_bytes=args.max_request_bytes,
+            systemone_schema=args.systemone_schema,
+            cache_dir=args.cache_dir,
+            offline=args.offline,
+            base_path=args.base_path,
+            accept_licences=tuple(args.accept_licence),
+            log_level=args.log_level,
+            autotune_cache=args.autotune_cache,
+            media_workers=args.media_workers,
+            forward_timeout_seconds=args.forward_timeout_seconds,
+            shutdown_grace_seconds=args.shutdown_grace_seconds,
+        )
+    except ValueError as exc:
+        # ServeConfig names the field it refuses first; the operator set a flag.
+        name, _, requirement = str(exc).partition(" ")
+        flag = SERVE_FLAGS.get(name, f"--{name.replace('_', '-')}")
+        raise SystemExit(f"{flag} {requirement}") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
