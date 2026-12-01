@@ -8,6 +8,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/memory"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
@@ -79,8 +80,9 @@ func observeSessionTitle(ctx *RequestContext, response *llmprotocol.Response) {
 	if ctx == nil || !ctx.SessionTitleRequest || response == nil {
 		return
 	}
+	prose := response.AssistantProse()
 	if isOpenCode(ctx) {
-		title, _, _ := strings.Cut(strings.TrimSpace(extractSemanticAssistantResponseText(response)), "\n")
+		title, _, _ := strings.Cut(memory.StripThinkTags(prose), "\n")
 		ctx.sessionName = boundedSessionName(title)
 		return
 	}
@@ -88,7 +90,7 @@ func observeSessionTitle(ctx *RequestContext, response *llmprotocol.Response) {
 	if codex && ctx.titleSession == "" {
 		return
 	}
-	content := strings.TrimSpace(semanticAssistantContent(response))
+	content := strings.TrimSpace(prose)
 	var answer struct {
 		Title string `json:"title"`
 	}

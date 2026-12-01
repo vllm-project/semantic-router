@@ -21,7 +21,7 @@ import {
   HomeRoutingMix,
   HomeServices,
 } from './HomeCards'
-import { HomeKpis, HomeRecentRequests } from './HomeTraffic'
+import { HomeKpis, HomeRecentRequests } from './HomeTraffic.tsx'
 import { HomeTrafficChart } from './HomeTrafficChart'
 import {
   formatUpdatedAgo,
