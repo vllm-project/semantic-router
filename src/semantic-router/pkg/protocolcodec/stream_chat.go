@@ -274,8 +274,8 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 	if err := validateChatStreamChunk(chunk); err != nil {
 		return nil, diagnostics, err
 	}
-	if err := normalizeChatStreamChoices(chunk.Choices, decoder.policy); err != nil {
-		return nil, diagnostics, err
+	if normalizeErr := normalizeChatStreamChoices(chunk.Choices, decoder.policy); normalizeErr != nil {
+		return nil, diagnostics, normalizeErr
 	}
 	if decoder.context.Target == llmprotocol.OpenAIResponsesV1 && len(chunk.Choices) == 1 && len(chunk.Choices[0].Delta.ToolCalls) > 0 {
 		if nullErr := decoder.observeNullChatStreamArguments(parsed.Data); nullErr != nil {
