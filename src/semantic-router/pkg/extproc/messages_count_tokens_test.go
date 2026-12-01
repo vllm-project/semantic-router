@@ -333,3 +333,25 @@ func TestHandleRequestHeadersKeepsTheQueryOfAPrefixedPath(t *testing.T) {
 		require.Equal(t, strings.Contains(want, "count_tokens"), isCountTokensRequest(ctx), target)
 	}
 }
+
+// A request for a concrete model takes global.plugins alone. A global tools
+// plugin that strips tool history or a fast_response plugin keeps content
+// from the backend there too, so count_tokens estimates.
+func TestCountTokensEstimatesForAConcreteModelUnderGlobalPlugins(t *testing.T) {
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	body := strings.Replace(countTokensTestBody, "vllm-sr/auto", "test-model", 1)
+	router := routingTestRouter("test-model")
+	response, _ := sendCountTokens(t, router, "concrete-session", body)
+	require.NotNil(t, response.GetRequestBody().GetResponse(), "a concrete model's count was not forwarded")
+
+	stripTools := config.MustStructuredPayload(map[string]any{"enabled": true, "policy": map[string]any{"mode": "none", "strip_tool_history": true}})
+	for name, plugin := range map[string]config.DecisionPlugin{
+		"tools":         {Type: config.DecisionPluginTools, Configuration: stripTools},
+		"fast_response": {Type: config.DecisionPluginFastResponse, Configuration: config.MustStructuredPayload(map[string]any{"message": "refused"})},
+	} {
+		router.Config.GlobalPlugins = []config.DecisionPlugin{plugin}
+		response, _ := sendCountTokens(t, router, "concrete-session", body)
+		require.Nil(t, response.GetRequestBody().GetResponse(), "count_tokens forwarded content a global %s plugin guards", name)
+	}
+}
