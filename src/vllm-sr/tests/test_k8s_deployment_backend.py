@@ -861,16 +861,71 @@ def test_client_service_port_follows_the_charts_client_port(values, port):
     assert client_service_port(values) == port
 
 
-def test_kubernetes_summary_port_forwards_the_client_port(capsys):
+def _summary_backend(monkeypatch, *, stdout: str, returncode: int = 0):
+    """A backend whose cluster answers the Router Service lookup with stdout."""
     backend = K8sBackend.__new__(K8sBackend)
     backend.namespace = "test-ns"
+    backend.context = None
     backend.release_name = "sr"
+    calls: list[list[str]] = []
+
+    def run(cmd, **_kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return backend, calls
+
+
+def test_kubernetes_summary_port_forwards_the_client_port(monkeypatch, capsys):
+    backend, _calls = _summary_backend(monkeypatch, stdout="sr")
 
     backend._log_k8s_summary(8899)
 
     out = capsys.readouterr().out
     assert "kubectl port-forward -n test-ns svc/sr 8899:8899" in out
     assert "8080:8080" not in out
+
+
+def test_kubernetes_summary_names_the_router_service_the_cluster_reports(
+    monkeypatch, capsys
+):
+    # fullnameOverride and nameOverride rename the Service, not the release.
+    backend, calls = _summary_backend(monkeypatch, stdout="custom-router\n")
+
+    backend._log_k8s_summary(19889)
+
+    out = capsys.readouterr().out
+    assert "kubectl port-forward -n test-ns svc/custom-router 19889:19889" in out
+    assert "svc/sr " not in out
+    assert calls == [
+        [
+            "kubectl",
+            "get",
+            "svc",
+            "--namespace",
+            "test-ns",
+            "-l",
+            "app.kubernetes.io/instance=sr,app=semantic-router,!service,"
+            "app.kubernetes.io/component!=dashboard",
+            "-o",
+            "jsonpath={.items[0].metadata.name}",
+        ]
+    ]
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_kubernetes_summary_prints_no_port_forward_without_a_router_service(
+    monkeypatch, capsys, returncode
+):
+    backend, _calls = _summary_backend(monkeypatch, stdout="", returncode=returncode)
+
+    backend._log_k8s_summary(8899)
+
+    out = capsys.readouterr().out
+    assert "Kubernetes deployment is ready" in out
+    assert "port-forward" not in out
+    assert "Local access" not in out
 
 
 class TestK8sChartResolution:
