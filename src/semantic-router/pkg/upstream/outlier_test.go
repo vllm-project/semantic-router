@@ -211,3 +211,32 @@ func TestDoEjectsAFailingEndpointAndRoutesAround(t *testing.T) {
 		t.Fatal("the ejected endpoint did not return after the base ejection time")
 	}
 }
+
+func TestFallbackDeadlineCountsFailedCandidateOnceForOutlierDetection(t *testing.T) {
+	failing := endpointOf(t, "failing", backend(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, "failed")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	spec := clusterOf("fallback-eject", failing)
+	spec.Outlier = &OutlierSpec{Consecutive5xx: 3}
+	set := newSet(t, Options{Clock: newManualClock()}, spec)
+	req := post(spec.Name)
+	req.ResponseStartDeadline = time.Now().Add(500 * time.Millisecond)
+	resp, err := set.do(t.Context(), req, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, want 504", resp.StatusCode)
+	}
+	c := set.clusters[spec.Name]
+	c.mu.Lock()
+	got := c.endpoints[0].outlier.consecutive5xx
+	c.mu.Unlock()
+	if got != 1 {
+		t.Fatalf("consecutive 5xx = %d, want one observation for the 503", got)
+	}
+}
