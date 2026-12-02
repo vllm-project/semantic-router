@@ -142,12 +142,7 @@ export function useRunsData({
 }): RunsData {
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / MINUTE))
   const query = runsQuery(filters, minute)
-  const scope = JSON.stringify([
-    filters.search.trim(),
-    filters.session,
-    filters.model,
-    filters.range,
-  ])
+  const scope = `${runsQuery({ ...filters, range: 'all' }, minute)}|${filters.range}`
   const clientMode = hasRunClientFilters(filters)
 
   const listRead = useReplayRead<RunListResponse>(
