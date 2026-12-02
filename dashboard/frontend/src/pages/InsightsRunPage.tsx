@@ -80,6 +80,7 @@ import { RunDiagram, RunLegend, RunSegmentPanel } from './InsightsRunDiagram'
 import { RunAgentsPanel, RunCallsPanel, RunOutcomesPanel } from './InsightsRunPanels'
 import { RunEvents, RunStatus } from './InsightsRunsView'
 import {
+  callsHint,
   countText,
   filterRunCalls,
   formatRunDuration,
@@ -485,7 +486,7 @@ function AgentRun() {
           label="Calls"
           icon={<Zap className="text-chart-2" />}
           value={run.calls.toLocaleString()}
-          hint={failures ? `${failures.toLocaleString()} failed or blocked` : 'None failed'}
+          hint={callsHint(run, calls)}
           tone={failures ? 'negative' : undefined}
         />
         <SummaryTile
