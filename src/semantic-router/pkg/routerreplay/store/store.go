@@ -302,7 +302,7 @@ type Record struct {
 	ID                       string                 `json:"id"`
 	Timestamp                time.Time              `json:"timestamp"`
 	RequestID                string                 `json:"request_id,omitempty"`
-	RequestKind              string                 `json:"request_kind,omitempty"`
+	RequestKind              RequestKind            `json:"request_kind,omitempty"`
 	Review                   *Review                `json:"review,omitempty"`
 	SessionID                string                 `json:"session_id,omitempty"`
 	SessionName              string                 `json:"session_name,omitempty"`
@@ -341,10 +341,14 @@ type Record struct {
 	EndedAt                  *time.Time             `json:"ended_at,omitempty"`
 	DurationMS               int64                  `json:"duration_ms,omitempty"`
 	TerminalReason           string                 `json:"terminal_reason,omitempty"`
-	FromCache                bool                   `json:"from_cache,omitempty"`
-	Streaming                bool                   `json:"streaming,omitempty"`
-	RequestBodyTruncated     bool                   `json:"request_body_truncated,omitempty"`
-	ResponseBodyTruncated    bool                   `json:"response_body_truncated,omitempty"`
+	// Disposition is who answered a settled request, as the Router reads it
+	// when it serves the record: DispositionRefused, DispositionUnanswered or
+	// DispositionAnswered. Records do not store it.
+	Disposition           string `json:"disposition,omitempty"`
+	FromCache             bool   `json:"from_cache,omitempty"`
+	Streaming             bool   `json:"streaming,omitempty"`
+	RequestBodyTruncated  bool   `json:"request_body_truncated,omitempty"`
+	ResponseBodyTruncated bool   `json:"response_body_truncated,omitempty"`
 
 	// The agent's own ids for the thread and turn a request belongs to, as
 	// Codex names them in its turn metadata. ParentTurnID is the turn that

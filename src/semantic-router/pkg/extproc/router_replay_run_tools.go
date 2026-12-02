@@ -148,7 +148,7 @@ func linkReplayRunTools(entries []replayRunEntry, calls []routerreplay.RunCall) 
 	next := make(map[string]int)
 	for index := len(calls) - 1; index >= 0; index-- {
 		following[index] = -1
-		if calls[index].RequestKind != "" {
+		if !calls[index].RequestKind.IsTurn() {
 			continue
 		}
 		if later, ok := next[calls[index].Agent]; ok {
@@ -159,7 +159,7 @@ func linkReplayRunTools(entries []replayRunEntry, calls []routerreplay.RunCall) 
 	attributed := make(map[string]bool)
 	for index := range calls {
 		call := &calls[index]
-		if call.RequestKind != "" {
+		if !call.RequestKind.IsTurn() {
 			continue
 		}
 		tools := entries[index].turnTools
@@ -217,7 +217,7 @@ func linkReplayOfferedTools(agents []routerreplay.RunAgent, entries []replayRunE
 	for index := range calls {
 		call := &calls[index]
 		offered := entries[index].offered
-		if call.RequestKind != "" || len(offered) == 0 {
+		if !call.RequestKind.IsTurn() || len(offered) == 0 {
 			continue
 		}
 		before, seen := previous[call.Agent]
@@ -276,7 +276,7 @@ func linkReplayRunAgents(agents []routerreplay.RunAgent, calls []routerreplay.Ru
 	turns := make(map[string][]int)
 	spawns := make(map[string][]replaySpawn)
 	for index, call := range calls {
-		if call.RequestKind != "" {
+		if !call.RequestKind.IsTurn() {
 			continue
 		}
 		turns[call.Agent] = append(turns[call.Agent], index)

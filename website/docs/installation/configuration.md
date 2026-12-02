@@ -492,9 +492,10 @@ every recipe.
   and `true` as `raw`, with a warning.
 - **Tool results** stay redacted unless `capture_tool_results: true`, which
   stores them under `prompt_capture: raw` only.
-- **Session names.** A run's name, the harness's title or `/rename`, else a
-  headless run's first prompt cut to 120 characters, is kept whatever
-  `prompt_capture` says; `capture_session_name: false` keeps none.
+- **Session names.** A run's name, the harness's title or `/rename`, is kept
+  whatever `prompt_capture` says. A headless run's first prompt cut to 120
+  characters names it only where the record keeps that prompt.
+  `capture_session_name: false` keeps none.
 - **Tool history.** Each tool call's name and result status, the names of
   the tools each request offered, and each subagent's kind, are kept without
   arguments, results, schemas or descriptions whatever `prompt_capture` says;

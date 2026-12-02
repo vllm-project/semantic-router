@@ -716,10 +716,12 @@ class TurnLineTest(unittest.TestCase):
         )
 
     def test_a_call_the_router_blocked_reads_as_blocked(self):
+        # refused after routing: the model it chose never answered
         blocked = {
             "turn_id": TURN,
             "decision": "block_marker",
-            "terminal_reason": "request_rejected",
+            "selected_model": "gpt-6-luna",
+            "disposition": "refused",
         }
         self.management.records = [call("gpt-6-luna", "coding"), blocked]
         self.assertEqual(

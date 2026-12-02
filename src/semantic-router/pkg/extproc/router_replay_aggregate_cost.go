@@ -241,18 +241,51 @@ func replayRouterCalls(record routerreplay.RoutingRecord) []store.RouterCallCost
 	return record.CostAccounting.RouterCalls
 }
 
-// replayRefusedBeforeModel reports a request the Router refused, or that
-// ended with a 4xx, before any model answered it: a block, also one a stream
-// carries as an error event under its 200, a refusal or a spend budget. Its
-// record holds no usage, no price and no Router call, so it cost nothing and
-// is neither priced nor unpriced.
+// replayDisposition is who answered a settled request, the one rule Runs,
+// the cost totals, vllm-sr usage and the Codex hook read: refused when the
+// Router refused it before any model answered, unanswered when no provider
+// answered, else answered. A request still in progress has none.
+func replayDisposition(record routerreplay.RoutingRecord) string {
+	switch {
+	case record.LifecycleState == routerreplay.LifecycleInProgress:
+		return ""
+	case replayRefusedBeforeModel(record):
+		return store.DispositionRefused
+	case replayUnanswered(record):
+		return store.DispositionUnanswered
+	}
+	return store.DispositionAnswered
+}
+
+// withReplayDisposition gives each record the disposition the Router reads
+// for it, as it serves them.
+func withReplayDisposition(records []routerreplay.RoutingRecord) {
+	for index := range records {
+		records[index].Disposition = replayDisposition(records[index])
+	}
+}
+
+// replayRefusedBeforeModel reports a request the Router refused itself
+// before any model answered it: its record holds no usage, no price and no
+// Router call, so it cost nothing and is neither priced nor unpriced.
 func replayRefusedBeforeModel(record routerreplay.RoutingRecord) bool {
-	if record.LifecycleState != routerreplay.LifecycleFailed || !replayRouterRefused(record) && !replayClientError(record) ||
-		record.PromptTokens != nil || record.TotalTokens != nil || record.ActualCost != nil {
+	if !replayRouterBlocked(record) || record.PromptTokens != nil || record.TotalTokens != nil || record.ActualCost != nil {
 		return false
 	}
 	accounting := record.CostAccounting
 	return accounting == nil || accounting.PricingSource == "" && accounting.UnpricedReason == "" && len(accounting.RouterCalls) == 0
+}
+
+// replayRouterBlocked reports a request the Router refused itself, before a
+// model answered or in place of its answer: a guard that blocked it or
+// answered with its fast response, a refusal reason, or a 4xx the Router
+// wrote, which no upstream_ reason marks as the provider's.
+func replayRouterBlocked(record routerreplay.RoutingRecord) bool {
+	guarded := (record.JailbreakDetected || record.PIIDetected) &&
+		(record.SelectionMethod == "fast_response" || record.SelectedModel == "")
+	routerError := record.LifecycleState == routerreplay.LifecycleFailed && replayClientError(record) &&
+		!strings.HasPrefix(record.TerminalReason, "upstream_")
+	return record.PIIBlocked || guarded || replayRouterRefused(record) || routerError
 }
 
 // replayUnanswered reports a request no provider answered: its upstream

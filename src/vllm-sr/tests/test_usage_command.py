@@ -250,30 +250,23 @@ def test_usage_counts_a_looper_request_once_with_its_hops_in_it(router):
 
 
 def test_usage_does_not_count_a_refused_or_unanswered_request_as_unpriced(router):
-    # a block and a budget refusal reached no model and cost nothing; a
-    # response guard's refusal of a priced answer and a request that failed
-    # upstream are what they were
-    refused = {**FAILED, "response_status": 400}
-    budget = {**FAILED, "response_status": 429, "cost_accounting": {"budget": {}}}
-    # a block on a stream ends with an error event under its 200
-    streamed = {**FAILED, "response_status": 200, "terminal_reason": "request_rejected"}
-    reset = {**FAILED, "response_status": 503, "terminal_reason": "upstream_reset"}
-    provider_error = {
-        **FAILED,
-        "response_status": 502,
-        "terminal_reason": "upstream_error_response",
-    }
+    # the Router serves each record with its disposition, the rule its own
+    # aggregate counts by: a request it refused before any model answered and
+    # one no provider answered cost nothing; one a provider answered with an
+    # error and no usage stays unpriced
+    refused = {**FAILED, "response_status": 400, "disposition": "refused"}
+    reset = {**FAILED, "response_status": 503, "disposition": "unanswered"}
+    answered = {**FAILED, "response_status": 400, "disposition": "answered"}
     router["records"] = [
         _record("r1", "s1", "vllm-sr/auto", "qwen-msg", 0.0002, **DONE),
         _record("r2", "s1", "vllm-sr/auto", "qwen-msg", **refused),
-        _record("r6", "s1", "vllm-sr/auto", "", **streamed),
-        _record("r3", "s1", "vllm-sr/auto", "", **budget),
-        _record("r4", "s1", "vllm-sr/auto", "qwen-msg", 0.0002, **refused),
+        _record("r6", "s1", "vllm-sr/auto", "", **refused),
+        _record("r3", "s1", "vllm-sr/auto", "", **refused),
+        # a response guard's refusal of a priced answer cost what it cost
+        _record("r4", "s1", "vllm-sr/auto", "qwen-msg", 0.0002, **answered),
         _record("r5", "s1", "vllm-sr/auto", "qwen-msg", **FAILED, response_status=502),
-        # no provider answered: the connection was reset before any response
         _record("r7", "s1", "vllm-sr/auto", "qwen-msg", **reset),
-        # a provider's own error reply got a response and stays unpriced
-        _record("r8", "s1", "vllm-sr/auto", "qwen-msg", **provider_error),
+        _record("r8", "s1", "vllm-sr/auto", "qwen-msg", **answered),
     ]
     router["aggregate"] = {**AGGREGATE, "record_count": 8}
 

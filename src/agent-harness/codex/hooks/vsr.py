@@ -689,17 +689,12 @@ def turn_records(turn_id: str, opts: dict) -> tuple[list, int]:
     return records, max(int(page.get("total") or 0), len(records))
 
 
-# How the record of a call the Router refused itself ends: a block, a guard or a
-# spend budget.
-REFUSALS = ("request_rejected", "budget_exceeded", "budget_unpriced")
-
-
 def call_model(record: dict) -> str:
     """The model that served a call, or blocked for one the Router refused before any
-    model answered."""
-    if record.get("selected_model"):
-        return record["selected_model"]
-    return "blocked" if record.get("terminal_reason") in REFUSALS else "unknown"
+    model answered, as the disposition it serves the record with says."""
+    if record.get("disposition") == "refused":
+        return "blocked"
+    return record.get("selected_model") or "unknown"
 
 
 def ranked(counts: Counter) -> list[str]:

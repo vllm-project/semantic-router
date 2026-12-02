@@ -176,7 +176,7 @@ type RunCall struct {
 	SelectionMethod  string                 `json:"selection_method,omitempty"`
 	SessionAction    string                 `json:"session_action,omitempty"`
 	Reason           string                 `json:"reason,omitempty"`
-	RequestKind      string                 `json:"request_kind,omitempty"`
+	RequestKind      store.RequestKind      `json:"request_kind,omitempty"`
 	RequestClass     string                 `json:"request_class,omitempty"`
 	AgentType        string                 `json:"agent_type,omitempty"`
 	ImageCount       int                    `json:"image_count,omitempty"`

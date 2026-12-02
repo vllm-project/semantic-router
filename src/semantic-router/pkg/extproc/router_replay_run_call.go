@@ -54,7 +54,7 @@ func countReplayToolResults(entries []replayRunEntry, reports map[string]store.T
 	for index := range entries {
 		entry := &entries[index]
 		var results, failures []string
-		if entry.parentRequestID == "" && entry.call.RequestKind == "" {
+		if entry.parentRequestID == "" && entry.call.RequestKind.IsTurn() {
 			results, failures = firstReplayToolResults(*entry, seen, reports)
 		}
 		entry.toolResults, entry.toolFailures = results, failures
@@ -129,11 +129,7 @@ func buildReplayRunCall(record routerreplay.RoutingRecord) routerreplay.RunCall 
 func replayRunCallMarkers(record routerreplay.RoutingRecord) []string {
 	var markers []string
 	guard := record.JailbreakDetected || record.PIIDetected || record.HallucinationDetected
-	// A guard decision that answers with its fast response refuses with a
-	// 200 and calls no model.
-	refused := (record.JailbreakDetected || record.PIIDetected) &&
-		(record.SelectionMethod == "fast_response" || record.SelectedModel == "")
-	block := record.PIIBlocked || refused || guard && replayClientError(record) || replayRouterRefused(record)
+	block := replayRouterBlocked(record)
 	failed := !block && (record.LifecycleState == routerreplay.LifecycleFailed || record.ResponseStatus >= 400)
 	requestClass := ""
 	if record.Agent != nil {

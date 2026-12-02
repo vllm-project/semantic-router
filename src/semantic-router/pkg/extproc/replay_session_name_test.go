@@ -199,20 +199,32 @@ func TestSideRequestKindIsRecorded(t *testing.T) {
 	class := func(value string) map[string]string {
 		return map[string]string{headers.XClaudeCodeSessionID: "cc-session", headers.XClaudeCodeRequestClass: value}
 	}
+	codex := map[string]string{headers.CodexSessionID: "codex-session"}
+	asks := func(text string) []llmprotocol.Message {
+		return []llmprotocol.Message{{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}}}
+	}
 	for name, test := range map[string]struct {
-		headers map[string]string
-		title   bool
-		want    string
+		headers  map[string]string
+		title    bool
+		messages []llmprotocol.Message
+		want     store.RequestKind
 	}{
-		"main turn":     {class("main"), false, ""},
-		"auxiliary":     {class("auxiliary"), false, store.RequestKindAuxiliary},
-		"compaction":    {class("Compaction"), false, store.RequestKindCompaction},
-		"title request": {class("auxiliary"), true, store.RequestKindSessionTitle},
-		"connect check": {map[string]string{headers.VSRProbe: "connect"}, false, store.RequestKindProbe},
+		"main turn":        {class("main"), false, nil, ""},
+		"auxiliary":        {class("auxiliary"), false, nil, store.RequestKindAuxiliary},
+		"compaction":       {class("Compaction"), false, nil, store.RequestKindCompaction},
+		"title request":    {class("auxiliary"), true, nil, store.RequestKindSessionTitle},
+		"connect check":    {map[string]string{headers.VSRProbe: "connect"}, false, nil, store.RequestKindProbe},
+		"Codex turn":       {codex, false, asks("Fix the failing test."), ""},
+		"Codex compaction": {codex, false, asks(codexCompactionPrompt + " Summarize the work."), store.RequestKindCompaction},
+		// Codex's prompt on a Claude Code main turn is the user's text.
+		"Claude Code turn quoting it": {class("main"), false, asks(codexCompactionPrompt), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			router, ctx := startSessionReplay(t, config.PromptCaptureNone, test.headers, func(ctx *RequestContext) {
 				ctx.SessionTitleRequest = test.title
+				if test.messages != nil {
+					ctx.SemanticRequest.Messages = test.messages
+				}
 			})
 			record, ok := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
 			require.True(t, ok)
@@ -249,12 +261,16 @@ func TestFirstPromptNamesARunWithoutATitle(t *testing.T) {
 		prepare func(*RequestContext)
 		want    string
 	}{
-		"first turn":             {config.PromptCaptureNone, main, prompt(), named},
-		"later turn":             {config.PromptCaptureNone, main, prompt(answered), ""},
-		"subagent's first turn":  {config.PromptCaptureNone, subagent, prompt(), ""},
-		"side request":           {config.PromptCaptureNone, side, prompt(), ""},
+		"first turn":             {config.PromptCaptureRaw, main, prompt(), named},
+		"later turn":             {config.PromptCaptureRaw, main, prompt(answered), ""},
+		"subagent's first turn":  {config.PromptCaptureRaw, subagent, prompt(), ""},
+		"side request":           {config.PromptCaptureRaw, side, prompt(), ""},
 		"with session names off": {sessionNamesOff, main, prompt(), ""},
-		"another client":         {config.PromptCaptureNone, map[string]string{headers.XSessionID: "s"}, prompt(), ""},
+		"another client":         {config.PromptCaptureRaw, map[string]string{headers.XSessionID: "s"}, prompt(), ""},
+		// the name is the prompt's text, which the record keeps only as
+		// prompt_capture allows
+		"under prompt_capture none":  {config.PromptCaptureNone, main, prompt(), ""},
+		"under an unverified prompt": {config.PromptCaptureVerified, main, prompt(), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			router, ctx := startSessionReplay(t, test.capture, test.headers, test.prepare)
@@ -299,7 +315,7 @@ func TestHarnessNameOutranksEveryFirstPrompt(t *testing.T) {
 		"no harness name": {[]func(*RequestContext){essay, hi}, "Write a 700-word essay about rivers."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			router, first := startSessionReplay(t, config.PromptCaptureNone, claude, test.requests[0])
+			router, first := startSessionReplay(t, config.PromptCaptureRaw, claude, test.requests[0])
 			titled := func(ctx *RequestContext) {
 				if ctx.SessionTitleRequest {
 					runBufferedReply(t, router, ctx, 200, chatAnswer(`{"title":"Essay about rivers"}`), "")
@@ -342,7 +358,7 @@ func TestCodexTitleThreadNamesTheRunItTitles(t *testing.T) {
 	main, mainCtx := startSessionReplay(t, config.PromptCaptureNone, codex("run-1", "acct-a"), user(first))
 	mainRecord, ok := main.ReplayRecorder.GetRecord(mainCtx.RouterReplayID)
 	require.True(t, ok)
-	require.Equal(t, first, mainRecord.SessionName, "a first prompt names its run until a title does")
+	require.Empty(t, mainRecord.SessionName, "under prompt_capture none the prompt names nothing, and still finds its title thread")
 
 	titlePrompt := func(prompt string) func(*RequestContext) {
 		return func(ctx *RequestContext) {

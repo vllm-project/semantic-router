@@ -908,8 +908,8 @@ request lacks pricing.
 | `unpriced_records` | Records with no price at all. |
 | `unpriced_reasons` | The partly priced and unpriced records by the reason of their first missing price, for example `pricing_not_configured`, `no_usage`, `not_completed` for a request that failed after a provider answered or has not finished, which is never fully priced unless the Router refused the answer of a priced call or it is a stream cut short whose usage is priced (`cost_accounting.partial_usage`), or `price_not_recorded` for a record written before the Router recorded why. |
 | `looper_hop_records` | Records of Looper hops, left out of the three counts because the record of the request that made each hop counts its call. |
-| `refused_records` | Records of requests the Router refused, or that ended with a `4xx`, before any model answered them, such as a block, also one a stream carries as an error event under its `200`, or a spend budget's refusal, left out of the three counts because they cost nothing. |
-| `unanswered_records` | Records of requests no provider answered: the upstream connection failed, was reset or timed out before any response (`terminal_reason` `upstream_reset`, `upstream_connect_failure`, `upstream_timeout` and the like, with no usage), left out of the three counts because nothing was charged. A provider's own error reply (`upstream_error_response`), and a stream cut after its `200` began, got a response and stay unpriced. |
+| `refused_records` | Records whose `disposition` is `refused`: the Router refused the request itself before any model answered it, such as a block, also one a stream carries as an error event under its `200`, a `4xx` the Router wrote, or a spend budget's refusal, left out of the three counts because they cost nothing. |
+| `unanswered_records` | Records whose `disposition` is `unanswered`, requests no provider answered: the upstream connection failed, was reset or timed out before any response (`terminal_reason` `upstream_reset`, `upstream_connect_failure`, `upstream_timeout` and the like, with no usage), left out of the three counts because nothing was charged. A provider's own error reply (`upstream_error_response`), and a stream cut after its `200` began, got a response and stay unpriced. |
 | `list_price_records` | Priced records whose rate is a catalog list price. |
 | `caller_login_records` | Records served on a client's own login, priced or not. |
 | `router_calls`, `unpriced_router_calls` | Calls the Router made itself, and how many have no price. A call no deployment answered is none. |
@@ -960,6 +960,16 @@ Replay lifecycle values describe what the recorder observed:
 - `aborted`: the stream ended without a valid terminal frame, for example
   after a disconnect or timeout, or, behind Envoy, after a local reply of
   Envoy's own, which the Router never sees.
+
+Every settled record the list and the record endpoints return carries its
+`disposition`, which the aggregate's counts, the run view's block marker,
+`vllm-sr usage` and the Codex plugin all read: `refused` when the Router
+refused the request itself before any model answered it (a `terminal_reason`
+of `request_rejected` or a spend budget, a guard that blocked it or answered
+with its fast response, or a `4xx` the Router wrote, whose reason is not an
+`upstream_` one), `unanswered` when no provider answered it, and `answered`
+otherwise, a provider's own error reply included. A record in progress has
+none. The Router reads it when it serves the record; storage does not keep it.
 
 An HTTP `200` response header alone does not make a streaming record
 `completed`. A stream that reached its terminal frame does, even when the

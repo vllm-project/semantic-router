@@ -138,8 +138,9 @@ Here each harness has its own Router, served from `claude-code.yaml` and
 `codex.yaml`. The command reaches the gateway at the first listener of the
 configuration it is given (`config.yaml` by default); `--base-url` names
 another origin. When nothing answers at that listener, the command first starts
-the Router with `vllm-sr serve --config <the same file>` and goes on once it is
-healthy; `--dry-run` only says it would, `--no-serve` leaves it stopped, and a
+the Router with `vllm-sr serve --config <the same file> --image-pull-policy
+ifnotpresent`, the images this machine has, and goes on once it is healthy (run
+`vllm-sr serve` yourself to pull newer ones); `--dry-run` only says it would, `--no-serve` leaves it stopped, and a
 gateway named by `--base-url` is never started. When that listener has
 `api_keys` or `api_key_files` and the variable is unset, the command stops
 before writing anything, so a key written before is never replaced.
@@ -1449,7 +1450,8 @@ Dashboard's **Requests** page names a session's run with the title Claude Code
 shows for it ([Session names](../tutorials/plugin/router-replay#session-names)).
 The Codex terminal UI's title thread carries the first prompt, which ties it to
 its run, so a Codex run reads by its title too; a headless `codex exec` or
-`claude -p` run reads by its first prompt.
+`claude -p` run reads by its first prompt where Replay keeps the prompt
+(`prompt_capture: raw` or a verified one), else by its session id.
 
 Codex reads the profile from `~/.codex/vllm-sr.config.toml`, which
 `codex --profile vllm-sr` layers over `~/.codex/config.toml`, and the provider

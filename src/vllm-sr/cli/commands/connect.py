@@ -18,6 +18,7 @@ import click
 import yaml
 
 from cli import harness_check as hk
+from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
 from cli import harness_connect as hc
 from cli import harness_pi as hp
 from cli import harness_router_check as rc
@@ -1416,15 +1417,24 @@ def _start_router(
     gateway: str, router_config: Path, base_url, serve: bool, dry_run: bool
 ) -> None:
     """Start the Router from the configuration with vllm-sr serve when nothing
-    answers at its first listener; a gateway named by --base-url is never started."""
+    answers at its first listener; a gateway named by --base-url is never started.
+    It starts the images this machine has, pulling only those it lacks, so a
+    locally built image serves as it is; vllm-sr serve pulls newer ones."""
     if not serve or base_url or not router_config.is_file() or _answers(gateway):
         return
-    command = f"vllm-sr serve --config {shlex.quote(str(router_config))}"
+    command = (
+        f"vllm-sr serve --config {shlex.quote(str(router_config))}"
+        f" --image-pull-policy {IMAGE_PULL_POLICY_IF_NOT_PRESENT}"
+    )
     if dry_run:
         echo(f"Router: nothing answers at {gateway}; would start it with {command}.")
         return
     echo(f"Router: nothing answers at {gateway}; starting it with {command}.")
-    click.get_current_context().invoke(runtime.serve, config=str(router_config))
+    click.get_current_context().invoke(
+        runtime.serve,
+        config=str(router_config),
+        image_pull_policy=IMAGE_PULL_POLICY_IF_NOT_PRESENT,
+    )
 
 
 def _answers(gateway: str) -> bool:
@@ -1856,33 +1866,24 @@ def _probe(
 
 
 def _undo(manifest_dir: Path, dry_run: bool = False) -> None:
-    if dry_run:
-        # say what --undo would take back, and change nothing
-        added = hc.installed(manifest_dir)
-        try:
-            lines = hc.undo_changes(manifest_dir, write=False)
-        except (FileNotFoundError, ValueError) as exc:
-            raise click.ClickException(str(exc)) from exc
-        for kind in ("plugins", "marketplaces"):
-            lines += [f"would remove {name}" for name in added.get(kind, [])]
-        for line in lines:
-            echo(line)
-        echo("Dry run: nothing was undone.")
-        return
     env = dict(os.environ)
-    # every plugin is read before anything is undone, so a failed read keeps the record
-    for plugin_id, back in hc.plugin_undo(
-        manifest_dir, lambda one: _plugin_state(env, one)[0]
-    ):
-        if back:
-            _must(
-                ["claude", "plugin", "configure", plugin_id, "--values-stdin"],
-                env,
-                json.dumps(back),
-            )
-            echo(f"restored {plugin_id}: {', '.join(sorted(back))}")
-    # what connect installed, the plugins before their marketplace, each only while
-    # Claude Code still has it
+    # One plan, which a dry run prints and --undo carries out, so the two agree.
+    # Every plugin is read before anything is undone, so a failed read keeps the
+    # record: the options to set back, then what connect installed, the plugins
+    # before their marketplace, each only while Claude Code still has it.
+    steps = [
+        (
+            "restore",
+            "restored",
+            f"{plugin_id}: {', '.join(sorted(back))}",
+            ["claude", "plugin", "configure", plugin_id, "--values-stdin"],
+            json.dumps(back),
+        )
+        for plugin_id, back in hc.plugin_undo(
+            manifest_dir, lambda one: _plugin_state(env, one)[0]
+        )
+        if back
+    ]
     added = hc.installed(manifest_dir)
     if added and shutil.which("claude") is None:
         raise click.ClickException(
@@ -1891,13 +1892,24 @@ def _undo(manifest_dir: Path, dry_run: bool = False) -> None:
         )
     removing = (("plugins", ["uninstall"]), ("marketplaces", ["marketplace", "remove"]))
     for kind, verb in removing:
-        for name in added.get(kind, []):
-            if name in _claude_listed(env, kind):
-                _must(["claude", "plugin", *verb, name], env)
-                echo(f"removed {name}")
+        listed = _claude_listed(env, kind) if added.get(kind) else set()
+        steps += [
+            ("remove", "removed", name, ["claude", "plugin", *verb, name], None)
+            for name in added.get(kind, [])
+            if name in listed
+        ]
+    for would, did, what, argv, stdin in steps:
+        if dry_run:
+            echo(f"would {would} {what}")
+            continue
+        _must(argv, env, stdin)
+        echo(f"{did} {what}")
     try:
-        for line in hc.undo_changes(manifest_dir):
+        for line in hc.undo_changes(manifest_dir, write=not dry_run):
             echo(line)
     except (FileNotFoundError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
+    if dry_run:
+        echo("Dry run: nothing was undone.")
+        return
     success("Undone.")

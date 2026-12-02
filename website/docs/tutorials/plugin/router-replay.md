@@ -917,9 +917,10 @@ to it included. A row's spend adds its requests' own costs as `total_spend` adds
 them, `actual_cost` and the cost of the Router's calls for each request, per
 currency; a request with no price is counted as such, so a row that reads
 `no price` has every one of its requests in `unpriced`. A request the Router
-refused, or that ended with a `4xx`, before any model answered it, such as a
-block or a spend budget's refusal, cost nothing: the row counts it as `refused`, not as unpriced, as the
-aggregate's `refused_records` does. So did a request no provider answered,
+refused itself before any model answered it, such as a block, its own `4xx` or a
+spend budget's refusal, cost nothing: the row counts it as `refused`, not as
+unpriced, as the aggregate's `refused_records` does, both reading the record's
+`disposition`. So did a request no provider answered,
 whose upstream connection failed, was reset or timed out before any response:
 the row counts it as `unanswered`, as the aggregate's `unanswered_records`
 does. A provider's own error reply, and a response with no price, stay
@@ -1174,13 +1175,16 @@ the one recognised by its prompt:
 A headless run, such as `claude -p` or `codex exec`, gets no title: its main
 agent's first prompt names it instead, cut to 120 characters on one line,
 without `<system-reminder>` blocks, and its record carries
-`session_name_from_prompt: true`. A title or `/rename` names the run over it,
+`session_name_from_prompt: true`. That name is the prompt's own text, so it is
+kept only where the record keeps the prompt: under `prompt_capture: raw`, or
+`verified` once the prompt is found clean. Under the default `none` such a run
+reads by its session id. A title or `/rename` names the run over it,
 sent before or after the first prompt. Claude Code drops a first turn the
 person stops while it thinks, so the prompt after it is a first prompt too:
 the earliest one names a run that has no title.
 
 Claude Code marks its request class only with `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`,
-which `vllm-sr connect claude-code` sets. Decision: a run's name is kept by
+which `vllm-sr connect claude-code` sets. Decision: a name the harness gave is kept by
 default, whatever `prompt_capture` says, at most 120 characters, because the
 user already sees it in the harness and it holds far less than the prompt.
 Set `capture_session_name: false` on the `router_replay` plugin to keep none.
@@ -1204,11 +1208,12 @@ harness ran it to `POST /api/v1/observability/tool-events`
 A report joins the call of the same tool call id (Claude Code's `tool_use`
 id, Codex's `call_id`) in the run's session and sets `timing_source: plugin`
 with the plugin's times: `started_at` and `ended_at`, when the tool started
-and when it ended or was refused, `approval_requested_at`, when the harness
-put it to approval, and `approval_ms`, the wait from that ask to the start
-where the harness reports a start after the answer, as Claude Code does. A
-Codex start comes before the ask, because Codex's hooks do not say when the
-answer came, so its time includes the wait and `approval_ms` stays empty.
+and when it ended or was refused, and `approval_requested_at`, when the
+harness put it to approval. `started_at` only ever means the tool's own start,
+so a harness that does not know it leaves it out: Codex's hooks do not say
+when an approval was answered, and a Codex call that asked for one reports no
+`started_at`. `approval_ms`, the wait from the ask to the start, is there only
+when a report has both, as Claude Code's does.
 The call's `status` becomes the plugin's, `succeeded`, `failed` or `denied`
 for a call refused before it ran: the gateway reads a result's status only
 from its error flag, which a Responses `function_call_output` does not carry
@@ -1217,7 +1222,8 @@ and a refused call's result sets. The run's `tool_failures`, each call's
 that status, so a denied call is no failed tool. The gateway's fields stay
 beside them, and a call no plugin reported keeps `timing_source: gateway` and
 the result's status. The run page shows a plugin's time as the tool's
-run with its approval wait apart, and the gateway's window as an estimate
+run with its approval wait apart, a call with no start as the time from its
+ask to its end, the wait included, and the gateway's window as an estimate
 marked `≈`.
 
 Replay keeps at most 5,000 reports, none older than its records' TTL, or
