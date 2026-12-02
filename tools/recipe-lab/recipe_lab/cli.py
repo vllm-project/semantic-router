@@ -1144,7 +1144,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         )
         candidate_row = json.loads(Path(args.candidate).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise SystemExit(f"cannot load guard measurements or candidate: {exc}") from exc
+        _fail(f"cannot load guard measurements or candidate: {exc}")
     # A3: measurement schema violations are contract errors (exit 2); a
     # `floor` key in the file must never silently override spec.gates.
     measurements = measurements_from_rows(raw_measurements)
@@ -1199,7 +1199,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             run_cache=run_cache,
         )
     except (ContractError, RuntimeError) as exc:
-        raise SystemExit(f"verify error: {exc}") from exc
+        _fail(f"verify error: {exc}")
 
     if args.ledger:
         preview = result.get("preview") or {}

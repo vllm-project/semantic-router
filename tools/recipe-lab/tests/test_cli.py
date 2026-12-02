@@ -887,6 +887,59 @@ def test_verify_exit_code_follows_verdict(
     assert json.loads(capsys.readouterr().out)["verdict"] == verdict
 
 
+def test_verify_input_error_exits_2(tmp_path, capsys):
+    # review regression: a missing or invalid candidate JSON exited 1, the
+    # FAIL-verdict code, so an agent read an input error as a failed evaluation.
+    spec_path, _ = _write_frozen_spec(tmp_path)
+    base = ["verify", "--spec", spec_path, "--baseline-run-id", "run-b", "--candidate"]
+    with pytest.raises(SystemExit) as excinfo:
+        main([*base, str(tmp_path / "missing.json")])
+    assert excinfo.value.code == EXIT_CONTRACT_ERROR
+    assert "cannot load guard measurements or candidate" in capsys.readouterr().err
+
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json", encoding="utf-8")
+    with pytest.raises(SystemExit) as excinfo:
+        main([*base, str(broken)])
+    assert excinfo.value.code == EXIT_CONTRACT_ERROR
+    assert "cannot load guard measurements or candidate" in capsys.readouterr().err
+
+
+def test_verify_tool_error_exits_2(tmp_path, monkeypatch, capsys):
+    # the documented contract puts tool and contract errors at 2, never at the
+    # FAIL-verdict code reserved for a completed evaluation
+    import recipe_lab.cli as cli_module
+
+    spec_path, _ = _write_frozen_spec(tmp_path)
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(
+        json.dumps({"kind": "config", "ref": "cand-1", "srbench_targets": ["tgt-1"]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cli_module, "SrbenchCli", lambda **kwargs: object())
+
+    def unreachable(**kwargs):
+        raise RuntimeError("sr-bench unreachable")
+
+    monkeypatch.setattr(cli_module, "verify_live", unreachable)
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "verify",
+                "--spec",
+                spec_path,
+                "--baseline-run-id",
+                "run-b",
+                "--candidate",
+                str(candidate),
+                "--work-dir",
+                str(tmp_path / "work"),
+            ]
+        )
+    assert excinfo.value.code == EXIT_CONTRACT_ERROR
+    assert "verify error" in capsys.readouterr().err
+
+
 def test_plan_prints_single_json_document(tmp_path, capsys):
     spec = _write_spec(tmp_path)
     assert main(["plan", "--spec", spec]) == 0
