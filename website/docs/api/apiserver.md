@@ -347,6 +347,13 @@ file with the mode, owner and group it had, and trigger reload;
 an active config still does not prove that upstream model backends are
 healthy. Check `/ready` and send a representative request after a change.
 
+For file-backed configuration, the Router uses filesystem notifications when
+available for paths with no symbolic links. If the config file or a parent
+directory is a symbolic link, the Router polls the resolved path and file
+contents every three seconds. On a whole-directory ConfigMap mount, rotating
+the `..data` link can trigger a reload even when the YAML bytes are identical,
+because relative assets can resolve in a different directory.
+
 A mutation stores keys rather than writing them literally. Before it writes
 the document and its history, the Router replaces each literal backend
 `api_key`, and in standalone mode each literal listener `api_keys` entry, with
