@@ -58,6 +58,12 @@ spec:
           name: http
           protocol: TCP
         env:
+        {{- if ne (int .Values.dashboard.service.targetPort) 8700 }}
+        # The image's backend listens on DASHBOARD_PORT, 8700 when unset, so
+        # the Service and the probes reach it on the target port (#7705).
+        - name: DASHBOARD_PORT
+          value: {{ .Values.dashboard.service.targetPort | quote }}
+        {{- end }}
         - name: DASHBOARD_CONFIG_DIR
           value: {{ .Values.dashboard.persistence.mountPath | quote }}
         # Lets the config write/deploy handlers patch this ConfigMap through
