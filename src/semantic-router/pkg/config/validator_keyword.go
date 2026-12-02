@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -15,15 +16,36 @@ func validateKeywordContracts(cfg *RouterConfig) (err error) {
 	return nil
 }
 
-// ValidateKeywordRuleContract checks a keyword rule's count or density
-// against its operator and method; the keyword classifier checks the other
-// fields when it compiles the rule. The DSL compiler shares it.
+// ValidateKeywordRuleContract checks a keyword rule's keywords, method,
+// explicit regex patterns, and count or density against its operator and
+// method. The keyword classifier and DSL compiler share it.
 //
 // A count is the number of places the rule's keywords occur, which only
 // literal and regex matching locate: BM25 and n-gram rules score how similar
 // the text is to each keyword, and fuzzy matching compares words by edit
 // distance.
 func ValidateKeywordRuleContract(rule KeywordRule) error {
+	if len(rule.Keywords) == 0 {
+		// An AND rule over no keyword matches every text by accident, while
+		// the catch-all is an explicit empty pattern: keywords: [""].
+		return fmt.Errorf("rule needs at least one keyword; an empty pattern is the catch-all")
+	}
+	method := strings.ToLower(rule.Method)
+	switch method {
+	case "", "regex", "bm25", "ngram":
+	default:
+		return fmt.Errorf("unsupported keyword rule method: %q (valid: regex, bm25, ngram)", rule.Method)
+	}
+	if method == "regex" {
+		for _, keyword := range rule.Keywords {
+			if _, err := regexp.Compile(keyword); err != nil {
+				return fmt.Errorf("invalid regex keyword %q: %w", keyword, err)
+			}
+			if _, err := regexp.Compile("(?i)" + keyword); err != nil {
+				return fmt.Errorf("invalid case-insensitive regex keyword %q: %w", keyword, err)
+			}
+		}
+	}
 	measure, predicate := "count", rule.Count
 	switch {
 	case rule.Count != nil && rule.Density != nil:
@@ -39,7 +61,7 @@ func ValidateKeywordRuleContract(rule KeywordRule) error {
 	if rule.Operator != "OR" {
 		return fmt.Errorf("%s counts the keywords an OR rule finds; operator %q matches on which keywords occur", measure, rule.Operator)
 	}
-	if method := strings.ToLower(rule.Method); method != "" && method != "regex" {
+	if method != "" && method != "regex" {
 		return fmt.Errorf("%s counts occurrences, which method %s does not locate; use literal keywords or method: regex", measure, rule.Method)
 	}
 	if rule.FuzzyMatch {

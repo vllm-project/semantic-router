@@ -12,43 +12,12 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/imageurl"
 )
 
-// semanticAssistantContent returns the ordered, client-visible assistant text
-// from the primary neutral output. Reasoning stays separate: guardrails and
-// memory must not mistake hidden chain-of-thought for the delivered answer.
+// semanticAssistantContent returns the ordered, client-visible assistant
+// output from the primary alternative: text, refusals, and each tool call's
+// name and arguments. Reasoning stays separate: guardrails and memory must
+// not mistake hidden chain-of-thought for the delivered answer.
 func semanticAssistantContent(response *llmprotocol.Response) string {
-	if response == nil {
-		return ""
-	}
-	var text strings.Builder
-	for _, item := range response.Output {
-		if item.Role != llmprotocol.RoleAssistant {
-			continue
-		}
-		for _, content := range item.Content {
-			switch content.Kind {
-			case llmprotocol.ContentText, llmprotocol.ContentRefusal:
-				text.WriteString(content.Text)
-			}
-		}
-	}
-	return text.String()
-}
-
-// prependSemanticAssistantText mutates every assistant alternative in place so
-// a response warning remains protocol-neutral until the inbound codec renders
-// it. It returns false when the response has no client-visible text block.
-func prependSemanticAssistantText(response *llmprotocol.Response, prefix string) bool {
-	if response == nil || prefix == "" {
-		return false
-	}
-	changed := prependSemanticOutputText(response.Output, prefix)
-	for index := range response.Alternatives {
-		changed = prependSemanticOutputText(response.Alternatives[index], prefix) || changed
-	}
-	if changed {
-		response.Generation++
-	}
-	return changed
+	return response.AssistantText(nil)
 }
 
 func prependSemanticOutputText(output []llmprotocol.OutputItem, prefix string) bool {
@@ -120,7 +89,9 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 	}
 	result.RoutingInput = routing.Outcome()
 	result.Images = requestImages(request)
+	result.UserVideos = requestVideos(request)
 	result.ToolDefinitionCount = len(request.Tools)
+	result.InvalidToolCalls = classification.InvalidRecentToolCalls(request)
 	estimate := llmprotocol.EstimateInput(request)
 	result.ContextTokenFloor = estimate.Tokens
 	result.ContextTextBytes = estimate.TextBytes
@@ -154,7 +125,6 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 			result.ToolFailures = classification.ToolFailureCount{}
 		}
 		recordUserInputModalities(result, message.Content, text)
-		result.UserVideos = userInlineVideos(message.Content)
 		if text != "" {
 			if result.UserContent != "" {
 				result.PriorUserMessages = append(result.PriorUserMessages, result.UserContent)
@@ -296,16 +266,30 @@ func requestImages(request *llmprotocol.Request) []string {
 	return images
 }
 
-// userInlineVideos are a user message's inline videos as base64 data URLs,
-// in order. Remote URLs and local paths never cross this boundary.
-func userInlineVideos(contents []llmprotocol.Content) (videos []string) {
-	for _, content := range contents {
-		if content.Kind != llmprotocol.ContentVideo {
-			continue
+// requestVideos are every video the request as sent carries, in any turn or
+// tool result, in order, as data URLs. A video that is not an inline base64
+// data URL (a remote URL, a local path) carries as the empty string, so the
+// reader can report the input incomplete; the wire reader drops empty ones.
+func requestVideos(request *llmprotocol.Request) []string {
+	var videos []string
+	var consume func([]llmprotocol.Content)
+	consume = func(contents []llmprotocol.Content) {
+		for _, content := range contents {
+			switch content.Kind {
+			case llmprotocol.ContentVideo:
+				videos = append(videos, neutralInlineVideoDataURL(content))
+			case llmprotocol.ContentToolResult:
+				if content.ToolResult != nil {
+					consume(content.ToolResult.Content)
+				}
+			}
 		}
-		if video := neutralInlineVideoDataURL(content); video != "" {
-			videos = append(videos, video)
-		}
+	}
+	for _, instruction := range request.Instructions {
+		consume(instruction.Content)
+	}
+	for _, message := range request.Messages {
+		consume(message.Content)
 	}
 	return videos
 }

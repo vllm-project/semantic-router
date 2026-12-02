@@ -1,6 +1,9 @@
 package llmprotocol
 
-import "slices"
+import (
+	"encoding/json"
+	"slices"
+)
 
 type UnknownFieldPolicy string
 
@@ -20,9 +23,9 @@ const (
 // OpenAI request formats cannot carry.
 const LossyFieldToolResultError = "tool_result.is_error"
 
-// LossyFieldSystemMessageRole names the role of Anthropic system messages
-// inside the conversation, which ProjectAnthropicSystemMessages sends to Chat
-// and Responses backends as user text.
+// LossyFieldSystemMessageRole names the role of system and developer
+// messages, which ProjectSystemMessages sends a Chat backend as one leading
+// system message and, inside the conversation, as user text.
 const LossyFieldSystemMessageRole = "messages[].role"
 
 // LossyFieldUnreadableFile names files in the conversation when the selected
@@ -39,6 +42,10 @@ const LossyFieldToolDeferLoading = "tools.defer_loading"
 // on its thinking, which Chat Completions and Responses clients cannot carry.
 const LossyFieldReasoningSignature = "reasoning.signature"
 
+// LossyFieldReasoningBudget names a neutral Chat reasoning budget sent to a
+// provider that cannot honor it.
+const LossyFieldReasoningBudget = "reasoning_budget_tokens"
+
 // LossyFieldStore names a request's store: true, which asks the provider to
 // keep the completion. Accepting the loss sends the request without it to a
 // backend whose wire format keeps no completions, which ProjectUnstoredRequest
@@ -48,16 +55,17 @@ const LossyFieldStore = "store"
 // OptInLossyFields lists the losses an operator may accept while every other
 // lossy translation keeps failing closed.
 func OptInLossyFields() []string {
-	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldStore}
+	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore}
 }
 
 // OptInHint is what a refusal of field adds when an operator may accept that
-// loss: the setting that lists it. It is empty for every other field.
+// loss: the settings that list it. It is empty for every other field.
 func OptInHint(field string) string {
 	if !slices.Contains(OptInLossyFields(), field) {
 		return ""
 	}
-	return "; an operator can accept this loss by listing " + field + " in global.router.allow_lossy_translation"
+	return "; an operator can accept this loss by listing " + field + " in global.router.allow_lossy_translation" +
+		" or, for an entrypoint that sets its own list, in that entrypoint's allow_lossy_translation"
 }
 
 type MissingIDPolicy string
@@ -116,9 +124,19 @@ type Policy struct {
 	// terminal. TranslateResponse and NewStreamWithMutation set it only when
 	// the target wire format can carry a matched stop sequence.
 	ProviderStopSequences bool
+	// RequestOutputLimit is the output token limit the backend received with
+	// the request whose reply this policy decodes, 0 when the request set
+	// none. A reply that stopped for its tool calls once its output reached
+	// the limit decodes as stopped at the limit (ToolCallStopAtOutputLimit).
+	RequestOutputLimit int64
 	// AllowedLossyFields are translated with a diagnostic even under
 	// LossyReject. Entries come from OptInLossyFields.
 	AllowedLossyFields []string
+	// AllowedRequestExtensions names top-level request members the wire
+	// format does not declare that the Router nevertheless captures at
+	// ingress and merges back on same-format dispatch. Entries come from
+	// operator configuration; every member not listed keeps failing closed.
+	AllowedRequestExtensions []string
 }
 
 type Limits struct {
@@ -160,6 +178,10 @@ type Limits struct {
 	UnfinishedArguments  int
 	Events               int
 	Diagnostics          int
+	// RequestExtensionBytes bounds the total captured extension member
+	// value bytes; RequestExtensionMembers bounds their count.
+	RequestExtensionBytes   int
+	RequestExtensionMembers int
 }
 
 func DefaultPolicy() Policy {
@@ -181,6 +203,7 @@ func DefaultPolicy() Policy {
 			MediaReferenceBytes: 16 << 10, MediaDataBytes: 48 << 20,
 			SSEFrameBytes: 1 << 20, UnfinishedArguments: 4 << 20,
 			Events: 1_000_000, Diagnostics: 64,
+			RequestExtensionBytes: 256 << 10, RequestExtensionMembers: 16,
 		},
 	}
 }
@@ -209,6 +232,10 @@ type Diagnostics []Diagnostic
 // provider state.
 type ResponseRenderContext struct {
 	PreviousResponseID string
+	// RequestEcho is a JSON object of the request members, as the client sent
+	// them, that the request format's response object repeats. The request
+	// codec writes it, and only the same format's response encoder reads it.
+	RequestEcho json.RawMessage
 }
 
 // Envelope is bounded, ephemeral wire fidelity and rendering state. It must
@@ -221,6 +248,10 @@ type Envelope struct {
 	ResponseReencodeRequired bool // Provider decorations must not be replayed to a same-format client.
 	SourceStop               string
 	ResponseRender           ResponseRenderContext
+	// OutputLimitField is the member a Chat request set its output limit with,
+	// max_tokens or max_completion_tokens, so an error about the limit names
+	// the one the client sent.
+	OutputLimitField string
 }
 
 func (envelope Envelope) CanReplay(format WireFormat, generation uint64, policy Policy, response bool) bool {
@@ -232,7 +263,7 @@ func (envelope Envelope) CanReplay(format WireFormat, generation uint64, policy 
 		if envelope.ResponseReencodeRequired {
 			return false
 		}
-		if envelope.ResponseRender.PreviousResponseID != "" {
+		if envelope.ResponseRender.PreviousResponseID != "" || len(envelope.ResponseRender.RequestEcho) > 0 {
 			return false
 		}
 		return len(envelope.Response) > 0

@@ -9,6 +9,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/tasks"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/postgres"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/projectiontrace"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/retention"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
@@ -183,6 +184,27 @@ type RequestDemandSnapshot struct {
 	RequestGeneration    uint64 `json:"request_generation"`
 }
 
+type FinalAdmissionDiagnostics struct {
+	Model                string `json:"model"`
+	RequestPart          string `json:"request_part,omitempty"`
+	Source               string `json:"source"`
+	Verdict              string `json:"verdict"`
+	PromptTokens         int    `json:"prompt_tokens,omitempty"`
+	PromptTokenBound     int    `json:"prompt_token_bound,omitempty"`
+	ReservedOutputTokens *int   `json:"reserved_output_tokens,omitempty"`
+	ContextWindow        int    `json:"context_window,omitempty"`
+	ExcludedCandidates   int    `json:"excluded_candidates,omitempty"`
+}
+
+func (a *FinalAdmissionDiagnostics) Clone() *FinalAdmissionDiagnostics {
+	if a == nil {
+		return nil
+	}
+	clone := *a
+	clone.ReservedOutputTokens = cloneIntPtr(a.ReservedOutputTokens)
+	return &clone
+}
+
 // RouteDiagnostics summarizes the final route, Router Learning protection,
 // and memory outcome in a stable replay-facing shape. Detailed per-candidate
 // learning diagnostics live in the typed Learning block.
@@ -196,6 +218,7 @@ type RouteDiagnostics struct {
 	FusionQuorum                   *FusionQuorumDiagnostics             `json:"fusion_quorum,omitempty"`
 	Looper                         *LooperDiagnostics                   `json:"looper,omitempty"`
 	PreparedDispatch               *PreparedDispatchReceipt             `json:"prepared_dispatch,omitempty"`
+	FinalAdmission                 *FinalAdmissionDiagnostics           `json:"final_admission,omitempty"`
 	OriginalModel                  string                               `json:"original_model,omitempty"`
 	ProposalModel                  string                               `json:"proposal_model,omitempty"`
 	PreviousModel                  string                               `json:"previous_model,omitempty"`
@@ -235,6 +258,7 @@ type RouteDiagnostics struct {
 	SignalErrors                   map[string]string                    `json:"signal_errors,omitempty"`
 	AppliedUnknownPolicies         map[string]string                    `json:"applied_unknown_policies,omitempty"`
 	DecisionRanking                *DecisionRanking                     `json:"decision_ranking,omitempty"`
+	Retention                      *retention.Outcome                   `json:"retention,omitempty"`
 }
 
 // DecisionRanking records how selection ordered the matched decisions,
@@ -324,6 +348,14 @@ type Record struct {
 	// ParentRequestID the client request a Looper hop was made for.
 	Agent           *AgentIdentity `json:"agent,omitempty"`
 	ParentRequestID string         `json:"parent_request_id,omitempty"`
+	// ImageCount is the images in the request's newest turn, after its last
+	// assistant message, and HistoryImageCount the images before it.
+	ImageCount        int `json:"image_count,omitempty"`
+	HistoryImageCount int `json:"history_image_count,omitempty"`
+
+	// RequestedModel is the model the client named when its listener's
+	// unserved_models routed the request as OriginalModel.
+	RequestedModel string `json:"requested_model,omitempty"`
 
 	// Guardrails
 	GuardrailsEnabled bool `json:"guardrails_enabled,omitempty"`
@@ -490,6 +522,7 @@ type Storage interface {
 	Writer
 	Reader
 	Enricher
+	ServedModelWriter
 	ReviewWriter
 	io.Closer
 }
@@ -677,6 +710,7 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 	cloned.FusionQuorum = cloneFusionQuorumDiagnostics(value.FusionQuorum)
 	cloned.SelectionTrace = value.SelectionTrace.Clone()
 	cloned.Looper = cloneLooperDiagnostics(value.Looper)
+	cloned.FinalAdmission = value.FinalAdmission.Clone()
 	if value.PreparedDispatch != nil {
 		receipt := *value.PreparedDispatch
 		cloned.PreparedDispatch = &receipt
@@ -685,6 +719,7 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
 	cloned.AppliedUnknownPolicies = cloneStringMap(value.AppliedUnknownPolicies)
+	cloned.Retention = value.Retention.Clone()
 	if value.DecisionRanking != nil {
 		ranking := *value.DecisionRanking
 		cloned.DecisionRanking = &ranking
