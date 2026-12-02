@@ -9,6 +9,8 @@ image: /img/blog/coding-agent-runs/00-hero.png
 
 import { ArticleFigure, ArticleVideo } from '@site/src/components/ArticleMedia';
 
+![Pixel art: Claude Code's Clawd and a blue Dot, each hugging a small vLLM Semantic Router logo under party bunting.](/img/blog/coding-agent-runs/hero-art.gif)
+
 **One command puts Claude Code or Codex behind vLLM Semantic Router, and every call of a task comes back as one run.** In the session behind this post, Claude Code fixed two failing tests in **15 model calls over 1 minute 32 seconds**: the main agent's turns on Claude Sonnet 5.5, an Explore subagent and four side requests on Claude Haiku 5.5, and three tool calls that waited for approval.
 
 :::tip
@@ -16,15 +18,6 @@ import { ArticleFigure, ArticleVideo } from '@site/src/components/ArticleMedia';
 :::
 
 <!-- truncate -->
-
-<ArticleFigure
-  src="/img/blog/coding-agent-runs/00-hero.png"
-  width={2400} height={1350}
-  diagram
-  alt="Follow the whole run: the 15 calls of the session in this post, drawn by start time in three lanes. The main agent's calls on Claude Sonnet 5.5, the subagent's and the housekeeping calls on Claude Haiku 5.5, and a quota check that got a 429."
->
-  The 15 calls of the session in this post, by start time and request class.
-</ArticleFigure>
 
 ## The whole run, in one view
 
