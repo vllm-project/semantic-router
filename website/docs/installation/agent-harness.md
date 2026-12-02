@@ -188,7 +188,9 @@ It then reports three checks, each on its own line:
   the line names the model that gave it.
 - `Streamed tool loop`: a streamed tool call, then the answer once its result
   goes back, as the harness sends them. A stream that ends in an error fails
-  it, and the check runs only after the basic reply passed.
+  it, and the check runs only after the basic reply passed. A model that
+  answers without calling the tool leaves the loop `not tested`, a warning
+  rather than a pass.
 
 On a failure the line says what failed in words: a key the gateway refused, no
 connection at that address, or no answer in time. Only the listener's own
@@ -260,7 +262,9 @@ line, and a failed one fails the command:
   `global.services.management_api.port`, 8080 by default, plus
   `VLLM_SR_PORT_OFFSET`, with `VSR_MGMT_TOKEN`). When `enabled: false`
   turns replay off for the review recipe, or when the model runs the command
-  without asking, it reads `not observed`, which does not fail the check.
+  without asking, it reads `not observed`, which does not fail the check. When
+  every review that appeared ended `failed`, `invalid` or `cancelled`, the
+  review model gave no verdict and the line fails.
 - `Exit`: the harness finished in time, exited with status 0, and reported no
   failed turn or error result. A run that ends any other way fails the check,
   even after the steps above passed.
@@ -1944,3 +1948,4 @@ line for each request it refused. The messages are those of Claude Code
 | The **Requests** page lost the requests from before the Router restarted. | The list answers `"count":0` right after a restart, and either `global.services.router_replay.store_backend` is `memory` or the Router logged at startup that its records `stay in memory`. | Remove `store_backend: memory` so the default `file` store keeps them, make the configuration's directory writable, or configure Postgres or Redis ([Keep records across restarts](../tutorials/plugin/router-replay#keep-records-across-restarts)). |
 | `vllm-sr connect` stops before writing anything, with `so every call would be refused`, for a gateway that presents each client's own login. | The configuration's `auth: {credential: caller}` backends name `openai` while Claude Code sends an `anthropic` login, or the reverse for Codex. For Pi the message names the provider it has no login for, such as `Pi holds no anthropic login`. | Point Claude Code at a gateway whose caller backends name `anthropic`, and Codex at one whose caller backends name `openai`. Sign Pi in with `pi auth login anthropic` or `pi auth login openai-codex`, and run connect again. |
 | `claude -p` prints `[claude-code:unrecognized_model] {"model":"vllm-sr/auto","query_source":"sdk"}` before the answer. | The answer follows. | Nothing to fix: Claude Code does not know the entrypoint's name. |
+| A spend budget refuses the call, and the turn ends at once. Claude Code: `API Error: Request rejected (429) · out of budget: the run spend budget of`, or on a Claude login `out of budget: the run spend budget of` alone. Codex: `You’ve hit your usage limit. Out of budget:`. Pi: `429: {"type":"rate_limit_error","code":"budget_exceeded","message":"out of budget:`. | The reply carries `x-vsr-budget-scope` and `x-vsr-budget-remaining`, and Replay records the call with `terminal_reason: budget_exceeded`. | Raise the limit in `global.services.budgets`, wait for a user budget's window to start again, or start a new session for a new run. See [Spend budgets](../tutorials/global/api-and-observability#spend-budgets). |

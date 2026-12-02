@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -329,6 +330,7 @@ func TestShadowDispatchCapturesBoundedExcerpt(t *testing.T) {
 
 	run := runShadowRequest(t, router, primaryModel, cfg, func(ctx *RequestContext) {
 		ctx.RouterReplayPluginConfig.PromptCapture = config.PromptCaptureRaw
+		ctx.RouterReplayPluginConfig.CaptureResponseBody = true
 	})
 	waitForShadow(t, router)
 
@@ -342,18 +344,21 @@ func TestShadowDispatchCapturesBoundedExcerpt(t *testing.T) {
 }
 
 // Only raw capture keeps generated text, so the shadow's own
-// capture.enabled stores an excerpt of its answer under raw alone:
-// under none and verified the outcome keeps its sizes and hash only.
+// capture.enabled stores an excerpt of its answer under raw alone, and not
+// when capture_response_body keeps response text out of the record: under
+// none and verified the outcome keeps its sizes and hash only.
 func TestShadowDispatchKeepsAnExcerptOnlyUnderRawCapture(t *testing.T) {
 	for _, test := range []struct {
-		mode    string
-		excerpt bool
+		mode         string
+		responseBody bool
+		excerpt      bool
 	}{
-		{config.PromptCaptureNone, false},
-		{config.PromptCaptureVerified, false},
-		{config.PromptCaptureRaw, true},
+		{config.PromptCaptureNone, true, false},
+		{config.PromptCaptureVerified, true, false},
+		{config.PromptCaptureRaw, true, true},
+		{config.PromptCaptureRaw, false, false},
 	} {
-		t.Run(test.mode, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/response_body=%v", test.mode, test.responseBody), func(t *testing.T) {
 			backend := newShadowTestBackend(t)
 			router, primaryModel := newShadowTestRouter(t, backend)
 			cfg := shadowTestPluginConfig()
@@ -361,6 +366,7 @@ func TestShadowDispatchKeepsAnExcerptOnlyUnderRawCapture(t *testing.T) {
 
 			run := runShadowRequest(t, router, primaryModel, cfg, func(ctx *RequestContext) {
 				ctx.RouterReplayPluginConfig.PromptCapture = test.mode
+				ctx.RouterReplayPluginConfig.CaptureResponseBody = test.responseBody
 			})
 			waitForShadow(t, router)
 
@@ -416,9 +422,10 @@ func TestShadowDispatchTimeoutIsBounded(t *testing.T) {
 	router, primaryModel := newShadowTestRouter(t, backend)
 	cfg := shadowTestPluginConfig()
 	cfg.Execution.Timeout = "1s"
+	prepare := configureShadowTestSpend(router, cfg)
 
 	started := time.Now()
-	run := runShadowRequest(t, router, primaryModel, cfg, nil)
+	run := runShadowRequest(t, router, primaryModel, cfg, prepare)
 	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
 		t.Fatalf("primary path waited on shadow: %v", elapsed)
 	}
@@ -427,6 +434,26 @@ func TestShadowDispatchTimeoutIsBounded(t *testing.T) {
 	outcome := singleShadowOutcome(t, run)
 	if outcome.Verdict != shadowVerdictFailed || outcome.Reason != shadowReasonTimeout {
 		t.Fatalf("outcome verdict=%q reason=%q", outcome.Verdict, outcome.Reason)
+	}
+	assertShadowEstimatedSpend(t, outcome)
+}
+
+func configureShadowTestSpend(router *OpenAIRouter, cfg *config.RouterReplayShadowConfig) func(*RequestContext) {
+	model := router.Config.ModelConfig[shadowTestModel]
+	model.Pricing = config.ModelPricing{Currency: "USD", CompletionPer1M: 1e6}
+	router.Config.ModelConfig[shadowTestModel] = model
+	limit := 2.0
+	cfg.Budget.MaxEstimatedCost = &limit
+	return func(ctx *RequestContext) {
+		ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(1)
+	}
+}
+
+func assertShadowEstimatedSpend(t *testing.T, outcome routerreplay.Outcome) {
+	t.Helper()
+	if got := outcome.Metadata; got["budget_cost_source"] != "estimate" ||
+		got["budget_estimated_cost"] != "1" || got["budget_accounted_cost"] != "1" {
+		t.Fatalf("expected estimated cost after interrupted dispatch, got %v", got)
 	}
 }
 

@@ -409,6 +409,7 @@ func newRouterServiceWithSnapshot(r *OpenAIRouter, snapshot *configsnapshot.Snap
 	rs := &RouterService{}
 	generation := newRouterGeneration(r, snapshot)
 	generation.service = rs
+	r.commitReplayFileRetention()
 	rs.current.Store(generation)
 	return rs
 }
@@ -480,6 +481,7 @@ func (rs *RouterService) Swap(r *OpenAIRouter, publish func(acquire AcquireFunc)
 
 // swapSnapshot is Swap for the router built from snapshot.
 func (rs *RouterService) swapSnapshot(r *OpenAIRouter, snapshot *configsnapshot.Snapshot, publish func(acquire AcquireFunc)) error {
+	nextResponseCache := r.responseCacheService()
 	rs.mu.Lock()
 	if rs.closed {
 		rs.mu.Unlock()
@@ -490,7 +492,12 @@ func (rs *RouterService) swapSnapshot(r *OpenAIRouter, snapshot *configsnapshot.
 	}
 	generation := newRouterGeneration(r, snapshot)
 	generation.service = rs
+	if previous := rs.current.Load(); previous != nil {
+		nextResponseCache.AdoptEpochs(previous.router.loadedResponseCacheService())
+	}
 	old := rs.current.Swap(generation)
+	r.commitReplayFileRetention()
+	r.activateReplayStores()
 	if publish != nil {
 		publish(generation.acquire)
 	}

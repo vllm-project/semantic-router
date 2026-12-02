@@ -96,7 +96,7 @@ func TestEntrypointAcceptsDeferredToolsOnlyForItsHarness(t *testing.T) {
 	reply := sendMessages(t, router, fmt.Sprintf(deferredToolSearch, "vllm-sr/claude-code"))
 	require.Nil(t, reply.GetImmediateResponse(), "Claude Code's entrypoint refused its deferred tools: %s", reply.GetImmediateResponse().GetBody())
 
-	requireRefused(t, sendMessages(t, router, fmt.Sprintf(deferredToolSearch, "vllm-sr/codex")), "Anthropic content type is unsupported")
+	requireRefused(t, sendMessages(t, router, fmt.Sprintf(deferredToolSearch, "vllm-sr/codex")), `Anthropic content type \"tool_reference\" is unsupported`)
 	requireRefused(t, sendMessages(t, router, `{"model":"vllm-sr/codex","max_tokens":64,"messages":[{"role":"user","content":"hi"}],`+
 		`"tools":[{"name":"WebFetch","input_schema":{"type":"object"},"defer_loading":true}]}`), "tools.defer_loading")
 }
@@ -108,7 +108,7 @@ func TestEmptyEntrypointListNarrowsTheGlobalLosses(t *testing.T) {
 
 	reply := sendMessages(t, router, fmt.Sprintf(deferredToolSearch, "vllm-sr/claude-code"))
 	require.Nil(t, reply.GetImmediateResponse(), "the global list no longer reached Claude Code's entrypoint")
-	requireRefused(t, sendMessages(t, router, fmt.Sprintf(deferredToolSearch, "vllm-sr/codex")), "Anthropic content type is unsupported")
+	requireRefused(t, sendMessages(t, router, fmt.Sprintf(deferredToolSearch, "vllm-sr/codex")), `Anthropic content type \"tool_reference\" is unsupported`)
 }
 
 // A Responses request names the Codex entrypoint the same way.
@@ -245,7 +245,7 @@ func TestUnservedModelTakesTheLossesOfItsRoute(t *testing.T) {
 	for route, refused := range map[string]bool{"vllm-sr/claude-code": false, "vllm-sr/codex": true} {
 		reply := sendRequest(t, router, "/v1/messages", body, &RequestContext{Headers: map[string]string{}, UnservedModelRoute: route})
 		if refused {
-			requireRefused(t, reply, "Anthropic content type is unsupported")
+			requireRefused(t, reply, `Anthropic content type \"tool_reference\" is unsupported`)
 		} else {
 			require.Nil(t, reply.GetImmediateResponse(), "%s refused: %s", route, reply.GetImmediateResponse().GetBody())
 		}

@@ -22,7 +22,7 @@ import {
 import { formatInsightsCount } from '../utils/insightsCost'
 
 import { runEventCounts } from './insightsAgentEvents'
-import { AgentEventChips } from './InsightsAgentEvents'
+import { AgentEventChips } from './InsightsAgentEvents.tsx'
 import { compactSessionId, displaySessionId } from './insightsAgentIdentity'
 import { formatLatency, useNow } from './insightsDisplayFormat'
 import {
@@ -32,7 +32,7 @@ import {
   Pager,
   RelativeTime,
 } from './InsightsDisplay'
-import { HarnessLogo } from './InsightsHarness'
+import { HarnessLogo } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo, PRIMARY_HARNESSES, sortHarnessIds } from './insightsHarness'
 import { readPage, readPageSize, writePage } from './insightsListData'
 import { ModelChip, modelText, useModelLabels } from './insightsModelLabelSupport'

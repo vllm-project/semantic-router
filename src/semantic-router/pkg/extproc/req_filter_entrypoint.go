@@ -46,7 +46,7 @@ func (r *OpenAIRouter) resolveIngressEntrypoint(body []byte, ctx *RequestContext
 	if model.Type != gjson.String {
 		return
 	}
-	name := r.unservedModelRoute(strings.TrimSpace(model.String()), ctx)
+	name := r.unservedRouteTarget(strings.TrimSpace(model.String()), ctx)
 	if entrypoint, ok := r.Config.ResolveEntrypoint(config.ChatAPI, name); ok {
 		ctx.entrypoint = &entrypoint
 	}
