@@ -43,6 +43,7 @@ const (
 
 var (
 	parseReloadConfig               = config.Parse
+	parseReloadConfigBytes          = config.ParseFileBytes
 	ensureReloadConfigModels        = modeldownload.EnsureModelsForConfig
 	buildReloadRouter               = buildOpenAIRouterFromConfig
 	buildReloadRouterSharingSignals = buildOpenAIRouterSharingSignals
@@ -663,17 +664,49 @@ func (rs *RouterService) closeRetiredGeneration(generation *routerGeneration) {
 }
 
 func (s *Server) reloadRouterFromFile(configPath string) error {
+	return s.reloadRouterFromFileRevision(configPath, nil)
+}
+
+func (s *Server) reloadRouterFromFileRevision(configPath string, expected *configFileRevision) error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
-	before, _ := os.ReadFile(configPath)
-	candidateCfg, err := parseReloadConfig(configPath)
+	parsePath := configPath
+	if expected != nil {
+		if err := expected.verify(configPath); err != nil {
+			return err
+		}
+		parsePath = expected.path
+	}
+	before, readErr := os.ReadFile(parsePath)
+	var candidateCfg *config.RouterConfig
+	var err error
+	if expected == nil {
+		candidateCfg, err = parseReloadConfig(parsePath)
+	} else {
+		if readErr != nil || documentDigest(before) != expected.digest() {
+			return errConfigReloadSuperseded
+		}
+		candidateCfg, err = parseReloadConfigBytes(before, parsePath)
+	}
 	if err != nil {
+		if expected != nil && expected.verify(configPath) != nil {
+			return errConfigReloadSuperseded
+		}
 		// Do not attribute an older parse failure to a concurrent replacement.
 		if after, readErr := os.ReadFile(configPath); readErr == nil && bytes.Equal(after, before) {
 			return s.configManager().Reject(configsnapshot.Update{
 				Origin: configsnapshot.Origin{Source: configsnapshot.SourceFile}, Document: before,
 			}, configsnapshot.Reject(configsnapshot.StageParse, configsnapshot.CodeInvalidDocument, err))
 		}
+		return err
+	}
+	if expected != nil {
+		if candidateCfg == nil || candidateCfg.DocumentHash != expected.digest() {
+			return errConfigReloadSuperseded
+		}
+		update := sourceUpdate("file", configPath, candidateCfg)
+		update.Current = func() error { return expected.verify(configPath) }
+		_, err := s.configManager().Apply(context.Background(), update)
 		return err
 	}
 
