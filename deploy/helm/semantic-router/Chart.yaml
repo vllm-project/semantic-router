@@ -10,7 +10,7 @@ version: 0.2.0
 # tools/release/check_version_contract.py enforces both. The publication
 # pipeline overrides it with the main, nightly, or release image tag attached
 # to the packaged chart.
-appVersion: "latest"
+appVersion: "v0.5.0"
 keywords:
   - semantic-router
   - llm
