@@ -601,6 +601,21 @@
         },
         "memory_model": {
           "type": "string"
+        },
+        "allow_lossy_translation": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "tool_result.is_error",
+              "messages[].role",
+              "content.file",
+              "tools.defer_loading",
+              "reasoning.signature",
+              "reasoning_budget_tokens",
+              "store"
+            ]
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,
@@ -6431,6 +6446,12 @@
           "type": "boolean"
         },
         "capture_tool_results": {
+          "type": "boolean"
+        },
+        "capture_session_name": {
+          "type": "boolean"
+        },
+        "capture_tool_names": {
           "type": "boolean"
         },
         "max_body_bytes": {
