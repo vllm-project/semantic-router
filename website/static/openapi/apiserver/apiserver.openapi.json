@@ -21578,6 +21578,45 @@
                               "decision_tier": {
                                 "type": "integer"
                               },
+                              "final_admission": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "context_window": {
+                                    "type": "integer"
+                                  },
+                                  "excluded_candidates": {
+                                    "type": "integer"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "prompt_token_bound": {
+                                    "type": "integer"
+                                  },
+                                  "prompt_tokens": {
+                                    "type": "integer"
+                                  },
+                                  "request_part": {
+                                    "type": "string"
+                                  },
+                                  "reserved_output_tokens": {
+                                    "nullable": true,
+                                    "type": "integer"
+                                  },
+                                  "source": {
+                                    "type": "string"
+                                  },
+                                  "verdict": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model",
+                                  "source",
+                                  "verdict"
+                                ]
+                              },
                               "fusion_quorum": {
                                 "nullable": true,
                                 "type": "object",
@@ -29426,6 +29465,45 @@
                         },
                         "decision_tier": {
                           "type": "integer"
+                        },
+                        "final_admission": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "context_window": {
+                              "type": "integer"
+                            },
+                            "excluded_candidates": {
+                              "type": "integer"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "prompt_token_bound": {
+                              "type": "integer"
+                            },
+                            "prompt_tokens": {
+                              "type": "integer"
+                            },
+                            "request_part": {
+                              "type": "string"
+                            },
+                            "reserved_output_tokens": {
+                              "nullable": true,
+                              "type": "integer"
+                            },
+                            "source": {
+                              "type": "string"
+                            },
+                            "verdict": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "source",
+                            "verdict"
+                          ]
                         },
                         "fusion_quorum": {
                           "nullable": true,
