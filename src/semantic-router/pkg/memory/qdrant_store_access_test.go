@@ -212,8 +212,8 @@ func newReinforcementTestStore(t *testing.T, fake *fakePointsServer) *QdrantStor
 		},
 	}
 	// Registered after startFakeQdrant's client cleanup, so LIFO order drains
-	// the reinforcement wait group before the client pool is released; a
-	// direct client.Close here raced the queued claim removal under -race.
+	// background reinforcement before the client pool is released; a direct
+	// client.Close here raced the queued claim removal under -race.
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
@@ -446,7 +446,7 @@ func TestQdrantCloseRejectsQueuedReinforcementBatch(t *testing.T) {
 
 	closeErr := make(chan error, 1)
 	go func() { closeErr <- store.Close() }()
-	require.Eventually(t, func() bool { return store.closed.Load() }, 5*time.Second, time.Millisecond,
+	require.Eventually(t, store.life.isClosed, 5*time.Second, time.Millisecond,
 		"Close must reject new batches before draining")
 
 	// Release the queued batch: it must exit on the closed store, not run
@@ -458,10 +458,10 @@ func TestQdrantCloseRejectsQueuedReinforcementBatch(t *testing.T) {
 	require.Equal(t, int64(5), fake.accessCountOf(memoryID))
 }
 
-// TestQdrantCloseWaitsForInFlightReinforcement pins the drain ordering: Close
-// must not release the client while a reinforcement is mid-flight, and the
-// access it covers must persist.
-func TestQdrantCloseWaitsForInFlightReinforcement(t *testing.T) {
+// TestQdrantCloseCancelsHeldReinforcementWrite pins that a reinforcement write
+// held in flight cannot block Close: Close cancels it within its deadline and
+// keeps the client alive until the batch returns.
+func TestQdrantCloseCancelsHeldReinforcementWrite(t *testing.T) {
 	memoryID := arbitraryIDToUUID("inflight").GetUuid()
 	gate := make(chan struct{})
 	gateEntered := make(chan struct{}, 4)
@@ -475,7 +475,6 @@ func TestQdrantCloseWaitsForInFlightReinforcement(t *testing.T) {
 			Payload: qdrant.NewValueMap(map[string]any{}),
 		}},
 		gate:        gate,
-		gateArmed:   atomic.Bool{},
 		gateEntered: gateEntered,
 	}
 	fake.gateArmed.Store(true)
@@ -484,6 +483,7 @@ func TestQdrantCloseWaitsForInFlightReinforcement(t *testing.T) {
 	fake.mu.Unlock()
 
 	store := newReinforcementTestStore(t, fake)
+	t.Cleanup(func() { close(gate) })
 
 	_, err := store.Retrieve(context.Background(), RetrieveOptions{
 		Query:  "What are the user's display preferences?",
@@ -492,20 +492,20 @@ func TestQdrantCloseWaitsForInFlightReinforcement(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Wait until the reinforcement write is parked mid-flight at the gate.
 	select {
 	case <-gateEntered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the reinforcement never reached its write")
 	}
 
+	// The write stays held for the whole Close. Close must still return well
+	// inside its 10-second wait, which it only does once the batch drained.
 	closeErr := make(chan error, 1)
 	go func() { closeErr <- store.Close() }()
-
-	// Release the write only after Close has begun: the drain must hold the
-	// client open until the in-flight reinforcement finishes.
-	close(gate)
-	require.NoError(t, <-closeErr)
-	require.Equal(t, int64(6), fake.accessCountOf(memoryID),
-		"the in-flight reinforcement must persist before the client is released")
+	select {
+	case err := <-closeErr:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("a held reinforcement write must not block Close")
+	}
 }

@@ -6,7 +6,6 @@ import (
 	"math"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,16 +27,6 @@ type QdrantStore struct {
 	// retrievalUpdateMu serializes background reinforcement read-modify-writes so
 	// concurrent retrievals of the same memory cannot move access_count backwards.
 	retrievalUpdateMu sync.Mutex
-
-	// closeMu guards the closing transition so reinforcement registration
-	// (reinforcementWG.Add) can never race Close's drain (reinforcementWG.Wait).
-	closeMu sync.Mutex
-	// closed reports the store has begun closing: new reinforcement batches are
-	// rejected and queued batches exit without touching the client.
-	closed atomic.Bool
-	// reinforcementWG tracks in-flight reinforcement batches; Close drains it
-	// before releasing the client so no batch resumes against a closed pool.
-	reinforcementWG sync.WaitGroup
 }
 
 type QdrantStoreOptions struct {
@@ -388,35 +377,11 @@ func (s *QdrantStore) Retrieve(ctx context.Context, opts RetrieveOptions) ([]*Re
 		status = "miss"
 	} else {
 		status = "hit"
-		//nolint:gosec // G118: reinforcement outlives the request by design; the
-		// batch derives its own bounded background context and registers with
-		// the store lifecycle, so Close drains it before releasing the client.
-		if s.beginReinforcement() {
-			go func() {
-				defer s.finishReinforcement()
-				s.recordRetrievalBatch(context.Background(), retrieveResultIDs(results))
-			}()
-		}
+		ids := retrieveResultIDs(results)
+		s.life.goBackground(func(ctx context.Context) { s.recordRetrievalBatch(ctx, ids) })
 	}
 	return results, nil
 }
-
-// beginReinforcement registers a background reinforcement batch with the store
-// lifecycle and reports whether the batch may start. Once closing has begun it
-// reports false, so no batch can start work against a client that is about to
-// be released. The registration happens under closeMu, which also guards the
-// closing transition, so an Add can never race the drain's Wait.
-func (s *QdrantStore) beginReinforcement() bool {
-	s.closeMu.Lock()
-	defer s.closeMu.Unlock()
-	if s.closed.Load() {
-		return false
-	}
-	s.reinforcementWG.Add(1)
-	return true
-}
-
-func (s *QdrantStore) finishReinforcement() { s.reinforcementWG.Done() }
 
 // recordRetrievalBatch updates LastAccessed and AccessCount for each retrieved
 // memory in the background. The mutex only serializes this store's own
@@ -426,16 +391,14 @@ func (s *QdrantStore) recordRetrievalBatch(parent context.Context, ids []string)
 	s.retrievalUpdateMu.Lock()
 	defer s.retrievalUpdateMu.Unlock()
 
-	// A batch queued behind this mutex can resume after Close began draining.
-	// The drain still waits for this batch (it is registered), but the client
-	// must not see any new work once closing has started.
-	if s.closed.Load() {
-		return
-	}
-
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	for _, id := range ids {
+		// Close cancels the batch, including one queued behind the mutex;
+		// stop before sending new work to the closing client.
+		if ctx.Err() != nil {
+			return
+		}
 		if err := s.recordRetrieval(ctx, id); err != nil {
 			logging.Warnf("QdrantStore.recordRetrievalBatch: id=%s: %v", id, err)
 		}
@@ -844,13 +807,7 @@ func (s *QdrantStore) CheckConnection(ctx context.Context) error {
 // Close releases the client once. The Qdrant client panics if used after its
 // own Close, so every method checks the lifecycle gate before touching it.
 func (s *QdrantStore) Close() error {
-	// Reject new reinforcement batches. Once every admitted operation has
-	// returned, drain the in-flight and queued batches and release the client.
-	s.closeMu.Lock()
-	s.closed.Store(true)
-	s.closeMu.Unlock()
 	return s.life.close("qdrant", func() error {
-		s.reinforcementWG.Wait()
 		if s.client == nil {
 			return nil
 		}
