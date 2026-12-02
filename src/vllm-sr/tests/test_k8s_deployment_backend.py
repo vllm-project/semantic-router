@@ -605,6 +605,78 @@ class TestCLITargetRouting:
 
         assert built and built[0] == "kubernetes"
 
+    @staticmethod
+    def _kubectl_logs_argv(monkeypatch, arguments: list[str]) -> list[str]:
+        calls: list[list[str]] = []
+
+        def run(cmd, **_kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+        monkeypatch.setattr(subprocess, "run", run)
+
+        result = CliRunner().invoke(
+            main, ["logs", "router", "--target", "kubernetes", *arguments]
+        )
+
+        assert result.exit_code == 0, result.output
+        (argv,) = calls
+        return argv
+
+    def test_logs_follow_passes_the_stream_limit_to_kubectl(self, monkeypatch):
+        # Six Router Pods are one stream more than kubectl follows (#7709).
+        argv = self._kubectl_logs_argv(
+            monkeypatch, ["--namespace", "sr", "--follow", "--max-log-requests", "6"]
+        )
+
+        assert argv == [
+            "kubectl",
+            "logs",
+            "-l",
+            "app.kubernetes.io/instance=semantic-router,"
+            "app.kubernetes.io/component=router",
+            "--namespace",
+            "sr",
+            "--all-containers",
+            "--tail=200",
+            "--follow",
+            "--max-log-requests=6",
+        ]
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [["--follow"], ["--max-log-requests", "6"]],
+        ids=["follow-without-a-limit", "limit-without-follow"],
+    )
+    def test_logs_leave_the_kubectl_stream_limit_alone(self, monkeypatch, arguments):
+        argv = self._kubectl_logs_argv(monkeypatch, arguments)
+
+        assert not [arg for arg in argv if arg.startswith("--max-log-requests")]
+
+    def test_logs_reject_a_stream_limit_below_one(self):
+        result = CliRunner().invoke(
+            main,
+            ["logs", "router", "--target", "kubernetes", "--max-log-requests", "0"],
+        )
+
+        assert result.exit_code == 2
+        assert "Invalid value for '--max-log-requests'" in result.output
+
+    def test_docker_logs_accept_the_stream_limit(self, monkeypatch):
+        shown = []
+        monkeypatch.setattr(
+            "cli.container_backend.show_logs",
+            lambda service, follow=False: shown.append((service, follow)),
+        )
+
+        result = CliRunner().invoke(
+            main, ["logs", "router", "--follow", "--max-log-requests", "6"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert shown == [("router", True)]
+
     def test_k8s_runtime_mode_flags_reach_backend(self, monkeypatch, tmp_path):
         captured = {}
         config_path = tmp_path / "config.yaml"

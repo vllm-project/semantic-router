@@ -530,7 +530,12 @@ class K8sBackend:
         )
         success("Helm release uninstalled")
 
-    def logs(self, service: str, follow: bool = False) -> None:
+    def logs(
+        self,
+        service: str,
+        follow: bool = False,
+        max_log_requests: int | None = None,
+    ) -> None:
         self._require_tool("kubectl")
 
         label = self._label_for_service(service)
@@ -546,6 +551,10 @@ class K8sBackend:
         ]
         if follow:
             cmd.append("--follow")
+            # kubectl follows at most five streams for a selector unless told
+            # otherwise, and a scaled-out release has more Pods than that.
+            if max_log_requests is not None:
+                cmd.append(f"--max-log-requests={max_log_requests}")
 
         log.info(f"Streaming {service} logs from Kubernetes ...")
         try:
