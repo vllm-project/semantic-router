@@ -420,28 +420,7 @@ and rollbacks that change `global.services.observability.tracing` return
 `409 RESTART_REQUIRED` without persisting the candidate. Apply those changes
 through the deployment workflow and restart the Router.
 
-## Manage knowledge bases and stored data
-
-Knowledge-base configuration:
-
-| Method | Path | Use |
-| --- | --- | --- |
-| `GET`, `POST` | `/api/v1/storage/knowledge-bases` | List or create managed knowledge bases |
-| `GET`, `PUT`, `DELETE` | `/api/v1/storage/knowledge-bases/{name}` | Read, update, or delete one knowledge base |
-| `GET` | `/api/v1/storage/knowledge-bases/{name}/map/metadata` | Read generated map metadata |
-| `GET` | `/api/v1/storage/knowledge-bases/{name}/map/data.ndjson` | Stream map data as NDJSON |
-
-In a router process, create, update, and delete persist a candidate and return
-`202` with `activation_status: pending` and `generated_runtime_hash` while the
-replacement generation prepares. Poll `/api/v1/config/hash` until
-`active_runtime_hash` matches that candidate, or stop on `activation_status: failed` and inspect `activation`. A failure already observed at mutation time
-returns `503` with the persisted candidate's activation detail. A second KB mutation while pending
-returns `409` with `CONFIG_ACTIVATION_PENDING` and does not overwrite it.
-Updates use independent asset revision paths; deletion removes the candidate
-config entry while retaining files needed by old and rollback generations.
-Old revisions require offline cleanup after their configuration references
-have been retired. Standalone API servers report `activation_status: unknown`
-with their normal success status because no router generation registry is present.
+## Manage stored data
 
 Router-managed storage and memory:
 

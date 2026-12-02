@@ -507,6 +507,27 @@ def test_codex_findings_cover_only_the_models_the_entrypoint_reaches():
     assert not signature("vllm-sr/chat")
 
 
+def test_codex_findings_name_only_the_entrypoints_own_decisions():
+    doc = _router()
+    doc["providers"]["models"].append({"name": "c", "api_format": "openai"})
+    doc["recipes"] = [
+        {"name": "agent", "decisions": [{"name": "d", "modelRefs": [{"model": "m"}]}]},
+        {
+            "name": "chat",
+            "decisions": [{"name": "e", "modelRefs": [{"model": "c"}, {"model": "m"}]}],
+        },
+    ]
+    doc["entrypoints"] = [
+        {"model_names": ["vllm-sr/auto"], "recipe": "agent", "default": True},
+        {"model_names": ["vllm-sr/chat"], "recipe": "chat"},
+    ]
+    # m is reachable from vllm-sr/chat, but decision d belongs to another recipe
+    found = " ".join(
+        f.need for f in rc.check_router_config(doc, "codex", "vllm-sr/chat")
+    )
+    assert "decision e" in found and "decision d" not in found
+
+
 def test_a_preview_cuts_a_long_line_short():
     shown = hc.hide_secrets('{"base_instructions": "' + "x" * 5000 + '"}\n')
     assert shown.endswith("... (4,865 more characters)\n")
@@ -757,7 +778,7 @@ def test_probe_answers_every_tool_call_and_says_when_none_came(gateway):
         }
     ]
     loop = rc.probe_gateway(url, "codex", "m", "t")[1]
-    assert loop.ok and "loop was not tested" in loop.detail
+    assert loop.ok and not loop.tested and "loop was not tested" in loop.detail
 
 
 def test_cli_dry_run_writes_nothing_and_hides_the_key(tmp_path, gateway, monkeypatch):
@@ -2775,6 +2796,22 @@ REVIEW_DOC = {
         for name, model in [("main", "session"), ("review", "reviewer")]
     ],
 }
+
+
+def test_an_approval_review_that_gave_no_verdict_fails_the_row(monkeypatch):
+    hk = importlib.import_module("cli.harness_check")
+    after = {"old": "completed", "r1": "failed", "r2": "invalid"}
+    monkeypatch.setattr(hk, "_reviews", lambda url, model: (after, ""))
+    row = hk._review_row("http://m", "vllm-sr/review", ({"old": "completed"}, ""))
+    assert row.state == "failed" and "failed, invalid" in row.detail
+    after["r2"] = "completed"
+    row = hk._review_row("http://m", "vllm-sr/review", ({"old": "completed"}, ""))
+    assert row.state == "ok"
+
+
+def test_a_tool_that_did_not_run_names_no_empty_reason():
+    hk = importlib.import_module("cli.harness_check")
+    assert hk._tool_row(True, False, False, None).detail == f"{hk.COMMAND} did not run"
 
 
 def test_check_sees_codex_send_its_approval_review_to_the_review_entrypoint(
