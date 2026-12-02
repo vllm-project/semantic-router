@@ -61,6 +61,15 @@ func (s *ToolEventStore) setLimits(maxEvents int, ttl time.Duration) {
 	s.max, s.ttl = max(maxEvents, 1), ttl
 }
 
+// SetLimits gives a shared store the limits of the generation that serves
+// now. Opening the store does not change a shared one's, so a reload that is
+// rejected leaves them as they were.
+func (s *ToolEventStore) SetLimits(maxEvents int, ttl time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setLimits(maxEvents, ttl)
+}
+
 // Add keeps the events, each merged into the one already kept for its
 // session and call: a later report fills in or replaces what it carries.
 func (s *ToolEventStore) Add(events []ToolEvent) error {
@@ -182,9 +191,6 @@ func OpenToolEventStore(path string, maxEvents int, ttl time.Duration) (*ToolEve
 	openToolEventStores.Lock()
 	defer openToolEventStores.Unlock()
 	if store := openToolEventStores.byPath[path]; store != nil {
-		store.mu.Lock()
-		store.setLimits(maxEvents, ttl)
-		store.mu.Unlock()
 		store.refs++
 		return store, nil
 	}

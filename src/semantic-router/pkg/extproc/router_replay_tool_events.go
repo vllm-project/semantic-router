@@ -30,10 +30,7 @@ func openReplayToolEvents(cfg *config.RouterConfig, recorder *routerreplay.Recor
 	if recorder == nil && len(recorders) == 0 {
 		return nil
 	}
-	ttl := replayToolEventMaxAge
-	if cfg.RouterReplay.TTLSeconds > 0 {
-		ttl = time.Duration(cfg.RouterReplay.TTLSeconds) * time.Second
-	}
+	ttl := replayToolEventTTL(cfg)
 	path := ""
 	if records, ok := replayFilePath(recorder); ok {
 		path = filepath.Join(filepath.Dir(records), "router-tool-events.jsonl")
@@ -47,6 +44,23 @@ func openReplayToolEvents(cfg *config.RouterConfig, recorder *routerreplay.Recor
 	logging.Warnf("Router replay cannot keep tool events in %s (%v); they stay in memory and are lost on restart.", path, err)
 	events, _ = store.OpenToolEventStore("", replayToolEventLimit, ttl)
 	return events
+}
+
+// replayToolEventTTL is how long tool events are kept: the records' TTL, or
+// replayToolEventMaxAge where the records have none.
+func replayToolEventTTL(cfg *config.RouterConfig) time.Duration {
+	if cfg != nil && cfg.RouterReplay.TTLSeconds > 0 {
+		return time.Duration(cfg.RouterReplay.TTLSeconds) * time.Second
+	}
+	return replayToolEventMaxAge
+}
+
+// activateReplayToolEvents gives the tool event store a generation shares
+// with the one it replaces the generation's TTL, once it serves.
+func (r *OpenAIRouter) activateReplayToolEvents() {
+	if r != nil && r.toolEvents != nil {
+		r.toolEvents.SetLimits(replayToolEventLimit, replayToolEventTTL(r.Config))
+	}
 }
 
 // useReplayToolEvents opens the generation's tool events beside its replay

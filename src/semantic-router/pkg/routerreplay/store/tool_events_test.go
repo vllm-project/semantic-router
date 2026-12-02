@@ -102,3 +102,29 @@ func TestToolEventFileKeepsEventsAcrossReopen(t *testing.T) {
 		t.Fatal("an event past the TTL came back")
 	}
 }
+
+// A reload's candidate shares the serving generation's store, and a rejected
+// candidate must leave it as it was: opening the store again does not change
+// its limits.
+func TestSharedToolEventStoreKeepsItsLimitsUntilActivated(t *testing.T) {
+	serving, err := OpenToolEventStore("", 10, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serving.Close()
+	candidate, err := OpenToolEventStore("", 5, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer candidate.Close()
+	if candidate != serving {
+		t.Fatal("the candidate opened a store of its own")
+	}
+	if serving.max != 10 || serving.ttl != time.Hour {
+		t.Fatalf("opening the candidate changed the serving limits to %d, %s", serving.max, serving.ttl)
+	}
+	candidate.SetLimits(5, time.Second)
+	if serving.max != 5 || serving.ttl != time.Second {
+		t.Fatalf("the serving candidate's limits are %d, %s", serving.max, serving.ttl)
+	}
+}

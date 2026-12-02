@@ -182,3 +182,24 @@ func TestReplayRunCountsFailuresAsThePluginReported(t *testing.T) {
 	require.Equal(t, 2, runs.Data[0].Outcome.ToolFailures)
 	require.Equal(t, map[string]int{routerreplay.RunMarkerToolLoop: 1, routerreplay.RunMarkerToolFailure: 1}, runs.Data[0].Events)
 }
+
+// A reload's candidate shares the tool events of the generation it would
+// replace. Its TTL holds only once it serves, as the memory store's
+// max_records does, so a reload that is rejected drops nothing.
+func TestToolEventTTLChangesOnlyWithTheServingGeneration(t *testing.T) {
+	recorder := routerreplay.NewRecorder(store.NewMemoryStore(10, 0))
+	generation := func(ttl int) *OpenAIRouter {
+		router := &OpenAIRouter{Config: &config.RouterConfig{RouterReplay: config.RouterReplayConfig{TTLSeconds: ttl}}}
+		router.toolEvents = openReplayToolEvents(router.Config, recorder, nil)
+		t.Cleanup(func() { _ = router.toolEvents.Close() })
+		return router
+	}
+	serving := generation(3600)
+	require.NoError(t, serving.RecordToolEvents([]store.ToolEvent{{
+		SessionID: "s", ToolCallID: "c", Tool: "Bash", Status: store.ToolEventSucceeded, ReceivedAt: time.Now().Add(-2 * time.Minute),
+	}}))
+	candidate := generation(60)
+	require.Len(t, serving.toolEvents.Session("s"), 1, "a candidate that does not serve changes nothing")
+	candidate.activateReplayStores()
+	require.Empty(t, serving.toolEvents.Session("s"), "the candidate's TTL holds once it serves")
+}
