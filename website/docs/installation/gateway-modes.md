@@ -48,12 +48,18 @@ See the [release note](../release-notes/standalone-mode).
 
 - **Listeners:** a standalone Router needs at least one, and a config without
   any fails `vllm-sr config validate` as it fails the start. Each entry of
-  `listeners` is served with HTTP/1.1 and HTTP/2
-  (h2c in cleartext). Its `timeout` bounds reading a request, so a client that
-  stops sending its body gets 408, and how long an idle connection stays open;
-  it does not bound a response the backend is still streaming. A request body
-  is limited to 500 MiB and a listener to 50,000 connections, the limits of the
-  Envoy template.
+  `listeners` is served with HTTP/1.1 and HTTP/2 on cleartext listeners. Two
+  cleartext HTTP/2 handshakes are accepted: prior knowledge (the client speaks
+  HTTP/2 from the first byte) and `Upgrade: h2c`, where an HTTP/1.1 request
+  receives `101 Switching Protocols` before the connection becomes HTTP/2.
+  Both are logged as HTTP/2 in the access log. Clients such as `nghttp
+  --upgrade` that require the `101` response depend on the Upgrade path;
+  they can instead use prior-knowledge HTTP/2, HTTP/1.1, or TLS with ALPN if an
+  intermediary does not forward the upgrade. Its `timeout` bounds reading a
+  request, so a client that stops sending its body gets 408, and how long an
+  idle connection stays open; it does not bound a response the backend is
+  still streaming. A request body is limited to 500 MiB and a listener to
+  50,000 connections, the limits of the Envoy template.
 - **API keys:** with `api_keys` or `api_key_files` set, a client sends one of
   them as `Authorization: Bearer <key>` or `api-key: <key>`; other requests get
   an OpenAI-style 401. The key is removed before the request reaches a
@@ -296,45 +302,6 @@ it evaluates.
 Token-bucket rate limiting, mTLS, JWT or OIDC, and advanced route matching are
 planned for standalone mode. Until then they need Envoy.
 :::
-
-### Listener APIs behind Envoy
-
-In both modes, a listener's `apis` decide which request paths it serves, and the
-Router matches them against the path the client sent. With `--gateway extproc`,
-it does so when it reads the request headers, before it sets the provider's
-path. A Messages client is served by a Chat Completions model, and a path the
-listener does not serve answers `404` with the same `detail` as in standalone
-mode. An API's `models` allow-list is still served in standalone mode only; see
-[Model allow-list](#model-allow-list).
-
-The Router learns the listener from the `x-vsr-listener` request header. The
-Envoy listener the CLI generates sets it to the listener's `name` ahead of
-ext_proc, replacing any value a client sends, and removes it before the request
-goes upstream. An Envoy you configure yourself gets the listener's `apis` only
-when a filter ahead of ext_proc sets the header the same way:
-
-```yaml
-- name: name-listener
-  typed_config:
-    "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
-    mutations:
-      request_mutations:
-      - append:
-          header:
-            key: x-vsr-listener
-            value: claude   # the listener's name in the Router's config
-          append_action: OVERWRITE_IF_EXISTS_OR_ADD
-```
-
-Without it, the Router applies no listener's `apis`, and a client can name a
-listener itself. A name the Router's configuration does not have answers
-`503`. Standalone mode ignores the header.
-
-The header name is reserved. Configuration rejects `x-vsr-listener` as an
-identity header (`global.services.authz.identity.user_id_header` or
-`user_groups_header`) and as the delegated credential `header`: the generated
-listener removes a client's copy of those headers, which would remove the
-listener's name too.
 
 ## Targets and platforms
 
