@@ -1,5 +1,11 @@
 version: v0.5
 
+# Optional operator-chosen tag of this config, e.g. a git tag or a counter
+# kept by deploy tooling. Unrelated to the schema version above and to the
+# Router's release. Reported by GET /api/v1/config/hash (active_tag) and
+# the x-vsr-config-tag response header.
+tag: reference-2026.12.1
+
 # Optional operator-owned benchmark definitions, versioned index DAGs, and
 # model-linked measurements live together under evaluation.
 

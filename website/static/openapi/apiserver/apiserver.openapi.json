@@ -511,6 +511,12 @@
                   "type": "string"
                 }
               },
+              "x-vsr-config-tag": {
+                "description": "Operator-chosen tag (top-level `tag`) of the document the serving configuration snapshot was compiled from; omitted when it sets none.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "x-vsr-config-version": {
                 "description": "Version of the configuration snapshot that serves; it can trail the persisted document while an update activates or after one is rejected.",
                 "schema": {
@@ -2625,6 +2631,9 @@
                       "type": "string"
                     },
                     "active_runtime_hash": {
+                      "type": "string"
+                    },
+                    "active_tag": {
                       "type": "string"
                     },
                     "active_version": {
