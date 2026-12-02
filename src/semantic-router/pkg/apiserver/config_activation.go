@@ -124,14 +124,30 @@ func (s *ClassificationAPIServer) setActiveConfigHeaders(w http.ResponseWriter) 
 	}
 }
 
-// activeConfigTag is the operator-chosen tag of the document that
-// serves the given hash, "" when another document serves or it sets none.
-func (s *ClassificationAPIServer) activeConfigTag(hash string) string {
-	snapshot := s.activeConfigSnapshot()
-	if snapshot == nil || hash == "" || snapshot.Hash() != hash {
-		return ""
+// activeConfigIdentity names the config that serves: its document hash and,
+// when the configuration lifecycle compiled it, that snapshot's version and
+// operator tag. All three come from one published generation, so a reload
+// between reads cannot pair a hash with another generation's version or tag.
+type activeConfigIdentity struct {
+	hash    string
+	version uint64
+	tag     string
+}
+
+func (s *ClassificationAPIServer) activeConfigIdentity() activeConfigIdentity {
+	if s == nil || s.runtimeRegistry == nil {
+		return activeConfigIdentity{hash: s.activeConfigDocumentHash()}
 	}
-	return snapshotTag(snapshot)
+	cfg, snapshot := s.runtimeRegistry.ActiveConfig()
+	if cfg == nil {
+		return activeConfigIdentity{}
+	}
+	identity := activeConfigIdentity{hash: cfg.DocumentHash}
+	if snapshot != nil && identity.hash != "" && snapshot.Hash() == identity.hash {
+		identity.version = snapshot.Version()
+		identity.tag = snapshotTag(snapshot)
+	}
+	return identity
 }
 
 func snapshotTag(snapshot *configsnapshot.Snapshot) string {

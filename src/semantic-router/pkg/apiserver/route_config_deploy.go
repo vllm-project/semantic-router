@@ -581,7 +581,8 @@ func (s *ClassificationAPIServer) handleConfigHash(w http.ResponseWriter, _ *htt
 		return
 	}
 
-	activeHash := s.activeConfigDocumentHash()
+	active := s.activeConfigIdentity()
+	activeHash := active.hash
 	status := s.configActivationStatus(runtimeHash, activeHash)
 	if kubernetesTarget && status != "active" {
 		// A mismatch here can never resolve by polling: the ConfigMap write
@@ -592,8 +593,8 @@ func (s *ClassificationAPIServer) handleConfigHash(w http.ResponseWriter, _ *htt
 		SourceConfigHash:     sourceHash,
 		GeneratedRuntimeHash: runtimeHash,
 		ActiveRuntimeHash:    activeHash,
-		ActiveVersion:        s.activeConfigVersion(activeHash),
-		ActiveTag:            s.activeConfigTag(activeHash),
+		ActiveVersion:        active.version,
+		ActiveTag:            active.tag,
 		ActivationStatus:     status,
 		Activation:           s.configActivation(runtimeHash),
 		LastRejection:        s.lastConfigRejection(),
