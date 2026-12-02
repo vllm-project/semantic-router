@@ -42,6 +42,9 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 		"search_results":                                         wire.hasSearchResults(),
 	}, "response request metadata is not model output")
 	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, wire.vllmServingMetadata(), vllmServingMetadataReason)
+	if vllmMetadataPresent(wire.Stats) {
+		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIChatV1, "stats", lmStudioStatsReason)
+	}
 	if wire.hasTimeInfo() {
 		// A same-format response replays the original bytes, so unlike the
 		// shared family message this reason also states what the client sees.
