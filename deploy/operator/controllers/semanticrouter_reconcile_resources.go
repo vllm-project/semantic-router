@@ -282,10 +282,23 @@ func (r *SemanticRouterReconciler) reconcileHPA(ctx context.Context, sr *vllmv1a
 		return err
 	}
 
+	// An HPA with this name may be managed by someone else. The disabled
+	// branch already leaves foreign HPAs alone; do the same here so enabling
+	// autoscaling cannot repoint an externally managed HPA at our Deployment
+	// (issue #7889).
+	if !metav1.IsControlledBy(found, sr) {
+		return nil
+	}
+
 	if !reflect.DeepEqual(found.Spec, hpa.Spec) {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			if err := r.Get(ctx, types.NamespacedName{Name: hpa.Name, Namespace: hpa.Namespace}, found); err != nil {
 				return err
+			}
+			// The object may have been replaced between the Get above and this
+			// fresh read. Check ownership again before replacing its spec.
+			if !metav1.IsControlledBy(found, sr) {
+				return nil
 			}
 			found.Spec = hpa.Spec
 			return r.Update(ctx, found)
