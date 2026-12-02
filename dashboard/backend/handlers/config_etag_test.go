@@ -56,8 +56,8 @@ func TestUpdateConfigHandlerRejectsStaleSnapshot(t *testing.T) {
 	}
 
 	var result map[string]any
-	if err := json.Unmarshal(secondW.Body.Bytes(), &result); err != nil {
-		t.Fatalf("conflict response is not JSON: %v", err)
+	if decodeErr := json.Unmarshal(secondW.Body.Bytes(), &result); decodeErr != nil {
+		t.Fatalf("conflict response is not JSON: %v", decodeErr)
 	}
 	if result["error"] != "config_conflict" {
 		t.Errorf("conflict error = %v, want config_conflict", result["error"])

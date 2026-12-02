@@ -123,11 +123,11 @@ func UpdateConfigHandler(configPath string, readonlyMode bool, configDir string)
 		if !configETagMatches(r.Header.Get("If-Match"), existingData) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
-			if err := writeYAMLTaggedJSON(w, map[string]string{
+			if writeErr := writeYAMLTaggedJSON(w, map[string]string{
 				"error":   "config_conflict",
 				"message": "The configuration changed since it was loaded. Reload before saving again.",
-			}); err != nil {
-				log.Printf("Error encoding conflict response: %v", err)
+			}); writeErr != nil {
+				log.Printf("Error encoding conflict response: %v", writeErr)
 			}
 			return
 		}
