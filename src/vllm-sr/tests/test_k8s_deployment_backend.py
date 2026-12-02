@@ -158,7 +158,7 @@ class TestK8sBackend:
             "cli.k8s_backend.translate_config_to_helm_values", lambda *_a, **_kw: {}
         )
         monkeypatch.setattr(backend, "_ensure_namespace", lambda: None)
-        monkeypatch.setattr(backend, "_current_release_env_secret_refs", lambda: set())
+        monkeypatch.setattr(backend, "_current_release_env_secret_refs", set)
         monkeypatch.setattr(backend, "_list_managed_env_secrets", lambda: [])
         monkeypatch.setattr(backend, "_verify_committed_env_secret", lambda *_a: None)
         monkeypatch.setattr(
@@ -168,7 +168,7 @@ class TestK8sBackend:
         monkeypatch.setattr(backend, "_log_k8s_summary", lambda *_a: None)
 
         captured_cmds: list[list[str]] = []
-        monkeypatch.setattr(backend, "_run", lambda cmd: captured_cmds.append(cmd))
+        monkeypatch.setattr(backend, "_run", captured_cmds.append)
 
         backend.deploy(config_file=str(config), startup_timeout=startup_timeout)
 
