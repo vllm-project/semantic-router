@@ -18,13 +18,13 @@ import click
 import yaml
 
 from cli import harness_check as hk
-from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
 from cli import harness_connect as hc
 from cli import harness_pi as hp
 from cli import harness_router_check as rc
 from cli import harness_session as hs
 from cli.chat_client import resolve_chat_base_url
 from cli.commands import runtime
+from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
 from cli.runtime_management_config import _configured_management_port
 from cli.runtime_stack import resolve_runtime_stack
 from cli.terminal import echo, fields, heading, output_width, success, warning
