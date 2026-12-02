@@ -1137,6 +1137,8 @@ placeholders before the first layer, and the head (`Linear`, exact `GELU`,
 `LayerNorm`, `Linear`) reads each option's mean final hidden state, in FP32 on
 every device. A request with more images than the task's `max_images`, the
 state's assets included, fails with `image_count` before any image is decoded.
+On a CPU the answers equal a stock-Transformers reference bit for bit
+([record](records/vela3v-parity.md)).
 
 ### 8.8 Vela 3.0 d3 sizes (`vela3_d3`)
 
