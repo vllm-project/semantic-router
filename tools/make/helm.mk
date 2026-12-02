@@ -177,6 +177,7 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_service_ports.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_data_volume.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_router_hpa_selector.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_key_secret.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_dashboard_management.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_grafana_live.py -v

@@ -542,6 +542,26 @@ Managed knowledge base assets need a writable, persistent directory in
 addition to the YAML document; their mutation API returns
 `KB_ASSET_STORAGE_READ_ONLY` on ConfigMap-backed deployments.
 
+### Router selector migration
+
+The Router Deployment now includes `app.kubernetes.io/component: router` in
+its selector so autoscaling uses only Router Pods. Kubernetes makes Deployment
+selectors immutable. Upgrading a release with the previous selector requires
+a one-time Deployment replacement. Plan a maintenance window and confirm that
+the release's Router Pods and ReplicaSets already carry the component label.
+Orphan the old Router Deployment and immediately upgrade the same Helm
+release. The new Deployment can adopt the matching ReplicaSets, and the
+Service, Dashboard Deployment, and PVCs retain their names.
+
+```sh
+kubectl -n <namespace> delete deployment <router-deployment> --cascade=orphan
+helm upgrade <release> <chart> --namespace <namespace> --reuse-values --wait
+```
+
+After the upgrade, check that the Router Deployment is available, its selector
+includes the component label, and the HPA targets that Deployment. Rolling
+back across the selector change also requires replacing the Router Deployment.
+
 ### Router data directory
 
 The Router's root filesystem is read-only. Besides `/tmp` and the model volume
