@@ -214,9 +214,7 @@ class K8sBackend:
         self._require_tool("kubectl")
         if startup_timeout is not None:
             validate_startup_timeout(startup_timeout)
-        helm_timeout_seconds = (
-            startup_timeout if startup_timeout is not None else 3600
-        )
+        helm_timeout_seconds = startup_timeout if startup_timeout is not None else 3600
 
         print_vllm_logo()
         log.info("Deploying vLLM Semantic Router to Kubernetes")

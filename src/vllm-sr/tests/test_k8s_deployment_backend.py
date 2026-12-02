@@ -161,8 +161,11 @@ class TestK8sBackend:
         monkeypatch.setattr(backend, "_current_release_env_secret_refs", lambda: set())
         monkeypatch.setattr(backend, "_list_managed_env_secrets", lambda: [])
         monkeypatch.setattr(backend, "_verify_committed_env_secret", lambda *_a: None)
-        monkeypatch.setattr(backend, "_cleanup_obsolete_env_secrets", lambda **_kw: None)
+        monkeypatch.setattr(
+            backend, "_cleanup_obsolete_env_secrets", lambda **_kw: None
+        )
         monkeypatch.setattr(backend, "_wait_for_pods", lambda *_a: None)
+        monkeypatch.setattr(backend, "_log_k8s_summary", lambda *_a: None)
 
         captured_cmds: list[list[str]] = []
         monkeypatch.setattr(backend, "_run", lambda cmd: captured_cmds.append(cmd))
