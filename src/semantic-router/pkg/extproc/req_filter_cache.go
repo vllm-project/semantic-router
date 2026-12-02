@@ -174,9 +174,10 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 }
 
 // Version guard behavior separately from its configuration. Earlier routers
-// omitted tool arguments from the answer they inspected, then read only the
-// first choice.
-const responseGuardCacheRevision = "assistant-every-choice-v1"
+// omitted tool arguments from the answer they inspected, then ignored rules'
+// coverage of tool results in the grounding context, then read only the first
+// choice.
+const responseGuardCacheRevision = "every-choice-v3"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))
@@ -199,8 +200,8 @@ func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentit
 			epoch = value
 		}
 	}
-	// An entry is served only under the response_guard that passed it:
-	// adding or changing the request's guard starts a new partition.
+	// A cached response belongs to the guard config and evaluation revision
+	// that passed it. Bump the revision when guard behavior changes.
 	if guard != nil {
 		if value, err := cache.FingerprintValue(guard); err == nil {
 			epoch = cache.CombineFingerprints(epoch, responseGuardCacheRevision, value)
@@ -293,6 +294,10 @@ func (r *OpenAIRouter) performCacheLookup(
 		tracing.RecordError(span, "cache_lookup_failed")
 		tracing.EndPluginSpan(span, "error", lookupTime, "lookup_failed")
 	} else if found {
+		if refusal := r.checkFinalModelRateLimit(ctx, ctx.CacheSelectedModel); refusal != nil {
+			tracing.EndPluginSpan(span, "success", lookupTime, "rate_limited")
+			return refusal, true
+		}
 		ctx.VSRCacheHit = true
 		ctx.VSRCacheSimilarity = lookupResult.Similarity
 		ctx.VSRCacheHitKind = string(lookupResult.HitKind)
