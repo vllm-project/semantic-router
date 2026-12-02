@@ -29,6 +29,7 @@ prescribe a work loop, or decide when the task is complete.
 - `src/semantic-router/`: Go router, ExtProc runtime, routing, and APIs
 - `src/vllm-sr/`: Python CLI and local stack orchestration
 - `src/model-runtime/`: model runtime that serves every model the router uses
+- `src/agent-harness/`: agent harness plugins: the decision model in Claude Code and Codex, the gateway's models in VS Code
 - `config/`: canonical configuration, fragments, schemas, and recipes
 - `dashboard/`: React frontend and Go management backend
 - `deploy/`: deployment artifacts and operator
@@ -47,7 +48,7 @@ Go commands against that module's dependencies.
 
 - Use the existing `vllm-sr serve` local-image flow for local runtime behavior.
 - Keep steady-state configuration canonical. The public document is
-  `version/listeners/providers/evaluation/routing/entrypoints/recipes/global`;
+  `version/listeners/providers/evaluation/entrypoints/recipes/global`;
   legacy layouts belong in explicit migration tooling, not the runtime parser.
 - A behavior-visible routing, startup, config, Docker, CLI, or API change needs
   an appropriate integration or E2E assertion. Pure refactors do not.

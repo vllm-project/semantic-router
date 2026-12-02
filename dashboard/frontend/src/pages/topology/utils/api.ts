@@ -1,12 +1,24 @@
 // topology/utils/api.ts - API calls for topology
 
-import { TestQueryResult, MatchedSignal, SignalType, EvaluatedRule, ConfigData, TestQueryMode } from '../types'
+import type { PreviewOptions } from '../previewRequest'
+import {
+  TestQueryResult,
+  MatchedSignal,
+  SignalType,
+  EvaluatedRule,
+  ConfigData,
+  TestQueryMode,
+} from '../types'
+import { withRoutingView } from '../../configPageCanonicalLayout'
 
 /**
  * Backend API response format for test-query
  */
 interface TestQueryResponse {
   query: string
+  requestedModel?: string
+  recipe?: string
+  algorithm?: string
   mode: 'simulate' | 'dry-run'
   matchedSignals?: Array<{
     type: string
@@ -46,23 +58,22 @@ interface TestQueryResponse {
   selectionReason?: string
   routingLatency?: number
   warning?: string
-  isFallbackDecision?: boolean  // True if matched decision is a system fallback
-  fallbackReason?: string       // Reason for fallback
+  isFallbackDecision?: boolean // True if matched decision is a system fallback
+  fallbackReason?: string // Reason for fallback
 }
 
 /** Call the live router; failed previews remain failed previews. */
 export async function testQueryDryRun(
   query: string,
   model?: string,
+  options: PreviewOptions = {},
+  signal?: AbortSignal,
 ): Promise<TestQueryResult> {
-  return requestTestQuery(query, 'dry-run', model)
+  return requestTestQuery(query, 'dry-run', model, options, signal)
 }
 
 /** Explicit simulation requests never substitute for live verification. */
-export async function testQuerySimulate(
-  query: string,
-  model?: string,
-): Promise<TestQueryResult> {
+export async function testQuerySimulate(query: string, model?: string): Promise<TestQueryResult> {
   return requestTestQuery(query, 'simulate', model)
 }
 
@@ -70,11 +81,14 @@ async function requestTestQuery(
   query: string,
   mode: TestQueryMode,
   model?: string,
+  options: PreviewOptions = {},
+  signal?: AbortSignal,
 ): Promise<TestQueryResult> {
   const response = await fetch('/api/topology/test-query', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, mode, model }),
+    body: JSON.stringify({ ...options, query, mode, model }),
+    signal,
   })
   let data: TestQueryResponse
   try {
@@ -88,6 +102,9 @@ async function requestTestQuery(
 
   return {
     query: data.query,
+    requestedModel: data.requestedModel,
+    recipe: data.recipe,
+    algorithm: data.algorithm,
     mode: data.mode,
     isAccurate: response.ok && data.isAccurate === true,
     matchedSignals: convertSignals(data.matchedSignals),
@@ -108,7 +125,9 @@ async function requestTestQuery(
     selectionMethod: data.selectionMethod,
     selectionReason: data.selectionReason,
     routingLatency: data.routingLatency,
-    warning: data.warning || (!response.ok ? `Router preview failed (HTTP ${response.status})` : undefined),
+    warning:
+      data.warning ||
+      (!response.ok ? `Router preview failed (HTTP ${response.status})` : undefined),
     isFallbackDecision: data.isFallbackDecision,
     fallbackReason: data.fallbackReason,
   }
@@ -118,7 +137,7 @@ async function requestTestQuery(
  * Convert backend signal format to frontend format
  */
 function convertSignals(signals: TestQueryResponse['matchedSignals']): MatchedSignal[] {
-  return (signals ?? []).map(s => ({
+  return (signals ?? []).map((s) => ({
     type: s.type as SignalType,
     name: s.name,
     matched: true, // Backend only returns matched signals
@@ -134,10 +153,12 @@ function convertSignals(signals: TestQueryResponse['matchedSignals']): MatchedSi
 /**
  * Convert backend evaluated rules to frontend format
  */
-function convertEvaluatedRules(rules?: TestQueryResponse['evaluatedRules']): EvaluatedRule[] | undefined {
+function convertEvaluatedRules(
+  rules?: TestQueryResponse['evaluatedRules'],
+): EvaluatedRule[] | undefined {
   if (!rules) return undefined
 
-  return rules.map(r => {
+  return rules.map((r) => {
     const conditions = r.conditions ?? []
     return {
       decisionName: r.decisionName,
@@ -165,13 +186,24 @@ export async function fetchTopologyConfig() {
     throw new Error(`Failed to fetch config: ${configResponse.statusText}`)
   }
 
-  const config = await configResponse.json() as ConfigData
+  const authored = (await configResponse.json()) as ConfigData
+  const config = withRoutingView(authored)
+  // The editor aliases the configured default recipe to "default". Topology
+  // must keep authored identities, including a separate recipe named default.
+  config.entrypoints = authored.entrypoints
+  const defaultRecipe = config.default_recipe
+  if (defaultRecipe && defaultRecipe.name !== 'default') {
+    config.recipes = [
+      ...(config.recipes ?? []),
+      { ...defaultRecipe, routing: config.routing ?? {} },
+    ]
+  }
 
   if (!globalResponse.ok) {
     return config
   }
 
-  const effectiveGlobal = await globalResponse.json() as ConfigData['global']
+  const effectiveGlobal = (await globalResponse.json()) as ConfigData['global']
   return {
     ...config,
     global: effectiveGlobal,

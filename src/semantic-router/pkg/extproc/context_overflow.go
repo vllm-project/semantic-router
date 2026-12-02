@@ -62,15 +62,15 @@ func overflowFramingReserve(request *llmprotocol.Request) int {
 	return reserve
 }
 
-func contextOverflowConfig(ctx *RequestContext) *config.ContextCompressionPluginConfig {
-	if ctx == nil || ctx.VSRSelectedDecision == nil {
+func contextOverflowConfig(routerConfig *config.RouterConfig, ctx *RequestContext) *config.ContextPluginConfig {
+	if ctx == nil {
 		return nil
 	}
-	cfg := ctx.VSRSelectedDecision.GetContextCompressionConfig()
-	if cfg == nil || !cfg.Enabled || cfg.Targets == nil || cfg.Targets.CurrentUser.Mode != config.ContextCompressionTargetTruncate {
+	cfg := contextCompression(requestPlugins(routerConfig, ctx))
+	if cfg == nil || cfg.Compress.Targets == nil || cfg.Compress.Targets.CurrentUser.Mode != config.ContextCompressionTargetTruncate {
 		return nil
 	}
-	applyContextCompressionRequestControls(ctx, cfg)
+	applyContextCompressionRequestControls(ctx, cfg.Compress)
 	if ctx.ContextCompressionSkipReason == "request_bypass" {
 		return nil
 	}
@@ -81,10 +81,10 @@ func contextOverflowConfig(ctx *RequestContext) *config.ContextCompressionPlugin
 // budget eligibility. It does not choose a backend: the widest compatible
 // assigned budget only bounds the request that normal selection will inspect.
 func (r *OpenAIRouter) prepareDecisionContextOverflow(ctx *RequestContext, originalModel string) error {
-	if ctx != nil && ctx.VSRSelectedDecision != nil && ctx.VSRSelectedDecision.GetFastResponseConfig() != nil {
+	if ctx == nil || ctx.VSRSelectedDecision == nil || ctx.VSRSelectedDecision.GetFastResponseConfig() != nil {
 		return nil
 	}
-	if ctx != nil && decisionUsesAutomaticOutput(ctx.SemanticRequest, ctx.VSRSelectedDecision) {
+	if decisionUsesAutomaticOutput(ctx.SemanticRequest, ctx.VSRSelectedDecision) {
 		refs := ctx.VSRSelectedDecision.ModelRefs
 		if action := ctx.VSRSelectedDecision.Action; action != nil && action.Type == config.DecisionActionRoute {
 			refs = append([]config.ModelRef{{Model: action.Destination}}, refs...)
@@ -93,8 +93,8 @@ func (r *OpenAIRouter) prepareDecisionContextOverflow(ctx *RequestContext, origi
 		}
 		return r.prepareAutomaticCandidates(ctx, refs)
 	}
-	cfg := contextOverflowConfig(ctx)
-	if cfg == nil || ctx.SemanticRequest == nil || ctx.VSRSelectedDecision.GetFastResponseConfig() != nil {
+	cfg := contextOverflowConfig(r.Config, ctx)
+	if cfg == nil || ctx.SemanticRequest == nil {
 		return nil
 	}
 	decision := ctx.VSRSelectedDecision
@@ -116,7 +116,7 @@ func (r *OpenAIRouter) prepareDecisionContextOverflow(ctx *RequestContext, origi
 		if err := r.validateModelDemand(r.candidateRequirements(ctx), ref.Model, demand); err != nil {
 			continue
 		}
-		budget := r.contextOverflowInputBudget(ref.Model, demand, cfg)
+		budget, _ := r.contextOverflowInputBudget(ref.Model, demand.MaxOutputTokens, cfg)
 		if budget > available {
 			model, available = ref.Model, budget
 		}
@@ -130,22 +130,28 @@ func (r *OpenAIRouter) prepareDecisionContextOverflow(ctx *RequestContext, origi
 	return nil
 }
 
-func (r *OpenAIRouter) contextOverflowInputBudget(model string, demand selection.CandidateDemand, cfg *config.ContextCompressionPluginConfig) int {
+func (r *OpenAIRouter) contextOverflowInputBudget(model string, maxOutput *int64, cfg *config.ContextPluginConfig) (int, error) {
 	params, _ := selection.CandidateModelParams(r.Config.ModelConfig, nil, model)
 	if params.ContextWindowSize <= 0 || params.MaxOutputTokens <= 0 {
-		return 0
+		return 0, fmt.Errorf("%w: selected model has no usable known input budget for context compression", selection.ErrNoEligibleCandidates)
 	}
 	reserve := params.MaxOutputTokens
-	if demand.MaxOutputTokens != nil {
-		if *demand.MaxOutputTokens <= 0 || *demand.MaxOutputTokens > int64(params.MaxOutputTokens) {
-			return 0
+	if maxOutput != nil {
+		if *maxOutput <= 0 || *maxOutput > int64(params.MaxOutputTokens) {
+			return 0, &selection.RequestBudgetError{
+				Code:    "max_output_tokens_exceeded",
+				Message: fmt.Sprintf("requested output token limit must be between 1 and %d for model %q", params.MaxOutputTokens, model),
+			}
 		}
-		reserve = int(*demand.MaxOutputTokens)
+		reserve = int(*maxOutput)
 	}
 	if cfg.Budget != nil && cfg.Budget.ReserveOutputTokens != nil && !cfg.Budget.ReserveOutputTokens.Auto {
 		reserve = max(reserve, cfg.Budget.ReserveOutputTokens.Value)
 	}
-	return max(0, params.ContextWindowSize-reserve)
+	if reserve >= params.ContextWindowSize {
+		return 0, overflowBudgetError(fmt.Sprintf("The %d-token output reserve leaves no input capacity in the %d-token context window", reserve, params.ContextWindowSize))
+	}
+	return params.ContextWindowSize - reserve, nil
 }
 
 // Repeat the bound after enrichment and deterministic provider preparation.
@@ -154,25 +160,46 @@ func (r *OpenAIRouter) prepareDispatchContextOverflow(ctx *RequestContext, reque
 	if request != nil && request.Sampling.AutomaticOutput {
 		return nil
 	} // Exact render owns automatic admission and confirmed-overflow compression.
-	cfg := contextOverflowConfig(ctx)
+	cfg := contextOverflowConfig(r.Config, ctx)
 	if cfg == nil {
 		return nil
 	}
-	available := r.contextOverflowInputBudget(model, selection.DemandForRequest(request), cfg)
-	if available == 0 {
-		if err := r.validateModelDemand(r.candidateRequirements(ctx), model, selection.DemandForRequest(request)); err != nil {
-			return err
+	demand := selection.DemandForRequest(request)
+	available, err := r.contextOverflowInputBudget(model, demand.MaxOutputTokens, cfg)
+	if err != nil {
+		if validationErr := r.validateModelDemand(r.candidateRequirements(ctx), model, demand); validationErr != nil {
+			return validationErr
 		}
-		return fmt.Errorf("%w: selected model has no usable known input budget for context compression", selection.ErrNoEligibleCandidates)
+		return err
 	}
 	return r.applyContextOverflow(ctx, request, cfg, nil, model, available)
+}
+
+func (r *OpenAIRouter) compressAndMaskDispatch(ctx *RequestContext, dispatch *providerDispatch) error {
+	if err := r.prepareDispatchContextOverflow(ctx, ctx.SemanticRequest, dispatch.effectiveBackendModel()); err != nil {
+		return err
+	}
+	return r.maskProviderRequest(ctx, dispatch.logicalModel)
 }
 
 func overflowBudgetError(message string) error {
 	return &selection.RequestBudgetError{Code: "context_length_exceeded", Message: message}
 }
 
-func (r *OpenAIRouter) applyContextOverflow(ctx *RequestContext, request *llmprotocol.Request, cfg *config.ContextCompressionPluginConfig, decision *config.Decision, model string, available int) error {
+func (ctx *RequestContext) copyDispatchCompression(view *RequestContext) {
+	ctx.ContextRequestIR = view.ContextRequestIR
+	ctx.VSRContextTokenCount, ctx.VSRContextReserveTokens = view.VSRContextTokenCount, view.VSRContextReserveTokens
+	ctx.ContextCompressionApplied = view.ContextCompressionApplied
+	ctx.ContextCompressionBefore, ctx.ContextCompressionAfter = view.ContextCompressionBefore, view.ContextCompressionAfter
+	ctx.ContextCompressionMessages, ctx.ContextCompressionOmitted = view.ContextCompressionMessages, view.ContextCompressionOmitted
+	ctx.ContextCompressionFormat, ctx.ContextCompressionSkipReason = view.ContextCompressionFormat, view.ContextCompressionSkipReason
+	ctx.ContextCompressionStrategy, ctx.ContextCompressionBudgetMode = view.ContextCompressionStrategy, view.ContextCompressionBudgetMode
+	ctx.ContextCompressionTokenSource, ctx.ContextCompressionTrigger = view.ContextCompressionTokenSource, view.ContextCompressionTrigger
+	ctx.ContextCompressionRevision, ctx.ContextCompressionQuality = view.ContextCompressionRevision, view.ContextCompressionQuality
+	ctx.ContextCompressionFallback = view.ContextCompressionFallback
+}
+
+func (r *OpenAIRouter) applyContextOverflow(ctx *RequestContext, request *llmprotocol.Request, cfg *config.ContextPluginConfig, decision *config.Decision, model string, available int) error {
 	start := time.Now()
 	counter := overflowTokenCounter{decision: decision}
 	before, _ := counter.CountRequest(model, &contextcompression.RequestIR{Semantic: request})
@@ -187,13 +214,13 @@ func (r *OpenAIRouter) applyContextOverflow(ctx *RequestContext, request *llmpro
 	}
 	ir := contextcompression.ParseSemanticRequest(detached, contextcompression.Provenance{
 		ProtectedMessages: ctx.ProtectedContextMessages, OriginalHistory: ctx.OriginalContextHistory,
-		RAGToolCallIDs: ctx.RAGToolCallIDs, MemoryMessageIndexes: ctx.MemoryMessageIndexes,
+		RAGToolCallIDs: ctx.RAGToolCallIDs, MemoryToolCallIDs: ctx.MemoryToolCallIDs,
 	})
-	policy := contextcompression.PolicyFromConfig(cfg, ctx.ContextCompressionTargetTokens)
+	policy := contextcompression.PolicyFromConfig(cfg.Compress, cfg.Budget, ctx.ContextCompressionTargetTokens)
 	policy.Mode = contextcompression.ModeAlways
 	policy.Budget.TargetTokens = available
-	if cfg.Budget != nil && cfg.Budget.TargetTokens != nil && !cfg.Budget.TargetTokens.Auto && cfg.Budget.TargetTokens.Value > 0 {
-		policy.Budget.TargetTokens = min(available, cfg.Budget.TargetTokens.Value)
+	if cfg.Budget != nil && cfg.Budget.MaxTokens != nil && !cfg.Budget.MaxTokens.Auto && cfg.Budget.MaxTokens.Value > 0 {
+		policy.Budget.TargetTokens = min(available, cfg.Budget.MaxTokens.Value)
 	}
 	if ctx.ContextCompressionTargetTokens != nil {
 		policy.Budget.TargetTokens = min(policy.Budget.TargetTokens, *ctx.ContextCompressionTargetTokens)
@@ -214,7 +241,7 @@ func (r *OpenAIRouter) applyContextOverflow(ctx *RequestContext, request *llmpro
 	result := r.contextCompressionService().Apply(callContext, contextcompression.Request{
 		Model: model, Scope: r.contextCompressionScope(ctx), Request: ir, Policy: policy,
 		Capabilities: contextcompression.ModelContextCapabilities{ContextWindow: available}, TokenCounter: counter,
-		Scorer: r.contextCompressionScorer(callContext, cfg, ctx),
+		Scorer: r.contextCompressionScorer(cfg.Compress),
 	})
 	after, _ := counter.CountRequest(model, ir)
 	if result.Failure != nil || !result.Applied || after > available {
@@ -223,7 +250,8 @@ func (r *OpenAIRouter) applyContextOverflow(ctx *RequestContext, request *llmpro
 	*request = *detached
 	request.Generation++
 	ctx.ContextRequestIR = nil
-	ctx.VSRContextTokenCount = llmprotocol.EstimateInput(request).Tokens
+	estimate := llmprotocol.EstimateInput(request)
+	ctx.VSRContextTokenCount, ctx.VSRContextReserveTokens = estimate.Tokens, estimate.ReserveTokens
 	result.Plan.TriggerReason = "context_window"
 	r.recordCompressionPlan(ctx, result)
 	if fingerprint, fingerprintErr := cache.FingerprintValue(cfg); fingerprintErr == nil && len(fingerprint) >= 12 {

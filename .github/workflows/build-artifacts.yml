@@ -32,22 +32,17 @@ jobs:
     name: Build Image
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(inputs.images) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/free-disk-space
-      - uses: docker/setup-qemu-action@v3
-        if: inputs.multiarch
         with:
-          platforms: arm64
-      - uses: docker/setup-buildx-action@v3
-        with:
-          driver-opts: |
-            image=moby/buildkit:latest
-            network=host
+          persist-credentials: false
       - name: Resolve build definition
         id: definition
         env:
@@ -59,7 +54,6 @@ jobs:
           args=()
           if [[ "$MULTIARCH" == true ]]; then args+=(--multiarch); fi
           python tools/ci/image_artifacts.py definition --image "$IMAGE" --mode "$MODE" "${args[@]}"
-          mkdir -p .agent-harness/image-output
       - name: Resolve final candidate build arguments
         id: build-args
         env:
@@ -71,7 +65,47 @@ jobs:
           IS_NIGHTLY: ${{ inputs.mode == 'nightly' }}
           NIGHTLY_DATE: ${{ steps.definition.outputs.date }}
         run: bash tools/ci/docker-build-args.sh
+      - name: Try the published Main ROCm candidate
+        id: reuse-rocm
+        if: >-
+          inputs.mode == 'nightly' && matrix.image == 'vllm-sr-rocm' && inputs.tag == ''
+          && github.repository == 'vllm-project/semantic-router'
+          && github.ref == 'refs/heads/main' && github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_IMAGE_BUILD_ARGS: ${{ steps.build-args.outputs.args }}
+          CI_RUN_DATE: ${{ steps.definition.outputs.date }}
+        run: |
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y skopeo
+          fi
+          python tools/ci/nightly_rocm_reuse.py .agent-harness/image-output
+      # The accelerator builds need the space the cleanup frees; the others
+      # fit in the 88 GB a hosted runner starts with.
+      - uses: ./.github/actions/free-disk-space
+        if: steps.reuse-rocm.outputs.reused != 'true'
+        with:
+          min-free-gb: ${{ contains(fromJSON('["vllm-sr-cuda", "vllm-sr-rocm"]'), matrix.image) && '0' || '40' }}
+      - uses: docker/setup-qemu-action@v3
+        if: inputs.multiarch && steps.reuse-rocm.outputs.reused != 'true'
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+        if: steps.reuse-rocm.outputs.reused != 'true'
+        with:
+          driver-opts: |
+            image=moby/buildkit:latest
+            network=host
+      - name: Prepare candidate directory
+        if: steps.reuse-rocm.outputs.reused != 'true'
+        run: mkdir -p .agent-harness/image-output
+      # No layer cache. In sampled Main and Nightly builds the Actions cache
+      # never made a build faster, while its export took 20 to 74 minutes of
+      # each ROCm build.
       - name: Build immutable candidate
+        if: steps.reuse-rocm.outputs.reused != 'true'
         uses: docker/build-push-action@v6
         with:
           context: ${{ steps.definition.outputs.context }}
@@ -83,9 +117,8 @@ jobs:
           build-args: ${{ steps.build-args.outputs.args }}
           labels: ${{ steps.definition.outputs.labels }}
           provenance: false
-          cache-from: type=gha,scope=${{ matrix.image }}-candidate
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-candidate,ignore-error=true
       - name: Seal candidate identity
+        if: steps.reuse-rocm.outputs.reused != 'true'
         env:
           IMAGE: ${{ matrix.image }}
           MODE: ${{ inputs.mode }}

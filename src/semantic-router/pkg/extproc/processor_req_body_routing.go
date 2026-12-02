@@ -1,9 +1,9 @@
 package extproc
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -21,8 +21,10 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
 type routeHeaderState struct {
@@ -32,18 +34,27 @@ type routeHeaderState struct {
 }
 
 type providerDispatch struct {
-	logicalModel   string
-	backendModel   string
-	upstreamModel  string
-	backendAddress string
-	backendName    string
-	profile        *config.ProviderProfile
-	targetFormat   llmprotocol.WireFormat
-	decisionName   string
-	useReasoning   bool
+	preparationBudgetError      error
+	compressionPending          bool
+	callerMode                  llmprotocol.ReasoningMode
+	callerEffort, callerDisplay string
+	callerBudget                *int64
+	callerOutputLimit           *int64
+	entrypoint                  string
+	logicalModel                string
+	backendModel                string
+	upstreamModel               string
+	backendAddress              string
+	backendName                 string
+	profile                     *config.ProviderProfile
+	targetFormat                llmprotocol.WireFormat
+	decisionName                string
+	useReasoning                bool
+	// reasoningMode and reasoningEffort are the reasoning the adapted provider
+	// request carries; the mode is empty where the Router wrote none.
+	reasoningMode   string
+	reasoningEffort string
 }
-
-const preparedDispatchReceiptVersion = 1
 
 // prepareProviderDispatch is the only point where a neutral request becomes a
 // provider-bound request. Routing and plugins mutate semantic state first;
@@ -55,6 +66,17 @@ func (r *OpenAIRouter) prepareProviderDispatch(
 	useReasoning bool,
 	ctx *RequestContext,
 ) (*providerDispatch, error) {
+	return r.prepareModelDispatch(request, logicalModel, decisionName, useReasoning, "", ctx)
+}
+
+func (r *OpenAIRouter) prepareModelDispatch(
+	request *llmprotocol.Request,
+	logicalModel string,
+	decisionName string,
+	useReasoning bool,
+	entrypoint string,
+	ctx *RequestContext,
+) (*providerDispatch, error) {
 	if request == nil || ctx == nil || r == nil || r.Config == nil {
 		return nil, status.Error(codes.Internal, "neutral inference request is unavailable")
 	}
@@ -62,6 +84,10 @@ func (r *OpenAIRouter) prepareProviderDispatch(
 	if err != nil {
 		return nil, err
 	}
+	dispatch.entrypoint = entrypoint
+	dispatch.callerMode, dispatch.callerEffort = request.ReasoningMode, request.ReasoningEffort
+	dispatch.callerDisplay, dispatch.callerBudget = request.ReasoningDisplay, request.ReasoningBudgetTokens
+	dispatch.callerOutputLimit = request.Sampling.MaxOutputTokens
 	changed, err := r.prepareProviderRequest(request, dispatch, ctx)
 	if err != nil {
 		return nil, err
@@ -69,28 +95,22 @@ func (r *OpenAIRouter) prepareProviderDispatch(
 	if changed {
 		request.Generation++
 	}
-	if err := r.prepareDispatchContextOverflow(ctx, request, dispatch.effectiveBackendModel()); err != nil {
-		return nil, err
+	dispatch.compressionPending = entrypoint != "" && !request.Sampling.AutomaticOutput && contextOverflowConfig(r.Config, ctx) != nil
+	var preparationErr error
+	if !dispatch.compressionPending {
+		preparationErr = r.prepareDispatchContextOverflow(ctx, request, dispatch.effectiveBackendModel())
 	}
-	if err := r.prepareAutomaticDispatch(ctx, request, dispatch); err != nil {
-		return nil, err
+	if preparationErr == nil && !request.Sampling.AutomaticOutput && !dispatch.compressionPending {
+		preparationErr = r.rejectDispatchCapabilityMismatch(request, dispatch, ctx)
 	}
-	// Selection already compared capable candidates. Late mutations may still
-	// invalidate the result, but cannot restart routing or bypass its policies.
-	if protocolErr := r.rejectDispatchCapabilityMismatch(request, dispatch, ctx); protocolErr != nil {
-		return nil, protocolErr
+	if preparationErr != nil {
+		// Only a movable entrypoint can try another candidate.
+		if !isDispatchBudgetError(preparationErr) || entrypoint == "" || ctx.VSRSelectedDecision == nil || finalModelLocked(ctx) {
+			return nil, preparationErr
+		}
+		dispatch.preparationBudgetError = preparationErr
 	}
-	ctx.TargetFormat = dispatch.targetFormat
-	if !ctx.LooperRequest {
-		ctx.primaryBackendName = dispatch.backendName
-	}
-	// Bind response policy where the backend is selected.
-	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
-	ctx.SemanticRequest = request
-	// Per-model accounting keys off the validated concrete dispatch model.
-	ctx.RequestModel = dispatch.logicalModel
-
-	ctx.VSRSelectedModel = dispatch.logicalModel
+	bindProviderRequest(ctx, dispatch, request)
 	logging.ComponentDebugEvent("extproc", "provider_dispatch_prepared", map[string]interface{}{
 		"request_id":  ctx.RequestID,
 		"model":       dispatch.logicalModel,
@@ -98,6 +118,16 @@ func (r *OpenAIRouter) prepareProviderDispatch(
 		"wire_format": dispatch.targetFormat,
 	})
 	return dispatch, nil
+}
+
+func bindProviderRequest(ctx *RequestContext, dispatch *providerDispatch, request *llmprotocol.Request) {
+	ctx.TargetFormat = dispatch.targetFormat
+	if !ctx.LooperRequest {
+		ctx.primaryBackendName = dispatch.backendName
+	}
+	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
+	attachSemanticRequest(ctx, request)
+	ctx.RequestModel, ctx.VSRSelectedModel = dispatch.logicalModel, dispatch.logicalModel
 }
 
 func (r *OpenAIRouter) codecCapabilitiesForFormat(format llmprotocol.WireFormat) (llmprotocol.CapabilitySet, bool) {
@@ -125,10 +155,17 @@ func (r *OpenAIRouter) rejectDispatchCapabilityMismatch(
 		}
 		return err
 	}
-	if err := r.validateDispatchRequirements(&projected, dispatch, ctx); err != nil {
+	if err = r.validateDispatchRequirements(&projected, dispatch, ctx); err != nil {
 		return err
 	}
-	if err := r.providerCapabilityMismatch(backendModel, dispatch.targetFormat, llmprotocol.RequiredCapabilities(projected)); err != nil {
+	err = r.providerCapabilityMismatch(backendModel, dispatch.targetFormat, llmprotocol.RequiredCapabilities(projected))
+	if err == nil {
+		// Runs after request plugins, so a request_params cap on n still applies.
+		err = protocolcodec.RequireStreamableCandidates(dispatch.targetFormat, projected)
+		// A Looper run whose every hop this refuses answers the client with it.
+		noteLooperHopRefusal(ctx, err)
+	}
+	if err != nil {
 		var protocolError *llmprotocol.ProtocolError
 		if errors.As(err, &protocolError) && ctx != nil {
 			ctx.ImmediateProtocolError = protocolError
@@ -155,7 +192,7 @@ func (r *OpenAIRouter) declaredModelCapabilities(model string) (llmprotocol.Capa
 func (r *OpenAIRouter) providerCapabilityMismatch(model string, format llmprotocol.WireFormat, required llmprotocol.CapabilitySet) error {
 	available, ok := r.codecCapabilitiesForFormat(format)
 	if !ok {
-		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability", fmt.Sprintf("model %q has no codec for %q", model, format), nil)
+		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability", fmt.Sprintf("the Router cannot reach model %q over the %s API", model, format.APIName()), nil)
 	}
 	if err := llmprotocol.RequireCapabilities(format, available, required); err != nil {
 		return err
@@ -255,44 +292,62 @@ func (r *OpenAIRouter) applyDispatchDecision(
 	dispatch *providerDispatch,
 	ctx *RequestContext,
 ) (bool, error) {
+	if explicitAnthropicReasoningDisabled(ctx, dispatch) {
+		// The backend keeps the client's thinking off whatever a decision chose.
+		ctx.VSRReasoningMode = "off"
+	}
 	if dispatch.decisionName == "" {
-		return false, nil
+		// A Looper hop already carries its decision's prompt; a request that
+		// matched no decision, or names a concrete model, runs its defaults'.
+		if ctx.VSRSelectedDecision != nil || ctx.LooperRequest {
+			return false, nil
+		}
+		return r.addSemanticSystemPromptIfConfigured(request, "", dispatch.logicalModel, ctx)
 	}
-	changed := false
-	if dispatch.targetFormat != llmprotocol.OpenAIChatV1 {
-		changed = r.applySemanticReasoningMode(
-			request, dispatch.effectiveBackendModel(), dispatch.targetFormat, dispatch.useReasoning,
-			ctx.decisionForBackend(dispatch.logicalModel),
-		)
-	}
+	changed := r.applyDispatchReasoning(request, dispatch, ctx)
 	injected, err := r.addSemanticSystemPromptIfConfigured(
 		request, dispatch.decisionName, dispatch.logicalModel, ctx,
 	)
 	return changed || injected, err
 }
 
+func (r *OpenAIRouter) applyDispatchReasoning(request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) bool {
+	return dispatch.targetFormat != llmprotocol.OpenAIChatV1 && r.applySemanticReasoningMode(
+		request, dispatch.effectiveBackendModel(), dispatch.targetFormat, dispatch.useReasoning,
+		ctx.decisionForBackend(dispatch.logicalModel),
+	)
+}
+
 func (r *OpenAIRouter) applyDispatchRequestParams(
 	request *llmprotocol.Request,
 	ctx *RequestContext,
 ) (bool, error) {
-	if ctx.VSRSelectedDecision != nil && ctx.VSRSelectedDecision.GetRequestParamsConfig() != nil {
-		return r.applySemanticRequestParams(
-			ctx.VSRSelectedDecision, request, ctx.Routing.RecipeName(),
-		)
+	decisionName := ""
+	if ctx.VSRSelectedDecision != nil {
+		decisionName = ctx.VSRSelectedDecision.Name
 	}
-	return false, nil
+	return r.applySemanticRequestParams(
+		r.dispatchRequestParams(ctx), request,
+		config.RoutingDecisionKey(ctx.Routing.RecipeName(), decisionName),
+	)
+}
+
+func (r *OpenAIRouter) dispatchRequestParams(ctx *RequestContext) *config.RequestParamsPluginConfig {
+	return config.RequestParamsPluginOf(requestPlugins(r.Config, ctx))
 }
 
 func wireFormatForModel(apiFormat string) (llmprotocol.WireFormat, error) {
 	switch strings.ToLower(strings.TrimSpace(apiFormat)) {
-	case "", config.APIFormatOpenAI, "openai.chat", string(llmprotocol.OpenAIChatV1):
+	case "", config.APIFormatChatCompletions, config.APIFormatOpenAI, "openai.chat", string(llmprotocol.OpenAIChatV1):
 		return llmprotocol.OpenAIChatV1, nil
-	case config.APIFormatAnthropic, "anthropic.messages", string(llmprotocol.AnthropicMessagesV1):
+	case config.APIFormatMessages, config.APIFormatAnthropic, "anthropic.messages", string(llmprotocol.AnthropicMessagesV1):
 		return llmprotocol.AnthropicMessagesV1, nil
 	case config.APIFormatResponses, "openai.responses", string(llmprotocol.OpenAIResponsesV1):
 		return llmprotocol.OpenAIResponsesV1, nil
 	case config.APIFormatImages, "openai.images", string(llmprotocol.OpenAIImagesV1):
 		return llmprotocol.OpenAIImagesV1, nil
+	case config.APIFormatSpeech, "openai.speech", string(llmprotocol.OpenAISpeechV1):
+		return llmprotocol.OpenAISpeechV1, nil
 	default:
 		return "", fmt.Errorf("unsupported API format %q", apiFormat)
 	}
@@ -341,7 +396,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	response *ext_proc.ProcessingResponse,
 	ctx *RequestContext,
 ) (*ext_proc.ProcessingResponse, error) {
-	if dispatch == nil || response == nil {
+	if ctx == nil || dispatch == nil || response == nil {
 		return nil, status.Error(codes.Internal, "provider dispatch is unavailable")
 	}
 	if err := selectionRequestContext(ctx).Err(); err != nil {
@@ -349,60 +404,75 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	}
 	if ctx != nil {
 		ctx.preparedDispatchReceipt = nil
+		ctx.finalAdmission = nil
+		ctx.admissionProposalModel = ""
 	}
 	if response.GetImmediateResponse() != nil {
 		return response, nil
 	}
-	if ctx != nil && ctx.SemanticRequest != nil {
-		if err := r.prepareAutomaticDispatch(ctx, ctx.SemanticRequest, dispatch); err != nil {
+	if !dispatch.compressionPending {
+		if err := r.maskProviderRequest(ctx, dispatch.logicalModel); err != nil {
 			return nil, err
-		}
-		if err := r.rejectDispatchCapabilityMismatch(ctx.SemanticRequest, dispatch, ctx); err != nil {
-			return nil, err
-		}
-		// Masking is the last provider-bound content mutation, and it runs
-		// before the fallback snapshot so a retry cannot replay unmasked
-		// content. All dispatch paths reach this function (#3566).
-		if err := r.applyMaskingBeforeDispatch(ctx); err != nil {
-			metrics.RecordRequestError(dispatch.logicalModel, "masking_error")
-			logging.ComponentErrorEvent("extproc", "masking_failed", map[string]interface{}{
-				"request_id": ctx.RequestID,
-				"model":      dispatch.logicalModel,
-				"error":      err.Error(),
-			})
-			return nil, err
-		}
-		if r.shouldAttemptFallback(ctx) {
-			snapshot, err := cloneSemanticRequestForReplay(ctx.SemanticRequest)
-			if err != nil {
-				return nil, status.Errorf(codes.Internal, "capture fallback request: %v", err)
-			}
-			ctx.FallbackRequest = snapshot
 		}
 	}
-	captureRequestDemand(
-		ctx,
-		requestDemandStageProviderBound,
-		ctx.SemanticRequest,
-		dispatch.logicalModel,
-	)
-	body, err := r.encodeDispatchRequest(ctx)
-	if err != nil {
-		var protocolError *llmprotocol.ProtocolError
-		if errors.As(err, &protocolError) &&
-			protocolError.Code == promptCacheErrorTargetUnsupported {
-			if ctx != nil {
-				ctx.ImmediateProtocolError = protocolError
-			}
-			return nil, err
-		}
-		metrics.RecordRequestError(dispatch.logicalModel, "serialization_error")
-		return nil, dispatchWireError(err, ctx, "encode provider request")
+	primary := dispatch.logicalModel
+	candidate, admission, err := r.prepareAdmittedDispatch(dispatch, ctx)
+	if candidate.alternate != nil {
+		commitDispatchCandidate(ctx, dispatch, candidate)
 	}
-	body, err = r.adaptProviderRequest(body, dispatch, ctx)
+	prepared := candidate.request
+	if admission.Source != "" {
+		ctx.finalAdmission = &admission
+		ctx.admissionProposalModel = primary
+	}
+	observations := ctx.projectionObservations
+	ctx.projectionObservations = nil
+	if err == nil || isDispatchBudgetError(err) || prepared != nil {
+		captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
+	}
 	if err != nil {
-		metrics.RecordRequestError(dispatch.logicalModel, "provider_adapter_error")
-		return nil, dispatchWireError(err, ctx, "adapt provider request")
+		if isDispatchBudgetError(err) || errors.Is(err, selection.ErrNoEligibleCandidates) && admission.ExcludedCandidates > 0 {
+			return r.respondSelectionRejected(ctx, firstNonEmpty(dispatch.entrypoint, primary), err), nil
+		}
+		return nil, err
+	}
+	if cached, hit := r.lookupFinalModelCache(ctx, dispatch); hit {
+		return cached, nil
+	}
+	if limited := r.checkFinalModelRateLimit(ctx, dispatch.logicalModel); limited != nil {
+		return limited, nil
+	}
+	if dispatch.entrypoint != "" {
+		response = r.buildProviderDispatchResponse(dispatch, ctx)
+		if response.GetImmediateResponse() != nil {
+			return response, nil
+		}
+	}
+	if r.shouldAttemptFallback(ctx) {
+		fallbackInput := candidate.fallbackInput
+		if fallbackInput == nil {
+			fallbackInput = ctx.SemanticRequest
+		}
+		snapshot, err := cloneSemanticRequestForReplay(fallbackInput)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "capture fallback request: %v", err)
+		}
+		ctx.FallbackRequest = snapshot
+		ctx.fallbackNeedsCompression = dispatch.compressionPending
+	} else {
+		ctx.maskingScans = nil
+	}
+	// Every dispatch, a Looper hop's included, reserves its estimated cost
+	// last, on the request the provider receives.
+	if refusal := r.reserveDispatchSpend(ctx, dispatch.logicalModel, ctx.SemanticRequest); refusal != nil {
+		return r.respondBudgetRefused(ctx, dispatch.logicalModel, refusal), nil
+	}
+	if r.KVHandoff != nil {
+		body, encodeErr := r.encodeKVHandoff(prepared.body, dispatch.targetFormat, ctx)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		prepared = newPreparedProviderRequest(body, prepared.metadata)
 	}
 	common := response.GetRequestBody().GetResponse()
 	if common == nil {
@@ -411,18 +481,42 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	if common.HeaderMutation == nil {
 		common.HeaderMutation = &ext_proc.HeaderMutation{}
 	}
-	appendContentLengthHeader(&common.HeaderMutation.SetHeaders, len(body))
+	appendContentLengthHeader(&common.HeaderMutation.SetHeaders, prepared.byteLength())
+	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = dispatch.reasoningMode, dispatch.reasoningEffort
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
 	}
-	bindPreparedDispatchArtifact(common, ctx, body, dispatch.targetFormat)
+	if ctx.FallbackRequest != nil {
+		if orch := r.fallbackOrchestratorForContext(ctx); orch != nil {
+			ensureFallbackRecord(orch, ctx, dispatch.logicalModel)
+		}
+	}
+	if observations != nil {
+		for _, record := range *observations {
+			record()
+		}
+	}
+	bindPreparedDispatchArtifact(common, ctx, prepared)
 	logging.ComponentDebugEvent("extproc", "provider_dispatch_encoded", map[string]interface{}{
 		"request_id":  ctx.RequestID,
 		"model":       dispatch.logicalModel,
 		"wire_format": dispatch.targetFormat,
-		"body_bytes":  len(body),
+		"body_bytes":  prepared.byteLength(),
 	})
 	return response, nil
+}
+
+func (r *OpenAIRouter) maskProviderRequest(ctx *RequestContext, model string) error {
+	err := r.applyMaskingBeforeDispatch(ctx)
+	if err != nil {
+		metrics.RecordRequestError(model, "masking_error")
+		logging.ComponentErrorEvent("extproc", "masking_failed", map[string]interface{}{
+			"request_id": ctx.RequestID,
+			"model":      model,
+			"error":      err.Error(),
+		})
+	}
+	return err
 }
 
 // bindPreparedDispatchArtifact couples the payload-free primary-dispatch
@@ -433,19 +527,17 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 func bindPreparedDispatchArtifact(
 	common *ext_proc.CommonResponse,
 	ctx *RequestContext,
-	body []byte,
-	format llmprotocol.WireFormat,
+	prepared *preparedProviderRequest,
 ) {
 	common.BodyMutation = &ext_proc.BodyMutation{
-		Mutation: &ext_proc.BodyMutation_Body{Body: body},
+		Mutation: &ext_proc.BodyMutation_Body{Body: prepared.body},
 	}
 	if !shouldStartRouterReplay(ctx) {
 		return
 	}
-	digest := sha256.Sum256(body)
 	ctx.preparedDispatchReceipt = &routerreplay.PreparedDispatchReceipt{
-		Version: preparedDispatchReceiptVersion, WireFormat: string(format),
-		SHA256: fmt.Sprintf("%x", digest), ByteLength: len(body),
+		Version: preparedDispatchReceiptVersion, WireFormat: string(prepared.metadata.wireFormat),
+		SHA256: prepared.payloadSHA256(), ByteLength: prepared.byteLength(),
 	}
 }
 
@@ -524,10 +616,28 @@ func (r *OpenAIRouter) appendProviderCredential(
 		})
 		return r.createErrorResponse(500, "Internal routing error. Contact your administrator.")
 	}
+	// No upstream receives the authenticator's delegated credential header; a
+	// delegated backend receives its value under the provider auth header.
+	state.removeHeaders = append(state.removeHeaders, r.delegatedCredentialHeadersForRemoval()...)
+	if !state.profile.Caller() {
+		// The ChatGPT account a login acts for goes only with that login, so
+		// a model beside a caller pool, such as a local one, never sees it.
+		state.removeHeaders = append(state.removeHeaders, callerCredentialCompanions["openai"]...)
+	}
+	if refused := r.delegatedCredentialRefusal(ctx); refused != nil {
+		return refused
+	}
+	if state.profile.Delegated() {
+		return r.appendDelegatedCredential(state, providerAuth, model, backendName, ctx)
+	}
+	if state.profile.Caller() {
+		return r.appendCallerCredential(state, model, backendName, ctx)
+	}
 	if providerAuth.Strategy == "none" {
 		if r.CredentialResolver != nil {
 			state.removeHeaders = append(state.removeHeaders, r.CredentialResolver.HeadersToStrip()...)
 		}
+		removeClientCredentials(state, providerAuth.Header, false)
 		return nil
 	}
 	if r.CredentialResolver == nil {
@@ -542,11 +652,74 @@ func (r *OpenAIRouter) appendProviderCredential(
 		return r.createErrorResponse(401, "Authentication failed. Check your API key configuration.")
 	}
 	if accessKey == "" {
+		removeClientCredentials(state, providerAuth.Header, false)
 		return nil
 	}
+	removeClientCredentials(state, providerAuth.Header, true)
 	value := accessKey
 	if providerAuth.Prefix != "" {
 		value = providerAuth.Prefix + " " + accessKey
+	}
+	state.setHeaders = append(state.setHeaders, overwriteRequestHeader(providerAuth.Header, value))
+	return nil
+}
+
+// removeClientCredentials keeps a client's own credentials from a provider the
+// Router configures: the request carries only what the upstream's auth sets,
+// under authHeader when sets is true.
+func removeClientCredentials(state *routeHeaderState, authHeader string, sets bool) {
+	names := headers.ProviderCredentials()
+	if header := strings.ToLower(strings.TrimSpace(authHeader)); header != "" && !slices.Contains(names, header) {
+		names = append(names, header)
+	}
+	for _, name := range names {
+		if (sets && strings.EqualFold(name, authHeader)) || slices.Contains(state.removeHeaders, name) {
+			continue
+		}
+		state.removeHeaders = append(state.removeHeaders, name)
+	}
+}
+
+// appendDelegatedCredential presents the request's delegated credential to a
+// delegated backend, replacing whatever the client sent under the auth
+// header. Static and per-user provider keys are not consulted: a request
+// without the credential fails before dispatch. The credential is the call's
+// principal's, so a Looper hop's refusal is its client request's too.
+func (r *OpenAIRouter) appendDelegatedCredential(
+	state *routeHeaderState,
+	providerAuth modelcatalog.ProviderAuth,
+	model string,
+	backendName string,
+	ctx *RequestContext,
+) *ext_proc.ProcessingResponse {
+	if r.CredentialResolver != nil {
+		state.removeHeaders = append(state.removeHeaders, r.CredentialResolver.HeadersToStrip()...)
+	}
+	if providerAuth.Strategy == "none" || providerAuth.Header == "" {
+		logging.ComponentErrorEvent("extproc", "delegated_auth_header_missing", map[string]interface{}{
+			"request_id": ctx.RequestID, "model": model, "backend": backendName,
+		})
+		return r.createErrorResponse(500, "Internal routing error. Contact your administrator.")
+	}
+	credential, err := principal.Delegated(ctx.TraceContext)
+	if err != nil {
+		logging.ComponentWarnEvent("extproc", "delegated_credential_missing", map[string]interface{}{
+			"request_id": ctx.RequestID, "model": model, "backend": backendName,
+		})
+		return r.delegatedCredentialMissing(ctx)
+	}
+	// The backend receives the delegated credential and no other: a client's
+	// own Authorization or key header does not travel beside it when the
+	// backend authenticates on a different header.
+	for _, name := range config.CredentialCarrierHeaders() {
+		if !strings.EqualFold(name, providerAuth.Header) {
+			state.removeHeaders = append(state.removeHeaders, name)
+		}
+	}
+	removeClientCredentials(state, providerAuth.Header, true)
+	value := credential
+	if providerAuth.Prefix != "" {
+		value = providerAuth.Prefix + " " + credential
 	}
 	state.setHeaders = append(state.setHeaders, overwriteRequestHeader(providerAuth.Header, value))
 	return nil
@@ -589,7 +762,7 @@ func appendRoutingHeaders(headersOut *[]*core.HeaderValueOption, model string) {
 		return
 	}
 	*headersOut = append(*headersOut, &core.HeaderValueOption{Header: &core.HeaderValue{
-		Key: headers.SelectedModel, RawValue: []byte(model),
+		Key: headers.VSRRouteModel, RawValue: []byte(model),
 	}})
 }
 
@@ -600,13 +773,15 @@ func appendContentLengthHeader(headersOut *[]*core.HeaderValueOption, bodyLength
 }
 
 func (r *OpenAIRouter) applyDecisionHeaderMutations(state *routeHeaderState, ctx *RequestContext) {
-	if ctx == nil || ctx.VSRSelectedDecision == nil {
+	if ctx == nil {
 		return
 	}
-	setHeaders, removeHeaders := r.buildHeaderMutations(ctx.VSRSelectedDecision)
+	setHeaders, removeHeaders := r.buildHeaderMutations(ctx)
 	state.setHeaders = append(state.setHeaders, setHeaders...)
 	state.removeHeaders = append(state.removeHeaders, removeHeaders...)
-	r.runRequestExtensions(state, ctx)
+	if ctx.VSRSelectedDecision != nil {
+		r.runRequestExtensions(state, ctx)
+	}
 }
 
 func buildRequestBodyContinueResponse(
