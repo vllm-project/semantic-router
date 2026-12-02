@@ -103,6 +103,7 @@ the locked chart dependencies.
 | dashboard.enabled | bool | `false` | Enable the vLLM-SR dashboard |
 | dashboard.envFrom | list | `[]` | Extra envFrom sources for the dashboard container (configMapRef / secretRef). Standard core/v1 EnvFromSource list. |
 | dashboard.extraEnv | list | `[]` | Extra environment variables for the dashboard container, appended after the chart-managed TARGET_* vars. Use this to set optional integration env the chart does not expose explicitly (for example PROXY_OVERRIDE_ORIGIN, or in extproc mode TARGET_ENVOY_URL for your gateway) without forking the chart. Standard core/v1 EnvVar list. Avoid redefining a chart-managed var (TARGET_*, DASHBOARD_JWT_SECRET): it produces a duplicate env key and Kubernetes applies last-wins. |
+| dashboard.image.digest | string | `""` | Full sha256 Dashboard image digest. When set, the chart uses repository@digest instead of a tag. |
 | dashboard.image.pullPolicy | string | `"IfNotPresent"` | Dashboard image pull policy |
 | dashboard.image.repository | string | `"ghcr.io/vllm-project/semantic-router/dashboard"` | Dashboard image repository |
 | dashboard.image.tag | string | `""` | Dashboard image tag (defaults to the chart appVersion) |
@@ -238,6 +239,7 @@ the locked chart dependencies.
 | global.namespace | string | `""` | Namespace for all resources (if not specified, uses Release.Namespace) |
 | grafana."grafana.ini".live.allowed_origins | string | `""` | Comma-separated trusted Dashboard origins (scheme://host[:port], no path). Empty preserves Grafana's default origin checks; do not use "*" to bypass validation. |
 | grafana.image.tag | string | `"11.5.1"` |  |
+| image.digest | string | `""` | Full sha256 image digest. When set, the chart uses repository@digest instead of a tag. |
 | image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
 | image.repository | string | `"ghcr.io/vllm-project/semantic-router/vllm-sr"` | Image repository: `vllm-sr` (CPU), `vllm-sr-rocm` (AMD GPUs) or `vllm-sr-cuda` (NVIDIA GPUs). |
 | image.tag | string | `""` | Image tag (overrides the image tag whose default is the chart appVersion) |
@@ -286,7 +288,7 @@ the locked chart dependencies.
 | response-api-redis.architecture | string | `"standalone"` |  |
 | response-api-redis.auth.enabled | bool | `false` |  |
 | safetyGuards.rejectMultiReplicaLocalLearningState | bool | `true` | Reject multi-replica router deployments when config enables Router Learning request-time local state. Disable only when accepting replica-local learning divergence or using sticky routing. |
-| safetyGuards.requirePinnedImages | bool | `false` | Require versioned Router and Dashboard image tags. `make helm-prod` enables this guard. |
+| safetyGuards.requirePinnedImages | bool | `false` | Require non-latest Router and Dashboard image tags or sha256 digests. Enabled by make helm-prod. |
 | securityContext.allowPrivilegeEscalation | bool | `false` | Allow privilege escalation |
 | securityContext.runAsNonRoot | bool | `false` | Run as non-root user |
 | semantic-cache-milvus.cluster.enabled | bool | `false` |  |

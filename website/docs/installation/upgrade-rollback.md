@@ -288,13 +288,36 @@ vllm-sr --version
 
 ### Helm values file
 
-Create a `values-production.yaml` that explicitly pins image tags:
+Create a `values-production.yaml` that explicitly pins both image tags:
 
 ```yaml
 image:
-  tag: "v0.5.0"   # readable release tag; use a digest when immutability is required
+  tag: "v0.5.0"
   pullPolicy: IfNotPresent
+dashboard:
+  image:
+    tag: "v0.5.0"
 ```
+
+For immutable images, use a chart version that supports `image.digest` and
+`dashboard.image.digest`. Resolve each published image's multi-architecture
+index digest as shown in [the image verification
+step](#2b-docker-image-upgrade-non-helm-deployments), then replace the tags
+with those digests:
+
+```yaml
+image:
+  digest: "sha256:<router-index-digest>"
+dashboard:
+  image:
+    digest: "sha256:<dashboard-index-digest>"
+```
+
+Replace each placeholder with 64 lowercase hexadecimal characters. Keep
+`image.repository` and `dashboard.image.repository` free of `@sha256:` and do
+not set a tag and digest for the same image. The chart renders
+`repository@sha256:...` when a digest is set. If the Dashboard is disabled,
+its image is not deployed.
 
 Then deploy with:
 
@@ -305,6 +328,10 @@ helm upgrade semantic-router \
   -f values-production.yaml \
   --namespace vllm-semantic-router-system
 ```
+
+Use a released chart version that contains these digest values before deploying
+the digest example. `helm rollback` restores the image references saved in the
+target release revision; verify both Deployment images after rollback.
 
 ---
 

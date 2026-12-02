@@ -91,14 +91,17 @@ class ProductionImageTests(unittest.TestCase):
         )
 
     def assert_images(self, router_tag: str, dashboard_tag: str) -> None:
-        images = {
+        images = self.rendered_images()
+        self.assertTrue(images["semantic-router"].endswith(f":{router_tag}"), images)
+        self.assertTrue(images["dashboard"].endswith(f":{dashboard_tag}"), images)
+
+    def rendered_images(self) -> dict[str, str]:
+        return {
             container["name"]: container["image"]
             for doc in yaml.safe_load_all(self.manifest.read_text())
             if doc and doc["kind"] == "Deployment"
             for container in doc["spec"]["template"]["spec"]["containers"]
         }
-        self.assertTrue(images["semantic-router"].endswith(f":{router_tag}"), images)
-        self.assertTrue(images["dashboard"].endswith(f":{dashboard_tag}"), images)
 
     def test_rejects_before_installing_if_either_tag_is_unpinned(self) -> None:
         for overrides in (
@@ -124,6 +127,45 @@ class ProductionImageTests(unittest.TestCase):
         result = self.install("image.tag=v0.4.0,dashboard.image.tag=v0.4.1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_images("v0.4.0", "v0.4.1")
+
+    def test_installs_with_both_pinned_digests(self) -> None:
+        router = "sha256:" + "a" * 64
+        dashboard = "sha256:" + "b" * 64
+        result = self.install(f"image.digest={router},dashboard.image.digest={dashboard}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.rendered_images(),
+            {
+                "semantic-router": f"ghcr.io/vllm-project/semantic-router/vllm-sr@{router}",
+                "dashboard": f"ghcr.io/vllm-project/semantic-router/dashboard@{dashboard}",
+            },
+        )
+
+    def test_allows_a_digest_for_one_image_and_a_pinned_tag_for_the_other(self) -> None:
+        router = "sha256:" + "a" * 64
+        result = self.install(f"image.digest={router},dashboard.image.tag=v0.5.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.rendered_images(),
+            {
+                "semantic-router": f"ghcr.io/vllm-project/semantic-router/vllm-sr@{router}",
+                "dashboard": "ghcr.io/vllm-project/semantic-router/dashboard:v0.5.0",
+            },
+        )
+
+    def test_rejects_malformed_or_ambiguous_digest_values_before_install(self) -> None:
+        digest = "sha256:" + "a" * 64
+        for overrides in (
+            "image.digest=sha256:abc,dashboard.image.tag=v0.5.0",
+            "image.tag=v0.5.0,image.digest=" + digest + ",dashboard.image.tag=v0.5.0",
+            "image.digest=" + digest + ",dashboard.image.digest=sha256:ABC",
+            "image.repository=ghcr.io/example/router@" + digest + ",dashboard.image.tag=v0.5.0",
+        ):
+            with self.subTest(overrides=overrides):
+                result = self.install(overrides)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertFalse(self.kube_calls.exists())
+                self.assertFalse(self.manifest.exists())
 
     def test_preserves_quoted_spaces_in_preflight_and_install(self) -> None:
         for quoted_value in ('"hello world"', "'hello world'"):
