@@ -72,6 +72,8 @@ class ProbeResult:
     model: str = ""
     detail: str = ""
     warnings: list[str] = field(default_factory=list)
+    # False for a check that passed without testing what it names.
+    tested: bool = True
 
 
 def _get(doc: Any, *keys: str) -> Any:
@@ -147,16 +149,6 @@ def _model_formats(doc: dict) -> dict[str, str]:
     return {name: API_FORMAT_ALIASES.get(f, f) for name, f in formats.items()}
 
 
-def _decisions(doc: dict) -> list[dict]:
-    return [
-        decision
-        for recipe in doc.get("recipes") or []
-        if isinstance(recipe, dict)
-        for decision in recipe.get("decisions") or []
-        if isinstance(decision, dict)
-    ]
-
-
 def _sets_default_max_tokens(decision: dict) -> bool:
     return any(
         isinstance(plugin, dict)
@@ -166,7 +158,9 @@ def _sets_default_max_tokens(decision: dict) -> bool:
     )
 
 
-def _claude_findings(doc: dict, router: dict, reach) -> list[RouterFinding | None]:
+def _claude_findings(
+    doc: dict, router: dict, reach, decisions
+) -> list[RouterFinding | None]:
     findings = [
         _lossy_finding(
             router,
@@ -192,13 +186,13 @@ def _claude_findings(doc: dict, router: dict, reach) -> list[RouterFinding | Non
     return findings
 
 
-def _to_anthropic(doc: dict, reach) -> list[tuple[dict, str]]:
-    """Each decision that can pick an anthropic model the entrypoint reaches, with
-    a hint when none of its models says so and one leaves api_format to its
-    backend bindings."""
+def _to_anthropic(doc: dict, reach, decisions) -> list[tuple[dict, str]]:
+    """Each decision the entrypoint can take that can pick an anthropic model it
+    reaches, with a hint when none of its models says so and one leaves
+    api_format to its backend bindings."""
     formats = _model_formats(doc)
     to_anthropic = []
-    for decision in _decisions(doc):
+    for _, decision in decisions:
         kinds = {
             formats.get(ref.get("model"), "")
             for ref in decision.get("modelRefs") or []
@@ -223,8 +217,10 @@ def _signature_finding(router: dict, to_anthropic) -> RouterFinding | None:
     )
 
 
-def _codex_findings(doc: dict, router: dict, reach) -> list[RouterFinding | None]:
-    to_anthropic = _to_anthropic(doc, reach)
+def _codex_findings(
+    doc: dict, router: dict, reach, decisions
+) -> list[RouterFinding | None]:
+    to_anthropic = _to_anthropic(doc, reach, decisions)
     findings = [_signature_finding(router, to_anthropic)]
     for decision, maybe in to_anthropic:
         if not _sets_default_max_tokens(decision):
@@ -246,14 +242,16 @@ def _codex_findings(doc: dict, router: dict, reach) -> list[RouterFinding | None
     return findings
 
 
-def _pi_findings(doc: dict, router: dict, reach) -> list[RouterFinding | None]:
+def _pi_findings(
+    doc: dict, router: dict, reach, decisions
+) -> list[RouterFinding | None]:
     # Pi sends its own output limit, so an anthropic backend needs no default. On
     # its own Anthropic login Pi speaks Messages, which keeps thinking signatures,
     # and sends no session header, so neither finding applies.
     if _caller_of(doc, reach) == "anthropic":
         return []
     return [
-        _signature_finding(router, _to_anthropic(doc, reach)),
+        _signature_finding(router, _to_anthropic(doc, reach, decisions)),
         _protection_finding(router, PI_HEADERS),
     ]
 
@@ -664,8 +662,8 @@ def check_router_config(
     reachable = entrypoint_models(doc, model) if model else None
     reach = (lambda _: True) if reachable is None else set(reachable).__contains__
     findings = {"claude-code": _claude_findings, "pi": _pi_findings}
-    found = findings.get(harness, _codex_findings)(doc, router, reach)
     decisions = _reachable_decisions(doc, model)
+    found = findings.get(harness, _codex_findings)(doc, router, reach, decisions)
     found += _fallback_findings(doc, decisions)
     found += _total_timeout_findings(doc, reach, model, decisions)
     # an entrypoint that reaches one model has no model to keep
@@ -1083,8 +1081,9 @@ def probe_gateway(
         return [plain]
     response, events, problem = _post(url, headers, {**call, "stream": True}, timeout)
     first, problem = (None, problem) if problem else _reply_of(harness, events)
-    detail = "called the tool and answered its result"
+    detail, tested = "called the tool and answered its result", True
     if first is not None and not _called_tool(harness, first):
+        tested = False
         detail = (
             "the model answered without calling the tool, so the loop was not tested"
         )
@@ -1100,7 +1099,9 @@ def probe_gateway(
                 problem = "the answer to the tool result has no text"
                 if _hit_token_limit(final):
                     problem += ": " + _token_limit("before writing any")
-    return [plain, _result("Streamed tool loop", url, response, problem, detail)]
+    loop = _result("Streamed tool loop", url, response, problem, detail)
+    loop.tested = tested
+    return [plain, loop]
 
 
 def _token_limit(where: str) -> str:

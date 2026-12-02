@@ -1832,8 +1832,10 @@ def _probe(
                     " command again."
                 )
             )
-        success(
-            f"{result.name}: ok (model {result.model or 'not reported'}; {result.detail})"
+        report = success if result.tested else warning
+        report(
+            f"{result.name}: {'ok' if result.tested else 'not tested'}"
+            f" (model {result.model or 'not reported'}; {result.detail})"
         )
         for note in result.warnings:
             echo(
