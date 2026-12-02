@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import hmac
 import json
-import logging
 import os
 import signal
 import threading
@@ -27,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from cli.runtime_env_names import runtime_env_name_is_allowed
 
-from . import VERSION
+from . import VERSION, workload_routes
 from .accounting import reconcile_usage
 from .candidate_plans import candidate_manifest, validate_candidate_protocol
 from .contracts import catalog, plan, planned_cells
@@ -46,8 +45,7 @@ from .replay_validation import ReplayEligibilityError
 from .report import compare, make_report
 from .run_options import run_options
 from .store import Store
-from . import workload_routes
-from .workload_store import WorkloadStore
+from .workload_store import WorkloadStorage
 
 PREFIX = "/api/sr-bench/v1"
 DEFAULT_STORE = Path.home() / ".local" / "share" / "vllm-sr" / "sr-bench"
@@ -95,9 +93,11 @@ class Server(ThreadingHTTPServer):
         token=None,
         store_identity=None,
         workloads=None,
+        *,
+        workload_dsn=None,
     ):
         self.store = store
-        self.workloads = workloads
+        self.workload_storage = WorkloadStorage(workload_dsn, store=workloads)
         self.engine = Engine(store)
         self.experiments = Experiments(store)
         self.datasets = DatasetReader(store.root)
@@ -312,9 +312,9 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 raise PermissionError("Write access is required")
             if route[0] == "workloads":
-                return workload_routes.workloads(
-                    self, method, route, actor, parsed.query
-                )
+                # Workload projects can contain private application data, so even
+                # Dashboard admins operate on their own projects here.
+                return workload_routes.workloads(self, method, route, actor, parsed.query)
             if (
                 route in (["replay-options"], ["comparison-options"])
                 and method == "GET"
@@ -723,22 +723,12 @@ def serve(store=DEFAULT_STORE, host="127.0.0.1", port=8090, store_identity=None)
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     except (BlockingIOError, OSError):
         raise ValueError("A service already owns this store") from None
-    workload_dsn = os.environ.get("SR_WORKLOAD_DATABASE_URL")
-    workloads = None
-    if workload_dsn:
-        try:
-            workloads = WorkloadStore(workload_dsn)
-        except Exception as exc:
-            logging.getLogger(__name__).error(
-                "Capture storage setup failed (%s). Check Postgres and restart sr-bench.",
-                type(exc).__name__,
-            )
     server = Server(
         (host, port),
         Store(root),
         token,
         store_identity,
-        workloads,
+        workload_dsn=os.getenv("SR_WORKLOAD_DATABASE_URL"),
     )
     (root / "service.json").write_text(
         json.dumps(
