@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .contract import DEFAULT_REPLAY_METRIC
-from .ledger import best_replay, scoped_records
+from .ledger import Ledger, best_replay, scoped_records
 
 MANIFEST_SCHEMA_VERSION = "v1"
 MANIFEST_KIND = "recipe-lab-run"
@@ -117,12 +117,9 @@ def build_run_manifest(
 
 
 def write_run_manifest(ledger_path: str, output_path: str) -> dict[str, Any]:
-    ledger_file = Path(ledger_path)
-    records = [
-        json.loads(line)
-        for line in ledger_file.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    if not Path(ledger_path).is_file():
+        raise FileNotFoundError(ledger_path)
+    records = Ledger(ledger_path).read()
     manifest = build_run_manifest(ledger_path, records)
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
