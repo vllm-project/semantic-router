@@ -55,6 +55,8 @@ interface Turn {
 interface Session {
   prompts: Map<string, Turn>;
   owners: Map<string, Turn>;
+  // Tool calls whose output redact or shield withheld: what reached the model is vSR's notice, not evidence.
+  withheld: Set<string>;
   active?: Turn;
 }
 type RecordDecision = (input: Omit<Decision, "id" | "at">) => void;
@@ -78,6 +80,7 @@ export class AnswerCheck {
     const value = this.sessions.get(id) ?? {
       prompts: new Map(),
       owners: new Map(),
+      withheld: new Set<string>(),
     };
     this.sessions.delete(id);
     this.sessions.set(id, value);
@@ -131,13 +134,20 @@ export class AnswerCheck {
     session?.owners.delete(key);
     if (turn && succeeded) turn.eligible.add(key);
   }
+  withheld(sessionID: string, key: string): void {
+    const withheld = this.sessions.get(sessionID)?.withheld;
+    if (!withheld) return;
+    withheld.add(key);
+    if (withheld.size > 64) withheld.delete(withheld.values().next().value!);
+  }
   delivered(sessionID: string, key: string, tool: string, text: string): void {
-    const turn = this.sessions.get(sessionID)?.active;
+    const session = this.sessions.get(sessionID),
+      turn = session?.active;
     if (
       !this.settings.apps.check ||
       !turn?.eligible.has(key) ||
       !text.trim() ||
-      /^vSR: (?:tool|non-text tool) content withheld/.test(text)
+      session!.withheld.has(key)
     )
       return;
     const retained = [...turn.delivered.entries()].reduce(
