@@ -32,7 +32,75 @@ recipes:
 
 `production` 是本地别名。Router 会从 `catalog: openai/gpt-5.6-sol` 解析 canonical card 和 OpenAI 专用映射；不要在 YAML 中重复其推理定义。
 
-在 **Model Hub** 中浏览内置身份及其 Provider 支持，或在 **Build → Routing → Models → Add Model** 中选择 Provider。控制面板将目录选项标记为 **Built-in**，并同时保存本地别名和 canonical 身份。
+在 **Models → Model Hub** 中浏览内置身份及其 Provider 支持，或在 **Models → Backend models → Connect model** 中选择 Provider。控制面板将目录选项标记为 **Built-in**，并同时保存本地别名和 canonical 身份。
+
+## GPT-6.2 Astra、GPT-6.2 Sol 和 GPT-6.1 Terra
+
+将 `openai/gpt-6.2-astra`、`openai/gpt-6.2-sol` 或 `openai/gpt-6.1-terra` 绑定到 `openai` Provider。三者在 Chat Completions 和 Responses 上均支持 `low`、`medium`、`high`、`xhigh`、`max`。只有 Terra 支持关闭推理：设置 `use_reasoning: false` 会发送 `none`。Terra 默认使用 `medium`。工具调用需要 Responses（`api_format: responses`）。
+
+目录为每张卡收录五条已发布的评测。Astra 和 Sol 的记录来自 `xhigh`，Terra 的记录来自 `high`；分数不会复制到其他档位。只有同一评测条件下可比模型数量足够时，结果才会进入 Model Hub 的公开对比。
+
+## Gemini 4
+
+`gemini` Provider 通过 [Chat Completions](https://aistudio.google.com/docs/openai#thinking)
+将以下规范模型卡映射到 Google 的精确 API ID：
+
+| Catalog ID | API 模型 ID | 推理档位 | 默认值 | 已收录 AA 成绩的档位 |
+| --- | --- | --- | --- | --- |
+| `google/gemini-4-argon` | `gemini-4-argon` | `low`、`medium`、`high` | `medium` | `high` |
+| `google/gemini-4-carbon` | `gemini-4-carbon` | `low`、`medium`、`high` | `medium` | `high` |
+| `google/gemini-4-hydrogen` | `gemini-4-hydrogen` | `low`、`medium`、`high`、`xhigh` | `high` | `xhigh` |
+| `google/gemini-4-neon` | `gemini-4-neon` | `low`、`medium`、`high`、`xhigh` | `high` | `xhigh` |
+
+```yaml
+version: v0.5
+providers:
+  models:
+    - name: neon
+      catalog: google/gemini-4-neon
+      backend_refs:
+        - name: primary
+          provider: gemini
+          auth: {api_key_env: GEMINI_API_KEY}
+recipes:
+  - name: default
+    decisions:
+      - name: neon_deep
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: neon
+            use_reasoning: true
+            reasoning_effort: xhigh
+```
+
+Router 将选定档位作为顶层 `reasoning_effort` 发送。
+Gemini 4 [不支持关闭 thinking](https://aistudio.google.com/docs/thinking#thinking-levels)。
+目录仅暴露原生档位；兼容 API 中映射到 `low` 的 `minimal` 别名不是独立可选档位。
+模型卡记录统一的 1,048,576 token 上下文和 65,536 token 输出上限。
+Argon/Carbon 的单次前台非流式调用上限为 32,768 tokens；流式调用及 Hydrogen/Neon
+支持 65,536 tokens。详见 Google 的[上下文与输出限制](https://aistudio.google.com/docs/thinking#token-limits)。
+long decode 是单独的 API 功能。
+
+每张卡在上表指定档位收录五项 [Artificial Analysis](https://artificialanalysis.ai/methodology/intelligence-benchmarking)
+公开评测：GDP.pdf All-pass、Terminal-Bench 4.0 pass@1、AA-Briefcase v1.1 Elo
+（含 95% 区间）、AA-Omniscience v1.1 Accuracy、Net Score 与 Hallucination Rate，以及完整 1,000 题
+（含 272 道图像题）、无工具的 HLE-Diamond pass@1。记录保留原始指标、harness 和查阅日期。
+这些独立版本不替换 Intelligence 1.0 的组成项，其他档位继续保留证据缺失状态；
+公开成绩属于导入的第三方评测，不是 Router 本地复测。
+
+## Muse Wonder 和 Muse Ember
+
+将 `meta/muse-wonder-1.0` 或 `meta/muse-ember-1.0` 绑定到 `meta` Provider。
+Wonder 处于预览阶段。两个 API 模型 ID 都使用 Meta 的 Standard 服务模式。
+目录为每个模型收录了五项独立评测，Wonder 的实测推理级别为 `max`，Ember 为 `xhigh`。[Meta 模型文档](https://dev.meta.ai/docs/models)
+
+两个模型的推理均始终启用，默认级别为 `max`。在决策的模型引用中设置 `use_reasoning: true`，再将 `reasoning_effort`
+设为 `minimal`、`low`、`medium`、`high`、`xhigh` 或 `max` 即可调整。
+Router 在 Chat Completions 请求中发送顶层字段 `reasoning_effort`，在 Responses 请求中发送嵌套字段
+`reasoning.effort`。[Meta 推理文档](https://dev.meta.ai/docs/reasoning)
 
 ## MiniMax M3.1 Flash
 
@@ -74,7 +142,7 @@ recipes:
           endpoint: http://127.0.0.1:8000/v1
 ```
 
-该映射解析到 `MiniMaxAI/MiniMax-M3.1-Flash`，将 effort 放入 `chat_template_kwargs`。请使用 [vLLM 配方](https://recipes.vllm.ai/MiniMaxAI/MiniMax-M3.1-Flash)：本次核对的版本要求 vLLM 0.33.0 nightly、专用 `minimax-m31-flash` 镜像、`--block-size 128` 和 `minimax_m3` reasoning/tool parser，普通稳定版 pip 安装不足以部署。Hopper 示例将上下文限制为 262,144 并关闭 video；应在 canonical 模型卡 override 中声明实际提供的窗口和能力。映射为实验性，不代表任何具体部署已通过验证。
+该映射解析到 `MiniMaxAI/MiniMax-M3.1-Flash`，将 effort 放入 `chat_template_kwargs`。请使用 [vLLM 配方](https://recipes.vllm.ai/MiniMaxAI/MiniMax-M3.1-Flash)：本次核对的版本要求 vLLM 0.33.0 nightly、专用 `minimax-m31-flash` 镜像、`--block-size 128` 和 `minimax_m3` reasoning/tool parser，普通稳定版 pip 安装不足以部署。Hopper 示例将上下文限制为 262,144 并关闭 video；应按下文所述，在别名上声明实际提供的窗口和能力。映射为实验性，不代表任何具体部署已通过验证。
 
 五条已发布评测记录来自[固定版本的官方模型卡](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/262ae6830934f3512211081b8a3f16425b93a239/README.md)，推理档位为 `unspecified`，属于厂商声明而非 vLLM-SR 复测。Terminal-Bench 4.0 与 2.1 分开记录，各可选 effort 档位尚无完整 Intelligence 1.0 证据。
 
@@ -94,21 +162,29 @@ providers:
           auth: {api_key_env: FOUNDRY_API_KEY}
 ```
 
-仅当所选映射需要时，控制面板才会显示 **Deployment name** 或 **Provider model ID**。它是上游标识符，而不是第二个目录身份。
+仅当所选映射需要时，控制面板才会显示 **Deployment name** 或 **Provider model ID**。它是上游标识符，而不是第二个目录身份，因此映射中的定价、推理传输和 effort 限制仍然适用。自部署服务以其他名称提供该模型时（例如 vLLM 的 `--served-model-name`），也以同样方式设置它。
 
 ## 仅覆盖运维人员拥有的元数据
 
-你可以添加本地标签、描述、能力或评估，而无需分叉内置 card。覆盖必须使用 canonical `catalog` ID，而不是本地别名：
+你可以设置本地标签、描述、更窄的能力列表或实际提供的上限，而无需分叉内置 card。请在目录支持的别名上设置它们；每个值只替换该别名对应的 card 值：
 
 ```yaml
-recipes:
-  - name: default
+version: v0.5
 providers:
   models:
-    - name: openai/gpt-5.6-sol
+    - name: production
+      catalog: openai/gpt-5.6-sol
       tags: [production, approved]
       description: Approved for production reasoning traffic.
+      backend_refs:
+        - name: openai-primary
+          provider: openai
+          auth: {api_key_env: OPENAI_API_KEY}
+recipes:
+  - name: default
 ```
+
+以目录 ID 命名的单独 `providers.models` 条目（例如 `name: openai/gpt-5.6-sol`）不会作用于该别名：与绑定该 card 的别名同时存在时会因歧义被拒绝，单独存在时则声明了一个没有后端的独立 Model。
 
 不要在目录支持的 Model 上设置 `providers.models[].reasoning`。该组合会被拒绝，以免别名悄悄更改仓库拥有的推理契约。
 

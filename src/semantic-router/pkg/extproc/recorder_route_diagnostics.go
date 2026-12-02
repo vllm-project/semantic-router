@@ -35,7 +35,7 @@ func buildReplayRouteDiagnostics(
 		FusionQuorum:                   ctx.VSRFusionQuorum,
 		Looper:                         ctx.VSRLooperDiagnostics,
 		OriginalModel:                  originalModel,
-		ProposalModel:                  finalModel,
+		ProposalModel:                  firstNonEmpty(ctx.admissionProposalModel, finalModel),
 		SelectedModel:                  finalModel,
 		SessionAction:                  replaySessionActionNone,
 		MemoryBackend:                  ctx.MemoryBackend,
@@ -63,9 +63,11 @@ func buildReplayRouteDiagnostics(
 		RoutingInputSkippedMessages:    ctx.RoutingInput.SkippedMessages,
 		RoutingInputStrippedBlocks:     ctx.RoutingInput.StrippedBlocks,
 		RequestDemandSnapshots:         cloneRequestDemandSnapshots(ctx.RequestDemandSnapshots),
+		FinalAdmission:                 ctx.finalAdmission.Clone(),
 		SignalErrors:                   cloneReplayStringMap(ctx.VSRSignalErrors),
 		AppliedUnknownPolicies:         ctx.VSRDecisionDiagnostics.AppliedUnknownPolicies,
 		DecisionRanking:                replayDecisionRanking(ctx.VSRDecisionDiagnostics.Ranking),
+		Retention:                      ctx.RetentionOutcome.Clone(),
 	}
 	if ctx.preparedDispatchReceipt != nil {
 		receipt := *ctx.preparedDispatchReceipt

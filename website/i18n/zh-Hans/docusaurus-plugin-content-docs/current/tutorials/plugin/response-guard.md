@@ -20,7 +20,7 @@ translation:
 
 ## 它解决什么问题？
 
-路由在模型回答之前选定模型，因此决策无法依据模型说了什么来行动。`response_guard` 是回答之后的那一步：它在回答上读取响应阶段信号，在请求上读取请求阶段信号，据此拒绝、标记或放行回答。
+路由在模型回答之前选定模型，因此决策无法依据模型说了什么来行动。`response_guard` 在回答上读取响应阶段信号，在请求上读取请求阶段信号，据此拒绝、标记或放行回答。它从首选回答中读取助手文本、拒绝内容，以及发给客户端的函数调用或自定义工具调用的名称与参数。隐藏推理单独处理。
 
 ## 何时使用
 
@@ -77,7 +77,7 @@ recipes:
 
 规则添加的警告码有 `hallucination`（回答无法检查时为 `unverified_factual`）、`response_jailbreak`，其他规则为 `response_guard`，每个已匹配条件中的响应阶段信号各一个；规则无法判定时，取其所有条件。被拦截的回答会替换为一条说明发现了什么的消息，而不会说明某项检查失败。
 
-依据上下文是 [context 插件](./context.md)检索到的文档，以及请求自身的工具结果。
+依据上下文是 [context 插件](./context.md)注入的文档和记忆（无论哪种注入模式），以及请求自身的工具结果。
 
 `POST /api/v1/plugins/response_guard/preview` 在给定的问题、上下文和回答上读取某个活动绑定的守卫；`mode: probe` 会调用已配置的模型，但不生成回答，也不持久化。
 
@@ -105,5 +105,7 @@ Router Replay 用 `stream: buffered` 或 `stream: unbuffered` 记录流式回答
 ## 缓存的回答 {#cached-answers}
 
 同一决策上的 [`response_cache`](./response-cache.md) 只保存守卫放行的回答：被拦截的回答，以及只在 `x-vsr-warnings` 中被标记的回答，都不会存入缓存。缓存命中无需调用模型即可应答，因此守卫不会对它运行。精确命中是同一个请求，守卫对它的判定仍然成立。语义命中返回守卫为先前一个相似请求放行的回答，不会针对新请求求值守卫中依赖请求本身的条件，例如 `keyword` 或 `fact_check` 条件。在这一点重要的场景下，请为该决策的缓存使用 `mode: exact`。
+
+只有工具调用的回答没有可写入说明的文本块。配置 `annotate` 和 `details: true` 时，路由器通过 `x-vsr-warnings` 返回警告，并跳过缓存写入。从尚未检查工具调用参数的版本升级后，启用了响应守卫的决策会使用新的缓存分区。
 
 修改守卫会让该决策的缓存重新开始。修改守卫读取的信号（例如越狱规则的 `predicate`）则不会：请在该决策的 `response_cache` 配置中为 `revision.policy_revision` 设置新值。见[配合响应守卫](./response-cache.md#with-a-response-guard)。

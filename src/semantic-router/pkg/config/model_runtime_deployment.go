@@ -93,10 +93,7 @@ func DeploymentsInUse(cfg *RouterConfig) map[string]ModelDeployment {
 		mark(name)
 	}
 	for _, listener := range cfg.Listeners {
-		if listener.SystemOne == nil {
-			continue
-		}
-		for _, publicName := range listener.SystemOne.Models {
+		for _, publicName := range cfg.SystemOneModels(listener) {
 			if cfg.IsSystemOneBackend(publicName) {
 				if deployment := cfg.ModelConfig[publicName].Deployment; deployment != "" {
 					mark(deployment)
@@ -124,7 +121,10 @@ func DeploymentsInUse(cfg *RouterConfig) map[string]ModelDeployment {
 	}
 	scan := func(signals Signals, decisions []Decision, defaults []DecisionPlugin) {
 		for _, rule := range signals.SystemOneRules {
-			mark(rule.Deployment)
+			primary := cmp.Or(rule.Deployment, cfg.DecisionModel, DefaultDecisionDeployment)
+			for _, deployment := range cfg.DecisionDeploymentChain(primary) {
+				mark(deployment)
+			}
 		}
 		for _, judge := range MatchJudgesOf(defaults) {
 			mark(judge.Deployment)
@@ -140,6 +140,9 @@ func DeploymentsInUse(cfg *RouterConfig) map[string]ModelDeployment {
 					deployment = check.Deployment
 				}
 				mark(deployment)
+			}
+			if estimates := decision.Algorithm.MultiFactorEstimates(); estimates != nil {
+				mark(estimates.Deployment)
 			}
 			for _, judge := range decision.MatchJudges() {
 				mark(judge.Deployment)

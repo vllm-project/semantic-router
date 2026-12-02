@@ -79,6 +79,14 @@ log_info "Testing the Router's writable data directory..."
 python3 -m unittest discover -s deploy/helm -p test_data_volume.py -v
 echo ""
 
+log_info "Testing the Router pod's grace period and lifecycle hooks..."
+python3 -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
+echo ""
+
+log_info "Testing Dashboard management access..."
+python3 -m unittest discover -s deploy/helm -p test_dashboard_management.py -v
+echo ""
+
 # A Dashboard config edit on Kubernetes is saved to a ConfigMap and activated
 # after rollout. The backup history needed for rollback must outlive that pod.
 log_info "Testing default Dashboard backup persistence..."
@@ -224,6 +232,10 @@ echo ""
 log_info "Testing standalone and extproc gateway modes..."
 python3 deploy/helm/check-gateway-mode.py "$CHART_PATH"
 log_success "Both gateway modes render their ports, probes, Services and Dashboard target"
+echo ""
+
+log_info "Testing Router Service port conflicts..."
+python3 -m unittest discover -s deploy/helm -p test_service_ports.py -v
 echo ""
 
 log_info "Testing custom workspace models mount rendering..."

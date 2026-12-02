@@ -69,6 +69,13 @@ describe('DSL structured field schemas', () => {
       'exclude',
       'disable_quality',
     ])
+    const estimates = requireField(multiFactor, 'estimates')
+    expect(estimates.fields?.map((field) => field.key)).toEqual([
+      'mode',
+      'deployment',
+      'timeout_ms',
+    ])
+    expect(requireField(estimates.fields || [], 'mode').options).toEqual(['observe'])
 
     const systemOne = getAlgorithmFieldSchema('systemone')
     const systemOneConfig = requireField(systemOne, 'systemone')
@@ -153,6 +160,8 @@ describe('DSL structured field schemas', () => {
       'assistant_tool_cycle',
       'active_tool_loop',
       'flow_tool_state',
+      'failed_tool_result',
+      'invalid_tool_call',
     ])
     expect(role.options).toContain('non_user')
   })

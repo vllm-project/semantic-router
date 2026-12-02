@@ -18,16 +18,17 @@ import re
 import subprocess
 from pathlib import Path
 
-ABSENT, OURS, OTHER = "absent", "ours", "other"
+ABSENT, OURS, OTHER, REUSED = "absent", "ours", "other", "reused"
 MISSING = re.compile(r"manifest unknown|name unknown|not found", re.IGNORECASE)
 
 
-def registry_manifest(reference: str) -> bytes | None:
+def registry_manifest(reference: str, *, timeout: int | None = None) -> bytes | None:
     """A tag's raw manifest, or None when the registry has no such tag."""
     result = subprocess.run(
-        ["skopeo", "inspect", "--raw", f"docker://{reference}"],
+        ["skopeo", "inspect", "--retry-times", "3", "--raw", f"docker://{reference}"],
         capture_output=True,
         check=False,
+        timeout=timeout,
     )
     if result.returncode == 0:
         return result.stdout
@@ -65,9 +66,12 @@ def decide(states: dict[str, str], chart_published: bool) -> tuple[bool, str]:
     other = sorted(image for image, state in states.items() if state == OTHER)
     if other:
         return False, "holds another qualification's " + ", ".join(other)
-    if chart_published and OURS not in states.values():
+    own_build = OURS in states.values()
+    if not own_build and REUSED in states.values():
+        return False, "has a reused image tag without evidence this run owns the date"
+    if chart_published and not own_build:
         return False, "has another qualification's chart"
-    return True, "is this run's own" if OURS in states.values() else "is free"
+    return True, "is this run's own" if own_build else "is free"
 
 
 def main() -> int:
@@ -94,7 +98,9 @@ def main() -> int:
                 f"{image} was built for {receipt['date']}, not {args.date}"
             )
         tag = f"{args.registry}/semantic-router/{image}:nightly-{args.date}"
-        states[image] = ownership(registry_manifest(tag), receipt)
+        state = ownership(registry_manifest(tag), receipt)
+        # Two Nightly runs can adopt the same Main digest.
+        states[image] = REUSED if state == OURS and "reused_from" in receipt else state
     chart = f"{args.registry}/charts/semantic-router:0.0.0-nightly.{args.date}"
     chart_published = registry_manifest(chart) is not None
     publish, reason = decide(states, chart_published)

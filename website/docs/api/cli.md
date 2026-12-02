@@ -70,6 +70,12 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr config schema`](#vllm-sr-config-schema) | Discover the canonical config contract progressively. |
 | [`vllm-sr config validate`](#vllm-sr-config-validate) | Validate configuration file. |
 | [`vllm-sr config versions`](#vllm-sr-config-versions) | List the configuration history, newest first. |
+| [`vllm-sr connect`](#vllm-sr-connect) | Point an agent harness at a Router gateway (System Two). |
+| [`vllm-sr connect claude-code`](#vllm-sr-connect-claude-code) | Route Claude Code's model calls through the gateway. |
+| [`vllm-sr connect codex`](#vllm-sr-connect-codex) | Route Codex through the gateway, with a profile or (--app) as its default. |
+| [`vllm-sr connect pi`](#vllm-sr-connect-pi) | Route Pi's model calls through the gateway, as a provider in its models.json. |
+| [`vllm-sr connect sessions`](#vllm-sr-connect-sessions) | List the sessions --launch started and what is left of their worktrees. |
+| [`vllm-sr connect status`](#vllm-sr-connect-status) | Show what connect manages for each harness now, and whether it still holds. |
 | [`vllm-sr dashboard`](#vllm-sr-dashboard) | Open the dashboard in your default web browser. |
 | [`vllm-sr instance`](#vllm-sr-instance) | Inspect the serving state of an existing local instance. |
 | [`vllm-sr instance models`](#vllm-sr-instance-models) | Print actual native model cards for readiness checks, without inference. |
@@ -100,6 +106,7 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr storage`](#vllm-sr-storage) | Inspect Router storage or manage local storage credentials. |
 | [`vllm-sr storage rotate`](#vllm-sr-storage-rotate) | Replace this stack's storage credentials with freshly generated ones. |
 | [`vllm-sr storage vector-stores`](#vllm-sr-storage-vector-stores) | List vector stores known to the Router management API. |
+| [`vllm-sr usage`](#vllm-sr-usage) | Show the requests, spend and savings the Router recorded in a window. |
 
 ## `vllm-sr` {#vllm-sr}
 
@@ -639,6 +646,9 @@ Usage: vllm-sr benchmark target register [OPTIONS]
 
 Replace the local registry from a JSON list of credential references.
 
+A mom target needs config_hash: the active_runtime_hash that the Router
+reports at GET /api/v1/config/hash on its management API (port 8080).
+
 | Parameter | Description |
 | --- | --- |
 | `--file PATH` | [required] |
@@ -967,6 +977,143 @@ List the configuration history, newest first.
 | `--token-env TEXT` | Environment variable containing the Router management bearer token.  [default: VSR_MGMT_TOKEN] |
 | `--help` | Show this message and exit. Default: false. |
 
+## `vllm-sr connect` {#vllm-sr-connect}
+
+```text
+Usage: vllm-sr connect [OPTIONS] COMMAND [ARGS]...
+```
+
+Point an agent harness at a Router gateway (System Two).
+
+| Parameter | Description |
+| --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect claude-code` {#vllm-sr-connect-claude-code}
+
+```text
+Usage: vllm-sr connect claude-code [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route Claude Code's model calls through the gateway.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--vsr / --no-vsr` | Also set up vSR (System One) beside the agent when the listener publishes a System One model: install its plugin and point it there. Default: true. |
+| `--vsr-source TEXT` | Where the vSR plugin installs from: a marketplace's owner/repo, Git URL, or a local checkout.  [default: vllm-project/semantic-router] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `--worktree DIRECTORY\|new[:NAME]` | With --launch, start the harness in this existing git worktree, or with new (new:NAME) in a new one: branch vllm-sr/NAME and the worktree &lt;checkout&gt;-NAME beside this checkout, from its HEAD. Nothing is switched or removed. |
+| `--home DIRECTORY` | With --launch, run the harness with this home ($CLAUDE_CONFIG_DIR or $CODEX_HOME) in place of yours, for another login. Nothing is copied into it. |
+| `--key-command CMD` | A shell command that prints the listener's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--scope CHOICE` | user: ~/.claude/settings.json ($CLAUDE_CONFIG_DIR). project: .claude/settings.local.json here.  [default: user] Choices: user, project. |
+| `--status-line` | Also show in Claude Code's status line which models answered, the last first. Default: false. |
+| `--delegate CHOICE` | Also let Claude Code hand a task to Codex, which works on its own default config and login: installs OpenAI's Codex plugin and keeps Claude Code's variables out of the commands Codex runs. Needs --key-command for a keyed listener, so the gateway key never sits in Claude Code's env. Choices: codex. |
+| `--delegate-source TEXT` | Where the Codex plugin installs from with --delegate codex: a marketplace's owner/repo, Git URL, or a local checkout.  [default: openai/codex-plugin-cc] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect codex` {#vllm-sr-connect-codex}
+
+```text
+Usage: vllm-sr connect codex [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route Codex through the gateway, with a profile or (--app) as its default.
+
+The default is what the Codex app reads, and the Codex CLI without --profile.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--vsr / --no-vsr` | Also set up vSR (System One) beside the agent when the listener publishes a System One model: install its plugin and point it there. Default: true. |
+| `--vsr-source TEXT` | Where the vSR plugin installs from: a marketplace's owner/repo, Git URL, or a local checkout.  [default: vllm-project/semantic-router] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `--worktree DIRECTORY\|new[:NAME]` | With --launch, start the harness in this existing git worktree, or with new (new:NAME) in a new one: branch vllm-sr/NAME and the worktree &lt;checkout&gt;-NAME beside this checkout, from its HEAD. Nothing is switched or removed. |
+| `--home DIRECTORY` | With --launch, run the harness with this home ($CLAUDE_CONFIG_DIR or $CODEX_HOME) in place of yours, for another login. Nothing is copied into it. |
+| `--key-command CMD` | A shell command that prints the listener's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
+| `--profile TEXT` | The Codex profile to write.  [default: vllm-sr] |
+| `--app` | Write the gateway as the default of Codex's shared config.toml in place of a profile, since the Codex app reads that file and no profile. This changes the default for the Codex CLI too; --undo takes it back. Default: false. |
+| `--delegate CHOICE` | Also let Codex ask Claude Code, read-only, through Claude Code's own MCP server, which answers on Claude Code's own login or key. Choices: claude-code. |
+| `--delegate-edits` | With --delegate claude-code, also add a skill that hands Claude Code one task that may edit files: claude -p, which Codex asks to run outside its sandbox. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect pi` {#vllm-sr-connect-pi}
+
+```text
+Usage: vllm-sr connect pi [OPTIONS]
+```
+
+Route Pi's model calls through the gateway, as a provider in its models.json.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--key-command CMD` | A shell command that prints the listener's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect sessions` {#vllm-sr-connect-sessions}
+
+```text
+Usage: vllm-sr connect sessions [OPTIONS]
+```
+
+List the sessions --launch started and what is left of their worktrees.
+
+The newest comes first. For a worktree connect made, the steps that remove
+it are shown, but nothing is removed here. No step is offered while the
+worktree has uncommitted changes or commits on a detached HEAD, the branch
+is not deleted while it has commits no other branch or remote has, and the
+steps say first when the removal deletes files git ignores there. Without
+git on PATH, each session is listed with that state unknown and no step.
+
+| Parameter | Description |
+| --- | --- |
+| `--json` | Print the sessions as JSON. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect status` {#vllm-sr-connect-status}
+
+```text
+Usage: vllm-sr connect status [OPTIONS]
+```
+
+Show what connect manages for each harness now, and whether it still holds.
+
+Read from the undo records beside Claude Code's settings (user and project),
+in the Codex home and in Pi's agent directory; the gateway gets one short
+request per connection.
+
+| Parameter | Description |
+| --- | --- |
+| `--json` | Print the status as JSON. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
 ## `vllm-sr dashboard` {#vllm-sr-dashboard}
 
 ```text
@@ -1047,6 +1194,7 @@ vllm-sr logs envoy --follow
 vllm-sr logs router -f
 vllm-sr logs router --target kubernetes     # Kubernetes logs
 vllm-sr logs router --target kubernetes -f  # Follow K8s logs
+vllm-sr logs router --target kubernetes -f --max-log-requests 10  # More than five Pods
 ```
 
 | Parameter | Description |
@@ -1056,6 +1204,7 @@ vllm-sr logs router --target kubernetes -f  # Follow K8s logs
 | `--target TEXT` | Deployment target: docker, kubernetes (default: docker) |
 | `--namespace TEXT` | Kubernetes namespace (kubernetes target only) |
 | `--context TEXT` | kubectl / Helm context (kubernetes target only) |
+| `--max-log-requests INTEGER RANGE` | Maximum number of log streams to follow at once; kubectl allows 5 by default (kubernetes target only)  [x&gt;=1] |
 | `--container-runtime CHOICE` | Container runtime: docker, podman. Equivalent to setting CONTAINER_RUNTIME=&lt;runtime&gt;. Choices: docker, podman. |
 | `--help` | Show this message and exit. Default: false. |
 
@@ -1157,6 +1306,8 @@ Bind one installed recipe to explicit models and validate the new config.
 
 No model, endpoint, capability, or candidate pool is invented. Every recipe
 decision must meet its declared minimum_candidates before this succeeds.
+A --catalog-version made for another CLI release is refused; list and
+export still read it.
 
 | Parameter | Description |
 | --- | --- |
@@ -1296,7 +1447,8 @@ Usage: vllm-sr request chat [OPTIONS] [MESSAGE]...
 
 Send a one-shot chat completion through the Envoy-routed HTTP API.
 
-Uses the first listener port in config.yaml plus the stack port offset.
+Uses the first listener port in config.yaml plus the stack port offset,
+over https when that listener has tls.
 The default model is the namespaced automatic-routing alias vllm-sr/auto.
 
 Examples:
@@ -1508,7 +1660,7 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `-e, --engine` | Start without recipe routing; otherwise start Router mode. Default: false. |
 | `--config TEXT` | Path to the Router configuration.  [default: config.yaml] |
 | `--replace-active-config` | Replace this local Docker stack's active runtime config from --config, discarding Dashboard edits. Default: false. |
-| `--image TEXT` | Docker image to use (default: ghcr.io/vllm-project/semantic-router/vllm-sr:latest) |
+| `--image TEXT` | Docker image to use (default: ghcr.io/vllm-project/semantic-router/vllm-sr at this release's tag, or latest from a source checkout) |
 | `--router-image TEXT` | Docker image for the router container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |
 | `--envoy-image TEXT` | Docker image for the Envoy container (docker target with --gateway extproc; defaults to --image or VLLM_SR_IMAGE) |
 | `--dashboard-image TEXT` | Docker image for the dashboard container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |
@@ -1659,4 +1811,27 @@ List vector stores known to the Router management API.
 | `--endpoint TEXT` | Router management origin or /api/v1 root. |
 | `--timeout INTEGER` | [default: 15] |
 | `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--help` | Show this message and exit. Default: false. |
+
+## `vllm-sr usage` {#vllm-sr-usage}
+
+```text
+Usage: vllm-sr usage [OPTIONS]
+```
+
+Show the requests, spend and savings the Router recorded in a window.
+
+Read from Router Replay's list and aggregate, the figures Insights shows,
+with $VSR_MGMT_TOKEN as the bearer token when it is set. Requests count each
+client request once: the record of a Looper hop counts in the request that
+made it. Top models and entrypoints are those with the most requests, by
+selected model and by the model the client asked for; each row adds its
+requests' own priced costs, the Router's calls for them included, as the
+window's spend does.
+
+| Parameter | Description |
+| --- | --- |
+| `--since TEXT` | Start of the window, as a time back from now such as 30m, 1h or 7d.  [default: midnight today, local time] |
+| `--endpoint TEXT` | Router management base URL; defaults to the local Router API port. |
+| `--json` | Print the summary as JSON. Default: false. |
 | `--help` | Show this message and exit. Default: false. |

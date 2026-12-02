@@ -17,7 +17,7 @@ from cli.config_schema import routing_surface_catalog, surface_types
 
 from .config_contract import QuorumFailurePolicy
 from .models_native import AlgorithmBudget, EscalateAlgorithm
-from .models_systemone import SystemOneSelectionConfig
+from .models_systemone import MAX_SYSTEMONE_TIMEOUT_MS, SystemOneSelectionConfig
 
 SUPPORTED_ALGORITHM_TYPES = frozenset(surface_types("algorithms"))
 
@@ -84,8 +84,8 @@ class ReMoMAlgorithmConfig(BaseModel):
         Literal["weighted", "equal", "round_robin", "first_only"] | None
     ) = "weighted"
 
-    # Temperature for model calls (default: 1.0 for diverse exploration)
-    temperature: float | None = 1.0
+    # Temperature for model calls; unset sends the request's own
+    temperature: float | None = None
 
     # Whether to include reasoning content in synthesis prompts
     include_reasoning: bool | None = False
@@ -115,11 +115,11 @@ class ReMoMAlgorithmConfig(BaseModel):
     # Return from a parallel round as soon as this many responses succeed.
     min_successful_responses: int | None = Field(default=None, ge=1)
 
-    # Random seed for shuffling responses (for reproducibility)
-    shuffle_seed: int | None = 42
+    # Random seed for shuffling responses (for reproducibility); unset is 0
+    shuffle_seed: int | None = None
 
     # Whether to include intermediate responses in the response body
-    include_intermediate_responses: bool | None = True
+    include_intermediate_responses: bool | None = False
 
     # Maximum number of responses to keep per round (for memory efficiency)
     max_responses_per_round: int | None = None
@@ -350,6 +350,31 @@ class MultiFactorObjectiveConfig(BaseModel):
         return self
 
 
+class MultiFactorEstimatesConfig(BaseModel):
+    """Per-request candidate estimates the decision model answers.
+
+    In observe mode, the only mode, they are recorded in Router Replay and the
+    selection is unchanged. Without a deployment, the decision model answers.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe"]
+    deployment: str | None = None
+    timeout_ms: int | None = Field(default=None, ge=0, le=MAX_SYSTEMONE_TIMEOUT_MS)
+
+    @model_validator(mode="after")
+    def validate_deployment(self):
+        if self.deployment is not None and (
+            not self.deployment.strip() or self.deployment != self.deployment.strip()
+        ):
+            raise ValueError(
+                "deployment must name a model_runtime or systemone deployment; "
+                "omit it to ask the decision model"
+            )
+        return self
+
+
 class MultiFactorSelectionConfig(BaseModel):
     """Configuration for the canonical multi_factor selector."""
 
@@ -362,6 +387,7 @@ class MultiFactorSelectionConfig(BaseModel):
     latency_percentile: int | None = Field(default=95, ge=1, le=100)
     latency_metric: Literal["ttft", "tpot"] | None = None
     on_no_candidates: Literal["cheapest", "first", "fail"] | None = "cheapest"
+    estimates: MultiFactorEstimatesConfig | None = None
 
     @model_validator(mode="after")
     def validate_objective(self):

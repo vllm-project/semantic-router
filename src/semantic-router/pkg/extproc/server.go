@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
@@ -42,6 +43,7 @@ const (
 
 var (
 	parseReloadConfig               = config.Parse
+	parseReloadConfigBytes          = config.ParseFileBytes
 	ensureReloadConfigModels        = modeldownload.EnsureModelsForConfig
 	buildReloadRouter               = buildOpenAIRouterFromConfig
 	buildReloadRouterSharingSignals = buildOpenAIRouterSharingSignals
@@ -68,6 +70,9 @@ type Server struct {
 	// gateway is the mode client traffic reaches the server in; a reload
 	// that needs a capability the mode lacks is rejected.
 	gateway config.GatewayMode
+	// servingActive, under servingMu, is what the gRPC health service
+	// reports as SERVING.
+	servingActive bool
 }
 
 // NewServer creates a new ExtProc gRPC server
@@ -123,7 +128,7 @@ func NewServer(
 	}
 	router.nameSignals(snapshot.ComponentKey(configsnapshot.ComponentSignals))
 	server.service = newRouterServiceWithSnapshot(router, snapshot)
-	publishSnapshotState(cfg, snapshot, router, runtimeRegistry, server.service.current.Load().acquire)
+	publishSnapshotState(cfg, snapshot, router, runtimeRegistry, server.service.current.Load().acquire, server.service)
 	return server, nil
 }
 
@@ -377,6 +382,8 @@ type routerGeneration struct {
 	router *OpenAIRouter
 	// snapshot is nil for routers installed without the lifecycle.
 	snapshot *configsnapshot.Snapshot
+	// service serves the generation, and later the ones that replace it.
+	service *RouterService
 
 	mu      sync.Mutex
 	refs    sync.WaitGroup
@@ -401,7 +408,10 @@ func NewRouterServiceForSnapshot(r *OpenAIRouter, snapshot *configsnapshot.Snaps
 
 func newRouterServiceWithSnapshot(r *OpenAIRouter, snapshot *configsnapshot.Snapshot) *RouterService {
 	rs := &RouterService{}
-	rs.current.Store(newRouterGeneration(r, snapshot))
+	generation := newRouterGeneration(r, snapshot)
+	generation.service = rs
+	r.commitReplayFileRetention()
+	rs.current.Store(generation)
 	return rs
 }
 
@@ -472,6 +482,7 @@ func (rs *RouterService) Swap(r *OpenAIRouter, publish func(acquire AcquireFunc)
 
 // swapSnapshot is Swap for the router built from snapshot.
 func (rs *RouterService) swapSnapshot(r *OpenAIRouter, snapshot *configsnapshot.Snapshot, publish func(acquire AcquireFunc)) error {
+	nextResponseCache := r.responseCacheService()
 	rs.mu.Lock()
 	if rs.closed {
 		rs.mu.Unlock()
@@ -481,7 +492,13 @@ func (rs *RouterService) swapSnapshot(r *OpenAIRouter, snapshot *configsnapshot.
 		return errors.New("router service is shutting down")
 	}
 	generation := newRouterGeneration(r, snapshot)
+	generation.service = rs
+	if previous := rs.current.Load(); previous != nil {
+		nextResponseCache.AdoptEpochs(previous.router.loadedResponseCacheService())
+	}
 	old := rs.current.Swap(generation)
+	r.commitReplayFileRetention()
+	r.activateReplayStores()
 	if publish != nil {
 		publish(generation.acquire)
 	}
@@ -552,6 +569,7 @@ func (rs *RouterService) lease() (*OpenAIRouter, func(), error) {
 type Lease struct {
 	Router   *OpenAIRouter
 	Snapshot *configsnapshot.Snapshot
+	service  *RouterService
 	release  func()
 }
 
@@ -571,7 +589,7 @@ func (rs *RouterService) Pin() (*Lease, error) {
 	if !acquired {
 		return nil, errors.New("router is shutting down")
 	}
-	return &Lease{Router: generation.router, Snapshot: generation.snapshot, release: release}, nil
+	return &Lease{Router: generation.router, Snapshot: generation.snapshot, service: rs, release: release}, nil
 }
 
 func (rs *RouterService) Close() error {
@@ -645,17 +663,49 @@ func (rs *RouterService) closeRetiredGeneration(generation *routerGeneration) {
 }
 
 func (s *Server) reloadRouterFromFile(configPath string) error {
+	return s.reloadRouterFromFileRevision(configPath, nil)
+}
+
+func (s *Server) reloadRouterFromFileRevision(configPath string, expected *configFileRevision) error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
-	before, _ := os.ReadFile(configPath)
-	candidateCfg, err := parseReloadConfig(configPath)
+	parsePath := configPath
+	if expected != nil {
+		if err := expected.verify(configPath); err != nil {
+			return err
+		}
+		parsePath = expected.path
+	}
+	before, readErr := os.ReadFile(parsePath)
+	var candidateCfg *config.RouterConfig
+	var err error
+	if expected == nil {
+		candidateCfg, err = parseReloadConfig(parsePath)
+	} else {
+		if readErr != nil || documentDigest(before) != expected.digest() {
+			return errConfigReloadSuperseded
+		}
+		candidateCfg, err = parseReloadConfigBytes(before, parsePath)
+	}
 	if err != nil {
+		if expected != nil && expected.verify(configPath) != nil {
+			return errConfigReloadSuperseded
+		}
 		// Do not attribute an older parse failure to a concurrent replacement.
 		if after, readErr := os.ReadFile(configPath); readErr == nil && bytes.Equal(after, before) {
 			return s.configManager().Reject(configsnapshot.Update{
 				Origin: configsnapshot.Origin{Source: configsnapshot.SourceFile}, Document: before,
 			}, configsnapshot.Reject(configsnapshot.StageParse, configsnapshot.CodeInvalidDocument, err))
 		}
+		return err
+	}
+	if expected != nil {
+		if candidateCfg == nil || candidateCfg.DocumentHash != expected.digest() {
+			return errConfigReloadSuperseded
+		}
+		update := sourceUpdate("file", configPath, candidateCfg)
+		update.Current = func() error { return expected.verify(configPath) }
+		_, err := s.configManager().Apply(context.Background(), update)
 		return err
 	}
 
@@ -736,23 +786,29 @@ func publishRouterState(
 	runtimeRegistry *routerruntime.Registry,
 	acquire AcquireFunc,
 ) {
-	publishSnapshotState(cfg, nil, router, runtimeRegistry, acquire)
+	publishSnapshotState(cfg, nil, router, runtimeRegistry, acquire, nil)
 }
 
 // publishSnapshotState publishes a router generation, and the snapshot it
-// serves, as the management runtime.
+// serves, as the management runtime. Admission keeps reading the serving
+// owner's active policy even while the registry still publishes this snapshot.
 func publishSnapshotState(
 	cfg *config.RouterConfig,
 	snapshot *configsnapshot.Snapshot,
 	router *OpenAIRouter,
 	runtimeRegistry *routerruntime.Registry,
 	acquire AcquireFunc,
+	service *RouterService,
 ) {
+	activeClientAuth := func() *clientauth.Policy {
+		return service.activeClientAuth(snapshotClientAuth(snapshot))
+	}
 	if router == nil {
 		if runtimeRegistry != nil {
 			runtimeRegistry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{
 				Config: cfg, ConfigSnapshot: snapshot, AcquireClassification: routerruntime.AcquireClassification(acquire),
-				MemoryStatus: routerruntime.MemoryStatus{Reason: routerruntime.MemoryReasonStarting},
+				ActiveClientAuth: activeClientAuth,
+				MemoryStatus:     routerruntime.MemoryStatus{Reason: routerruntime.MemoryReasonStarting},
 			})
 		} else {
 			services.SetGlobalClassificationService(nil)
@@ -767,6 +823,7 @@ func publishSnapshotState(
 		runtimeRegistry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{
 			Config:                cfg,
 			ConfigSnapshot:        snapshot,
+			ActiveClientAuth:      activeClientAuth,
 			ClassificationService: router.ClassificationService,
 			AcquireClassification: routerruntime.AcquireClassification(acquire),
 			MemoryStore:           router.MemoryStore,

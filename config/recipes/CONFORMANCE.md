@@ -229,7 +229,7 @@ inputs weigh the same. Run one shard with
 `RECIPE_CONFORMANCE_PROBE_SHARD=<index>/<count>`; it writes its report under
 `<recipe>/shards/<index>/`. The report step merges a recipe's shards into its
 `eval-report.json` only when every shard reported, then applies the tag policy
-and the execution check to the whole manifest. MoM V1 uses 16 shards because
+and the execution check to the whole manifest. MoM V1 uses 8 shards because
 its decision model reads long inputs slowly on a CPU.
 
 ### Policy and deployment scope
@@ -275,8 +275,10 @@ both scopes and cannot be reclassified as a successful capacity rejection.
 
 CI publishes coverage in the job summary and uploads the consolidated
 `recipe-conformance-report` artifact for 30 days. `inventory.json` contains the
-configured, asserted, and uncovered surfaces; per-recipe `eval-report.json`
-contains exact live results and T3 receipts.
+configured, asserted, and uncovered surfaces. Signal and projection entries use
+`recipe:type:name` so the same rule name in different recipes is counted
+separately. Per-recipe `eval-report.json` contains exact live results and T3
+receipts.
 
 ### Explicit hardware requirements
 
