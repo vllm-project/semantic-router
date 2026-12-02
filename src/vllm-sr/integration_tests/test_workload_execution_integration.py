@@ -5,11 +5,11 @@ import os
 import threading
 import time
 import uuid
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
-
 from cli.sr_bench.service import PREFIX, Server
 from cli.sr_bench.store import Store
 from cli.sr_bench.workload_execution import WorkloadExecution
@@ -58,7 +58,7 @@ def test_paired_run_and_restart_ledger(tmp_path):
     provider = ThreadingHTTPServer(("127.0.0.1", 0), RoutedProvider)
 
     def price(n):
-        return {k: n for k in ("input", "cached_input", "cache_write", "output")}
+        return dict.fromkeys(("input", "cached_input", "cache_write", "output"), n)
 
     targets = [
         {
@@ -105,7 +105,7 @@ def test_paired_run_and_restart_ledger(tmp_path):
         response = requests.request(
             method, origin + path, json=body, headers=headers, timeout=10
         )
-        assert response.status_code < 300, response.text
+        assert response.status_code < HTTPStatus.MULTIPLE_CHOICES, response.text
         return response.json()
 
     def await_run(identity):
