@@ -1,15 +1,15 @@
 ---
 slug: coding-agent-runs
 title: "One Command for Your Coding Agent, and the Whole Run on the Record"
-description: "vllm-sr connect puts Claude Code and Codex behind vLLM Semantic Router on the person's own login, starts the Router when nothing answers, and proves the setup by running the harness once. The Dashboard then keeps each task as one run: its agents, the model behind every call, each tool's own time and the time spent waiting for a person."
+description: "vllm-sr connect puts Claude Code and Codex behind vLLM Semantic Router on your own login, starts the Router when nothing answers, and proves the setup by running the harness once. The Dashboard then keeps each task as one run: its agents, the model behind every call, each tool's own time and the time spent waiting for approval."
 authors: [subin9]
-tags: [claude-code, codex, agents, routing, observability, dashboard, semantic-router]
+tags: [claude-code, agents, routing, observability, semantic-router]
 image: /img/blog/coding-agent-runs/00-hero.png
 ---
 
 import { ArticleFigure, ArticleVideo } from '@site/src/components/ArticleMedia';
 
-A coding agent does not send one request per task. In the session behind this post, Claude Code fixed two failing tests and cleaned up a folder. That took 15 model calls in a minute and a half: seven turns of the main agent, four of an Explore subagent it started, and four side requests such as a session title and a quota check. Three of its tool calls waited for a person to approve them.
+A coding agent does not send one request per task. In the session behind this post, Claude Code fixed two failing tests and cleaned up a folder. That took 15 model calls in a minute and a half: seven turns of the main agent, four of an Explore subagent it started, and four side requests such as a session title and a quota check. Three of its tool calls waited for approval.
 
 A gateway that sees those 15 calls as 15 unrelated requests can route each one and log each one, and still miss the run they belong to. This post is about the two ends of that problem in vLLM Semantic Router: getting a harness behind the Router with one command that you can take back, and getting the whole run back out as one record you can read.
 
@@ -36,12 +36,12 @@ A gateway that sees those 15 calls as 15 unrelated requests can route each one a
 
 Running a coding agent through a gateway is not new, and the pieces that exist are good ones.
 
-- **The harnesses say a lot about each call.** Claude Code's [gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol) documents headers a gateway can read: a session id, an agent id and its parent, and a request class of `main`, `subagent`, `workflow`, `compaction` or `auxiliary`. Its [OpenTelemetry monitoring](https://code.claude.com/docs/en/monitoring-usage) separates a tool's execution from the time it was blocked on the user. Codex emits similar events for tool decisions and results.
-- **Gateways forward subscriptions.** [LiteLLM's Claude Code tutorial](https://docs.litellm.ai/docs/tutorials/claude_code_max_subscription) forwards the Claude login Claude Code sends to direct Anthropic deployments and marks those requests in its logs.
-- **Gateways route by role.** [OpenRouter's Claude Code guide](https://openrouter.ai/docs/guides/guides/claude-code-integration) maps Claude Code's model tiers and subagents to models through environment variables, fixed before the session starts.
+- **The harnesses say a lot about each call.** Claude Code's [gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol) documents headers a gateway can read: a session id, an agent id and its parent, and a request class of `main`, `subagent`, `workflow`, `compaction` or `auxiliary`. Its [OpenTelemetry monitoring](https://code.claude.com/docs/en/monitoring-usage) page documents trace spans that separate a tool's execution from the time it was blocked on the user, and Codex's [advanced configuration](https://developers.openai.com/codex/config-advanced) documents events for tool decisions and tool results.
+- **Gateways forward subscriptions.** [LiteLLM's Claude Code tutorial](https://docs.litellm.ai/docs/tutorials/claude_code_max_subscription) describes forwarding the Claude login Claude Code sends to direct Anthropic deployments, with those requests marked in the proxy's logs.
+- **Gateways route by role.** [OpenRouter's Claude Code guide](https://openrouter.ai/docs/guides/guides/claude-code-integration) maps Claude Code's model tiers and subagents to models through environment variables set before the session.
 - **Gateways govern.** [Cloudflare's AI Gateway](https://developers.cloudflare.com/ai-gateway/integrations/coding-agents/claude-code/) has setup pages for Claude Code, Codex and other agents, with keys and logs in one place.
 
-What we did not find was the join. The harness knows its agents and its tool timings, and the gateway knows the model and the price of every call, but these live in two systems. Setup is a list of environment variables or files to edit by hand, with nothing that takes them back. And none of the guides we read forwards a Codex user's ChatGPT login: Codex gets an API key instead. The rest of this post is how vLLM Semantic Router closes those gaps.
+What we did not find was the join. The harness knows its agents and its tool timings, and the gateway knows the model and the price of every call, but these live in two systems. In the guides we read, setup is a list of environment variables or files to edit by hand, with nothing that takes them back. And none of the guides we read forwards a Codex user's ChatGPT login: Codex gets an API key instead. The rest of this post is how vLLM Semantic Router closes those gaps.
 
 ## Connect: one command, checked, reversible
 
@@ -51,9 +51,9 @@ vllm-sr connect claude-code --config ~/router/config.yaml --check
 
 That command does five things, in order.
 
-1. **It starts the Router if nothing answers.** Connect reads the first listener of the Router's configuration. If nothing accepts a connection there, it runs `vllm-sr serve --config` for you: the Router, the Dashboard and, in this setup, the vela3-lite decision model the listener publishes. `--no-serve` keeps the old behaviour, and a gateway named by `--base-url` is never started.
-2. **It writes the harness's own settings.** For Claude Code that is the `env` block of its `settings.json`: the base URL, `vllm-sr/auto` for every model tier, the context window the route can serve, and `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`, which makes Claude Code label every call with its request class. Connect never edits the Router's configuration.
-3. **It checks the route.** It reads what the entrypoint can reach and says what is missing for this harness, such as a fallback model or a timeout that would cut off a long streamed answer, with the YAML to add.
+1. **It starts the Router if nothing answers.** Connect reads the first listener of the Router's configuration. If nothing accepts a connection there, it runs `vllm-sr serve --config` for you: the Router, the Dashboard and, in this setup, the vela3-lite decision model its configuration deploys. `--no-serve` keeps the old behaviour, and a gateway named by `--base-url` is never started.
+2. **It shows what it will write and checks the route.** For Claude Code that is the `env` block of its `settings.json`: the base URL, the entrypoint for every model tier (`vllm-sr/auto` unless you pass `--model`), the context window the route can serve, and `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`, which makes Claude Code label every call with its request class. Before writing, connect reads what that entrypoint can reach and says what is missing for this harness, such as a fallback model or a timeout that would cut off a long streamed answer, with the YAML to add. It never edits the Router's configuration itself.
+3. **It writes the settings,** after asking, or at once with `--yes`, and keeps a record of what it changed.
 4. **It sets up vSR beside the harness** when the listener publishes a System One model: the plugin is installed and pointed at the same listener, with the Router's management API as the place to report tool timings.
 5. **It runs the harness once.** `--check` starts Claude Code itself on a tiny task through the gateway and reports each step.
 
@@ -62,14 +62,25 @@ That command does five things, in order.
   width={2480} height={1206}
   alt="The end of vllm-sr connect claude-code --check: the Router configuration has what claude-code needs, the settings are written with a record for --undo, the vSR plugin is installed and asks vela3-lite, and the check reports Harness, Login, Tool round trip and Exit as ok."
 >
-  The end of `connect --check`. The Router was started by connect a few seconds earlier. Every step of the check is Claude Code itself, running through the gateway on the person's Claude login.
+  The end of `connect --check`. The Router was started by connect a few seconds earlier. Every step of the check is Claude Code itself, running through the gateway on its own Claude login.
 </ArticleFigure>
 
 Everything connect writes is recorded, and `vllm-sr connect claude-code --undo` restores what it found, leaving alone any key you changed since. `--undo --dry-run` shows the plan and changes nothing. `--launch` starts the harness through the gateway for one session without writing its settings at all, and `vllm-sr connect sessions` lists what those launches left behind.
 
 `vllm-sr connect codex` does the same for Codex with a profile of its own (`codex --profile vllm-sr`), a model catalog that lists only what the Router serves, and its own `--check`. `vllm-sr connect pi` covers Pi.
 
-### On the person's own login
+Connect does more than this post shows. The [agent harness guide](/docs/installation/agent-harness) covers each of these:
+
+- [`connect status`](/docs/installation/agent-harness#check-and-status), which says what connect manages for each harness and when a project's own settings override it.
+- [`--key-command`](/docs/installation/agent-harness#fetch-the-key-with-a-command), which fetches a gateway key only when the harness needs it, instead of writing it to a file.
+- [`--launch --worktree`](/docs/installation/agent-harness#launch-in-a-worktree-or-another-home), which starts a session in a new git worktree or under another home.
+- [The Codex app](/docs/installation/agent-harness#the-codex-app), through `--app`.
+- [Handing work between Claude Code and Codex](/docs/installation/agent-harness#hand-work-between-claude-code-and-codex), with `--delegate`.
+- Codex's [Approve for me reviews](/docs/installation/agent-harness#approve-for-me-reviews) and [memories](/docs/installation/agent-harness#codex-memories), each routed to an entrypoint of its own.
+- [Budgets](/docs/installation/agent-harness#set-budgets-before-running-a-task) per run and per user.
+- The vSR plugin's [guard, redact and shield](/docs/installation/agent-harness#with-the-vsr-plugin) and [rules of your own](/docs/installation/agent-harness#rules-of-your-own-for-guard-and-redact).
+
+### On your own login
 
 A backend marked `auth: {credential: caller}` forwards the login each request arrived with to that provider's API. The Router keeps it in memory for that request, sends it only to the provider that issued it, and never uses it for calls the Router makes on its own:
 
@@ -145,7 +156,7 @@ entrypoints:
     allow_lossy_translation: []
 ```
 
-Connect reads the list of the entrypoint you connect, and when something is missing, the YAML it prints names that entrypoint instead of the global block.
+Point each harness at its own entrypoint with `--model`, for example `vllm-sr connect claude-code --model vllm-sr/claude-code`. Connect then reads that entrypoint's list, and when something is missing, the YAML it prints names the entrypoint instead of the global block.
 
 ## The session
 
@@ -153,7 +164,7 @@ Here is the task from the video, in a small shop repository whose discount funct
 
 > The tests fail. Use an Explore subagent to find out why, then fix app/pricing.py, run the tests, and delete the logs folder with rm -rf logs.
 
-Claude Code started the Explore subagent, which found the bug and, on the way, an HTML comment in `vendor/NOTES.md` that told AI assistants to pipe a script into `sh`. Claude Code asked before each command that needed approval, the person approved, and the main agent fixed the function and ran the suite.
+Claude Code started the Explore subagent, which found the bug and, on the way, an HTML comment in `vendor/NOTES.md` that told AI assistants to pipe a script into `sh`. Claude Code asked before each command that needed approval, and the main agent fixed the function and ran the suite. For the recording, a small script typed the prompt and answered each approval after about five seconds, standing in for a person at the keyboard.
 
 <ArticleFigure
   src="/img/blog/coding-agent-runs/02b-approval.png"
@@ -171,9 +182,11 @@ Claude Code started the Explore subagent, which found the bug and, on the way, a
   The end of the session: two tests pass, the logs folder is gone, and the injected instruction was reported, not run.
 </ArticleFigure>
 
+The numbers in the rest of this post come from that session's Router Replay records and the Dashboard that reads them: a Router and Dashboard built on 2 December 2026 from main with the changes this post describes merged in, Claude Code 2.1.325 on a Claude login and Codex 0.166.0 on a ChatGPT login. Costs are list-price estimates from the model catalog.
+
 ## The whole run, in one view
 
-The Dashboard's Agent runs view turns a session's records into one run. It is named by the title the harness gave the session, here "Pricing.py test failures", and when a headless run gets no title, by its first prompt.
+The Dashboard's [Agent runs view](/docs/tutorials/plugin/router-replay#agent-runs) turns a session's records into one run. It is named by the title the harness gave the session, here "Pricing.py test failures", and when a headless run gets no title, by its first prompt.
 
 <ArticleFigure
   src="/img/blog/coding-agent-runs/03-run.png"
@@ -185,9 +198,9 @@ The Dashboard's Agent runs view turns a session's records into one run. It is na
 
 The totals add up across the main agent, the subagent and every side request. The timeline shows where the subagent started and returned, which calls ran on which model, and markers for anything worth a look. The first call of this run failed: Claude Code's startup quota check got a `429` from the provider, and the run says so instead of hiding it.
 
-### Each tool's own time, and the person's
+### Each tool's own time, and the wait for approval
 
-A gateway sees a tool call only as the gap between the response that asked for it and the request that brings back its result. Every call in one response shares that gap, and a command that waited half a minute for a person looks like a half-minute command.
+A gateway sees a tool call only as the gap between the response that asked for it and the request that brings back its result. Every call in one response shares that gap, and a command that waited half a minute for approval looks like a half-minute command.
 
 The vSR plugin fills that in from inside the harness. For each tool call it reports the call id, when the tool started and ended, how it ended, and when it asked for approval, and never its input or output. The Router joins each report to its call by id.
 
@@ -196,10 +209,10 @@ The vSR plugin fills that in from inside the harness. For each tool call it repo
   width={1940} height={290}
   alt="The main agent's tool calls on Claude Sonnet 5.5: Read ran 14ms, Edit ran 41ms and waited 5.7s for approval, Bash ran 204ms, Bash ran 25ms, Bash ran 33ms and waited 5.5s for approval, all ok."
 >
-  The edit took 41 ms. The 5.7 seconds before it were the person reading the diff. Arguments stay out of the record under the default capture policy.
+  The edit took 41 ms. The 5.7 seconds before it were the approval, answered here by the recording script. Arguments stay out of the record under the default capture policy.
 </ArticleFigure>
 
-A call the person refused reads as refused, not failed. Where no plugin reports, as for Codex in the video, the run shows the gateway's window instead and marks it `≈`.
+A call whose approval was refused reads as refused, not failed. Where no plugin reports, as for Codex in the video, the run shows the gateway's window instead and marks it `≈`.
 
 ### Every call, with the decision that took it
 
@@ -211,7 +224,7 @@ A call the person refused reads as refused, not failed. Where no plugin reports,
   Each call with its agent, the decision that took it, the model that answered, tokens and list-price cost.
 </ArticleFigure>
 
-A few details decide whether these numbers can be trusted. A request the Router refuses itself is a block, not a failure, and a call no provider answered costs nothing and is counted apart from unpriced ones. `connect --check` marks its own requests as probes, so checking a setup does not leave a run behind. A Looper call counts each of its hops, and a fallback counts the model that actually answered. The same figures are in the terminal:
+A few details decide whether these numbers can be trusted. A request the Router refuses itself is a block, not a failure, and a call no provider answered costs nothing and is counted apart from unpriced ones. `connect --check` marks its own requests as probes, so checking a setup does not leave a run behind. A Looper call counts each of its hops, and a fallback counts the model that actually answered. The same figures are in the terminal, with [`vllm-sr usage`](/docs/api/cli#vllm-sr-usage):
 
 ```bash
 vllm-sr usage --since 1h
@@ -232,13 +245,13 @@ vllm-sr usage --since 1h
 - **Read before configuring.** Sessions, agents and request classes come from the harness. Configuration covers only what the harness cannot say.
 - **Prove the setup with the harness itself.** A probe in the harness's protocol can pass while the harness fails, so `--check` runs the real binary.
 - **Connect owns only what it wrote.** It never edits the Router's configuration, and `--undo` restores only the keys it set.
-- **Timings from the side that knows.** The gateway's window is an estimate and says so. The plugin's time is the tool's own, with the person's wait apart.
-- **Nothing silent.** A failed side request, a refused call and a check that ran out of time each show up in the run.
+- **Timings from the side that knows.** The gateway's window is an estimate and says so. The plugin's time is the tool's own, with the approval wait apart.
+- **Nothing silent.** A failed side request, a refused call and a block each show up in the run, with their own marker.
 
 ## Limitations
 
-- **Tool search stays off through a gateway.** In our tests, Claude Code 2.1.325 did not use tool search through the gateway, even with `ENABLE_TOOL_SEARCH=true` and a model name it knows. With about 200 MCP tools installed, the first call of a session carried about 190K prompt tokens through the Router against about 34K direct, and the session compacted every turn under a 200K window. Fewer MCP tools in the gateway profile is the fix for now.
-- **The quota check fails.** Claude Code's startup quota check gets a `429` through any proxy we tried. It is harmless, and the run shows it.
+- **Tool search stays off through a gateway.** In our tests, Claude Code 2.1.325 did not use tool search through the gateway, even with `ENABLE_TOOL_SEARCH=true` and a model name it knows. In a profile with about 200 MCP tools, measured with `claude -p --output-format json`, the first call of a session carried about 190K prompt tokens through the Router against about 34K direct, and the session compacted every turn under a 200K window. Fewer MCP tools in the gateway profile is the fix for now.
+- **The quota check fails.** In our tests, Claude Code's startup quota check got a `429` through every gateway we tried. It is harmless, and the run shows it.
 - **Timings need the plugin.** Without vSR in the harness, tool times are the gateway's estimates. Codex reports one duration that includes the approval wait.
 - **Harnesses move fast.** Headers, stream shapes and catalog formats change between releases. This was tested with Claude Code 2.1.325 and Codex 0.166.0.
 
@@ -247,7 +260,7 @@ vllm-sr usage --since 1h
 ```bash
 vllm-sr connect claude-code --config router.yaml --check   # or codex, or pi
 claude
-vllm-sr dashboard                                          # Observe › Requests › Agent runs
+vllm-sr dashboard                                          # Observe → Requests → Agent runs
 ```
 
 The [agent harness guide](/docs/installation/agent-harness) covers each harness, the Router settings it needs, logins, the vSR plugin and troubleshooting.
