@@ -132,6 +132,8 @@ domains:
       - src/semantic-router/pkg/configschema/**/*.go
       - src/semantic-router/pkg/configschema/router-config-v0.5.schema.json
       - src/semantic-router/pkg/headers/**
+      # Replay list and detail responses expose the store's Record schema.
+      - src/semantic-router/pkg/routerreplay/store/store.go
       - tools/codegen/configschema/**
       - tools/codegen/headers/**
       - tools/codegen/openapi/**
