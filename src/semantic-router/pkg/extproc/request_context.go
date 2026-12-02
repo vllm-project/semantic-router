@@ -229,8 +229,9 @@ type RequestContext struct {
 	SessionIdleKnown    bool    // True when SessionIdleSeconds came from local session observation
 
 	// HistoryTokenCount is the estimated token count of conversation history,
-	// excluding the current turn. Source priority: provider usage accumulation
-	// (resp.Usage.InputTokens + OutputTokens) > char/4 text fallback.
+	// excluding the current turn. Source priority: the newest retained
+	// response's billed usage (InputTokens + OutputTokens) > char/4 text
+	// fallback.
 	HistoryTokenCount int
 
 	// PreviousResponseID is the Response API previous_response_id field.
@@ -241,6 +242,10 @@ type RequestContext struct {
 	// Routing is the single source of truth for entrypoint resolution. A
 	// resolved context with no recipe represents concrete-model passthrough.
 	Routing RequestRoutingContext
+	// entrypoint is the entrypoint the request's model names, resolved before
+	// the ingress decode; nil for a concrete model. A hop takes its client
+	// request's. Its accepted losses are the request's (acceptedLosses).
+	entrypoint *config.EntrypointMapping
 
 	// VSR decision tracking
 	VSRSelectedCategory                 string                               // The category from domain classification (MMLU category)
@@ -396,6 +401,9 @@ type RequestContext struct {
 	// ResponseStage is what response-stage rules read about the request; the
 	// answer and its grounding context join it once the model has answered.
 	ResponseStage classification.ResponseInput
+	// responseGroundingRequest holds the projected input of the backend that
+	// answers the request.
+	responseGroundingRequest *llmprotocol.Request
 	// ResponseGuard is what the selected decision's response_guard made of
 	// the answer, nil until it ran.
 	ResponseGuard *responseGuardRun

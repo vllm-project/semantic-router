@@ -83,7 +83,7 @@ def render_run_report(records: list[dict[str, Any]]) -> str:
                 )
         if record.get("coverage_warning"):
             lines.append(
-                f"| - | {record.get('round')} | note | coverage_warning | evidence incomplete for some cases | - | - |"
+                f"| - | {record.get('round')} | note | coverage_warning | evidence incomplete for some cases | - | - | - |"
             )
     if len(hashes) > 1:
         lines += [
@@ -126,9 +126,9 @@ def render_promotion_draft(record: dict[str, Any]) -> str:
         f"- record: `{record.get('record_id', 'unrecorded')}`",
         f"- candidate ref: `{candidate.get('ref')}` ({candidate.get('kind')})",
         f"- proposer: {provenance.get('proposer')} insight_refs={provenance.get('insight_refs')}",
-        f"- dataset: {record.get('dataset_hash')}",
+        f"- dataset: {record.get('dataset_hash')} split={record.get('split')}",
         f"- live metrics: {json.dumps(metrics, ensure_ascii=False)}",
-        f"- guard gates: {json.dumps(gates, ensure_ascii=False) or 'none declared'}",
+        f"- guard gates: {json.dumps(gates, ensure_ascii=False) if gates else 'none declared'}",
         f"- bench evidence: {', '.join(record.get('bench_refs') or [])}",
         f"- ledger reasons: {record.get('reasons')}",
         "",
