@@ -758,7 +758,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		return nil, fallback.EvaluationResult{CanFallback: true}, engineErr
 	}
 
-	requestBody, err := r.prepareFallbackCandidateBody(engine, reqCopy, dispatch, ctx)
+	requestBody, projected, err := r.prepareFallbackCandidateBody(engine, reqCopy, dispatch, ctx)
 	if err == nil {
 		err = r.rejectDispatchCapabilityMismatch(reqCopy, dispatch, ctx)
 	}
@@ -791,54 +791,57 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
-		engine: engine, projectedRequest: &projected,
+		engine: engine, projectedRequest: projected,
 	}, fallback.EvaluationResult{CanFallback: true}, nil
 }
 
-func (r *OpenAIRouter) prepareFallbackCandidateBody(engine *protocolcodec.Engine, request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) ([]byte, error) {
+// prepareFallbackCandidateBody returns the candidate's admitted body and the
+// projected request it encodes, which grounds the candidate's response guard.
+func (r *OpenAIRouter) prepareFallbackCandidateBody(engine *protocolcodec.Engine, request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) ([]byte, *llmprotocol.Request, error) {
 	diagnostics := len(ctx.ProtocolDiagnostics)
 	observations := len(*ctx.projectionObservations)
-	body, admission, err := r.encodeAndAdmitFallbackBody(engine, request, dispatch, ctx)
+	body, projected, admission, err := r.encodeAndAdmitFallbackBody(engine, request, dispatch, ctx)
 	if request.Sampling.AutomaticOutput && isFinalContextOverflow(err) {
 		ctx.ProtocolDiagnostics = ctx.ProtocolDiagnostics[:diagnostics]
 		*ctx.projectionObservations = (*ctx.projectionObservations)[:observations]
 		err = r.compressAutomaticOverflow(ctx, request, dispatch, err)
 		if err == nil {
-			body, admission, err = r.encodeAndAdmitFallbackBody(engine, request, dispatch, ctx)
+			body, projected, admission, err = r.encodeAndAdmitFallbackBody(engine, request, dispatch, ctx)
 		}
 	}
 	if admission.Source != "" {
 		metrics.RecordFinalAdmission(admission.Source, admission.Verdict)
 	}
-	return body, err
+	return body, projected, err
 }
 
-func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) ([]byte, dispatchAdmission, error) {
+func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) ([]byte, *llmprotocol.Request, dispatchAdmission, error) {
 	dispatchRequest := *request
 	if err := r.applyPromptCachePolicy(&dispatchRequest, ctx, dispatch.targetFormat); err != nil {
-		return nil, dispatchAdmission{}, err
+		return nil, nil, dispatchAdmission{}, err
 	}
 	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(dispatchRequest, dispatch.effectiveBackendModel(), dispatch.targetFormat)
 	if err != nil {
-		return nil, dispatchAdmission{}, err
+		return nil, nil, dispatchAdmission{}, err
 	}
 	requestBackendStreamUsage(dispatch.targetFormat, &projected)
 	r.requestUnstoredOnCallerLogin(dispatch.targetFormat, &projected)
 	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
 	if err != nil {
-		return nil, dispatchAdmission{}, err
+		return nil, nil, dispatchAdmission{}, err
 	}
 	appendRequestProjectionDiagnostics(ctx, diagnostics)
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
 
 	body, err := r.adaptProviderRequest(encoded.Body, dispatch, ctx)
 	if err != nil {
-		return nil, dispatchAdmission{}, err
+		return nil, nil, dispatchAdmission{}, err
 	}
 	if len(body) == 0 {
 		body = encoded.Body
 	}
-	return r.admitProviderBody(body, request, dispatch, ctx)
+	body, admission, err := r.admitProviderBody(body, request, dispatch, ctx)
+	return body, &projected, admission, err
 }
 
 func (r *OpenAIRouter) settleFallbackCandidateUsage(ctx *RequestContext, attemptDuration time.Duration) {
