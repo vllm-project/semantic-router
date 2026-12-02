@@ -121,8 +121,10 @@ type SelectionContext struct {
 	CandidateIterations []config.CandidateIterationConfig
 
 	// InputTokens is the request-context token estimate available before model
-	// selection. ExpectedOutputTokens is the caller's output budget when present.
-	// Cost-aware selectors use both to compare request-shaped estimated cost.
+	// selection. ExpectedOutputTokens is the output limit the backend receives
+	// when there is one: the caller's limit after the decision's
+	// request_params. Cost-aware selectors use both to compare request-shaped
+	// estimated cost.
 	InputTokens          int
 	ExpectedOutputTokens int
 	// CandidateDemands contains provider-rendered budgets for automatic output.
