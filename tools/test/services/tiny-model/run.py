@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run one pinned real model with the upstream llama.cpp CPU server image."""
 
 import argparse

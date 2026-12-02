@@ -112,9 +112,9 @@ class SmokeAssertionsTest(unittest.TestCase):
                     },
                 ),
                 patch.dict(os.environ, {"TINY_MODEL_PATH": ""}),
+                self.assertRaisesRegex(RuntimeError, "checksum mismatch"),
             ):
-                with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
-                    run.fetch_model(root / "cache")
+                run.fetch_model(root / "cache")
 
     def test_fetch_model_still_uses_verified_cache_fallback(self):
         payload = b"small test model fixture"
