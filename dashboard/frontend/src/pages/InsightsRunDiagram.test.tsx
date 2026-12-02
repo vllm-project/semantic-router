@@ -208,14 +208,7 @@ describe('run diagram', () => {
       tool_results: 2,
       tool_calls: [
         { name: 'Bash', arguments: 'pytest -q', status: 'succeeded', client_ms: 13_000 },
-        {
-          name: 'Read',
-          summary: 'README.md',
-          status: 'failed',
-          timing_source: 'plugin',
-          started_at: '2026-11-16T09:00:06Z',
-          ended_at: '2026-11-16T09:00:08Z',
-        },
+        { name: 'Read', summary: 'README.md', status: 'failed' },
       ],
     }
     const [, subagent] = timeline.lanes
@@ -233,7 +226,6 @@ describe('run diagram', () => {
     expect(html).toContain('aria-label="Tool calls"')
     expect(html).toContain('pytest -q')
     expect(html).toContain('13.0s')
-    expect(html).toContain('title="Run time the harness reported">2.0s')
     expect(html).toContain('data-status="failed"')
     expect(html).toContain('tool turn')
     expect(html).toContain('list price')

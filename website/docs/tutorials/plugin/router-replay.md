@@ -1190,19 +1190,13 @@ without `replay.detail`. A run without a name reads by its session id.
 
 #### Tool timing
 
-Each tool call in a run's `tool_calls` carries `timing_source: gateway` and
-the times the Router sees: `requested_at`, when the response that asked for
+Each tool call in a run's `tool_calls` carries the times the Router sees: `requested_at`, when the response that asked for
 the call ended, `returned_at`, when the agent's next request that carried its
 result began, and `client_ms`, the time between. That window holds the tool's
 execution, any approval the harness waited for and the harness's own time,
 and the tool calls one response asked for share it, since the gateway sees
 them leave together and their results come back together. A call whose result
 no later request carried has no `returned_at`.
-
-`started_at`, `ended_at` and `approval_ms` are kept for a harness plugin that
-reports when each tool ran and how long it waited for approval; such a report
-joins the call by its tool call id (Claude Code's `tool_use` id, Codex's
-`call_id`) and sets `timing_source: plugin`. They are empty from the gateway.
 
 #### Model labels
 

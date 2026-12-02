@@ -215,10 +215,7 @@ type RunToolCall struct {
 	Summary   string `json:"summary,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 	Status    string `json:"status,omitempty"`
-	// TimingSource says where the times come from: gateway, as the Router
-	// sees them, or plugin, as a harness plugin reports them.
-	TimingSource string `json:"timing_source,omitempty"`
-	// From the gateway: RequestedAt is when the response that asked for the
+	// As the gateway sees them: RequestedAt is when the response that asked for the
 	// call ended, ReturnedAt when the agent's next request that carried its
 	// result began, and ClientMS the time between, the tool's execution,
 	// any approval wait and the harness's own time. The tool calls of one
@@ -226,12 +223,6 @@ type RunToolCall struct {
 	RequestedAt *time.Time `json:"requested_at,omitempty"`
 	ReturnedAt  *time.Time `json:"returned_at,omitempty"`
 	ClientMS    *int64     `json:"client_ms,omitempty"`
-	// From a harness plugin, joined by the tool call id (Claude Code's
-	// tool_use id, Codex's call_id): when the tool ran and how long it waited
-	// for approval. Empty from the gateway.
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	EndedAt    *time.Time `json:"ended_at,omitempty"`
-	ApprovalMS *int64     `json:"approval_ms,omitempty"`
 }
 
 // ModelListResponse lists the models the Router's configuration holds, in

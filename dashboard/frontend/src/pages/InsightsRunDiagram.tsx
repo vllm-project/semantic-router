@@ -1155,30 +1155,20 @@ export function RunSegmentPanel({
   )
 }
 
-// How long a tool call took on the client: the harness's own times when it
-// reported them, else the gateway's measure.
-function toolDuration(tool: RunToolCall): number | undefined {
-  if (tool.started_at && tool.ended_at) {
-    return Date.parse(tool.ended_at) - Date.parse(tool.started_at)
-  }
-  return tool.client_ms
-}
-
 function toolStatusText(status?: string): string {
   if (status === 'succeeded') return 'ok'
   if (status === 'failed') return 'failed'
   return 'no result yet'
 }
 
-// How long a tool call took on the client, and whose clock says so.
+// How long a tool call took on the client, as the gateway saw it.
 function ToolDuration({ tool }: { tool: RunToolCall }) {
-  const duration = toolDuration(tool)
-  if (duration === undefined) return <span />
-  const source =
-    tool.timing_source === 'plugin'
-      ? 'Run time the harness reported'
-      : 'From the response that asked for it to the request that carried its result, as the gateway saw it'
-  return <span title={source}>{formatRunDuration(duration)}</span>
+  if (tool.client_ms === undefined) return <span />
+  return (
+    <span title="From the response that asked for it to the request that carried its result, as the gateway saw it">
+      {formatRunDuration(tool.client_ms)}
+    </span>
+  )
 }
 
 // Every tool call of a block's turns with its arguments and result.

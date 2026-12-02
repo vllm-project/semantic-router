@@ -25921,21 +25921,12 @@
                             "items": {
                               "type": "object",
                               "properties": {
-                                "approval_ms": {
-                                  "nullable": true,
-                                  "type": "integer"
-                                },
                                 "arguments": {
                                   "type": "string"
                                 },
                                 "client_ms": {
                                   "nullable": true,
                                   "type": "integer"
-                                },
-                                "ended_at": {
-                                  "nullable": true,
-                                  "type": "string",
-                                  "format": "date-time"
                                 },
                                 "id": {
                                   "type": "string"
@@ -25953,18 +25944,10 @@
                                   "type": "string",
                                   "format": "date-time"
                                 },
-                                "started_at": {
-                                  "nullable": true,
-                                  "type": "string",
-                                  "format": "date-time"
-                                },
                                 "status": {
                                   "type": "string"
                                 },
                                 "summary": {
-                                  "type": "string"
-                                },
-                                "timing_source": {
                                   "type": "string"
                                 }
                               },
