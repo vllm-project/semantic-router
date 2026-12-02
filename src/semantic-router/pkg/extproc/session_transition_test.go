@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
@@ -18,7 +19,8 @@ func TestPopulateSessionTransitionFieldsUsesRetainedObjectHistory(t *testing.T) 
 		PreviousResponseID: "resp-abc",
 		ConversationHistory: []*responseapi.StoredResponse{
 			{Model: "model-a", Usage: &responseapi.Usage{InputTokens: 100, OutputTokens: 50}},
-			{Model: "model-b", Usage: &responseapi.Usage{InputTokens: 20, OutputTokens: 10}},
+			// a Responses continuation carries the earlier turn in its input
+			{Model: "model-b", Usage: &responseapi.Usage{InputTokens: 170, OutputTokens: 10}},
 		},
 	}}
 	populateSessionTransitionFields(ctx)
@@ -131,6 +133,74 @@ func TestHistoryTokenFallbackUsesInputAndOutput(t *testing.T) {
 	}
 }
 
+// The retained Responses chain is cumulative: each response's InputTokens
+// already includes every earlier turn, so summing every usage grew
+// quadratically (5,000 vs 2,000 at four turns) and a gte gate fired far
+// earlier for Responses clients than for Chat clients. The newest usage is the
+// history; responses after it carry only their own turn and are estimated.
+func TestHistoryTokensFromResponsesChainMatchesChat(t *testing.T) {
+	const (
+		userChars      = 1600 // 400 tokens at four bytes per token
+		assistantChars = 400  // 100 tokens
+		want           = 2000 // four prior turns of 400 + 100
+	)
+	messages := make([]llmprotocol.Message, 0, 9)
+	history := make([]*responseapi.StoredResponse, 0, 4)
+	cumulativeInput := 0
+	for turn := 0; turn < 4; turn++ {
+		messages = append(messages,
+			llmprotocol.Message{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{
+				Kind: llmprotocol.ContentText, Text: strings.Repeat("x", userChars),
+			}}},
+			llmprotocol.Message{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{
+				Kind: llmprotocol.ContentText, Text: strings.Repeat("x", assistantChars),
+			}}},
+		)
+		// each request carries every earlier turn plus this turn's user message
+		cumulativeInput += userChars / 4
+		history = append(history, &responseapi.StoredResponse{
+			Usage: &responseapi.Usage{InputTokens: cumulativeInput, OutputTokens: assistantChars / 4},
+		})
+		cumulativeInput += assistantChars / 4
+	}
+	// the current user turn is not part of the history
+	messages = append(messages, llmprotocol.Message{
+		Role:    llmprotocol.RoleUser,
+		Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "next"}},
+	})
+
+	if got := historyTokensFromConversation(contextcompression.ConversationHistory{Messages: messages}); got != want {
+		t.Fatalf("chat history tokens = %d, want %d", got, want)
+	}
+	if got := historyTokensFromStoredResponses(history); got != want {
+		t.Fatalf("responses history tokens = %d, want %d (newest retained usage, not the chain sum)", got, want)
+	}
+
+	// A snapshot without usage keeps only its own turn's input, so every such
+	// response must be estimated and added; four turns match Chat, not one.
+	noUsage := make([]*responseapi.StoredResponse, 0, 4)
+	for turn := 0; turn < 4; turn++ {
+		noUsage = append(noUsage, &responseapi.StoredResponse{
+			Input: []responseapi.InputItem{{
+				Type: responseapi.ItemTypeMessage, Role: responseapi.RoleUser,
+				Content: json.RawMessage(`"` + strings.Repeat("x", userChars) + `"`),
+			}},
+			OutputText: strings.Repeat("x", assistantChars),
+		})
+	}
+	if got := historyTokensFromStoredResponses(noUsage); got != want {
+		t.Fatalf("no-usage chain tokens = %d, want %d", got, want)
+	}
+
+	// A mixed chain adds the estimated turns newer than the newest usage, which
+	// already covers everything before it.
+	mixed := []*responseapi.StoredResponse{history[len(history)-1], noUsage[len(noUsage)-1]}
+	const mixedWant = want + userChars/4 + assistantChars/4
+	if got := historyTokensFromStoredResponses(mixed); got != mixedWant {
+		t.Fatalf("mixed chain tokens = %d, want %d", got, mixedWant)
+	}
+}
+
 func TestEmptyNeutralThreadUsesRequestFallback(t *testing.T) {
 	ctx := &RequestContext{RequestID: "request-123"}
 	populateSessionTransitionFields(ctx)
@@ -220,5 +290,120 @@ func TestPopulatePinnedSessionFromHeaders_NoSessionHeader_ProvenanceStaysNone(t 
 	// the session header itself.
 	if ctx.AuthenticatedPrincipal != "user-42" {
 		t.Fatalf("AuthenticatedPrincipal = %q, want %q", ctx.AuthenticatedPrincipal, "user-42")
+	}
+}
+
+// The session_history_tokens estimate must count the text a tool loop adds to
+// the history: tool-result payloads and tool-call arguments. Growing a
+// historical tool result from a few bytes to thousands once left the estimate
+// flat, so a gte threshold on the signal never fired.
+func TestHistoryTokensCountToolResultPayload(t *testing.T) {
+	result := strings.Repeat("x", 8000)
+	messages := []llmprotocol.Message{
+		{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "run it"}}},
+		{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{ID: "call_1", Name: "shell", Arguments: `{"command":"ls"}`}}}},
+		{Role: llmprotocol.RoleTool, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentToolResult, ToolResult: &llmprotocol.ToolResult{CallID: "call_1", Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: result}}}}}},
+	}
+	if got := historyTokensFromSemanticMessages(messages); got < 1024 {
+		t.Fatalf("an 8000-byte tool result estimated %d tokens, want at least 1024", got)
+	}
+}
+
+func TestStoredResponseTokensCountToolOutput(t *testing.T) {
+	output, err := json.Marshal(strings.Repeat("x", 8000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := &responseapi.StoredResponse{Input: []responseapi.InputItem{
+		{Type: "function_call_output", CallID: "call_1", Output: output},
+	}}
+	if got := estimateStoredResponseTokens(resp); got < 1024 {
+		t.Fatalf("an 8000-byte tool output estimated %d tokens, want at least 1024", got)
+	}
+}
+
+// The signal must match the post-routing record: a Responses continuation
+// counts the retained responses' billed usage instead of re-estimating the
+// projection the object store prepended to the request.
+func TestSessionPositionFactsPreferRetainedUsage(t *testing.T) {
+	history := contextcompression.CaptureHistory(&llmprotocol.Request{Messages: []llmprotocol.Message{
+		{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: strings.Repeat("x", 4000)}}},
+		{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "next"}}},
+	}})
+	ctx := &RequestContext{
+		OriginalContextHistory: history,
+		ResponseObjectState: &ResponseObjectState{ConversationHistory: []*responseapi.StoredResponse{
+			{Usage: &responseapi.Usage{InputTokens: 12, OutputTokens: 3}},
+		}},
+	}
+	if _, tokens := sessionPositionFacts(ctx); tokens != 15 {
+		t.Fatalf("history tokens = %d, want the retained usage 15", tokens)
+	}
+}
+
+// Instructions are resent with every request and belong to the history the gate
+// measures; reading only messages dropped the system and developer text.
+func TestHistoryTokensIncludeOriginalInstructions(t *testing.T) {
+	messages := []llmprotocol.Message{
+		{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "do it"}}},
+	}
+	ctx := &RequestContext{OriginalContextHistory: contextcompression.CaptureHistory(&llmprotocol.Request{
+		Instructions: []llmprotocol.InstructionBlock{{
+			Role:    llmprotocol.RoleSystem,
+			Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: strings.Repeat("x", 4000)}},
+		}},
+		Messages: messages,
+	})}
+	_, withInstructions := sessionPositionFacts(ctx)
+
+	withoutInstructions := &RequestContext{
+		OriginalContextHistory: contextcompression.CaptureHistory(&llmprotocol.Request{Messages: messages}),
+	}
+	_, messagesOnly := sessionPositionFacts(withoutInstructions)
+	if withInstructions < 1000 || withInstructions <= messagesOnly {
+		t.Fatalf("instructions estimated %d tokens, messages only %d", withInstructions, messagesOnly)
+	}
+}
+
+// An official function_call_output array uses input_text parts; the output-side
+// extractor reads only output_text, which dropped the whole payload.
+func TestStoredResponseTokensCountInputTextOutput(t *testing.T) {
+	output, err := json.Marshal([]map[string]string{
+		{"type": "input_text", "text": strings.Repeat("x", 4000)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := &responseapi.StoredResponse{Input: []responseapi.InputItem{
+		{Type: "function_call_output", CallID: "call_1", Output: output},
+	}}
+	if got := estimateStoredResponseTokens(resp); got < 1000 {
+		t.Fatalf("a 4000-byte input_text output estimated %d tokens, want at least 1000", got)
+	}
+}
+
+// The signal feeds comparison operators, so the estimate must be the history's
+// real size: a session_history_tokens gate above a ceiling the estimate never
+// passed could never match.
+func TestHistoryTokensEstimateIsNotCapped(t *testing.T) {
+	result := strings.Repeat("x", 40000)
+	messages := []llmprotocol.Message{
+		{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "run it"}}},
+		{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{ID: "call_1", Name: "shell", Arguments: `{"command":"ls"}`}}}},
+		{Role: llmprotocol.RoleTool, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentToolResult, ToolResult: &llmprotocol.ToolResult{CallID: "call_1", Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: result}}}}}},
+	}
+	if got := historyTokensFromSemanticMessages(messages); got <= 8192 {
+		t.Fatalf("a 40000-byte tool result estimated %d tokens, want an uncapped count above 8192", got)
+	}
+
+	output, err := json.Marshal(strings.Repeat("x", 40000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := []*responseapi.StoredResponse{{Input: []responseapi.InputItem{
+		{Type: "function_call_output", CallID: "call_1", Output: output},
+	}}}
+	if got := historyTokensFromStoredResponses(history); got <= 8192 {
+		t.Fatalf("a 40000-byte stored output estimated %d tokens, want an uncapped count above 8192", got)
 	}
 }

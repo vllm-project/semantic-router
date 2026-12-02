@@ -1,6 +1,7 @@
 package selectiontrace
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -48,5 +49,49 @@ func TestMultiFactorObjectiveClone(t *testing.T) {
 		if !reflect.DeepEqual(trace, trace.Clone()) {
 			t.Fatal("clone changed nil/empty evidence shape")
 		}
+	}
+}
+
+func TestCandidateEstimatesClone(t *testing.T) {
+	probability, tokens, capacity, cost, enabled := .86, 1180, 6400, .00041, true
+	bands := map[string]float64{"under_256": .1, "256_to_1k": .3, "1k_to_4k": .5, "over_4k": .1}
+	ref := config.ModelRef{Model: "qwen3-8b", ModelReasoningControl: config.ModelReasoningControl{UseReasoning: &enabled, ReasoningEffort: "high"}}
+	original := &MultiFactorObjective{Estimates: &CandidateEstimates{Mode: "observe", Candidates: []CandidateEstimate{
+		{Candidate: ref, Status: EstimateAvailable, SuccessProbability: &probability, ExpectedOutputTokens: &tokens, OutputLengthProbabilities: bands, OutputCapacity: &capacity, EstimatedCost: &cost, Currency: "USD", Source: EstimateSourceSystemOne, Deployment: "primary"},
+		{Candidate: config.ModelRef{Model: "qwen3-8b"}, Status: EstimateDeadlineExceeded, Reason: "timeout", Source: EstimateSourceSystemOne},
+	}}}
+	cloned := original.Clone()
+	if !reflect.DeepEqual(original, cloned) {
+		t.Fatal("clone changed the estimates")
+	}
+	*cloned.Estimates.Candidates[0].SuccessProbability = 0
+	*cloned.Estimates.Candidates[0].ExpectedOutputTokens = 0
+	cloned.Estimates.Candidates[0].OutputLengthProbabilities["over_4k"] = 0
+	*cloned.Estimates.Candidates[0].OutputCapacity = 0
+	*cloned.Estimates.Candidates[0].EstimatedCost = 0
+	*cloned.Estimates.Candidates[0].Candidate.UseReasoning = false
+	cloned.Estimates.Candidates[1].Status = EstimateAvailable
+	if probability != .86 || tokens != 1180 || bands["over_4k"] != .1 || capacity != 6400 || cost != .00041 || !enabled || original.Estimates.Candidates[1].Status != EstimateDeadlineExceeded {
+		t.Fatal("clone mutation crossed the persistence boundary")
+	}
+	for _, trace := range []*MultiFactorObjective{
+		{Estimates: &CandidateEstimates{}},
+		{Estimates: &CandidateEstimates{Candidates: []CandidateEstimate{}}},
+	} {
+		if !reflect.DeepEqual(trace, trace.Clone()) {
+			t.Fatal("clone changed empty estimates")
+		}
+	}
+}
+
+// A weighted objective records no stages or survivors, so a trace of its
+// estimates alone carries neither.
+func TestEstimatesOnlyTraceOmitsObjectiveMembers(t *testing.T) {
+	encoded, err := json.Marshal(&MultiFactorObjective{Estimates: &CandidateEstimates{Mode: "observe", Candidates: []CandidateEstimate{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) != `{"estimates":{"mode":"observe","candidates":[]}}` {
+		t.Fatalf("encoded %s", encoded)
 	}
 }
