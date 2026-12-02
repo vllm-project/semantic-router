@@ -46,7 +46,9 @@ See the [release note](../release-notes/standalone-mode).
 
 ## What a standalone Router does
 
-- **Listeners:** each entry of `listeners` is served with HTTP/1.1 and HTTP/2
+- **Listeners:** a standalone Router needs at least one, and a config without
+  any fails `vllm-sr config validate` as it fails the start. Each entry of
+  `listeners` is served with HTTP/1.1 and HTTP/2
   (h2c in cleartext). Its `timeout` bounds reading a request, so a client that
   stops sending its body gets 408, and how long an idle connection stays open;
   it does not bound a response the backend is still streaming. A request body
@@ -79,6 +81,25 @@ See the [release note](../release-notes/standalone-mode).
         cert_file: certs/tls.crt
         key_file: certs/tls.key
   ```
+
+  For automatic renewal with `vllm-sr serve --target docker`, place the
+  certificate and key in dedicated directories and list their exact parent
+  directories in `VLLM_SR_LISTENER_TLS_DIRS` on the host. Use `:` to separate
+  multiple directories on Linux, macOS, and WSL. Relative directory entries
+  resolve from the source config's directory.
+
+  ```bash
+  VLLM_SR_LISTENER_TLS_DIRS=/etc/vllm-sr/certs:/etc/vllm-sr/keys \
+    vllm-sr serve --target docker --gateway standalone --config config.yaml
+  ```
+
+  The Router can read the entire contents of each mounted directory. The
+  `:z` mount option recursively relabels those directories on SELinux hosts.
+  Keep the directories in place and ensure the Router can read the renewed
+  files. Files outside the listed directories, certificate or key symlinks,
+  and files directly under a filesystem root use per-file mounts. Older Router
+  images always use per-file mounts. Restart the stack after an atomic
+  replacement of any file on a per-file mount.
 
 - **The edge's trust boundary:** two kinds of client-sent headers never reach
   routing or a backend:
@@ -234,6 +255,11 @@ lifecycle:
   `standalone_drain_incomplete` with how many (`in_flight`); they are cut when
   the Router exits. A drain whose requests all finished logs
   `standalone_drain_completed` with its duration.
+- Trace spans still queued after the drain get at most 2 s to reach the
+  tracing collector. Spans it has not taken by then, as when nothing answers
+  at `global.services.observability.tracing.exporter.endpoint`, are dropped
+  with a `tracing_flush_abandoned` warning, so an unreachable collector does
+  not hold a stopping Router.
 - Only standalone mode honors `drain_timeout_seconds`: behind Envoy, Envoy
   drains the client connections, and a config that sets it fails to load with
   `--gateway extproc`.
@@ -270,6 +296,45 @@ it evaluates.
 Token-bucket rate limiting, mTLS, JWT or OIDC, and advanced route matching are
 planned for standalone mode. Until then they need Envoy.
 :::
+
+### Listener APIs behind Envoy
+
+In both modes, a listener's `apis` decide which request paths it serves, and the
+Router matches them against the path the client sent. With `--gateway extproc`,
+it does so when it reads the request headers, before it sets the provider's
+path. A Messages client is served by a Chat Completions model, and a path the
+listener does not serve answers `404` with the same `detail` as in standalone
+mode. An API's `models` allow-list is still served in standalone mode only; see
+[Model allow-list](#model-allow-list).
+
+The Router learns the listener from the `x-vsr-listener` request header. The
+Envoy listener the CLI generates sets it to the listener's `name` ahead of
+ext_proc, replacing any value a client sends, and removes it before the request
+goes upstream. An Envoy you configure yourself gets the listener's `apis` only
+when a filter ahead of ext_proc sets the header the same way:
+
+```yaml
+- name: name-listener
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+    mutations:
+      request_mutations:
+      - append:
+          header:
+            key: x-vsr-listener
+            value: claude   # the listener's name in the Router's config
+          append_action: OVERWRITE_IF_EXISTS_OR_ADD
+```
+
+Without it, the Router applies no listener's `apis`, and a client can name a
+listener itself. A name the Router's configuration does not have answers
+`503`. Standalone mode ignores the header.
+
+The header name is reserved. Configuration rejects `x-vsr-listener` as an
+identity header (`global.services.authz.identity.user_id_header` or
+`user_groups_header`) and as the delegated credential `header`: the generated
+listener removes a client's copy of those headers, which would remove the
+listener's name too.
 
 ## Targets and platforms
 

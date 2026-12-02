@@ -20,7 +20,10 @@ func TestPollConfigFileChangesAcrossAtomicReplacement(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		pollConfigFileChanges(ctx, path, newConfigFileBaseline(path), ticks, func() { changes <- struct{}{} })
+		pollConfigFileChanges(ctx, path, newConfigFileBaseline(path), ticks, func(configFileRevision) bool {
+			changes <- struct{}{}
+			return true
+		})
 	}()
 	defer func() {
 		cancel()
@@ -53,7 +56,10 @@ func TestPollConfigFileChangesWhenSourceAppears(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		pollConfigFileChanges(ctx, path, newConfigFileBaseline(path), ticks, func() { changes <- struct{}{} })
+		pollConfigFileChanges(ctx, path, newConfigFileBaseline(path), ticks, func(configFileRevision) bool {
+			changes <- struct{}{}
+			return true
+		})
 	}()
 	defer func() {
 		cancel()
@@ -84,7 +90,10 @@ func TestPollConfigFileChangesSinceItsBaseline(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		pollConfigFileChanges(ctx, path, baseline, ticks, func() { changes <- struct{}{} })
+		pollConfigFileChanges(ctx, path, baseline, ticks, func(configFileRevision) bool {
+			changes <- struct{}{}
+			return true
+		})
 	}()
 	defer func() {
 		cancel()
@@ -93,6 +102,47 @@ func TestPollConfigFileChangesSinceItsBaseline(t *testing.T) {
 
 	ticks <- time.Now()
 	waitForPolledConfigChange(t, changes)
+}
+
+func TestPollConfigFileChangesRetriesSupersededTarget(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "first.yaml"), filepath.Join(dir, "second.yaml")
+	writeWatchedConfig(t, first, "identical")
+	writeWatchedConfig(t, second, "identical")
+	path := filepath.Join(dir, "router.yaml")
+	makeConfigSymlink(t, first, path)
+	baseline := newConfigFileBaseline(path)
+	replaceConfigSymlink(t, second, path)
+
+	ticks := make(chan time.Time, 2)
+	attempted := make(chan configFileRevision, 2)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		attempts := 0
+		pollConfigFileChanges(ctx, path, baseline, ticks, func(revision configFileRevision) bool {
+			attempts++
+			attempted <- revision
+			return attempts > 1
+		})
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	for range 2 {
+		ticks <- time.Now()
+		select {
+		case revision := <-attempted:
+			if revision.path == baseline.revision.path || revision.hash != baseline.revision.hash {
+				t.Fatalf("got %+v, want a different target with the same bytes as %+v", revision, baseline.revision)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("the replacement target was not attempted")
+		}
+	}
 }
 
 func waitForPolledConfigChange(t *testing.T, changes <-chan struct{}) {

@@ -1,4 +1,34 @@
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
+{{- $ports := list -}}
+{{- if $standalone -}}
+{{-   range (include "semantic-router.listeners" . | fromYaml).items -}}
+{{-     $ports = append $ports (dict
+          "port" .port "targetPort" .portName "protocol" "TCP" "name" .portName
+          "owner" (printf "listener %q (config.listeners)" .name)) -}}
+{{-   end -}}
+{{- else -}}
+{{-   $grpc := .Values.service.grpc -}}
+{{-   $ports = append $ports (dict
+        "port" $grpc.port "targetPort" $grpc.targetPort "protocol" $grpc.protocol
+        "name" "grpc" "owner" "service.grpc.port (grpc)") -}}
+{{- end -}}
+{{- $api := .Values.service.api -}}
+{{- $ports = append $ports (dict
+      "port" $api.port "targetPort" $api.targetPort "protocol" $api.protocol
+      "name" "classify-api" "owner" "service.api.port (classify-api)") -}}
+
+{{- /* Match the rendered YAML port number and Kubernetes' default TCP protocol. */ -}}
+{{- $owners := dict -}}
+{{- range $ports -}}
+{{-   $decoded := printf "port: %v\nprotocol: %v" .port (.protocol | default "") | fromYaml -}}
+{{-   if kindIs "float64" $decoded.port -}}
+{{-     $key := printf "%v/%v" $decoded.port ($decoded.protocol | default "TCP") -}}
+{{-     if hasKey $owners $key -}}
+{{-       fail (printf "primary Service has duplicate port %s for %s and %s; choose distinct Service port/protocol pairs" $key (get $owners $key) .owner) -}}
+{{-     end -}}
+{{-     $_ := set $owners $key .owner -}}
+{{-   end -}}
+{{- end -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -9,23 +39,12 @@ metadata:
 spec:
   type: {{ .Values.service.type }}
   ports:
-  {{- if $standalone }}
-  {{- range (include "semantic-router.listeners" . | fromYaml).items }}
+  {{- range $ports }}
   - port: {{ .port }}
-    targetPort: {{ .portName }}
-    protocol: TCP
-    name: {{ .portName }}
+    targetPort: {{ .targetPort }}
+    protocol: {{ .protocol }}
+    name: {{ .name }}
   {{- end }}
-  {{- else }}
-  - port: {{ .Values.service.grpc.port }}
-    targetPort: {{ .Values.service.grpc.targetPort }}
-    protocol: {{ .Values.service.grpc.protocol }}
-    name: grpc
-  {{- end }}
-  - port: {{ .Values.service.api.port }}
-    targetPort: {{ .Values.service.api.targetPort }}
-    protocol: {{ .Values.service.api.protocol }}
-    name: classify-api
   selector:
     {{- include "semantic-router.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: router
