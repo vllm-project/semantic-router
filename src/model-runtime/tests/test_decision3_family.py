@@ -22,6 +22,7 @@ from vllm_srun.families.decision3.family import (
     Decision3Model,
 )
 from vllm_srun.families.decision3.state_once import StateOnceModel
+from vllm_srun.families.image_decode import MAX_IMAGE_BYTES
 from vllm_srun.plugins.base import PackageRef
 from vllm_srun.registry.tables.common import REGISTRY_DIR
 from vllm_srun.registry.tables.decision3 import DECISION3_MODELS
@@ -79,7 +80,7 @@ def test_the_card_lists_images_and_their_limits(d3_runtime):
     )
     assert card["question_types"] == ["choice", "noul", "score"]
     assert card["limits"]["image_max_pixels"] == img.MAX_PIXELS
-    assert card["limits"]["image_max_bytes"] == img.MAX_IMAGE_BYTES
+    assert card["limits"]["image_max_bytes"] == MAX_IMAGE_BYTES
     assert card["dtype"] == "fp32"
 
 
@@ -179,14 +180,14 @@ def test_malformed_images_fail_the_request(d3_runtime, images, message, reason):
 
 
 def test_oversized_and_extreme_images_are_refused(d3_runtime, png_url):
-    huge = "data:image/png;base64," + "A" * (4 * -(-img.MAX_IMAGE_BYTES // 3) + 4)
+    huge = "data:image/png;base64," + "A" * (4 * -(-MAX_IMAGE_BYTES // 3) + 4)
     status, body = call(
         d3_runtime, {"state": "x", "questions": QUESTIONS, "images": [huge]}
     )
     assert status == 400 and "16,777,216 bytes" in body["error"]["message"]
     assert (body["error"]["reason"], body["error"]["limit"]) == (
         "image_too_large",
-        img.MAX_IMAGE_BYTES,
+        MAX_IMAGE_BYTES,
     )
     status, body = call(
         d3_runtime,
