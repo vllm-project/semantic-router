@@ -124,6 +124,11 @@ export function buildInsightsSummary(records: InsightsRecord[]): InsightsCostSum
   }
 }
 
+/** The session's turn count, unless it is too small to hold this turn: a trajectory with no captured messages counts 0. */
+export function sessionTurnCount(turnIndex: number, turnCount?: number): number | undefined {
+  return typeof turnCount === 'number' && turnCount >= turnIndex + 1 ? turnCount : undefined
+}
+
 export function getInsightsRecordPath(recordId: string) {
   return `/observe/requests/${encodeURIComponent(recordId)}`
 }
