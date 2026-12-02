@@ -1,6 +1,6 @@
 import { registerRouting } from "./routing-hooks.ts";
 import { Turns } from "./turns.ts";
-import { LINES, report } from "./view.ts";
+import { report } from "./view.ts";
 import { pricesOf } from "./prices.ts";
 import { SessionArchive } from "./archive.ts";
 import { registerGuard } from "./guard-hooks.ts";
@@ -15,6 +15,7 @@ import { DecisionStore } from "./decisions.ts";
 import type { Feedback } from "./decisions.ts";
 import { Vsr } from "./rpc.ts";
 import { RuntimeClient } from "./runtime.ts";
+import { settingsReport } from "./settings-report.ts";
 import { Listener } from "./listener.ts";
 import { cleartextRemote, guardCanary, verify } from "./verify.ts";
 import { probe } from "./probes.ts";
@@ -502,23 +503,8 @@ export default Plugin.define({
     };
     // The setup skill's tools, as the Claude Code plugin's setup scripts: `vsr_settings` writes what the person picked
     // where /vsr-config keeps it, and `vsr_check` asks each app's case, as its `runtime.py probe --smoke` does.
-    const settingsText = () => {
-      const state = calibrated.state();
-      const lines = thresholdsOf(settings);
-      return [
-        `apps: ${APPS.map((app) => `${app} ${settings.apps[app] ? "on" : "off"}`).join(", ")}`,
-        `waits: ${(["redact", "shield", "guard"] as const).map((app) => `${app} ${settings.waits[app] === "done" ? "until done" : `${(settings.waits[app] as number) / 1000}s`}`).join(", ")}`,
-        `router: goal ${settings.routing.goal}, your turns ${settings.routing.turns ? "routed" : "yours"}, ${settings.routing.tiers.length ? "tiers " + settings.routing.tiers.map((tier) => tier.model).join(", ") : "no tiers in the options"}`,
-        "thresholds, each line in the order `thresholds` takes them:",
-        ...APPS.flatMap((app) =>
-          LINES[app].map(
-            ([name, does], index) =>
-              `- ${app} ${name.toLowerCase()} ${lines[app][index]!.toFixed(2)}${state.manual.includes(app) ? " (set by the user)" : state.apps.includes(app) ? " (calibrated)" : ""}: ${does}`,
-          ),
-        ),
-        `runtime: ${settings.runtimeUrl}${settings.runtimeModel ? ` · model ${settings.runtimeModel}` : ""}`,
-      ].join("\n");
-    };
+    const settingsText = () =>
+      settingsReport(settings, runtime, calibrated.state());
     const appFlags = {
       type: "object",
       properties: Object.fromEntries(
