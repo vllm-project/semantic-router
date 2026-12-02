@@ -320,7 +320,7 @@ vLLM 等模型服务器会把输出格式（Chat 的 `response_format`、Respons
 - **失败。** 第二次调用失败时，客户端收到后端的错误及其状态码；没有后端应答时收到 `503`（超时为 `504`）。流式请求在流的错误事件中收到该错误。第一次回答不会代为发送，因为它不符合格式。
 - **超时。** 第二次调用的上限是决策和模型的 `reliability` 所设 `total_timeout` 或 `per_try_timeout` 中最短的一个，未设置时为 300 秒，并且始终受请求自身截止时间约束。在 Envoy 之后，ext_proc 的 `message_timeout` 也会限制它。
 
-所有后端格式都会进行这两次调用，包括本身已允许在输出格式之外调用工具的 API。尽管第一次调用不带格式，`x-vsr-warnings` 仍会报告格式发往后端时的损失，例如发往 Messages 时的 `output_format.name`。后端无法承载的格式会在任何调用之前被拒绝，与不带工具时相同。
+所有后端格式都会进行这两次调用，包括本身已允许在输出格式之外调用工具的 API，但 OpenAI 自己的 Responses API（`api.openai.com`、`chatgpt.com` 和 Azure OpenAI）除外：该 API 只让最终回答遵守格式，且其 ChatGPT 登录会拒绝非流式调用，因此它在一次调用中同时收到工具和格式。尽管第一次调用不带格式，`x-vsr-warnings` 仍会报告格式发往后端时的损失，例如发往 Messages 时的 `output_format.name`。后端无法承载的格式会在任何调用之前被拒绝，与不带工具时相同。
 
 以下请求仍以一次调用携带格式：`tool_choice: none`、没有工具、多个候选（`n` 大于 1）、回退候选、Looper 决策，以及传输由外部网关负责的仅元数据模型。
 
