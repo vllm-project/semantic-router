@@ -687,6 +687,14 @@ def turn_records(turn_id: str, opts: dict) -> tuple[list, int]:
     return records, max(int(page.get("total") or 0), len(records))
 
 
+def call_model(record: dict) -> str:
+    """The model that served a call, or blocked for one the Router refused before any
+    model answered, as the disposition it serves the record with says."""
+    if record.get("disposition") == "refused":
+        return "blocked"
+    return record.get("selected_model") or "unknown"
+
+
 def ranked(counts: Counter) -> list[str]:
     return [name for name, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 
@@ -708,7 +716,7 @@ def turn_line(event: dict, opts: dict) -> dict:
         records, total = turn_records(turn_id, opts)
         calls = [r for r in records if r.get("request_kind") != REVIEW]
         reviews = [r for r in records if r.get("request_kind") == REVIEW]
-        models = Counter(r.get("selected_model") or "unknown" for r in calls)
+        models = Counter(call_model(r) for r in calls)
         decisions = Counter(r["decision"] for r in calls if r.get("decision"))
         reviewers = Counter(r.get("selected_model") or "unknown" for r in reviews)
         # A completed review's verdict, else its status; a review that asked for a tool check
