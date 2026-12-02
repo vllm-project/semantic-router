@@ -188,7 +188,9 @@ It then reports three checks, each on its own line:
   the line names the model that gave it.
 - `Streamed tool loop`: a streamed tool call, then the answer once its result
   goes back, as the harness sends them. A stream that ends in an error fails
-  it, and the check runs only after the basic reply passed.
+  it, and the check runs only after the basic reply passed. A model that
+  answers without calling the tool leaves the loop `not tested`, a warning
+  rather than a pass.
 
 On a failure the line says what failed in words: a key the gateway refused, no
 connection at that address, or no answer in time. Only the listener's own
@@ -260,7 +262,9 @@ line, and a failed one fails the command:
   `global.services.management_api.port`, 8080 by default, plus
   `VLLM_SR_PORT_OFFSET`, with `VSR_MGMT_TOKEN`). When `enabled: false`
   turns replay off for the review recipe, or when the model runs the command
-  without asking, it reads `not observed`, which does not fail the check.
+  without asking, it reads `not observed`, which does not fail the check. When
+  every review that appeared ended `failed`, `invalid` or `cancelled`, the
+  review model gave no verdict and the line fails.
 - `Exit`: the harness finished in time, exited with status 0, and reported no
   failed turn or error result. A run that ends any other way fails the check,
   even after the steps above passed.
@@ -753,6 +757,93 @@ for the other fields Codex sends.
 Protection reads the `session-id` and `thread-id` Codex sends with no identity
 headers configured, so the root thread and each subagent or review child keep
 their own models, and Replay files their calls under the Codex session.
+
+### One gateway for Claude Code and Codex
+
+One Router can serve both harnesses. Give each its own entrypoint and list the
+losses that harness needs on that entrypoint, so Claude Code's deferred tools
+are accepted only on its entrypoint and Codex's requests are held to Codex's
+list:
+
+```yaml
+version: v0.5
+listeners:
+  - name: http
+    address: 0.0.0.0
+    port: 8899
+    apis:
+      messages: {}
+      responses: {}
+providers:
+  defaults:
+    model: claude-sonnet-5-5
+  models:
+    - name: claude-sonnet-5-5
+      provider_model_id: claude-sonnet-5-5
+      api_format: anthropic
+      backend_refs:
+        - name: anthropic
+          endpoint: https://api.anthropic.com
+          provider: anthropic
+          auth: {api_key_env: ANTHROPIC_API_KEY}
+    - name: gpt-6-luna
+      provider_model_id: gpt-6-luna
+      api_format: responses
+      backend_refs:
+        - name: openai
+          endpoint: https://api.openai.com/v1
+          provider: openai
+          auth: {api_key_env: OPENAI_API_KEY}
+entrypoints:
+  - model_names: [vllm-sr/claude-code]
+    recipe: agents
+    default: true
+    allow_lossy_translation: [tools.defer_loading, tool_result.is_error, "messages[].role", content.file]
+  - model_names: [vllm-sr/codex]
+    recipe: agents
+    allow_lossy_translation: [reasoning.signature]
+recipes:
+  - name: agents
+    decisions:
+      - name: agents
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: claude-sonnet-5-5}, {model: gpt-6-luna}]
+        plugins:
+          - type: request_params
+            configuration:
+              default_max_tokens: 32000
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        scope: session
+  services:
+    response_api:
+      enabled: true
+      store_backend: memory
+```
+
+An entrypoint's `allow_lossy_translation` replaces
+`global.router.allow_lossy_translation` for the requests that name it. An
+entrypoint without one takes the global list, and `[]` accepts no loss, which
+narrows a global list for one entrypoint. A request that names a concrete model
+takes the global list, and a call the Router makes for a request, a Looper hop
+or a context-recovery follow-up, takes the request's list.
+
+Point each harness at its entrypoint with `--model`:
+
+```bash
+vllm-sr connect claude-code --config config.yaml --model vllm-sr/claude-code
+vllm-sr connect codex --config config.yaml --model vllm-sr/codex
+```
+
+Connect checks the entrypoint's own list when it sets one. Protection needs no
+identity headers here: it reads Claude Code's session and subagent ids and
+Codex's `session-id` and `thread-id` by default, so each session and subagent
+keeps its own model on either entrypoint.
 
 ### Codex on its own ChatGPT login
 

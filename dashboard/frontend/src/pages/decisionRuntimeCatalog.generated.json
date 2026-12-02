@@ -597,7 +597,7 @@
       "revision": "1e13154c1c2137654c79c4a08b912f0085bf9fe8",
       "backbone": "ultravbert",
       "minMemoryGiB": 6,
-      "parameters": 874361092,
+      "parameters": 254681857,
       "questionTypes": [],
       "modalities": [],
       "spanHeads": [],

@@ -1,7 +1,11 @@
 // Package selectiontrace contains data-only explanations of model selection.
 package selectiontrace
 
-import "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+import (
+	"maps"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+)
 
 type StageAction string
 
@@ -27,13 +31,72 @@ const (
 
 // MultiFactorObjective describes the base lexicographic objective after hard
 // eligibility filters. Its size is bounded by configured priorities and their
-// surviving candidates. Weighted objectives omit this trace. Stages not reached
-// after a singleton survives are omitted, rather than reported as evaluated.
+// surviving candidates. Weighted objectives omit the stages and survivors, and
+// record a trace only for candidate estimates. Stages not reached after a
+// singleton survives are omitted, rather than reported as evaluated.
 type MultiFactorObjective struct {
-	Stages []ObjectiveStage `json:"stages"`
+	Stages []ObjectiveStage `json:"stages,omitempty"`
 	// FinalSurvivors are objective-eligible candidates, not a claim about the
 	// final dispatched model after learning or session policy.
-	FinalSurvivors []config.ModelRef `json:"final_survivors"`
+	FinalSurvivors []config.ModelRef `json:"final_survivors,omitempty"`
+	// Estimates are the per-request candidate estimates, when the decision
+	// turns them on.
+	Estimates *CandidateEstimates `json:"estimates,omitempty"`
+}
+
+// CandidateEstimates are the per-request estimates of the candidates within
+// the SLO ceilings, one per candidate in candidate order. In observe
+// mode they are recorded only: the objective above and the selected model
+// are what they would be without them.
+type CandidateEstimates struct {
+	Mode       string              `json:"mode"`
+	Candidates []CandidateEstimate `json:"candidates"`
+}
+
+type EstimateStatus string
+
+const (
+	EstimateAvailable        EstimateStatus = "available"
+	EstimateUnavailable      EstimateStatus = "unavailable"
+	EstimateDeadlineExceeded EstimateStatus = "deadline_exceeded"
+)
+
+// EstimateSourceSystemOne is an estimate the System One model answered zero
+// shot.
+const EstimateSourceSystemOne = "systemone"
+
+// CandidateEstimate is one candidate's estimate, keyed by the exact
+// candidate (model and reasoning setting). Its values are present only when
+// Status is available.
+type CandidateEstimate struct {
+	Candidate config.ModelRef `json:"candidate"`
+	Status    EstimateStatus  `json:"status"`
+	// Reason is why an estimate is unavailable: the model's or the call's
+	// error code.
+	Reason string `json:"reason,omitempty"`
+	// SuccessProbability is the model's probability that the candidate
+	// answers correctly. It is not calibrated: Calibrated stays false until
+	// an accepted calibration artifact covers the candidate.
+	SuccessProbability *float64 `json:"success_probability,omitempty"`
+	Calibrated         bool     `json:"calibrated"`
+	// ExpectedOutputTokens is the output length the model expects, bounded
+	// by the candidate's output capacity.
+	ExpectedOutputTokens *int `json:"expected_output_tokens,omitempty"`
+	// OutputLengthProbabilities is the output_length answer: each band's
+	// probability by band key, as answered. ExpectedOutputTokens weights the
+	// bands by these probabilities over their sum.
+	OutputLengthProbabilities map[string]float64 `json:"output_length_probabilities,omitempty"`
+	// OutputCapacity is the capacity that bounded the bands; it is absent
+	// when none was known. With the probabilities, it lets an offline
+	// evaluation recompute expected output tokens for other band
+	// representatives.
+	OutputCapacity *int `json:"output_capacity,omitempty"`
+	// EstimatedCost prices the request's input tokens and the expected
+	// output tokens at the candidate's rates; it is absent without rates.
+	EstimatedCost *float64 `json:"estimated_cost,omitempty"`
+	Currency      string   `json:"currency,omitempty"`
+	Source        string   `json:"source"`
+	Deployment    string   `json:"deployment,omitempty"`
 }
 
 type ObjectiveStage struct {
@@ -89,7 +152,37 @@ func (trace *MultiFactorObjective) Clone() *MultiFactorObjective {
 			cloned.FinalSurvivors[i] = cloneCandidate(ref)
 		}
 	}
+	cloned.Estimates = trace.Estimates.clone()
 	return &cloned
+}
+
+func (estimates *CandidateEstimates) clone() *CandidateEstimates {
+	if estimates == nil {
+		return nil
+	}
+	cloned := *estimates
+	if estimates.Candidates != nil {
+		cloned.Candidates = make([]CandidateEstimate, len(estimates.Candidates))
+		for i, estimate := range estimates.Candidates {
+			row := estimate
+			row.Candidate = cloneCandidate(estimate.Candidate)
+			row.SuccessProbability = clonePointer(estimate.SuccessProbability)
+			row.ExpectedOutputTokens = clonePointer(estimate.ExpectedOutputTokens)
+			row.OutputLengthProbabilities = maps.Clone(estimate.OutputLengthProbabilities)
+			row.OutputCapacity = clonePointer(estimate.OutputCapacity)
+			row.EstimatedCost = clonePointer(estimate.EstimatedCost)
+			cloned.Candidates[i] = row
+		}
+	}
+	return &cloned
+}
+
+func clonePointer[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
 }
 
 func cloneCandidate(ref config.ModelRef) config.ModelRef {
