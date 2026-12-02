@@ -21,12 +21,19 @@ func ConfigHandler(configPath string, readonlyMode bool) http.HandlerFunc {
 
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 
-		configData, err := readCanonicalConfigFile(configPath)
+		configBytes, err := readPersistedDashboardConfig(configPath)
 		if err != nil {
 			log.Printf("Failed to read config: %v", err)
 			http.Error(w, "Failed to read config", http.StatusInternalServerError)
 			return
 		}
+		configData, err := decodeConfigDocument[canonicalConfigTransport](configBytes)
+		if err != nil {
+			log.Printf("Failed to read config: %v", err)
+			http.Error(w, "Failed to read config", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("ETag", configETag(configBytes))
 		if err := writeConfigViewJSON(w, r, configData); err != nil {
 			log.Printf("Error encoding config to JSON: %v", err)
 		}
@@ -111,6 +118,17 @@ func UpdateConfigHandler(configPath string, readonlyMode bool, configDir string)
 		if err != nil {
 			log.Printf("Failed to read existing config: %v", err)
 			http.Error(w, "Failed to read existing config", http.StatusInternalServerError)
+			return
+		}
+		if !configETagMatches(r.Header.Get("If-Match"), existingData) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			if err := writeYAMLTaggedJSON(w, map[string]string{
+				"error":   "config_conflict",
+				"message": "The configuration changed since it was loaded. Reload before saving again.",
+			}); err != nil {
+				log.Printf("Error encoding conflict response: %v", err)
+			}
 			return
 		}
 

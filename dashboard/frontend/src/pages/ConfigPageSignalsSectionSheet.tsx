@@ -683,6 +683,10 @@ export default function ConfigPageSignalSheet({
         onCancel={() => setConfirmDiscard(false)}
         onConfirm={() => {
           setConfirmDiscard(false)
+          // Confirming discard must clear the retained draft too: the sheet
+          // stays mounted after closing, so reopening the same target would
+          // otherwise reuse the discarded value (issue #7835).
+          if (target) setDraft(JSON.parse(JSON.stringify(target.draft)))
           onOpenChange(false)
         }}
       />
