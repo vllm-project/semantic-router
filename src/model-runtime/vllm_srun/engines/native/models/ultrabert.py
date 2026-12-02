@@ -47,6 +47,8 @@ LOCAL_QUERIES = 1024
 # another way below, which changes the bits, so no chunk of a longer row is
 # shorter: a short tail joins the chunk before it.
 SDPA_QUERY_BLOCKS = 768
+# Padded rows' input IDs are ``[rows, width]``; packed rows' are ``[N]``.
+PADDED_RANK = 2
 # cos / sin per rope theta for each grid width of a layout.
 Rotary = dict[int, dict[float, tuple[torch.Tensor, torch.Tensor]]]
 
@@ -484,7 +486,7 @@ class UltraBertBackbone(nn.Module):
             return hidden
 
         if inputs_embeds is not None:
-            padded = input_ids.dim() == 2 and layout.order is None
+            padded = input_ids.dim() == PADDED_RANK and layout.order is None
             if not padded or inputs_embeds.shape[:2] != input_ids.shape:
                 raise ValueError(
                     f"embeddings {tuple(inputs_embeds.shape)} do not cover padded "

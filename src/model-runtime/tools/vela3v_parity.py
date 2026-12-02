@@ -435,9 +435,8 @@ def main() -> None:
 
     rows: list[dict[str, Any]] = []
     requests: list[dict[str, Any]] = []
-    for name, shapes, state, questions, stages in CASES:
-        if isinstance(state, tuple):
-            state = long_state(state[0], tokenizer)
+    for name, shapes, given, questions, stages in CASES:
+        state = long_state(given[0], tokenizer) if isinstance(given, tuple) else given
         urls = [data_url(pattern_image(*shape)) for shape in shapes]
         pictures = [load_image(url) for url in urls]
         body = {

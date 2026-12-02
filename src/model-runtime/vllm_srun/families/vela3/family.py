@@ -48,6 +48,7 @@ from ..vela2.request import Plan as PartsPlan
 from ..vela3_answers import Answerer
 from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item
 from ..vela3_shared import PRESETS, decision_state, layout, text, tokens
+from . import vision_model
 from .network import Networks
 from .package import (
     BACKBONE_FILE,
@@ -59,7 +60,6 @@ from .package import (
     member_of_vision,
     verify,
 )
-from . import vision_model
 from .request import DECISION, ROUTER, Asked, Read, Reader
 from .routing import SPAN_BUDGET, SPAN_ROWS, Router
 
