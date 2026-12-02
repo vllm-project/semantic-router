@@ -53,14 +53,25 @@ type greetingUpstream struct {
 
 func (u *greetingUpstream) Execute(_ context.Context, call *routing.Call, _ string) (*upstream.Result, error) {
 	u.calls = append(u.calls, call)
+	body := chatCompletion("hello")
+	if strings.HasSuffix(call.Request.Header.Get(":path"), "/responses") {
+		body = responsesCompletion("hello")
+	}
 	return &upstream.Result{
 		Hops: 1,
 		Response: &upstream.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": {"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(chatCompletion("hello"))),
+			Body:       io.NopCloser(strings.NewReader(body)),
 		},
 	}, nil
+}
+
+func responsesCompletion(content string) string {
+	return `{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"general-model",` +
+		`"output":[{"type":"message","id":"msg_1","status":"completed","role":"assistant",` +
+		`"content":[{"type":"output_text","text":"` + content + `","annotations":[]}]}],` +
+		`"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`
 }
 
 func newGreetingGateway(t *testing.T, configYAML string, native bool) (*gateway.Handler, *greetingUpstream) {
@@ -253,6 +264,36 @@ func TestStandaloneGreetingFilesAcrossProtocols(t *testing.T) {
 	}
 }
 
+func withResponsesBackends(document *config.CanonicalConfig) {
+	for index := range document.Providers.Models {
+		document.Providers.Models[index].APIFormat = "responses"
+	}
+}
+
+// The Responses codec keeps a hosted image_generation tool out of the function
+// tools list. Only a Responses backend can serve the tool, so both models
+// declare one here.
+func TestStandaloneGreetingResponsesImageGenerationTool(t *testing.T) {
+	withGreeting := greetingConfig(t, withResponsesBackends) + greetingResponsesAPI
+	baseline := greetingConfig(t, func(document *config.CanonicalConfig) {
+		withoutGreetingDecision(document)
+		withResponsesBackends(document)
+	}) + greetingResponsesAPI
+	greeting := map[string]any{"model": "vllm-sr/auto", "input": "Hi!"}
+	imageTool := map[string]any{"model": "vllm-sr/auto", "input": "Hi!", "tools": []any{map[string]any{"type": "image_generation"}}}
+	for _, native := range []bool{true, false} {
+		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
+			enabledGateway, enabledBackend := newGreetingGateway(t, withGreeting, native)
+			baselineGateway, baselineBackend := newGreetingGateway(t, baseline, native)
+			assertGreetingDispatchAt(t, enabledGateway, enabledBackend, "/v1/responses", greeting, "standalone_greeting", "greeting-model")
+
+			baselineCall := assertGreetingDispatchAt(t, baselineGateway, baselineBackend, "/v1/responses", imageTool, "general", "general-model")
+			enabledCall := assertGreetingDispatchAt(t, enabledGateway, enabledBackend, "/v1/responses", imageTool, "general", "general-model")
+			require.JSONEq(t, string(baselineCall.Request.Body), string(enabledCall.Request.Body))
+		})
+	}
+}
+
 type greetingCase struct {
 	name, baselineDecision string
 	request                map[string]any
@@ -389,6 +430,21 @@ func TestStandaloneGreetingPreview(t *testing.T) {
 			require.Equal(t, tc.file, matched != nil && slices.Contains(matched.InputModality, "greeting_file"))
 		})
 	}
+
+	// Preview counts raw tools entries, so a Responses image_generation tool
+	// leaves the greeting lane there as it does in live routing.
+	t.Run("responses image generation tool", func(t *testing.T) {
+		content, err := json.Marshal("Hi!")
+		require.NoError(t, err)
+		response, err := service.ClassifyIntentForEval(t.Context(), services.IntentRequest{
+			Model:    "vllm-sr/auto",
+			Messages: []services.IntentMessage{{Role: "user", Content: content}},
+			Tools:    []json.RawMessage{json.RawMessage(`{"type":"image_generation"}`)},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, response.DecisionResult)
+		require.Equal(t, "general", response.DecisionResult.DecisionName)
+	})
 }
 
 func TestStandaloneGreetingOptInAndPolicy(t *testing.T) {
