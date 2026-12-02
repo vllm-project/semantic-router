@@ -499,3 +499,36 @@ test('a log write that never finishes does not hold back the lines after it', as
 
   expect(logLines(reply).map(line => line.subject)).toEqual(['ls', 'pwd'])
 })
+
+test('a log write left behind that lands after a newer one loses no line', async ($, on) => {
+  const reply: Reply = { review: 0.2, files: {} }
+  let land = () => {}
+  let isHeld = false
+  const call = on as (...all: unknown[]) => unknown
+  // The store write that first carries `ls` finishes only when the test lands it.
+  const holding = ((...args: unknown[]) => {
+    if (args[0] !== 'store.set') return call(...args)
+    const handler = args[1] as (...all: unknown[]) => unknown
+    return call('store.set', (...set: unknown[]) => {
+      if (isHeld || !JSON.stringify(set[1]).includes('"subject":"ls"')) return handler(...set)
+      isHeld = true
+      return new Promise(resolve => (land = () => resolve(handler(...set))))
+    })
+  }) as typeof on
+  const clock = engine(holding, reply)
+
+  await check($, 'ls')
+  await clock.advance(0)
+  await check($, 'pwd')
+  await clock.advance(10_000)
+  await clock.advance(0)
+  expect(isHeld).toBe(true)
+  expect(logLines(reply).map(line => line.subject)).toEqual(['ls', 'pwd'])
+
+  land()
+  await clock.advance(0)
+  await check($, 'cd')
+  await clock.advance(0)
+
+  expect(logLines(reply).map(line => line.subject)).toEqual(['ls', 'pwd', 'cd'])
+})
