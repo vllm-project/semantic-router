@@ -1864,8 +1864,17 @@ def test_vsr_sets_up_claude_code_through_its_plugin_command_and_undoes_it(
         "",
     )
 
-    result = CliRunner().invoke(main, ["connect", "claude-code", "--undo"])
+    # a dry run of --undo names the options --undo restores, and sets none
+    undo = ["connect", "claude-code", "--undo"]
+    result = CliRunner().invoke(main, [*undo, "--dry-run"])
     assert result.exit_code == 0, result.output
+    restored = "vsr@vllm-sr: router, runtime, runtimeModel, runtimeUrl"
+    assert f"would restore {restored}" in result.output
+    assert claude.inputs["runtime"] == "remote"
+
+    result = CliRunner().invoke(main, undo)
+    assert result.exit_code == 0, result.output
+    assert f"restored {restored}" in result.output
     assert claude.inputs["runtime"] == "local-cpu" and claude.inputs["router"] == "true"
     assert claude.inputs["runtimeUrl"] == "http://127.0.0.1:8790/v1/decisions"
 

@@ -163,6 +163,17 @@ def test_claude_code_hands_work_to_codex_through_openais_plugin(homes, monkeypat
         "delegates to codex: plugin codex@openai-codex (installed by connect)" in output
     )
 
+    # a dry run says what --undo does: it removes only what Claude Code still has
+    fake.ran.clear()
+    fake.plugins.discard("codex@openai-codex")
+    dry = ["connect", "claude-code", "--undo", "--dry-run"]
+    result = CliRunner().invoke(main, dry)
+    assert result.exit_code == 0, result.output
+    assert "would remove codex@openai-codex" not in result.output
+    assert "would remove openai-codex" in result.output
+    assert _installs(fake) == [] and config.read_text() != theirs
+    fake.plugins.add("codex@openai-codex")
+
     fake.ran.clear()
     result = CliRunner().invoke(main, ["connect", "claude-code", "--undo"])
     assert result.exit_code == 0, result.output
