@@ -753,3 +753,40 @@ func TestHandlerKeepsBodylessResponsesBodyless(t *testing.T) {
 		})
 	}
 }
+
+// A bodyless upstream status must reach the client as itself. Go refuses a
+// write after 204 or 304, so a handler that writes the empty body anyway ends
+// the exchange as a failure after the headers went out and aborts the stream
+// instead of answering. See issue #7328's follow-up.
+func TestHandlerDeliversABodylessStatusAsItself(t *testing.T) {
+	for name, tc := range map[string]struct {
+		method string
+		status int
+	}{
+		"204": {method: http.MethodPost, status: http.StatusNoContent},
+		"304": {method: http.MethodPost, status: http.StatusNotModified},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &fakeProcessor{}
+			u := &fakeUpstream{resp: func() *upstream.Response {
+				return &upstream.Response{
+					StatusCode: tc.status,
+					Header:     http.Header{"Content-Length": {"0"}},
+					Body:       io.NopCloser(strings.NewReader("")),
+				}
+			}}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, "/v1/chat/completions", strings.NewReader("{}"))
+			// ServeHTTP panics with http.ErrAbortHandler when the exchange fails
+			// after the headers went out, which is the regression this pins.
+			newTestHandler(t, p, u).ServeHTTP(rec, req)
+
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
+			}
+			if got := rec.Body.String(); got != "" {
+				t.Fatalf("body = %q, want no body", got)
+			}
+		})
+	}
+}
