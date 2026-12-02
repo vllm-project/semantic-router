@@ -315,6 +315,7 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 	if wire.CompletionTokensDetails != nil {
 		usage.OutputReasoning, usage.OutputOther = splitOutputUsage(
 			wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, llmprotocol.UsageDerived)
+		usage.OutputAudio = audioOutputUsage(wire.CompletionTokens, wire.CompletionTokensDetails.AudioTokens)
 	}
 	return usage, nil
 }
@@ -333,6 +334,20 @@ func splitOutputUsage(total, reasoning int64, otherProvenance llmprotocol.UsageP
 	return authoritative(reasoning), llmprotocol.TokenCount{
 		Value: llmprotocol.Int64(total - reasoning), Provenance: otherProvenance,
 	}
+}
+
+// audioOutputUsage counts the audio tokens an output total includes. They are
+// part of OutputOther, so the totals still add up. A count above the total is
+// an upstream accounting inconsistency, not a reason to reject the response:
+// the count stays unknown. A negative count still fails validation.
+func audioOutputUsage(total, audio int64) llmprotocol.TokenCount {
+	if audio < 0 {
+		return authoritative(audio)
+	}
+	if audio > total {
+		return unknownCount()
+	}
+	return authoritative(audio)
 }
 
 func (OpenAIChatCodec) EncodeResponse(response llmprotocol.Response, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
