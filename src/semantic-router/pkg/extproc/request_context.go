@@ -229,8 +229,9 @@ type RequestContext struct {
 	SessionIdleKnown    bool    // True when SessionIdleSeconds came from local session observation
 
 	// HistoryTokenCount is the estimated token count of conversation history,
-	// excluding the current turn. Source priority: provider usage accumulation
-	// (resp.Usage.InputTokens + OutputTokens) > char/4 text fallback.
+	// excluding the current turn. Source priority: the newest retained
+	// response's billed usage (InputTokens + OutputTokens) > char/4 text
+	// fallback.
 	HistoryTokenCount int
 
 	// PreviousResponseID is the Response API previous_response_id field.
