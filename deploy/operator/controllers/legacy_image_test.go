@@ -75,7 +75,10 @@ func TestPinnedLegacyImageDefersStandaloneArgs(t *testing.T) {
 	}
 
 	s := newOperatorTestScheme(t)
-	srClient := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, existing).Build()
+	config := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-config", Namespace: sr.Namespace},
+	}
+	srClient := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, existing, config).Build()
 	r := &SemanticRouterReconciler{Client: srClient, Scheme: s}
 
 	if err := r.reconcileDeployment(context.Background(), sr, GatewayModeStandalone); err != nil {
@@ -124,7 +127,9 @@ func TestStandaloneArgsAppliedAfterImageUpdate(t *testing.T) {
 	}
 	s := newOperatorTestScheme(t)
 	r := &SemanticRouterReconciler{
-		Client: fake.NewClientBuilder().WithScheme(s).WithObjects(sr, existing).Build(),
+		Client: fake.NewClientBuilder().WithScheme(s).WithObjects(sr, existing, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-config", Namespace: sr.Namespace},
+		}).Build(),
 		Scheme: s,
 	}
 	if err := r.reconcileDeployment(context.Background(), sr, GatewayModeStandalone); err != nil {
