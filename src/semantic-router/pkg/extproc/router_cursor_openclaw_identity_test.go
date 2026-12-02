@@ -102,7 +102,7 @@ func TestCursorAndOpenClawAreNamed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := &RequestContext{Headers: test.headers, SemanticRequest: test.request}
-			require.Equal(t, test.harness, agentHarness(ctx))
+			require.Equal(t, test.harness, requestHarness(ctx))
 			require.Equal(t, test.harness, requestHarness(ctx))
 		})
 	}
