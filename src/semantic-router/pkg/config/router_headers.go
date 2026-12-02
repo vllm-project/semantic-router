@@ -46,7 +46,7 @@ type RouterHeadersConfig struct {
 	SessionIDHeaders []string `yaml:"session_id_headers,omitempty"`
 }
 
-var defaultSessionIDHeaders = []string{headers.XSessionID, headers.XClaudeCodeSessionID, "x-litellm-session-id"}
+var defaultSessionIDHeaders = []string{headers.XSessionID, headers.XClaudeCodeSessionID, headers.XLiteLLMSessionID}
 
 // SessionIDHeaderNames are the headers a request's session id is read from,
 // in order: x-vsr-session-id, then the accepted client headers.
