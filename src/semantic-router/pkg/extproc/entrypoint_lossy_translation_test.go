@@ -141,6 +141,26 @@ func TestSignedThinkingFollowsTheEntrypoint(t *testing.T) {
 	requireRefused(t, sendMessages(t, router, history("vllm-sr/claude-code")), "signed thinking")
 }
 
+// A thinking budget reaches a non-vLLM Chat backend without it only through
+// an entrypoint whose list accepts reasoning_budget_tokens, and an empty list
+// refuses it though the global list accepts it.
+func TestReasoningBudgetFollowsTheEntrypoint(t *testing.T) {
+	thinking := func(model string) string {
+		return fmt.Sprintf(`{"model":%q,"max_tokens":2048,"thinking":{"type":"enabled","budget_tokens":1024},`+
+			`"messages":[{"role":"user","content":"think it through"}]}`, model)
+	}
+
+	router := twoHarnessRouter(t, "[]", "", "    allow_lossy_translation: [reasoning_budget_tokens]")
+	reply := sendMessages(t, router, thinking("vllm-sr/codex"))
+	require.Nil(t, reply.GetImmediateResponse(), "the entrypoint that accepts the loss refused it: %s", reply.GetImmediateResponse().GetBody())
+	requireRefused(t, sendMessages(t, router, thinking("vllm-sr/claude-code")), "reasoning_budget_tokens")
+
+	router = twoHarnessRouter(t, "[reasoning_budget_tokens]", "", "    allow_lossy_translation: []")
+	reply = sendMessages(t, router, thinking("vllm-sr/claude-code"))
+	require.Nil(t, reply.GetImmediateResponse(), "the global list no longer reached Claude Code's entrypoint: %s", reply.GetImmediateResponse().GetBody())
+	requireRefused(t, sendMessages(t, router, thinking("vllm-sr/codex")), "reasoning_budget_tokens")
+}
+
 // A Looper hop names a concrete model, so it takes the losses of the client
 // request it is made for: every hop of a ratings decision reached through
 // vllm-sr/codex accepts none, though the global list accepts deferred tools.

@@ -38,7 +38,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return request, nil, err
 	}
 	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(projected, model, target, shadows...)
-	projected, budgetDiagnostics, err := r.projectUnsupportedReasoningBudget(projected, model, target)
+	projected, budgetDiagnostics, err := r.projectUnsupportedReasoningBudget(ctx, projected, model, target)
 	if err != nil {
 		return projected, nil, err
 	}
@@ -61,6 +61,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 // candidate qualification and final dispatch. A non-vLLM Chat provider fails
 // closed unless the operator explicitly accepts dropping its budget.
 func (r *OpenAIRouter) projectUnsupportedReasoningBudget(
+	ctx *RequestContext,
 	request llmprotocol.Request,
 	model string,
 	target llmprotocol.WireFormat,
@@ -76,7 +77,7 @@ func (r *OpenAIRouter) projectUnsupportedReasoningBudget(
 		return request, nil, nil
 	}
 	field := llmprotocol.LossyFieldReasoningBudget
-	if r == nil || r.Config == nil || !slices.Contains(r.Config.AllowLossyTranslation, field) {
+	if !slices.Contains(r.acceptedLosses(ctx), field) {
 		return request, nil, llmprotocol.NewError(
 			llmprotocol.ErrorUnsupportedFeature,
 			"lossy_translation",
