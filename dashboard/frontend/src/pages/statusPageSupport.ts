@@ -129,6 +129,16 @@ export function formatUptime(value: number | null): string {
   return `${value.toFixed(value === 0 || value === 100 ? 0 : 2)}%`
 }
 
+/** The most hours any service was observed in, which the uptime covers; the history spans the retention window. */
+export function observedHours(status: SystemStatus | null): number {
+  return Math.max(
+    0,
+    ...(status?.history?.services ?? []).map(
+      (service) => service.hours.filter((hour) => hour.status !== 'unknown').length,
+    ),
+  )
+}
+
 /** Mean uptime over services that have at least one observed hour. */
 export function deploymentUptime(status: SystemStatus | null): number | null {
   const values = (status?.history?.services ?? [])
