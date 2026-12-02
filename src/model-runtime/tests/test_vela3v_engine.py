@@ -15,6 +15,7 @@ from vllm_srun.accel.kernels import reference_kernels
 from vllm_srun.engines.native.engine import NativeEngine, load_tower
 from vllm_srun.engines.native.models.ultravbert_vision import pixel_shuffle
 from vllm_srun.engines.native.weights import iter_tensors, load_backbone
+from vllm_srun.families.vela3.vision_model import native_config
 from vllm_srun.plugins.base import (
     BackboneSpec,
     DeviceInfo,
@@ -31,8 +32,6 @@ pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
 
 CPU = DeviceInfo(accelerator="cpu", index=None, name="cpu")
 BACKBONE = "backbone_h2.safetensors"
-# The release's rotary bases per layer type.
-THETAS = {"sliding_attention": 10_000.0, "full_attention": 2_560_000.0}
 MODERNVBERT = "transformers.models.modernvbert.modeling_modernvbert"
 ULTRABERT = "transformers.models.ultrabert.modeling_ultrabert"
 
@@ -48,25 +47,12 @@ def config(package) -> dict[str, Any]:
     return loaded
 
 
-def native_text(text: dict[str, Any]) -> dict[str, Any]:
-    """The text config in the native module's spelling: per-layer windows and rotary bases."""
-    kinds = text["layer_types"]
-    return {
-        **text,
-        "attention_windows": [
-            text["sliding_window"] if kind == "sliding_attention" else None
-            for kind in kinds
-        ],
-        "rope_theta": [THETAS[kind] for kind in kinds],
-    }
-
-
 def model_spec(package: Path, config: dict[str, Any]) -> ModelSpec:
     files = (package / BACKBONE,)
     return ModelSpec(
         name="ultravbert",
         backbone=BackboneSpec(
-            "ultrabert", native_text(config["text_config"]), files, "text_model."
+            "ultrabert", native_config(config["text_config"]), files, "text_model."
         ),
         dtype=DtypePolicy(autocast=None, bf16_resident=False),
         max_input_tokens=2048,
@@ -259,14 +245,7 @@ def test_image_rows_match_stock_ultrabert_over_the_merged_embeddings(
 ):
     text = {k: v for k, v in config["text_config"].items() if k != "model_type"}
     reference = stock(ULTRABERT, "UltrabertModel")(
-        stock("transformers", "UltrabertConfig")(
-            **text,
-            rope_parameters={
-                kind: {"rope_type": "default", "rope_theta": theta}
-                for kind, theta in THETAS.items()
-            },
-            attn_implementation="sdpa",
-        )
+        stock("transformers", "UltrabertConfig")(**text, attn_implementation="sdpa")
     ).eval()
     tensors = load_file(str(package / BACKBONE))
     reference.load_state_dict(

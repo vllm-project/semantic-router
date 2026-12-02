@@ -7,7 +7,6 @@ import re
 from pathlib import Path
 
 import pytest
-from vllm_srun.errors import PackageError
 from vllm_srun.families.vela3.family import Vela3Family
 from vllm_srun.families.vela3.package import (
     RENDER31_SHA256,
@@ -21,6 +20,8 @@ from vllm_srun.registry import builtin
 from vllm_srun.registry.artifacts import sha256_json
 from vllm_srun.testing.vela3 import write_encoder_package
 from vllm_srun.testing.vela3v import write_vision_package
+
+from .conftest import needs_lanczos
 
 MODELS = builtin.all_models("vela3")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -121,13 +122,18 @@ f8d159468b49ee268c29d29c99ec488226ef7524fd967caa34d8d71f333f71f2  vela3v_config.
     assert published == VISION.files
 
 
-def test_the_vision_package_is_detected_and_refused_at_serving(tmp_path) -> None:
+def test_the_vision_package_is_detected(tmp_path) -> None:
     root = write_vision_package(tmp_path / "vision")
     assert member_of_vision(root) == VELA3V_ENCODER
+    assert Vela3Family().detect(PackageRef(root))
+
+
+@needs_lanczos
+def test_the_vision_package_is_served_with_its_tower(tmp_path) -> None:
     family = Vela3Family()
-    assert family.detect(PackageRef(root))
-    with pytest.raises(PackageError, match="image serving path is not implemented"):
-        family.verify(PackageRef(root))
+    verified = family.verify(PackageRef(write_vision_package(tmp_path / "vision")))
+    assert verified.family == "vela3" and "vision" in verified.details
+    assert family.describe(verified).towers["vision"].model_type == "ultravbert_vision"
 
 
 def test_a_text_package_is_never_detected_as_vision(package, tmp_path) -> None:
@@ -137,6 +143,8 @@ def test_a_text_package_is_never_detected_as_vision(package, tmp_path) -> None:
     assert family.detect(PackageRef(package))
     verified = family.verify(PackageRef(package))
     assert verified.family == "vela3"
+    assert "package" in verified.details and "vision" not in verified.details
+    assert family.describe(verified).towers == {}
 
 
 def test_vision_detection_rejects_garbage(tmp_path) -> None:
