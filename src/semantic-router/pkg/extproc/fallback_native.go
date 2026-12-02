@@ -71,7 +71,7 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if !nativeFallbackApplies(orch, ctx) {
 		return f.endAfter(failed, outcome), nil
 	}
-	record := f.record(orch)
+	record := ensureFallbackRecord(orch, ctx, f.model())
 	evaluation := orch.EvaluateAttempt(callCtx, record, f.failedAttempt(outcome), fallbackCommitState(ctx))
 	if !evaluation.CanFallback || totalTimeoutSpent(orch, ctx, record) {
 		return f.endAfter(failed, outcome), nil
@@ -253,19 +253,6 @@ func totalTimeoutSpent(orch *fallback.Orchestrator, ctx *RequestContext, record 
 	return true
 }
 
-func (f *sessionFallback) record(orch *fallback.Orchestrator) *fallback.ExecutionRecord {
-	ctx := f.session.ctx
-	if ctx.FallbackRecord == nil {
-		ctx.FallbackRecord = orch.NewExecutionRecord(ctx.RequestID, ctx.VSRSelectedDecisionName, f.model())
-		ctx.FallbackRecord.SessionID = ctx.SessionID
-		ctx.FallbackRecord.ConversationID = ctx.SemanticRequest.ConversationID
-		if ctx.FallbackRecord.ConversationID == "" && ctx.ResponseObjectState != nil {
-			ctx.FallbackRecord.ConversationID = ctx.ResponseObjectState.ConversationID
-		}
-	}
-	return ctx.FallbackRecord
-}
-
 // failedAttempt describes a failed call as the response-phase fallback
 // records it: the primary's from its upstream response, a candidate's from
 // its dispatch.
@@ -317,6 +304,7 @@ func (f *sessionFallback) beginResponse(status int) {
 		ctx.InflightToken = 0
 	}
 	ctx.SemanticRequest = candidate.request
+	ctx.responseGroundingRequest = candidate.projectedRequest
 	// A candidate's request carries its output format: only the primary
 	// dispatch held it back.
 	ctx.structuredOutputPass = nil
