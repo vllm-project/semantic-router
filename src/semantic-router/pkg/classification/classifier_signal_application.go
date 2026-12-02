@@ -222,30 +222,23 @@ func (c *Classifier) ReplayPromptEvidence(ctx context.Context, prompt string) Pr
 // EvaluateResponseSignals asks the response-stage rules include selects (the
 // systemone rules and the application rules with stage: response, by type and
 // name) about one answer, one call per deployment, as the request stage asks
-// its rules. A missing answer or grounding context is unknown without a
-// call. Entirely unreadable grounding resolves as on_unscanned when a rule
-// requires full coverage.
+// its rules. A rule that reads a part the answer does not have, its text or
+// its grounding context, is unknown without a call.
 func (c *Classifier) EvaluateResponseSignals(ctx context.Context, input ResponseInput, include func(signalType, name string) bool) *ResponseSignal {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	results := newResponseSignalResults()
 	var rules []askedRule
-	selectedTypes := map[string]struct{}{}
 	ask := func(asked askedRule) {
 		if !include(asked.signalType, asked.rule.Name) {
 			return
 		}
-		selectedTypes[asked.signalType] = struct{}{}
-		reason := missingResponseReason(asked.rule, input)
-		if reason == "" {
-			rules = append(rules, asked)
+		if part := missingResponsePart(asked.rule.Input, input); part != "" {
+			results.SignalErrors[signalConfidenceKey(asked.signalType, asked.rule.Name)] = systemOneSignalErrorPrefix + part + "_unavailable"
 			return
 		}
-		if reason == unreadToolResult && c.resolveUnread(results, asked, c.Config.SystemOneRuleDeployment(asked.rule), reason) {
-			return
-		}
-		results.SignalErrors[signalConfidenceKey(asked.signalType, asked.rule.Name)] = systemOneSignalErrorPrefix + reason
+		rules = append(rules, asked)
 	}
 	for _, rule := range c.Config.SystemOneRules {
 		if rule.EffectiveStage() == config.SystemOneStageResponse {
@@ -262,30 +255,27 @@ func (c *Classifier) EvaluateResponseSignals(ctx context.Context, input Response
 		Matched: map[string][]string{}, Reported: map[string][]string{}, Confidences: results.SignalConfidences,
 		Values: results.SignalValues, Errors: results.SignalErrors, Spans: results.SignalSpans,
 	}
-	for signalType := range selectedTypes {
-		if matched := results.matchedRulesOf(signalType); matched != nil && len(*matched) > 0 {
-			signal.Matched[signalType] = slices.Clone(*matched)
+	for _, asked := range rules {
+		if matched := results.matchedRulesOf(asked.signalType); matched != nil && len(*matched) > 0 {
+			signal.Matched[asked.signalType] = slices.Clone(*matched)
 		}
-		if reported := results.ReportedMatches(signalType); len(reported) > 0 {
-			signal.Reported[signalType] = reported
+		if reported := results.ReportedMatches(asked.signalType); len(reported) > 0 {
+			signal.Reported[asked.signalType] = reported
 		}
 	}
 	return signal
 }
 
-// missingResponseReason explains why a rule cannot inspect an answer or its
-// grounding context. An answer without client-visible text, refusals, or
-// tool-call arguments has nothing to read. A full-coverage rule distinguishes
-// omitted tool content from absent context.
-func missingResponseReason(rule config.SystemOneRule, input ResponseInput) string {
+// missingResponsePart names the part of the answer a rule reads that it does
+// not have: "answer" for an answer without client-visible text, refusals, or
+// tool-call arguments, and "context" for an answer with no grounding context
+// to check it against.
+func missingResponsePart(input config.SystemOneInput, response ResponseInput) string {
 	switch {
-	case rule.Input.Answer && strings.TrimSpace(input.Answer) == "":
-		return "answer_unavailable"
-	case rule.Input.Context && strings.TrimSpace(input.Context) == "":
-		if input.ContextIncomplete && rule.FullCoverage() {
-			return unreadToolResult
-		}
-		return "context_unavailable"
+	case input.Answer && strings.TrimSpace(response.Answer) == "":
+		return "answer"
+	case input.Context && strings.TrimSpace(response.Context) == "":
+		return "context"
 	}
 	return ""
 }

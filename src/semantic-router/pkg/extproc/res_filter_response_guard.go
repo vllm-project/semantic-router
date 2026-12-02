@@ -105,25 +105,16 @@ func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string) *res
 func (ctx *RequestContext) responseInput(answer string) classification.ResponseInput {
 	input := ctx.ResponseStage
 	input.Answer = answer
-	input.ContextIncomplete = false
 	var grounding []string
 	for _, retrieved := range []string{ctx.RAGRetrievedContext, ctx.MemoryContext} {
 		if retrieved != "" {
 			grounding = append(grounding, retrieved)
 		}
 	}
-	request := ctx.responseGroundingRequest
-	if request == nil {
-		request = ctx.SemanticRequest
-	}
-	if request != nil {
-		for _, message := range request.Messages {
+	if ctx.SemanticRequest != nil {
+		for _, message := range ctx.SemanticRequest.Messages {
 			for _, content := range message.Content {
-				if content.Kind != llmprotocol.ContentToolResult {
-					continue
-				}
-				if content.ToolResult == nil {
-					input.ContextIncomplete = true
+				if content.Kind != llmprotocol.ContentToolResult || content.ToolResult == nil {
 					continue
 				}
 				_, rag := ctx.RAGToolCallIDs[content.ToolResult.CallID]
@@ -131,11 +122,9 @@ func (ctx *RequestContext) responseInput(answer string) classification.ResponseI
 				if rag || memory {
 					continue
 				}
-				text, incomplete := semanticTextWithCoverage(content.ToolResult.Content)
-				if text != "" {
+				if text := semanticText(content.ToolResult.Content); text != "" {
 					grounding = append(grounding, text)
 				}
-				input.ContextIncomplete = input.ContextIncomplete || incomplete
 			}
 		}
 	}
