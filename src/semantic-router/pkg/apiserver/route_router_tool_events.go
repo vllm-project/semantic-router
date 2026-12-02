@@ -20,6 +20,10 @@ const (
 	// toolEventClockSkew is how far ahead of the Router's clock a reported
 	// time may be.
 	toolEventClockSkew = 5 * time.Minute
+	// toolEventRateLimit is how many batches one principal may post a
+	// minute: a Claude Code session sends at most one a second and Codex one
+	// a tool call, so ten busy sessions fit under one token.
+	toolEventRateLimit = 600
 )
 
 // ToolEventsRequest is a batch of tool calls one harness session ran, as the
@@ -57,10 +61,20 @@ type toolEventRecorder interface {
 	RecordToolEvents(events []store.ToolEvent) error
 }
 
+// handleRouterToolEvents is authorized and audited like outcomes, and rate
+// limited per principal. It needs no Idempotency-Key: the store keeps one
+// event per session and call id, so a retried batch replaces itself. Nor does
+// a credential name a source, as an outcome's does: a report carries no
+// verdict for learning, only the times the run view shows.
 func (s *ClassificationAPIServer) handleRouterToolEvents(w http.ResponseWriter, r *http.Request) {
 	var req ToolEventsRequest
 	if err := s.parseStrictJSONRequest(r, &req); err != nil {
 		s.writeJSONRequestError(w, err)
+		return
+	}
+	principal, _ := managementPrincipalFromContext(r.Context())
+	if !s.toolEventIngestPolicy().allow(principalKey(principal)) {
+		s.writeErrorResponse(w, http.StatusTooManyRequests, "RATE_LIMITED", "tool event ingestion rate limit exceeded")
 		return
 	}
 	events, err := toolEventsOf(req, time.Now())
@@ -80,6 +94,13 @@ func (s *ClassificationAPIServer) handleRouterToolEvents(w http.ResponseWriter, 
 		return
 	}
 	s.writeJSONResponse(w, http.StatusOK, ToolEventsResponse{Accepted: len(events)})
+}
+
+func (s *ClassificationAPIServer) toolEventIngestPolicy() *learningOutcomeIngestPolicy {
+	s.toolEventPolicyOnce.Do(func() {
+		s.toolEventPolicy = &learningOutcomeIngestPolicy{limit: toolEventRateLimit, window: time.Minute, hits: map[string][]time.Time{}}
+	})
+	return s.toolEventPolicy
 }
 
 // toolEventsOf checks a batch and stamps each event with when the Router took

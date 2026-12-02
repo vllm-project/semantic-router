@@ -1322,7 +1322,11 @@ and its approval wait apart, parallel calls each with their own time.
   the run under unless protection reads another identity header.
 - **The management API** must be reachable at `managementUrl`. With bearer
   auth, set `VSR_MANAGEMENT_TOKEN` to a token whose role has `learning.ingest`,
-  as `operator` does. A report that cannot be sent within two seconds is
+  as `operator` does. Each accepted batch leaves a `tool_event.ingest` entry in
+  the management audit log, and one principal may post 600 batches a minute;
+  past that the route answers `429`. A retried batch needs no
+  `Idempotency-Key`, since Replay keeps one report per session and call id. A
+  report that cannot be sent within two seconds, or that is refused, is
   dropped, and the run view keeps the gateway's window for its calls.
 
 #### Rules of your own for guard and redact

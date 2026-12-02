@@ -31,6 +31,12 @@ const toolEventsBody = `{"harness":"claude-code","session_id":" s-1 ","events":[
 
 func toolEventsServer(t *testing.T, runtime routerruntime.ReplayRuntime) http.Handler {
 	t.Helper()
+	handler, _ := toolEventsAPIServer(t, runtime)
+	return handler
+}
+
+func toolEventsAPIServer(t *testing.T, runtime routerruntime.ReplayRuntime) (http.Handler, *ClassificationAPIServer) {
+	t.Helper()
 	t.Setenv("VSR_VIEWER_TOKEN", "viewer-token")
 	t.Setenv("VSR_OPERATOR_TOKEN", "operator-token")
 	cfg := &config.RouterConfig{ManagementAPI: config.ManagementAPIConfig{Auth: config.ManagementAPIAuthConfig{
@@ -45,7 +51,8 @@ func toolEventsServer(t *testing.T, runtime routerruntime.ReplayRuntime) http.Ha
 	if runtime != nil {
 		registry.SetReplayRuntime(runtime)
 	}
-	return (&ClassificationAPIServer{config: cfg, runtimeRegistry: registry}).setupRoutes()
+	server := &ClassificationAPIServer{config: cfg, runtimeRegistry: registry}
+	return server.setupRoutes(), server
 }
 
 func postToolEvents(handler http.Handler, token, body string) *httptest.ResponseRecorder {
@@ -125,5 +132,29 @@ func TestToolEventsRouteRefusesWhatItCannotKeep(t *testing.T) {
 	}
 	if got := postToolEvents(toolEventsServer(t, nil), "operator-token", toolEventsBody).Code; got != http.StatusNotFound {
 		t.Fatalf("replay off: status = %d", got)
+	}
+}
+
+// The route is held to what /outcomes is: each accepted batch leaves an
+// audit entry, and a principal past its rate limit is refused with a 429
+// before the runtime keeps anything.
+func TestToolEventsRouteIsAuditedAndRateLimited(t *testing.T) {
+	runtime := &toolEventRuntimeStub{}
+	handler, server := toolEventsAPIServer(t, runtime)
+	server.toolEventIngestPolicy().limit = 1
+
+	if got := postToolEvents(handler, "operator-token", toolEventsBody).Code; got != http.StatusOK {
+		t.Fatalf("first batch status = %d", got)
+	}
+	audit := server.managementAuditPage(0, 10, AuditActionToolEventIngest)
+	if len(audit.Entries) != 1 || audit.Entries[0].Action != AuditActionToolEventIngest {
+		t.Fatalf("audit entries = %+v", audit.Entries)
+	}
+	limited := postToolEvents(handler, "operator-token", toolEventsBody)
+	if limited.Code != http.StatusTooManyRequests || !strings.Contains(limited.Body.String(), "RATE_LIMITED") {
+		t.Fatalf("second batch = %d %s", limited.Code, limited.Body.String())
+	}
+	if len(runtime.kept) != 2 {
+		t.Fatalf("kept %d events, want the first batch's 2", len(runtime.kept))
 	}
 }

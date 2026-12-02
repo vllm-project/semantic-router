@@ -246,11 +246,11 @@ func apiObservabilityRoutes() []apiRoute {
 				Method:      "POST",
 				Description: "Report a harness session's tool calls for Router Replay's run view: each call's tool name, call id, start and end, outcome, and when it was put to approval, never its input or output. Router Replay joins them to the run's tool calls by session and call id.",
 			},
-			routePolicy{Permission: PermLearningIngest, Sensitivity: SensitivityMutation},
+			routePolicy{Permission: PermLearningIngest, Sensitivity: SensitivityMutation, AuditAction: AuditActionToolEventIngest},
 			(*ClassificationAPIServer).handleRouterToolEvents,
 			pluginOperationFor(config.DecisionPluginRouterReplay, "mutation"),
 			jsonResponse[ToolEventsResponse](http.StatusOK, "Successful response"),
-			errorResponses(400, 404, 413, 503),
+			errorResponses(400, 404, 413, 429, 503),
 			strictJSONBodyWithLimitFor[ToolEventsRequest](toolEventsRequestLimit),
 		),
 	}

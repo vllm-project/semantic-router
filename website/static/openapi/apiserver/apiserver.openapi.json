@@ -31229,6 +31229,50 @@
               }
             }
           },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Management authentication configuration is invalid",
             "content": {
@@ -31383,6 +31427,7 @@
         },
         "x-vllm-sr-permission": "learning.ingest",
         "x-vllm-sr-sensitivity": "mutation",
+        "x-vllm-sr-audit-action": "tool_event.ingest",
         "x-vllm-sr-plane": "management",
         "x-vllm-sr-audiences": [
           "agent",
