@@ -157,6 +157,9 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	if !bytes.Equal(plan.finalBody, answer) {
 		if noted := r.encodeNotedStream(ctx); noted != nil {
 			frames, delivered = noted, plan.finalBody
+		} else {
+			// The warning travels in the headers with the original frames.
+			ctx.ResponseGuard.bodyNoteCodes = nil
 		}
 	}
 	if delivered != nil {
@@ -283,7 +286,7 @@ func (r *OpenAIRouter) encodeStreamRefusal(ctx *RequestContext, protocolError *l
 // encodeClientStream renders a whole neutral response as a stream of the
 // client's protocol.
 func (r *OpenAIRouter) encodeClientStream(ctx *RequestContext, response llmprotocol.Response) ([]byte, error) {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}

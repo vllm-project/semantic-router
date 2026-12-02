@@ -170,6 +170,13 @@
   default: high
   modes: [adaptive, disabled]
   default_mode: disabled
+- id: claude-effort-adaptive-medium
+  type: reasoning_effort
+  parameter: effort
+  levels: [low, medium, high, xhigh, max]
+  default: medium
+  modes: [adaptive, disabled]
+  default_mode: adaptive
 - id: kimi-k3
   type: reasoning_effort
   parameter: reasoning_effort
@@ -325,4 +332,11 @@
   type: chat_template_kwargs
   parameter: enable_thinking
   modes: [enabled, disabled]
+  default_mode: enabled
+- id: gemini-4-four-level-high
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [low, medium, high, xhigh]
+  default: high
+  modes: [enabled]
   default_mode: enabled
