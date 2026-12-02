@@ -197,7 +197,7 @@ func TestReplayRunCountsEachToolResultOnce(t *testing.T) {
 	start := time.Date(2026, 11, 17, 10, 52, 0, 0, time.UTC)
 	response, request := replayToolSourceResponse, replayToolSourceRequest
 	asked, result, answer := replayToolStepAssistantToolCall, replayToolStepClientToolResult, replayToolStepAssistantFinalResponse
-	call := func(id, kind string, at int, steps ...routerreplay.ToolTraceStep) routerreplay.RoutingRecord {
+	call := func(id string, kind store.RequestKind, at int, steps ...routerreplay.ToolTraceStep) routerreplay.RoutingRecord {
 		return routerreplay.RoutingRecord{
 			ID: id, RequestID: "req-" + id, RequestKind: kind, SessionID: "cc-counted", Timestamp: start.Add(time.Duration(at) * time.Second),
 			OriginalModel: "vllm-sr/auto", SelectedModel: "fable", Agent: &store.AgentIdentity{Harness: store.HarnessClaudeCode},

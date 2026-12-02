@@ -265,7 +265,7 @@ func TestReplayCostCountsACallNoProviderAnsweredApart(t *testing.T) {
 // prompt, and a later /rename names it after both.
 func TestReplayRunNameTakesTheTitleOverTheFirstPrompt(t *testing.T) {
 	start := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
-	record := func(id string, at time.Duration, kind, name string) routerreplay.RoutingRecord {
+	record := func(id string, at time.Duration, kind store.RequestKind, name string) routerreplay.RoutingRecord {
 		return routerreplay.RoutingRecord{
 			ID: id, SessionID: "cc-named", Timestamp: start.Add(at), RequestKind: kind, SessionName: name,
 			Agent: &store.AgentIdentity{Harness: store.HarnessClaudeCode}, LifecycleState: routerreplay.LifecycleCompleted,

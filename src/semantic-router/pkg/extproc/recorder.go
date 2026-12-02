@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -323,7 +324,7 @@ func buildReplayRoutingRecord(
 	}
 	record.RequestKind, record.Review = replayApprovalReview(ctx)
 	sessionKind, sessionName := replaySessionNaming(ctx)
-	record.RequestKind, record.SessionName = firstNonEmptyString(record.RequestKind, sessionKind, replaySideRequestKind(ctx)), sessionName
+	record.RequestKind, record.SessionName = cmp.Or(record.RequestKind, sessionKind, replaySideRequestKind(ctx)), sessionName
 	record.ThreadID, record.TurnID, record.ParentTurnID = ctx.AgentTurn.ThreadID, ctx.AgentTurn.TurnID, ctx.AgentTurn.ParentTurnID
 	record.ImageCount, record.HistoryImageCount = requestImageCounts(ctx.SemanticRequest)
 	// The sanitiser drops tool-result payloads unless the route captures tool

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
@@ -42,15 +43,15 @@ func observeSessionTitleRequest(ctx *RequestContext, request *llmprotocol.Reques
 }
 
 // replaySideRequestKind is the kind of a request that is no turn of its
-// agent, as the client marks it: a check a tool sends, or a Claude Code
-// auxiliary or compaction request.
-func replaySideRequestKind(ctx *RequestContext) string {
+// agent: a check a tool marks with x-vsr-probe, or an auxiliary or compaction
+// request by the class the agent signal reads for its harness.
+func replaySideRequestKind(ctx *RequestContext) store.RequestKind {
 	if headerValueCI(ctx, headers.VSRProbe) != "" {
 		return store.RequestKindProbe
 	}
-	switch class := strings.ToLower(headerValueCI(ctx, headers.XClaudeCodeRequestClass)); class {
+	switch kind := store.RequestKind(strings.ToLower(agentFacts(ctx, config.RouterLearningProtectionConfig{}).RequestClass)); kind {
 	case store.RequestKindAuxiliary, store.RequestKindCompaction:
-		return class
+		return kind
 	}
 	return ""
 }
@@ -125,7 +126,7 @@ func settleReplaySessionName(ctx *RequestContext, recorder *routerreplay.Recorde
 // command and its output in the next request's history, so the last such
 // pair names the session. The name is kept where records keep session names,
 // whatever the prompt capture, and never on a masking route.
-func replaySessionNaming(ctx *RequestContext) (kind string, name string) {
+func replaySessionNaming(ctx *RequestContext) (kind store.RequestKind, name string) {
 	if ctx.SessionTitleRequest {
 		kind = store.RequestKindSessionTitle
 	}
@@ -151,7 +152,7 @@ func replaySessionNaming(ctx *RequestContext) (kind string, name string) {
 // keep session names. The record marks the name as the prompt's, so that a
 // title or /rename names the run over it, sent before or after.
 func applyReplayFirstPromptName(record *routerreplay.RoutingRecord, ctx *RequestContext, prompt string) {
-	if record.SessionName != "" || record.RequestKind != "" || record.ParentRequestID != "" || record.SessionID == "" ||
+	if record.SessionName != "" || !record.RequestKind.IsTurn() || record.ParentRequestID != "" || record.SessionID == "" ||
 		record.Agent == nil || record.Agent.Harness == "" || record.Agent.ID != "" ||
 		!ctx.RouterReplayPluginConfig.KeepsSessionName() || replaySuppressesBody(ctx) || !replayFirstTurn(ctx.SemanticRequest) {
 		return

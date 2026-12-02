@@ -302,7 +302,7 @@ type Record struct {
 	ID                       string                 `json:"id"`
 	Timestamp                time.Time              `json:"timestamp"`
 	RequestID                string                 `json:"request_id,omitempty"`
-	RequestKind              string                 `json:"request_kind,omitempty"`
+	RequestKind              RequestKind            `json:"request_kind,omitempty"`
 	Review                   *Review                `json:"review,omitempty"`
 	SessionID                string                 `json:"session_id,omitempty"`
 	SessionName              string                 `json:"session_name,omitempty"`

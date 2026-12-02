@@ -71,12 +71,12 @@ func (b *replayRunBuilder) add(record routerreplay.RoutingRecord) {
 	// Scans come in no set order: between main calls of one instant, the
 	// higher id is the first, as when scans came newest first.
 	first := &b.firstMain
-	if entry.agent.ID == "" && entry.parentRequestID == "" && record.RequestKind == "" &&
+	if entry.agent.ID == "" && entry.parentRequestID == "" && record.RequestKind.IsTurn() &&
 		(first.recordID == "" || record.Timestamp.Before(first.at) ||
 			(record.Timestamp.Equal(first.at) && record.ID > first.recordID)) {
 		first.at, first.recordID, first.prompt = record.Timestamp, record.ID, looper.WithoutSystemReminders(record.Prompt)
 	}
-	if record.RequestKind != "" {
+	if !record.RequestKind.IsTurn() {
 		b.sides++
 	}
 	b.addName(record)
@@ -256,15 +256,15 @@ func (l *replayRunLanes) place(entry replayRunEntry) routerreplay.RunCall {
 	agent.Calls++
 	agent.LastCallAt = call.Timestamp
 	// A side request's model is no model the agent works on.
-	if replayModelAnswered(call) && call.RequestKind == "" && !slices.Contains(agent.Models, call.Model) {
+	if replayModelAnswered(call) && call.RequestKind.IsTurn() && !slices.Contains(agent.Models, call.Model) {
 		agent.Models = append(agent.Models, call.Model)
 	}
 	key := label + "\x00" + call.Entrypoint
-	if previous := l.lastModel[key]; previous != "" && call.Model != "" && previous != call.Model && call.RequestKind == "" {
+	if previous := l.lastModel[key]; previous != "" && call.Model != "" && previous != call.Model && call.RequestKind.IsTurn() {
 		call.PreviousModel = previous
 		call.Markers = append([]string{routerreplay.RunMarkerSwitch}, call.Markers...)
 	}
-	if call.Model != "" && call.RequestKind == "" {
+	if call.Model != "" && call.RequestKind.IsTurn() {
 		l.lastModel[key] = call.Model
 	}
 	l.lastCall[label] = call
@@ -326,7 +326,7 @@ func replayRunOutcome(entries []replayRunEntry, calls []routerreplay.RunCall) ro
 		for _, id := range entry.toolFailures {
 			failures[id] = true
 		}
-		if calls[index].RequestKind == "" {
+		if calls[index].RequestKind.IsTurn() {
 			lastAny = index
 			if calls[index].Agent == replayRunMainAgent {
 				lastMain = index
@@ -364,7 +364,7 @@ func replayRunEvents(calls []routerreplay.RunCall) map[string]int {
 		for _, marker := range call.Markers {
 			// A failed side request, such as Claude Code's quota probe, fails
 			// no turn of the run: its call keeps the marker.
-			if marker == routerreplay.RunMarkerFailure && call.RequestKind != "" {
+			if marker == routerreplay.RunMarkerFailure && !call.RequestKind.IsTurn() {
 				continue
 			}
 			events[marker]++

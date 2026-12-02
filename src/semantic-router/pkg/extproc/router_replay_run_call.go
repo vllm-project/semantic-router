@@ -54,7 +54,7 @@ func countReplayToolResults(entries []replayRunEntry) {
 	for index := range entries {
 		entry := &entries[index]
 		var results, failures []string
-		if entry.parentRequestID == "" && entry.call.RequestKind == "" {
+		if entry.parentRequestID == "" && entry.call.RequestKind.IsTurn() {
 			for _, id := range entry.toolResults {
 				if !seen[id] {
 					seen[id] = true

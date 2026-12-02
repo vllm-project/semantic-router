@@ -199,20 +199,32 @@ func TestSideRequestKindIsRecorded(t *testing.T) {
 	class := func(value string) map[string]string {
 		return map[string]string{headers.XClaudeCodeSessionID: "cc-session", headers.XClaudeCodeRequestClass: value}
 	}
+	codex := map[string]string{headers.CodexSessionID: "codex-session"}
+	asks := func(text string) []llmprotocol.Message {
+		return []llmprotocol.Message{{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}}}
+	}
 	for name, test := range map[string]struct {
-		headers map[string]string
-		title   bool
-		want    string
+		headers  map[string]string
+		title    bool
+		messages []llmprotocol.Message
+		want     store.RequestKind
 	}{
-		"main turn":     {class("main"), false, ""},
-		"auxiliary":     {class("auxiliary"), false, store.RequestKindAuxiliary},
-		"compaction":    {class("Compaction"), false, store.RequestKindCompaction},
-		"title request": {class("auxiliary"), true, store.RequestKindSessionTitle},
-		"connect check": {map[string]string{headers.VSRProbe: "connect"}, false, store.RequestKindProbe},
+		"main turn":        {class("main"), false, nil, ""},
+		"auxiliary":        {class("auxiliary"), false, nil, store.RequestKindAuxiliary},
+		"compaction":       {class("Compaction"), false, nil, store.RequestKindCompaction},
+		"title request":    {class("auxiliary"), true, nil, store.RequestKindSessionTitle},
+		"connect check":    {map[string]string{headers.VSRProbe: "connect"}, false, nil, store.RequestKindProbe},
+		"Codex turn":       {codex, false, asks("Fix the failing test."), ""},
+		"Codex compaction": {codex, false, asks(codexCompactionPrompt + " Summarize the work."), store.RequestKindCompaction},
+		// Codex's prompt on a Claude Code main turn is the user's text.
+		"Claude Code turn quoting it": {class("main"), false, asks(codexCompactionPrompt), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			router, ctx := startSessionReplay(t, config.PromptCaptureNone, test.headers, func(ctx *RequestContext) {
 				ctx.SessionTitleRequest = test.title
+				if test.messages != nil {
+					ctx.SemanticRequest.Messages = test.messages
+				}
 			})
 			record, ok := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
 			require.True(t, ok)

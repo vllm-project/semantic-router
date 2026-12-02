@@ -5,18 +5,25 @@ import (
 	"fmt"
 )
 
+// RequestKind marks a request that is no turn of its agent, and is empty on
+// a turn.
+type RequestKind string
+
+// IsTurn reports a turn of its agent: a request no kind marks.
+func (k RequestKind) IsTurn() bool { return k == "" }
+
 // RequestKindSessionTitle marks the side request a harness sends to name its
 // session: Claude Code's auxiliary title request and the thread Codex starts
 // for a title.
-const RequestKindSessionTitle = "session_title"
+const RequestKindSessionTitle RequestKind = "session_title"
 
-// The other requests that are no turn of their agent: a Claude Code side
-// request by the class Claude Code gives it, auxiliary or compaction, and a
-// check a tool marks with x-vsr-probe.
+// The other requests that are no turn of their agent: a side request by the
+// class its harness gives it, auxiliary or compaction, and a check a tool
+// marks with x-vsr-probe.
 const (
-	RequestKindAuxiliary  = "auxiliary"
-	RequestKindCompaction = "compaction"
-	RequestKindProbe      = "probe"
+	RequestKindAuxiliary  RequestKind = "auxiliary"
+	RequestKindCompaction RequestKind = "compaction"
+	RequestKindProbe      RequestKind = "probe"
 )
 
 // UpdateSessionName stores the session name a record's answer gave.
