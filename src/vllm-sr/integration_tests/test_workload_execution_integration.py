@@ -86,7 +86,7 @@ def test_paired_run_report_and_restart_ledger(tmp_path):
     ]
     (tmp_path / "targets.json").write_text(json.dumps(targets))
     service = Server(
-        ("127.0.0.1", 0), Store(tmp_path), "local-service-token", workloads=database
+        ("127.0.0.1", 0), Store(tmp_path), "local-service-token", workload_dsn=dsn
     )
     threads = [
         threading.Thread(target=s.serve_forever, daemon=True)

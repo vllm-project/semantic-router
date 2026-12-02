@@ -12,7 +12,7 @@ import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import urlparse
 
 try:
     import fcntl
@@ -28,17 +28,7 @@ from cli.container_services import _is_port_in_use
 from cli.runtime_env_names import runtime_env_name_is_allowed
 from cli.runtime_stack import BENCH_PORT_ENV, PORT_OFFSET_ENV, RuntimeStackLayout
 
-from cli.storage_secrets import MANAGED_POSTGRES_DATABASE, MANAGED_POSTGRES_USER
-
-WORKLOAD_DSN_ENV = "SR_WORKLOAD_DATABASE_URL"
-WORKLOAD_CAPTURE_ORIGIN_ENV = "SR_WORKLOAD_CAPTURE_ORIGIN"
-BENCH_CONFIG_ENV = (
-    "SR_BENCH_URL",
-    "SR_BENCH_TOKEN_ENV",
-    "SR_BENCH_STORE",
-    WORKLOAD_DSN_ENV,
-    WORKLOAD_CAPTURE_ORIGIN_ENV,
-)
+BENCH_CONFIG_ENV = ("SR_BENCH_URL", "SR_BENCH_TOKEN_ENV", "SR_BENCH_STORE")
 BENCH_TOKEN_ENV = "SR_BENCH_TOKEN"
 BENCH_IDENTITY_LABEL = "io.vllm-sr.sr-bench.identity"
 MIN_SERVICE_TOKEN_CHARS = 32
@@ -50,7 +40,6 @@ class BenchRuntime:
     token_env: str
     secrets: dict[str, str]
     store: Path | None = None
-    managed_workload_db: bool = False
 
     @property
     def managed(self) -> bool:
@@ -179,25 +168,19 @@ def prepare_bench_runtime(
     )
 
 
-def with_workload_database(bench, stack, managed_password):
-    if not bench.managed:
-        return bench
-    dsn = os.getenv(WORKLOAD_DSN_ENV)
-    managed_db = not dsn and bool(managed_password)
-    if managed_db:
-        dsn = (
-            f"postgresql://{MANAGED_POSTGRES_USER}:{quote(managed_password, safe='')}"
-            f"@{stack.postgres_container_name}/{MANAGED_POSTGRES_DATABASE}"
-        )
-    if not dsn:
+def with_workload_database(
+    bench: BenchRuntime, stack: RuntimeStackLayout
+) -> BenchRuntime:
+    dsn = os.getenv("SR_WORKLOAD_DATABASE_URL")
+    if not bench.managed or not dsn:
         return bench
     values = {
         **bench.secrets,
-        WORKLOAD_DSN_ENV: dsn,
-        WORKLOAD_CAPTURE_ORIGIN_ENV: os.getenv(WORKLOAD_CAPTURE_ORIGIN_ENV)
+        "SR_WORKLOAD_DATABASE_URL": dsn,
+        "SR_WORKLOAD_CAPTURE_ORIGIN": os.getenv("SR_WORKLOAD_CAPTURE_ORIGIN")
         or f"http://127.0.0.1:{stack.sr_bench_port}",
     }
-    return BenchRuntime(bench.origin, bench.token_env, values, bench.store, managed_db)
+    return BenchRuntime(bench.origin, bench.token_env, values, bench.store)
 
 
 def dashboard_bench_env(runtime: BenchRuntime) -> dict[str, str]:
