@@ -102,10 +102,14 @@ export default function WorkloadWorkspace({
         )}
         {!status && !error && <p role="status">Connecting to the capture service…</p>}
         {status && !status.enabled && (
-          <p>
-            Capture storage is unavailable. Start the local stack with workload storage or ask the
-            service operator to configure Postgres.
-          </p>
+          <div role="status">
+            <p>{status.storage_issue?.error ?? 'Workload storage is unavailable.'}</p>
+            {status.storage_issue?.retryable && (
+              <button type="button" onClick={() => setRevision((current) => current + 1)}>
+                Retry connection
+              </button>
+            )}
+          </div>
         )}
         {status?.enabled && (
           <>

@@ -1,6 +1,5 @@
 """Core management functions for vLLM Semantic Router."""
 
-import os
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -297,7 +296,6 @@ def _start_vllm_sr_locked(
         enable_observability,
         # A Dashboard can turn routing on in the running stack.
         routing=_routing_enabled(user_config) or not dashboard_disabled,
-        workloads=not dashboard_disabled,
     )
 
     setup_mode = str(env_vars.get("VLLM_SR_SETUP_MODE", "")).lower() == "true"
@@ -424,18 +422,11 @@ def _start_support_services(
     enable_observability,
     *,
     routing=True,
-    workloads=False,
 ):
     if not enable_observability:
         _stop_observability_containers(stack_layout)
     started_backends = provision_storage_backends(
-        user_config,
-        stack_layout,
-        state_root_dir=state_root_dir,
-        routing=routing,
-        workloads=workloads
-        and not os.getenv("SR_BENCH_URL")
-        and not os.getenv("SR_WORKLOAD_DATABASE_URL"),
+        user_config, stack_layout, state_root_dir=state_root_dir, routing=routing
     )
     env_vars[MANAGED_STORAGE_BACKENDS_ENV] = ",".join(sorted(started_backends))
     observability_network_name = start_observability_stack(
