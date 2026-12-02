@@ -177,7 +177,7 @@ type chatChunkChoiceWire struct {
 
 type chatChunkDeltaWire struct {
 	Role               string                    `json:"role,omitempty"`
-	Content            *string                   `json:"content,omitempty"`
+	Content            json.RawMessage           `json:"content,omitempty"`
 	Reasoning          *string                   `json:"reasoning_content,omitempty"`
 	AlternateReasoning *string                   `json:"reasoning,omitempty"`
 	ReasoningDetails   []chatReasoningDetailWire `json:"reasoning_details,omitempty"`
@@ -273,6 +273,9 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 	decoder.appendStreamUnknownFields(&diagnostics, llmprotocol.OpenAIChatV1, unknownFields)
 	if err := validateChatStreamChunk(chunk); err != nil {
 		return nil, diagnostics, err
+	}
+	if normalizeErr := normalizeChatStreamChoices(chunk.Choices, decoder.policy); normalizeErr != nil {
+		return nil, diagnostics, normalizeErr
 	}
 	if decoder.context.Target == llmprotocol.OpenAIResponsesV1 && len(chunk.Choices) == 1 && len(chunk.Choices[0].Delta.ToolCalls) > 0 {
 		if nullErr := decoder.observeNullChatStreamArguments(parsed.Data); nullErr != nil {
@@ -784,7 +787,60 @@ func chatDeltaReasoning(choice chatChunkChoiceWire) *string {
 // Ollama sends "content":"" beside reasoning and tool call deltas. An empty
 // string carries no output, so it must not open or resume a text part.
 func chatDeltaHasText(choice chatChunkChoiceWire) bool {
-	return choice.Delta.Content != nil && *choice.Delta.Content != ""
+	text, ok := chatDeltaText(choice)
+	return ok && text != ""
+}
+
+func chatDeltaText(choice chatChunkChoiceWire) (string, bool) {
+	if len(choice.Delta.Content) == 0 {
+		return "", false
+	}
+	var text string
+	if json.Unmarshal(choice.Delta.Content, &text) != nil {
+		return "", false
+	}
+	return text, true
+}
+
+// normalizeChatStreamChoices validates every choice's delta.content and
+// projects Mistral's structured thinking/text arrays onto canonical string
+// content and reasoning_content so downstream stream state stays uniform.
+func normalizeChatStreamChoices(choices []chatChunkChoiceWire, policy llmprotocol.Policy) error {
+	for index := range choices {
+		trimmed := bytes.TrimSpace(choices[index].Delta.Content)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			choices[index].Delta.Content = nil
+			continue
+		}
+		var text string
+		if json.Unmarshal(trimmed, &text) == nil {
+			continue
+		}
+		if !hasJSONArrayEnvelope(trimmed) {
+			return invalidProviderResponse("invalid_response_content", invalidChatResponseContentMessage)
+		}
+		parts, err := decodeChatMistralContentParts(trimmed, policy, false)
+		if err != nil {
+			return err
+		}
+		choices[index].Delta.Content = nil
+		if parts.hasText && parts.answerText != "" {
+			encoded, marshalErr := json.Marshal(parts.answerText)
+			if marshalErr != nil {
+				return marshalErr
+			}
+			choices[index].Delta.Content = encoded
+		}
+		if parts.thinkingText != "" {
+			reasoning := parts.thinkingText
+			if choices[index].Delta.Reasoning == nil {
+				choices[index].Delta.Reasoning = &reasoning
+			} else {
+				*choices[index].Delta.Reasoning += reasoning
+			}
+		}
+	}
+	return nil
 }
 
 type chatEventFactory func() ([]llmprotocol.Event, error)
@@ -808,15 +864,16 @@ func (decoder *chatStreamDecoder) chatChoiceEventFactories(choice chatChunkChoic
 }
 
 func (decoder *chatStreamDecoder) decodeContentDelta(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
-	if !chatDeltaHasText(choice) {
+	text, ok := chatDeltaText(choice)
+	if !ok || text == "" {
 		return nil, nil
 	}
 	decoder.lastWasReasoning = false
-	content := llmprotocol.Content{Kind: llmprotocol.ContentText, Text: *choice.Delta.Content}
+	content := llmprotocol.Content{Kind: llmprotocol.ContentText, Text: text}
 	event, err := decoder.next(llmprotocol.Event{
 		Type: llmprotocol.EventOutputTextDelta, ItemIndex: choice.Index,
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentText),
-		Delta:        *choice.Delta.Content, Content: &content,
+		Delta:        text, Content: &content,
 	})
 	return []llmprotocol.Event{event}, err
 }
@@ -1118,7 +1175,7 @@ func applyChatTextDelta(event llmprotocol.Event, choice *chatChunkChoiceWire) {
 	if event.Content != nil && event.Content.Kind == llmprotocol.ContentRefusal {
 		choice.Delta.Refusal = &event.Delta
 	} else {
-		choice.Delta.Content = &event.Delta
+		choice.Delta.Content, _ = json.Marshal(event.Delta)
 	}
 	if event.Content != nil && len(event.Content.Citations) > 0 {
 		choice.Delta.Annotations = encodeChatAnnotations(event.Content.Citations)
