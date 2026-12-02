@@ -421,7 +421,10 @@ def _tool_row(called: bool, ran: bool, final: bool, output) -> Row:
     if not called:
         return Row(name, "failed", f"the model answered without running {COMMAND}")
     if not ran:
-        return Row(name, "failed", f"{COMMAND} did not run: {_text_of(output)}")
+        why = _text_of(output).strip()
+        return Row(
+            name, "failed", f"{COMMAND} did not run" + (f": {why}" if why else "")
+        )
     if not final:
         return Row(name, "failed", f"{COMMAND} ran, but no answer to its output came")
     return Row(name, "ok", f"ran {COMMAND} and answered with its output")
@@ -437,9 +440,10 @@ def _text_of(value) -> str:
     return ""
 
 
-def _reviews(url: str, review_model: str) -> tuple[set[str] | None, str]:
-    """The ids of the replay records for review_model that the Router management
-    API at url lists, or None and why the list could not be read."""
+def _reviews(url: str, review_model: str) -> tuple[dict[str, str] | None, str]:
+    """The replay records for review_model that the Router management API at url
+    lists, by id, with each one's review status, or None and why the list could
+    not be read."""
     try:
         payload = (
             RouterManagementClient(url, timeout=5)
@@ -454,10 +458,15 @@ def _reviews(url: str, review_model: str) -> tuple[set[str] | None, str]:
         return None, f"the replay list at {url} could not be read: {exc}"
     records = payload.get("data") if isinstance(payload, dict) else None
     return {
-        str(r.get("id"))
+        str(r.get("id")): str((r.get("review") or {}).get("status") or "")
         for r in records or []
         if isinstance(r, dict) and r.get("original_model") == review_model
     }, ""
+
+
+# The review statuses of a review request that reached the model and got no
+# verdict back.
+REVIEW_FAILED = {"failed", "invalid", "cancelled"}
 
 
 def _review_row(management, review_model, before) -> Row:
@@ -468,7 +477,16 @@ def _review_row(management, review_model, before) -> Row:
         after, why = _reviews(management, review_model)
     if after is None:
         return Row(name, "not observed", why)
-    new = sorted(after - ids)
+    new = sorted(set(after) - set(ids))
+    failed = [rid for rid in new if after[rid] in REVIEW_FAILED]
+    if new and len(failed) == len(new):
+        statuses = ", ".join(sorted({after[rid] for rid in failed}))
+        return Row(
+            name,
+            "failed",
+            f"went to {review_model}, which gave no verdict ({statuses}; replay"
+            f" {', '.join(new)})",
+        )
     if new:
         return Row(name, "ok", f"went to {review_model} (replay {', '.join(new)})")
     return Row(

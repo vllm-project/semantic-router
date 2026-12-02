@@ -812,7 +812,10 @@ one tool, and a `tool_choice` other than `none`:
   Envoy, the ext_proc `message_timeout` bounds it too.
 
 Every backend format takes the two calls, including APIs that already allow
-tool calls beside an output format. `x-vsr-warnings` still reports what the
+tool calls beside an output format, except OpenAI's own Responses API
+(`api.openai.com`, `chatgpt.com` and Azure OpenAI). That API holds only the
+final answer to the format, and its ChatGPT login refuses a call that does
+not stream, so it receives the tools and the format in one call. `x-vsr-warnings` still reports what the
 format loses toward the backend, such as `output_format.name` toward Messages,
 although the first call carries no format. A format the backend can't carry is
 refused before any call, as without tools.

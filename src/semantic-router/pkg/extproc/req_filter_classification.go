@@ -30,6 +30,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	}
 
 	signalInput := r.prepareSignalEvaluationInput(history)
+	signalInput.conversationFacts.TurnIndex, signalInput.conversationFacts.HistoryTokens = sessionPositionFacts(ctx)
 	compressSignalEvaluationInput(&signalInput, ctx.Routing.SelectedRecipe().SignalsCompression())
 	observePromptCompression(ctx, signalInput.compression.outcome, signalInput.compression.elapsed)
 	signalInput.requestFacts.Context = selectionRequestContext(ctx)
@@ -122,7 +123,11 @@ func (r *OpenAIRouter) modelSelectorForRequest(ctx *RequestContext) *selection.R
 }
 
 func (r *OpenAIRouter) newDecisionMultiFactorSelector(decisionCfg *config.MultiFactorSelectionConfig) selection.Selector {
-	selector := selection.NewMultiFactorSelector(buildMultiFactorSelectionConfig(decisionCfg))
+	selectorCfg := buildMultiFactorSelectionConfig(decisionCfg)
+	if r != nil && r.Config != nil && decisionCfg != nil && decisionCfg.Estimates != nil {
+		selectorCfg.Estimates = r.multiFactorEstimates(*decisionCfg.Estimates)
+	}
+	selector := selection.NewMultiFactorSelector(selectorCfg)
 	if r != nil && r.Config != nil && r.Config.ModelConfig != nil {
 		selector.InitializeFromConfig(r.Config.ModelConfig)
 	}
@@ -201,6 +206,18 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
 	}
+}
+
+// decisionOutputBudget is the output limit the selected backend receives:
+// the caller's max_tokens or max_completion_tokens after the decision's
+// request_params default, block or cap it, as Preview's demand counts it;
+// zero when the request carries none.
+func decisionOutputBudget(request *llmprotocol.Request, decision *config.Decision) int {
+	view, err := selection.EffectiveCandidateRequest(request, decision)
+	if err != nil || view == nil || view.Sampling.MaxOutputTokens == nil || *view.Sampling.MaxOutputTokens <= 0 {
+		return 0
+	}
+	return int(*view.Sampling.MaxOutputTokens)
 }
 
 func selectionTokenBudget(reqCtx *RequestContext) (int, int) {

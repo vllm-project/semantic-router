@@ -191,7 +191,9 @@ It then reports three checks, each on its own line:
   the line names the model that gave it.
 - `Streamed tool loop`: a streamed tool call, then the answer once its result
   goes back, as the harness sends them. A stream that ends in an error fails
-  it, and the check runs only after the basic reply passed.
+  it, and the check runs only after the basic reply passed. A model that
+  answers without calling the tool leaves the loop `not tested`, a warning
+  rather than a pass.
 
 Both requests carry `x-vsr-probe: connect`, so Router Replay records them with
 `request_kind: probe` and **Requests** lists no agent run for them.
@@ -275,7 +277,9 @@ writes its own copy, marks its run; the check of a written provider is listed.
   `global.services.management_api.port`, 8080 by default, plus
   `VLLM_SR_PORT_OFFSET`, with `VSR_MGMT_TOKEN`). When `enabled: false`
   turns replay off for the review recipe, or when the model runs the command
-  without asking, it reads `not observed`, which does not fail the check.
+  without asking, it reads `not observed`, which does not fail the check. When
+  every review that appeared ended `failed`, `invalid` or `cancelled`, the
+  review model gave no verdict and the line fails.
 - `Exit`: the harness finished in time, exited with status 0, and reported no
   failed turn or error result. A run that ends any other way fails the check,
   even after the steps above passed.
