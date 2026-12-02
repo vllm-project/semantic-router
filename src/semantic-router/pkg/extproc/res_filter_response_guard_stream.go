@@ -95,6 +95,9 @@ func (r *OpenAIRouter) handleHeldStreamBody(body []byte, endOfStream bool, ctx *
 		r.recordUnreadStream(ctx, responseGuardIncomplete)
 		return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid response")
 	}
+	// A held stream is still the model's answer arriving: it records TTFT here
+	// too, before the release decides what the client sees.
+	recordStreamingTTFT(ctx)
 	if endOfStream {
 		buffers.finalize(ctx)
 	}
@@ -154,6 +157,9 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	if !bytes.Equal(plan.finalBody, answer) {
 		if noted := r.encodeNotedStream(ctx); noted != nil {
 			frames, delivered = noted, plan.finalBody
+		} else {
+			// The warning travels in the headers with the original frames.
+			ctx.ResponseGuard.bodyNoteCodes = nil
 		}
 	}
 	if delivered != nil {
@@ -280,7 +286,7 @@ func (r *OpenAIRouter) encodeStreamRefusal(ctx *RequestContext, protocolError *l
 // encodeClientStream renders a whole neutral response as a stream of the
 // client's protocol.
 func (r *OpenAIRouter) encodeClientStream(ctx *RequestContext, response llmprotocol.Response) ([]byte, error) {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}

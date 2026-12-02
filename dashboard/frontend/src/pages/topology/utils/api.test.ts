@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { testQueryDryRun } from './api'
+import { fetchTopologyConfig, testQueryDryRun } from './api'
+import { previewRecipeName } from '../previewRequest'
+import { listRoutingScopes } from '../../../utils/routingScopes'
 
 const mockResponse = (body: unknown, status = 200) => {
   const fetchMock = vi.fn().mockResolvedValue(
@@ -14,6 +16,47 @@ const mockResponse = (body: unknown, status = 200) => {
 
 describe('live topology preview', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('retains both canonical recipe bindings when a named default coexists with default', async () => {
+    const entrypoints = [
+      { model_names: ['public/legacy'], recipe: 'default' },
+      { model_names: ['public/balanced'], recipe: 'balanced', default: true },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        Promise.resolve(
+          Response.json(
+            url.endsWith('/all')
+              ? {
+                  version: 'v0.5',
+                  entrypoints,
+                  recipes: [
+                    { name: 'default', decisions: [] },
+                    { name: 'balanced', decisions: [] },
+                  ],
+                }
+              : {},
+          ),
+        ),
+      ),
+    )
+
+    const config = await fetchTopologyConfig()
+    expect(config.default_recipe?.name).toBe('balanced')
+    expect(config.entrypoints).toEqual(entrypoints)
+    const scopes = listRoutingScopes({ ...config })
+    for (const {
+      model_names: [model],
+      recipe,
+    } of entrypoints) {
+      const scope = scopes.find((candidate) => candidate.id === recipe)
+      expect(scope?.entrypointModelNames).toContain(model)
+      expect(
+        previewRecipeName(scope?.id, model, config.entrypoints, config.default_recipe?.name),
+      ).toBe(recipe)
+    }
+  })
 
   it('preserves unavailable results and tolerates null arrays from older dashboards', async () => {
     mockResponse({

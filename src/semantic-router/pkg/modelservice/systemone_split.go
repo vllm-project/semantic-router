@@ -27,6 +27,11 @@ import (
 func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask) {
 	states := task.decision.states
 	batch := systemoneprotocol.Batch{Model: d.model, Items: make([]systemoneprotocol.NamedRequest, len(states))}
+	// The task's deadline goes as options.deadline_ms, as the native request
+	// sends it, so the runtime drops queued work it cannot start in time.
+	if deadline, ok := ctx.Deadline(); ok {
+		batch.Options.DeadlineMs = systemoneprotocol.Int(max(1, time.Until(deadline).Milliseconds()))
+	}
 	planErrs := make([]error, len(states))
 	for index, state := range states {
 		request, err := stateRequest(state)
@@ -216,6 +221,9 @@ func (d *systemOneDeployment) exchangeFailure(err error) (int, []byte, error) {
 			cause = remote
 		}
 		d.reportFailure(remote.StatusCode, "transport", cause)
+		if remote.Retryable {
+			cause = retryableDecisionError{cause}
+		}
 		return 0, nil, cause
 	}
 	return 0, nil, err
@@ -235,7 +243,7 @@ func (d *systemOneDeployment) decideError(err error) error {
 	case systemoneprotocol.ProblemRejected, systemoneprotocol.ProblemCredential:
 		return fmt.Errorf("%w: systemone deployment %q: %s", ErrRejected, d.name, problem.Error())
 	}
-	return fmt.Errorf("%w: systemone deployment %q: %s", ErrFailed, d.name, problem.Error())
+	return decisionHTTPError(problem.Status, fmt.Errorf("%w: systemone deployment %q: %s", ErrFailed, d.name, problem.Error()))
 }
 
 // recordDiagnostics logs what a codec or deviation changed, once per kind of
