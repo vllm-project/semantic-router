@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import secrets
 import tempfile
 from contextvars import ContextVar
@@ -31,6 +32,65 @@ def canonical(doc):
 
 def meaningful(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+V3_MODES = ("EXPLORE", "EXPLOIT", "MEASURE")
+
+
+def _v3_checks(card):
+    """Validate the PR14 additions without changing v2 semantics."""
+    check(
+        card.get("mode") in V3_MODES,
+        "schedule v3 mode must be EXPLORE, EXPLOIT or MEASURE",
+    )
+    node = card.get("tree_node")
+    check(isinstance(node, dict), "schedule v3 requires tree_node")
+    check(
+        all(meaningful(node.get(key)) for key in ("class_id", "family")),
+        "schedule v3 tree_node needs class_id and family",
+    )
+    check(
+        isinstance(node.get("tree_sha256"), str)
+        and re.fullmatch("[0-9a-f]{64}", node["tree_sha256"]) is not None,
+        "schedule v3 tree_node needs a tree_sha256 digest",
+    )
+    receipt = card.get("allocator_receipt")
+    check(
+        isinstance(receipt, dict)
+        and receipt.get("schema") == "recipe-lab-allocator-receipt-v1",
+        "schedule v3 requires an allocator receipt",
+    )
+    detail = card.get("prediction_detail")
+    if detail is not None:
+        check(
+            isinstance(detail, dict)
+            and all(
+                meaningful(detail.get(key))
+                for key in ("expected_change", "mechanism", "success")
+            ),
+            "schedule v3 prediction_detail needs expected_change, mechanism and success",
+        )
+    if card["mode"] == "MEASURE":
+        measurement = card.get("measurement")
+        check(
+            isinstance(measurement, dict)
+            and isinstance(measurement.get("cases"), list)
+            and measurement["cases"]
+            and all(map(meaningful, measurement["cases"])),
+            "schedule v3 MEASURE card needs measurement.cases",
+        )
+    fallback = card.get("fallback")
+    if fallback is not None:
+        check(
+            isinstance(fallback, dict) and fallback.get("action") == "keep_parent",
+            "schedule v3 fallback must keep_parent",
+        )
+    mde = card.get("mde_seconds")
+    if mde is not None:
+        check(
+            type(mde) in (int, float) and math.isfinite(mde) and mde > 0,
+            "schedule v3 mde_seconds must be positive",
+        )
 
 
 def validated_plan(ledger, card, plan, candidate_path):
@@ -115,7 +175,12 @@ def _protocol(ledger, path):
     raw = path.read_bytes()
     card = parse(raw)
     check(
-        card["schema"] in ("recipe-lab-schedule-v1", "recipe-lab-schedule-v2"),
+        card["schema"]
+        in (
+            "recipe-lab-schedule-v1",
+            "recipe-lab-schedule-v2",
+            "recipe-lab-schedule-v3",
+        ),
         "unknown experiment card schema",
     )
     component(card["study"])
@@ -146,7 +211,12 @@ def _protocol(ledger, path):
         digest(report_raw) == sha(card["signature_sha256"]), "signature receipt changed"
     )
     report = parse(report_raw)
-    if card["schema"] == "recipe-lab-schedule-v2":
+    if card["schema"] in (
+        "recipe-lab-schedule-v2",
+        "recipe-lab-schedule-v3",
+    ):
+        if card["schema"] == "recipe-lab-schedule-v3":
+            _v3_checks(card)
         report, parent = validated_plan(
             ledger, card, report, path.parent / card["candidate"]
         )
@@ -491,13 +561,34 @@ def decision(card, report, history):
             "repeat_tasks": unstable,
         }
     saved = math.fsum(s["joint_seconds_saved"] for s in stats.values())
-    status = "advance" if gains > 0 or saved > 0 else "revise"
-    return {
+    mde = card.get("mde_seconds")
+    within_noise = bool(
+        gains == 0
+        and type(mde) in (int, float)
+        and math.isfinite(mde)
+        and abs(saved) < mde
+    )
+    if gains > 0:
+        status = "advance"
+    elif within_noise:
+        status = "revise"
+    elif saved > 0:
+        status = "advance"
+    else:
+        status = "revise"
+    result = {
         **result,
         "status": status,
-        "reason": "paired development comparison",
+        "reason": (
+            "paired difference within MDE"
+            if within_noise
+            else "paired development comparison"
+        ),
         "consequence": card["decisions"][status],
     }
+    if within_noise:
+        result["within_noise"] = True
+    return result
 
 
 def assigned_plan(card, report, history, enrollment):

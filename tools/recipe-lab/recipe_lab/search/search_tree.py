@@ -680,22 +680,7 @@ def _reward(summary, parent):
 
 
 def _explanation(summary):
-    status, reason = summary["decision"], summary.get("reason") or ""
-    if status == "drop":
-        if "guard" in reason:
-            return "guard_regression"
-        if "target" in reason:
-            return "target_regression"
-    if status == "defer":
-        for prefix, name in (
-            ("no observed target predicate change", "no_observed_change"),
-            ("episode budget exhausted", "budget_exhausted"),
-            ("fresh guard baseline", "guard_not_reproduced"),
-            ("opposite paired quality outcomes", "unstable_pairs"),
-        ):
-            if reason.startswith(prefix):
-                return name
-    return "other" if status in ("drop", "defer") else None
+    return decision_summary.explanation_class(summary)
 
 
 def _seconds_saved(summary):

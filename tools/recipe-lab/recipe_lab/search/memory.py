@@ -77,6 +77,7 @@ def _pareto(studies, reference, signatures):
 def case_cards(tree):
     """Turn reflected studies into casebook cards an agent can retrieve."""
     cards = []
+    root_config = tree["root"].get("config_sha256")
     for study in _studies(tree):
         reflection = study.get("reflection") or {}
         explanation = reflection.get("explanation_class")
@@ -88,17 +89,32 @@ def case_cards(tree):
             for text in (reflection.get("predicted_change"), explanation)
             if isinstance(text, str) and text.strip()
         ]
+        family = study.get("family") or "unknown family"
+        class_id = study.get("class_id")
         cards.append(
             {
                 "id": f"study:{study['study']}",
-                "title": f"{study['study']} {study['decision']} on "
-                f"{study.get('family') or 'unknown family'}",
+                "title": f"{study['study']} {study['decision']} on {family}",
                 "tags": tags,
                 "match_phrases": phrases,
                 "outcome": reflection.get("outcome"),
                 "explanation_class": explanation,
+                "hypotheses": reflection.get("hypotheses"),
+                "applies_when": (
+                    f"family={family}; class={class_id}; parent={root_config}"
+                ),
+                "limitations": (
+                    reflection.get("limitations")
+                    or "Single development study; transfer requires independent tasks."
+                ),
+                "verify": (
+                    reflection.get("verify")
+                    or reflection.get("reopen_if")
+                    or "Repeat the discriminating task with the same controls."
+                ),
                 "rules_out": reflection.get("rules_out"),
                 "reopen_if": reflection.get("reopen_if"),
+                "card_sha256": study.get("card_sha256"),
             }
         )
     return cards

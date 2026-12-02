@@ -51,7 +51,10 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         "trial ceiling exceeded",
     )
     target = preflight["target_development"]
-    eligible = {a["upper"]: a["config_sha256"] for a in target["actions"]}
+    eligible = {
+        a.get("class_id", a.get("upper")): a["config_sha256"]
+        for a in target["actions"]
+    }
     common = meta["shared_class_representatives"]
     configs = {eligible[u] for u in common}
     allocation = {
@@ -158,6 +161,7 @@ def freeze(ledger, args):
     )
     raw = args.selections.read_bytes()
     spec = parse(raw)
+    methods = list(report["comparison"]["methods"])
     check(
         set(spec)
         == {
@@ -171,7 +175,7 @@ def freeze(ledger, args):
         and spec["protocol_sha256"] == report["protocol_sha256"],
         "selections differ from protocol",
     )
-    check(set(spec["methods"]) == set(METHODS), "declare all three methods")
+    check(set(spec["methods"]) == set(methods), "declare every frozen method")
     n = spec["holdout_repeats"]
     check(type(n) is int and n > 0, "positive holdout repeat count required")
     protocol_bytes = args.protocol.read_bytes()
@@ -179,7 +183,7 @@ def freeze(ledger, args):
         digest(protocol_bytes) == report["protocol_sha256"], "search protocol changed"
     )
     _, allocated, blockers = search_protocol.split_checks(
-        parse(protocol_bytes), args.protocol.parent
+        parse(protocol_bytes), args.protocol.parent, methods=methods
     )
     check(not blockers, "incomplete split allocations")
     parent = ledger.measure(report["based_on"])["config_sha256"]
@@ -196,7 +200,7 @@ def freeze(ledger, args):
             used,
             enrollment,
         )
-        for m in METHODS
+        for m in methods
     }
     stages = {
         (t["guard"], t["target"], t["repeats"], t["episode_ceiling"])
@@ -266,7 +270,10 @@ def freeze(ledger, args):
             "methods": selected,
             "budget": identity["budget"],
             "holdout_assignments": holdout_assignments(
-                fingerprint, identity["holdout_instructions"], n
+                fingerprint,
+                identity["holdout_instructions"],
+                n,
+                methods,
             ),
         }
 
@@ -281,8 +288,8 @@ def assignment_id(fingerprint, arm, instruction, repeat):
     return digest(canonical([fingerprint, arm, instruction, repeat]).encode())
 
 
-def holdout_assignments(fingerprint, instructions, repeats):
-    arms = CONTROLS + METHODS
+def holdout_assignments(fingerprint, instructions, repeats, methods=None):
+    arms = CONTROLS + list(methods or METHODS)
     assignments = []
     for rep in range(1, repeats + 1):
         for i, instruction in enumerate(instructions):
@@ -347,9 +354,10 @@ def score(study, fingerprint, manifest_path):
     manifest, manifest_sha, fixed = read_matrix(
         manifest_path, "holdout", sealed_search=True
     )
+    methods = list(study["methods"])
     policies = {
         **study["controls"],
-        **{m: study["methods"][m]["policy_sha256"] for m in METHODS},
+        **{m: study["methods"][m]["policy_sha256"] for m in methods},
     }
     check(
         manifest["study"] == study["study"]
@@ -442,13 +450,28 @@ def score(study, fingerprint, manifest_path):
         "invalid_holdout": invalid_cost,
         "versus_controls": {
             m: {c: method_comparison(fixed, policies, c, m) for c in CONTROLS}
-            for m in METHODS
+            for m in methods
         },
-        "guided_versus_other_methods": {
-            m: method_comparison(fixed, policies, m, "guided")
-            for m in METHODS
-            if m != "guided"
+        "guided_versus_other_methods": (
+            {
+                m: method_comparison(fixed, policies, m, "guided")
+                for m in methods
+                if m != "guided"
+            }
+            if "guided" in methods
+            else {}
+        ),
+        "arm_divergence": {
+            m: len(set(study["methods"][m]["tried"])) for m in methods
         },
+        "unique_final_candidates": len(
+            {study["methods"][m]["policy_sha256"] for m in methods}
+        ),
+        "conclusion": (
+            "INCONCLUSIVE"
+            if len({study["methods"][m]["policy_sha256"] for m in methods}) == 1
+            else "comparison_available"
+        ),
         "scope": "Descriptive paired outcomes for one study. Adapter-audited costs and strict grades. Generalization requires a new project.",
     }
 

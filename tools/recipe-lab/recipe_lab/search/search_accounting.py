@@ -45,9 +45,10 @@ def enroll(ledger, args):
         "allocation differs from search protocol",
     )
     methods = spec["methods"]
+    declared = meta.get("methods", search_protocol.METHODS)
     check(
-        isinstance(methods, dict) and set(methods) == set(search_protocol.METHODS),
-        "allocate all three search methods",
+        isinstance(methods, dict) and set(methods) == set(declared),
+        "allocate every declared search method",
     )
     slots = []
     for ids in methods.values():
@@ -60,7 +61,8 @@ def enroll(ledger, args):
         slots.extend(ids)
     check(len(set(slots)) == len(slots), "trial slot names must be unique")
     configs = {
-        a["upper"]: a["config_sha256"] for a in report["target_development"]["actions"]
+        a.get("class_id", a.get("upper")): a["config_sha256"]
+        for a in report["target_development"]["actions"]
     }
     identity = {
         "schema": "recipe-lab-search-enrollment-v1",

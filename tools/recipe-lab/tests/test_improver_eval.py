@@ -6,8 +6,10 @@ import shutil
 import unittest
 
 from recipe_lab.core.loop_evidence import digest
+from recipe_lab.eval import improver_eval
 from recipe_lab.eval.improver_eval import METHODS
 from recipe_lab.evidence.schedule import canonical
+from recipe_lab.search import search_protocol
 from tests import test_loop as fixtures
 from tests import test_schedule as scheduling
 from tests import test_signature as prefixes
@@ -262,6 +264,12 @@ class ImproverEvalTest(unittest.TestCase):
         self.assertTrue(
             result["guided_versus_other_methods"]["existing_skill"]["same_policy"]
         )
+        self.assertEqual(result["unique_final_candidates"], 2)
+        self.assertEqual(result["conclusion"], "comparison_available")
+        self.assertEqual(
+            result["arm_divergence"],
+            {method: 1 for method in METHODS},
+        )
         self.assertEqual(result["invalid_holdout"]["existing_skill"]["wall_seconds"], 3)
         self.assertEqual(self.cli(*args), result)
         fixtures.put(manifest, dict(fixtures.get(manifest), invalid_attempts=[]))
@@ -269,6 +277,139 @@ class ImproverEvalTest(unittest.TestCase):
         choices = fixtures.get(self.selections)
         fixtures.put(self.selections, dict(choices, holdout_repeats=2))
         self.invalid(*self.args)
+
+    def test_v2_protocol_declares_tree_guided(self):
+        common = self.args[1 : self.args.index("--selections")]
+        protocol_path = common[common.index("--protocol") + 1]
+        protocol = fixtures.get(protocol_path)
+        space_path = protocol_path.parent / protocol.pop("space")
+        protocol.pop("space_sha256")
+        methods = ["random", "guided", "tree_guided"]
+        protocol["schema"] = "recipe-lab-search-preflight-v2"
+        protocol["methods"] = methods
+        protocol["tree"] = None
+        space = fixtures.get(space_path)
+        record = protocol_path.parent / "qualification.json"
+        fixtures.put(
+            record,
+            {
+                "schema": "recipe-lab-action-space-qualification-v1",
+                "space_sha256": digest(space_path.read_bytes()),
+                "parent_config_sha256": space["base_config_sha256"],
+                "family": "trigger",
+                "exposure_requests": 8,
+                "classes": 2,
+                "headroom": {
+                    "status": "positive",
+                    "outcome_delta": 0.5,
+                    "method": "paired-pilot",
+                    "tasks": ["task"],
+                    "episodes": 2,
+                },
+                "capability": {"status": "pass", "reasons": []},
+            },
+        )
+        protocol["action_spaces"] = [
+            {
+                "file": space_path.name,
+                "sha256": digest(space_path.read_bytes()),
+                "qualification": pin(record),
+            }
+        ]
+        for split in ("dev", "holdout"):
+            ref = protocol["split_plans"][split]
+            path = protocol_path.parent / ref["file"]
+            plan = fixtures.get(path)
+            plan["schema"] = "recipe-lab-search-split-v2"
+            plan["methods"] = methods
+            fixtures.put(path, plan)
+            ref["sha256"] = digest(path.read_bytes())
+        fixtures.put(protocol_path, protocol)
+        report = self.cli("search-preflight", *common)
+        self.assertEqual(report["comparison"]["methods"], methods)
+        self.assertIsNone(report["comparison"]["tree_sha256"])
+        self.assertEqual(len(report["qualified_action_spaces"]), 1)
+        self.assertEqual(report["excluded_action_spaces"], [])
+        self.assertIsNone(report["allowed_upper"])
+        protocol["methods"] = ["random", "guided"]
+        fixtures.put(protocol_path, protocol)
+        self.invalid("search-preflight", *common)
+
+    def test_v2_split_checks_require_declared_methods(self):
+        folder = self.trial.root
+        methods = ["random", "guided", "tree_guided"]
+        plans = {}
+        for split, ids in (("dev", ["a" * 64]), ("holdout", ["9" * 64])):
+            path = folder / (split + "-v2.json")
+            fixtures.put(
+                path,
+                {
+                    "schema": "recipe-lab-search-split-v2",
+                    "study": "three",
+                    "split": split,
+                    "methods": methods,
+                    "instruction_sha256": ids,
+                },
+            )
+            plans[split] = pin(path)
+        protocol = {
+            "schema": "recipe-lab-search-preflight-v2",
+            "study": "three",
+            "split_plans": plans,
+        }
+        identities, allocated, blockers = search_protocol.split_checks(
+            protocol, folder, methods=methods
+        )
+        self.assertEqual(blockers, [])
+        self.assertEqual(identities["dev"]["tasks"], 1)
+        self.assertEqual(allocated["holdout"], {"9" * 64})
+        with self.assertRaises(ValueError):
+            search_protocol.split_checks(protocol, folder)
+
+    def test_v2_selection_keys_use_class_ids(self):
+        trial = self.trial
+        ledger = trial.ledger
+        candidate = digest(trial.candidate.read_bytes())
+        preflight = {
+            "comparison": {
+                "candidate_trials_per_method": 1,
+                "shared_class_representatives": ["window:1:8", "window:1:4"],
+                "random_class_order": ["window:1:8"],
+                "shared_budget_per_method": {
+                    "episodes": 4,
+                    "proposal_model_tokens": 16,
+                },
+            },
+            "target_development": {
+                "actions": [
+                    {"class_id": "window:1:8", "config_sha256": candidate},
+                    {"class_id": "window:1:4", "config_sha256": "e" * 64},
+                ],
+                "tasks_by_instruction": {
+                    "guard": {"task": "guard", "measurement": trial.base},
+                    "task": {"task": "task", "measurement": trial.base},
+                },
+            },
+        }
+        enrollment = fixtures.get(
+            trial.run.workspace
+            / "search-enrollments"
+            / "three"
+            / "enrollment.json"
+        )
+        spec = fixtures.get(self.selections)["methods"]["guided"]
+        result = improver_eval.read_method(
+            ledger,
+            trial.root,
+            "guided",
+            spec,
+            preflight,
+            trial.report["base_config_sha256"],
+            set(),
+            enrollment,
+        )
+        self.assertEqual(result["policy_sha256"], candidate)
+        self.assertEqual(result["tried"], [candidate])
 
     def test_reject_unbound_holdout_and_overbudget_or_reused_search(self):
         choices = fixtures.get(self.selections)

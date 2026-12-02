@@ -179,6 +179,26 @@ REOPEN = {
 }
 
 
+def explanation_class(summary):
+    """Map one completed decision to the coarse explanation used by case cards."""
+    status, reason = summary.get("decision"), summary.get("reason") or ""
+    if status == "drop":
+        if "guard" in reason:
+            return "guard_regression"
+        if "target" in reason:
+            return "target_regression"
+    if status == "defer":
+        for prefix, name in (
+            ("no observed target predicate change", "no_observed_change"),
+            ("episode budget exhausted", "budget_exhausted"),
+            ("fresh guard baseline", "guard_not_reproduced"),
+            ("opposite paired quality outcomes", "unstable_pairs"),
+        ):
+            if reason.startswith(prefix):
+                return name
+    return "other" if status in ("drop", "defer") else None
+
+
 def summarize(ledger, card_path):
     raw_card = card_path.read_bytes()
     study = component(parse(raw_card)["study"])
@@ -220,6 +240,24 @@ def summarize(ledger, card_path):
             for t in tasks
         },
     }
+    if card["schema"] == "recipe-lab-schedule-v3":
+        result["mode"] = card["mode"]
+        result["tree_node"] = card["tree_node"]
+        result["allocator_receipt_sha256"] = digest(
+            canonical(card["allocator_receipt"]).encode()
+        )
+        if "prediction_detail" in card:
+            result["prediction_detail_sha256"] = digest(
+                canonical(card["prediction_detail"]).encode()
+            )
+            result["prediction_detail"] = card["prediction_detail"]
+        for key in ("rules_out", "reopen_if"):
+            if key in card:
+                result[key] = card[key]
+        if "measurement" in card:
+            result["measurement_sha256"] = digest(
+                canonical(card["measurement"]).encode()
+            )
     if state is None or "enrollment" not in state:
         check(
             not state or not state["attempts"],
@@ -255,6 +293,9 @@ def summarize(ledger, card_path):
                 reason=plan["reason"],
                 next_action=plan.get("consequence", plan["reason"]),
             )
+            result["explanation_class"] = explanation_class(result)
+            if plan.get("within_noise"):
+                result["within_noise"] = True
             if "repeat_tasks" in plan:
                 result["repeat_tasks"] = plan["repeat_tasks"]
             result["by_task"] = actual_observations(ledger, history, tasks)

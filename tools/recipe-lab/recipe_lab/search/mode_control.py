@@ -36,12 +36,17 @@ def previous_from_tree(tree, limit=3):
     """Approximate the recent mode history from scored studies.
 
     The ledger does not persist the old mode, so a non-positive study is read
-    as exploration/exploitation without a gain. This is only used to feed the
-    conservative brake; it never changes the current feature values.
+    as exploration/exploitation without a gain. A ``revise`` is a fixable
+    failure, not a full rejection, and is excluded from the conservative brake.
+    This never changes the current feature values.
     """
     studies = search_tree.local_studies(tree)
     counted = sorted(
-        (study for study in studies if study["counted"]),
+        (
+            study
+            for study in studies
+            if study["counted"] and study["decision"] != "revise"
+        ),
         key=lambda item: item["order"],
     )[-limit:]
     return [

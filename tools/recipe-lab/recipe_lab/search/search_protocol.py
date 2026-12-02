@@ -4,13 +4,46 @@ from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions.window_action import apply_window, load_space, window_bounds
+from recipe_lab.actions.window_action import (
+    apply_window,
+    load_space,
+    space_mapping,
+    window_bounds,
+)
 from recipe_lab.core.loop_evidence import check, component, digest, sha
 from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.evidence.signature import prefix_receipts, task_signature
+from recipe_lab.planning.planning_space import native_edits
 from recipe_lab.planning.target_dev import prompt_identities
+from recipe_lab.search import qualification
 
 METHODS = ["existing_skill", "random", "guided"]
+METHODS_V2 = ["existing_skill", "random", "guided", "tree_guided"]
+ACTION_FAMILY = {
+    "tool_result_window_upper": "trigger",
+    "toggle_conversation_condition": "condition",
+    "semantic_cutoff": "semantic",
+    "choice_label": "choice",
+    "projection_boundary": "projection",
+    "decision_priority": "priority",
+    "first_tool_model": "binding",
+}
+BASE_FIELDS = {
+    "schema",
+    "study",
+    "based_on",
+    "prefixes",
+    "space",
+    "space_sha256",
+    "seed",
+    "budget",
+    "split_plans",
+}
+V2_FIELDS = (BASE_FIELDS - {"space", "space_sha256"}) | {
+    "methods",
+    "tree",
+    "action_spaces",
+}
 
 
 def add_arguments(parser):
@@ -59,8 +92,14 @@ def pinned_file(parent, name, fingerprint):
     return raw
 
 
-def split_checks(protocol, folder):
+def split_checks(protocol, folder, methods=None):
     refs = protocol["split_plans"]
+    methods = list(methods or METHODS)
+    expected_schema = (
+        "recipe-lab-search-split-v2"
+        if protocol.get("schema") == "recipe-lab-search-preflight-v2"
+        else "recipe-lab-search-split-v1"
+    )
     check(
         isinstance(refs, dict) and set(refs) == {"dev", "holdout"},
         "declare both split plan slots",
@@ -85,10 +124,10 @@ def split_checks(protocol, folder):
             "expected split allocation metadata only",
         )
         check(
-            plan["schema"] == "recipe-lab-search-split-v1"
+            plan["schema"] == expected_schema
             and plan["study"] == protocol["study"]
             and plan["split"] == split
-            and plan["methods"] == METHODS,
+            and plan["methods"] == methods,
             "incompatible split allocation",
         )
         ids = plan["instruction_sha256"]
@@ -150,6 +189,153 @@ def confirm_task_manifest(row, declared, prompt_map, identity_binding):
                 )
 
 
+def _number(value):
+    return str(value) if isinstance(value, int) else repr(float(value))
+
+
+def _class_id(family, edit):
+    if family == "trigger":
+        return f"window:{_number(edit['lower'])}:{_number(edit['after_upper'])}"
+    if family == "condition":
+        return f"condition:{edit['decision']}:{edit['signal']}:negated"
+    if family == "semantic":
+        return (
+            f"semantic:{edit['signal']}:direct_predicate:"
+            f"{_number(edit['after_cutoff'])}"
+        )
+    if family == "choice":
+        return f"choice:{edit['decision']}:{edit['signal']}:{edit['after_label']}"
+    if family == "projection":
+        return f"projection:{edit['mapping']}:{_number(edit['after_boundary'])}"
+    if family == "priority":
+        return f"priority:{edit['decision']}:{_number(edit['after_priority'])}"
+    return f"first_tool:{edit['decision']}:{edit['after_model']}"
+
+
+def _space_fast(space, strong):
+    models = space.get("allowed_models")
+    if isinstance(models, list):
+        remaining = [model for model in models if model != strong]
+        if len(remaining) == 1:
+            return remaining[0]
+    return strong
+
+
+def action_space_classes(doc, base, entries, folder):
+    """Resolve pinned action spaces and enumerate their behavior classes."""
+    actions, qualified, excluded, blockers = {}, [], [], []
+    owners, window = {}, None
+    for entry in entries:
+        raw = pinned_file(folder, entry["file"], entry["sha256"])
+        space = space_mapping(raw)
+        action = space.get("action")
+        family = ACTION_FAMILY.get(action)
+        check(family is not None, "unsupported action space")
+        check(
+            space.get("base_config_sha256") == base["config_sha256"]
+            and space.get("public_model") == base["public_model"]
+            and space.get("recipe") == base["recipe"],
+            "action space does not bind this parent configuration and public model",
+        )
+        reference = entry["qualification"]
+        record = parse(pinned_file(folder, reference["file"], reference["sha256"]))
+        qualification.validate(record)
+        check(
+            record["space_sha256"] == entry["sha256"],
+            "qualification pins another action space",
+        )
+        check(
+            record["family"] == family,
+            "qualification family differs from the action space",
+        )
+        gate = qualification.status(
+            record, expected_parent=base["config_sha256"]
+        )
+        row = {
+            "file": entry["file"],
+            "sha256": entry["sha256"],
+            "family": family,
+            "qualification_sha256": reference["sha256"],
+        }
+        if not gate["qualified"]:
+            excluded.append({**row, "reasons": gate["reasons"]})
+            continue
+        fast = _space_fast(space, base["strong_model"])
+        found = 0
+        for candidate, changed in native_edits(
+            doc,
+            raw,
+            base_sha=base["config_sha256"],
+            public_model=base["public_model"],
+            strong=base["strong_model"],
+            fast=fast,
+        ):
+            edit = candidate.get("edit") or {}
+            kind = ACTION_FAMILY[edit.get("action")]
+            class_id = _class_id(kind, edit)
+            if class_id in actions:
+                if owners[class_id] == entry["sha256"]:
+                    continue
+                blockers.append("duplicate_action_space_class")
+                continue
+            actions[class_id] = {
+                "class_id": class_id,
+                "family": kind,
+                "config_sha256": digest(
+                    yaml.safe_dump(
+                        changed, sort_keys=False, allow_unicode=True
+                    ).encode()
+                ),
+                "parent": False,
+                "space_sha256": entry["sha256"],
+            }
+            owners[class_id] = entry["sha256"]
+            found += 1
+        qualified.append({**row, "classes": found})
+        if window is None and action == "tool_result_window_upper":
+            window = load_space(raw)
+    return {
+        "actions": [actions[class_id] for class_id in sorted(actions)],
+        "qualified": qualified,
+        "excluded": excluded,
+        "blockers": blockers,
+        "window": window,
+        "space_sha256": digest(
+            canonical([entry["sha256"] for entry in entries]).encode()
+        ),
+    }
+
+
+def class_report(coverage, actions, seed):
+    """Combine declared class ids with the window-space coverage, if any."""
+    representatives = sorted(action["class_id"] for action in actions)
+    return {
+        "actions": actions,
+        "observed_equivalence_classes": coverage.get("observed_equivalence_classes")
+        or {},
+        "distinct_new_classes": len(actions),
+        "coverage_by_task": coverage.get("coverage_by_task") or {},
+        "prefix_receipt_sha256": coverage.get("prefix_receipt_sha256") or {},
+        "shared_class_representatives": representatives,
+        "random_class_order": sorted(
+            representatives,
+            key=lambda class_id: digest(canonical([seed, class_id]).encode()),
+        ),
+    }
+
+
+def empty_report():
+    return {
+        "actions": [],
+        "observed_equivalence_classes": {},
+        "distinct_new_classes": 0,
+        "coverage_by_task": {},
+        "prefix_receipt_sha256": {},
+        "shared_class_representatives": [],
+        "random_class_order": [],
+    }
+
+
 def preflight(ledger, args):
     from recipe_lab.loop import (  # noqa: PLC0415
         baseline_config,
@@ -162,26 +348,51 @@ def preflight(ledger, args):
 
     raw = args.protocol.read_bytes()
     protocol = parse(raw)
+    schema = protocol.get("schema") if isinstance(protocol, dict) else None
     check(
         isinstance(protocol, dict)
-        and set(protocol)
-        == {
-            "schema",
-            "study",
-            "based_on",
-            "prefixes",
-            "space",
-            "space_sha256",
-            "seed",
-            "budget",
-            "split_plans",
-        },
+        and (
+            (schema == "recipe-lab-search-preflight-v1" and set(protocol) == BASE_FIELDS)
+            or (
+                schema == "recipe-lab-search-preflight-v2"
+                and set(protocol) == V2_FIELDS
+            )
+        ),
         "invalid preflight protocol fields",
     )
     check(
-        protocol["schema"] == "recipe-lab-search-preflight-v1",
+        schema in ("recipe-lab-search-preflight-v1", "recipe-lab-search-preflight-v2"),
         "unknown search protocol",
     )
+    if schema == "recipe-lab-search-preflight-v1":
+        methods = list(METHODS)
+    else:
+        spaces = protocol["action_spaces"]
+        check(
+            isinstance(spaces, list)
+            and spaces
+            and all(
+                isinstance(space, dict)
+                and set(space) == {"file", "sha256", "qualification"}
+                and isinstance(space["qualification"], dict)
+                and set(space["qualification"]) == {"file", "sha256"}
+                for space in spaces
+            ),
+            "declare pinned action spaces with their qualifications",
+        )
+        methods = protocol["methods"]
+        check(
+            isinstance(methods, list)
+            and len(methods) == len(set(methods))
+            and methods
+            and all(name in METHODS_V2 for name in methods),
+            "declare unique v2 search methods",
+        )
+        check(
+            "tree_guided" in methods
+            and any(name in ("existing_skill", "random", "guided") for name in methods),
+            "v2 needs tree_guided and at least one control method",
+        )
     component(protocol["study"])
     seed, budget = protocol["seed"], protocol["budget"]
     trials = getattr(args, "candidate_trials_per_method", None)
@@ -196,15 +407,31 @@ def preflight(ledger, args):
         and all(type(n) is int and n > 0 for n in budget.values()),
         "declare a shared positive whole-episode and proposer-token budget",
     )
-    base, prefixes = (
+    checks = (
         ledger.measure(protocol["based_on"]),
         ledger.measure(protocol["prefixes"]),
     )
+    base, prefixes = checks
     check(
         base["split"] == prefixes["split"] == "dev",
         "preflight requires development measurements",
     )
-    allocations, ids, plan_blockers = split_checks(protocol, args.protocol.parent)
+    tree_sha = None
+    if schema == "recipe-lab-search-preflight-v2" and protocol["tree"] is not None:
+        ref = protocol["tree"]
+        check(
+            isinstance(ref, dict) and set(ref) == {"file", "sha256"},
+            "invalid frozen tree reference",
+        )
+        tree = parse(pinned_file(args.protocol.parent, ref["file"], ref["sha256"]))
+        check(
+            isinstance(tree, dict) and isinstance(tree.get("root"), dict),
+            "invalid frozen tree",
+        )
+        tree_sha = ref["sha256"]
+    allocations, ids, plan_blockers = split_checks(
+        protocol, args.protocol.parent, methods=methods
+    )
     known = set(instruction_ids(base).values()) | set(
         instruction_ids(prefixes).values()
     )
@@ -279,19 +506,48 @@ def preflight(ledger, args):
         verify(prefixes)
     comparable(base, prefixes)
     doc = baseline_config(base)
-    space = load_space(
-        pinned_file(args.protocol.parent, protocol["space"], protocol["space_sha256"])
+    class_actions = None
+    report_blockers = []
+    if schema == "recipe-lab-search-preflight-v1":
+        window = load_space(
+            pinned_file(
+                args.protocol.parent, protocol["space"], protocol["space_sha256"]
+            )
+        )
+        check(
+            window["public_model"] == base["public_model"]
+            and window["base_config_sha256"] == base["config_sha256"],
+            "space differs from the predeclared parent",
+        )
+        allowed_upper = window["allowed_upper"]
+        space_sha256 = protocol["space_sha256"]
+        space_rows = None
+    else:
+        declared = action_space_classes(
+            doc, base, protocol["action_spaces"], args.protocol.parent
+        )
+        class_actions = declared["actions"]
+        window = declared["window"]
+        allowed_upper = None
+        space_sha256 = declared["space_sha256"]
+        report_blockers = list(declared["blockers"])
+        if declared["excluded"]:
+            report_blockers.append("excluded_action_space")
+        space_rows = {
+            "qualified_action_spaces": declared["qualified"],
+            "excluded_action_spaces": declared["excluded"],
+        }
+    historical = (
+        action_report(base, doc, window, list(prefix_receipts(prefixes)), seed)
+        if window is not None
+        else empty_report()
     )
-    check(
-        space["public_model"] == base["public_model"]
-        and space["base_config_sha256"] == base["config_sha256"],
-        "space differs from the predeclared parent",
-    )
-    historical = action_report(base, doc, space, list(prefix_receipts(prefixes)), seed)
+    if class_actions is not None:
+        historical = class_report(historical, class_actions, seed)
     active = historical
     comparison_source = "historical_prefixes"
     target_report = {"status": "not_checked"}
-    blockers = list(plan_blockers)
+    blockers = [*report_blockers, *plan_blockers]
     target_observed = False
     if targets:
         traces = []
@@ -303,16 +559,27 @@ def preflight(ledger, args):
                 (prompt_map[names[t]]["raw"] if prompt_map else names[t], data, fp)
                 for t, data, fp in prefix_receipts(row)
             )
-        active = action_report(base, doc, space, traces, seed)
+        observed = (
+            action_report(base, doc, window, traces, seed)
+            if window is not None
+            else empty_report()
+        )
+        active = (
+            class_report(observed, class_actions, seed)
+            if class_actions is not None
+            else observed
+        )
         comparison_source = "target_dev_prefixes"
         missing = ids["dev"] - target_tasks.keys()
         if missing:
             blockers.append("missing_target_development_tasks")
-        unobserved = [
-            t for t, c in active["coverage_by_task"].items() if not c["observed"]
-        ]
-        if unobserved:
-            blockers.append("unobservable_target_development_task")
+        unobserved = []
+        if window is not None:
+            unobserved = [
+                t for t, c in active["coverage_by_task"].items() if not c["observed"]
+            ]
+            if unobserved:
+                blockers.append("unobservable_target_development_task")
         target_observed = not missing and not unobserved
         target_report = {
             "status": "checked",
@@ -339,8 +606,9 @@ def preflight(ledger, args):
         "blockers": blockers,
         "based_on": base["record_id"],
         "prefixes": prefixes["record_id"],
-        "space_sha256": protocol["space_sha256"],
-        "allowed_upper": space["allowed_upper"],
+        "space_sha256": space_sha256,
+        "allowed_upper": allowed_upper,
+        **(space_rows or {}),
         **{
             k: v
             for k, v in historical.items()
@@ -348,9 +616,10 @@ def preflight(ledger, args):
         },
         "target_development": target_report,
         "comparison": {
-            "methods": METHODS,
+            "methods": methods,
             "shared_budget_per_method": budget,
             "split_plans": allocations,
+            "tree_sha256": tree_sha,
             "class_representative_source": comparison_source,
             "candidate_trials_per_method": trials,
             "target_selection_headroom": selection_headroom,
@@ -358,7 +627,13 @@ def preflight(ledger, args):
             "shared_class_representatives": active["shared_class_representatives"],
             "random_seed": seed,
             "random_class_order": active["random_class_order"],
-            "sampling_rule": "order one representative per changed observed class by SHA-256 of [seed, upper]",
+            "sampling_rule": (
+                "order one representative per changed observed class by "
+                "SHA-256 of [seed, upper]"
+                if schema == "recipe-lab-search-preflight-v1"
+                else "order one representative per declared class by "
+                "SHA-256 of [seed, class_id]"
+            ),
         },
         "native_grader_qualification": "not_assessed",
         "paid_search_authorized": None,

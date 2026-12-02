@@ -606,6 +606,17 @@ def main(argv=None, *, prog=None):
         help="read a verified development decision without dispatching work",
     )
     summary.add_argument("--card", type=Path, required=True)
+    cb_export = subs.add_parser(
+        "casebook-export", help="export the workspace casebook as JSONL"
+    )
+    cb_export.add_argument("--output", type=Path, required=True)
+    cb_merge = subs.add_parser(
+        "casebook-merge", help="merge reviewed casebook cards (dry-run by default)"
+    )
+    cb_merge.add_argument("--input", type=Path, required=True)
+    cb_merge.add_argument("--cases", type=Path)
+    cb_merge.add_argument("--apply", action="store_true")
+    cb_merge.add_argument("--expect-sha256")
     prop = subs.add_parser("propose", help="replace only the targeted v0.5 recipe")
     prop.add_argument("--base", required=True)
     source = prop.add_mutually_exclusive_group(required=True)
@@ -815,7 +826,24 @@ def main(argv=None, *, prog=None):
         elif args.cmd == "skill-replay":
             result = skill_replay.run(ledger, args)
         elif args.cmd == "decision-summary":
+            from recipe_lab.search import casebook_store  # noqa: PLC0415
+
             result = decision_summary.summarize(ledger, args.card)
+            casebook_store.record(ledger.path.parent, result)
+        elif args.cmd == "casebook-export":
+            from recipe_lab.search import casebook_store  # noqa: PLC0415
+
+            result = casebook_store.export(args.workspace, args.output)
+        elif args.cmd == "casebook-merge":
+            from recipe_lab.search import casebook_store  # noqa: PLC0415
+
+            cases = args.cases or Path(__file__).resolve().parent / "search" / "cases.json"
+            result = casebook_store.merge(
+                args.input,
+                cases,
+                apply=args.apply,
+                expect_sha256=args.expect_sha256,
+            )
         elif args.cmd == "propose":
             result = propose(ledger, args)
         elif args.cmd == "headroom":
