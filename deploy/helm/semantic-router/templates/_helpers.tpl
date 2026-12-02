@@ -22,6 +22,19 @@ Create a default fully qualified app name.
 {{- end }}
 
 {{/*
+The name of a Service the chart adds beside the primary one: the fullname, a
+dash and the suffix, within the 63 characters Kubernetes allows a Service name.
+Only the fullname is shortened, never the suffix, so a name that already fits
+stays the same on upgrade and each Service keeps its role in its name.
+Call it with (dict "root" . "suffix" "metrics").
+*/}}
+{{- define "semantic-router.serviceName" -}}
+{{- $suffix := printf "-%s" .suffix -}}
+{{- $base := include "semantic-router.fullname" .root | trunc (sub 63 (len $suffix) | int) | trimSuffix "-" -}}
+{{- printf "%s%s" $base $suffix -}}
+{{- end }}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "semantic-router.chart" -}}
