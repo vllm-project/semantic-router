@@ -8,7 +8,6 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-
 from cli.sr_bench.service import Server
 from cli.sr_bench.store import Store
 from cli.sr_bench.workload_store import WorkloadStore
@@ -78,9 +77,11 @@ def test_real_sdk_sync_async_stream_capture(tmp_path):
     ]
     for thread in threads:
         thread.start()
-    kwargs = dict(
-        model="fixed", messages=[{"role": "user", "content": "What is 2 + 2?"}]
-    )
+    kwargs = {
+        "model": "fixed",
+        "messages": [{"role": "user", "content": "What is 2 + 2?"}],
+    }
+    expected_calls = 4
     url = f"http://127.0.0.1:{provider.server_port}/v1"
     try:
         sr_eval.init(
@@ -113,15 +114,15 @@ def test_real_sdk_sync_async_stream_capture(tmp_path):
 
         asyncio.run(run_async())
         assert sr_eval.flush(timeout=10)
-        assert sr_eval.status()["delivered"] == 4, sr_eval.status()
+        assert sr_eval.status()["delivered"] == expected_calls, sr_eval.status()
         assert sr_eval.status()["dropped"] == 0
         traces = store.traces(owner, project["id"])["traces"]
-        assert len(traces) == 4 and all(t["replayable"] for t in traces)
+        assert len(traces) == expected_calls and all(t["replayable"] for t in traces)
         assert "not-captured" not in json.dumps(traces)
         dataset = store.create_dataset(
             owner, project["id"], "Captured calls", [t["event_id"] for t in traces]
         )
-        assert dataset["case_count"] == 4
+        assert dataset["case_count"] == expected_calls
     finally:
         sr_eval.close()
         for server in (service, provider):
