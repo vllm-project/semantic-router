@@ -646,6 +646,9 @@ Usage: vllm-sr benchmark target register [OPTIONS]
 
 Replace the local registry from a JSON list of credential references.
 
+A mom target needs config_hash: the active_runtime_hash that the Router
+reports at GET /api/v1/config/hash on its management API (port 8080).
+
 | Parameter | Description |
 | --- | --- |
 | `--file PATH` | [required] |
@@ -1191,6 +1194,7 @@ vllm-sr logs envoy --follow
 vllm-sr logs router -f
 vllm-sr logs router --target kubernetes     # Kubernetes logs
 vllm-sr logs router --target kubernetes -f  # Follow K8s logs
+vllm-sr logs router --target kubernetes -f --max-log-requests 10  # More than five Pods
 ```
 
 | Parameter | Description |
@@ -1200,6 +1204,7 @@ vllm-sr logs router --target kubernetes -f  # Follow K8s logs
 | `--target TEXT` | Deployment target: docker, kubernetes (default: docker) |
 | `--namespace TEXT` | Kubernetes namespace (kubernetes target only) |
 | `--context TEXT` | kubectl / Helm context (kubernetes target only) |
+| `--max-log-requests INTEGER RANGE` | Maximum number of log streams to follow at once; kubectl allows 5 by default (kubernetes target only)  [x&gt;=1] |
 | `--container-runtime CHOICE` | Container runtime: docker, podman. Equivalent to setting CONTAINER_RUNTIME=&lt;runtime&gt;. Choices: docker, podman. |
 | `--help` | Show this message and exit. Default: false. |
 
@@ -1301,6 +1306,8 @@ Bind one installed recipe to explicit models and validate the new config.
 
 No model, endpoint, capability, or candidate pool is invented. Every recipe
 decision must meet its declared minimum_candidates before this succeeds.
+A --catalog-version made for another CLI release is refused; list and
+export still read it.
 
 | Parameter | Description |
 | --- | --- |
@@ -1440,7 +1447,8 @@ Usage: vllm-sr request chat [OPTIONS] [MESSAGE]...
 
 Send a one-shot chat completion through the Envoy-routed HTTP API.
 
-Uses the first listener port in config.yaml plus the stack port offset.
+Uses the first listener port in config.yaml plus the stack port offset,
+over https when that listener has tls.
 The default model is the namespaced automatic-routing alias vllm-sr/auto.
 
 Examples:
@@ -1652,7 +1660,7 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `-e, --engine` | Start without recipe routing; otherwise start Router mode. Default: false. |
 | `--config TEXT` | Path to the Router configuration.  [default: config.yaml] |
 | `--replace-active-config` | Replace this local Docker stack's active runtime config from --config, discarding Dashboard edits. Default: false. |
-| `--image TEXT` | Docker image to use (default: ghcr.io/vllm-project/semantic-router/vllm-sr:latest) |
+| `--image TEXT` | Docker image to use (default: ghcr.io/vllm-project/semantic-router/vllm-sr at this release's tag, or latest from a source checkout) |
 | `--router-image TEXT` | Docker image for the router container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |
 | `--envoy-image TEXT` | Docker image for the Envoy container (docker target with --gateway extproc; defaults to --image or VLLM_SR_IMAGE) |
 | `--dashboard-image TEXT` | Docker image for the dashboard container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |
