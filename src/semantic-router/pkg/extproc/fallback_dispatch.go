@@ -409,7 +409,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return r.buildFallbackImmediateResponse(resBody, protocolcodec.SpeechResponseMediaType(reqCopy), ctx), evalResult, nil
 	}
 
-	responseEngine, engineErr := r.protocolEngineForReply(resolveResponseVendor(dispatch.profile), reqCopy)
+	responseEngine, engineErr := r.protocolEngineForReply(ctx, resolveResponseVendor(dispatch.profile), reqCopy)
 	if engineErr != nil {
 		attemptOutcome.Error = engineErr
 		attemptOutcome.Discarded = true
@@ -753,7 +753,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		}
 	}
 
-	engine, engineErr := r.protocolEngine()
+	engine, engineErr := r.protocolEngine(ctx)
 	if engineErr != nil {
 		return nil, fallback.EvaluationResult{CanFallback: true}, engineErr
 	}
@@ -820,7 +820,7 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	if err := r.applyPromptCachePolicy(&dispatchRequest, ctx, dispatch.targetFormat); err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}
-	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(dispatchRequest, dispatch.effectiveBackendModel(), dispatch.targetFormat)
+	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, dispatch.effectiveBackendModel(), dispatch.targetFormat)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}
