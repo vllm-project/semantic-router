@@ -188,6 +188,18 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--layer-yield-tokens",
+        type=int,
+        default=ENGINE_DEFAULTS.layer_yield_tokens,
+        help=(
+            "a batch of more tokens than this pauses between its backbone layers, so "
+            "waiting batches of at most this many tokens whose requests are expected "
+            "to finish first run before it continues; set it above the size of the "
+            "requests that should go first; models whose backbone cannot pause run "
+            "as before; 0 never pauses (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
         "--media-workers",
         type=int,
         default=SERVE_DEFAULTS.media_workers,
@@ -298,6 +310,7 @@ def _engine_args(args: argparse.Namespace) -> EngineArgs:
             dtype=args.dtype,
             enable_shared_context=args.enable_shared_context,
             max_model_len=args.max_model_len,
+            layer_yield_tokens=args.layer_yield_tokens,
         )
     except ValueError as exc:
         raise SystemExit(f"--{str(exc).replace('_', '-')}") from exc
