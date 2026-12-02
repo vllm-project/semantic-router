@@ -79,6 +79,7 @@ test("undelivered, withheld, failed and synthetic output cannot ground an answer
   r.check.completedTool("one", "call", false);
   r.check.delivered("one", "call", "read", "raw error");
   r.check.startedTool("one", "withheld", "read");
+  r.check.withheld("one", "withheld");
   r.check.completedTool("one", "withheld");
   r.check.delivered(
     "one",
@@ -93,6 +94,24 @@ test("undelivered, withheld, failed and synthetic output cannot ground an answer
   r.check.completedTool("one", "background");
   r.check.delivered("one", "background", "read", "synthetic output");
   assert.equal(r.inputs.length, 0);
+});
+test("check takes the output hook's word that an output was withheld, whatever notice the model got", async () => {
+  for (const notice of [
+    "vSR: tool content withheld because its enabled checks could not finish.",
+    "vSR: non-text tool content withheld because it cannot be inspected.",
+    "vSR redact withheld this output: the listener's required rule pii could not check it (timeout).",
+  ]) {
+    const r = rig();
+    r.check.admit("one", "A", "A");
+    r.read("one", "A", "kept", "The service listens on port 8080.");
+    r.check.startedTool("one", "held", "read");
+    r.check.withheld("one", "held");
+    r.check.completedTool("one", "held");
+    r.check.delivered("one", "held", "read", notice);
+    await r.check.complete("one", "A", "answer", answer);
+    assert.equal(r.inputs.length, 1, notice);
+    assert.doesNotMatch(JSON.stringify(r.inputs[0]), /withheld/, notice);
+  }
 });
 test("duplicate completion is coalesced and unsupported scores do not become verified", async () => {
   const r = rig(0.95);

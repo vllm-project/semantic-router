@@ -114,6 +114,8 @@ export async function registerOutput(
   decisions: DecisionStore,
   notify: (sessionID: string) => Promise<void>,
   listener?: Listener,
+  // Told each tool call whose output this hook withheld, keyed as check keys it.
+  withheld: (sessionID: string, key: string) => void = () => {},
 ): Promise<() => void> {
   const sessions = new Map<string, State>(),
     cache = new Map<string, Inspection>();
@@ -291,6 +293,8 @@ export async function registerOutput(
       rendered,
       sourceOf(event.tool, event.input),
     );
+    if (result.withheld)
+      withheld(event.sessionID, `${event.messageID}:${event.id}`);
     if (result.text === rendered.text && !result.withheld) return;
     event.result = {
       ...event.result,
@@ -342,7 +346,12 @@ export async function registerOutput(
             rendered,
             sources.get(part.id) ?? part.name,
           );
-          if (!result.withheld) remember(result.text);
+          if (result.withheld)
+            withheld(
+              event.sessionID,
+              `${assistantIDs.get(part.id) ?? "context"}:${part.id}`,
+            );
+          else remember(result.text);
           if (result.text === rendered.text && !result.withheld) continue;
           content[index] = {
             ...part,

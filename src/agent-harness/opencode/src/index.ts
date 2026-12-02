@@ -5,6 +5,7 @@ import { pricesOf } from "./prices.ts";
 import { SessionArchive } from "./archive.ts";
 import { registerGuard } from "./guard-hooks.ts";
 import { registerCheck } from "./check-hooks.ts";
+import { AnswerCheck } from "./check.ts";
 import { Controls } from "./controls.ts";
 import { registerOutput } from "./output-hooks.ts";
 import { readFile } from "node:fs/promises";
@@ -603,6 +604,10 @@ export default Plugin.define({
       notify,
       listener,
     );
+    const checks = new AnswerCheck(settings, runtime, (input) => {
+      decisions.record(input);
+      void notify(input.sessionID);
+    });
     const closeOutput = await registerOutput(
       ctx,
       settings,
@@ -610,14 +615,9 @@ export default Plugin.define({
       decisions,
       notify,
       listener,
+      (sessionID, key) => checks.withheld(sessionID, key),
     );
-    const closeCheck = await registerCheck(
-      ctx,
-      settings,
-      runtime,
-      decisions,
-      notify,
-    );
+    const closeCheck = await registerCheck(ctx, settings, checks);
     return async () => {
       await archive.close();
       await controls.close();

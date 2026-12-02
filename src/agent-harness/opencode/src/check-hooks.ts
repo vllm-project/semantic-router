@@ -1,20 +1,12 @@
 import type { Plugin } from "@opencode/plugin";
 import type { Settings } from "./settings.ts";
-import type { RuntimeClient } from "./runtime.ts";
-import type { DecisionStore } from "./decisions.ts";
-import { AnswerCheck } from "./check.ts";
+import type { AnswerCheck } from "./check.ts";
 
 export async function registerCheck(
   ctx: Plugin.Context,
   settings: Settings,
-  runtime: RuntimeClient,
-  decisions: DecisionStore,
-  notify: (sessionID: string) => Promise<void>,
+  checks: AnswerCheck,
 ): Promise<() => void> {
-  const checks = new AnswerCheck(settings, runtime, (input) => {
-    decisions.record(input);
-    void notify(input.sessionID);
-  });
   const stop = new AbortController();
   await ctx.session.hook("prompt", async (event) => {
     if (!settings.apps.check) return;
