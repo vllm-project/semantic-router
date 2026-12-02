@@ -15,7 +15,12 @@ from vllm_srun.families.vela3.package import (
     member_of,
     member_of_vision,
 )
+from vllm_srun.families.vela3.vision_model import (
+    GOLDEN_IMAGE_QUESTIONS,
+    GOLDEN_QUESTIONS,
+)
 from vllm_srun.plugins.base import PackageRef
+from vllm_srun.plugins.decisions import well_formed
 from vllm_srun.registry import builtin
 from vllm_srun.registry.artifacts import sha256_json
 from vllm_srun.testing.vela3 import write_encoder_package
@@ -73,11 +78,14 @@ def test_the_table_pins_every_member() -> None:
         assert builtin.by_identity(model.model_sha256) is model
 
 
-def test_the_text_entries_keep_their_golden_answers_and_the_vision_has_none() -> None:
+def test_every_entry_has_its_recorded_golden_answers() -> None:
     fast, fast31, vision = MODELS
     assert fast.golden_answers, "vela3-fast must keep its recorded references"
     assert fast31.golden_answers, "vela3.1-fast must keep its recorded references"
-    assert vision.golden_answers == {}
+    # The CPU reference answers the text request and the inline-image request.
+    answers = vision.golden_answers["cpu"]
+    assert set(answers) == {*GOLDEN_QUESTIONS, *GOLDEN_IMAGE_QUESTIONS}
+    assert all(well_formed(answer) for answer in answers.values())
 
 
 def test_the_vela31_fast_pin_carries_the_released_renderer() -> None:
