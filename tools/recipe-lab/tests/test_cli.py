@@ -226,6 +226,23 @@ def test_hash_command_missing_file_exits_2(tmp_path, capsys):
     assert "cannot read dataset file" in capsys.readouterr().err
 
 
+def test_bank_apply_rejects_string_grade_before_updating_records(tmp_path, capsys):
+    bank = tmp_path / "bank.jsonl"
+    bank.write_text(
+        '{"case_id":"c1","model":"m1","answer":"London","answer_ok":"false"}\n',
+        encoding="utf-8",
+    )
+    records = tmp_path / "records.jsonl"
+    original = '{"case_id":"c1","routed":"m1","answer_ok":null}\n'
+    records.write_text(original, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exc:
+        main(["bank", "apply", "--bank", str(bank), "--records", str(records)])
+    assert exc.value.code == EXIT_CONTRACT_ERROR
+    assert "answer bank line 1: answer_ok" in capsys.readouterr().err
+    assert records.read_text(encoding="utf-8") == original
+
+
 def test_attribute_cases_hash_mismatch_exits_2(tmp_path, capsys):
     spec_path, _ = _write_frozen_spec(tmp_path)
     records = tmp_path / "records.jsonl"
