@@ -66,7 +66,9 @@ in the sample terminal.
 1. Start Ollama on the host and make sure an OpenAI-compatible chat model is
    available locally. The example uses `qwen3:8b`. Configure an existing
    canonical router recipe to route a test entrypoint to that same model.
-2. Start the router and Dashboard with the supported local-image flow:
+2. [Configure a dedicated workload Postgres database and role](../../../website/docs/benchmarking/sr-bench/tasks-and-targets.md#enable-local-workload-project-storage)
+   and export `SR_WORKLOAD_DATABASE_URL` for sr-bench. Start the router and
+   Dashboard with the supported local-image flow:
 
    ```bash
    vllm-sr serve --gateway standalone --minimal --dashboard --config ./config.yaml
@@ -75,8 +77,7 @@ in the sample terminal.
    The router must be able to reach Ollama from its container. Use your
    container runtime's host address in backend configuration. For Docker
    Desktop this is `host.docker.internal`. Use the recipe entrypoint model
-   name for the routed target. The CLI starts local workload Postgres alongside
-   sr-bench. Configure the [Router debug header policy](../../../website/docs/api/headers.md#who-may-turn-on-the-trace)
+   name for the routed target. Configure the [Router debug header policy](../../../website/docs/api/headers.md#who-may-turn-on-the-trace)
    to permit receipt collection by sr-bench. For an isolated loopback-only
    development listener, `global.router.headers.debug: any` allows the local
    smoke run to verify the routed config hash.
@@ -107,3 +108,12 @@ in the sample terminal.
 These three cases verify capture, replay, evidence, and export. Use a
 representative held-out dataset and configured pricing to evaluate routing
 quality or cost.
+
+## Run the integration tests
+
+With the SDK and workload extra installed, point
+`SR_WORKLOAD_TEST_DATABASE_URL` at a disposable Postgres database. Run:
+
+```bash
+python -m pytest src/vllm-sr/integration_tests
+```

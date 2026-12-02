@@ -14,8 +14,9 @@ LOG = logging.getLogger(__name__)
 
 
 class WorkloadWorker:
-    def __init__(self, store):
-        self.execution = WorkloadExecution(store)
+    def __init__(self, storage):
+        self.storage = storage
+        self.execution = None
         self.stopping = threading.Event()
         self.thread = threading.Thread(
             target=self._loop, name="workload-worker", daemon=True
@@ -32,6 +33,12 @@ class WorkloadWorker:
         next_prune = 0.0
         while not self.stopping.is_set():
             try:
+                if self.execution is None:
+                    store, _ = self.storage.get()
+                    if store is None:
+                        self.stopping.wait(0.5)
+                        continue
+                    self.execution = WorkloadExecution(store)
                 if time.monotonic() >= next_prune:
                     next_prune = time.monotonic() + 60
                     self.execution.store.prune_traces()

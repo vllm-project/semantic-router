@@ -156,11 +156,11 @@ frozen data instead of copying large payloads into queue messages. Workers claim
 jobs in short transactions with leases, then release database locks before model
 calls. No Kafka, Redis or ClickHouse is needed for the initial deployment.
 
-**Local deployment.** Add Postgres and workload configuration to the existing
-`vllm-sr serve` lifecycle, with migrations, readiness, persistent volumes and
-clear status messages. Start with one workspace and one worker, then increase
-bounded concurrency only after measuring behavior. A user may connect an
-existing Postgres instance. Local storage still permits remote inference when
+**Local deployment.** Configure a dedicated workload database and login role
+with `SR_WORKLOAD_DATABASE_URL`. sr-bench applies migrations and reports
+workload availability independently of Router and Dashboard startup. Start with
+one workspace and one worker, then increase bounded concurrency after
+measuring behavior. Local storage still permits remote inference when
 the user configures remote models or judges; the review screen must say so.
 
 ## 4. What we reuse from sr-bench, and what we build
@@ -361,8 +361,7 @@ comparison. The preview uses host Postgres.
 ingest credential and shows both metadata-only and replayable calls from the
 installed SDK. Both traces survived an sr-bench restart. A separate offline
 ingestion check preserved the provider response and reported the dropped event.
-The preview uses host Postgres. The managed container path is
-implemented but has not been exercised because Docker is unavailable.
+The preview uses host Postgres.
 
 **Phase 2 evidence.** The browser saved a dataset with one SDK trace and one
 JSONL record, excluded a duplicate, malformed line and incomplete call, then
@@ -403,7 +402,7 @@ trace was pruned while its dataset and report remained available, then deleting
 that project removed its evidence. Large trace, case and paired-result lists
 use paginated queries.
 
-**Managed runtime evidence.** An isolated Colima stack started through
+**Earlier managed runtime evidence.** An isolated Colima stack started through
 `vllm-sr serve` with a v0.3-compatible router image, a Dashboard built from
 this checkout, and managed sr-bench and Postgres. The SDK captured three live
 Ollama completions. The Dashboard saved a labeled dataset and completed a
