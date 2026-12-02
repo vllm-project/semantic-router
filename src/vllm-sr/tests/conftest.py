@@ -1,7 +1,7 @@
 """Shared fixtures for the CLI unit tests."""
 
 import pytest
-from cli import container_run_command, core, execution_platform, router_validation
+from cli import container_run_command, execution_platform, router_validation
 
 
 @pytest.fixture(autouse=True)
@@ -57,25 +57,3 @@ def _deterministic_execution_target(monkeypatch):
         "VLLM_SR_AMD_ROUTER_VISIBLE_DEVICES",
     ):
         monkeypatch.delenv(name, raising=False)
-
-
-@pytest.fixture(autouse=True)
-def _serve_preflight_resolves_images_without_a_daemon(monkeypatch):
-    """Keep `serve` unit tests off the host's container runtime.
-
-    The serve sequence resolves every runtime image before it stops the stack
-    that is running, so a registry it cannot read leaves that stack serving.
-    That resolution reaches the container runtime, which unit tests do not
-    have; this returns the role images a start would use instead. Tests that
-    assert on the resolution itself replace this stub.
-    """
-
-    monkeypatch.setattr(
-        core,
-        "get_runtime_images",
-        lambda **_kwargs: {
-            "router": "test-router-image",
-            "envoy": "test-envoy-image",
-            "dashboard": "test-dashboard-image",
-        },
-    )
