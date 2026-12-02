@@ -247,7 +247,8 @@ func TestConfigReadOmitsAnUnsetTag(t *testing.T) {
 
 // A tag-only reload publishes a new generation whose document differs only in
 // its tag. A hash read while generations swap must come back with its own
-// version and tag, never with another generation's (or with none).
+// version and tag, never with another generation's (or with none). Both
+// generations come from one Manager, so their versions differ too.
 func TestConfigHashKeepsHashVersionAndTagTogetherAcrossReloads(t *testing.T) {
 	type generation struct {
 		cfg      *config.RouterConfig
@@ -259,6 +260,7 @@ func TestConfigHashKeepsHashVersionAndTagTogetherAcrossReloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager := configsnapshot.NewManager(configsnapshot.Options{})
 	install := func(tag string) generation {
 		path := filepath.Join(t.TempDir(), "config.yaml")
 		document := append(append([]byte(nil), baseDocument...), []byte("tag: "+tag+"\n")...)
@@ -269,7 +271,7 @@ func TestConfigHashKeepsHashVersionAndTagTogetherAcrossReloads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		snapshot, err := configsnapshot.NewManager(configsnapshot.Options{}).Install(context.Background(), configsnapshot.Update{
+		snapshot, err := manager.Install(context.Background(), configsnapshot.Update{
 			Origin: configsnapshot.Origin{Source: configsnapshot.SourceStartup}, Config: cfg, Document: document,
 		})
 		if err != nil {
@@ -283,6 +285,9 @@ func TestConfigHashKeepsHashVersionAndTagTogetherAcrossReloads(t *testing.T) {
 	generations := []generation{install("cfg-1"), install("cfg-2")}
 	if generations[0].cfg.DocumentHash == generations[1].cfg.DocumentHash {
 		t.Fatal("a tag-only change must change the document hash")
+	}
+	if generations[0].snapshot.Version() == generations[1].snapshot.Version() {
+		t.Fatalf("both generations have version %d; they must differ to check active_version", generations[0].snapshot.Version())
 	}
 
 	registry := routerruntime.NewRegistry(generations[0].cfg)
