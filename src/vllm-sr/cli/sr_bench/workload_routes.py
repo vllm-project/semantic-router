@@ -6,23 +6,21 @@ from urllib.parse import parse_qs
 from .workload_store import EventConflict
 
 CAPTURE_PATH = "/api/sr-bench/v1/capture/traces"
+PROJECT_ACTION_DEPTH = 4
 
 
 def capture(handler, method):
-    store = handler.server.workloads
-    if store is None:
-        handler._send(
-            503,
-            {
-                "error": "Workload capture is not configured",
-                "code": "workloads_unavailable",
-            },
-        )
-        return
     if method != "POST":
         handler._send(405, {"error": "Capture accepts POST only"})
         return
-    token = handler.headers.get("Authorization", "").removeprefix("Bearer ")
+    authorization = handler.headers.get("Authorization", "")
+    if not authorization.startswith("Bearer srw_"):
+        raise PermissionError("A project ingest token is required")
+    token = authorization.removeprefix("Bearer ")
+    store, issue = handler.server.workload_storage.get()
+    if store is None:
+        handler._send(503, issue)
+        return
     try:
         result = store.ingest(token, handler._body())
     except EventConflict as exc:
@@ -32,13 +30,14 @@ def capture(handler, method):
 
 
 def workloads(handler, method, route, actor, query):
-    store = handler.server.workloads
+    store, issue = handler.server.workload_storage.get()
     if route == ["workloads", "status"] and method == "GET":
         handler._send(
             200,
             {
                 "enabled": store is not None,
                 "comparison_enabled": False,
+                "storage_issue": issue,
                 "capture_origin": os.getenv("SR_WORKLOAD_CAPTURE_ORIGIN")
                 or f"http://127.0.0.1:{handler.server.server_port}",
             },
@@ -47,10 +46,7 @@ def workloads(handler, method, route, actor, query):
     if store is None:
         handler._send(
             503,
-            {
-                "error": "Configure SR_WORKLOAD_DATABASE_URL to enable workloads",
-                "code": "workloads_unavailable",
-            },
+            issue,
         )
         return
     if route == ["workloads", "projects"]:
@@ -61,7 +57,7 @@ def workloads(handler, method, route, actor, query):
             body = handler._body_fields({"name"})
             handler._send(201, store.create_project(actor, body.get("name")))
             return
-    if len(route) >= 4 and route[:2] == ["workloads", "projects"]:
+    if len(route) >= PROJECT_ACTION_DEPTH and route[:2] == ["workloads", "projects"]:
         project = route[2]
         if method == "POST" and route[3:] == ["rotate-token"]:
             handler._body_fields(set())
@@ -79,7 +75,7 @@ def workloads(handler, method, route, actor, query):
             body = handler._body_fields({"name"})
             handler._send(200, store.delete_project(actor, project, body.get("name")))
             return
-        if len(route) == 4 and route[3] == "traces" and method == "GET":
+        if route[3] == "traces" and method == "GET":
             filters = parse_qs(query, keep_blank_values=True, max_num_fields=4)
             if set(filters) - {"before", "limit", "replayable", "q"} or any(
                 len(v) != 1 for v in filters.values()

@@ -10,6 +10,7 @@ export interface CaptureStatus {
   enabled: boolean
   comparison_enabled: boolean
   capture_origin: string
+  storage_issue?: { code: string; error: string; retryable: boolean } | null
 }
 
 export interface Trace {
