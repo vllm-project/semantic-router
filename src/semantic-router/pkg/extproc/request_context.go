@@ -81,8 +81,11 @@ type RequestContext struct {
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
 	ConfigVersion uint64
-	Headers       map[string]string
-	RequestID     string
+	// ConfigTag is the operator-chosen tag of the document that
+	// serves the request; "" when it sets none.
+	ConfigTag string
+	Headers   map[string]string
+	RequestID string
 	// IngressBodyBytes records only transport size. Source bytes live in the
 	// bounded, ephemeral protocol envelope and are never general-purpose state.
 	IngressBodyBytes  int

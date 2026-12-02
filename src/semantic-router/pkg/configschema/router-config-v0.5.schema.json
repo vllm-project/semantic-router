@@ -8060,6 +8060,9 @@
     },
     "evaluation": {
       "$ref": "#/$defs/CanonicalEvaluation"
+    },
+    "tag": {
+      "type": "string"
     }
   },
   "additionalProperties": false,
