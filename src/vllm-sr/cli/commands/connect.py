@@ -18,6 +18,7 @@ import click
 import yaml
 
 from cli import harness_check as hk
+from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
 from cli import harness_connect as hc
 from cli import harness_pi as hp
 from cli import harness_router_check as rc
@@ -1414,15 +1415,24 @@ def _start_router(
     gateway: str, router_config: Path, base_url, serve: bool, dry_run: bool
 ) -> None:
     """Start the Router from the configuration with vllm-sr serve when nothing
-    answers at its first listener; a gateway named by --base-url is never started."""
+    answers at its first listener; a gateway named by --base-url is never started.
+    It starts the images this machine has, pulling only those it lacks, so a
+    locally built image serves as it is; vllm-sr serve pulls newer ones."""
     if not serve or base_url or not router_config.is_file() or _answers(gateway):
         return
-    command = f"vllm-sr serve --config {shlex.quote(str(router_config))}"
+    command = (
+        f"vllm-sr serve --config {shlex.quote(str(router_config))}"
+        f" --image-pull-policy {IMAGE_PULL_POLICY_IF_NOT_PRESENT}"
+    )
     if dry_run:
         echo(f"Router: nothing answers at {gateway}; would start it with {command}.")
         return
     echo(f"Router: nothing answers at {gateway}; starting it with {command}.")
-    click.get_current_context().invoke(runtime.serve, config=str(router_config))
+    click.get_current_context().invoke(
+        runtime.serve,
+        config=str(router_config),
+        image_pull_policy=IMAGE_PULL_POLICY_IF_NOT_PRESENT,
+    )
 
 
 def _answers(gateway: str) -> bool:
