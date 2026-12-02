@@ -551,7 +551,8 @@ type DecisionAssets map[string]Asset
 // JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 // `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 // pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-// invalid_request, as it does a malformed image.
+// invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+// `image_format`), as an animated asset is.
 type DecisionImages = []string
 
 // DecisionMultipart A request as multipart/form-data, as the System One SDKs send one with images: the first part is named
@@ -595,7 +596,8 @@ type DecisionRequest struct {
 	// JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 	// `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 	// pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-	// invalid_request, as it does a malformed image.
+	// invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+	// `image_format`), as an animated asset is.
 	Images *DecisionImages `json:"images,omitempty"`
 
 	// Model Served model ID. Optional while a runtime serves one model.
@@ -675,7 +677,8 @@ type DecisionState struct {
 	// JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 	// `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 	// pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-	// invalid_request, as it does a malformed image.
+	// invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+	// `image_format`), as an animated asset is.
 	Images *DecisionImages `json:"images,omitempty"`
 
 	// Questions Named questions about this state; answers keep this order.
