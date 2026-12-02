@@ -20009,6 +20009,9 @@
                           "decision_tier": {
                             "type": "integer"
                           },
+                          "disposition": {
+                            "type": "string"
+                          },
                           "duration_ms": {
                             "type": "integer"
                           },
@@ -28021,6 +28024,9 @@
                     },
                     "decision_tier": {
                       "type": "integer"
+                    },
+                    "disposition": {
+                      "type": "string"
                     },
                     "duration_ms": {
                       "type": "integer"

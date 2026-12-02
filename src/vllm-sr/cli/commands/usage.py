@@ -22,8 +22,6 @@ AGGREGATE_PATH = f"{OBSERVABILITY_REPLAYS_PATH}/aggregate"
 # Models and entrypoints shown, those with the most requests.
 TOP = 3
 LIFECYCLE = ("completed", "failed", "aborted", "in_progress", "unknown")
-# How a record the Router refused itself ends: a block, a guard or a budget.
-REFUSALS = ("request_rejected", "budget_exceeded", "budget_unpriced")
 
 
 @click.command("usage")
@@ -167,7 +165,9 @@ def _top(records: list[dict], key: str) -> list[dict]:
         )
         row["requests"] += 1
         costs = _costs(record)
-        refused, unanswered = _refused(record), _unanswered(record)
+        # who answered, as the Router reads it for its aggregate
+        refused = record.get("disposition") == "refused"
+        unanswered = record.get("disposition") == "unanswered"
         row["refused"] += refused
         row["unanswered"] += unanswered
         row["unpriced"] += costs == {} and not refused and not unanswered
@@ -183,51 +183,6 @@ def _hop(record: dict) -> bool:
     """Whether record is a Looper hop's, one model call of a client request."""
     accounting = record.get("cost_accounting") or {}
     return accounting.get("unpriced_reason") == "counted_in_parent"
-
-
-def _refused(record: dict) -> bool:
-    """Whether the Router refused a request, or it ended with a 4xx, before any
-    model answered it, a block, also one a stream carries under its 200, a
-    refusal or a spend budget, as the Router's aggregate counts it: its record
-    holds no usage, no price and no Router call."""
-    accounting = record.get("cost_accounting") or {}
-    status = record.get("response_status") or 0
-    return (
-        record.get("lifecycle_state") == "failed"
-        and (
-            record.get("terminal_reason") in REFUSALS
-            or HTTPStatus.BAD_REQUEST <= status < HTTPStatus.INTERNAL_SERVER_ERROR
-        )
-        and all(
-            record.get(field) is None
-            for field in ("prompt_tokens", "total_tokens", "actual_cost")
-        )
-        and not any(
-            accounting.get(field)
-            for field in ("pricing_source", "unpriced_reason", "router_calls")
-        )
-    )
-
-
-def _unanswered(record: dict) -> bool:
-    """Whether no provider answered a request, its upstream connection failed,
-    was reset or timed out before any response, as the Router's aggregate
-    counts it: a provider's own error reply, or a response with no price,
-    stays unpriced."""
-    reason = record.get("terminal_reason") or ""
-    status = record.get("response_status") or 0
-    accounting = record.get("cost_accounting") or {}
-    return (
-        record.get("lifecycle_state") == "failed"
-        and reason.startswith("upstream_")
-        and reason != "upstream_error_response"
-        and not HTTPStatus.OK <= status < HTTPStatus.MULTIPLE_CHOICES
-        and all(
-            record.get(field) is None
-            for field in ("prompt_tokens", "total_tokens", "actual_cost")
-        )
-        and not accounting.get("router_calls")
-    )
 
 
 def _costs(record: dict) -> dict[str, float]:

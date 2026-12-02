@@ -917,9 +917,10 @@ to it included. A row's spend adds its requests' own costs as `total_spend` adds
 them, `actual_cost` and the cost of the Router's calls for each request, per
 currency; a request with no price is counted as such, so a row that reads
 `no price` has every one of its requests in `unpriced`. A request the Router
-refused, or that ended with a `4xx`, before any model answered it, such as a
-block or a spend budget's refusal, cost nothing: the row counts it as `refused`, not as unpriced, as the
-aggregate's `refused_records` does. So did a request no provider answered,
+refused itself before any model answered it, such as a block, its own `4xx` or a
+spend budget's refusal, cost nothing: the row counts it as `refused`, not as
+unpriced, as the aggregate's `refused_records` does, both reading the record's
+`disposition`. So did a request no provider answered,
 whose upstream connection failed, was reset or timed out before any response:
 the row counts it as `unanswered`, as the aggregate's `unanswered_records`
 does. A provider's own error reply, and a response with no price, stay

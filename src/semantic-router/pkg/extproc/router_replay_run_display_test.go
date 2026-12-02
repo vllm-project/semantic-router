@@ -144,7 +144,7 @@ func TestReplayRunShowsWhatHappened(t *testing.T) {
 	require.Equal(t, []routerreplay.AggregateValue{{Name: "big", Value: 7}, {Name: "small", Value: 3}}, run.Run.Models)
 	require.Equal(t, []string{"big"}, run.Run.Agents[0].Models, "the side requests on small are no model the main agent works on")
 
-	require.Equal(t, 1, run.Run.Cost.UnpricedRecords, "only the side request without a price is unpriced")
+	require.Equal(t, 2, run.Run.Cost.UnpricedRecords, "the side request without a price, and the quota check a provider answered without usage")
 	require.Equal(t, routerreplay.RunStatusAnswered, run.Run.Outcome.Status)
 	require.Equal(t, ids["final"], run.Run.Outcome.FinalAnswerRecordID)
 	require.False(t, byID[ids["main-2"]].FinalAnswer, "a turn that stopped for a tool is no answer")
@@ -162,8 +162,8 @@ func TestReplayRunShowsWhatHappened(t *testing.T) {
 	var aggregate routerreplay.AggregateResponse
 	require.Equal(t, 200, replayAPIJSON(t, router, "/api/v1/observability/replays/aggregate", &aggregate))
 	coverage := aggregate.Summary.Coverage
-	require.Equal(t, 5, coverage.RefusedRecords, "the streamed block is refused like the buffered one, and the quota checks cost nothing")
-	require.Equal(t, 1, coverage.UnpricedRecords)
+	require.Equal(t, 3, coverage.RefusedRecords, "the streamed block is refused like the buffered one")
+	require.Equal(t, 3, coverage.UnpricedRecords, "a provider's 429 to a quota check got a response and stays unpriced")
 	require.Equal(t, 3, coverage.LooperHopRecords)
 }
 

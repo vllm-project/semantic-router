@@ -26,6 +26,14 @@ const (
 	RequestKindProbe      RequestKind = "probe"
 )
 
+// A settled request's disposition: the Router refused it before any model
+// answered, no provider answered it, or a provider did, an error included.
+const (
+	DispositionRefused    = "refused"
+	DispositionUnanswered = "unanswered"
+	DispositionAnswered   = "answered"
+)
+
 // UpdateSessionName stores the session name a record's answer gave.
 func (m *MemoryStore) UpdateSessionName(ctx context.Context, id string, name string) error {
 	m.mu.Lock()
