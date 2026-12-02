@@ -174,8 +174,9 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 }
 
 // Version guard behavior separately from its configuration. Earlier routers
-// omitted tool arguments from the answer they inspected.
-const responseGuardCacheRevision = "assistant-tool-arguments-v1"
+// omitted tool arguments from the answer they inspected, then ignored rules'
+// coverage of tool results in the grounding context.
+const responseGuardCacheRevision = "grounding-coverage-v2"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))
@@ -198,8 +199,8 @@ func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentit
 			epoch = value
 		}
 	}
-	// An entry is served only under the response_guard that passed it:
-	// adding or changing the request's guard starts a new partition.
+	// A cached response belongs to the guard config and evaluation revision
+	// that passed it. Bump the revision when guard behavior changes.
 	if guard != nil {
 		if value, err := cache.FingerprintValue(guard); err == nil {
 			epoch = cache.CombineFingerprints(epoch, responseGuardCacheRevision, value)
