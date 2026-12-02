@@ -24,7 +24,7 @@ import pytest
 from starlette.testclient import TestClient
 from vllm_srun.api.app import create_app
 from vllm_srun.config import ModelConfig, ServeConfig
-from vllm_srun.errors import PlacementError, VerificationError
+from vllm_srun.errors import PlacementError, UnsupportedDeviceError, VerificationError
 from vllm_srun.placement import auto_order
 from vllm_srun.plugins import registry
 from vllm_srun.runtime import Runtime
@@ -223,6 +223,26 @@ def test_shared_context_is_refused_on_an_engine_without_a_shared_forward(
     with pytest.raises(
         RuntimeError,
         match="enable_shared_context: the loaded engine model has no shared-context forward",
+    ):
+        runtime.start(background=False)
+    runtime.stop()
+
+
+def test_layer_yields_are_refused_on_an_unverified_accelerator(
+    example_plugin, keyword_package
+):
+    config = ModelConfig(
+        model=str(keyword_package),
+        name="keywords",
+        device="example_host",
+        engine="example_counts",
+        layer_yield_tokens=1024,
+    )
+    runtime = Runtime(ServeConfig(models=(config,)))
+    # Refused before any weights load, as a device no retry can change.
+    with pytest.raises(
+        UnsupportedDeviceError,
+        match="layer_yield_tokens: not verified on example_host yet",
     ):
         runtime.start(background=False)
     runtime.stop()

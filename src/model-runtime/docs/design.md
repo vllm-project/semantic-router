@@ -397,6 +397,7 @@ A served model batches and computes as its engine arguments say (`EngineArgs`,
 | `max_num_seqs` | by device | Most rows one forward holds, across requests: one per question of a decision request, one per input or window otherwise; 1 runs every row alone |
 | `max_num_batched_tokens` | by device, calibrated | Tokens one forward may hold: the sum of its rows (each rounded up to 8) for a model that packs merged rows (`packs_merged_rows`), else its rows times its longest row |
 | `batch_window_ms` | 2.0 | How long the scheduler collects requests after the first, before it plans the queue |
+| `layer_yield_tokens` | 0 (off) | A batch of more tokens than this pauses between its backbone layers and runs the waiting batches expected to finish before it (`scheduler/yielding.py`) |
 | `dtype` | `auto` | The precision the backbone computes in; `auto` is the one the model was published in, except Decision 3.0's FP32 on CPUs without their own BF16 references |
 | `enable_shared_context` | the family's | Shared-context trees for multi-question decision requests; on by default only where the family's records show no accuracy loss (Decision 2.0, and state-once Decision 3.0 packages, whose requests always branch from their state: there it only decides whether whole requests share forwards) |
 
@@ -1285,14 +1286,19 @@ so requests that wait for the device share forwards up to the budget instead of
 keeping the batches their arrival formed; a started batch, a job split over
 forwards once one of them ran, and reference forwards keep their plan. Each job
 is answered as soon as its own batches have run. The order of
-forwards never changes a batch's contents, so answers are unchanged. Deadlines
+forwards never changes a batch's contents, so answers are unchanged. With
+`layer_yield_tokens` set, a batch of more tokens than that runs eagerly and
+may pause after each of its backbone layers: it then runs the waiting batches
+expected to finish before it, none of which pauses itself, and continues. Its own forward time, the one its lane's cost learns, excludes that
+work (`scheduler/yielding.py`). Deadlines
 travel with jobs; a job whose deadline passes before its next batch runs, or
 during its last one, is answered `deadline_exceeded` and its remaining batches
 are skipped. A client that disconnects before its answer cancels its jobs the
 same way: they leave the queue at once and stop counting against admission,
 and the request is counted with status 499 in the metrics. A forward stops at
 its next layer (`EngineModel.stop_points`) once every job in it is cancelled or
-past its deadline, so the next request does not wait for it. Admission
+past its deadline, so the next request does not wait for it; a batch run inside
+a pause stops on its own jobs, not the paused forward's. Admission
 bounds, per model, the jobs not yet answered (queued, planned or running) and
 their tokens, and answers 429 at once, for a whole group or none of it. On
 CPU, workers of different models share the process's intra-op thread pool

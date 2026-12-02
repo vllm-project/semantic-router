@@ -73,6 +73,9 @@ log = logging.getLogger("vllm_srun")
 AUTO_ENGINE = "auto"
 # The families whose input limit max_model_len may lower: each reads it from package.max_input_tokens.
 MAX_MODEL_LEN_FAMILIES = frozenset({"decision1", "decision2", "decision3"})
+# Accelerators where a forward that pauses between its layers was run end to end (#7893);
+# on ROCm an eager forward beside a large captured graph has faulted before.
+LAYER_YIELD_ACCELERATORS = frozenset({"cuda"})
 # The watchdog looks at the forwards in flight this often, or four times per forward timeout if shorter.
 WATCH_SECONDS = 1.0
 
@@ -477,6 +480,13 @@ class ServedModel:
             cpu_bf16,
         )
         device = placement.device
+        if (
+            self.requested_args.layer_yield_tokens
+            and device.accelerator not in LAYER_YIELD_ACCELERATORS
+        ):
+            raise UnsupportedDeviceError(
+                f"layer_yield_tokens: not verified on {device.accelerator} yet; leave it at 0"
+            )
         self.args, self.limits_source = calibration.resolve(self.requested_args, device)
         # The dtype policy a device follows is its torch device's, as the engines read it.
         gpu = placement.accelerator.torch_device(device).type != "cpu"
@@ -644,6 +654,7 @@ class ServedModel:
                 max_queue=process.max_queue,
                 max_queued_tokens=process.max_queued_tokens,
                 batch_window_ms=self.args.batch_window_ms,
+                layer_yield_tokens=self.args.layer_yield_tokens,
             ),
             observe=self.runtime.metrics.observe,
             execute=(

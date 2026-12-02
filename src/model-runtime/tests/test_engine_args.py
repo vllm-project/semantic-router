@@ -8,6 +8,7 @@ import shutil
 import pytest
 from starlette.testclient import TestClient
 from vllm_srun import dtypes
+from vllm_srun import runtime as runtime_module
 from vllm_srun.accel import onednn
 from vllm_srun.api.app import create_app
 from vllm_srun.config import (
@@ -245,7 +246,11 @@ def test_float16_needs_a_gpu(qwen3_package):
     runtime.stop()
 
 
-def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_package):
+def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(
+    qwen3_package, monkeypatch
+):
+    # Layer yields run on CUDA only; the CPU stands in to carry the setting through.
+    monkeypatch.setattr(runtime_module, "LAYER_YIELD_ACCELERATORS", {"cpu"})
     runtime = Runtime(
         ServeConfig(
             models=(
@@ -255,6 +260,7 @@ def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_pac
                     device="cpu",
                     max_num_seqs=3,
                     batch_window_ms=0.0,
+                    layer_yield_tokens=2048,
                 ),
                 ModelConfig(model=str(qwen3_package), name="process", device="cpu"),
             ),
@@ -267,6 +273,8 @@ def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_pac
         assert own.scheduler.batcher.max_num_seqs == 3
         assert own.scheduler.batcher.max_num_batched_tokens == 1024
         assert own.scheduler.limits.batch_window_ms == 0.0
+        assert own.scheduler.limits.layer_yield_tokens == 2048
+        assert process.scheduler.limits.layer_yield_tokens == 0
         assert process.scheduler.batcher.max_num_seqs == DEFAULT_MAX_NUM_SEQS
         assert process.scheduler.limits.batch_window_ms == 5.0
         assert own.card([])["engine_args"] == {
@@ -276,6 +284,7 @@ def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_pac
             "dtype": "auto",
             "enable_shared_context": True,
             "max_model_len": None,
+            "layer_yield_tokens": 2048,
         }
     finally:
         runtime.stop()
