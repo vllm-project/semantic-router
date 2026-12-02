@@ -754,10 +754,29 @@ func TestHandlerKeepsBodylessResponsesBodyless(t *testing.T) {
 	}
 }
 
-// A bodyless upstream status must reach the client as itself. Go refuses a
-// write after 204 or 304, so a handler that writes the empty body anyway ends
-// the exchange as a failure after the headers went out and aborts the stream
-// instead of answering. See issue #7328's follow-up.
+// bodylessWriteWatcher records every body write a handler attempts, so a test
+// can tell "stopped at the status" apart from "wrote and was refused". A
+// ResponseRecorder keeps the status written before a refused write, so the
+// status and body alone cannot distinguish the two. See issue #7899.
+type bodylessWriteWatcher struct {
+	*httptest.ResponseRecorder
+	writes int
+	err    error
+}
+
+func (w *bodylessWriteWatcher) Write(p []byte) (int, error) {
+	w.writes++
+	n, err := w.ResponseRecorder.Write(p)
+	if err != nil && w.err == nil {
+		w.err = err
+	}
+	return n, err
+}
+
+// A bodyless upstream status must reach the client as itself, with the handler
+// stopping at the status. Go refuses a write after 204 or 304, so a handler
+// that writes the empty body anyway ends the exchange as a failure after the
+// headers went out and aborts the stream instead of answering. See #7899.
 func TestHandlerDeliversABodylessStatusAsItself(t *testing.T) {
 	for name, tc := range map[string]struct {
 		method string
@@ -775,7 +794,7 @@ func TestHandlerDeliversABodylessStatusAsItself(t *testing.T) {
 					Body:       io.NopCloser(strings.NewReader("")),
 				}
 			}}
-			rec := httptest.NewRecorder()
+			rec := &bodylessWriteWatcher{ResponseRecorder: httptest.NewRecorder()}
 			req := httptest.NewRequest(tc.method, "/v1/chat/completions", strings.NewReader("{}"))
 			// ServeHTTP panics with http.ErrAbortHandler when the exchange fails
 			// after the headers went out, which is the regression this pins.
@@ -786,6 +805,11 @@ func TestHandlerDeliversABodylessStatusAsItself(t *testing.T) {
 			}
 			if got := rec.Body.String(); got != "" {
 				t.Fatalf("body = %q, want no body", got)
+			}
+			// The handler must not attempt a body write at all: a write here is
+			// refused by Go and is what aborted the exchange before the fix.
+			if rec.writes != 0 || rec.err != nil {
+				t.Fatalf("bodyless status attempted %d body write(s), err = %v; want none", rec.writes, rec.err)
 			}
 		})
 	}
