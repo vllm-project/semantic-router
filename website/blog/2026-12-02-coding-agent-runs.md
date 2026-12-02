@@ -40,7 +40,7 @@ import { ArticleFigure, ArticleVideo } from '@site/src/components/ArticleMedia';
   title="Connecting Claude Code and Codex to vLLM Semantic Router, and the runs in the Dashboard"
   landscape
 >
-  Real sessions, cut and sped up where marked: connect starts the Router and checks Claude Code, Claude Code fixes a bug with an Explore subagent, the run in the Dashboard, then Codex through its own Router.
+  Real sessions, with the jumps and speed-ups marked: connect starts the Router and checks Claude Code, Claude Code fixes a bug with an Explore subagent and an approved edit, the run in the Dashboard, then Codex through its own Router.
 </ArticleVideo>
 
 ### Each tool's own time, and the wait for approval
