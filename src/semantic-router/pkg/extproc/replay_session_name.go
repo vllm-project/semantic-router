@@ -148,20 +148,27 @@ func replaySessionNaming(ctx *RequestContext) (kind store.RequestKind, name stri
 // applyReplayFirstPromptName names a harness run that no title or /rename
 // named by its main agent's first prompt, shortened: a headless run, such as
 // claude -p or codex exec, gets no title. Only the first turn of a harness
-// run's main agent, no side request or Looper hop, and only where records
-// keep session names. The record marks the name as the prompt's, so that a
-// title or /rename names the run over it, sent before or after.
+// run's main agent, no side request or Looper hop, only where records keep
+// session names, and only where the record keeps the prompt itself: the name
+// is the prompt's text, which prompt_capture none or an unverified prompt
+// keeps out of the store. The record marks the name as the prompt's, so that
+// a title or /rename names the run over it, sent before or after.
 func applyReplayFirstPromptName(record *routerreplay.RoutingRecord, ctx *RequestContext, prompt string) {
 	if record.SessionName != "" || !record.RequestKind.IsTurn() || record.ParentRequestID != "" || record.SessionID == "" ||
 		record.Agent == nil || record.Agent.Harness == "" || record.Agent.ID != "" ||
 		!ctx.RouterReplayPluginConfig.KeepsSessionName() || replaySuppressesBody(ctx) || !replayFirstTurn(ctx.SemanticRequest) {
 		return
 	}
-	record.SessionName = boundedOneLine(looper.WithoutSystemReminders(prompt), maxSessionNameRunes)
-	record.SessionNameFromPrompt = record.SessionName != ""
+	// The title thread Codex starts is matched by a hash of the prompt, which
+	// keeps no text.
 	if record.Agent.Harness == store.HarnessCodex {
 		replayTitleIndex.remember(replayTitleKey(ctx, prompt), record.SessionID)
 	}
+	if ctx.RouterReplayContentOmitted {
+		return
+	}
+	record.SessionName = boundedOneLine(looper.WithoutSystemReminders(prompt), maxSessionNameRunes)
+	record.SessionNameFromPrompt = record.SessionName != ""
 }
 
 // replayFirstTurn reports a request that carries no answer of the model yet:

@@ -1175,13 +1175,16 @@ the one recognised by its prompt:
 A headless run, such as `claude -p` or `codex exec`, gets no title: its main
 agent's first prompt names it instead, cut to 120 characters on one line,
 without `<system-reminder>` blocks, and its record carries
-`session_name_from_prompt: true`. A title or `/rename` names the run over it,
+`session_name_from_prompt: true`. That name is the prompt's own text, so it is
+kept only where the record keeps the prompt: under `prompt_capture: raw`, or
+`verified` once the prompt is found clean. Under the default `none` such a run
+reads by its session id. A title or `/rename` names the run over it,
 sent before or after the first prompt. Claude Code drops a first turn the
 person stops while it thinks, so the prompt after it is a first prompt too:
 the earliest one names a run that has no title.
 
 Claude Code marks its request class only with `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`,
-which `vllm-sr connect claude-code` sets. Decision: a run's name is kept by
+which `vllm-sr connect claude-code` sets. Decision: a name the harness gave is kept by
 default, whatever `prompt_capture` says, at most 120 characters, because the
 user already sees it in the harness and it holds far less than the prompt.
 Set `capture_session_name: false` on the `router_replay` plugin to keep none.

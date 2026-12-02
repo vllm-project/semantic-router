@@ -1405,7 +1405,8 @@ Dashboard's **Requests** page names a session's run with the title Claude Code
 shows for it ([Session names](../tutorials/plugin/router-replay#session-names)).
 The Codex terminal UI's title thread carries the first prompt, which ties it to
 its run, so a Codex run reads by its title too; a headless `codex exec` or
-`claude -p` run reads by its first prompt.
+`claude -p` run reads by its first prompt where Replay keeps the prompt
+(`prompt_capture: raw` or a verified one), else by its session id.
 
 Codex reads the profile from `~/.codex/vllm-sr.config.toml`, which
 `codex --profile vllm-sr` layers over `~/.codex/config.toml`, and the provider
