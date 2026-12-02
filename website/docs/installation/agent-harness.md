@@ -1306,8 +1306,9 @@ and its approval wait apart, parallel calls each with their own time.
   `PermissionRequest` and `PostToolUse`, which Codex does not wait for, and
   reports a call once it returns. Codex 0.166 runs `PostToolUse` only for a tool
   that returned, so a refused call keeps the gateway's window, and its hooks do
-  not say when a person answered an approval: a call that asked for one is
-  timed from when Codex took it up, the wait included, beside when it asked.
+  not say when a person answered an approval: a call that asked for one
+  reports when it asked and when it ended and no start, and the run view shows
+  the time between, the wait included.
   A call is failed when its command exited with a code other than 0, and
   succeeded otherwise. `PostToolUse` carries the command's output alone, so
   the plugin reads how it ended from the header of the output Codex gave the

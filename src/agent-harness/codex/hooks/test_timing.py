@@ -119,7 +119,7 @@ class TimingTest(unittest.TestCase):
         # The call's file is gone once it is sent, and it never held the command itself.
         self.assertEqual(list((self.home / timing.SPOOL).glob("*/*")), [])
 
-    def test_an_approval_is_matched_by_its_command_and_sent_beside_the_whole_wait(self):
+    def test_an_approval_is_matched_by_its_command_and_sent_with_no_start(self):
         self.record(event("PreToolUse", "call_a", command="rm -rf build"), T0)
         self.record(event("PreToolUse", "call_b", command="git push"), T0 + 0.01)
         # Codex 0.166 names no call in PermissionRequest and adds the reason it gives.
@@ -136,8 +136,10 @@ class TimingTest(unittest.TestCase):
         }
         self.assertNotIn("approval_requested_at", sent["call_a"])
         self.assertEqual(sent["call_b"]["approval_requested_at"], timing.iso(T0 + 0.2))
-        self.assertEqual(sent["call_b"]["started_at"], timing.iso(T0 + 0.01))
+        # Codex does not say when the person answered, so the tool's start is unknown
+        self.assertNotIn("started_at", sent["call_b"])
         self.assertEqual(sent["call_b"]["ended_at"], timing.iso(T0 + 9.0))
+        self.assertIn("started_at", sent["call_a"])
 
     def test_a_tool_starts_after_the_guard_codex_waited_for(self):
         self.record(event("PreToolUse", "call_1"), T0)

@@ -88,8 +88,8 @@ export interface RunToolCall {
   client_ms?: number
   started_at?: string
   ended_at?: string
-  // plugin: when the harness put the call to approval, and the wait from
-  // there to the start where it reports a start after the answer.
+  // plugin: started_at is the tool's own start, absent where the harness does
+  // not know it; approval_ms is the wait from the ask to that start.
   approval_requested_at?: string
   approval_ms?: number
 }

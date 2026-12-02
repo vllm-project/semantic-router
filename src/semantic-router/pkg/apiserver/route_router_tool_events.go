@@ -37,10 +37,9 @@ type ToolEventsRequest struct {
 }
 
 // ToolEventReport is one tool call. status is succeeded, failed or denied
-// (refused, never run). started_at is when the tool began, ended_at when it
-// ended or was refused, and approval_requested_at when the harness put it to
-// approval: before started_at when the harness reports the start after the
-// answer, after it when the start includes the wait.
+// (refused, never run). started_at is when the tool itself began, left out by
+// a harness that does not know it, ended_at when it ended or was refused, and
+// approval_requested_at when the harness put it to approval.
 type ToolEventReport struct {
 	ToolCallID          string     `json:"tool_call_id"`
 	Tool                string     `json:"tool"`

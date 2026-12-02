@@ -1155,35 +1155,30 @@ export function RunSegmentPanel({
   )
 }
 
-// How long a tool call took on the client: the tool's own run when a harness
-// plugin reported it, else the gateway's window.
-function toolDuration(tool: RunToolCall): number | undefined {
-  if (tool.timing_source === 'plugin') {
-    return tool.started_at && tool.ended_at
-      ? Date.parse(tool.ended_at) - Date.parse(tool.started_at)
-      : undefined
-  }
-  return tool.client_ms
+function msBetween(from: string, to: string): number {
+  return Date.parse(to) - Date.parse(from)
 }
 
 // A tool call's time as the run reads it. A plugin's report is the tool's
-// own run, with the time it waited for approval apart; the gateway's window
-// is an estimate, marked ≈, that the calls of one response share.
+// own run, with the time it waited for approval apart, or, where the harness
+// does not know when the tool started, the time from the ask to its end; the
+// gateway's window is an estimate, marked ≈, that the calls of one response
+// share.
 function toolTimeText(tool: RunToolCall): string {
-  const duration = toolDuration(tool)
   if (tool.timing_source !== 'plugin') {
-    return duration === undefined ? '' : `≈${formatRunDuration(duration)}`
+    return tool.client_ms === undefined ? '' : `≈${formatRunDuration(tool.client_ms)}`
   }
-  let wait = ''
-  if (tool.approval_ms !== undefined) {
-    wait = `waited ${formatRunDuration(tool.approval_ms)} for approval`
-  } else if (tool.approval_requested_at) {
-    // A start the harness took before the answer holds the wait.
-    wait = duration === undefined ? 'asked for approval' : 'approval wait included'
+  const { started_at: started, ended_at: ended, approval_requested_at: asked } = tool
+  if (started && ended) {
+    const ran = `ran ${formatRunDuration(msBetween(started, ended))}`
+    return tool.approval_ms === undefined
+      ? ran
+      : `${ran}, waited ${formatRunDuration(tool.approval_ms)} for approval`
   }
-  return [duration === undefined ? '' : `ran ${formatRunDuration(duration)}`, wait]
-    .filter(Boolean)
-    .join(', ')
+  if (asked && ended && tool.status !== 'denied') {
+    return `${formatRunDuration(msBetween(asked, ended))}, approval wait included`
+  }
+  return asked ? 'asked for approval' : ''
 }
 
 function toolStatusText(status?: string): string {

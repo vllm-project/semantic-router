@@ -107,8 +107,8 @@ func joinReplayToolReports(calls []routerreplay.RunCall, reports map[string]stor
 func applyReplayToolReport(timed *routerreplay.RunToolCall, report store.ToolEvent) {
 	timed.TimingSource = replayToolTimingPlugin
 	timed.StartedAt, timed.EndedAt, timed.ApprovalRequestedAt = report.StartedAt, report.EndedAt, report.ApprovalRequestedAt
-	if asked, started := report.ApprovalRequestedAt, report.StartedAt; asked != nil && started != nil && !started.Before(*asked) {
-		wait := started.Sub(*asked).Milliseconds()
+	if asked, started := report.ApprovalRequestedAt, report.StartedAt; asked != nil && started != nil {
+		wait := max(started.Sub(*asked).Milliseconds(), 0)
 		timed.ApprovalMS = &wait
 	}
 	if report.Status != "" {

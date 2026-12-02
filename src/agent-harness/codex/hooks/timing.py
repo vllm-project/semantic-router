@@ -9,8 +9,8 @@ a PermissionRequest is about, since Codex 0.166 gives that event no call id.
 
 Codex runs PostToolUse only for a tool that returned, so a call that was refused or failed to run
 sends nothing, and Router Replay keeps the gateway's timing for it. Codex's hooks do not say when
-a person answered an approval: a call that asked for one sends when Codex took it up, which then
-includes the wait, beside when it asked.
+a person answered an approval, so a call that asked for one sends when it asked and when it
+ended, and no start.
 
 A call is failed when its command exited with a code other than 0, else succeeded. Codex 0.166
 gives PostToolUse the command's output alone; the output it gives the model, which it writes to
@@ -124,12 +124,12 @@ def _timing(call_id: str, lines: list[dict], ended: float) -> dict | None:
         "tool_call_id": call_id,
         "tool": called["tool"],
         "status": "succeeded",
-        # Without approval the tool started once the hooks Codex waits for were done; with one,
-        # when Codex took the call up, as Codex does not say when the answer came.
-        "started_at": iso(called["at"] if asked is not None else checked),
         "ended_at": iso(ended),
     }
-    if asked is not None:
+    if asked is None:
+        # the tool started once the hooks Codex waits for were done
+        timing["started_at"] = iso(checked)
+    else:
         timing["approval_requested_at"] = iso(asked)
     return timing
 

@@ -258,13 +258,12 @@ describe('run diagram', () => {
           approval_ms: 5000,
         },
         { ...plugin, name: 'Read', summary: 'a.py', started_at: at(1.1), ended_at: at(1.3) },
-        // Codex: its hooks do not say when the person answered
+        // Codex: its hooks do not say when the person answered, so no start
         {
           ...plugin,
           name: 'Bash',
           summary: 'git push',
           approval_requested_at: at(1.2),
-          started_at: at(1),
           ended_at: at(9),
         },
         {
@@ -290,7 +289,7 @@ describe('run diagram', () => {
     )
     expect(html).toContain('data-timing="plugin">ran 400ms, waited 5.0s for approval</span>')
     expect(html).toContain('data-timing="plugin">ran 200ms</span>')
-    expect(html).toContain('data-timing="plugin">ran 8.0s, approval wait included</span>')
+    expect(html).toContain('data-timing="plugin">7.8s, approval wait included</span>')
     expect(html).toContain('data-timing="plugin">asked for approval</span><span>refused</span>')
     expect(html).not.toContain('≈')
   })

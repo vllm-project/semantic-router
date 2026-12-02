@@ -66,8 +66,8 @@ With `managementUrl` set, vSR also reports each tool call to Router Replay's run
 and when it was put to approval, never its input or output. Three async hooks, which Codex does not
 wait for, keep a small file per call under `vsr-tools/` in the Codex home until the call returns.
 Codex 0.166 says nothing to hooks about a call that was refused, or about when a person answered an
-approval, so such a call keeps the gateway's estimate, and one that waited for approval is timed
-from when Codex took it up. With bearer auth the token needs `learning.ingest`.
+approval, so such a call keeps the gateway's estimate, and one that waited for approval reports
+no start, only when it asked and when it ended. With bearer auth the token needs `learning.ingest`.
 
 That listener can also turn `guard`, `redact` and `shield` on or off for every plugin pointed at it,
 under `apis.systemone.vsr` in the Router's config or as Default, On or Off in the Dashboard (Settings ›

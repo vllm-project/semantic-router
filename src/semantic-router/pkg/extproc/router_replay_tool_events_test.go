@@ -46,10 +46,11 @@ func TestReplayToolEventsLiveBesideTheRecords(t *testing.T) {
 
 // A run's tool calls take what the harness plugins reported of them in the
 // run's session, by tool call id: calls of one response that ran side by
-// side each get their own times, a start after the approval ask gives the
-// wait apart, a start before it (Codex) keeps the wait in, a refused call
-// reads as denied, and a call no plugin reported keeps the gateway's window.
-// Another session's report of the same id is not this run's.
+// side each get their own times, a start and an ask give the wait apart, a
+// start a clock's skew before its ask a wait of none, a report without a
+// start (Codex after an approval) no wait, a refused call reads as denied,
+// and a call no plugin reported keeps the gateway's window. Another
+// session's report of the same id is not this run's.
 func TestReplayRunJoinsPluginToolTimes(t *testing.T) {
 	recorder := routerreplay.NewRecorder(store.NewMemoryStore(10, 0))
 	router := &OpenAIRouter{ReplayStoreShared: true, ReplayRecorder: recorder, toolEvents: store.NewToolEventStore(10, time.Hour)}
@@ -62,16 +63,17 @@ func TestReplayRunJoinsPluginToolTimes(t *testing.T) {
 		return trace
 	}
 	carries := &routerreplay.ToolTrace{}
-	for _, id := range []string{"toolu_a", "toolu_b", "toolu_c", "toolu_d", "call_e"} {
+	ids := []string{"toolu_a", "toolu_b", "toolu_c", "toolu_d", "call_e", "toolu_f"}
+	for _, id := range ids {
 		carries.Steps = append(carries.Steps, routerreplay.ToolTraceStep{Source: "request", Type: replayToolStepAssistantToolCall, ToolName: "Bash", ToolCallID: id})
 	}
-	for _, id := range []string{"toolu_a", "toolu_b", "toolu_c", "toolu_d", "call_e"} {
+	for _, id := range ids {
 		carries.Steps = append(carries.Steps, routerreplay.ToolTraceStep{Source: "request", Type: replayToolStepClientToolResult, ToolCallID: id, Status: "failed"})
 	}
 	for _, record := range []routerreplay.RoutingRecord{
 		{
 			ID: "ask", SessionID: "run-1", Timestamp: start, DurationMS: 1000, SelectedModel: "m", LifecycleState: routerreplay.LifecycleCompleted, ResponseStatus: 200,
-			ToolTrace: asks("toolu_a", "toolu_b", "toolu_c", "toolu_d", "call_e"),
+			ToolTrace: asks(ids...),
 		},
 		{
 			ID: "next", SessionID: "run-1", Timestamp: start.Add(10 * time.Second), DurationMS: 1000, SelectedModel: "m", LifecycleState: routerreplay.LifecycleCompleted, ResponseStatus: 200,
@@ -89,7 +91,8 @@ func TestReplayRunJoinsPluginToolTimes(t *testing.T) {
 		report("run-1", "toolu_a", store.ToolEventFailed, at(6000), at(6400), at(1000)),
 		report("run-1", "toolu_b", store.ToolEventFailed, at(1100), at(1300), nil),
 		report("run-1", "toolu_d", store.ToolEventDenied, nil, at(4000), at(1000)),
-		report("run-1", "call_e", store.ToolEventSucceeded, at(1050), at(9000), at(2000)),
+		report("run-1", "call_e", store.ToolEventSucceeded, nil, at(9000), at(2000)),
+		report("run-1", "toolu_f", store.ToolEventSucceeded, at(2998), at(3500), at(3000)),
 		report("run-2", "toolu_c", store.ToolEventSucceeded, at(1100), at(1200), nil),
 	}))
 
@@ -110,7 +113,11 @@ func TestReplayRunJoinsPluginToolTimes(t *testing.T) {
 	require.Equal(t, "failed", side.Status)
 	codex := tools["call_e"]
 	require.Nil(t, codex.ApprovalMS)
+	require.Nil(t, codex.StartedAt)
 	require.Equal(t, start.Add(2*time.Second), *codex.ApprovalRequestedAt)
+	skewed := tools["toolu_f"]
+	require.NotNil(t, skewed.ApprovalMS, "a start a clock's skew before its ask is still the tool's start")
+	require.Zero(t, *skewed.ApprovalMS)
 	gateway := tools["toolu_c"]
 	require.Equal(t, "gateway", gateway.TimingSource)
 	require.Nil(t, gateway.StartedAt)
