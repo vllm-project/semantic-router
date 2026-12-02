@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   callCostText,
+  callsHint,
   callSpan,
   countVerdicts,
   filterRunCalls,
@@ -183,6 +184,15 @@ describe('run agents and calls', () => {
     expect(ids(['main'], [])).toEqual(['main-0', 'main-2'])
     expect(ids([], ['failure', 'tool_failure'])).toEqual(['subagent 1-1', 'main-2'])
     expect(ids(['main'], ['failure'])).toEqual([])
+  })
+
+  it('names a failed side request the run does not count', () => {
+    const quota = call('main', 0, { request_kind: 'auxiliary', markers: ['failure'] })
+    const failedHop = call('main', 9, { hops: [call('main', 8, { markers: ['failure'] })] })
+    expect(callsHint({}, [call('main', 1)])).toBe('None failed')
+    expect(callsHint({}, [quota, call('main', 1)])).toBe('Only 1 side request failed')
+    expect(callsHint({ events: { failure: 1 } }, [quota, failedHop])).toBe('1 failed or blocked')
+    expect(callsHint({ events: { block: 2 } }, [quota])).toBe('2 failed or blocked')
   })
 
   it('spans the hops a Looper call made before its record started', () => {

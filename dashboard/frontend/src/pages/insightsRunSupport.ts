@@ -220,6 +220,26 @@ export function countText(count: number, noun: string): string {
   return `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`
 }
 
+function failedCalls(calls: RunCall[]): number {
+  return calls.reduce(
+    (total, call) =>
+      total + (call.markers?.includes('failure') ? 1 : 0) + failedCalls(call.hops ?? []),
+    0,
+  )
+}
+
+/**
+ * The Calls card's hint. The run counts no failed side request, such as
+ * Claude Code's quota probe, though its call stays marked failed in the
+ * timeline and the table, so the hint names the calls the count left out.
+ */
+export function callsHint(run: Pick<RunSummary, 'events'>, calls: RunCall[]): string {
+  const failures = (run.events?.failure ?? 0) + (run.events?.block ?? 0)
+  if (failures) return `${failures.toLocaleString()} failed or blocked`
+  const uncounted = failedCalls(calls) - (run.events?.failure ?? 0)
+  return uncounted > 0 ? `Only ${countText(uncounted, 'side request')} failed` : 'None failed'
+}
+
 export function runAgentTreeText(run: RunSummary): string {
   const subagents = run.agents.filter((agent) => agent.label !== 'main').length
   if (subagents === 0) return 'main only'
