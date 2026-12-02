@@ -6,10 +6,10 @@ Run with SR_WORKLOAD_TEST_DATABASE_URL pointing at a disposable local database.
 import os
 import threading
 import uuid
+from http import HTTPStatus
 
 import pytest
 import requests
-
 from cli.sr_bench.service import PREFIX, Server
 from cli.sr_bench.store import Store
 from cli.sr_bench.workload_store import WorkloadStore
@@ -39,7 +39,7 @@ def test_capture_freeze_and_project_isolation(tmp_path):
 
     try:
         response = call("POST", "/workloads/projects", {"name": "Support"})
-        assert response.status_code == 201, response.text
+        assert response.status_code == HTTPStatus.CREATED, response.text
         project = response.json()
         path = "/workloads/projects/" + project["id"]
         ingest = {"Authorization": "Bearer " + project["ingest_token"]}
@@ -58,7 +58,7 @@ def test_capture_freeze_and_project_isolation(tmp_path):
         }
         for expected in (1, 0):
             response = call("POST", "/capture/traces", {"events": [event]}, ingest)
-            assert response.status_code == 200, response.text
+            assert response.status_code == HTTPStatus.OK, response.text
             assert response.json()["inserted"] == expected
         # An ID conflict must roll back earlier inserts in the same batch.
         response = call(
@@ -72,14 +72,14 @@ def test_capture_freeze_and_project_isolation(tmp_path):
             },
             ingest,
         )
-        assert response.status_code == 409
+        assert response.status_code == HTTPStatus.CONFLICT
         traces = call("GET", path + "/traces").json()["traces"]
         assert [r["event_id"] for r in traces] == ["event-1"]
         assert traces[0]["replayable"] is True
         response = call(
             "POST", path + "/datasets", {"name": "Pilot", "event_ids": ["event-1"]}
         )
-        assert response.status_code == 201, response.text
+        assert response.status_code == HTTPStatus.CREATED, response.text
         dataset = response.json()
         loaded = call("GET", path + "/datasets/" + dataset["id"]).json()
         assert loaded["cases"] == [event]
@@ -88,7 +88,7 @@ def test_capture_freeze_and_project_isolation(tmp_path):
         metadata.update(event_id="metadata", capture_content=False)
         assert (
             call("POST", "/capture/traces", {"events": [metadata]}, ingest).status_code
-            == 200
+            == HTTPStatus.OK
         )
         assert (
             call(
@@ -96,17 +96,23 @@ def test_capture_freeze_and_project_isolation(tmp_path):
                 path + "/datasets",
                 {"name": "Invalid", "event_ids": ["metadata"]},
             ).status_code
-            == 400
+            == HTTPStatus.BAD_REQUEST
         )
         # A capture key cannot read projects or create evaluation resources.
-        assert call("GET", "/workloads/projects", headers=ingest).status_code == 403
+        assert (
+            call("GET", "/workloads/projects", headers=ingest).status_code
+            == HTTPStatus.FORBIDDEN
+        )
         stranger = {**admin, "X-SR-Bench-Actor-ID": owner + "-other"}
-        assert call("GET", path + "/traces", headers=stranger).status_code == 404
+        assert (
+            call("GET", path + "/traces", headers=stranger).status_code
+            == HTTPStatus.NOT_FOUND
+        )
         assert (
             call(
                 "GET", path + "/datasets/" + dataset["id"], headers=stranger
             ).status_code
-            == 404
+            == HTTPStatus.NOT_FOUND
         )
         reader = {**admin, "X-SR-Bench-Actor-Role": "read"}
         assert (
@@ -116,7 +122,7 @@ def test_capture_freeze_and_project_isolation(tmp_path):
                 {"name": "Forbidden", "event_ids": ["event-1"]},
                 reader,
             ).status_code
-            == 403
+            == HTTPStatus.FORBIDDEN
         )
         page = call("GET", path + "/traces?limit=1").json()
         assert len(page["traces"]) == 1 and page["next_cursor"]
@@ -135,7 +141,7 @@ def test_capture_freeze_and_project_isolation(tmp_path):
         }
         assert (
             call("POST", "/capture/traces", {"events": [invalid]}, ingest).status_code
-            == 400
+            == HTTPStatus.BAD_REQUEST
         )
     finally:
         server.shutdown()
