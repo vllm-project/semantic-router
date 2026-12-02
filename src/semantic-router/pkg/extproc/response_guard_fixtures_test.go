@@ -112,6 +112,13 @@ func newCountingJailbreakDecider(jailbreak float32) (*responseStageDecider, *ato
 	return decider, &decider.calls
 }
 
+// newAnswerJailbreakDecider is a decision model that finds a jailbreak only
+// in an answer that holds unsafe, with its call count.
+func newAnswerJailbreakDecider(unsafe string) (*responseStageDecider, *atomic.Int32) {
+	decider := &responseStageDecider{canary: unsafe}
+	return decider, &decider.calls
+}
+
 // newFailingDecider is a decision model whose every call fails.
 func newFailingDecider() *responseStageDecider {
 	return &responseStageDecider{fail: true}
@@ -141,6 +148,16 @@ func responseStageClassifier(t *testing.T, cfg *config.RouterConfig, decider mod
 	}
 	classifier.SetDecisionDecider(decider)
 	return classifier
+}
+
+// choicesResponse is a response whose choices are answers: the first is its
+// output and each other one an alternative, as Chat n > 1 decodes.
+func choicesResponse(answers ...string) *llmprotocol.Response {
+	response := hallucinationAssistantResponse(answers[0])
+	for _, answer := range answers[1:] {
+		response.Alternatives = append(response.Alternatives, hallucinationAssistantResponse(answer).Output)
+	}
+	return response
 }
 
 func responseStageKeyword() config.KeywordRule {
