@@ -56,6 +56,7 @@ import { formatDateTime } from '../utils/dateTime'
 
 import { callEvents, type AgentEvent } from './insightsAgentEvents'
 import { compactIdentifier, displaySessionId } from './insightsAgentIdentity'
+import { aggregateCostBasisHint } from './insightsCostAccounting'
 import { formatTokenCount } from './insightsDisplayFormat'
 import {
   InsightsLoadError,
@@ -514,7 +515,7 @@ function AgentRun() {
             unpricedText(cost) ??
             (run.cost.by_currency?.some((entry) => entry.router_call_spend > 0)
               ? 'Router calls included'
-              : 'Configured-rate estimate')
+              : aggregateCostBasisHint())
           }
         />
         <SummaryTile

@@ -601,6 +601,21 @@
         },
         "memory_model": {
           "type": "string"
+        },
+        "allow_lossy_translation": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "tool_result.is_error",
+              "messages[].role",
+              "content.file",
+              "tools.defer_loading",
+              "reasoning.signature",
+              "reasoning_budget_tokens",
+              "store"
+            ]
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,
@@ -4634,6 +4649,27 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "MultiFactorEstimatesConfig": {
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe"
+          ]
+        },
+        "deployment": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "mode"
+      ]
+    },
     "MultiFactorObjectiveConfig": {
       "properties": {
         "strategy": {
@@ -4692,6 +4728,9 @@
         },
         "quality": {
           "$ref": "#/$defs/QualityEvidenceConfig"
+        },
+        "estimates": {
+          "$ref": "#/$defs/MultiFactorEstimatesConfig"
         },
         "expected_output_tokens": {
           "type": "integer",
