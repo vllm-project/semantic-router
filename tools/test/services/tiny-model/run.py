@@ -32,15 +32,30 @@ def verify_model(path):
     return digest.hexdigest() == SPEC["sha256"]
 
 
-def fetch_model(cache_dir):
+def model_candidates(cache_dir, model_path=None):
+    if model_path is not None:
+        yield model_path.expanduser()
+    override = os.environ.get("TINY_MODEL_PATH")
+    if override:
+        yield Path(override).expanduser()
+    local_path = SPEC.get("local_model_path")
+    if local_path:
+        yield Path(local_path).expanduser()
+    yield cache_dir / SPEC["filename"]
+
+
+def fetch_model(cache_dir, model_path=None):
+    cache_dir = cache_dir.expanduser().resolve()
+    for candidate in model_candidates(cache_dir, model_path):
+        candidate = candidate.resolve()
+        if candidate.exists():
+            if not verify_model(candidate):
+                raise RuntimeError(
+                    f"model checksum mismatch: {candidate}; remove it or choose another path"
+                )
+            return candidate
     cache_dir.mkdir(parents=True, exist_ok=True)
     path = cache_dir / SPEC["filename"]
-    if path.exists():
-        if not verify_model(path):
-            raise RuntimeError(
-                f"cached model checksum mismatch: {path}; remove it to retry"
-            )
-        return path
     url = (
         f"https://huggingface.co/{SPEC['repository']}/resolve/"
         f"{SPEC['revision']}/{SPEC['filename']}"
@@ -145,7 +160,15 @@ def main():
         help="localhost port; smoke accepts 0 for a random port",
     )
     parser.add_argument(
-        "--cache-dir", type=Path, default=ROOT / ".cache" / "tiny-model"
+        "--cache-dir",
+        type=Path,
+        default=ROOT / ".cache" / "tiny-model",
+        help="download cache used when no local model path is available",
+    )
+    parser.add_argument(
+        "--model-path",
+        type=Path,
+        help="verified local GGUF path; overrides TINY_MODEL_PATH and model.json",
     )
     parser.add_argument(
         "--runtime", default=os.environ.get("CONTAINER_RUNTIME", "docker")
@@ -155,7 +178,7 @@ def main():
         parser.error("serve requires an explicit non-zero port")
     if not 0 <= args.port <= MAX_TCP_PORT:
         parser.error("port must be in 0..65535")
-    model = fetch_model(args.cache_dir.resolve())
+    model = fetch_model(args.cache_dir, args.model_path)
     name = "sr-tiny-model-" + uuid.uuid4().hex[:12]
     command = container_args(args.runtime, name, model, args.port)
     # Pinned upstream image: no repository-owned inference image is built.
