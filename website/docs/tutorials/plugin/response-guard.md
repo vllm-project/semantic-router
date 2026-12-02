@@ -21,7 +21,9 @@ decision's rules do, and applies its action when its condition holds.
 Routing picks a model before it answers, so a decision cannot act on what the
 model said. `response_guard` is the step after the answer: it reads the
 response-stage signals over the answer and the request-stage ones over the
-request, and refuses, flags or passes the answer accordingly.
+request, and refuses, flags or passes the answer accordingly. From the primary
+answer it reads assistant text, refusals, and the name and arguments of each
+function or custom tool call sent to the client. Hidden reasoning stays separate.
 
 ## When to Use
 
@@ -94,7 +96,11 @@ or `403` up to ten times, and shows a `403` as a failed login.
 
 The grounding context is the documents and memories the
 [context plugin](./context.md) injected, in either injection mode, and the
-request's own tool results.
+text from the tool results projected for the backend that answered the
+request. A rule that reads `input.context` with `coverage: full` applies
+`on_unscanned` when the grounding projection omits tool-result content, even
+if the model read all the supplied text. If the omission leaves no readable
+grounding, the Router applies the policy without a model call.
 
 `POST /api/v1/plugins/response_guard/preview` reads an active binding's guard
 over a supplied question, context and answer; `mode: probe` asks the
@@ -167,7 +173,12 @@ for a similar earlier request, without evaluating the guard's conditions on the
 new request, such as a `keyword` or `fact_check` condition. Where that matters,
 use `mode: exact` for that decision's cache.
 
-Changing the guard starts the decision's cache fresh. Changing a signal it
-reads, such as a jailbreak rule's `predicate`, does not: set a new
+A tool-call-only reply has no text block for an inline note. With `annotate`
+and `details: true`, the router delivers the warning in `x-vsr-warnings` and
+skips the cache write.
+
+Changing the guard or upgrading to a new guard evaluation version, such as one
+that inspects tool-call arguments, starts the decision's cache fresh. Changing a
+signal it reads, such as a jailbreak rule's `predicate`, does not: set a new
 `revision.policy_revision` in the decision's `response_cache` configuration.
 See [With a response guard](./response-cache.md#with-a-response-guard).

@@ -7,7 +7,9 @@ shape of the package's own System One answers. The family reimplements the
 package's runtime (``vela3_encoder.py``, ``vela3_schema.py``); it never imports
 it. The span and router passes reuse the Vela 2.0 0.3B layout, which the
 package copies verbatim: marker sequences, truncation order, windows, word
-units and the span decoder.
+units and the span decoder. A vela3-fast-vision package (``vela3v-encoder/1``)
+is verified for its decision task (``vision_package``) and then refused: its
+image serving path is not implemented yet.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ from ..vela2.raw import RawRow
 from ..vela2.request import Plan as PartsPlan
 from ..vela3_answers import Answerer
 from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item
-from ..vela3_shared import PRESETS, layout, text, tokens
+from ..vela3_shared import PRESETS, decision_state, layout, text, tokens
 from .network import Networks
 from .package import (
     BACKBONE_FILE,
@@ -59,6 +61,7 @@ from .package import (
 )
 from .request import DECISION, ROUTER, Asked, Read, Reader
 from .routing import SPAN_BUDGET, SPAN_ROWS, Router
+from .vision_package import verify as verify_vision
 
 QUESTION_TYPES = ("choice", "noul", "span")
 # A question reads a part whole up to this many windows' worth of tokens by
@@ -129,15 +132,20 @@ class Vela3Family(ModelFamily):
         )
 
     def verify(self, package: PackageRef) -> VerifiedPackage:
-        if member_of_vision(package.root) is not None:
-            raise PackageError(
-                f"{package.repo_id or package.root.name}: the {VELA3V_ENCODER} image"
-                " package is recognized, but the image serving path is not implemented"
-            )
         known = builtin.lookup(package.repo_id) if package.repo_id else None
         pinned = (
             known if known is not None and known.revision == package.revision else None
         )
+        if member_of_vision(package.root) is not None:
+            vision = verify_vision(package.root, dict(pinned.files) if pinned else None)
+            if pinned and vision.model_sha256 != pinned.model_sha256:
+                raise PackageError(
+                    f"{package.repo_id}@{package.revision} differs from the built-in identity"
+                )
+            raise PackageError(
+                f"{package.repo_id or package.root.name}: the {VELA3V_ENCODER} image"
+                " package is recognized, but the image serving path is not implemented"
+            )
         details = verify(package.root, dict(pinned.files) if pinned else None)
         if pinned and details.model_sha256 != pinned.model_sha256:
             raise PackageError(
@@ -336,12 +344,15 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         asked = [a for a in request.asked if a.path == DECISION]
         if not asked:
             return
-        state = self.tokens.ids(
-            text("" if request.raw_state is None else request.raw_state)
+        state = decision_state(
+            self.tokens,
+            text("" if request.raw_state is None else request.raw_state),
+            self.max_len,
+            any(entry.question.truncate for entry in asked),
         )
         call = Call(None, DECISION_BUDGET)
         for entry in asked:
-            sequence = self._decision(entry, state)
+            sequence = None if state is None else self._decision(entry, state)
             if sequence is None:
                 plan.errors[entry.question.id] = {
                     "type": entry.question.kind,

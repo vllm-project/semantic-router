@@ -382,6 +382,11 @@ cache, token limits and cost estimates do not apply, and the request completes
 with zero token usage. A non-2xx JSON error keeps the existing error path,
 including the backend's message.
 
+A fallback candidate's answer is written by the Router, so its `Content-Type`
+comes from the request's `response_format` rather than from the candidate's
+headers: `audio/wav`, `audio/mpeg`, `audio/pcm`, `audio/ogg`, `audio/flac` or
+`audio/aac`, the same format the client asked for.
+
 Request-text checks, such as PII detection and masking, still run, on `input`
 only. `input` is the text the Router decodes into the request and encodes back,
 so a masking rewrite reaches the backend. `instructions`, `ref_text` and the
@@ -542,6 +547,8 @@ only the budget check, it returns HTTP 400:
 | --- | --- |
 | `context_length_exceeded` | The prepared input and requested output do not fit. |
 | `max_output_tokens_exceeded` | The requested output exceeds the configured model limit. |
+
+Before dispatch, the router checks the prepared input and its output reserve against the selected model's window. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
 
 Missing capabilities, unknown limits, unavailable selection evidence, and mixed
 failures retain their selection-error behavior, `no_eligible_model`. Budget checks do not

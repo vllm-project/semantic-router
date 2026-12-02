@@ -601,6 +601,21 @@
         },
         "memory_model": {
           "type": "string"
+        },
+        "allow_lossy_translation": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "tool_result.is_error",
+              "messages[].role",
+              "content.file",
+              "tools.defer_loading",
+              "reasoning.signature",
+              "reasoning_budget_tokens",
+              "store"
+            ]
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,
@@ -1233,6 +1248,7 @@
               "content.file",
               "tools.defer_loading",
               "reasoning.signature",
+              "reasoning_budget_tokens",
               "store"
             ]
           },
@@ -1437,6 +1453,9 @@
         },
         "tool_sessions": {
           "$ref": "#/$defs/ToolSessionStoreConfig"
+        },
+        "guard_verdicts": {
+          "$ref": "#/$defs/GuardVerdictStoreConfig"
         }
       },
       "additionalProperties": false,
@@ -3035,6 +3054,54 @@
         "use_reasoning"
       ]
     },
+    "GuardVerdictRedisConfig": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password_env": {
+          "type": "string",
+          "pattern": "^[A-Z_][A-Z0-9_]*$"
+        },
+        "database": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tls": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "GuardVerdictStoreConfig": {
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "local",
+            "redis"
+          ]
+        },
+        "hmac_key_env": {
+          "type": "string",
+          "pattern": "^([A-Z_][A-Z0-9_]*)?$"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 1
+        },
+        "redis": {
+          "$ref": "#/$defs/GuardVerdictRedisConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "HallucinationRule": {
       "properties": {
         "name": {
@@ -3608,6 +3675,18 @@
         },
         "flow": {
           "$ref": "#/$defs/FlowRuntimeConfig"
+        },
+        "streaming": {
+          "$ref": "#/$defs/LooperStreamingConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "LooperStreamingConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -4394,6 +4473,13 @@
         "max_retries": {
           "type": "integer"
         },
+        "fallbacks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
         "tls": {
           "$ref": "#/$defs/DeploymentTLS"
         },
@@ -4563,6 +4649,27 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "MultiFactorEstimatesConfig": {
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe"
+          ]
+        },
+        "deployment": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "mode"
+      ]
+    },
     "MultiFactorObjectiveConfig": {
       "properties": {
         "strategy": {
@@ -4621,6 +4728,9 @@
         },
         "quality": {
           "$ref": "#/$defs/QualityEvidenceConfig"
+        },
+        "estimates": {
+          "$ref": "#/$defs/MultiFactorEstimatesConfig"
         },
         "expected_output_tokens": {
           "type": "integer",
@@ -6258,7 +6368,16 @@
     "RouterReplayConfig": {
       "properties": {
         "store_backend": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "",
+            "file",
+            "memory",
+            "redis",
+            "postgres",
+            "milvus",
+            "qdrant"
+          ]
         },
         "ttl_seconds": {
           "type": "integer"
@@ -8468,6 +8587,15 @@
         "path": [
           "stores",
           "tool_sessions"
+        ]
+      },
+      {
+        "key": "guard_verdicts",
+        "layer": "stores",
+        "display_name": "Guard Verdicts",
+        "path": [
+          "stores",
+          "guard_verdicts"
         ]
       },
       {

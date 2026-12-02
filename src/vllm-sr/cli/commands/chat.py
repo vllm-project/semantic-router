@@ -95,7 +95,8 @@ def chat(
     """
     Send a one-shot chat completion through the Envoy-routed HTTP API.
 
-    Uses the first listener port in config.yaml plus the stack port offset.
+    Uses the first listener port in config.yaml plus the stack port offset,
+    over https when that listener has tls.
     The default model is the namespaced automatic-routing alias vllm-sr/auto.
 
     Examples:

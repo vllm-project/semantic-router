@@ -77,6 +77,7 @@ func (r *OpenAIRouter) newRoutingSession(ctx context.Context, release func()) *r
 	if hop, ok := routing.HopFrom(ctx); ok {
 		session.ctx.Hop = &hop
 		session.ctx.replayRunParent = replayRunParentFrom(ctx)
+		session.ctx.entrypoint = hopEntrypointFrom(ctx)
 	} else {
 		// A hop's context derives from its client request's, so only a
 		// client request takes the listener's restriction.
@@ -84,6 +85,9 @@ func (r *OpenAIRouter) newRoutingSession(ctx context.Context, release func()) *r
 			session.ctx.ListenerModels = models
 		}
 		session.ctx.UnservedModelRoute = routing.UnservedModelRouteFrom(ctx)
+		if apiPath, ok := routing.APIPathFrom(ctx); ok {
+			session.ctx.APIPath = apiPath
+		}
 	}
 	return session
 }

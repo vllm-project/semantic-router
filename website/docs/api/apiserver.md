@@ -214,6 +214,12 @@ When the matched decision uses `fast_response`, Preview reports
 capability/context admission. The client-facing response model identifier does
 not imply that a generation backend was selected or called.
 
+When no decision matches, Preview reports the model the live router uses for an
+unmatched request: `selected_model` is `providers.defaults.model`, with
+`selection_status: fallback` and `selection_method: default`. A configuration
+with no routing decisions is the exception: the live router answers no route
+for it, so Preview leaves `selected_model` empty.
+
 Guard and PII report `input_limit` in `signal_errors` when input exceeds their
 configured inference budget. Check the effective model and deployment limits
 before retrying. Other inference failures retain their bounded signal error
@@ -341,6 +347,13 @@ file with the mode, owner and group it had, and trigger reload;
 an active config still does not prove that upstream model backends are
 healthy. Check `/ready` and send a representative request after a change.
 
+For file-backed configuration, the Router uses filesystem notifications when
+available for paths with no symbolic links. If the config file or a parent
+directory is a symbolic link, the Router polls the resolved path and file
+contents every three seconds. On a whole-directory ConfigMap mount, rotating
+the `..data` link can trigger a reload even when the YAML bytes are identical,
+because relative assets can resolve in a different directory.
+
 A mutation stores keys rather than writing them literally. Before it writes
 the document and its history, the Router replaces each literal backend
 `api_key`, and in standalone mode each literal listener `api_keys` entry, with
@@ -414,28 +427,7 @@ and rollbacks that change `global.services.observability.tracing` return
 `409 RESTART_REQUIRED` without persisting the candidate. Apply those changes
 through the deployment workflow and restart the Router.
 
-## Manage knowledge bases and stored data
-
-Knowledge-base configuration:
-
-| Method | Path | Use |
-| --- | --- | --- |
-| `GET`, `POST` | `/api/v1/storage/knowledge-bases` | List or create managed knowledge bases |
-| `GET`, `PUT`, `DELETE` | `/api/v1/storage/knowledge-bases/{name}` | Read, update, or delete one knowledge base |
-| `GET` | `/api/v1/storage/knowledge-bases/{name}/map/metadata` | Read generated map metadata |
-| `GET` | `/api/v1/storage/knowledge-bases/{name}/map/data.ndjson` | Stream map data as NDJSON |
-
-In a router process, create, update, and delete persist a candidate and return
-`202` with `activation_status: pending` and `generated_runtime_hash` while the
-replacement generation prepares. Poll `/api/v1/config/hash` until
-`active_runtime_hash` matches that candidate, or stop on `activation_status: failed` and inspect `activation`. A failure already observed at mutation time
-returns `503` with the persisted candidate's activation detail. A second KB mutation while pending
-returns `409` with `CONFIG_ACTIVATION_PENDING` and does not overwrite it.
-Updates use independent asset revision paths; deletion removes the candidate
-config entry while retaining files needed by old and rollback generations.
-Old revisions require offline cleanup after their configuration references
-have been retired. Standalone API servers report `activation_status: unknown`
-with their normal success status because no router generation registry is present.
+## Manage stored data
 
 Router-managed storage and memory:
 
@@ -519,6 +511,12 @@ partition, the global epoch, and needs `cache.manage` and
 `"confirm": "flush response cache"`. Neither call deletes or counts the
 entries it reaches, so both report `matched_estimate` and `deleted` as `0`
 with `count_unknown: true`.
+
+Each Router process keeps these epochs in memory. They carry over a
+configuration reload, but a restart starts them again from zero, so a store
+that keeps entries across restarts, such as Redis, serves the flushed entries
+again until they expire. A flush also reaches only the replica that received
+it; send it to every replica that shares the store.
 
 Prefer scoped invalidation and a dry run before a destructive cache mutation.
 Bearer roles distinguish read, invalidate, and broader cache-management

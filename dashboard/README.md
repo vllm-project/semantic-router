@@ -48,12 +48,26 @@ make dashboard-dev-frontend
 ROUTER_CONFIG_PATH="$PWD/config/config.yaml" \
 TARGET_ROUTER_API_URL=http://127.0.0.1:8080 \
 TARGET_ENVOY_URL=http://127.0.0.1:8899 \
+DASHBOARD_ALLOWED_ORIGINS=http://127.0.0.1:3001 \
+DASHBOARD_ADMIN_EMAIL=admin@example.com \
+DASHBOARD_ADMIN_PASSWORD=choose-a-local-password \
+DASHBOARD_ADMIN_NAME="Local Admin" \
 make dashboard-dev-backend
 ```
 
 Open `http://127.0.0.1:3001`. Vite proxies backend requests to port `8700`.
 The Router and Envoy must be running for live config, status, and Playground
 operations.
+
+`DASHBOARD_ALLOWED_ORIGINS` must exactly match the origin in the address bar:
+`http://127.0.0.1:3001` and `http://localhost:3001` are different origins, so
+include each one you use. Without it, Playground writes fail with `403
+Forbidden: request origin is not permitted`. The `DASHBOARD_ADMIN_*` variables
+bootstrap the first administrator; without one, sign-in is unavailable until
+setup mode is enabled. `TARGET_ENVOY_URL` must point at a reachable inference
+endpoint: Playground chat is relayed through it, and a direct `go run main.go`
+without that variable fails with the misleading `Router management mutation is
+not exposed by the Dashboard` error.
 
 For the complete local stack, use the CLI instead:
 
@@ -137,6 +151,10 @@ Feature controls:
 | `DASHBOARD_RUNTIME_CONFIG_WRITABLE` | Allow mutation of the mounted runtime config surface. |
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |
+| `DASHBOARD_ALLOWED_ORIGINS` | Comma-separated browser origins permitted for cookie-authenticated writes; default empty (own request origin only). See [Authentication and write safety](#authentication-and-write-safety). |
+| `DASHBOARD_JWT_EXPIRY_HOURS` | Session JWT lifetime in hours; default `12`. |
+| `DASHBOARD_PLATFORM` | Platform branding, e.g. `rocm` for AMD GPU deployments; default empty. |
+| `DASHBOARD_STATUS_DB_PATH` | SQLite path for durable hourly service history; default empty. |
 | `SR_BENCH_URL` | Server-owned sr-bench service origin; default `http://127.0.0.1:8090`. |
 | `SR_BENCH_TOKEN_ENV` | Environment variable containing the service token; default `SR_BENCH_TOKEN`. The browser never receives this token. |
 | `MCP_ENABLED` | Enable MCP server and tool management. |
@@ -300,8 +318,12 @@ Writes authenticated by the session cookie must carry an `X-CSRF-Token` header
 and a matching `Origin`. The frontend does this on its own. Set
 `DASHBOARD_ALLOWED_ORIGINS` to a comma-separated list when the browser's origin
 differs from the backend's `Host`, as behind a reverse proxy or the Vite dev
-proxy (`http://localhost:3001`). Unset, the origin check is advisory and the
-CSRF token is the guarantee. `Authorization: Bearer` requests are exempt.
+proxy (`http://localhost:3001`, or `http://127.0.0.1:3001` when browsing via
+the loopback IP). When unset, the origin check still runs but derives the
+allowed origin from the request's `Host` — with Vite rewriting `Host` to the
+backend address, the browser's origin no longer matches, so list the frontend
+origin explicitly for the local dev setup. The CSRF token is checked as well;
+`Authorization: Bearer` requests are exempt from both.
 
 sr-bench APIs are intentionally stricter: they accept browser
 requests only when `Origin` exactly matches the request scheme and `Host`.
