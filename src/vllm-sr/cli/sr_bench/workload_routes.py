@@ -2,15 +2,18 @@
 
 import os
 
+PROJECT_ACTION_DEPTH = 4
 
-def workloads(handler, method, route, actor, query):
-    store = handler.server.workloads
+
+def workloads(handler, method, route, actor):
+    store, issue = handler.server.workload_storage.get()
     if route == ["workloads", "status"] and method == "GET":
         handler._send(
             200,
             {
                 "enabled": store is not None,
                 "comparison_enabled": False,
+                "storage_issue": issue,
                 "capture_origin": os.getenv("SR_WORKLOAD_CAPTURE_ORIGIN")
                 or f"http://127.0.0.1:{handler.server.server_port}",
             },
@@ -19,10 +22,7 @@ def workloads(handler, method, route, actor, query):
     if store is None:
         handler._send(
             503,
-            {
-                "error": "Configure SR_WORKLOAD_DATABASE_URL to enable workloads",
-                "code": "workloads_unavailable",
-            },
+            issue,
         )
         return
     if route == ["workloads", "projects"]:
@@ -33,7 +33,7 @@ def workloads(handler, method, route, actor, query):
             body = handler._body_fields({"name"})
             handler._send(201, store.create_project(actor, body.get("name")))
             return
-    if len(route) >= 4 and route[:2] == ["workloads", "projects"]:
+    if len(route) == PROJECT_ACTION_DEPTH and route[:2] == ["workloads", "projects"]:
         project = route[2]
         if method == "POST" and route[3:] == ["retention"]:
             body = handler._body_fields({"days"})

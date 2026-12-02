@@ -143,12 +143,10 @@ func srBenchRouteMethod(path string) (string, bool) {
 		return "GET, POST", true
 	}
 	parts := strings.Split(strings.TrimPrefix(rest, "/"), "/")
-	if len(parts) >= 4 && parts[0] == "workloads" && parts[1] == "projects" &&
-		strings.HasPrefix(parts[2], "proj-") && validSRBenchHexID(strings.TrimPrefix(parts[2], "proj-"), 32) {
-		switch {
-		case len(parts) == 4 && slices.Contains([]string{"retention", "delete"}, parts[3]):
-			return http.MethodPost, true
-		}
+	if len(parts) == 4 && parts[0] == "workloads" && parts[1] == "projects" &&
+		strings.HasPrefix(parts[2], "proj-") && validSRBenchHexID(strings.TrimPrefix(parts[2], "proj-"), 32) &&
+		(parts[3] == "retention" || parts[3] == "delete") {
+		return http.MethodPost, true
 	}
 	if len(parts) == 2 && parts[0] == "dataset-preparations" &&
 		strings.HasPrefix(parts[1], "prep-") && validSRBenchHexID(strings.TrimPrefix(parts[1], "prep-"), 32) {
