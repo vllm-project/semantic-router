@@ -437,12 +437,31 @@ class UltraBertBackbone(nn.Module):
         masks = attention_masks(valid, rows, width, self.window, device)
         return Layout((Group(rows, width, masks),))
 
+    def embed(
+        self,
+        input_ids: torch.Tensor,
+        images: tuple[torch.Tensor, int] | None = None,
+    ) -> torch.Tensor:
+        """Token embeddings with image features in place of their placeholder tokens, in order.
+
+        ``images`` is ``(features [placeholders, hidden], token_id)``: the
+        features fill the placeholders row-major, as ``ModernVBertModel``'s
+        ``inputs_merger`` does. The caller checks that the counts match.
+        """
+        embeds: torch.Tensor = self.embed_tokens(input_ids)
+        if images is None:
+            return embeds
+        features, token_id = images
+        place = (input_ids == token_id).unsqueeze(-1)
+        return embeds.masked_scatter(place, features.to(embeds.device, embeds.dtype))
+
     def encode(
         self,
         input_ids: torch.Tensor,
         layout: Layout,
         exits: Sequence[int] = (),
         normalize_exits: bool = False,
+        inputs_embeds: torch.Tensor | None = None,
     ) -> dict[int, torch.Tensor]:
         """Hidden states by exit in one pass; the last layer only when ``exits`` is empty.
 
@@ -450,6 +469,8 @@ class UltraBertBackbone(nn.Module):
         ``k`` layers. The last layer is final-normed (the modeling code's
         output); intermediate exits are too only with ``normalize_exits``.
         ``input_ids`` is ``[N]`` for a packed layout, ``[rows, width]`` for a padded one.
+        ``inputs_embeds`` (padded rows, ``[rows, width, hidden]``; ``embed``)
+        replaces the token embeddings, so image features enter the layers.
         """
         assert self.kernels is not None, "bind kernels before running the backbone"
         exits = tuple(exits) or (self.num_layers,)
@@ -462,9 +483,18 @@ class UltraBertBackbone(nn.Module):
                 return normed
             return hidden
 
-        if layout.order is not None:
-            input_ids = input_ids.index_select(0, layout.order)
-        hidden_states = self.embed_tokens(input_ids)
+        if inputs_embeds is not None:
+            padded = input_ids.dim() == 2 and layout.order is None
+            if not padded or inputs_embeds.shape[:2] != input_ids.shape:
+                raise ValueError(
+                    f"embeddings {tuple(inputs_embeds.shape)} do not cover padded "
+                    f"rows {tuple(input_ids.shape)}"
+                )
+            hidden_states = inputs_embeds
+        else:
+            if layout.order is not None:
+                input_ids = input_ids.index_select(0, layout.order)
+            hidden_states = self.embed_tokens(input_ids)
         out: dict[int, torch.Tensor] = {}
         if 0 in exits:
             out[0] = exit_state(0, hidden_states)
