@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"regexp"
@@ -105,7 +106,35 @@ func Not(c Condition) Condition {
 	})
 }
 
+// averageLogprob is the mean token log probability of the first choice.
+// body is a chat completion or the event stream of one. Tokens reported by
+// later events of that choice count; a body with none does not.
 func averageLogprob(body []byte) (float64, bool) {
+	body = bytes.TrimSpace(body)
+	if len(body) == 0 {
+		return 0, false
+	}
+	payloads := [][]byte{body}
+	if body[0] != '{' {
+		payloads = eventData(body)
+	}
+	var sum float64
+	var count int
+	for _, payload := range payloads {
+		for _, logprob := range choiceLogprobs(payload) {
+			sum += logprob
+			count++
+		}
+	}
+	if count == 0 {
+		return 0, false
+	}
+	return sum / float64(count), true
+}
+
+// choiceLogprobs returns the token log probabilities the first choice of one
+// chat completion or one stream event reports.
+func choiceLogprobs(payload []byte) []float64 {
 	var completion struct {
 		Choices []struct {
 			Logprobs struct {
@@ -115,16 +144,16 @@ func averageLogprob(body []byte) (float64, bool) {
 			} `json:"logprobs"`
 		} `json:"choices"`
 	}
-	if json.Unmarshal(body, &completion) != nil || len(completion.Choices) == 0 {
-		return 0, false
+	if json.Unmarshal(payload, &completion) != nil || len(completion.Choices) == 0 {
+		return nil
 	}
 	tokens := completion.Choices[0].Logprobs.Content
 	if len(tokens) == 0 {
-		return 0, false
+		return nil
 	}
-	var sum float64
-	for _, token := range tokens {
-		sum += token.Logprob
+	logprobs := make([]float64, len(tokens))
+	for i, token := range tokens {
+		logprobs[i] = token.Logprob
 	}
-	return sum / float64(len(tokens)), true
+	return logprobs
 }
