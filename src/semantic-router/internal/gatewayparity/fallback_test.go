@@ -309,29 +309,48 @@ func TestNativeFallbackDeadlineCoversProviderRetries(t *testing.T) {
 }
 
 func TestNativeFallbackDeadlineBoundsFailedCandidateBody(t *testing.T) {
-	configYAML := strings.NewReplacer(
-		"recipes:\n", "    - name: final-model\n      provider_model_id: final-model\n      api_format: openai\n      backend_refs:\n        - name: final\n          endpoint: FINAL\n          protocol: http\n          provider: vllm\nrecipes:\n",
-		"        algorithm:\n", "          - model: final-model\n            use_reasoning: false\n        algorithm:\n",
-		"      max_attempts: 3\n", "      max_attempts: 3\n      total_timeout: 1500ms\n      per_attempt_timeout: 400ms\n",
-	).Replace(fallbackConfig)
-	primary := &scriptedBackend{status: http.StatusServiceUnavailable, body: openAIError("primary overloaded")}
-	secondary := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		_, _ = io.Copy(io.Discard, req.Body)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = io.WriteString(w, `{"error":`)
-		w.(http.Flusher).Flush()
-		select {
-		case <-req.Context().Done():
-		case <-time.After(2 * time.Second):
-		}
-	})
-	final := &scriptedBackend{status: http.StatusOK, body: chatCompletion("the next candidate succeeded")}
-	got := postChat(t, gatewayOver(t, configYAML, map[string]http.Handler{
-		"PRIMARY": primary, "SECONDARY": secondary, "FINAL": final,
-	}, true))
-	if got.status != http.StatusOK || !strings.Contains(got.body, "the next candidate succeeded") || final.hits.Load() != 1 {
-		t.Fatalf("response = %s after %d final candidate calls, want the next candidate to succeed", got, final.hits.Load())
+	for _, tc := range []struct {
+		name                        string
+		retryableStatus             int
+		candidateStatus, wantStatus int
+		wantFinalCalls              int32
+	}{
+		{"retryable 503", http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusOK, 1},
+		{"non-retryable 400", http.StatusGatewayTimeout, http.StatusBadRequest, http.StatusBadRequest, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configYAML := strings.NewReplacer(
+				"recipes:\n", "    - name: final-model\n      provider_model_id: final-model\n      api_format: openai\n      backend_refs:\n        - name: final\n          endpoint: FINAL\n          protocol: http\n          provider: vllm\nrecipes:\n",
+				"        algorithm:\n", "          - model: final-model\n            use_reasoning: false\n        algorithm:\n",
+				"      max_attempts: 3\n", "      max_attempts: 3\n      total_timeout: 1500ms\n      per_attempt_timeout: 400ms\n",
+				"retryable_status_codes: [502, 503, 504]", fmt.Sprintf("retryable_status_codes: [%d]", tc.retryableStatus),
+			).Replace(fallbackConfig)
+			primary := &scriptedBackend{status: tc.retryableStatus, body: openAIError("primary overloaded")}
+			var candidateCalls atomic.Int32
+			secondary := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				candidateCalls.Add(1)
+				_, _ = io.Copy(io.Discard, req.Body)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.candidateStatus)
+				_, _ = io.WriteString(w, `{"error":`)
+				w.(http.Flusher).Flush()
+				select {
+				case <-req.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+			})
+			final := &scriptedBackend{status: http.StatusOK, body: chatCompletion("the next candidate succeeded")}
+			got := postChat(t, gatewayOver(t, configYAML, map[string]http.Handler{
+				"PRIMARY": primary, "SECONDARY": secondary, "FINAL": final,
+			}, true))
+			if got.status != tc.wantStatus || candidateCalls.Load() != 1 || final.hits.Load() != tc.wantFinalCalls {
+				t.Fatalf("response = %s after %d stalled and %d final candidate calls, want HTTP %d with one stalled and %d final calls",
+					got, candidateCalls.Load(), final.hits.Load(), tc.wantStatus, tc.wantFinalCalls)
+			}
+			if tc.wantFinalCalls > 0 && !strings.Contains(got.body, "the next candidate succeeded") {
+				t.Fatalf("response = %s, want the final candidate's answer", got)
+			}
+		})
 	}
 }
 

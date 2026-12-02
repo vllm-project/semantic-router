@@ -229,8 +229,8 @@ func TestFallbackDeadlineCountsFailedCandidateOnceForOutlierDetection(t *testing
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusGatewayTimeout {
-		t.Fatalf("status = %d, want 504", resp.StatusCode)
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Local != nil {
+		t.Fatalf("status = %d, local = %v, want the upstream 503", resp.StatusCode, resp.Local)
 	}
 	c := set.clusters[spec.Name]
 	c.mu.Lock()

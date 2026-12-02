@@ -185,7 +185,10 @@ func (s *Set) do(ctx context.Context, req *Request, fallbackCandidate bool) (*Re
 		bufferFailedCandidate(resp)
 	}
 	stopStartDeadline()
-	if bounded && startCtx.Err() != nil && (failure == nil || failure.answered()) {
+	// If only the candidate deadline expired while buffering, keep the HTTP
+	// status for fallback. The parent still owns request cancellation.
+	keepCandidateStatus := buffered && callCtx.Err() == nil
+	if bounded && !keepCandidateStatus && startCtx.Err() != nil && (failure == nil || failure.answered()) {
 		cl.discard(resp)
 		ended := contextError(startCtx)
 		ended.Cluster = c.spec.Name
