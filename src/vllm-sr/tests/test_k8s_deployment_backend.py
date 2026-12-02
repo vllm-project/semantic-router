@@ -645,6 +645,78 @@ class TestCLITargetRouting:
 
         assert built and built[0] == "kubernetes"
 
+    @staticmethod
+    def _kubectl_logs_argv(monkeypatch, arguments: list[str]) -> list[str]:
+        calls: list[list[str]] = []
+
+        def run(cmd, **_kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+        monkeypatch.setattr(subprocess, "run", run)
+
+        result = CliRunner().invoke(
+            main, ["logs", "router", "--target", "kubernetes", *arguments]
+        )
+
+        assert result.exit_code == 0, result.output
+        (argv,) = calls
+        return argv
+
+    def test_logs_follow_passes_the_stream_limit_to_kubectl(self, monkeypatch):
+        # Six Router Pods are one stream more than kubectl follows (#7709).
+        argv = self._kubectl_logs_argv(
+            monkeypatch, ["--namespace", "sr", "--follow", "--max-log-requests", "6"]
+        )
+
+        assert argv == [
+            "kubectl",
+            "logs",
+            "-l",
+            "app.kubernetes.io/instance=semantic-router,"
+            "app.kubernetes.io/component=router",
+            "--namespace",
+            "sr",
+            "--all-containers",
+            "--tail=200",
+            "--follow",
+            "--max-log-requests=6",
+        ]
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [["--follow"], ["--max-log-requests", "6"]],
+        ids=["follow-without-a-limit", "limit-without-follow"],
+    )
+    def test_logs_leave_the_kubectl_stream_limit_alone(self, monkeypatch, arguments):
+        argv = self._kubectl_logs_argv(monkeypatch, arguments)
+
+        assert not [arg for arg in argv if arg.startswith("--max-log-requests")]
+
+    def test_logs_reject_a_stream_limit_below_one(self):
+        result = CliRunner().invoke(
+            main,
+            ["logs", "router", "--target", "kubernetes", "--max-log-requests", "0"],
+        )
+
+        assert result.exit_code == 2
+        assert "Invalid value for '--max-log-requests'" in result.output
+
+    def test_docker_logs_accept_the_stream_limit(self, monkeypatch):
+        shown = []
+        monkeypatch.setattr(
+            "cli.container_backend.show_logs",
+            lambda service, follow=False: shown.append((service, follow)),
+        )
+
+        result = CliRunner().invoke(
+            main, ["logs", "router", "--follow", "--max-log-requests", "6"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert shown == [("router", True)]
+
     def test_k8s_runtime_mode_flags_reach_backend(self, monkeypatch, tmp_path):
         captured = {}
         config_path = tmp_path / "config.yaml"
@@ -901,16 +973,71 @@ def test_client_service_port_follows_the_charts_client_port(values, port):
     assert client_service_port(values) == port
 
 
-def test_kubernetes_summary_port_forwards_the_client_port(capsys):
+def _summary_backend(monkeypatch, *, stdout: str, returncode: int = 0):
+    """A backend whose cluster answers the Router Service lookup with stdout."""
     backend = K8sBackend.__new__(K8sBackend)
     backend.namespace = "test-ns"
+    backend.context = None
     backend.release_name = "sr"
+    calls: list[list[str]] = []
+
+    def run(cmd, **_kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return backend, calls
+
+
+def test_kubernetes_summary_port_forwards_the_client_port(monkeypatch, capsys):
+    backend, _calls = _summary_backend(monkeypatch, stdout="sr")
 
     backend._log_k8s_summary(8899)
 
     out = capsys.readouterr().out
     assert "kubectl port-forward -n test-ns svc/sr 8899:8899" in out
     assert "8080:8080" not in out
+
+
+def test_kubernetes_summary_names_the_router_service_the_cluster_reports(
+    monkeypatch, capsys
+):
+    # fullnameOverride and nameOverride rename the Service, not the release.
+    backend, calls = _summary_backend(monkeypatch, stdout="custom-router\n")
+
+    backend._log_k8s_summary(19889)
+
+    out = capsys.readouterr().out
+    assert "kubectl port-forward -n test-ns svc/custom-router 19889:19889" in out
+    assert "svc/sr " not in out
+    assert calls == [
+        [
+            "kubectl",
+            "get",
+            "svc",
+            "--namespace",
+            "test-ns",
+            "-l",
+            "app.kubernetes.io/instance=sr,app=semantic-router,!service,"
+            "app.kubernetes.io/component!=dashboard",
+            "-o",
+            "jsonpath={.items[0].metadata.name}",
+        ]
+    ]
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_kubernetes_summary_prints_no_port_forward_without_a_router_service(
+    monkeypatch, capsys, returncode
+):
+    backend, _calls = _summary_backend(monkeypatch, stdout="", returncode=returncode)
+
+    backend._log_k8s_summary(8899)
+
+    out = capsys.readouterr().out
+    assert "Kubernetes deployment is ready" in out
+    assert "port-forward" not in out
+    assert "Local access" not in out
 
 
 class TestK8sChartResolution:

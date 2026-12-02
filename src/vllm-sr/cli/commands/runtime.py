@@ -788,6 +788,15 @@ def status(
 @click.option(
     "--context", default=None, help="kubectl / Helm context (kubernetes target only)"
 )
+@click.option(
+    "--max-log-requests",
+    type=click.IntRange(min=1),
+    default=None,
+    help=(
+        "Maximum number of log streams to follow at once; kubectl allows 5 "
+        "by default (kubernetes target only)"
+    ),
+)
 @_container_runtime_options
 @exit_with_logged_error(log, interrupt_message="\nLog streaming stopped")
 def logs(
@@ -796,6 +805,7 @@ def logs(
     target: str | None,
     namespace: str | None,
     context: str | None,
+    max_log_requests: int | None,
     container_runtime: str | None,
     runtime: str | None,
 ) -> None:
@@ -810,6 +820,7 @@ def logs(
         vllm-sr logs router -f
         vllm-sr logs router --target kubernetes     # Kubernetes logs
         vllm-sr logs router --target kubernetes -f  # Follow K8s logs
+        vllm-sr logs router --target kubernetes -f --max-log-requests 10  # More than five Pods
     """
     apply_container_runtime_override(
         resolve_container_runtime(
@@ -817,7 +828,7 @@ def logs(
         )
     )
     backend = _build_backend(target, namespace=namespace, context=context)
-    backend.logs(service, follow=follow)
+    backend.logs(service, follow=follow, max_log_requests=max_log_requests)
 
 
 @click.command()
