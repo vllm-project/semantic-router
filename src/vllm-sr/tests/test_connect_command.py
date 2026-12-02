@@ -1467,20 +1467,25 @@ def test_connect_starts_the_router_only_when_nothing_answers(tmp_path, monkeypat
     )
     started = []
 
-    def serve(config):
-        started.append(config)
+    def serve(config, image_pull_policy):
+        started.append((config, image_pull_policy))
 
     monkeypatch.setattr(
         importlib.import_module("cli.commands.runtime"),
         "serve",
-        click.Command("serve", params=[click.Option(["--config"])], callback=serve),
+        click.Command(
+            "serve",
+            params=[click.Option(["--config"]), click.Option(["--image-pull-policy"])],
+            callback=serve,
+        ),
     )
     args = ["connect", "claude-code", "--no-vsr", "--yes"]
     result = CliRunner().invoke(main, [*args, "--dry-run"])
     assert result.exit_code == 0, result.output
     assert (
         "Router: nothing answers at http://localhost:8899; would start it with"
-        " vllm-sr serve --config config.yaml." in result.output
+        " vllm-sr serve --config config.yaml --image-pull-policy ifnotpresent."
+        in result.output
     )
     # --no-serve, and a gateway named by --base-url, never start one
     for extra in (["--no-serve"], ["--base-url", "http://localhost:8899"]):
@@ -1489,11 +1494,11 @@ def test_connect_starts_the_router_only_when_nothing_answers(tmp_path, monkeypat
     assert started == []
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
-    assert started == ["config.yaml"]
+    assert started == [("config.yaml", "ifnotpresent")]
     # a Router that answers is left alone
     answering.append(True)
     assert CliRunner().invoke(main, ["connect", "codex", "--yes"]).exit_code == 0
-    assert started == ["config.yaml"]
+    assert started == [("config.yaml", "ifnotpresent")]
 
 
 def test_a_shell_api_key_stays_off_the_gateway_and_is_never_shown(
