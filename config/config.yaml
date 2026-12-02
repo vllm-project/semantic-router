@@ -406,10 +406,13 @@ recipes:
         # rule reads only what an agent's tools brought back. on_unscanned
         # decides a tool result the Router cannot read as text, such as an
         # image or a fetched PDF, when no keyword was found in the text read:
-        # match counts it as a match (strict); a keyword found counts regardless. Matched keywords are
-        # reported as the configured patterns, so a secret a tool read never
-        # reaches headers, logs or Router Replay. The full gitleaks-derived
-        # rule set is in fragments/signal/keyword/credentials.yaml.
+        # match counts it as a match (strict); a keyword found counts regardless.
+        # The x-vsr-trace header and Router Replay name a matched rule
+        # (keyword:<name>), and the matched keywords in logs are the configured
+        # patterns, not the text they matched; whether Replay stores the tool
+        # result itself is its own capture setting (capture_tool_results under
+        # raw prompt capture). The full gitleaks-derived rule set is in
+        # fragments/signal/keyword/credentials.yaml.
         - name: credential_cloud_keys
           description: Cloud provider access key ids in the output of an agent's tools.
           operator: OR

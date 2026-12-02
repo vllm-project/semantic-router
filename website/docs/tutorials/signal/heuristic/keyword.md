@@ -177,10 +177,12 @@ when no tool result holds text (strict for an `OR` or `AND` rule), and
 decides on the text it read and takes the unread tool result for clean). A
 `NOR` rule with no text to read does not match under `best_effort`.
 
-The matched keywords reported in the `x-vsr-matched-keywords` debug header,
-in Router Replay and in logs are the configured patterns, never the matched
-text, so a pattern written for a secret does not copy the secret into
-diagnostics.
+The `x-vsr-trace` debug header and Router Replay name a matched rule
+(`keyword:credential_cloud_keys`), and the matched keywords in logs are the
+configured patterns, never the matched text, so a pattern written for a
+secret does not copy the secret into the keyword diagnostics. Whether Router
+Replay stores the tool result itself is its own capture setting
+(`capture_tool_results` under raw prompt capture), not the rule's.
 
 [`credentials.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/credentials.yaml)
 carries three ready-made rules, `credential_cloud_keys`,

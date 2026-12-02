@@ -283,8 +283,7 @@ func evaluateCredDataFile(credDataDir, file string, fileRows []credDataRow, kc *
 				result.truePositive[name]++
 				result.fileTruePositive[name] = true
 			} else if len(result.falsePositiveSamples) < 3 {
-				result.falsePositiveSamples = append(result.falsePositiveSamples,
-					fmt.Sprintf("%s %s:%d %q", name, file, span.start, truncateForReport(lineOf(content, span.start), 100)))
+				result.falsePositiveSamples = append(result.falsePositiveSamples, fmt.Sprintf("%s %s:%d", name, file, span.start))
 			}
 		}
 	}
@@ -498,7 +497,9 @@ func scanNegativeCorpus(t *testing.T, kc *KeywordClassifier, patterns map[string
 			for _, re := range patterns[match.RuleName] {
 				if loc := re.FindStringIndex(content); loc != nil {
 					span := lineSpanOf(content, loc[0], loc[1])
-					hits = append(hits, fmt.Sprintf("%s %s:%d %q", match.RuleName, path, span.start, truncateForReport(lineOf(content, span.start), 100)))
+					// The rule name, the file and the line only: the corpus may hold local files, and the
+					// matched line could copy a real credential into the test output.
+					hits = append(hits, fmt.Sprintf("%s %s:%d", match.RuleName, path, span.start))
 					break
 				}
 			}
@@ -516,12 +517,4 @@ func ratio(num, den int) string {
 		return "n/a"
 	}
 	return fmt.Sprintf("%.1f%%", 100*float64(num)/float64(den))
-}
-
-func truncateForReport(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
 }
