@@ -77,13 +77,17 @@ func (framer *sseFramer) Push(chunk []byte) ([][]byte, error) {
 			break
 		}
 		if end > framer.limit {
-			return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "sse_frame_limit", "SSE frame is too large", nil)
+			// Keep the frames this read already accepted so a coalesced read
+			// loses nothing a split read would have delivered.
+			return frames, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "sse_frame_limit", "SSE frame is too large", nil)
 		}
 		frames = append(frames, append([]byte(nil), framer.buffer[:end]...))
 		framer.buffer = append(framer.buffer[:0], framer.buffer[end:]...)
 	}
 	if len(framer.buffer) > framer.limit {
-		return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "sse_frame_limit", "unfinished SSE frame is too large", nil)
+		// An unfinished oversized frame still fails the read, but the
+		// accepted frames ahead of it keep flowing.
+		return frames, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "sse_frame_limit", "unfinished SSE frame is too large", nil)
 	}
 	return frames, nil
 }
