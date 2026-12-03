@@ -320,3 +320,25 @@ func TestNextRungMovesOneRungAtATime(t *testing.T) {
 		}
 	}
 }
+
+// A step alone on its rung fails over only to the neighbouring models that
+// can serve the request: a model of the nearest rung the request cannot
+// reach is left out, and the next one in order takes its place.
+func TestALoneStepFailsOverOnlyToNeighboursThatServe(t *testing.T) {
+	small := config.ModelRef{Model: "small", Rung: 0}
+	midA := config.ModelRef{Model: "mid-a", Rung: 1}
+	midB := config.ModelRef{Model: "mid-b", Rung: 1}
+	move := retentionMove{direction: -1, to: small, rung: []config.ModelRef{small}, failover: []config.ModelRef{midA, midB}}
+
+	candidates := move.candidates([]config.ModelRef{small, midB})
+	models := make([]string, len(candidates))
+	for index, ref := range candidates {
+		models[index] = ref.Model
+	}
+	if !slices.Equal(models, []string{"small", "mid-b"}) {
+		t.Fatalf("failover of a lone step = %v, want [small mid-b]", models)
+	}
+	if got := move.candidates([]config.ModelRef{midA, midB}); len(got) != 0 {
+		t.Fatalf("a rung whose step cannot serve the request has candidates %v", got)
+	}
+}
