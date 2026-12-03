@@ -59,6 +59,8 @@ import { fetchInsightsJSON, insightsUnavailableReason } from './insightsPageApi'
 import type { InsightsListResponse } from './insightsPageTypes'
 import { listPublicModels, buildStartChecklist, type ReplayFacts } from './startSupport'
 import { StartChecklistCard } from './StartChecklist'
+import { configuredDecisionTransport } from './decisionModelSupport'
+import { useDecisionObservations } from './useDecisionObservations'
 import { useInstanceDeployment } from './useInstanceDeployment'
 import { createVisibilityAwareRequest } from './visibilityAwareRequest'
 
@@ -180,6 +182,9 @@ const DashboardPage = () => {
   const inventory = useDashboardObservation<ModelRuntimeInventory>(
     '/api/router/api/v1/inventory/model-runtime',
   )
+  const decisionObservations = useDecisionObservations(
+    configuredDecisionTransport(config).provider === 'systemone',
+  )
   const rangeReplay: ReplayFacts | null = traffic.unavailable
     ? { state: 'unavailable', count: 0, reason: traffic.unavailable }
     : traffic.rows.length
@@ -252,7 +257,9 @@ const DashboardPage = () => {
     statusFailed,
     config,
     replay: rangeReplay ?? latestReplay,
-    decisionModel: config ? decisionModelHealth(config, inventory.data, status?.models) : null,
+    decisionModel: config
+      ? decisionModelHealth(config, inventory.data, status?.models, decisionObservations.data)
+      : null,
     now,
   })
   const unhealthy = status?.services.filter((service) => !service.healthy) ?? []
@@ -410,6 +417,7 @@ const DashboardPage = () => {
                 loading={loading}
                 inventory={inventory.data}
                 routerModels={status?.models}
+                decisionObservations={decisionObservations.data}
                 onConfigure={() => navigate('/models/decision')}
                 onViewAll={() => navigate('/routing/recipes?tab=recipes')}
                 className="xl:col-span-2"
