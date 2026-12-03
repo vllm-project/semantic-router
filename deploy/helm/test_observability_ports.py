@@ -68,7 +68,9 @@ def datasource_url(docs: list[dict]) -> str:
 
 class ObservabilityPortsTest(unittest.TestCase):
     def assert_clients_match_services(self, docs: list[dict]) -> None:
-        prometheus = f"http://{PROMETHEUS_SERVICE}:{service_port(docs, PROMETHEUS_SERVICE)}"
+        prometheus = (
+            f"http://{PROMETHEUS_SERVICE}:{service_port(docs, PROMETHEUS_SERVICE)}"
+        )
         grafana = f"http://{GRAFANA_SERVICE}:{service_port(docs, GRAFANA_SERVICE)}"
         env = dashboard_env(docs)
         self.assertEqual(env["TARGET_PROMETHEUS_URL"], prometheus)
