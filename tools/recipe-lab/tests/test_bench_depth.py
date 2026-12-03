@@ -250,7 +250,7 @@ def test_successful_direct_backend_must_also_be_eligible_in_sr(
 
 
 def test_fast_ineligible_case_between_cutoffs_stays_protected(study, capsys):
-    args, state, manifest, dest = study
+    args, state, manifest, _dest = study
     manifest["cases"] = [{"id": "movable"}, {"id": "ineligible"}, {"id": "guarded"}]
     state["scores"] = {"movable": 0.62, "ineligible": 0.75, "guarded": 0.90}
     state["fast_solved"] = {"movable"}
