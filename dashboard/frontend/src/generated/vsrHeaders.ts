@@ -217,6 +217,9 @@ export const X_VSR_DEBUG = 'x-vsr-debug'
 /** The requesting user's credential the authenticator attaches; only an upstream with `auth.credential: delegated` receives its value, under its own auth header, and `delegated_credential.header` names another header. Surface: internal. */
 export const X_VSR_DELEGATED_CREDENTIAL = 'x-vsr-delegated-credential'
 
+/** Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing. Surface: control. */
+export const X_VSR_EARLY_HINTS = 'x-vsr-early-hints'
+
 /** In-process request authentication; the Router drops it from every client request. Surface: internal. */
 export const X_VSR_INTERNAL_AUTH = 'x-vsr-internal-auth'
 
