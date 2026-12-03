@@ -20,6 +20,8 @@ ROUTER_TLS = {
     "tls_cert_path": "/etc/redis-tls/tls.crt",
     "tls_key_path": "/etc/redis-tls/tls.key",
 }
+# Highest standalone DB index the Router accepts.
+MAX_REDIS_DB = 15
 
 
 def render(
@@ -69,7 +71,7 @@ def router_rejects(redis: dict) -> str | None:
             return "redis cluster only supports db 0"
     elif not redis.get("address") and not redis.get("config_path"):
         return "address is required for standalone Redis"
-    if not 0 <= redis.get("db", 0) <= 15:
+    if not 0 <= redis.get("db", 0) <= MAX_REDIS_DB:
         return "invalid DB number"
     if redis.get("tls_enabled") and not (
         redis.get("tls_cert_path") and redis.get("tls_key_path")
@@ -119,7 +121,7 @@ def values(redis: dict | None = None, response_api_config: dict | None = None) -
 
 
 class ResponseAPIRedisTest(unittest.TestCase):
-    def assertRouterAccepts(self, redis: dict) -> None:
+    def assert_router_accepts(self, redis: dict) -> None:
         self.assertIsNone(router_rejects(redis), redis)
 
     def test_bundled_redis_gets_the_release_service_address(self):
@@ -127,7 +129,7 @@ class ResponseAPIRedisTest(unittest.TestCase):
         self.assertEqual(redis["address"], BUNDLED_ADDRESS)
         self.assertEqual(redis["db"], 0)
         self.assertNotIn("password", redis)
-        self.assertRouterAccepts(redis)
+        self.assert_router_accepts(redis)
 
     def test_bundled_address_follows_the_subchart_service_name_and_port(self):
         cases = (
@@ -195,7 +197,7 @@ class ResponseAPIRedisTest(unittest.TestCase):
         self.assertEqual(redis["address"], "redis.shared.svc:6380")
         self.assertEqual(redis["db"], 2)
         self.assertEqual(redis["password"], "secret")
-        self.assertRouterAccepts(redis)
+        self.assert_router_accepts(redis)
 
     def test_tls_without_router_tls_settings_fails_early(self):
         # TLS Redis turns off the plaintext listener, so a Router config without
@@ -210,9 +212,11 @@ class ResponseAPIRedisTest(unittest.TestCase):
                 "response-api-redis": BUNDLED_TLS,
             },
         ):
-            with self.subTest(case=case):
-                with self.assertRaisesRegex(AssertionError, "no client TLS settings"):
-                    response_api(case)
+            with (
+                self.subTest(case=case),
+                self.assertRaisesRegex(AssertionError, "no client TLS settings"),
+            ):
+                response_api(case)
 
     def test_tls_with_router_tls_settings_renders(self):
         redis = response_api(
@@ -221,7 +225,7 @@ class ResponseAPIRedisTest(unittest.TestCase):
         self.assertEqual(redis["address"], BUNDLED_ADDRESS)
         for key, value in ROUTER_TLS.items():
             self.assertEqual(redis[key], value)
-        self.assertRouterAccepts(redis)
+        self.assert_router_accepts(redis)
 
     def test_bundled_tls_is_ignored_for_an_external_host(self):
         case = {
@@ -231,7 +235,7 @@ class ResponseAPIRedisTest(unittest.TestCase):
         redis = response_api(case)["redis"]
         self.assertEqual(redis["address"], "redis.shared.svc:6379")
         self.assertNotIn("tls_enabled", redis)
-        self.assertRouterAccepts(redis)
+        self.assert_router_accepts(redis)
 
     def test_bundled_tls_redis_and_router_config_agree(self):
         archive = bundled_redis_chart()
@@ -270,7 +274,7 @@ class ResponseAPIRedisTest(unittest.TestCase):
             )
             for key, value in ROUTER_TLS.items():
                 self.assertEqual(redis[key], value)
-            self.assertRouterAccepts(redis)
+            self.assert_router_accepts(redis)
 
     def test_an_explicit_endpoint_is_kept_as_written(self):
         for explicit in (
