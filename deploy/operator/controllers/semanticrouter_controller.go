@@ -107,6 +107,7 @@ func (r *SemanticRouterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(r.routersForKServePredictorService)).
+		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(r.routersForLlamaStackService)).
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&corev1.PersistentVolumeClaim{}).

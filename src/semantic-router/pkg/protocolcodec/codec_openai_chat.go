@@ -444,7 +444,7 @@ func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotoc
 	if _, err := validateChatMessageEnvelope(wire); err != nil {
 		return llmprotocol.Message{}, err
 	}
-	contents, err := decodeChatResponseMessageContent(wire.Content)
+	contents, err := decodeChatResponseMessageContent(wire.Content, policy)
 	if err != nil {
 		return llmprotocol.Message{}, err
 	}
@@ -595,18 +595,24 @@ func decodeChatRequestMessageContent(
 	return contents, nil
 }
 
-func decodeChatResponseMessageContent(raw json.RawMessage) ([]llmprotocol.Content, error) {
-	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+const invalidChatResponseContentMessage = "Chat Completions response content must be a string, null, or Mistral thinking/text blocks"
+
+func decodeChatResponseMessageContent(raw json.RawMessage, policy llmprotocol.Policy) ([]llmprotocol.Content, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if json.Unmarshal(trimmed, &text) == nil {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
+	}
+	if hasJSONArrayEnvelope(trimmed) {
+		return decodeChatMistralResponseContent(trimmed, policy)
 	}
 	return nil, llmprotocol.NewError(
 		llmprotocol.ErrorUpstreamUnavailable,
 		"invalid_response_content",
-		"Chat Completions response content must be a string or null",
+		invalidChatResponseContentMessage,
 		nil,
 	)
 }

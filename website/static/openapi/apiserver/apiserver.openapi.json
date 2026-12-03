@@ -511,6 +511,12 @@
                   "type": "string"
                 }
               },
+              "x-vsr-config-tag": {
+                "description": "Operator-chosen tag (top-level `tag`) of the document the serving configuration snapshot was compiled from; omitted when it sets none.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "x-vsr-config-version": {
                 "description": "Version of the configuration snapshot that serves; it can trail the persisted document while an update activates or after one is rejected.",
                 "schema": {
@@ -2625,6 +2631,9 @@
                       "type": "string"
                     },
                     "active_runtime_hash": {
+                      "type": "string"
+                    },
+                    "active_tag": {
                       "type": "string"
                     },
                     "active_version": {
@@ -20009,6 +20018,9 @@
                           "decision_tier": {
                             "type": "integer"
                           },
+                          "disposition": {
+                            "type": "string"
+                          },
                           "duration_ms": {
                             "type": "integer"
                           },
@@ -21578,6 +21590,45 @@
                               "decision_tier": {
                                 "type": "integer"
                               },
+                              "final_admission": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "context_window": {
+                                    "type": "integer"
+                                  },
+                                  "excluded_candidates": {
+                                    "type": "integer"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "prompt_token_bound": {
+                                    "type": "integer"
+                                  },
+                                  "prompt_tokens": {
+                                    "type": "integer"
+                                  },
+                                  "request_part": {
+                                    "type": "string"
+                                  },
+                                  "reserved_output_tokens": {
+                                    "nullable": true,
+                                    "type": "integer"
+                                  },
+                                  "source": {
+                                    "type": "string"
+                                  },
+                                  "verdict": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model",
+                                  "source",
+                                  "verdict"
+                                ]
+                              },
                               "fusion_quorum": {
                                 "nullable": true,
                                 "type": "object",
@@ -22335,6 +22386,13 @@
                               "session_reason": {
                                 "type": "string"
                               },
+                              "signal_deployments": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
                               "signal_errors": {
                                 "nullable": true,
                                 "type": "object",
@@ -22362,6 +22420,9 @@
                           },
                           "session_name": {
                             "type": "string"
+                          },
+                          "session_name_from_prompt": {
+                            "type": "boolean"
                           },
                           "session_policy": {
                             "nullable": true,
@@ -22548,6 +22609,13 @@
                               },
                               "flow": {
                                 "type": "string"
+                              },
+                              "offered_tools": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               },
                               "stage": {
                                 "type": "string"
@@ -23628,7 +23696,13 @@
                             "priced_records": {
                               "type": "integer"
                             },
+                            "refused_records": {
+                              "type": "integer"
+                            },
                             "router_calls": {
+                              "type": "integer"
+                            },
+                            "unanswered_records": {
                               "type": "integer"
                             },
                             "unpriced_reasons": {
@@ -23650,6 +23724,8 @@
                             "partly_priced_records",
                             "unpriced_records",
                             "looper_hop_records",
+                            "refused_records",
+                            "unanswered_records",
                             "list_price_records",
                             "caller_login_records",
                             "router_calls",
@@ -25349,8 +25425,8 @@
     },
     "/api/v1/observability/replays/models": {
       "get": {
-        "summary": "List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id",
-        "description": "List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id",
+        "summary": "List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id, else its configured name where two models would read alike",
+        "description": "List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id, else its configured name where two models would read alike",
         "operationId": "get_api_v1_observability_replays_models",
         "tags": [
           "observability"
@@ -25699,6 +25775,20 @@
                           "model": {
                             "type": "string"
                           },
+                          "offered_tools_added": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "offered_tools_removed": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
                           "outcomes": {
                             "nullable": true,
                             "type": "array",
@@ -25746,6 +25836,9 @@
                             }
                           },
                           "previous_model": {
+                            "type": "string"
+                          },
+                          "pricing_source": {
                             "type": "string"
                           },
                           "prompt_tokens": {
@@ -25837,6 +25930,47 @@
                           "timestamp": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "tool_calls": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "arguments": {
+                                  "type": "string"
+                                },
+                                "client_ms": {
+                                  "nullable": true,
+                                  "type": "integer"
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "requested_at": {
+                                  "nullable": true,
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "returned_at": {
+                                  "nullable": true,
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "status": {
+                                  "type": "string"
+                                },
+                                "summary": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "name"
+                              ]
+                            }
                           },
                           "tool_failures": {
                             "type": "integer"
@@ -25939,10 +26073,26 @@
                                   "type": "string"
                                 }
                               },
+                              "offered_tools": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
                               "parent": {
                                 "type": "string"
                               },
+                              "return_status": {
+                                "type": "string"
+                              },
+                              "returned_to_record_id": {
+                                "type": "string"
+                              },
                               "spawned_after_record_id": {
+                                "type": "string"
+                              },
+                              "task": {
                                 "type": "string"
                               },
                               "type": {
@@ -26675,10 +26825,26 @@
                                     "type": "string"
                                   }
                                 },
+                                "offered_tools": {
+                                  "nullable": true,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
                                 "parent": {
                                   "type": "string"
                                 },
+                                "return_status": {
+                                  "type": "string"
+                                },
+                                "returned_to_record_id": {
+                                  "type": "string"
+                                },
                                 "spawned_after_record_id": {
+                                  "type": "string"
+                                },
+                                "task": {
                                   "type": "string"
                                 },
                                 "type": {
@@ -27857,6 +28023,9 @@
                     },
                     "decision_tier": {
                       "type": "integer"
+                    },
+                    "disposition": {
+                      "type": "string"
                     },
                     "duration_ms": {
                       "type": "integer"
@@ -29427,6 +29596,45 @@
                         "decision_tier": {
                           "type": "integer"
                         },
+                        "final_admission": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "context_window": {
+                              "type": "integer"
+                            },
+                            "excluded_candidates": {
+                              "type": "integer"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "prompt_token_bound": {
+                              "type": "integer"
+                            },
+                            "prompt_tokens": {
+                              "type": "integer"
+                            },
+                            "request_part": {
+                              "type": "string"
+                            },
+                            "reserved_output_tokens": {
+                              "nullable": true,
+                              "type": "integer"
+                            },
+                            "source": {
+                              "type": "string"
+                            },
+                            "verdict": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "source",
+                            "verdict"
+                          ]
+                        },
                         "fusion_quorum": {
                           "nullable": true,
                           "type": "object",
@@ -30184,6 +30392,13 @@
                         "session_reason": {
                           "type": "string"
                         },
+                        "signal_deployments": {
+                          "nullable": true,
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
                         "signal_errors": {
                           "nullable": true,
                           "type": "object",
@@ -30211,6 +30426,9 @@
                     },
                     "session_name": {
                       "type": "string"
+                    },
+                    "session_name_from_prompt": {
+                      "type": "boolean"
                     },
                     "session_policy": {
                       "nullable": true,
@@ -30397,6 +30615,13 @@
                         },
                         "flow": {
                           "type": "string"
+                        },
+                        "offered_tools": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         },
                         "stage": {
                           "type": "string"

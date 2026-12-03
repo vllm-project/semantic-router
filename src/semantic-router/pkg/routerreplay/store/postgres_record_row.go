@@ -239,7 +239,7 @@ func (record postgresInsertRecord) args() []interface{} {
 		record.providerCacheJSON,
 		record.record.PromptOriginalBytes,
 		emptyStringSQL(record.record.PromptOriginalSHA256),
-		emptyStringSQL(record.record.RequestKind),
+		emptyStringSQL(string(record.record.RequestKind)),
 		record.reviewJSON,
 		emptyStringSQL(reviewStatus(record.record.Review)),
 		emptyStringSQL(record.record.Review.Outcome()),
