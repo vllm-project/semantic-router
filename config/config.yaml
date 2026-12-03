@@ -257,6 +257,9 @@ providers:
       # Request capabilities the backends reject, as vLLM rejects min_p and
       # logit_bias under speculative decoding: the Router sends this model
       # requests without those fields and reports each in x-vsr-warnings.
+      # sampling_seed, sampling_top_k, sampling_penalties and
+      # repetition_penalty are declared the same way; a sampling control the
+      # model's API cannot carry is left out without a declaration.
       # developer_role, for a model that drops developer messages as DeepSeek V4
       # does, sends them to it as system messages instead.
       unsupported_capabilities: [sampling_min_p, sampling_logit_bias]
