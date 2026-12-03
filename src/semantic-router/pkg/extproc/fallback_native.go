@@ -258,6 +258,7 @@ func (f *sessionFallback) failedAttempt(outcome routing.Outcome) fallback.Attemp
 			format = f.current.dispatch.targetFormat
 		}
 		f.session.router.noteLengthRefusal(f.session.ctx, &attempt, format, body)
+		noteEscalationFailure(f.session.ctx, &attempt, body)
 	}
 	if f.current != nil {
 		attempt.ErrorMessage = string(body)
