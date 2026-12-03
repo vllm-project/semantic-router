@@ -137,16 +137,7 @@ func (r *OpenAIRouter) planRetentionMove(
 			return retentionMove{}, "provider_state"
 		}
 	}
-	for _, ref := range decision.ModelRefs {
-		if ref.Rung != move.to {
-			continue
-		}
-		if selection.CandidateIdentity(ref) == selection.CandidateIdentity(*listed) {
-			move.rung = slices.Insert(move.rung, 0, ref)
-		} else {
-			move.rung = append(move.rung, ref)
-		}
-	}
+	move.rung = ladderRung(decision.ModelRefs, move.to, *listed)
 	selected := ctx.VSRSelectedDecision
 	ctx.VSRSelectedDecision = decision
 	servable := r.eligibleLearningModelRefs(move.rung, ctx)
@@ -175,6 +166,23 @@ func ladderTarget(refs []config.ModelRef, from int, move string) int {
 		return rungs[position-1]
 	}
 	return from
+}
+
+// ladderRung is the models refs place on rung, in their order, with the one
+// that is first leading.
+func ladderRung(refs []config.ModelRef, rung int, first config.ModelRef) []config.ModelRef {
+	var models []config.ModelRef
+	for _, ref := range refs {
+		if ref.Rung != rung {
+			continue
+		}
+		if selection.CandidateIdentity(ref) == selection.CandidateIdentity(first) {
+			models = slices.Insert(models, 0, ref)
+		} else {
+			models = append(models, ref)
+		}
+	}
+	return models
 }
 
 // rungCandidates narrows a move decision's eligible candidates to its rung,

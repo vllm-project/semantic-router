@@ -156,7 +156,8 @@ global:
 
 开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
 
-- **不调用决策模型。** 该轮次的请求阶段信号和决策的算法都不会运行。决策的插件、模型的回退和响应阶段守卫照常运行。
+- **不调用决策模型。** 该轮次的请求阶段信号和决策的算法都不会运行。决策的插件和响应阶段守卫照常运行。
+- **在被保持模型的梯级上回退。** 在 [`retention.move`](../decision/retention#move-along-a-ladder) 阶梯上，被保持的轮次只故障转移到被保持模型所在梯级上的其他模型，与 `keep` 相同，从不沿阶梯向上或向下；没有阶梯的决策故障转移到它的其他模型。作答的回退只服务该轮次：键仍然保持被保持的模型，下一个工具轮次会先尝试它。
 - **新的指令就是新的决策。** 用户消息为新的请求照常评估，其决策可以与上一个不同。
 - **可追踪。** Replay 和 `x-vsr-trace` 记录 `action=hold_decision`，原因为 `tool_loop_continuation`，路由的选择方法为 `hold_decision`。
 
