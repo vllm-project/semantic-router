@@ -188,6 +188,14 @@
       "model_runtime vllm-sr/Decision-2.0-Kai-0.6B@cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764 auto replicas=0"
     ]
   },
+  "config/fragments/signal/systemone/pace.yaml": {
+    "signals": {
+      "default/systemone.pace": "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
+    },
+    "started": [
+      "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
+    ]
+  },
   "config/fragments/signal/systemone/preference.yaml": {
     "signals": {
       "default/systemone.preference": "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"

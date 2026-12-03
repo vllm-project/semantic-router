@@ -260,10 +260,10 @@ func validateCanonicalContract(canonical *CanonicalConfig) error {
 
 func validateReasoningEffortPolicy(path, policy string) error {
 	switch policy {
-	case "", ReasoningEffortAlways, ReasoningEffortWhenClientUnset:
+	case "", ReasoningEffortAlways, ReasoningEffortWhenClientUnset, ReasoningEffortNever:
 		return nil
 	default:
-		return fmt.Errorf("%s must be %s or %s, got %q", path, ReasoningEffortAlways, ReasoningEffortWhenClientUnset, policy)
+		return fmt.Errorf("%s must be %s, %s or %s, got %q", path, ReasoningEffortAlways, ReasoningEffortWhenClientUnset, ReasoningEffortNever, policy)
 	}
 }
 

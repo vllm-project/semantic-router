@@ -117,16 +117,17 @@ effort 必须由家族列出，并且被该 Model 的每个 Provider 绑定允�
 ```yaml
 providers:
   defaults:
-    reasoning_effort_policy: always # 默认值；或 when_client_unset
+    reasoning_effort_policy: always # 默认值；或 when_client_unset、never
 entrypoints:
   - model_names: [vllm-sr/own-effort]
     recipe: default
     reasoning_effort_policy: when_client_unset
 ```
 
-- **哪些算设置了 effort。** Chat 的 `reasoning_effort` 或 `chat_template_kwargs.reasoning_effort`、Responses 的 `reasoning.effort`、Messages 的 `output_config.effort`，或思考预算（Messages 的 `thinking.budget_tokens`、Chat 的 `reasoning_budget_tokens`）。
+- **哪些算设置了 effort。** Chat 的 `reasoning_effort` 或 `chat_template_kwargs.reasoning_effort`、Responses 的 `reasoning.effort`、Messages 的 `output_config.effort`、思考预算（Messages 的 `thinking.budget_tokens`、Chat 的 `reasoning_budget_tokens`），或关闭思考（Messages 的 `thinking.type: disabled`）。
 - **`always`（默认）。** 每个请求都使用决策的推理设置，客户端的 effort 被替换。
 - **`when_client_unset`。** 客户端设置了 effort 的请求带着客户端发来的推理设置到达模型，其他请求使用决策的设置。回退候选遵循同样的规则。
+- **`never`。** 每个请求都带着客户端发来的推理设置到达模型，与没有推理家族的模型一样：不使用决策的推理设置，不按家族级别截断，越过阶梯两端也不调整 effort。需要保持现有透传行为的路由，可以与使用推理家族的其他路由共用同一批模型。
 - **入口的策略**对发往其模型名称的请求替换 `providers.defaults` 中的策略。
 - **模型接受的 effort。** 请求保留的客户端 effort 若未被模型家族列出，会改为该家族低于它的最高级别；没有更低的级别时改为最低级别，因为模型可能拒绝它不支持的 effort：列出 `low` 和 `medium` 的模型收到 `high` 时得到 `medium`。决策的 effort 必须是其模型家族列出的级别。
 - **可观测。** `x-vsr-trace` 的 `reasoning` 成员写明请求发送时的 effort 及其来源，例如 `on;effort=high;source=route` 或 `on;effort=low;source=client`；Router Replay 记录该 effort。
@@ -144,7 +145,20 @@ retention:
   move: up
 ```
 
-从第一级 `move: up` 时仍是 Claude Sonnet，并以 `high` 发送请求：会话持有同一模型，不计为模型切换，保留其提示缓存，protection 记录这次移动。下一次 `move: up` 才到 Claude Opus。
+从第一级 `move: up` 时仍是 Claude Sonnet，并以 `high` 发送请求：会话持有同一模型，不计为模型切换，保留其提示缓存，protection 记录这次移动。下一次 `move: up` 才到 Claude Opus；越过最高一级后，Opus 继续升到其家族接受的下一级 effort。`move: down` 先降低 effort 再换模型，`move: next_model` 直接换到下一个模型，keep 让模型保持会话持有的 effort；参见[沿阶梯移动](../tutorials/decision/retention#move-along-a-ladder)。
+
+## 查看请求使用的 effort {#see-the-effort-a-request-ran-at}
+
+每个响应都写明其模型收到的 effort，Router 还报告提供方用量统计的推理 token：
+
+| 位置 | 内容 |
+| --- | --- |
+| `x-vsr-selected-reasoning-effort` | 请求发往所选模型时的 effort，例如 `high` |
+| `x-vsr-ladder-move` | 在 Router Learning protection 下，请求沿阶梯做了什么：`effort_up`、`effort_down`、`model_up`、`model_down`、`keep`、`end`、`hold` 或 `fresh` |
+| `x-vsr-reasoning-tokens` | 缓冲响应中用于推理的输出 token：OpenAI 的 `completion_tokens_details.reasoning_tokens` 或 `output_tokens_details.reasoning_tokens`，Anthropic 的 `output_tokens_details.thinking_tokens` |
+| Router Replay | `reasoning_effort`、`reasoning_effort_source`（`route` 或 `client`）、`ladder_move` 和 `cost_accounting.reasoning_tokens` |
+
+流式响应的客户端从流的用量中读取推理 token（在其格式携带时）。
 
 ## 经网关发送 effort {#send-the-effort-through-a-gateway}
 

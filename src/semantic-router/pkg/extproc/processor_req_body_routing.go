@@ -312,6 +312,9 @@ func (r *OpenAIRouter) applyDispatchDecision(
 }
 
 func (r *OpenAIRouter) applyDispatchReasoning(request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) bool {
+	if r.passesReasoningThrough(ctx) {
+		return false
+	}
 	if r.keepsClientEffort(ctx) {
 		keepClientReasoning(ctx)
 		return r.keepClientEffort(request, dispatch.effectiveBackendModel())

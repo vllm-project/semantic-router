@@ -24,6 +24,7 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 		}
 		sessiontelemetry.RecordSessionServedModel(owner.SessionID, owner.SelectedModel, candidate.ref.Model, candidate.ref)
 	}
+	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = candidate.dispatch.reasoningMode, candidate.dispatch.reasoningEffort
 	recorder := r.responseGuardReplayRecorder(ctx)
 	if recorder == nil {
 		return

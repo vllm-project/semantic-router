@@ -17,7 +17,7 @@ func (r *OpenAIRouter) applyCandidateReasoning(
 	dispatch *providerDispatch,
 	useReasoning bool,
 ) {
-	if r.getModelReasoningFamily(dispatch.effectiveBackendModel()) == nil {
+	if r.getModelReasoningFamily(dispatch.effectiveBackendModel()) == nil || r.passesReasoningThrough(ctx) {
 		return
 	}
 	if r.keepsClientEffort(ctx) {

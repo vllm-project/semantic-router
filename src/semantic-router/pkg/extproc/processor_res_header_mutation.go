@@ -75,13 +75,34 @@ func (builder *responseHeaderMutationBuilder) addConfigVersion(ctx *RequestConte
 }
 
 // addPublicRoutingHeaders adds the routing facts of the public set: the
-// recipe, decision and model the Router selected, and the replay-id entry
-// point. Each is omitted when the request has none.
+// recipe, decision and model the Router selected, the effort it sent the
+// model, the move it made along the decision's ladder, and the replay-id
+// entry point. Each is omitted when the request has none.
 func (builder *responseHeaderMutationBuilder) addPublicRoutingHeaders(ctx *RequestContext) {
 	builder.addString(headers.VSRSelectedRecipe, string(ctx.Routing.RecipeName()))
 	builder.addString(headers.VSRSelectedDecision, ctx.VSRSelectedDecisionName)
 	builder.addString(headers.VSRSelectedModel, ctx.VSRSelectedModel)
+	builder.addString(headers.VSRSelectedReasoningEffort, ctx.dispatchReasoningEffort)
+	builder.addString(headers.VSRLadderMove, requestLadderMove(ctx))
 	builder.addString(headers.RouterReplayID, ctx.RouterReplayID)
+}
+
+// requestLadderMove is what the request did along its decision's ladder
+// under Router Learning protection: the move or hold that routed it, else
+// keep where protection kept the held model and fresh where the decision
+// chose; empty for a request protection did not route to a model.
+func requestLadderMove(ctx *RequestContext) string {
+	if ctx.ladderMove != "" {
+		return ctx.ladderMove
+	}
+	policy, ok := ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+	switch {
+	case !ok || ctx.VSRSelectedDecision == nil || ctx.VSRSelectedModel == "":
+		return ""
+	case policy.Action == routerLearningActionHoldCurrent:
+		return headers.LadderMoveKeep
+	}
+	return headers.LadderMoveFresh
 }
 
 // addWarnings encodes the response_guard codes and the protocol diagnostics

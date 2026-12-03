@@ -192,7 +192,8 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 	}
 	// A release asks for a fresh decision, so neither the session scope's
 	// held-model shortcut nor rescue evidence applies to it. A decision that
-	// keeps the current model is that fresh decision, and keeps it.
+	// keeps the current model is that fresh decision, and keeps it; a
+	// retention move to another step is not held back by the shortcut.
 	var rescue routerLearningDecision
 	if !release.honored {
 		var rescued bool
@@ -201,9 +202,11 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 			return rescue, nil
 		}
 	}
-	if protected, ok := heldModelProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity, release.honored, retentionKeepsCurrentModel(input.ctx)); ok {
-		attachRejectedRescue(protected, rescue.selectionResult)
-		return r.protectionDecisionFromResult(input, learningCtx, protected, preflight, proposal), nil
+	if !input.ctx.movesStep() {
+		if protected, ok := heldModelProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity, release.honored, retentionKeepsCurrentModel(input.ctx)); ok {
+			attachRejectedRescue(protected, rescue.selectionResult)
+			return r.protectionDecisionFromResult(input, learningCtx, protected, preflight, proposal), nil
+		}
 	}
 
 	result, err := r.selectProtectionResultForContext(selectionRequestContext(input.ctx), preflight.config, baseResult, learningCtx, input.ctx)

@@ -116,8 +116,8 @@ func TestReasoningEffortPolicyAndTransportAreValidated(t *testing.T) {
 	for name, tc := range map[string]struct {
 		defaults, transport, entrypoint, want string
 	}{
-		"policy":            {"    reasoning_effort_policy: sometimes\n", "", "", "providers.defaults.reasoning_effort_policy must be always or when_client_unset"},
-		"entrypoint policy": {"", "", "    reasoning_effort_policy: sometimes\n", "entrypoints[0].reasoning_effort_policy must be always or when_client_unset"},
+		"policy":            {"    reasoning_effort_policy: sometimes\n", "", "", "providers.defaults.reasoning_effort_policy must be always, when_client_unset or never"},
+		"entrypoint policy": {"", "", "    reasoning_effort_policy: sometimes\n", "entrypoints[0].reasoning_effort_policy must be always, when_client_unset or never"},
 		"transport":         {"", "          reasoning_transport: carrier_pigeon\n", "", `backend_refs[0]: provider profile reasoning_transport "carrier_pigeon" is unsupported`},
 	} {
 		if _, err := ParseYAMLBytes(reasoningEffortGatewayYAML(tc.defaults, tc.transport, tc.entrypoint)); err == nil || !strings.Contains(err.Error(), tc.want) {

@@ -308,7 +308,7 @@ export interface EntrypointConfig {
   /** Replaces global.router.allow_lossy_translation for this entrypoint; [] accepts no loss. */
   allow_lossy_translation?: string[]
   /** Replaces providers.defaults.reasoning_effort_policy for this entrypoint. */
-  reasoning_effort_policy?: 'always' | 'when_client_unset'
+  reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
   model_names: string[]
   recipe: string
   api?: 'chat' | 'systemone'
