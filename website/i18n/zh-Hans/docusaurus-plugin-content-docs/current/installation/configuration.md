@@ -3,7 +3,7 @@ is_mtpe: false
 title: 配置
 description: 理解 canonical v0.5 YAML 文档，以及 providers、配方、entrypoints、服务和密钥应放在哪里。
 translation:
-  source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
+  source_commit: "474b8b30d50e598774fd25e700dfe52104130dcc"
   source_file: "docs/installation/configuration.md"
   outdated: false
 ---
@@ -55,8 +55,11 @@ global:
 | --- | --- | --- |
 | `timeout` | 整个调用的时长，包括流式响应；它同时限制停滞的流。`0s` 取消这两个限制。若只想取消某个模型的调用时长限制，请为该模型设置 `total_timeout: 0s`。 | `300s` |
 | `api_keys` | listener 要求的客户端 API key。 | 无 |
+| `api_key_files` | 仅所有者可读的文件绝对路径，每个文件保存一个额外的客户端 key，每次加载都会读取。standalone 模式会读取它们；`--gateway extproc` 会拒绝。见[将凭据排除在配置之外](security-hardening.md#keep-credentials-out-of-configuration)。 | 无 |
 | `apis` | listener 提供的 API，按 API 名称：`chat_completions`、`responses`、`messages`、`images` 和 `systemone`（`openai` 和 `anthropic` 是 `chat_completions` 和 `messages` 的别名）。其他 API 路径返回 `404`，`detail` 中写明 listener。`systemone` 由 standalone 模式提供；`--gateway extproc` 拒绝提供它的 listener。 | 四个 LLM API，不含 `systemone` |
+| `apis.<api>.prefix` | API 同时对外提供的路径根，正如 AI Gateway 注册某个 provider 的端点：在 `messages` 上设置 `prefix: /anthropic` 时，`/anthropic/v1/messages` 和 `/anthropic/v1/messages/count_tokens` 也按 `/v1/messages` 提供。API 自身的路径仍然可用，上游请求从不携带该前缀。只接受路径段，需带前导斜杠且没有尾随斜杠。 | 无 |
 | `apis.<api>.models` | 某个 API 只接受的请求模型。 | 该类全部模型 |
+| `apis.<api>.unserved_models` | `chat_completions`、`responses` 和 `messages` 如何处理它们不接受、或 Router 不提供的模型请求：`{policy: reject}` 返回 `403 model_not_allowed` 或 `404 model_not_found`；`{policy: route, route_to: <model>}` 会像请求里写了 `route_to` 一样路由，其中 `route_to` 是该 API 中指向某个 entrypoint 的模型。Replay 记录在 `requested_model` 中保留客户端给出的名字，`x-vsr-trace` 同样在 `requested_model` 中。standalone 模式会应用；`--gateway extproc` 会拒绝。见 [Model names the harness picks itself](agent-harness.md#model-names-the-harness-picks-itself)。 | `reject` |
 | `apis.systemone.schema` | listener 对客户端使用的 System One schema：`vllm-sr/5.0`，或 `vllm-sr/4.0`（同时接受旧契约的全部请求形式）。见 [System One schema](../system-one/use/schemas.md)。 | `vllm-sr/5.0` |
 | `apis.systemone.max_deadline_ms` | System One 请求等待模型的最长时间。 | 10 分钟 |
 | `apis.systemone.vsr` | 指向该 listener 的 vSR 智能体插件的行为：`redact`、`shield`、`guard`、`check`、`escalate`、`router` 和 `router_turns` 的开关，以及 `router_goal`（`quality`、`balanced` 或 `save`）。listing（`GET /v1/systemone/models`）把它交给插件，这里设置的每个字段优先于插件自己的选项。Dashboard 在 Settings › Router settings › vSR agent plugins 中将每个字段编辑为 Default（省略）、On 或 Off。 | 插件自己的选项 |
@@ -66,7 +69,7 @@ global:
 ### Provider 与模型事实 {#providers-and-model-facts}
 
 - **事实。** 路由读取的模型事实放在模型的 `providers.models[]` 条目上。
-- **定价。** `providers.models[].pricing` 接受可选的大写三字母 `currency`，以及非负的 `prompt_per_1m`、`completion_per_1m`、`cached_input_per_1m` 和 `cache_write_per_1m` 费率。
+- **定价。** `providers.models[].pricing` 接受可选的大写三字母 `currency`，以及非负的 `prompt_per_1m`、`completion_per_1m`、`cached_input_per_1m`、`cache_write_per_1m` 和 `cache_write_1h_per_1m` 费率。
 - **后端格式。** [协议兼容性](protocol-compatibility)帮助你选择后端的 `api_format`。在 Docker、Helm、Operator 和 Dashboard 之间迁移绑定之前，请查看[后端目标兼容性](backend-target-compatibility)。
 
 ### Router 自己的模型 {#the-routers-own-models}
