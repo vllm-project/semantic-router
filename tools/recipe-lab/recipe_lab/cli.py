@@ -1614,6 +1614,11 @@ def cmd_run_route_replay(args: argparse.Namespace) -> int:
             cost_model=cost_model,
             strong_model=strong_model,
         )
+        if baseline.get("incomplete"):
+            _fail(
+                "route-replay baseline incomplete: "
+                + str(baseline.get("incomplete_reason") or "missing replay records")
+            )
         baseline_events = {
             "selection_failed": baseline["summary"]["selection_rejected"],
             "tool_loop_interrupted": baseline["summary"]["tool_loop_interrupted"],
@@ -1665,6 +1670,42 @@ def cmd_run_route_replay(args: argparse.Namespace) -> int:
             continue
         except (RunnerError, ContractError, OSError) as exc:
             _fail(f"route-replay evaluation failed for {candidate_path}: {exc}")
+        if result.get("incomplete"):
+            gate_status = {g.name: "incomplete" for g in result["gate_results"]}
+            ledger.append(
+                LedgerRecord(
+                    round=args.round,
+                    ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    candidate=entry,
+                    tier="route_replay",
+                    baseline_ref=spec.stack.baseline_ref if spec.stack else "unknown",
+                    metrics={},
+                    verdict="RANKED",
+                    dataset_hash=cases_hash,
+                    reasons=[str(result["incomplete_reason"]), *result["reasons"]],
+                    gates=gate_status,
+                    bench_refs=[],
+                    coverage_warning=True,
+                    notes="route-replay-incomplete="
+                    + json.dumps(
+                        {
+                            "missing_requests": result["missing_requests"],
+                            "duplicate_requests": result["duplicate_requests"],
+                            "missing_sessions": result["missing_sessions"],
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    status="incomplete",
+                )
+            )
+            appended.append(
+                entry.get("name") or Path(entry["ref"]).stem
+                if isinstance(entry, dict)
+                else str(entry)
+            )
+            print(f"[run] {candidate_path.name}: INCOMPLETE -> ledger", file=sys.stderr)
+            continue
         summary = result["summary"]
         gate_results = result["gate_results"]
         gate_status = {
@@ -2296,7 +2337,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
     """
     spec = _load_spec(args.spec)
     # B: frozen_test is quarantined; only the --final promotion verdict may
-    # cite it. Every other split goes through the normal A4 re-hash gate.
+    # cite it. M5: a transfer workload is final-verify only (the frozen_test
+    # rule applies to the whole workload).
     workload = spec.select_workload(getattr(args, "workload", None))
     workload.check_live_split(args.split, final=args.final)
     dataset_hash = spec.verify_workload(split=args.split, workload=workload.name)
@@ -2446,6 +2488,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             url=args.srbench_url,
             store=args.srbench_store,
             timeout_s=args.timeout,
+
         )
         # Z4: the replay-sourced stability gates judge the arms' own router
         # replay records, and the CLI is their only source - an agentic
@@ -2542,6 +2585,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             paired=result.get("paired"),
             # AG1: agentic continuity evidence for agentic workloads.
             agentic=result.get("agentic"),
+
             attribution_delta=None,
             verification={
                 "baseline": result["metrics"]["baseline"],
