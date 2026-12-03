@@ -434,7 +434,6 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Message:            fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
 			})
 		} else {
-			sr.Status.Phase = "Running"
 			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
 				ObservedGeneration: sr.Generation,
 				Type:               typeAvailableSemanticRouter,
@@ -442,11 +441,78 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Reason:             "AllReplicasReady",
 				Message:            "All replicas are ready",
 			})
-			meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			// Ready replicas can all belong to the previous revision, for
+			// example when a quota blocks the new Pod. Availability stays
+			// true, but the current generation has not rolled out yet.
+			if rollout := deploymentRolloutState(deployment); rollout != nil {
+				sr.Status.Phase = "Progressing"
+				meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+					ObservedGeneration: sr.Generation,
+					Type:               typeProgressingSemanticRouter,
+					Status:             rollout.status,
+					Reason:             rollout.reason,
+					Message:            rollout.message,
+				})
+			} else {
+				sr.Status.Phase = "Running"
+				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			}
 		}
 
 		return r.Status().Patch(ctx, sr, client.MergeFrom(baseSR))
 	})
+}
+
+// deploymentRollout describes a Deployment whose current revision has not
+// finished rolling out.
+type deploymentRollout struct {
+	status  metav1.ConditionStatus
+	reason  string
+	message string
+}
+
+// deploymentRolloutState applies the checks of kubectl rollout status to the
+// Deployment and returns nil once its current revision has fully rolled out.
+func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
+	if deployment.Generation > deployment.Status.ObservedGeneration {
+		return &deploymentRollout{
+			status:  metav1.ConditionTrue,
+			reason:  "RolloutInProgress",
+			message: "Waiting for the Deployment controller to observe the latest spec",
+		}
+	}
+	for _, c := range deployment.Status.Conditions {
+		if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" {
+			return &deploymentRollout{
+				status:  metav1.ConditionFalse,
+				reason:  "ProgressDeadlineExceeded",
+				message: c.Message,
+			}
+		}
+	}
+	status := deployment.Status
+	if deployment.Spec.Replicas != nil && status.UpdatedReplicas < *deployment.Spec.Replicas {
+		return &deploymentRollout{
+			status:  metav1.ConditionTrue,
+			reason:  "RolloutInProgress",
+			message: fmt.Sprintf("%d out of %d new replicas have been updated", status.UpdatedReplicas, *deployment.Spec.Replicas),
+		}
+	}
+	if status.Replicas > status.UpdatedReplicas {
+		return &deploymentRollout{
+			status:  metav1.ConditionTrue,
+			reason:  "RolloutInProgress",
+			message: fmt.Sprintf("%d old replicas are pending termination", status.Replicas-status.UpdatedReplicas),
+		}
+	}
+	if status.AvailableReplicas < status.UpdatedReplicas {
+		return &deploymentRollout{
+			status:  metav1.ConditionTrue,
+			reason:  "RolloutInProgress",
+			message: fmt.Sprintf("%d of %d updated replicas are available", status.AvailableReplicas, status.UpdatedReplicas),
+		}
+	}
+	return nil
 }
 
 func (r *SemanticRouterReconciler) finalizeSemanticRouter(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
