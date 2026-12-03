@@ -411,8 +411,10 @@ func TestUpdateStatus(t *testing.T) {
 			Namespace: "default",
 		},
 		Status: appsv1.DeploymentStatus{
-			Replicas:      2,
-			ReadyReplicas: 2,
+			Replicas:          2,
+			ReadyReplicas:     2,
+			UpdatedReplicas:   2,
+			AvailableReplicas: 2,
 		},
 	}
 
@@ -461,8 +463,10 @@ func TestUpdateStatusClearsStaleProgressingOnZeroReady(t *testing.T) {
 			Namespace: "default",
 		},
 		Status: appsv1.DeploymentStatus{
-			Replicas:      3,
-			ReadyReplicas: 1,
+			Replicas:          3,
+			ReadyReplicas:     1,
+			UpdatedReplicas:   3,
+			AvailableReplicas: 3,
 		},
 	}
 
