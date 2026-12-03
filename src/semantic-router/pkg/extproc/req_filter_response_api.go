@@ -101,6 +101,14 @@ type ResponseObjectState struct {
 	ProviderContextApplied bool
 }
 
+// CarriesWholeConversation reports whether the request carries its whole
+// conversation and keeps nothing at the Router, as Codex sends it: no
+// previous_response_id and store: false. Its turns are then tied together as
+// a Chat request's are, from the request itself, not by retained lineage.
+func (s *ResponseObjectState) CarriesWholeConversation() bool {
+	return s != nil && s.PreviousResponseID == "" && !s.ShouldStore
+}
+
 // prepareResponseObjectState derives object identity and optional retained history from
 // an already validated neutral request. Stateless POST generation remains
 // available without a store; an explicit previous_response_id fails closed if

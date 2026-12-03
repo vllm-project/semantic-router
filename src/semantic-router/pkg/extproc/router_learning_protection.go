@@ -570,25 +570,30 @@ func holdCurrentModelInResult(
 	return true
 }
 
-// protectionConversationID is the conversation id protection keys on and
-// whether the Router derived it: the configured conversation header, else,
-// under scope conversation and only beside a session id, the request's
-// conversation start. A session that sends no conversation header thus keeps
-// each of its conversations, such as an agent's main thread and its side
-// calls, under its own key instead of sharing one.
+// protectionConversationID is the conversation id protection keys on, the
+// header it came from and whether the Router derived it: the configured
+// conversation header, else, under scope conversation and only beside a
+// session id, the thread Codex names or the request's conversation start. A
+// session that sends no conversation header thus keeps each of its
+// conversations, such as an agent's main thread and its side calls, under its
+// own key instead of sharing one.
 func protectionConversationID(
 	ctx *RequestContext,
 	cfg config.RouterLearningProtectionConfig,
 	sessionID string,
-) (string, bool) {
-	if conversationID := strings.TrimSpace(headerValueCI(ctx, cfg.HeaderName("conversation"))); conversationID != "" {
-		return conversationID, false
+) (string, string, bool) {
+	header := cfg.HeaderName("conversation")
+	if conversationID := strings.TrimSpace(headerValueCI(ctx, header)); conversationID != "" {
+		return conversationID, header, false
 	}
 	if sessionID == "" || cfg.EffectiveScope() != config.RouterLearningScopeConversation {
-		return "", false
+		return "", header, false
+	}
+	if thread, threadHeader := codexConversationThread(ctx); thread != "" {
+		return thread, threadHeader, false
 	}
 	conversationID := ctx.conversationStart()
-	return conversationID, conversationID != ""
+	return conversationID, header, conversationID != ""
 }
 
 func (r *OpenAIRouter) protectionIdentity(
@@ -597,9 +602,8 @@ func (r *OpenAIRouter) protectionIdentity(
 ) (routerLearningIdentity, bool) {
 	scope := cfg.EffectiveScope()
 	sessionID, sessionHeader := protectionSessionID(ctx, cfg)
-	conversationHeader := cfg.HeaderName("conversation")
 	agentID, agentHeader := protectionAgentID(ctx, cfg)
-	conversationID, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
+	conversationID, conversationHeader, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
 	if sessionID == "" && scope == config.RouterLearningScopeConversation && conversationID != "" && !conversationDerived {
 		// A client that names its conversation and no session, such as a
 		// browser chat, holds that conversation as a session of its own.
