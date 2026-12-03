@@ -147,20 +147,30 @@ const BuilderPage: React.FC = () => {
   // The source differs from the last load, import, reset, or successful deploy snapshot.
   const unsaved = useDSLStore(selectHasUnsavedChanges)
 
-  const { serverReadonly, runtimeConfigWritable, isLoading: readonlyLoading } = useReadonly()
+  const {
+    serverReadonly: settingReadonly,
+    runtimeConfigWritable,
+    isLoading: readonlyLoading,
+  } = useReadonly()
+  // A newer Router's config loads without the fields this Dashboard does not
+  // know, so the editor stays read-only and no save drops them.
+  const unknownFields = useDSLStore((state) => state.activeUnknownFields)
+  const serverReadonly = settingReadonly || unknownFields.length > 0
   const { user } = useAuth()
   const hasDeployPermission = canDeployConfig(user)
   const deployDisabled =
     readonlyLoading || serverReadonly || !runtimeConfigWritable || !hasDeployPermission
   const deployDisabledReason = readonlyLoading
     ? 'Checking deploy permissions…'
-    : serverReadonly
+    : settingReadonly
       ? 'Deploy is disabled by the server-wide read-only policy'
-      : !runtimeConfigWritable
-        ? 'Deploy requires a writable runtime configuration mount'
-        : !hasDeployPermission
-          ? 'Deploy requires the config.deploy permission'
-          : undefined
+      : unknownFields.length > 0
+        ? 'Deploy is off: this configuration has fields this Dashboard does not know'
+        : !runtimeConfigWritable
+          ? 'Deploy requires a writable runtime configuration mount'
+          : !hasDeployPermission
+            ? 'Deploy requires the config.deploy permission'
+            : undefined
 
   const [params, setParams] = useSearchParams()
   const setParam = React.useCallback(
@@ -714,9 +724,11 @@ const BuilderPage: React.FC = () => {
             </span>
           }
           description={
-            serverReadonly
+            settingReadonly
               ? 'This Router configuration is managed elsewhere. Browse, search and validate it here; editing and deploying are off.'
-              : 'Edit routing as code or with forms, validate it with the compiler and deploy it as a new version.'
+              : serverReadonly
+                ? 'This configuration was written for a newer Router. Browse and validate it here; editing and deploying are off.'
+                : 'Edit routing as code or with forms, validate it with the compiler and deploy it as a new version.'
           }
           actions={
             <>
@@ -756,6 +768,22 @@ const BuilderPage: React.FC = () => {
           }
         />
 
+        {unknownFields.length > 0 ? (
+          <Alert tone="warning" title="Fields this Dashboard does not know" className="mb-4">
+            {unknownFields.length === 1
+              ? 'One field of this configuration is'
+              : `${unknownFields.length} fields of this configuration are`}{' '}
+            unknown to this Dashboard, likely written for a newer Router. The editor shows the rest
+            and stays read-only, so no save drops them:{' '}
+            <span className="font-mono text-xs">
+              {unknownFields
+                .slice(0, 3)
+                .map((field) => field.replace(/^unknown field /, ''))
+                .join('; ')}
+              {unknownFields.length > 3 ? `; and ${unknownFields.length - 3} more` : ''}
+            </span>
+          </Alert>
+        ) : null}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs">
           <EditorToolbar
             scopes={routingScopes}

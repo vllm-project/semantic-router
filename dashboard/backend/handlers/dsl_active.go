@@ -23,6 +23,10 @@ type activeDSLView struct {
 	editor.ParseASTResult
 	Source   activeDSLSource `json:"source"`
 	Readonly bool            `json:"readonly"`
+	// UnknownFields names the fields of a newer Router's config this
+	// Dashboard does not know: the view leaves them out and is read-only, so
+	// no save drops them.
+	UnknownFields []string `json:"unknown_fields,omitempty"`
 }
 
 // activeDSLCompiled is the compile of the active configuration's DSL, as the
@@ -61,11 +65,13 @@ func ActiveDSLHandler(configPath string, readonly bool) http.HandlerFunc {
 
 func activeDSLViewBuilder(readonly bool) func([]byte, activeDSLSource) any {
 	return func(yaml []byte, source activeDSLSource) any {
-		decompiled := editor.Decompile(string(yaml))
+		readable, unknown := readableRouterConfig(yaml)
+		viewReadonly := readonly || len(unknown) > 0
+		decompiled := editor.Decompile(string(readable))
 		if decompiled.Error != "" {
-			return activeDSLView{ParseASTResult: editor.ParseASTResult{Error: decompiled.Error}, Source: source, Readonly: readonly}
+			return activeDSLView{ParseASTResult: editor.ParseASTResult{Error: decompiled.Error}, Source: source, Readonly: viewReadonly, UnknownFields: unknown}
 		}
-		return activeDSLView{DSL: decompiled.DSL, ParseASTResult: editor.Parse(decompiled.DSL), Source: source, Readonly: readonly}
+		return activeDSLView{DSL: decompiled.DSL, ParseASTResult: editor.Parse(decompiled.DSL), Source: source, Readonly: viewReadonly, UnknownFields: unknown}
 	}
 }
 
@@ -73,7 +79,8 @@ func activeDSLViewBuilder(readonly bool) func([]byte, activeDSLSource) any {
 // DSL, for the editor's YAML view.
 func ActiveDSLCompiledHandler(configPath string, readonly bool) http.HandlerFunc {
 	return activeDSLHandler(configPath, readonly, "compiled", func(yaml []byte, source activeDSLSource) any {
-		decompiled := editor.Decompile(string(yaml))
+		readable, _ := readableRouterConfig(yaml)
+		decompiled := editor.Decompile(string(readable))
 		if decompiled.Error != "" {
 			return activeDSLCompiled{CompileResult: editor.CompileResult{Error: decompiled.Error}, Source: source}
 		}

@@ -143,7 +143,8 @@ func effectiveGlobalYAMLOf(data []byte) ([]byte, error) {
 	// A field this build does not know elsewhere in config.yaml, such as a
 	// newer Router's capability, must not hide the global view: the defaults
 	// merged with what config.yaml writes under global still describe it.
-	if parsed, parseErr := routerconfig.ParseYAMLBytesWithoutEnvExpansion(data); parseErr != nil {
+	readable, _ := readableRouterConfig(data)
+	if parsed, parseErr := routerconfig.ParseYAMLBytesWithoutEnvExpansion(readable); parseErr != nil {
 		log.Printf("Global config view: config.yaml did not parse, showing its written global block: %v", parseErr)
 	} else if canonical := routerconfig.CanonicalGlobalFromRouterConfig(parsed); canonical != nil {
 		global = canonical

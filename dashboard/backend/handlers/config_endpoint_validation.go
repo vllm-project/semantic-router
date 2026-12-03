@@ -121,7 +121,8 @@ func currentGlobalDefaults(configPath string) (*routerconfig.CanonicalGlobal, er
 // defaults.
 func globalDefaultsOf(configData []byte) *routerconfig.CanonicalGlobal {
 	defaults := routerconfig.DefaultCanonicalGlobal()
-	parsed, err := routerconfig.ParseYAMLBytesWithoutEnvExpansion(configData)
+	readable, _ := readableRouterConfig(configData)
+	parsed, err := routerconfig.ParseYAMLBytesWithoutEnvExpansion(readable)
 	if err != nil {
 		return &defaults
 	}

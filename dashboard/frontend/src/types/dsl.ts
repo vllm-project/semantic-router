@@ -247,6 +247,8 @@ export interface ActiveDSLView extends ParseASTResult {
   dsl: string
   source: ActiveDSLSource
   readonly: boolean
+  /** Fields of a newer Router's config this Dashboard does not know; the view leaves them out and is read-only. */
+  unknown_fields?: string[]
 }
 
 /** The compile of the active configuration's DSL. */

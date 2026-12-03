@@ -17,4 +17,11 @@ describe('Config Builder entry mode', () => {
     expect(source).toContain('!hasDeployPermission')
     expect(source).toContain('writable runtime configuration mount')
   })
+
+  it('keeps a newer Router config read-only and names the fields it does not know', () => {
+    const source = readFileSync(new URL('./BuilderPage.tsx', import.meta.url), 'utf8')
+
+    expect(source).toContain('settingReadonly || unknownFields.length > 0')
+    expect(source).toContain('Fields this Dashboard does not know')
+  })
 })
