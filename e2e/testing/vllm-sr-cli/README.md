@@ -60,7 +60,8 @@ the local image names used by the full integration suite.
 
 ### Kubernetes platform selection and taints
 
-The scheduling regression uses the real CLI, chart and standard Kubernetes
+The separately invoked `kubernetes/` suite stays outside the Docker Local Stack
+runner's required inventory. The scheduling regression uses the real CLI, chart and standard Kubernetes
 scheduler with synthetic Node inventory. It requires no GPU. Use a dedicated
 single-node kind cluster: the test cordons its real node and creates synthetic
 CPU/GPU Nodes, so no Router image is pulled or executed on them.
@@ -78,7 +79,7 @@ deploy/helm/fetch-dependencies.sh
 KUBERNETES_PLATFORM_TEST_KUBECONFIG=/tmp/sr-platform.kubeconfig \
 KUBERNETES_PLATFORM_TEST_CLUSTER=sr-platform \
 PYTHONPATH=src/vllm-sr python3 -m unittest discover \
-  -s e2e/testing/vllm-sr-cli -p test_integration_kubernetes_platform.py -v
+  -s e2e/testing/vllm-sr-cli/kubernetes -p test_platform_scheduling.py -v
 kind delete cluster --name sr-platform
 ```
 
