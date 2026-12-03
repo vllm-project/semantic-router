@@ -29,10 +29,18 @@ type ResponseStore interface {
 	// Returns ErrNotFound if the response doesn't exist.
 	DeleteResponse(ctx context.Context, responseID string) error
 
+	// DeleteResponseIf authorizes the origin of the live record and deletes only
+	// that record. An authorization error is returned intact.
+	DeleteResponseIf(ctx context.Context, responseID string, authorize func(responseapi.ResponseOrigin) error) error
+
 	// GetConversationChain retrieves all responses in a conversation chain
 	// starting from the given response ID and going back via previous_response_id.
 	// Returns responses in chronological order (oldest first).
 	GetConversationChain(ctx context.Context, responseID string) ([]*responseapi.StoredResponse, error)
+
+	// ReadAuthorizedChain checks each origin before following its parent link.
+	// A failed check returns the error without any history.
+	ReadAuthorizedChain(ctx context.Context, responseID string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, error)
 
 	// ListResponsesByConversation lists all responses for a conversation.
 	// Returns responses in chronological order.
