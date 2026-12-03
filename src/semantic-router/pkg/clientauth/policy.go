@@ -15,9 +15,9 @@ import (
 // Policy holds the keys each protected entrypoint name accepts, per API
 // namespace. A nil Policy protects nothing.
 type Policy struct {
-	protected map[name][]digest
-	// Non-nil only in entrypoints-only mode. An empty set admits no external targets.
-	explicit map[name]struct{}
+	protected       map[name][]digest
+	explicit        map[name]struct{}
+	entrypointsOnly bool
 }
 
 type name struct {
@@ -42,17 +42,12 @@ type Problem struct {
 // one Bearer token. Compile returns every Problem it finds, and a Policy only
 // when there is none.
 func Compile(entrypoints []config.EntrypointMapping, entrypointsOnly bool, lookup func(string) (string, bool)) (*Policy, []Problem) {
-	policy := &Policy{protected: make(map[name][]digest)}
-	if entrypointsOnly {
-		policy.explicit = make(map[name]struct{})
-	}
+	policy := &Policy{protected: make(map[name][]digest), explicit: make(map[name]struct{}), entrypointsOnly: entrypointsOnly}
 	var problems []Problem
 	for index, entrypoint := range entrypoints {
 		api := namespace(entrypoint.API)
-		if entrypointsOnly {
-			for _, model := range entrypoint.ModelNames {
-				policy.explicit[name{api: api, model: model}] = struct{}{}
-			}
+		for _, model := range entrypoint.ModelNames {
+			policy.explicit[name{api: api, model: model}] = struct{}{}
 		}
 		auth := entrypoint.ClientAuth
 		if auth == nil {
@@ -163,7 +158,7 @@ func (p *Policy) AnyRequired() bool {
 }
 
 // EntrypointsOnly reports whether a client must use an explicit entrypoint.
-func (p *Policy) EntrypointsOnly() bool { return p != nil && p.explicit != nil }
+func (p *Policy) EntrypointsOnly() bool { return p != nil && p.entrypointsOnly }
 
 // RequiresTarget reports whether forwarding an unparsed request could skip admission.
 // Unlike AnyRequired, this includes an explicit-only router with no client keys.
@@ -172,8 +167,13 @@ func (p *Policy) RequiresTarget() bool {
 }
 
 func (p *Policy) allowsTarget(api config.InferenceAPI, model string) bool {
-	if !p.EntrypointsOnly() {
-		return true
+	return !p.EntrypointsOnly() || p.IsExplicit(api, model)
+}
+
+// IsExplicit reports whether the configuration declares this exact alias in api.
+func (p *Policy) IsExplicit(api config.InferenceAPI, model string) bool {
+	if p == nil {
+		return false
 	}
 	_, ok := p.explicit[name{api: namespace(api), model: model}]
 	return ok
