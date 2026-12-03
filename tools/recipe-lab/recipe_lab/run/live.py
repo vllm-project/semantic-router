@@ -79,8 +79,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import abba
-from .contract import (
+from recipe_lab.core.contract import (
     Constraint,
     ContractError,
     CostBasis,
@@ -89,8 +88,9 @@ from .contract import (
     Gate,
     References,
 )
-from .srbench import SrbenchCli, extract_metric_values
-from .verdict import (
+from recipe_lab.eval import abba
+from recipe_lab.eval.srbench import SrbenchCli, extract_metric_values
+from recipe_lab.eval.verdict import (
     GuardResult,
     PairedStats,
     evaluate_verdict,

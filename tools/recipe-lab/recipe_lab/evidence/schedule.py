@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .loop_evidence import digest
+from recipe_lab.core.loop_evidence import digest
 
 
 def canonical(doc):

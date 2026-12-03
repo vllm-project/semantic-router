@@ -7,7 +7,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from .user_report import render_report
+from recipe_lab.report.user_report import render_report
 
 
 def _publish(path, data):

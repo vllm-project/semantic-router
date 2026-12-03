@@ -46,7 +46,7 @@ from typing import Any
 
 import yaml
 
-from . import API_VERSION
+from recipe_lab import API_VERSION
 
 DIRECTIONS = {"minimize", "maximize"}
 PROFILES = {"smoke", "quick", "standard"}
