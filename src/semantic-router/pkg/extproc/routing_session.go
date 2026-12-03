@@ -71,12 +71,13 @@ func (r *OpenAIRouter) newRoutingSession(ctx context.Context, release func()) *r
 		// Request bodies arrive whole, as Envoy delivers them in BUFFERED mode.
 		ctx: &RequestContext{
 			Headers: make(map[string]string), TraceContext: ctx, BufferedRequestBody: true,
-			ConfigVersion: r.configVersion.Load(),
+			ConfigVersion: r.configVersion.Load(), ConfigTag: r.loadConfigTag(),
 		},
 	}
 	if hop, ok := routing.HopFrom(ctx); ok {
 		session.ctx.Hop = &hop
 		session.ctx.replayRunParent = replayRunParentFrom(ctx)
+		session.ctx.entrypoint = hopEntrypointFrom(ctx)
 	} else {
 		// A hop's context derives from its client request's, so only a
 		// client request takes the listener's restriction.

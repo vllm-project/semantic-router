@@ -1001,6 +1001,7 @@ Route Claude Code's model calls through the gateway.
 | --- | --- |
 | `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
@@ -1035,6 +1036,7 @@ The default is what the Codex app reads, and the Codex CLI without --profile.
 | --- | --- |
 | `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
@@ -1067,6 +1069,7 @@ Route Pi's model calls through the gateway, as a provider in its models.json.
 | --- | --- |
 | `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
@@ -1660,7 +1663,7 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `-e, --engine` | Start without recipe routing; otherwise start Router mode. Default: false. |
 | `--config TEXT` | Path to the Router configuration.  [default: config.yaml] |
 | `--replace-active-config` | Replace this local Docker stack's active runtime config from --config, discarding Dashboard edits. Default: false. |
-| `--image TEXT` | Docker image to use (default: ghcr.io/vllm-project/semantic-router/vllm-sr:latest) |
+| `--image TEXT` | Docker image to use (default: ghcr.io/vllm-project/semantic-router/vllm-sr at this release's tag, or latest from a source checkout) |
 | `--router-image TEXT` | Docker image for the router container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |
 | `--envoy-image TEXT` | Docker image for the Envoy container (docker target with --gateway extproc; defaults to --image or VLLM_SR_IMAGE) |
 | `--dashboard-image TEXT` | Docker image for the dashboard container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |
