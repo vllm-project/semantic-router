@@ -161,12 +161,18 @@ const (
 	// replay record.
 	VSRWarnings = "x-vsr-warnings"
 
-	// VSRCost is the response's usage priced with the served model's configured
-	// pricing. Buffered responses only; omitted when the model has no pricing.
+	// VSRCost is the response's cost: the provider's own charge when its
+	// usage reports one, else the usage priced with the served model's
+	// configured pricing. Buffered responses only; omitted when neither is
+	// known.
 	VSRCost = "x-vsr-cost"
 
 	// VSRCostCurrency is the currency of VSRCost. Example: "USD"
 	VSRCostCurrency = "x-vsr-cost-currency"
+
+	// VSRCostSource says where VSRCost came from: billed, the provider's
+	// charge, or priced, the usage at the model's pricing.
+	VSRCostSource = "x-vsr-cost-source"
 
 	// VSRBudgetRemaining is what the tightest spend budget the request
 	// belongs to has left, in global.services.budgets.currency: after the

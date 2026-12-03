@@ -208,11 +208,12 @@ func TestOfficialUsageFieldInventoriesAreClosed(t *testing.T) {
 				"prompt_tokens_details", "total_tokens",
 			),
 			// xAI, Groq and OpenRouter accounting fields on their Chat endpoints,
-			// plus DeepSeek prompt cache token extensions.
+			// DeepSeek prompt cache token extensions, and the charge a gateway
+			// that bills per call reports.
 			extensions: fields(
 				"completion_time", "cost", "cost_details", "cost_in_usd_ticks", "is_byok", "num_sources_used",
 				"prompt_cache_hit_tokens", "prompt_cache_miss_tokens",
-				"prompt_time", "queue_time", "server_tool_use", "service_tier", "total_time",
+				"prompt_time", "queue_time", "server_tool_use", "service_tier", "total_cost", "total_time",
 			),
 		},
 		{
@@ -222,6 +223,7 @@ func TestOfficialUsageFieldInventoriesAreClosed(t *testing.T) {
 				"compute_units", "input_tokens", "input_tokens_details", "output_tokens",
 				"output_tokens_details", "total_tokens",
 			),
+			extensions: fields("total_cost"),
 		},
 		{
 			name: "Anthropic Messages",
@@ -231,6 +233,7 @@ func TestOfficialUsageFieldInventoriesAreClosed(t *testing.T) {
 				"input_tokens", "iterations", "output_tokens", "output_tokens_details", "server_tool_use", "service_tier",
 				"speed",
 			),
+			extensions: fields("total_cost"),
 		},
 	}
 
