@@ -28,11 +28,15 @@ def render(values: dict) -> subprocess.CompletedProcess[str]:
         )
 
 
-def dashboard(target_port: int | str | None = None) -> dict:
-    values: dict = {"dashboard": {"enabled": True}}
+def dashboard(target_port: int | str | None = None, **settings: object) -> dict:
+    values: dict = {"dashboard": {"enabled": True, **settings}}
     if target_port is not None:
         values["dashboard"]["service"] = {"targetPort": target_port}
     return values
+
+
+def port_env(value: str) -> dict:
+    return {"name": "DASHBOARD_PORT", "value": value}
 
 
 class DashboardPortTest(unittest.TestCase):
@@ -50,13 +54,23 @@ class DashboardPortTest(unittest.TestCase):
         return deployment["spec"]["template"]["spec"]["containers"][0]
 
     def listen_port(self, container: dict) -> int:
-        """The port the stock image's backend binds: DASHBOARD_PORT, else 8700."""
-        env = {entry["name"]: entry.get("value") for entry in container["env"]}
-        return int(env.get("DASHBOARD_PORT", DEFAULT_PORT))
+        """The port the stock image's backend binds.
+
+        Its DASHBOARD_PORT is the explicit env entry, which outranks envFrom,
+        and the image falls back to 8700 without one.
+        """
+        values = [
+            entry.get("value")
+            for entry in container["env"]
+            if entry["name"] == "DASHBOARD_PORT"
+        ]
+        self.assertLessEqual(len(values), 1, "DASHBOARD_PORT is set more than once")
+        return int(values[0]) if values else DEFAULT_PORT
 
     def assert_ports_agree(self, objects: dict, port: int) -> None:
         container = self.container(objects)
         self.assertEqual(self.listen_port(container), port)
+        self.assertIn(port_env(str(port)), container["env"])
         self.assertEqual(
             container["ports"],
             [{"containerPort": port, "name": "http", "protocol": "TCP"}],
@@ -68,13 +82,10 @@ class DashboardPortTest(unittest.TestCase):
             [entry["targetPort"] for entry in service["spec"]["ports"]], [port]
         )
 
-    def test_default_port_sets_no_env(self) -> None:
-        objects = self.objects(dashboard())
-        names = [entry["name"] for entry in self.container(objects)["env"]]
-        self.assertNotIn("DASHBOARD_PORT", names)
-        self.assert_ports_agree(objects, DEFAULT_PORT)
+    def test_default_port_is_passed_to_the_backend(self) -> None:
+        self.assert_ports_agree(self.objects(dashboard()), DEFAULT_PORT)
 
-    def test_explicit_default_port_sets_no_env(self) -> None:
+    def test_explicit_default_port_renders_like_the_default(self) -> None:
         self.assertEqual(
             self.container(self.objects(dashboard(DEFAULT_PORT))),
             self.container(self.objects(dashboard())),
@@ -87,6 +98,22 @@ class DashboardPortTest(unittest.TestCase):
 
     def test_target_port_given_as_a_string(self) -> None:
         self.assert_ports_agree(self.objects(dashboard("9700")), 9700)
+
+    def test_extra_env_cannot_move_the_port(self) -> None:
+        """Images before #7705 ignored DASHBOARD_PORT, so a release may set it."""
+        other = {"name": "LOG_LEVEL", "value": "debug"}
+        for target_port, stale in ((None, "9700"), (9700, "8700")):
+            with self.subTest(target_port=target_port, extra_env=stale):
+                values = dashboard(target_port, extraEnv=[port_env(stale), other])
+                objects = self.objects(values)
+                self.assert_ports_agree(objects, int(target_port or DEFAULT_PORT))
+                self.assertIn(other, self.container(objects)["env"])
+
+    def test_env_from_cannot_move_the_port(self) -> None:
+        source = {"configMapRef": {"name": "dashboard-overrides"}}
+        objects = self.objects(dashboard(envFrom=[source]))
+        self.assert_ports_agree(objects, DEFAULT_PORT)
+        self.assertIn(source, self.container(objects)["envFrom"])
 
     def test_image_reads_the_port_from_the_environment(self) -> None:
         """The chart's env only works while the image leaves -port unset."""

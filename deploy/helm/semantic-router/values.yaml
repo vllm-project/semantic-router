@@ -642,7 +642,7 @@ dashboard:
     type: ClusterIP
     # -- Dashboard service port
     port: 8700
-    # -- Port the Dashboard container listens on, passed to the image as DASHBOARD_PORT
+    # -- Port the Dashboard container listens on, always passed to the image as DASHBOARD_PORT (a DASHBOARD_PORT in extraEnv is ignored)
     targetPort: 8700
   resources:
     limits:

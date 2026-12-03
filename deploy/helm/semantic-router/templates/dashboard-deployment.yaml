@@ -58,12 +58,11 @@ spec:
           name: http
           protocol: TCP
         env:
-        {{- if ne (int .Values.dashboard.service.targetPort) 8700 }}
-        # The image's backend listens on DASHBOARD_PORT, 8700 when unset, so
-        # the Service and the probes reach it on the target port (#7705).
+        # The image's backend listens on DASHBOARD_PORT, so the Service and the
+        # probes reach it on the target port (#7705). An explicit env entry
+        # outranks envFrom, and extraEnv cannot set it below.
         - name: DASHBOARD_PORT
           value: {{ .Values.dashboard.service.targetPort | quote }}
-        {{- end }}
         - name: DASHBOARD_CONFIG_DIR
           value: {{ .Values.dashboard.persistence.mountPath | quote }}
         # Lets the config write/deploy handlers patch this ConfigMap through
@@ -131,7 +130,15 @@ spec:
         - name: TARGET_JAEGER_URL
           value: "http://{{ .Release.Name }}-jaeger:16686"
         {{- end }}
-        {{- with .Values.dashboard.extraEnv }}
+        {{- /* DASHBOARD_PORT follows dashboard.service.targetPort. Images before
+        #7705 ignored a DASHBOARD_PORT set here, so dropping it keeps the port. */}}
+        {{- $extraEnv := list }}
+        {{- range .Values.dashboard.extraEnv }}
+        {{- if ne (toString .name) "DASHBOARD_PORT" }}
+        {{- $extraEnv = append $extraEnv . }}
+        {{- end }}
+        {{- end }}
+        {{- with $extraEnv }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
         envFrom:
