@@ -34,6 +34,8 @@ image:
   pullPolicy: IfNotPresent
   # -- Image tag (overrides the image tag whose default is the chart appVersion)
   tag: ""
+  # -- Full sha256 image digest. When set, the chart uses repository@digest instead of a tag.
+  digest: ""
 # -- Image pull secrets for private registries
 imagePullSecrets: []
 # -- Override the name of the chart
@@ -164,7 +166,7 @@ safetyGuards:
   # request-time local state. Disable only when accepting replica-local learning
   # divergence or when routing traffic with sticky sessions.
   rejectMultiReplicaLocalLearningState: true
-  # -- Require versioned Router and Dashboard image tags. Enabled by make helm-prod.
+  # -- Require non-latest Router and Dashboard image tags or sha256 digests. Enabled by make helm-prod.
   requirePinnedImages: false
 
 observability:
@@ -584,6 +586,8 @@ dashboard:
     repository: ghcr.io/vllm-project/semantic-router/dashboard
     # -- Dashboard image tag (defaults to the chart appVersion)
     tag: ""
+    # -- Full sha256 Dashboard image digest. When set, the chart uses repository@digest instead of a tag.
+    digest: ""
     # -- Dashboard image pull policy
     pullPolicy: IfNotPresent
   # -- Run dashboard in read-only mode

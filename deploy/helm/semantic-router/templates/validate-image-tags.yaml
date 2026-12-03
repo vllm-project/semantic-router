@@ -1,9 +1,22 @@
-{{- if get (.Values.safetyGuards | default dict) "requirePinnedImages" -}}
-{{- $tags := dict "image.tag" (.Values.image.tag | default .Chart.AppVersion) "dashboard.image.tag" (.Values.dashboard.image.tag | default .Chart.AppVersion) -}}
-{{- range $field, $value := $tags -}}
-{{- $tag := toString ($value | default "") -}}
-{{- if or (eq (lower $tag) "latest") (not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" $tag)) -}}
-{{- fail (printf "production requires pinned Router and Dashboard image tags (%s resolves to %q); set both with HELM_SET_VALUES=image.tag=<router-version>,dashboard.image.tag=<dashboard-version> or use a versioned release chart" $field $tag) -}}
+{{- $requirePinned := get (.Values.safetyGuards | default dict) "requirePinnedImages" -}}
+{{- $images := dict "image" .Values.image "dashboard.image" .Values.dashboard.image -}}
+{{- range $field, $image := $images -}}
+{{- $repository := toString ($image.repository | default "") -}}
+{{- $tag := toString ($image.tag | default "") -}}
+{{- $digest := toString ($image.digest | default "") -}}
+{{- if contains "@" $repository -}}
+{{- fail (printf "%s.repository must omit the digest; set %s.digest instead" $field $field) -}}
+{{- end -}}
+{{- if and $digest $tag -}}
+{{- fail (printf "%s.digest cannot be set with %s.tag" $field $field) -}}
+{{- end -}}
+{{- if and $digest (not (regexMatch "^sha256:[a-f0-9]{64}$" $digest)) -}}
+{{- fail (printf "%s.digest must be sha256 followed by 64 lowercase hex characters" $field) -}}
+{{- end -}}
+{{- if and $requirePinned (not $digest) -}}
+{{- $effectiveTag := toString ($tag | default $.Chart.AppVersion) -}}
+{{- if or (eq (lower $effectiveTag) "latest") (not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" $effectiveTag)) -}}
+{{- fail (printf "production requires pinned Router and Dashboard image tags or digests (%s.tag resolves to %q); set both image tags or digests, or use a versioned release chart" $field $effectiveTag) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

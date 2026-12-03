@@ -26,6 +26,17 @@
         }
       }
     },
+    "image": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^$|^sha256:[a-f0-9]{64}$",
+          "description": "Full sha256 image digest; empty uses the effective image tag."
+        }
+      }
+    },
     "replicaCount": {
       "type": "integer",
       "minimum": 0,
@@ -142,7 +153,7 @@
         },
         "requirePinnedImages": {
           "type": "boolean",
-          "description": "Require effective Router and Dashboard image tags to be valid tags other than latest."
+          "description": "Require effective Router and Dashboard images to use a valid non-latest tag or sha256 digest."
         }
       }
     },
@@ -270,6 +281,17 @@
       "type": "object",
       "additionalProperties": true,
       "properties": {
+        "image": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "digest": {
+              "type": "string",
+              "pattern": "^$|^sha256:[a-f0-9]{64}$",
+              "description": "Full sha256 Dashboard image digest; empty uses the effective image tag."
+            }
+          }
+        },
         "enabled": {
           "type": "boolean"
         },
