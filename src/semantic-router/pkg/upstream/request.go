@@ -8,6 +8,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
+	"time"
 
 	"golang.org/x/net/http/httpguts"
 
@@ -39,6 +40,8 @@ type Request struct {
 	// Policy, when set, overrides the cluster's policy for this call, above
 	// Reliability.
 	Policy *Policy
+	// ResponseStartDeadline limits the whole retry loop until a response is ready to commit.
+	ResponseStartDeadline time.Time
 }
 
 // keptFromProviders never reach a model backend (headers.KeptFromProviders):
