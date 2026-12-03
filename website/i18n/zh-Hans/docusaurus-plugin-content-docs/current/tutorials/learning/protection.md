@@ -141,7 +141,7 @@ protection:
 
 释放的效果：
 
-- **被拒绝：** 当前的保持不变，间隔不会被消耗。原因作为 `protocol` 成员出现在 `x-vsr-warnings` 中，位于所有翻译警告之后，且不计入 `llm_translation_lossy_total`。由于它排在最后，当该请求头在 4 KB 上限处被截断时，它会先于任何翻译警告被省略，并计入 `truncated;count=N`；Replay 仍会记录释放原因。
+- **被拒绝：** 当前的保持不变，间隔不会被消耗。原因作为 `protocol` 成员出现在 `x-vsr-warnings` 中，位于所有翻译警告之后，且不计入 `llm_translation_lossy_total`。由于它排在最后，当该请求头在 4 KB 上限处被截断时，它会先于任何翻译警告被省略，并计入 `truncated;count=N`。防护评估了该请求时，Replay 会记录原因。
 - **被接受：** 跳过“保持模型”的捷径和救援。硬性的候选资格仍然适用，Replay 记录 `release_switch`，以及之前和选中的模型。
 - **被接受但选中同一模型：** 当配方再次选出被保持的模型时，间隔仍会被消耗，Replay 记录 `hold_current`，原因为 `release_kept_current`。
 - **启用了进度门控时：** 它的证据、冷却和振荡规则不会抑制释放；间隔取代了它们，门控追踪记录 `bypassed_by_release`。
