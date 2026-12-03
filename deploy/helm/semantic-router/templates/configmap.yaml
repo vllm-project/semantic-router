@@ -57,9 +57,6 @@
 {{- if and $responseRedisValues.password (not (get $responseRedis "password")) -}}
 {{- $_ := set $responseRedis "password" $responseRedisValues.password -}}
 {{- end -}}
-{{- if and (dig "tls" "enabled" false $responseRedisValues) (not (hasKey $responseRedis "tls_enabled")) -}}
-{{- $_ := set $responseRedis "tls_enabled" true -}}
-{{- end -}}
 {{- end -}}
 {{- $_ := set $responseAPI "redis" $responseRedis -}}
 {{- end -}}
