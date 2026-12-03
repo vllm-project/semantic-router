@@ -32,7 +32,7 @@ func TestOfficialRequestFieldInventoriesAreClosed(t *testing.T) {
 				"stream_options", "temperature", "tool_choice", "tools", "top_logprobs", "top_p", "user",
 				"verbosity", "web_search_options",
 			),
-			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "top_k", "min_p", "repetition_penalty", "cache_salt"),
+			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "reasoning_display", "top_k", "min_p", "repetition_penalty", "cache_salt"),
 		},
 		{
 			name: "OpenAI Responses",
@@ -95,7 +95,7 @@ func TestOfficialRequestFieldDispositionsAreClosed(t *testing.T) {
 				"prediction", "prompt_cache_options", "prompt_cache_retention",
 				"safety_identifier", "service_tier", "top_logprobs", "verbosity", "web_search_options",
 			),
-			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "top_k", "min_p", "repetition_penalty", "cache_salt"),
+			extensions: fields("chat_template_kwargs", "reasoning_budget_tokens", "reasoning_display", "top_k", "min_p", "repetition_penalty", "cache_salt"),
 			transport:  fields("stream_options"),
 		},
 		{

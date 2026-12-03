@@ -53,6 +53,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return projected, nil, err
 	}
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
+	projected = projectReasoningDisplay(projected, target)
 	projected = r.projectControlTokens(projected, model)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model)
@@ -106,6 +107,18 @@ func (r *OpenAIRouter) projectUnsupportedReasoningBudget(
 	}
 	projected, diagnostics := llmprotocol.ProjectUnsupportedReasoningBudget(request, target)
 	return projected, diagnostics, nil
+}
+
+// projectReasoningDisplay leaves out a reasoning display the backend's
+// protocol cannot carry: a display is a preference, applied where a model can
+// show its reasoning and never a reason to pass a model over.
+func projectReasoningDisplay(request llmprotocol.Request, target llmprotocol.WireFormat) llmprotocol.Request {
+	if request.ReasoningDisplay == "" || target == llmprotocol.AnthropicMessagesV1 {
+		return request
+	}
+	request.ReasoningDisplay = ""
+	request.Generation++
+	return request
 }
 
 // providerTypeForModel resolves the provider selected by the same primary

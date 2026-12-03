@@ -231,7 +231,7 @@ func TestValidateRequestReasoningModesAreUnambiguous(t *testing.T) {
 
 func TestValidateRequestReasoningDisplayIsModeScoped(t *testing.T) {
 	limits := DefaultPolicy().Limits
-	for _, mode := range []ReasoningMode{ReasoningModeEnabled, ReasoningModeAdaptive} {
+	for _, mode := range []ReasoningMode{"", ReasoningModeEnabled, ReasoningModeAdaptive} {
 		for _, display := range []string{"summarized", "omitted", "updates"} {
 			request := validSemanticRequest()
 			request.ReasoningMode = mode
@@ -248,9 +248,6 @@ func TestValidateRequestReasoningDisplayIsModeScoped(t *testing.T) {
 		"unknown display": func(request *Request) {
 			request.ReasoningMode = ReasoningModeAdaptive
 			request.ReasoningDisplay = "verbose"
-		},
-		"display without reasoning": func(request *Request) {
-			request.ReasoningDisplay = "omitted"
 		},
 		"display with disabled reasoning": func(request *Request) {
 			request.ReasoningMode = ReasoningModeDisabled
