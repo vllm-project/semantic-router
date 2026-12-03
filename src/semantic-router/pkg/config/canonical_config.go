@@ -206,6 +206,7 @@ func normalizeCanonicalConfig(canonical *CanonicalConfig, skipExternalAssets boo
 	}
 	cfg.DefaultBackendTLS = cloneProviderDefaultsTLS(canonical.Providers.Defaults.TLS)
 	cfg.ReasoningMinOutputTokens = canonical.Providers.Defaults.ReasoningMinOutputTokens
+	cfg.ReasoningEffortPolicy = canonical.Providers.Defaults.ReasoningEffortPolicy
 	cfg.EffectiveModelRegistry = effective
 	cfg.Evaluation = cloneCanonicalEvaluation(canonical.Evaluation)
 	cfg.Tag = canonical.Tag
@@ -251,7 +252,19 @@ func validateCanonicalContract(canonical *CanonicalConfig) error {
 	if canonical.Providers.Defaults.ReasoningMinOutputTokens < 0 {
 		return fmt.Errorf("providers.defaults.reasoning_min_output_tokens must not be negative")
 	}
+	if err := validateReasoningEffortPolicy("providers.defaults.reasoning_effort_policy", canonical.Providers.Defaults.ReasoningEffortPolicy); err != nil {
+		return err
+	}
 	return validateCanonicalDefaultModel(canonical.Providers, aliases, cards)
+}
+
+func validateReasoningEffortPolicy(path, policy string) error {
+	switch policy {
+	case "", ReasoningEffortAlways, ReasoningEffortWhenClientUnset:
+		return nil
+	default:
+		return fmt.Errorf("%s must be %s or %s, got %q", path, ReasoningEffortAlways, ReasoningEffortWhenClientUnset, policy)
+	}
 }
 
 // validateCanonicalDelegatedBackends checks every backend_ref whose auth is

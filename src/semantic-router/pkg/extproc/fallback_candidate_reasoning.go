@@ -20,6 +20,10 @@ func (r *OpenAIRouter) applyCandidateReasoning(
 	if r.getModelReasoningFamily(dispatch.effectiveBackendModel()) == nil {
 		return
 	}
+	if r.keepsClientEffort(ctx) {
+		r.keepClientEffort(request, dispatch.effectiveBackendModel())
+		return
+	}
 	if !useReasoning {
 		request.ReasoningEffort, request.ReasoningMode, request.ReasoningBudgetTokens = "", "", nil
 		return

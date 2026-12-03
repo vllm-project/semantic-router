@@ -97,6 +97,8 @@ export function normalizeModelBackendRefs(value: unknown): BackendRefEntry[] {
         normalized.api_key = entry.api_key.trim()
       const tls = backendRefTLS(entry.tls)
       if (tls) normalized.tls = tls
+      if (typeof entry.reasoning_transport === 'string' && entry.reasoning_transport.trim())
+        normalized.reasoning_transport = entry.reasoning_transport.trim()
       return normalized
     })
 }

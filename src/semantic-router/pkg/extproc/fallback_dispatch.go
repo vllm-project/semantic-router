@@ -730,7 +730,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	r.applyCandidateReasoning(ctx, reqCopy, candidateRef, dispatch, useReasoning)
 
 	if requestAlreadyPrepared {
-		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 {
+		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !r.keepsClientEffort(ctx) {
 			r.applySemanticReasoningMode(
 				reqCopy, dispatch.logicalModel, dispatch.targetFormat, dispatch.useReasoning,
 				ctx.decisionForCandidate(dispatch.logicalModel),

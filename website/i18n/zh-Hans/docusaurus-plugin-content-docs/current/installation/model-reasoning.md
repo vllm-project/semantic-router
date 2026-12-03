@@ -110,6 +110,56 @@ effort 必须由家族列出，并且被该 Model 的每个 Provider 绑定允�
 
 在控制面板决策编辑器中，先选择 Model。UI 从其有效家族派生 mode 和 effort 选项，并禁用 Model 或 Provider 不支持的控件。没有家族的自定义 Model 保持为透传模型，并且没有控制面板推理控件。透传模型的路由日志、指标和追踪不报告推理强度，其 `routing_decision` 日志行为 `reasoning_projected: false`。其 Router Replay 记录没有 `reasoning_mode`，只在客户端发送了推理强度时才保留推理强度。
 
+## 替换或保留客户端的 effort {#replace-or-keep-a-clients-effort}
+
+决策的 `use_reasoning` 和 `reasoning_effort` 作用于它路由的每个请求，包括客户端自己设置了 effort 的请求，因为编码智能体每个请求都会发送 effort。需要保留客户端设置的，可以对所有请求或对某个入口这样配置：
+
+```yaml
+providers:
+  defaults:
+    reasoning_effort_policy: always # 默认值；或 when_client_unset
+entrypoints:
+  - model_names: [vllm-sr/own-effort]
+    recipe: default
+    reasoning_effort_policy: when_client_unset
+```
+
+- **哪些算设置了 effort。** Chat 的 `reasoning_effort` 或 `chat_template_kwargs.reasoning_effort`、Responses 的 `reasoning.effort`、Messages 的 `output_config.effort`，或思考预算（Messages 的 `thinking.budget_tokens`、Chat 的 `reasoning_budget_tokens`）。
+- **`always`（默认）。** 每个请求都使用决策的推理设置，客户端的 effort 被替换。
+- **`when_client_unset`。** 客户端设置了 effort 的请求带着客户端发来的推理设置到达模型，其他请求使用决策的设置。回退候选遵循同样的规则。
+- **入口的策略**对发往其模型名称的请求替换 `providers.defaults` 中的策略。
+- **模型接受的 effort。** 请求保留的客户端 effort 若未被模型家族列出，会改为该家族低于它的最高级别；没有更低的级别时改为最低级别，因为模型可能拒绝它不支持的 effort：列出 `low` 和 `medium` 的模型收到 `high` 时得到 `medium`。决策的 effort 必须是其模型家族列出的级别。
+- **可观测。** `x-vsr-trace` 的 `reasoning` 成员写明请求发送时的 effort 及其来源，例如 `on;effort=high;source=route` 或 `on;effort=low;source=client`；Router Replay 记录该 effort。
+
+## 先提高 effort，再换模型 {#raise-the-effort-before-the-model}
+
+`retention.move` 阶梯中，同一模型在每种推理设置下各占一个位置，因此某一级可以先在会话持有的模型上提高 effort，下一级再换模型：
+
+```yaml
+modelRefs:
+  - {model: claude-sonnet, use_reasoning: true, reasoning_effort: medium}
+  - {model: claude-sonnet, use_reasoning: true, reasoning_effort: high, rung: 1}
+  - {model: claude-opus, use_reasoning: true, reasoning_effort: high, rung: 2}
+retention:
+  move: up
+```
+
+从第一级 `move: up` 时仍是 Claude Sonnet，并以 `high` 发送请求：会话持有同一模型，不计为模型切换，保留其提示缓存，protection 记录这次移动。下一次 `move: up` 才到 Claude Opus。
+
+## 经网关发送 effort {#send-the-effort-through-a-gateway}
+
+Router 把 effort 写在后端 provider 读取的位置：OpenAI 是顶层 `reasoning_effort`，Anthropic 是 `output_config.effort` 加自适应思考，vLLM 等模型服务是 `chat_template_kwargs`，`openai-compatible` 后端得到的也是后者。托管模型前面的网关通常读取 OpenAI 的字段，此时在后端上写明其传输方式：
+
+```yaml
+backend_refs:
+  - name: gateway
+    endpoint: https://gateway.example.com/v1
+    provider: openai-compatible
+    reasoning_transport: top_level_effort
+```
+
+`reasoning_transport` 替换 provider 自身的传输方式，可取模型目录中的传输方式：`chat_template_kwargs`、`top_level_effort`、`top_level_boolean`、`top_level_effort_template_switch`、`top_level_effort_boolean_switch`、`reasoning_object`、`thinking_object`、`thinking_object_effort`、`output_config_effort` 和 `deepseek_thinking`。
+
 ## 为较小的输出上限关闭推理 {#turn-reasoning-off-for-small-output-limits}
 
 后端会把推理计入请求的输出上限。决策开启推理时，输出上限较小的请求可能把上限全部用于思考，最终没有回答：Messages 响应只有 thinking 块，Chat 响应的 `content` 为 `null`，Responses 响应只有 reasoning 项。设置保留决策推理所需的最小上限：

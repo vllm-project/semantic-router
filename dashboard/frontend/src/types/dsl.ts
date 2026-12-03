@@ -183,6 +183,7 @@ export interface ASTEntrypointDecl {
   reviewModel?: string
   memoryModel?: string
   allowLossyTranslation?: string[]
+  reasoningEffortPolicy?: 'always' | 'when_client_unset'
   modelNames: string[]
   recipe: string
   pos: ASTPosition

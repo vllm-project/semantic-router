@@ -22,6 +22,13 @@ type CanonicalProviderDefaults struct {
 	// runs with the model's reasoning off; the client's own preference always
 	// wins. Unset or 0 keeps every request's reasoning as its decision chose.
 	ReasoningMinOutputTokens int `yaml:"reasoning_min_output_tokens,omitempty" jsonschema:"minimum=0"`
+	// ReasoningEffortPolicy is whether a decision's reasoning reaches a request
+	// whose client set an effort itself (a reasoning effort, an
+	// output_config.effort or a thinking budget): always, the default, applies
+	// the decision's; when_client_unset leaves that request's reasoning as the
+	// client sent it. An entrypoint can set its own. A request whose client set
+	// no effort always gets the decision's.
+	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty" jsonschema:"enum=always,enum=when_client_unset"`
 	// TLS is the trust of every https backend whose own tls names no CA.
 	TLS *ProviderDefaultsTLS `yaml:"tls,omitempty"`
 }
@@ -158,7 +165,11 @@ type CanonicalBackendRef struct {
 	Provider   string `yaml:"provider,omitempty"`
 	APIVersion string `yaml:"api_version,omitempty"`
 	ChatPath   string `yaml:"chat_path,omitempty"`
-	APIKey     string `yaml:"api_key,omitempty"`
+	// ReasoningTransport is how the backend's API takes a reasoning effort
+	// when its provider's own way does not fit, such as top_level_effort for
+	// an OpenAI-compatible gateway that reads reasoning_effort.
+	ReasoningTransport string `yaml:"reasoning_transport,omitempty" jsonschema:"enum=chat_template_kwargs,enum=top_level_effort,enum=top_level_boolean,enum=top_level_effort_template_switch,enum=top_level_effort_boolean_switch,enum=reasoning_object,enum=thinking_object,enum=thinking_object_effort,enum=output_config_effort,enum=deepseek_thinking"`
+	APIKey             string `yaml:"api_key,omitempty"`
 	// Auth is the backend's credential, as in a deployment's connection
 	// block: the credential mode (delegated sends the requesting user's
 	// credential instead of a key), the header (the provider's own when

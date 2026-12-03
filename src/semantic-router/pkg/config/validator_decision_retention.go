@@ -57,7 +57,8 @@ func warnDecisionRetentionNoOp(context string, retention *DecisionRetention) {
 // validateDecisionLadder checks retention.move and the modelRefs[].rung
 // ladder it moves along: rungs only on a decision that moves, a known move
 // of a decision that routes to one of its models, each model once on the
-// ladder, and two rungs or more to move up or down along.
+// ladder at each reasoning setting, so that a step can raise the effort on
+// the same model, and two rungs or more to move up or down along.
 func validateDecisionLadder(decision *Decision) error {
 	context := fmt.Sprintf("decision '%s'", decision.Name)
 	for index, ref := range decision.ModelRefs {
@@ -99,7 +100,7 @@ func validateDecisionLadder(decision *Decision) error {
 	for index, ref := range decision.ModelRefs {
 		place := ladderPlaceOf(ref)
 		if first, ok := placed[place]; ok {
-			return fmt.Errorf("%s modelRefs[%d]: %q is on the ladder already, as modelRefs[%d]; a model has one rung", context, index, ref.Model, first)
+			return fmt.Errorf("%s modelRefs[%d]: %q is on the ladder already, as modelRefs[%d]; a model at one reasoning setting has one rung", context, index, ref.Model, first)
 		}
 		placed[place] = index
 		rungs[ref.Rung] = true

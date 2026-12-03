@@ -312,6 +312,10 @@ func (r *OpenAIRouter) applyDispatchDecision(
 }
 
 func (r *OpenAIRouter) applyDispatchReasoning(request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) bool {
+	if r.keepsClientEffort(ctx) {
+		keepClientReasoning(ctx)
+		return r.keepClientEffort(request, dispatch.effectiveBackendModel())
+	}
 	return dispatch.targetFormat != llmprotocol.OpenAIChatV1 && r.applySemanticReasoningMode(
 		request, dispatch.effectiveBackendModel(), dispatch.targetFormat, dispatch.useReasoning,
 		ctx.decisionForBackend(dispatch.logicalModel),
