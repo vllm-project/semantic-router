@@ -13,6 +13,10 @@ type (
 	TransportErrorMutation func(*llmprotocol.TransportError) error
 )
 
+// ErrResponseUnchanged is what a ResponseMutation returns when it left the
+// response as decoded, so that a same-format reply keeps its bytes.
+var ErrResponseUnchanged = errors.New("response unchanged by its mutation")
+
 type RequestResult struct {
 	Request     llmprotocol.Request
 	Envelope    llmprotocol.Envelope
@@ -268,10 +272,13 @@ func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, b
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, translateResponseErr
 	}
 	if mutate != nil {
-		if err := mutate(&response); err != nil {
+		switch err := mutate(&response); {
+		case errors.Is(err, ErrResponseUnchanged):
+		case err != nil:
 			return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
+		default:
+			response.Generation++
 		}
-		response.Generation++
 	}
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
