@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"
+  source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
   source_file: "docs/tutorials/decision/retention.md"
   outdated: false
 ---
@@ -78,6 +78,12 @@ ROUTE sensitive-turn {
 | `prefer_prefix_retention: true` | 在 `x-vsr-trace` 的 `retention` 成员中报告为 `prefer_prefix` | Router 本身不管理提供商的 KV-cache 驱逐 |
 
 `drop: true` 和正数 `ttl_turns` 不能同时设置。一条决策只能发出一条保留指令。显式值记录在 `x-vsr-trace` 的 `retention` 成员和路由诊断中。
+
+## 后端确认 {#backend-acknowledgement}
+
+Router 在 Replay 诊断和遥测中记录一份带版本、与提供方无关的保留回执。该回执把请求的指令与适配器生命周期分开：`translated`、`acknowledged` 和 `observed` 表示相应的适配器步骤返回了该结果。没有带版本保留适配器的后端记录为 `unsupported`；Router 不会从一次成功的请求或响应推断指令已被执行。
+
+第一版契约有意只针对适配器。它提供确定性的模拟适配器覆盖和显式的空操作结果，而各提供方的具体集成另行评估。
 
 ## 数据与安全
 

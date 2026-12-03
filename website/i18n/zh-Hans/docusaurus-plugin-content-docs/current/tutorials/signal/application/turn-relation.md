@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"
+  source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
   source_file: "docs/tutorials/signal/application/turn-relation.md"
   outdated: false
 ---
