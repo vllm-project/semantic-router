@@ -2,9 +2,9 @@
 
 All commands print a single structured JSON document on stdout
 (allow_nan=False, UTF-8); progress and logs go to stderr; no command reads
-stdin. Exit codes: `0` success (for `live-verdict`: PASS), `1` FAIL verdict
-(`live-verdict` only), `2` usage, contract or tool error, and INCONCLUSIVE
-for `live-verdict`.
+stdin. `live-verdict` and `verify` return the verdict code: `0` PASS, `1`
+FAIL, `2` INCONCLUSIVE. Every other command returns `0` success or `2` for a
+usage, contract or tool error, so an input error never reads as a FAIL verdict.
 
 A usage error (unknown command, missing or conflicting argument) is itself a
 JSON receipt on stdout, so there is always a document to parse:

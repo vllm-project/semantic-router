@@ -33,8 +33,8 @@ Drive the closed loop with `tools/recipe-lab/recipe_lab/cli.py` (installed as
    contract summary, best replay candidate, last live verdict, attribution
    summary and the citable insight-ref list it exports (G3).
 3. Propose one candidate: edit one recipe variable in a config revision and
-   cite the motivating evidence with `--insight-refs`, using the exact refs
-   from `next`'s citable list (`rec-<id>`, `bench:<run_id>`,
+   cite the motivating evidence with `--insight-refs` in steps 5 and 6, using
+   the exact refs from `next`'s citable list (`rec-<id>`, `bench:<run_id>`,
    `attr:<path>@sha256:<hex>`, `diag:<path>@sha256:<hex>#<anchor>`).
    When you authored the candidate config yourself (not a proposer output),
    evaluate it with `--proposer agent:<id>` in step 5; the id is lowercase
@@ -49,8 +49,9 @@ Drive the closed loop with `tools/recipe-lab/recipe_lab/cli.py` (installed as
    Failure: fix the config; never evaluate an invalid candidate.
 5. Evaluate in the replay tier: `recipe-lab run --spec spec.yaml --split dev
    --cases <split.jsonl> --bank bank.jsonl --candidates <config>
-   --proposer agent:<id> --ledger ledger.jsonl --router-bin ... --mock-backend
-   ...` against the answer bank. Records land in the ledger.
+   --proposer agent:<id> --insight-refs <refs> --ledger ledger.jsonl
+   --output-dir out/ --router-bin ... --mock-backend ...` against the answer
+   bank. Records land in the ledger.
 6. For the final gate: run sr-bench preview/live for baseline and candidate,
    then `recipe-lab live-verdict --spec spec.yaml --baseline-run-id ...
    --candidate-run-id ... --guard-measurements measurements.jsonl
