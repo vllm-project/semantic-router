@@ -387,4 +387,13 @@ type ReasoningConfig struct {
 	// a request that states no reasoning preference and sets a smaller output
 	// limit runs with reasoning off. Zero turns the rule off.
 	ReasoningMinOutputTokens int `yaml:"reasoning_min_output_tokens,omitempty"`
+	// ReasoningEffortPolicy is providers.defaults.reasoning_effort_policy:
+	// ReasoningEffortAlways (also when empty) or ReasoningEffortWhenClientUnset.
+	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty"`
 }
+
+// The values of reasoning_effort_policy.
+const (
+	ReasoningEffortAlways          = "always"
+	ReasoningEffortWhenClientUnset = "when_client_unset"
+)

@@ -56,6 +56,9 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 		losses = append([]string{}, losses...)
 		decl.AllowLossyTranslation = &losses
 	}
+	if policy, ok := getStringField(fields, "reasoning_effort_policy"); ok {
+		decl.ReasoningEffortPolicy = strings.TrimSpace(policy)
+	}
 	if marked, ok := fields["default"].(BoolValue); ok {
 		decl.Default = marked.V
 	}
