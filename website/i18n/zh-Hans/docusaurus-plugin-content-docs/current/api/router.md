@@ -204,6 +204,13 @@ Router 自行生成的 Chat 流（例如缓存重放）使用 `reasoning_content
 情况下发出。Looper 决策返回 400。被拒绝的上下文恢复按插件的 `failure_mode` 处理：
 `fail_closed` 返回 502，默认的 `fail_open` 返回去掉检索调用的原始响应。
 
+Chat Completions 也支持在缓冲的助手回复和流式 delta 中接收 Mistral
+的结构化推理响应内容数组（`thinking` 和 `text` 块）。缓冲回复和流都会将
+这些块规范化为 Chat 客户端的纯字符串 `content` 与独立的
+`reasoning_content`，并为 Responses 和 Messages 客户端转换为各自原生的
+推理和文本项或块。缓冲响应中不包含 `thinking` 块的内容数组仍会被拒绝，且客户端在
+多轮请求的 `messages[].content` 中回传 Mistral `thinking` 块暂不支持。
+
 ## 路由错误 {#routing-errors}
 
 Router 无法路由某个请求时，会直接应答该请求，不调用任何后端。错误采用客户端所用的协议。在 OpenAI Chat Completions 和 Responses 的错误中，`error.code` 是稳定的原因码，`error.message` 是简短消息。除预算错误、上下文长度错误和给出客户端所发模型的模型错误外，消息不包含模型、决策或请求内容：

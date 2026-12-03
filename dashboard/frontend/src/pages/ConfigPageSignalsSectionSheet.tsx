@@ -683,6 +683,7 @@ export default function ConfigPageSignalSheet({
         onCancel={() => setConfirmDiscard(false)}
         onConfirm={() => {
           setConfirmDiscard(false)
+          setDraft(JSON.parse(JSON.stringify(target.draft)))
           onOpenChange(false)
         }}
       />
