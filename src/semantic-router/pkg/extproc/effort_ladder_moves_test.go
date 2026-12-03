@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -496,11 +497,12 @@ func paceRule(t *testing.T) string {
 	return string(data)[at:]
 }
 
-// The pace question, asked in the instruction's one decision call, moves the
-// session along its ladder: faster one step down, deeper one step up, and
-// normal leaves the step to the other decisions.
-func TestThePaceQuestionMovesTheEffort(t *testing.T) {
-	document := strings.Replace(effortMovesConfig(effortLadderRefs), "          input: {history_turns: 1, render: text}\n    decisions:\n",
+// paceMovesConfig is effortMovesConfig with the canonical pace question
+// beside the role question, and decisions that move one step down on
+// faster and one step up on deeper, above the role's.
+func paceMovesConfig(t *testing.T) string {
+	t.Helper()
+	return strings.Replace(effortMovesConfig(effortLadderRefs), "          input: {history_turns: 1, render: text}\n    decisions:\n",
 		"          input: {history_turns: 1, render: text, max_state_bytes: 8000}\n"+paceRule(t)+`    decisions:
       - name: pace-faster
         priority: 1000
@@ -513,7 +515,13 @@ func TestThePaceQuestionMovesTheEffort(t *testing.T) {
         modelRefs:`+effortLadderRefs+`
         retention: {move: up}
 `, 1)
-	router, _ := agentSessionRouter(t, document)
+}
+
+// The pace question, asked in the instruction's one decision call, moves the
+// session along its ladder: faster one step down, deeper one step up, and
+// normal leaves the step to the other decisions.
+func TestThePaceQuestionMovesTheEffort(t *testing.T) {
+	router, _ := agentSessionRouter(t, paceMovesConfig(t))
 	decider := &scriptedChoices{script: map[string][]string{
 		"role": {"start", "keep", "keep", "keep", "keep"},
 		"pace": {"normal", "deeper", "deeper", "faster", "normal"},
@@ -532,6 +540,99 @@ func TestThePaceQuestionMovesTheEffort(t *testing.T) {
 		require.Equal(t, want.switches, got.switches, "instruction %d: model switches", index+1)
 		require.Equal(t, index+1, decider.calls, "one decision call per instruction")
 	}
+}
+
+// quotedCue is a phrase a question's option quotes as an example of itself.
+var quotedCue = regexp.MustCompile(`"([^"]+)"`)
+
+// cueReader is a decision model that knows only what the pace question it
+// is sent says: it answers the option whose quoted cues the current
+// instruction contains, normal when none does, and fails an instruction
+// that two options claim. It answers the role question start on a
+// session's first instruction and keep after it.
+type cueReader struct {
+	t      *testing.T
+	mu     sync.Mutex
+	calls  int
+	paces  []string
+	sawCue bool
+}
+
+func (c *cueReader) Decide(_ context.Context, _ string, request modelservice.Request) (modelservice.Response, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	instruction := request.State
+	if at := strings.LastIndex(instruction, "Current instruction:\n"); at >= 0 {
+		instruction = instruction[at+len("Current instruction:\n"):]
+	}
+	instruction = strings.ToLower(instruction)
+	role := "keep"
+	if c.calls == 0 {
+		role = "start"
+	}
+	c.calls++
+	answers := map[string]modelservice.Answer{
+		classification.SystemOneQuestionID("role"): {Type: "choice", Choice: role, Probabilities: map[string]float64{role: 1}},
+	}
+	for _, question := range request.Questions {
+		if question.ID != classification.SystemOneQuestionID("pace") {
+			continue
+		}
+		var claimed []string
+		for _, option := range question.Choices {
+			for _, cue := range quotedCue.FindAllStringSubmatch(option.Description, -1) {
+				c.sawCue = true
+				if strings.Contains(instruction, strings.ToLower(cue[1])) {
+					claimed = append(claimed, option.Key)
+					break
+				}
+			}
+		}
+		pace := "normal"
+		switch {
+		case len(claimed) == 1:
+			pace = claimed[0]
+		case len(claimed) > 1:
+			c.t.Errorf("the pace options %v all claim %q", claimed, instruction)
+		}
+		c.paces = append(c.paces, pace)
+		answers[question.ID] = modelservice.Answer{Type: "choice", Choice: pace, Probabilities: map[string]float64{pace: 1}}
+	}
+	return modelservice.Response{Answers: answers}, nil
+}
+
+// The canonical pace rule counts only an explicit ask for speed or depth: a
+// continuation that limits the answer's length or format (a word count,
+// "shorter", a Slack version, bullet points) stays normal and keeps the
+// step, while "quicker", "just the answer", "skip the explanation",
+// "faster" and "hurry" move one step down and "think harder" one step up.
+// The decision model here knows only the cues the rule's options quote, as
+// the Router sends them.
+func TestThePaceRuleCountsOnlyAnExplicitAskForSpeedOrDepth(t *testing.T) {
+	router, _ := agentSessionRouter(t, paceMovesConfig(t))
+	decider := &cueReader{t: t}
+	router.Classifier.SetDecisionDecider(decider)
+	session := &ladderSession{t: t, router: router}
+	for index, step := range []struct {
+		instruction, pace string
+		want              effortStep
+	}{
+		{"Plan the cache migration.", "normal", effortStep{"sonnet", "medium", headers.LadderMoveFresh, 0}},
+		{"Good. Now give me the Slack version: at most 120 words, keeping every fact.", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
+		{"Make it shorter, as bullet points.", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
+		{"Now the same summary as three bullet points for the release notes.", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
+		{"Think harder about the eviction edge cases.", "deeper", effortStep{"sonnet", "high", headers.LadderMoveEffortUp, 0}},
+		{"Quicker please, just the answer.", "faster", effortStep{"sonnet", "medium", headers.LadderMoveEffortDown, 0}},
+		{"Skip the explanation and give me the command.", "faster", effortStep{"haiku", "medium", headers.LadderMoveModelDown, 1}},
+		{"Hurry, we ship in ten minutes.", "faster", effortStep{"haiku", "low", headers.LadderMoveEffortDown, 1}},
+		{"Faster, please.", "faster", effortStep{"haiku", "low", headers.LadderMoveEnd, 1}},
+	} {
+		got := stepOf(t, router, session.instruct(step.instruction))
+		require.Equal(t, step.pace, decider.paces[len(decider.paces)-1], "%q", step.instruction)
+		require.Equal(t, step.want.String(), got.String(), "instruction %d: %q", index+1, step.instruction)
+		require.Equal(t, index+1, decider.calls, "one decision call per instruction")
+	}
+	require.True(t, decider.sawCue, "the pace options quote their cues")
 }
 
 // A next_model ladder of one model loads, since one recipe must not keep a

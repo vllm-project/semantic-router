@@ -300,18 +300,24 @@ instruction:
   continuation ("continue", "looks good") or a clarification, `up` when the
   user rejects the answer ("that's wrong", "think harder"), which raises the
   effort on the held model before it changes model, `next_model` when the user
-  wants another approach, and `down` when the user wants it faster ("quicker",
-  "just the answer"), which lowers the effort before it changes model. A new
-  task is a fresh choice of the decision it matches, at that decision's effort.
+  wants another approach, and `down` when the user explicitly asks for speed
+  or less depth ("quicker", "just the answer", "skip the explanation"), which
+  lowers the effort before it changes model. A limit on the answer's length or
+  format ("at most 120 words", a Slack version, bullet points) is a
+  continuation, not a move down. A new task is a fresh choice of the decision
+  it matches, at that decision's effort.
 - [`input.history_turns: 1` and `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)
   on the `systemone`, `user_feedbacks` and `turn_relation` rules that judge an
   instruction let them read the previous instruction, a short previous answer
   and the current instruction as plain text, which a text-only decision
   deployment accepts. Rules that read the same input share that text: one
   state in the stage's one call. The pace question in
-  `config/fragments/signal/systemone/pace.yaml` asks there whether the
-  instruction wants a `faster` answer, the same pace (`normal`) or `deeper`
-  reasoning, with no call of its own.
+  `config/fragments/signal/systemone/pace.yaml` asks there, with no call of
+  its own, whether the instruction explicitly asks for speed or less depth
+  (`faster`), for more careful reasoning (`deeper`), or for neither
+  (`normal`). A limit on the answer's length or format, such as a word count,
+  a shorter answer, a Slack version or bullet points, is `normal`; each option
+  quotes its cues and counter-examples to the decision model.
 
 ```yaml
 recipes:
@@ -329,10 +335,10 @@ recipes:
           labels: [WANT_DIFFERENT]
           input: {history_turns: 1, render: text}
       systemone:
-        - name: pace # the question of config/fragments/signal/systemone/pace.yaml
+        - name: pace # config/fragments/signal/systemone/pace.yaml, whose options quote their cues
           question:
             type: choice
-            instructions: Does the current instruction ask the assistant to answer faster, at the same pace, or with deeper reasoning?
+            instructions: Does the current instruction explicitly ask the assistant for speed or less depth (faster), for more careful reasoning (deeper), or for neither (normal)? A limit on the length or format of the answer, such as a word count, a shorter answer, a Slack version or bullet points, asks for neither. Read the previous instruction and answer, when there are any, only to understand the current instruction.
             choices: [{key: faster}, {key: normal}, {key: deeper}]
           input: {history_turns: 1, render: text}
     decisions:
