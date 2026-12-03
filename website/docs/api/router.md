@@ -487,6 +487,15 @@ those calls rather than send them without the blocks. A Looper decision returns
 returns 502, and `fail_open`, the default, returns the original reply without
 its retrieval calls.
 
+Chat Completions also accepts Mistral's structured reasoning response
+content arrays (`thinking` and `text` blocks) on buffered assistant replies
+and streaming deltas. Both buffered replies and streams normalize those blocks
+into plain-string `content` and separate `reasoning_content` for Chat clients,
+and into native reasoning and answer items or blocks for Responses and Messages
+clients. Buffered content arrays without a `thinking` block remain rejected, and
+multi-turn client requests that replay Mistral `thinking` blocks in
+`messages[].content` are not accepted.
+
 ## Routing errors
 
 When the Router cannot route a request, it answers the request itself and calls

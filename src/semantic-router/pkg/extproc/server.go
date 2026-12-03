@@ -424,6 +424,7 @@ func newRouterGeneration(router *OpenAIRouter, snapshot *configsnapshot.Snapshot
 	if router != nil {
 		if snapshot != nil {
 			router.configVersion.Store(snapshot.Version())
+			router.configTag.Store(snapshotTag(snapshot))
 		}
 		router.routerLearningMu.Lock()
 		router.generation = generation
@@ -866,4 +867,19 @@ func (r *OpenAIRouter) embeddingRuntimeState() modelruntime.EmbeddingRuntimeStat
 	}
 	state.AnyReady = state.AnyReady || r.serviceEmbeddings.Ready() || r.cacheEmbeddings.Ready() || r.RecipeClassifiers.HasAnyPreparedEmbeddings()
 	return state
+}
+
+// snapshotTag is the tag of the document a snapshot was compiled
+// from, "" when it sets none.
+func snapshotTag(snapshot *configsnapshot.Snapshot) string {
+	if snapshot == nil || snapshot.Config() == nil {
+		return ""
+	}
+	return snapshot.Config().Tag
+}
+
+// loadConfigTag is the tag the router serves, "" when none.
+func (r *OpenAIRouter) loadConfigTag() string {
+	tag, _ := r.configTag.Load().(string)
+	return tag
 }
