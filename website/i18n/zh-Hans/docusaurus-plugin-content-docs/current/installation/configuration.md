@@ -69,7 +69,7 @@ global:
 ### Provider 与模型事实 {#providers-and-model-facts}
 
 - **事实。** 路由读取的模型事实放在模型的 `providers.models[]` 条目上。
-- **定价。** `providers.models[].pricing` 接受可选的大写三字母 `currency`，以及非负的 `prompt_per_1m`、`completion_per_1m`、`cached_input_per_1m`、`cache_write_per_1m` 和 `cache_write_1h_per_1m` 费率。
+- **定价。** `providers.models[].pricing` 接受可选的大写三字母 `currency`，以及非负的 `prompt_per_1m`、`completion_per_1m`、`cached_input_per_1m`、`cache_write_per_1m` 和 `cache_write_1h_per_1m` 费率。没有该块的模型在目录列出价格时，采用其 provider 的[`目录价`](catalog-backed-models)。显式写出的块总是优先，并把 `currency` 默认为 `USD`，因此把费率都写成零即表示该模型免费。
 - **后端格式。** [协议兼容性](protocol-compatibility)帮助你选择后端的 `api_format`。在 Docker、Helm、Operator 和 Dashboard 之间迁移绑定之前，请查看[后端目标兼容性](backend-target-compatibility)。
 
 ### Router 自己的模型 {#the-routers-own-models}
@@ -101,6 +101,7 @@ global:
 
 | 家族和类型 | 用于 | 可复用片段 | 指南 |
 | --- | --- | --- | --- |
+| `agent` — 启发式信号 | `agent` 匹配请求所属的 agent：主 agent 还是子 agent、发送它的 harness、harness 给子 agent 的类型，以及请求的类别（例如压缩）。 | [`config/fragments/signal/agent/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/agent/) | [指南](../tutorials/signal/heuristic/agent) |
 | `authz` — 启发式信号 | `authz` 将身份和策略绑定转换为 `recipes[].signals.role_bindings` 下可复用的路由输入。 | [`config/fragments/signal/authz/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/authz/) | [指南](../tutorials/signal/heuristic/authz) |
 | `complexity` — 应用信号 | `complexity` 评估一个请求要回答好有多难：easy、medium 或 hard。 | [`config/fragments/signal/complexity/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/complexity/) | [指南](../tutorials/signal/application/complexity) |
 | `context` — 启发式信号 | `context` 检测需要更大有效上下文窗口的请求。 | [`config/fragments/signal/context/`](https://github.com/vllm-project/semantic-router/tree/main/config/fragments/signal/context/) | [指南](../tutorials/signal/heuristic/context) |
@@ -292,6 +293,9 @@ entrypoints:
 | `entrypoints[].model_names` | 公共模型别名。 |
 | `entrypoints[].recipe` | 这些别名进入的配方。 |
 | `entrypoints[].default` | 标记默认的 chat 入口。 |
+| `entrypoints[].review_model` | 同一 API 命名空间内另一个入口的模型名，用于 agent 审批审查。目标入口不能有自己的 `review_model` 或 `memory_model`。见[代我审批](agent-harness)。 |
+| `entrypoints[].memory_model` | 同一 API 命名空间内另一个入口的模型名，用于 agent 记忆的提取与整合。目标入口不能有自己的 `review_model` 或 `memory_model`。见[Codex 记忆](agent-harness)。 |
+| `entrypoints[].allow_lossy_translation` | 允许此 chat 入口的请求接受的有损转换，替代 `global.router.allow_lossy_translation`；`[]` 表示不接受任何损失。见[一个网关服务 Claude Code 和 Codex](agent-harness)。 |
 | `recipes[]` | 一个配方的策略：信号、投影、决策、算法、插件、缓存、学习和路由状态。 |
 
 Provider、存储和模型目录中的部署可以共享，而不会让策略状态跨越配方边界。具体的 provider 模型名会跳过配方：它绕过信号、决策、插件、缓存、学习和会话路由。
@@ -386,11 +390,14 @@ plugins:
 | 位置 | 设置什么 |
 | --- | --- |
 | `global.services.router_replay` | 共享存储和保留时间。 |
+| 任何层都没有 `router_replay` 插件 | 记录每个请求的路由数据，不含请求或响应文本，只含运行的名称和它的工具名。 |
 | `global.plugins` 中的 `router_replay` 插件 | 是否开启采集，以及采集默认值。 |
 | 配方或决策的 `router_replay` 插件 | 只覆盖它设置的字段。`enabled: false` 在该处关闭采集；默认关闭时，`enabled: true` 可单独开启。 |
 
 - **提示词文本。** `prompt_capture` 说明记录在路由证据之外保留什么。默认的 `none` 不保留任何请求或响应文本，也不读取任何内容检查个人数据。`raw` 不经检查地保留采集开关允许的文本。`verified` 只在 PII 规则确认提示词不含个人数据后保留提示词，检测到 PII 或状态未知时省略它；没有 PII 检测器时，提示词会被省略，而不是阻止启动。`capture_personal_data` 是已弃用的写法：`false` 加载为 `verified`，`true` 加载为 `raw`，并给出警告。
 - **工具结果**保持脱敏，除非设置 `capture_tool_results: true`，而它只在 `prompt_capture: raw` 下存储结果。
+- **会话名。** 运行的名称（harness 的标题或 `/rename`）无论 `prompt_capture` 如何设置都会保留。无头运行的首个提示词截断到 120 字符后，仅在记录保留该提示词时用作名称。`capture_session_name: false` 则不保留。
+- **工具历史。** 每次工具调用的名称和结果状态、每个请求提供的工具名，以及每个子 agent 的类型，无论 `prompt_capture` 如何设置都会保留，但不含参数、结果、schema 或描述；`capture_tool_names: false` 则不保留。
 - **被拒绝的请求**如果还没有选中决策，使用其配方的采集默认值。
 
 这些设置不控制其他存储或后端的数据保留。全部字段见 [Router Replay](../tutorials/plugin/router-replay)，或运行 `vllm-sr config schema --section global.services.router_replay`。
