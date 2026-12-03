@@ -13,6 +13,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/authz"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
@@ -27,6 +28,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -96,6 +98,9 @@ type OpenAIRouter struct {
 	MemoryStatus         routerruntime.MemoryStatus
 	MemoryExtractor      *memory.MemoryExtractor
 	ProtocolCodecs       *protocolcodec.Registry
+	// toolEvents are the tool calls harness plugins report, which the run
+	// view joins to its tool calls; nil while replay records nothing.
+	toolEvents *store.ToolEventStore
 	// hopCaller, when set, sends Looper hops instead of the configuration
 	// snapshot's upstream set.
 	hopCaller graph.Caller
@@ -127,9 +132,14 @@ type OpenAIRouter struct {
 	routerLearningMu      sync.Mutex
 	routerLearningRuntime *routerLearningRuntime
 	generation            *routerGeneration
+	// fileClientAuth serves NewOpenAIRouter, which has no configuration snapshot.
+	fileClientAuth *clientauth.Policy
 	// configVersion is the version of the configuration snapshot this router
 	// serves, 0 when it serves without the lifecycle.
 	configVersion atomic.Uint64
+	// configTag is the operator-chosen tag (top-level tag) of the
+	// document that snapshot was compiled from, "" when it sets none.
+	configTag atomic.Value
 	// extensions holds the decoded payloads of extension plugins by their
 	// configuration, so a generation decodes each one once.
 	extensions              sync.Map

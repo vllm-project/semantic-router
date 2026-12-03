@@ -835,6 +835,7 @@ export default function ConfigPageProjectionSheet({
         onCancel={() => setConfirmDiscard(false)}
         onConfirm={() => {
           setConfirmDiscard(false)
+          setDraft(clone(target.draft))
           onOpenChange(false)
         }}
       />
