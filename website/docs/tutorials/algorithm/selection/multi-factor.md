@@ -9,7 +9,7 @@ weighted or lexicographic objective.
 | Factor | Source | Direction |
 | --- | --- | --- |
 | Quality | Versioned Overall, capability, or operator index | Higher is better |
-| Latency | Observed TTFT or TPOT at the selected percentile | Lower is better |
+| Latency | TTFT or TPOT observed on successful responses, at the selected percentile | Lower is better |
 | Cost | Input/output pricing applied to this request's token budget | Lower is better |
 | Load | Current in-flight requests in this Router process | Lower is better |
 
@@ -19,13 +19,16 @@ both the final objective value and intelligence score tie, higher coverage is
 the deterministic tie-breaker.
 
 Set `latency_metric: ttft` to favor a fast first token, or `tpot` to favor fast
-streaming after generation starts. With either setting, a missing measurement
-stays unknown; the other metric is never substituted. Lexicographic selection
-compares latency only when every candidate still in the objective has a
-measurement. With no measurements or partial coverage, it skips latency and
-continues to the next priority. A measured model therefore cannot exclude an
-unmeasured model simply because it received the first request after startup.
-Omitting the setting preserves the existing TPOT-then-TTFT behavior.
+streaming after generation starts. Omitting it keeps the TPOT-then-TTFT
+behavior.
+
+- **No substitution.** With either setting, a missing measurement stays
+  unknown; the other metric is never used instead.
+- **Lexicographic needs full coverage.** It compares latency only when every
+  candidate still in the objective has a measurement. Otherwise it skips
+  latency and moves to the next priority.
+- **No first-request advantage.** A measured model therefore cannot exclude an
+  unmeasured one just because it received the first request after startup.
 
 ## What Problem Does It Solve?
 
@@ -37,7 +40,8 @@ auditable decision policy.
 
 Use `multi_factor` when a decision has at least two candidate models and must
 optimize a quality/latency/cost/load trade-off. Use `static` when order alone is
-the policy, or `latency_aware` when latency is the only selection signal.
+the policy. When latency is the only selection signal, weight `multi_factor` on
+latency alone, as [Latency-Aware Selection](./latency-aware) shows.
 
 ## Configuration
 
@@ -85,14 +89,22 @@ session protection, and dispatch. These steps cannot restore a model excluded
 by an earlier quality or cost band. Recorded scores may still include excluded
 models to explain the selection.
 
-Preview returns `selection_trace` for lexicographic selection. Insights saves
-the same structure under `route_diagnostics.selection_trace`: reached stages,
-measurement coverage, available values, skipped stages, elimination reasons,
-and the final objective survivors. Unknown values stay absent, while measured
-zero remains zero. These are the base selector's candidates before Router
-Learning; the actual selected model is reported separately. Live measurements
-can change after a Preview, so its trace explains that observation rather than
-guaranteeing a later route.
+Preview returns `selection_trace` for lexicographic selection, and the request
+record that the Dashboard's **Requests** page shows saves the same structure
+under `route_diagnostics.selection_trace`:
+
+- the stages reached and skipped, with measurement coverage and the available
+  values;
+- elimination reasons, and the final objective survivors.
+
+Unknown values stay absent, while a measured zero remains zero. The trace shows
+the base selector's candidates before Router Learning; the selected model is
+reported separately.
+
+:::note
+Live measurements can change after a Preview, so its trace explains that
+observation; it does not guarantee a later route.
+:::
 
 ```yaml
 algorithm:
@@ -166,11 +178,17 @@ for operator-defined evidence.
 
 ## Cost and SLOs
 
-Input cost is calculated from the request's pre-routing token estimate. Output
-cost uses `max_output_tokens` when the caller supplies it. If neither is known,
-the selector falls back to the configured per-million-token rates. This same
-request mix is used for the cost factor, `max_cost_per_1m`, and the `cheapest`
-fallback.
+| Cost part | Source |
+| --- | --- |
+| Input | The request's pre-routing token estimate |
+| Output | The output limit the backend receives: the caller's `max_tokens` or `max_completion_tokens` after the decision's `request_params`, when there is one |
+| Neither known | The configured per-million-token rates |
+
+The same request mix feeds the cost factor, `max_cost_per_1m` and the
+`cheapest` fallback. A candidate without rates has no cost for any of them,
+but a Model without `pricing` may carry its catalog
+[list price](../../../installation/catalog-backed-models#list-prices), which
+they read like any other rates.
 
 ```yaml
 multi_factor:
@@ -183,11 +201,78 @@ multi_factor:
   on_no_candidates: cheapest
 ```
 
-SLO ceilings are enforced only when the corresponding observation is available.
-If every candidate is excluded, `on_no_candidates` chooses `cheapest`, `first`,
-or `fail`. `fail` is a strict policy: the Router returns HTTP 503 and never
-substitutes the first configured candidate. Eval dry-runs report the selection
-as unavailable for the same request.
+SLO ceilings are enforced only when the corresponding observation is
+available. If every candidate is excluded, `on_no_candidates` chooses:
+
+- `cheapest` or `first`;
+- `fail`, a strict policy: the Router returns HTTP 503 and never substitutes
+  the first configured candidate. Eval dry-runs report the selection as
+  unavailable for the same request.
+
+## Cache affinity
+
+A provider's prompt cache belongs to one model, so switching models in the
+middle of a conversation recomputes its whole context. On a continuing
+conversation (a later turn, carried history, a `previous_response_id` or a
+`prompt_cache_key`), the weighted objective adds a bounded bonus to the
+candidate that served the session's earlier turns:
+
+- **A tie-breaker.** It grows with the share of the request the cache would
+  reuse, and never outweighs a clear quality, cost or SLO difference.
+- **Lexicographic order holds.** The bonus applies only within the final band.
+
+## Candidate estimates (observe only)
+
+`estimates` asks the decision model, for each candidate within the SLO
+ceilings, how likely it is to answer the request and how long its answer will
+be. It is the first step of
+[CONCUR strategy routing](../../../proposals/concur-strategy-routing). In
+`observe` mode, the only mode, the estimates are recorded and the selection,
+its scores and its objective stages are unchanged.
+
+```yaml
+multi_factor:
+  estimates:
+    mode: observe
+    # deployment: estimator   # defaults to the decision model
+    # timeout_ms: 1000
+```
+
+The model answers two zero-shot presets about each candidate:
+
+| Preset | Type | Recorded as |
+| --- | --- | --- |
+| `candidate_success` | Yes/no | `success_probability`, the probability of yes |
+| `output_length` | Choice of four bands | `expected_output_tokens`, and each band's probability in `output_length_probabilities` |
+
+- **Exact candidates.** Each candidate is its own state, described by its
+  model, description, adapter and reasoning setting, so two reasoning efforts
+  of one model are estimated separately. All states go in one call.
+- **Expected output tokens.** The bands stand for 128, 640, 2,560 and 8,192
+  tokens. Each is capped at the candidate's output capacity (the output limit
+  the backend receives, the provider-rendered budget or the model's
+  `max_output_tokens`, whichever is lowest), then weighted by its probability.
+  The output limit is the caller's `max_tokens` or `max_completion_tokens`
+  after the decision's `request_params`, so a `max_tokens_limit` caps it, in
+  live selection and in Preview alike. That capacity is recorded as
+  `output_capacity`, so an offline evaluation can recompute the expected
+  tokens and cost for other band representatives.
+- **Estimated cost.** The request's input tokens and the expected output tokens
+  at the model's configured rates. A model without rates has no estimated cost.
+- **Not calibrated.** `success_probability` is the model's own answer, and
+  `calibrated` stays `false`.
+
+`timeout_ms` bounds the whole call. The estimates are asked once the
+selection is made, so they add up to that much latency to the request but
+cannot change the load and latency signals the selection reads. A
+candidate whose answer is late is recorded as `deadline_exceeded`, and one the
+model could not answer as `unavailable` with its reason. Neither fails the
+request.
+
+The estimates are saved under `route_diagnostics.selection_trace.estimates`
+and returned by Preview, beside the stages of a lexicographic objective. A
+weighted objective records a trace that holds only the estimates. The
+deployment that answers them must answer yes/no and choice questions.
 
 ## Parameters
 
@@ -204,6 +289,9 @@ as unavailable for the same request.
 | `latency_percentile` | `95` | Observed latency percentile, from 1 to 100 |
 | `latency_metric` | TPOT, then TTFT | Compare `ttft` or `tpot` consistently across candidates |
 | `on_no_candidates` | `cheapest` | `cheapest`, `first`, or `fail` |
+| `estimates.mode` | Off | `observe`: record candidate estimates without changing the selection |
+| `estimates.deployment` | Decision model | Deployment that answers the estimates |
+| `estimates.timeout_ms` | `1000`, or a `systemone` deployment's own | Bound on the estimate call, up to `60000` |
 
 Latency and load observations are local to each Router process. Replicas may
 therefore make different choices. Use shared telemetry or an infrastructure

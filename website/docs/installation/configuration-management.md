@@ -46,7 +46,7 @@ The Router rebuilds only what a change reaches:
 - In standalone mode the Router binds its listeners at startup. Adding or
   removing a listener, or changing a listener's `address`, `port`, `timeout` or
   `tls`, is rejected with `restart_required`; restart the Router to apply it.
-  Listener `api_keys` change without a restart.
+  A listener's `api_keys`, `apis` and `identity` change without a restart.
 
 ## Change a local stack
 
@@ -58,6 +58,16 @@ watches. Editing `config.yaml` afterwards changes nothing until you apply it:
 vllm-sr config plan --config config.yaml    # check the change against the running Router
 vllm-sr config apply --config config.yaml   # activate it
 ```
+
+`apply` sends the file as it is and never rewrites it. The Router moves any
+literal provider key, and in standalone mode any literal listener key, out of
+the document before it writes it and its history, and stores a reference to
+each key instead (see
+[Keys saved from the Dashboard or the management API](security-hardening#keys-saved-from-the-dashboard-or-the-management-api)).
+A `plan` of the same file afterwards reads the stored keys the same way and
+reports no change. When the change needs a restart, `apply` instead saves your
+file for the next `vllm-sr serve` as `serve` copies it, keys included; see
+[Your own file, copied as written](security-hardening#keys-saved-from-the-dashboard-or-the-management-api).
 
 `vllm-sr config apply` waits up to 120 seconds for the change to activate,
 which covers loading another model; pass `--timeout` to wait longer. A timeout
@@ -105,12 +115,22 @@ known, and a `message`.
 | `restart_required` | The change needs a restart, such as a standalone listener's new address or port. |
 | `unsupported` | The change needs a feature the gateway mode lacks; the message names the `--gateway` mode that has it. |
 | `artifact_unavailable` | A model artifact the change needs is not available. |
+| `storage_unavailable` | The Router cannot write a local directory the change uses; the `path` names its setting. See [Files on the Router's disk](storage-overview#router-local-files). |
 | `model_unavailable` | A model the change needs could not be prepared. |
 | `build_failed` | The routing pipeline or the upstream layer could not be built. |
 | `warmup_failed` | A component failed to warm up. |
 | `activation_failed` | The new version could not take over. |
 | `shutting_down` | The Router is shutting down. |
 | `canceled` | The change was canceled before it finished. |
+
+A Dashboard save waits up to 15 seconds for the Router its Router API names to
+activate or reject the saved document. A rejection for any code but
+`restart_required` fails the save: the Dashboard puts the previous file back
+and answers with the Router's messages. A Router that gives no verdict in that
+time leaves the file saved and the save answered `unconfirmed`, since the
+Router may still apply or refuse it, so check its logs before you rely on the
+change. A Dashboard that saves to a Kubernetes ConfigMap, which the Router
+reads only after a rollout, leaves the save reported as applied.
 
 A configuration mutation through the management API waits for the result. It
 returns `config_version` when the change activated. When the change is

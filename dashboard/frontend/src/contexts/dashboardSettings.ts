@@ -7,16 +7,14 @@ export interface DashboardSettings {
   platform: string
   envoyUrl: string
   routerEvalEndpoint: string
-  srBenchAvailable: boolean
-  srBenchUnavailableReason: string
-  mlPipelineAvailable: boolean
-  mlPipelineUnavailableReason: string
+  /** Memory the container runtime gives the dashboard, or 0 when unknown. */
+  hostMemoryBytes: number
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** Decode the same-version backend contract without inferring capabilities. */
+/** Decode explicit capabilities and optional memory metadata. */
 export const decodeDashboardSettings = (value: unknown): DashboardSettings => {
   if (!isRecord(value)) throw new Error('Dashboard settings must be an object')
 
@@ -26,16 +24,8 @@ export const decodeDashboardSettings = (value: unknown): DashboardSettings => {
     'runtimeConfigWritable',
     'recipeStoreWritable',
     'setupMode',
-    'srBenchAvailable',
-    'mlPipelineAvailable',
   ] as const
-  const stringFields = [
-    'platform',
-    'envoyUrl',
-    'routerEvalEndpoint',
-    'srBenchUnavailableReason',
-    'mlPipelineUnavailableReason',
-  ] as const
+  const stringFields = ['platform', 'envoyUrl', 'routerEvalEndpoint'] as const
 
   for (const field of booleanFields) {
     if (typeof value[field] !== 'boolean') {
@@ -48,6 +38,15 @@ export const decodeDashboardSettings = (value: unknown): DashboardSettings => {
     }
   }
 
+  const hostMemoryBytes = value.hostMemoryBytes === undefined ? 0 : value.hostMemoryBytes
+  if (
+    typeof hostMemoryBytes !== 'number' ||
+    !Number.isFinite(hostMemoryBytes) ||
+    hostMemoryBytes < 0
+  ) {
+    throw new Error('Dashboard settings field hostMemoryBytes must be a non-negative number')
+  }
+
   return {
     readonlyMode: value.readonlyMode as boolean,
     serverReadonly: value.serverReadonly as boolean,
@@ -57,9 +56,6 @@ export const decodeDashboardSettings = (value: unknown): DashboardSettings => {
     platform: value.platform as string,
     envoyUrl: value.envoyUrl as string,
     routerEvalEndpoint: value.routerEvalEndpoint as string,
-    srBenchAvailable: value.srBenchAvailable as boolean,
-    srBenchUnavailableReason: value.srBenchUnavailableReason as string,
-    mlPipelineAvailable: value.mlPipelineAvailable as boolean,
-    mlPipelineUnavailableReason: value.mlPipelineUnavailableReason as string,
+    hostMemoryBytes,
   }
 }

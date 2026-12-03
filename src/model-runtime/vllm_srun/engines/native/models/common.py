@@ -12,12 +12,21 @@ import torch.nn.functional as F
 from torch import nn
 
 from ....accel.kernels import KernelSet
+from ..quantized import project
+from .branch import Branches, StaticBranches, branch_attention, is_branches
 from .packed import Packed, is_packed, packed_attention
 from .tree import Tree, is_tree, tree_attention
 
 PADDING_MASK_RANK = 2
 # Transformers passes enable_gqa to SDPA only up to this head size.
 SDPA_GQA_MAX_HEAD_DIM = 256
+
+
+class AllKeys:
+    """A noncausal mask of unpadded rows: every query attends to every key, so SDPA runs with no mask."""
+
+
+ALL_KEYS = AllKeys()
 
 
 class RMSNorm(nn.Module):
@@ -77,7 +86,8 @@ class GatedMLP(nn.Module):
         self.down_proj = nn.Linear(intermediate_size, hidden_size, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        out: torch.Tensor = self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+        gate, up = project(x, self.gate_proj, self.up_proj)
+        out: torch.Tensor = self.down_proj(F.silu(gate) * up)
         return out
 
 
@@ -162,22 +172,30 @@ def attention(
     query: torch.Tensor,
     key: torch.Tensor,
     value: torch.Tensor,
-    mask: torch.Tensor | Tree | Packed | None,
+    mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | AllKeys | None,
     *,
     groups: int,
     scaling: float,
 ) -> torch.Tensor:
     """SDPA as Transformers dispatches it: GQA in-kernel only without a mask; returns [B, T, H, D].
 
+    No mask is causal; ``ALL_KEYS`` runs SDPA without a mask and not causal.
+
     A shared-context ``Tree`` as the mask runs the tree attention instead, and
-    a ``Packed`` layout one variable-length attention over its rows.
+    state-once ``Branches`` the branched attention, a ``Packed`` layout one
+    variable-length attention over its rows.
     """
     if is_tree(mask):
         return tree_attention(query, key, value, mask, groups=groups, scaling=scaling)
+    if is_branches(mask):
+        return branch_attention(query, key, value, mask, groups=groups, scaling=scaling)
     if is_packed(mask):
         return packed_attention(
             kernels, query, key, value, mask, groups=groups, scaling=scaling
         )
+    causal = mask is None
+    if mask is ALL_KEYS:
+        mask = None
     enable_gqa = False
     if groups > 1:
         if mask is None and key.shape[-1] == value.shape[-1] <= SDPA_GQA_MAX_HEAD_DIM:
@@ -185,7 +203,7 @@ def attention(
         else:
             key = repeat_kv(key, groups)
             value = repeat_kv(value, groups)
-    is_causal = query.shape[2] > 1 and mask is None
+    is_causal = causal and query.shape[2] > 1
     output: torch.Tensor = kernels("sdpa")(
         query,
         key,

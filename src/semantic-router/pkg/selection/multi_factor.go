@@ -45,6 +45,8 @@ type MultiFactorConfig struct {
 	LatencyPercentile    int
 	LatencyMetric        string
 	OnNoCandidates       string
+	// Estimates, when set, records per-request candidate estimates.
+	Estimates *MultiFactorEstimates
 }
 
 // MultiFactorObjective selects weighted or ordered lexicographic comparison.
@@ -158,13 +160,12 @@ func (s *MultiFactorSelector) InitializeFromConfig(modelConfig map[string]config
 	}
 }
 
-// UpdateFeedback is a no-op: multi_factor uses live signals only.
-func (s *MultiFactorSelector) UpdateFeedback(_ context.Context, _ *Feedback) error {
-	return nil
-}
-
 // Select applies hard eligibility filters, then the configured objective.
-func (s *MultiFactorSelector) Select(_ context.Context, selCtx *SelectionContext) (*SelectionResult, error) {
+// With candidate estimates on, it asks for the estimates of the candidates
+// within the SLO ceilings only after the selection is made, and records them
+// in the trace. In observe mode the selection, including the live load and
+// latency it reads, is the one made without estimates.
+func (s *MultiFactorSelector) Select(ctx context.Context, selCtx *SelectionContext) (*SelectionResult, error) {
 	if len(selCtx.CandidateDemands) > 0 && s.config.ExpectedOutputTokens == nil {
 		return nil, fmt.Errorf("automatic output requires multi_factor.expected_output_tokens as a cost forecast")
 	}
@@ -175,11 +176,21 @@ func (s *MultiFactorSelector) Select(_ context.Context, selCtx *SelectionContext
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	kept, dropped := s.applySLOFilter(selCtx.CandidateModels, selCtx)
+	eligible, dropped := s.applySLOFilter(selCtx.CandidateModels, selCtx)
+	result, err := s.selectWithinSLO(selCtx, eligible, dropped)
+	if err != nil || len(eligible) == 0 {
+		return result, err
+	}
+	return resultWithEstimates(result, s.estimateCandidates(ctx, selCtx, eligible)), nil
+}
+
+// selectWithinSLO chooses among the candidates within the SLO ceilings:
+// quality floor and evidence policy, then the objective, or the
+// no-candidate policy when no candidate remains.
+func (s *MultiFactorSelector) selectWithinSLO(selCtx *SelectionContext, kept, dropped []config.ModelRef) (*SelectionResult, error) {
 	if len(kept) == 0 {
 		return s.applyNoCandidatePolicy(selCtx, "slo", len(dropped))
 	}
-
 	signals := s.gatherSignals(kept, selCtx)
 	kept, signals, qualityFloorExcluded := s.applyQualityFloor(kept, signals)
 	if len(kept) == 0 {
@@ -190,7 +201,7 @@ func (s *MultiFactorSelector) Select(_ context.Context, selCtx *SelectionContext
 		return s.applyNoCandidatePolicy(selCtx, "quality_evidence", qualityExcluded)
 	}
 	mins, maxs := signalExtrema(signals)
-	bestIdx, allScores, bestScore, secondBest, survivors, trace := s.chooseCandidate(signals, mins, maxs)
+	bestIdx, allScores, bestScore, secondBest, survivors, trace := s.chooseCandidate(signals, mins, maxs, selCtx.CacheAffinityCtx)
 
 	chosen := kept[bestIdx]
 	confidence := 0.5

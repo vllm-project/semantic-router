@@ -30,12 +30,15 @@ func (engine *Engine) EncodeResponseStream(
 	if encodeResponseStreamErr != nil {
 		return nil, nil, encodeResponseStreamErr
 	}
+	diagnostics := projectReasoningContinuity(context.Source, format, pair.buffered.Capabilities(), &response)
+	diagnostics = appendDiagnostics(diagnostics,
+		projectReasoningSignature(engine.policy, context.Source, format, pair.buffered.Capabilities(), &response), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(
 		format,
 		pair.buffered.Capabilities(),
 		llmprotocol.RequiredResponseCapabilities(response),
 	); err != nil {
-		return nil, nil, err
+		return nil, diagnostics, err
 	}
 	context.PublicModel = response.Model
 	context.ResponseID = response.ID
@@ -48,7 +51,6 @@ func (engine *Engine) EncodeResponseStream(
 		return nil, nil, encodeResponseStreamErr
 	}
 	var body bytes.Buffer
-	var diagnostics llmprotocol.Diagnostics
 	for _, event := range events {
 		frames, eventDiagnostics, pushErr := encoder.Push(event)
 		diagnostics = appendDiagnostics(diagnostics, eventDiagnostics, engine.policy.Limits.Diagnostics)
@@ -74,7 +76,7 @@ func neutralResponseEvents(response llmprotocol.Response) ([]llmprotocol.Event, 
 		failed := llmprotocol.Event{
 			Type: llmprotocol.EventResponseFailed, ResponseID: response.ID,
 			Model: response.Model, StopReason: llmprotocol.StopError, Error: response.Error,
-			Failure: llmprotocol.FailureResponse,
+			Failure: llmprotocol.FailureResponse, CreatedAt: response.CreatedAt,
 		}
 		if response.Usage.State != "" {
 			usage := response.Usage
@@ -86,6 +88,7 @@ func neutralResponseEvents(response llmprotocol.Response) ([]llmprotocol.Event, 
 		Type:       llmprotocol.EventResponseStarted,
 		ResponseID: response.ID,
 		Model:      response.Model,
+		CreatedAt:  response.CreatedAt,
 	}
 	if response.Usage.State != "" {
 		usage := response.Usage
@@ -136,12 +139,24 @@ func groupResponseStreamContent(contents []llmprotocol.Content) []responseStream
 		return []responseStreamContentGroup{{family: llmprotocol.ContentText}}
 	}
 	groups := make([]responseStreamContentGroup, 0, len(contents))
+	previousRedacted := false
 	for _, content := range contents {
 		family := responseStreamContentFamily(content.Kind)
-		if family == llmprotocol.ContentToolCall || len(groups) == 0 || groups[len(groups)-1].family != family {
+		// A redacted block carries all of its data in the content_block_start
+		// frame. Give it its own item so neutralResponseEvents can put the
+		// block on the item-start event rather than on a delta, which would
+		// ask the encoder to stream a signature into it and be refused. The
+		// following content starts a new item too: a redacted block shares a
+		// reasoning family with signed thinking, and a mixed group would fall
+		// through to the delta path and try to stream into the redacted block.
+		redacted := content.Kind == llmprotocol.ContentReasoning &&
+			content.Reasoning == llmprotocol.ReasoningScopeRedacted
+		if family == llmprotocol.ContentToolCall || family == llmprotocol.ContentServerTool || redacted || previousRedacted ||
+			len(groups) == 0 || groups[len(groups)-1].family != family {
 			groups = append(groups, responseStreamContentGroup{family: family})
 		}
 		groups[len(groups)-1].contents = append(groups[len(groups)-1].contents, content)
+		previousRedacted = redacted
 	}
 	return groups
 }
@@ -183,6 +198,22 @@ func neutralContentGroupEvents(
 			)
 		}
 		return neutralToolCallEvents(started, completed, group.contents[0])
+	}
+	if group.family == llmprotocol.ContentServerTool {
+		// A server tool block streams whole, as the Messages decoder hands it
+		// on: one item that starts with the block and completes.
+		started.Content = &group.contents[0]
+		return []llmprotocol.Event{started, completed}, nil
+	}
+	if group.family == llmprotocol.ContentReasoning &&
+		len(group.contents) == 1 &&
+		group.contents[0].Reasoning == llmprotocol.ReasoningScopeRedacted {
+		// A redacted block is opaque continuity state with no delta: its data
+		// rides on the item-start event, which the Messages encoder writes as
+		// the redacted_thinking content_block_start. Emitting it as a delta
+		// would be refused, so buffered-decode-then-stream replay stays whole.
+		started.Content = &group.contents[0]
+		return []llmprotocol.Event{started, completed}, nil
 	}
 
 	events := []llmprotocol.Event{started}
@@ -257,10 +288,10 @@ func neutralReasoningDeltaEvents(
 
 func neutralToolCallEvents(started, completed llmprotocol.Event, content llmprotocol.Content) ([]llmprotocol.Event, error) {
 	if content.ToolCall == nil {
-		return nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "tool_call_missing", "neutral tool call is missing", nil)
+		return nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "tool_call_missing", "tool call is missing", nil)
 	}
 	call := *content.ToolCall
-	started.ToolCall = &llmprotocol.ToolCall{ID: call.ID, Name: call.Name}
+	started.ToolCall = &llmprotocol.ToolCall{ID: call.ID, Name: call.Name, Namespace: call.Namespace}
 	completed.ToolCall = &call
 	delta := started
 	delta.Type = llmprotocol.EventToolCallDelta

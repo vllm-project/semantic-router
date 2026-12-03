@@ -39,21 +39,27 @@ func TestResponsesParallelToolHistoryBecomesOneChatAssistantTurn(t *testing.T) {
 }
 
 func TestResponsesToolHistoryPreservesMessageBoundaries(t *testing.T) {
-	for _, separator := range []string{
-		`{"role":"user","content":"next"}`,
-		`{"role":"assistant","content":[{"type":"output_text","text":"next"}]}`,
-		`{"type":"reasoning","summary":[{"type":"summary_text","text":"next"}]}`,
+	for _, tc := range []struct {
+		separator string
+		// Assistant text or reasoning starts the next turn, so the call after
+		// it joins that turn. A user message is a turn of its own.
+		callBTurn int
+	}{
+		{`{"role":"user","content":"next"}`, 2},
+		{`{"role":"assistant","content":[{"type":"output_text","text":"next"}]}`, 1},
+		{`{"type":"reasoning","summary":[{"type":"summary_text","text":"next"}]}`, 1},
 	} {
-		t.Run(separator, func(t *testing.T) {
+		t.Run(tc.separator, func(t *testing.T) {
 			messages := projectResponsesHistoryToChat(t, `[
-				{"type":"function_call","call_id":"a","name":"lookup","arguments":"{}"},`+separator+`,
+				{"type":"function_call","call_id":"a","name":"lookup","arguments":"{}"},`+tc.separator+`,
 				{"type":"function_call","call_id":"b","name":"lookup","arguments":"{}"},
 				{"type":"function_call_output","call_id":"a","output":"one"},
 				{"type":"function_call_output","call_id":"b","output":"two"}
 			]`)
 			// Projection must not repair non-adjacent histories by moving calls
 			// across conversational content, even if a provider rejects that history.
-			if len(messages) != 5 || len(messages[0].ToolCalls) != 1 || len(messages[2].ToolCalls) != 1 {
+			if len(messages) != tc.callBTurn+3 || len(messages[0].ToolCalls) != 1 || messages[0].ToolCalls[0].ID != "a" ||
+				len(messages[tc.callBTurn].ToolCalls) != 1 || messages[tc.callBTurn].ToolCalls[0].ID != "b" {
 				t.Fatalf("merged across message boundary: %+v", messages)
 			}
 		})
@@ -72,7 +78,9 @@ func TestResponsesGroupingDoesNotAcceptEmptyMessages(t *testing.T) {
 	}
 }
 
-func TestResponsesGroupingUsesNormalizedInstructions(t *testing.T) {
+// An instruction item between parallel calls stays in the conversation, after
+// the calls' outputs, so the calls still join one assistant turn.
+func TestResponsesGroupingMovesInstructionsAfterTheOutputs(t *testing.T) {
 	for _, role := range []string{"system", "developer"} {
 		t.Run(role, func(t *testing.T) {
 			messages := projectResponsesHistoryToChat(t, `[
@@ -82,8 +90,9 @@ func TestResponsesGroupingUsesNormalizedInstructions(t *testing.T) {
 				{"type":"function_call_output","call_id":"a","output":"one"},
 				{"type":"function_call_output","call_id":"b","output":"two"}
 			]`)
-			if len(messages) != 4 || messages[0].Role != role || string(messages[0].Content) != `"Keep answers brief"` || len(messages[1].ToolCalls) != 2 {
-				t.Fatalf("instruction normalization or grouping changed: %+v", messages)
+			if len(messages) != 4 || len(messages[0].ToolCalls) != 2 || messages[1].Role != "tool" || messages[2].Role != "tool" ||
+				messages[3].Role != role || string(messages[3].Content) != `"Keep answers brief"` {
+				t.Fatalf("instruction placement or grouping changed: %+v", messages)
 			}
 		})
 	}

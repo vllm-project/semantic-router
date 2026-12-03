@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
+	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/k8s/configwriter"
 )
 
@@ -47,6 +49,14 @@ func (e *runtimeConfigApplyError) Unwrap() error {
 	return e.applyErr
 }
 
+// pendingApply is a saved config the runtime has not applied: restart_required
+// waits for `vllm-sr serve`, and unconfirmed got no verdict from the Router in
+// time. The zero value is an applied config.
+type pendingApply struct {
+	status  string
+	message string
+}
+
 // applyWrittenConfig propagates a written config to the runtime. When the
 // running containers can't take it, the config stays saved as a pending
 // activation and the returned message says how it gets applied.
@@ -54,30 +64,64 @@ func (e *runtimeConfigApplyError) Unwrap() error {
 // simulate what the running containers answer.
 var propagateConfig = propagateConfigToRuntime
 
-func applyWrittenConfig(configPath string, configDir string, previousData []byte, restoreOnFailure bool) (string, error) {
+func applyWrittenConfig(configPath string, configDir string, previousData []byte, restoreOnFailure bool) (pendingApply, error) {
 	err := propagateConfig(configPath, configDir)
 	if restart, ok := asRestartNeeded(err); ok {
-		return recordRestart(configPath, restart.detail)
+		message, recordErr := recordRestart(configPath, restart.detail)
+		if recordErr != nil {
+			return pendingApply{}, recordErr
+		}
+		return pendingApply{status: "restart_required", message: message}, nil
+	}
+	if errors.Is(err, errRouterVerdictUnconfirmed) {
+		// The Router may still take or refuse it, and putting the previous
+		// config back now could replace a newer save, so the config stays.
+		return pendingApply{status: "unconfirmed", message: fmt.Sprintf(
+			"Saved, but the Router did not confirm the configuration within %s. It may still apply or refuse it, so check the Router's logs before you route traffic to the change.",
+			routerVerdictTimeout)}, nil
 	}
 	if err != nil {
 		if !restoreOnFailure || len(previousData) == 0 {
-			return "", err
+			return pendingApply{}, err
 		}
 		if restoreErr := restorePreviousRuntimeConfig(configPath, configDir, previousData); restoreErr != nil {
-			return "", &runtimeConfigApplyError{applyErr: err, restoreErr: restoreErr}
+			return pendingApply{}, &runtimeConfigApplyError{applyErr: err, restoreErr: restoreErr}
 		}
-		return "", &runtimeConfigApplyError{applyErr: err}
+		return pendingApply{}, &runtimeConfigApplyError{applyErr: err}
 	}
 
-	return "", nil
+	return pendingApply{}, nil
 }
 
-// writeRestartRequiredResponse answers a saved change that waits for
-// `vllm-sr serve`.
-func writeRestartRequiredResponse(w http.ResponseWriter, version string, message string) {
-	response := map[string]string{"status": "restart_required", "message": message}
+// savedConfigWarnings are the Router's warnings about a configuration its
+// validator accepted, and what saving it over previous loses. A save response
+// lists them only when there are any, so a clean save answers as it always
+// did.
+func savedConfigWarnings(previous []byte, cfg *routerconfig.RouterConfig) []routerconfig.ConfigWarning {
+	return append(routerconfig.Warnings(cfg), replayStoreResetWarnings(previous, cfg)...)
+}
+
+// writeConfigSavedResponse answers a saved change the runtime applied.
+func writeConfigSavedResponse(w http.ResponseWriter, warnings []routerconfig.ConfigWarning) {
+	response := map[string]any{"status": "success"}
+	if len(warnings) > 0 {
+		response["warnings"] = warnings
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		log.Printf("Error encoding response: %v", err)
+	}
+}
+
+// writePendingResponse answers a saved change the runtime has not applied,
+// with the Router's warnings about it.
+func writePendingResponse(w http.ResponseWriter, version string, pending pendingApply, warnings []routerconfig.ConfigWarning) {
+	response := map[string]any{"status": pending.status, "message": pending.message}
 	if version != "" {
 		response["version"] = version
+	}
+	if len(warnings) > 0 {
+		response["warnings"] = warnings
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -124,13 +168,17 @@ func configActivationDeferred() bool {
 	return ok
 }
 
-func writeDeferredConfigResponse(w http.ResponseWriter) {
+func writeDeferredConfigResponse(w http.ResponseWriter, warnings []routerconfig.ConfigWarning) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]string{
+	response := map[string]any{
 		"status":  "persisted",
 		"message": "Configuration saved to the Kubernetes ConfigMap. Roll out the Router and Envoy deployments to activate it.",
-	})
+	}
+	if len(warnings) > 0 {
+		response["warnings"] = warnings
+	}
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 func writeConfigPersistenceError(w http.ResponseWriter, err error) {
@@ -219,7 +267,11 @@ func writeConfigAtomically(configPath string, yamlData []byte) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tmpFile.Write(yamlData); err != nil {
+	err = routerconfig.KeepReplacedFileMode(tmpFile, configPath)
+	if err == nil {
+		_, err = tmpFile.Write(yamlData)
+	}
+	if err != nil {
 		tmpFile.Close()
 		os.Remove(tmpConfigFile)
 		return err
@@ -285,8 +337,8 @@ func restorePreviousRuntimeConfig(configPath string, configDir string, previousD
 		return err
 	}
 	err := propagateConfig(configPath, configDir)
-	if _, restart := asRestartNeeded(err); restart {
-		// The running containers kept the config restored here.
+	if _, restart := asRestartNeeded(err); restart || errors.Is(err, errRouterVerdictUnconfirmed) {
+		// The previous config is back on disk for the running containers.
 		return nil
 	}
 	return err
@@ -306,8 +358,9 @@ func propagateConfigToRuntime(configPath string, configDir string) error {
 	if isRunningInContainer() && isManagedContainerConfigPath(configPath) {
 		return awaitManagedRuntime(effectiveConfigPath)
 	}
-
-	return nil
+	// Elsewhere the Router reads the saved file itself, and its verdict is
+	// what the save reports.
+	return awaitRouterVerdictOn(effectiveConfigPath)
 }
 
 func isManagedContainerConfigPath(configPath string) bool {
@@ -316,13 +369,8 @@ func isManagedContainerConfigPath(configPath string) bool {
 	return cleaned == configured || cleaned == legacyManagedContainerConfigPath
 }
 
-// awaitManagedRuntime finds out whether the stack's running containers take
-// the synced runtime config. If they can't, it returns the restart needed.
+// awaitManagedRuntime checks the running containers' verdict on the synced config.
 func awaitManagedRuntime(effectiveConfigPath string) error {
-	runtimeConfig, err := os.ReadFile(effectiveConfigPath)
-	if err != nil {
-		return fmt.Errorf("read the synced runtime config: %w", err)
-	}
 	envoyChanged, err := refreshManagedSplitEnvoyConfig(effectiveConfigPath)
 	if err != nil {
 		return err
@@ -330,10 +378,26 @@ func awaitManagedRuntime(effectiveConfigPath string) error {
 	if envoyChanged {
 		return &restartNeededError{detail: envoyRestartDetail}
 	}
-	if detail, restart := routerRestartReason(context.Background(), activationDigest(runtimeConfig)); restart {
-		return &restartNeededError{detail: detail}
+	return awaitRouterVerdictOn(effectiveConfigPath)
+}
+
+// awaitRouterVerdictOn waits for the Router's verdict on the runtime config
+// at path, written at its modification time.
+func awaitRouterVerdictOn(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open the synced runtime config: %w", err)
 	}
-	return nil
+	defer file.Close()
+	runtimeConfig, err := io.ReadAll(file)
+	if err != nil {
+		return fmt.Errorf("read the synced runtime config: %w", err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("stat the synced runtime config: %w", err)
+	}
+	return waitForRouterVerdict(context.Background(), activationDigest(runtimeConfig), info.ModTime())
 }
 
 // refreshManagedSplitEnvoyConfig regenerates the Envoy config a split stack

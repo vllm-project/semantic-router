@@ -19,7 +19,9 @@ func (r *OpenAIRouter) classifyRequestHeaders(method string, path string) (*ext_
 	switch normalizedPath {
 	case "/v1/chat/completions", azureV1ChatPath:
 		return validateInferenceMethod(r, method)
-	case "/v1/messages":
+	case "/v1/messages", messagesCountPath:
+		return validateInferenceMethod(r, method)
+	case imagesGenerationsPath, audioSpeechPath:
 		return validateInferenceMethod(r, method)
 	case "/v1/models":
 		return validateAllowedMethod(r, method, "GET"), false
@@ -65,7 +67,7 @@ func validateInferenceMethod(r *OpenAIRouter, method string) (*ext_proc.Processi
 // rejectBodylessInferenceRequest runs the ingress codec on the body Envoy will
 // never send, so end_of_stream headers get the body stage's own 400.
 func (r *OpenAIRouter) rejectBodylessInferenceRequest(ctx *RequestContext) *ext_proc.ProcessingResponse {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return r.createErrorResponse(503, "protocol runtime unavailable")
 	}

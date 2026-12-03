@@ -1,4 +1,5 @@
 ---
+is_mtpe: false
 title: 部署支持
 description: 查看 Semantic Router 项目维护哪些部署路径、集成、示例和硬件配置。
 translation:
@@ -24,7 +25,7 @@ translation:
 
 证据标签显示最强的周期性检查：**PR CI** 运行端到端配置，**Contract** 在没有外部平台的情况下校验静态契约，**Manual** 需要可选环境。
 
-## 使用一套经过测试的版本
+## 使用一套经过测试的版本 {#use-one-tested-version-set}
 
 对于每个链接的选项：
 
@@ -78,7 +79,7 @@ translation:
 
 当前没有随附选项处于 **Deprecated** 状态。迁移指导见[升级与回滚](upgrade-rollback)。
 
-## 硬件叠加层
+## 硬件叠加层 {#hardware-overlays}
 
 硬件支持适用于部署栈；它不是单独的 Router 拓扑。Router 加速和后端模型服务也是分开的选择。
 
@@ -89,7 +90,7 @@ translation:
 | Linux x86-64 上的 NVIDIA CUDA | Supported integration | 遵循 [NVIDIA CUDA](nvidia-cuda) 了解受支持的 Router 侧模型，或将 Router 保留在 CPU 上，并对照 vLLM 的支持矩阵限定单独的 NVIDIA 后端。 |
 | Linux x86-64 上的 AMD ROCm | Supported integration | 遵循 [AMD ROCm](amd-rocm) 了解受支持的 Router 侧模型，并将 Router、vLLM、ROCm 和模型 revision 作为一套进行限定。 |
 | AMD AI PC/NPU | Experimental, not qualified | 尚无维护中的部署契约；由 [issue #2373](https://github.com/vllm-project/semantic-router/issues/2373) 跟踪。 |
-| NVIDIA DGX Spark Arm64 | Experimental, not qualified | Arm64 镜像并不限定此平台上的 CUDA 或端到端推理；由 [issue #2374](https://github.com/vllm-project/semantic-router/issues/2374) 跟踪。 |
+| NVIDIA DGX Spark Arm64 | Experimental, not qualified | `vllm-sr-cuda` 已发布 Arm64 镜像，但这并不代表此平台上的 CUDA 或端到端推理已通过验证；由 [issue #2374](https://github.com/vllm-project/semantic-router/issues/2374) 跟踪。 |
 | 其他加速器和操作系统 | Not qualified | 没有维护中的配置。用可复现的硬件、软件、镜像和测试证据开一个限定 issue。 |
 
 ## 投产之前

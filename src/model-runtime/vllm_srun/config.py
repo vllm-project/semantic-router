@@ -8,6 +8,7 @@ sets its own.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -56,7 +57,10 @@ class EngineArgs:
     only). ``dtype`` is the precision the backbone computes in; ``auto`` is
     the one the model was published in. ``enable_shared_context`` runs the
     shared state of a multi-question request once; None leaves it to the
-    model's family.
+    model's family. ``max_model_len`` is the most input tokens one question of
+    a Decision model may have: it lowers the package's limit, never raises it,
+    and a longer question fails with ``max_length_exceeded`` before any
+    forward; None keeps the package's limit.
     """
 
     max_num_seqs: int | None = None
@@ -64,6 +68,7 @@ class EngineArgs:
     batch_window_ms: float = DEFAULT_BATCH_WINDOW_MS
     dtype: str = "auto"
     enable_shared_context: bool | None = None
+    max_model_len: int | None = None
 
     def __post_init__(self) -> None:
         if self.max_num_seqs is not None:
@@ -96,6 +101,13 @@ class EngineArgs:
             self.enable_shared_context, bool
         ):
             raise ValueError("enable_shared_context must be a boolean")
+        if self.max_model_len is not None:
+            if isinstance(self.max_model_len, bool) or not isinstance(
+                self.max_model_len, int
+            ):
+                raise ValueError("max_model_len must be an integer")
+            if self.max_model_len < 1:
+                raise ValueError("max_model_len must be at least 1")
 
     def describe(self, shared_context: bool) -> dict[str, Any]:
         """The arguments as ``/v1/models`` reports them, with shared context resolved."""
@@ -105,6 +117,7 @@ class EngineArgs:
             "batch_window_ms": float(self.batch_window_ms),
             "dtype": self.dtype,
             "enable_shared_context": shared_context,
+            "max_model_len": self.max_model_len,
         }
 
 
@@ -142,6 +155,7 @@ class ModelConfig:
     batch_window_ms: float | None = None
     dtype: str | None = None
     enable_shared_context: bool | None = None
+    max_model_len: int | None = None
 
     def engine_args(self, defaults: EngineArgs) -> EngineArgs:
         """This model's engine arguments: its own where it sets them, else ``defaults``."""
@@ -153,6 +167,15 @@ class ModelConfig:
         return replace(defaults, **own)
 
 
+class OptionError(ValueError):
+    """A ``ServeConfig`` field outside its range: ``field`` names it, ``requirement`` says what it must be."""
+
+    def __init__(self, name: str, requirement: str) -> None:
+        super().__init__(f"{name} {requirement}")
+        self.field = name
+        self.requirement = requirement
+
+
 @dataclass(frozen=True)
 class ServeConfig:
     """Process options; ``memory_budget_gib`` and ``engine_args`` apply to the models that set none.
@@ -161,6 +184,11 @@ class ServeConfig:
     images and videos for the process's models, off the threads that plan
     requests next to the device worker; 0 decodes in the planning threads, None
     picks a count from the CPUs the process may use (``media.auto_workers``).
+    A model whose forward has run longer than ``forward_timeout_seconds`` is
+    stalled: the process is neither live nor ready until the forward returns
+    (0 turns the watchdog off). A stopping server waits up to
+    ``shutdown_grace_seconds`` for requests and forwards in flight, then exits
+    even if a forward is still running.
     """
 
     models: tuple[ModelConfig, ...] = ()
@@ -172,7 +200,10 @@ class ServeConfig:
     max_queue: int = 256
     max_queued_tokens: int = 1 << 22
     engine_args: EngineArgs = field(default_factory=EngineArgs)
-    max_request_bytes: int = 8 << 20
+    max_request_bytes: int = 32 << 20
+    # The System One schema /v1/systemone and /v1/systemone/batch speak:
+    # vllm-sr/5.0, or vllm-sr/4.0 for clients of the earlier contract.
+    systemone_schema: str = "vllm-sr/5.0"
     max_bundle_tasks: int = 64
     load_attempts: int = 5
     load_retry_seconds: float = 5.0
@@ -185,14 +216,53 @@ class ServeConfig:
     autotune_cache: str | None = None
     exit_on_device_error: bool = True
     media_workers: int | None = None
+    forward_timeout_seconds: float = 300.0
+    shutdown_grace_seconds: float = 8.0
 
     def __post_init__(self) -> None:
-        if self.media_workers is not None and (
-            isinstance(self.media_workers, bool)
-            or not isinstance(self.media_workers, int)
-            or self.media_workers < 0
+        if self.systemone_schema not in ("vllm-sr/5.0", "vllm-sr/4.0"):
+            raise ValueError(
+                f"systemone_schema is vllm-sr/5.0 or vllm-sr/4.0, not {self.systemone_schema!r}"
+            )
+        # Each integer option with its least value. 0 is a setting of its own
+        # where it is allowed: max_queue and max_queued_tokens then admit a
+        # request only while none is queued, and result_cache_entries keeps
+        # no results.
+        for name, least in (
+            ("max_request_bytes", 1),
+            ("max_bundle_tasks", 1),
+            ("threads", 1),
+            ("max_queue", 0),
+            ("max_queued_tokens", 0),
+            ("result_cache_entries", 0),
+            ("media_workers", 0),
         ):
-            raise ValueError("media_workers must be a non-negative integer")
+            value = getattr(self, name)
+            if value is None and name in ("threads", "media_workers"):
+                continue
+            if isinstance(value, bool) or not isinstance(value, int) or value < least:
+                kind = "positive" if least else "non-negative"
+                raise OptionError(name, f"must be a {kind} integer")
+        if self.memory_budget_gib is not None and (
+            isinstance(self.memory_budget_gib, bool)
+            or not isinstance(self.memory_budget_gib, (int, float))
+            or not math.isfinite(self.memory_budget_gib)
+            or self.memory_budget_gib <= 0
+        ):
+            raise OptionError("memory_budget_gib", "must be a positive number of GiB")
+        for name in (
+            "load_retry_seconds",
+            "forward_timeout_seconds",
+            "shutdown_grace_seconds",
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0
+            ):
+                raise OptionError(name, "must be a non-negative number of seconds")
 
     def served_models(self) -> tuple[ModelConfig, ...]:
         """The models this process serves, in load order."""
@@ -215,6 +285,10 @@ def spin_count(models: Sequence[ModelConfig]) -> str | None:
         if model.engine == "onnxruntime" and kind in ("cpu", "auto"):
             return ONNX_RUNTIME_SPIN_COUNT
     return None
+
+
+def name_of(artifact: str) -> str:
+    return Path(artifact.rstrip("/")).name or artifact
 
 
 def split_revision(value: str) -> tuple[str, str | None]:
@@ -265,9 +339,9 @@ def load_models_file(
             config.engine_args(defaults or EngineArgs())
         except ValueError as exc:
             raise ValueError(f"{path}: models[{index}]: {exc}") from exc
-        if config.name:
-            if config.name in names:
-                raise ValueError(f"{path}: duplicate model name {config.name!r}")
-            names.add(config.name)
+        effective_name = config.name or name_of(config.model)
+        if effective_name in names:
+            raise ValueError(f"{path}: duplicate model name {effective_name!r}")
+        names.add(effective_name)
         models.append(config)
     return tuple(models)

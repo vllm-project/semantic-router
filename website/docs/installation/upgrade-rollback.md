@@ -13,9 +13,9 @@ the vLLM Semantic Router in a production environment.
 
 | Channel | Tag pattern | Updated on | Use case |
 |---------|-------------|------------|----------|
-| **Versioned** | `v0.4.0` / `0.4.0` | Tagged releases only | Production release identifier; verify and pin a digest where immutability is required |
-| **Nightly** | `nightly-YYYYMMDD` | Date-stamped builds | Pre-release testing |
-| **Latest** | `latest` | Affected image changes on `main` + releases | Development only |
+| **Versioned** | `v0.5.0` / `0.5.0` | Tagged releases only | Production release identifier; verify and pin a digest where immutability is required |
+| **Nightly** | `nightly-YYYYMMDD` | Daily, from the newest `main` commit that passes full qualification | Pre-release testing |
+| **Latest** | `latest` | `main` merges (the newest, when several land together) + releases | Development only |
 
 :::tip Recommendation
 Use a **versioned** release in production, then record the resolved artifact
@@ -72,7 +72,7 @@ Always upgrade to a specific version. Never rely on `latest` in production.
 
 ```bash
 # Pull the chart metadata first (optional but useful to verify it exists)
-helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.4.0
+helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.5.0
 
 # Upgrade to a specific version
 # --reset-then-reuse-values (Helm ≥ 3.14) resets to the new chart's defaults
@@ -80,36 +80,43 @@ helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.4.
 # manifests because renamed or incompatible values still require migration.
 helm upgrade semantic-router \
   oci://ghcr.io/vllm-project/charts/semantic-router \
-  --version 0.4.0 \
+  --version 0.5.0 \
   --namespace vllm-semantic-router-system \
   --reset-then-reuse-values \
   --wait \
   --timeout 10m
 ```
 
-From a source checkout, `make helm-upgrade-version CHART_VERSION=0.4.0`
+From a source checkout, `make helm-upgrade-version CHART_VERSION=0.5.0`
 uses the same versioned chart with the configured cluster context.
 
 :::caution Review values before every chart upgrade
-`--reuse-values` skips new chart defaults and can break when a release adds
-required values. `--reset-then-reuse-values` (Helm ≥ 3.14) starts from the new
-defaults, but it cannot migrate renamed, removed, or incompatible values. Read
-the release notes and render or diff the proposed manifests before applying
-them. If you are on Helm < 3.14, supply a reviewed values file explicitly with
-`-f your-values.yaml`.
+
+- `--reuse-values` skips new chart defaults, and can break when a release adds
+  required values.
+- `--reset-then-reuse-values` (Helm ≥ 3.14) starts from the new defaults, but
+  can't migrate renamed, removed or incompatible values.
+- On Helm < 3.14, supply a reviewed values file explicitly with
+  `-f your-values.yaml`.
+
+Either way, read the release notes and render or diff the proposed manifests
+before applying them.
 :::
 
 :::warning The chart serves standalone mode by default
 From the first release with standalone mode
 ([#4623](https://github.com/vllm-project/semantic-router/issues/4623)), the
 chart sets `gateway.mode: standalone`: the Router serves the OpenAI-compatible
-API on its own listeners and no longer serves ext_proc on port 50051. If Envoy
-Gateway, Agent Router, Istio, KServe, llm-d or another gateway calls the Router
-over ext_proc, add `--set gateway.mode=extproc` (or `gateway: {mode: extproc}`
-in your values file) to the upgrade. An upgrade whose live config still has the
-old default listeners `grpc-50051` and `http-8080` fails to render in
-standalone mode, before anything changes. `helm rollback` restores the previous
-release and its mode.
+API on its own listeners and no longer serves ext_proc on port 50051.
+
+- **Gateways that call ext_proc.** If Envoy Gateway, Agent Router, Istio,
+  KServe, llm-d or another gateway calls the Router over ext_proc, add
+  `--set gateway.mode=extproc` (or `gateway: {mode: extproc}` in your values
+  file) to the upgrade.
+- **The old default listeners.** An upgrade whose live config still has the
+  old default listeners `grpc-50051` and `http-8080` fails to render in
+  standalone mode, before anything changes.
+- **Rollback.** `helm rollback` restores the previous release and its mode.
 :::
 
 Verify after upgrade:
@@ -125,16 +132,16 @@ Find the latest version on the [GitHub Releases page](https://github.com/vllm-pr
 
 ```bash
 # Pull by version tag (substitute podman for docker if using podman)
-docker pull ghcr.io/vllm-project/semantic-router/vllm-sr:v0.4.0
+docker pull ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0
 
 # Read the multi-architecture index digest, not a platform-specific manifest.
 DIGEST=$(docker buildx imagetools inspect \
-  ghcr.io/vllm-project/semantic-router/vllm-sr:v0.4.0 \
+  ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0 \
   --format '{{.Manifest.Digest}}')
 echo "Use digest: ${DIGEST}"
 ```
 
-From a source checkout, `make docker-pull-release DOCKER_TAG=v0.4.0`
+From a source checkout, `make docker-pull-release DOCKER_TAG=v0.5.0`
 pulls the full set of production release images.
 
 For Kubernetes manifests, pin to the digest, not the tag:
@@ -147,12 +154,12 @@ Published versioned images for a full release:
 
 | Image | Typical owner |
 |-------|---------------|
-| `ghcr.io/vllm-project/semantic-router/vllm-sr:v0.4.0` | Router image for `vllm-sr serve`, Helm and the Operator (CPU) |
-| `ghcr.io/vllm-project/semantic-router/vllm-sr-cuda:v0.4.0` | The Router image for NVIDIA GPUs |
-| `ghcr.io/vllm-project/semantic-router/vllm-sr-rocm:v0.4.0` | The Router image for AMD GPUs |
-| `ghcr.io/vllm-project/semantic-router/dashboard:v0.4.0` | Dashboard backend/frontend image |
-| `ghcr.io/vllm-project/semantic-router/operator:v0.4.0` | Kubernetes operator image |
-| `ghcr.io/vllm-project/semantic-router/operator-bundle:v0.4.0` | Operator bundle image |
+| `ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0` | Router image for `vllm-sr serve`, Helm and the Operator (CPU) |
+| `ghcr.io/vllm-project/semantic-router/vllm-sr-cuda:v0.5.0` | The Router image for NVIDIA GPUs |
+| `ghcr.io/vllm-project/semantic-router/vllm-sr-rocm:v0.5.0` | The Router image for AMD GPUs |
+| `ghcr.io/vllm-project/semantic-router/dashboard:v0.5.0` | Dashboard backend/frontend image |
+| `ghcr.io/vllm-project/semantic-router/operator:v0.5.0` | Kubernetes operator image |
+| `ghcr.io/vllm-project/semantic-router/operator-bundle:v0.5.0` | Operator bundle image |
 
 Image repositories do not necessarily publish identical release channels.
 
@@ -167,7 +174,7 @@ to a production manifest.
 ### 2c. Python CLI upgrade
 
 ```bash
-pip install --upgrade vllm-sr==0.4.0
+pip install --upgrade vllm-sr==0.5.0
 vllm-sr --version    # verify
 ```
 
@@ -201,6 +208,22 @@ docker rm vllm-sr-sim-container
 Helm stores the release values and manifests for each revision. A rollback
 creates a new rollout; nodes may still need to pull an older image, so wait for
 workload readiness before treating it as complete.
+
+When `vllm-sr serve --target kubernetes` rotates a CLI-managed credential Secret, it
+keeps the Secret while a retained Helm revision references it. Later CLI
+upgrades can remove managed revisions once Helm history and live Deployments
+no longer reference them. The credentials must still be valid with the provider
+for a rollback to restore traffic.
+
+The shared legacy `vllm-sr-env-secrets` Secret may remain after migration.
+Before removing it manually, check live workloads and retained Helm revision
+manifests for references across releases in the namespace.
+
+Before rolling back, inspect the target revision with `helm get manifest` and
+`--revision`. For each required credential Secret in the Deployment's `secretRef`
+or `secretKeyRef` entries, confirm it exists in the Deployment's namespace with
+`kubectl get secret` and `-o name`. Restore any missing Secret with its required
+credentials before running `helm rollback`.
 
 ```bash
 # View history
@@ -269,7 +292,7 @@ Create a `values-production.yaml` that explicitly pins image tags:
 
 ```yaml
 image:
-  tag: "v0.4.0"   # readable release tag; use a digest when immutability is required
+  tag: "v0.5.0"   # readable release tag; use a digest when immutability is required
   pullPolicy: IfNotPresent
 ```
 
@@ -278,7 +301,7 @@ Then deploy with:
 ```bash
 helm upgrade semantic-router \
   oci://ghcr.io/vllm-project/charts/semantic-router \
-  --version 0.4.0 \
+  --version 0.5.0 \
   -f values-production.yaml \
   --namespace vllm-semantic-router-system
 ```
@@ -287,10 +310,20 @@ helm upgrade semantic-router \
 
 ## 5. Nightly Builds
 
-Nightly images use `nightly-YYYYMMDD`; nightly chart versions use
-`0.0.0-nightly.YYYYMMDD`. They are intended for pre-release testing only, and
-older dates may no longer be retained. Discover an available date before
-pinning it:
+Nightly images use `nightly-YYYYMMDD`, and nightly chart versions use
+`0.0.0-nightly.YYYYMMDD`:
+
+- **Daily qualification.** Every day at 02:00 UTC, the newest `main` commit is
+  qualified with the complete CPU suite and, if it passes, published under
+  that day's date. A day without new commits, or whose commit fails, publishes
+  no new date.
+- **A published date never changes.** Another qualification on the same date
+  publishes nothing, and its commit appears under a later date, so the images
+  and chart you pinned stay the ones you tested.
+- **Pre-release only.** Nightlies are for pre-release testing, and older
+  dates may no longer be kept.
+
+Discover an available date before pinning it:
 
 ```bash
 # Requires the oras CLI. Inspect both repositories because image and chart
@@ -333,7 +366,7 @@ for pre-release validation, not as an unpinned production channel.
 oras repo tags ghcr.io/vllm-project/charts/semantic-router
 
 # Verify a specific version exists before installing
-helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.4.0
+helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.5.0
 ```
 
 ### Helm: release is in a broken state after failed upgrade

@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -188,7 +190,7 @@ func TestPlaygroundChatProxyPreservesIdentityAndStripsBrowserCredentials(t *test
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(t.TempDir(), "runtime.yaml")
-	runtimeConfig := "version: v0.3\nlisteners:\n  - name: public\n    address: 127.0.0.1\n    port: " + target.Port() + "\n"
+	runtimeConfig := "version: v0.5\nlisteners:\n  - name: public\n    address: 127.0.0.1\n    port: " + target.Port() + "\n"
 	if err := os.WriteFile(configPath, []byte(runtimeConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -223,6 +225,44 @@ func TestPlaygroundChatProxyPreservesIdentityAndStripsBrowserCredentials(t *test
 				t.Fatalf("browser credential %s reached Envoy", name)
 			}
 		}
+	}
+}
+
+func TestPlaygroundChatProxyFollowsStandalonePrimaryListener(t *testing.T) {
+	t.Setenv("VLLM_SR_GATEWAY", "standalone")
+	t.Setenv("VLLM_SR_PORT_OFFSET", "0")
+	plaintextServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "plaintext")
+	}))
+	defer plaintextServer.Close()
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "TLS")
+	}))
+	defer tlsServer.Close()
+
+	configPath := filepath.Join(t.TempDir(), "runtime.yaml")
+	cfg := &config.Config{EnvoyURL: plaintextServer.URL, RouterAPIURL: plaintextServer.URL, AbsConfigPath: configPath}
+	envoyProxy := configureEnvoyProxy(cfg)
+	envoyProxy.Transport = tlsServer.Client().Transport
+	mux := http.NewServeMux()
+	registerRouterAPIProxy(mux, cfg, envoyProxy, nil, nil, nil)
+
+	tlsListener := fmt.Sprintf("  - name: tls\n    port: %d\n    tls: {cert_file: certs/tls.crt, key_file: certs/tls.key}\n", tlsServer.Listener.Addr().(*net.TCPAddr).Port)
+	plaintextListener := fmt.Sprintf("  - name: plaintext\n    port: %d\n", plaintextServer.Listener.Addr().(*net.TCPAddr).Port)
+	for _, tc := range []struct{ name, listeners, want string }{
+		{"prefer plaintext", tlsListener + plaintextListener, "plaintext"},
+		{"switch to TLS", tlsListener, "TLS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(configPath, []byte("version: v0.5\nlisteners:\n"+tc.listeners), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/router/v1/chat/completions", nil))
+			if response.Code != http.StatusOK || response.Body.String() != tc.want {
+				t.Fatalf("chat proxy status = %d, body = %q, want 200 and %q", response.Code, response.Body.String(), tc.want)
+			}
+		})
 	}
 }
 
@@ -500,8 +540,8 @@ func TestRouterManagementProxyAllowlistMatchesDashboardSurfaces(t *testing.T) {
 		{method: http.MethodPost, path: "/api/router/api/v1/observability/outcomes", want: true},
 		{method: http.MethodGet, path: "/api/router/api/v1/storage/response-cache/stats", want: true},
 		{method: http.MethodPost, path: "/api/router/api/v1/storage/response-cache/invalidate", want: true},
-		{method: http.MethodPost, path: "/api/router/api/v1/plugins/context_compression/preview", want: true},
-		{method: http.MethodDelete, path: "/api/router/api/v1/plugins/context_compression/stats", want: false},
+		{method: http.MethodPost, path: "/api/router/api/v1/plugins/context/compression/preview", want: true},
+		{method: http.MethodDelete, path: "/api/router/api/v1/plugins/context/compression/stats", want: false},
 		{method: http.MethodPost, path: "/api/router/api/v1/config", want: false},
 		{method: http.MethodPost, path: "/api/router/unknown", want: false},
 	}
