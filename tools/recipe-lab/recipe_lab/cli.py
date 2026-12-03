@@ -1014,6 +1014,11 @@ def cmd_run_route_replay(args: argparse.Namespace) -> int:
             cost_model=cost_model,
             strong_model=strong_model,
         )
+        if baseline.get("incomplete"):
+            _fail(
+                "route-replay baseline incomplete: "
+                + str(baseline.get("incomplete_reason") or "missing replay records")
+            )
         baseline_events = {
             "selection_failed": baseline["summary"]["selection_rejected"],
             "tool_loop_interrupted": baseline["summary"]["tool_loop_interrupted"],
@@ -1065,6 +1070,42 @@ def cmd_run_route_replay(args: argparse.Namespace) -> int:
             continue
         except (RunnerError, ContractError, OSError) as exc:
             _fail(f"route-replay evaluation failed for {candidate_path}: {exc}")
+        if result.get("incomplete"):
+            gate_status = {g.name: "incomplete" for g in result["gate_results"]}
+            ledger.append(
+                LedgerRecord(
+                    round=args.round,
+                    ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    candidate=entry,
+                    tier="route_replay",
+                    baseline_ref=spec.stack.baseline_ref if spec.stack else "unknown",
+                    metrics={},
+                    verdict="RANKED",
+                    dataset_hash=cases_hash,
+                    reasons=[str(result["incomplete_reason"]), *result["reasons"]],
+                    gates=gate_status,
+                    bench_refs=[],
+                    coverage_warning=True,
+                    notes="route-replay-incomplete="
+                    + json.dumps(
+                        {
+                            "missing_requests": result["missing_requests"],
+                            "duplicate_requests": result["duplicate_requests"],
+                            "missing_sessions": result["missing_sessions"],
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    status="incomplete",
+                )
+            )
+            appended.append(
+                entry.get("name") or Path(entry["ref"]).stem
+                if isinstance(entry, dict)
+                else str(entry)
+            )
+            print(f"[run] {candidate_path.name}: INCOMPLETE -> ledger", file=sys.stderr)
+            continue
         summary = result["summary"]
         gate_results = result["gate_results"]
         gate_status = {
