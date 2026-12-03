@@ -84,6 +84,20 @@ providers:
       api_format: messages
       pricing: {currency: USD, prompt_per_1m: 1.0, cached_input_per_1m: 0.1, cache_write_per_1m: 1.25, completion_per_1m: 5.0}
       backend_refs: [{name: fake-slow-msg, endpoint: BACKEND, protocol: http, provider: anthropic}]
+    - name: stall-model
+      provider_model_id: stall-model
+      api_format: openai
+      reliability: {first_byte_timeout: 300ms}
+      backend_refs: [{name: fake-stall, endpoint: BACKEND, protocol: http, provider: vllm}]
+    - name: musing-model
+      provider_model_id: musing-model
+      api_format: openai
+      reliability: {first_byte_timeout: 300ms}
+      backend_refs: [{name: fake-musing, endpoint: BACKEND, protocol: http, provider: vllm}]
+    - name: stream-model
+      provider_model_id: stream-model
+      api_format: openai
+      backend_refs: [{name: fake-stream, endpoint: BACKEND, protocol: http, provider: vllm}]
 entrypoints:
   - {model_names: [vllm-sr/auto], recipe: agent, default: true}
   - {model_names: [vllm-sr/cc], recipe: cc}
@@ -102,6 +116,9 @@ recipes:
         - {name: silent, operator: OR, keywords: ["SILENTANSWER"], case_sensitive: true}
         - {name: slow, operator: OR, keywords: ["SLOWSTREAM"], case_sensitive: true}
         - {name: cut, operator: OR, keywords: ["CUTSTREAM"], case_sensitive: true}
+        - {name: stall, operator: OR, keywords: ["STALLSTREAM"], case_sensitive: true}
+        - {name: musing, operator: OR, keywords: ["MUSINGSTREAM"], case_sensitive: true}
+        - {name: stallcandidate, operator: OR, keywords: ["STALLCANDIDATE"], case_sensitive: true}
     decisions:
       - name: block
         priority: 300
@@ -146,6 +163,21 @@ recipes:
         priority: 200
         rules: {operator: AND, conditions: [{type: keyword, name: cut}]}
         modelRefs: [{model: cut-msg}]
+      - name: stall
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: stall}]}
+        modelRefs: [{model: stall-model}, {model: stream-model}]
+        fallback: {enabled: true, max_attempts: 2}
+      - name: musing
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: musing}]}
+        modelRefs: [{model: musing-model}, {model: stream-model}]
+        fallback: {enabled: true, max_attempts: 2}
+      - name: stallcandidate
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: stallcandidate}]}
+        modelRefs: [{model: fail-model}, {model: stall-model}, {model: stream-model}]
+        fallback: {enabled: true, max_attempts: 3}
       - name: nothink
         priority: 200
         rules: {operator: AND, conditions: [{type: keyword, name: nothink}]}
@@ -207,6 +239,16 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "slow-model", "cut-model":
 		writeStalledAnthropicStream(w, r, model == "cut-model")
+		return
+	case "stall-model":
+		writeChatStream(w, r, model, chatStreamDelta{after: 10 * time.Second, delta: `{"content":"too late"}`})
+		return
+	case "musing-model":
+		writeChatStream(w, r, model, chatStreamDelta{delta: `{"reasoning_content":"Checking the question."}`},
+			chatStreamDelta{after: 600 * time.Millisecond, delta: `{"content":"ok from musing-model"}`})
+		return
+	case "stream-model":
+		writeChatStream(w, r, model, chatStreamDelta{delta: `{"content":"ok from stream-model"}`})
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
