@@ -145,6 +145,24 @@ describe('Builder deploy base', () => {
     })
   })
 
+  it('keeps the unknown fields of a newer Router config until another draft replaces it', async () => {
+    const unknown = ['unknown field "providers.defaults.newer_default_policy"']
+    vi.mocked(dslCompiler.active).mockResolvedValue({
+      dsl: 'ROUTE default {}',
+      diagnostics: [],
+      errorCount: 0,
+      source: activeSource,
+      readonly: true,
+      unknown_fields: unknown,
+    })
+    stubRouter()
+    await useDSLStore.getState().loadFromRouter()
+    expect(useDSLStore.getState().activeUnknownFields).toEqual(unknown)
+
+    await useDSLStore.getState().importYaml('version: v0.5\nlisteners: []\n')
+    expect(useDSLStore.getState().activeUnknownFields).toEqual([])
+  })
+
   it('still deploys an imported config as the new base', async () => {
     const body = stubRouter()
     await useDSLStore.getState().loadFromRouter()

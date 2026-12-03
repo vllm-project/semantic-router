@@ -114,7 +114,8 @@ func (e *catalogPricesInvalidError) Error() string { return e.err.Error() }
 // once per revision: it parses the whole configuration.
 func catalogPricesView(data []byte) ([]byte, error) {
 	return configViews.get(fmt.Sprintf("prices:%x", sha256.Sum256(data)), func() ([]byte, error) {
-		parsed, err := routerconfig.ParseYAMLBytes(data)
+		readable, _ := readableRouterConfig(data)
+		parsed, err := routerconfig.ParseYAMLBytes(readable)
 		if err != nil {
 			return nil, &catalogPricesInvalidError{err: err}
 		}

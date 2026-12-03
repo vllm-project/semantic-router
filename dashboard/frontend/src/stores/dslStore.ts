@@ -308,6 +308,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       compileError: null,
       baseConfigYaml: '',
       activeConfigHash: '',
+      activeUnknownFields: [],
       renderedYamlOutput: '',
     })
     // Trigger validation after load
@@ -338,6 +339,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       baseConfigYaml: yaml,
       baseConfigFromRouter: fromRouter,
       activeConfigHash: '',
+      activeUnknownFields: [],
       renderedYamlOutput: yaml,
     })
     const state = get()
@@ -370,6 +372,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       baseConfigYaml: '',
       baseConfigFromRouter: true,
       activeConfigHash: view.source.hash,
+      activeUnknownFields: view.unknown_fields ?? [],
       renderedYamlOutput: '',
       yamlOutput: '',
       crdOutput: '',
