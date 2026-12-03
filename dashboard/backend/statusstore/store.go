@@ -25,6 +25,11 @@ const (
 	StateOperational State = "operational"
 	StateStarting    State = "starting"
 	StateUnavailable State = "unavailable"
+
+	// sustainedSamples is how many observations an hour needs in a disrupted
+	// state, two minutes at the monitor's interval, before it shows that
+	// state: a restart of a few seconds is not an outage.
+	sustainedSamples = 4
 )
 
 const schema = `
@@ -33,6 +38,9 @@ CREATE TABLE IF NOT EXISTS service_status_hourly (
 	observed_at TEXT NOT NULL,
 	status TEXT NOT NULL CHECK (status IN ('operational', 'starting', 'unavailable')),
 	severity INTEGER NOT NULL CHECK (severity BETWEEN 0 AND 2),
+	operational_samples INTEGER NOT NULL DEFAULT 0,
+	starting_samples INTEGER NOT NULL DEFAULT 0,
+	unavailable_samples INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (service_name, observed_at),
 	CHECK (
 		(status = 'operational' AND severity = 0) OR
@@ -54,10 +62,20 @@ type Observation struct {
 	State   State
 }
 
-// Hour is one UTC hour in the public history window.
+// HourSamples counts an hour's observations by state.
+type HourSamples struct {
+	Operational int `json:"operational"`
+	Starting    int `json:"starting"`
+	Unavailable int `json:"unavailable"`
+}
+
+// Hour is one UTC hour in the public history window. Samples, when the hour
+// has them, are what uptime is computed from: the share of observed time,
+// not of hours.
 type Hour struct {
-	ObservedAt string `json:"observedAt"`
-	Status     State  `json:"status"`
+	ObservedAt string       `json:"observedAt"`
+	Status     State        `json:"status"`
+	Samples    *HourSamples `json:"samples,omitempty"`
 }
 
 // ServiceHistory is a dense hourly series for one public service.
@@ -105,7 +123,39 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("statusstore: initialize schema: %w", err)
 	}
+	if err := addSampleColumns(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db, now: time.Now}, nil
+}
+
+// addSampleColumns brings a history recorded before sample counts up to the
+// current schema; its hours keep their recorded state.
+func addSampleColumns(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('service_status_hourly')`)
+	if err != nil {
+		return fmt.Errorf("statusstore: read schema: %w", err)
+	}
+	present := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("statusstore: read schema: %w", err)
+		}
+		present[name] = true
+	}
+	_ = rows.Close()
+	for _, column := range []string{"operational_samples", "starting_samples", "unavailable_samples"} {
+		if present[column] {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE service_status_hourly ADD COLUMN ` + column + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("statusstore: add %s: %w", column, err)
+		}
+	}
+	return nil
 }
 
 // Close releases the SQLite handle.
@@ -141,20 +191,27 @@ func (s *Store) Record(ctx context.Context, observations []Observation) error {
 
 	for _, observation := range normalized {
 		severity, _ := stateSeverity(observation.State)
+		counts := [3]int{}
+		counts[severity] = 1
 		if _, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO service_status_hourly(service_name, observed_at, status, severity)
-			 VALUES(?, ?, ?, ?)
+			`INSERT INTO service_status_hourly(service_name, observed_at, status, severity,
+			   operational_samples, starting_samples, unavailable_samples)
+			 VALUES(?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(service_name, observed_at) DO UPDATE SET
 			 status = CASE
 			   WHEN excluded.severity > service_status_hourly.severity THEN excluded.status
 			   ELSE service_status_hourly.status
 			 END,
-			 severity = MAX(service_status_hourly.severity, excluded.severity)`,
+			 severity = MAX(service_status_hourly.severity, excluded.severity),
+			 operational_samples = service_status_hourly.operational_samples + excluded.operational_samples,
+			 starting_samples = service_status_hourly.starting_samples + excluded.starting_samples,
+			 unavailable_samples = service_status_hourly.unavailable_samples + excluded.unavailable_samples`,
 			observation.Service,
 			currentHour.Format(time.RFC3339),
 			observation.State,
 			severity,
+			counts[0], counts[1], counts[2],
 		); err != nil {
 			return fmt.Errorf("statusstore: record observation: %w", err)
 		}
@@ -201,7 +258,7 @@ func (s *Store) Read(ctx context.Context, serviceNames []string) (History, error
 	for _, name := range serviceNames {
 		name = strings.TrimSpace(name)
 		if name != "" && observed[name] == nil {
-			observed[name] = map[string]State{}
+			observed[name] = map[string]Hour{}
 		}
 	}
 	return denseHistory(start, currentHour, observed), nil
@@ -212,11 +269,11 @@ func (s *Store) Read(ctx context.Context, serviceNames []string) (History, error
 func UnknownHistory(now time.Time, serviceNames []string) History {
 	currentHour := utcHour(now)
 	start := currentHour.Add(-time.Duration(RetentionHours-1) * time.Hour)
-	observed := make(map[string]map[string]State, len(serviceNames))
+	observed := make(map[string]map[string]Hour, len(serviceNames))
 	for _, name := range serviceNames {
 		name = strings.TrimSpace(name)
 		if name != "" {
-			observed[name] = map[string]State{}
+			observed[name] = map[string]Hour{}
 		}
 	}
 	return denseHistory(start, currentHour, observed)
@@ -269,10 +326,10 @@ func readObservedHours(
 	db *sql.DB,
 	start time.Time,
 	currentHour time.Time,
-) (map[string]map[string]State, error) {
+) (map[string]map[string]Hour, error) {
 	rows, err := db.QueryContext(
 		ctx,
-		`SELECT service_name, observed_at, status
+		`SELECT service_name, observed_at, status, operational_samples, starting_samples, unavailable_samples
 		 FROM service_status_hourly
 		 WHERE observed_at >= ? AND observed_at <= ?
 		 ORDER BY service_name, observed_at`,
@@ -284,17 +341,22 @@ func readObservedHours(
 	}
 	defer func() { _ = rows.Close() }()
 
-	observed := map[string]map[string]State{}
+	observed := map[string]map[string]Hour{}
 	for rows.Next() {
 		var serviceName, observedAt string
 		var state State
-		if err := rows.Scan(&serviceName, &observedAt, &state); err != nil {
+		var samples HourSamples
+		if err := rows.Scan(&serviceName, &observedAt, &state, &samples.Operational, &samples.Starting, &samples.Unavailable); err != nil {
 			return nil, fmt.Errorf("statusstore: scan history: %w", err)
 		}
 		if observed[serviceName] == nil {
-			observed[serviceName] = map[string]State{}
+			observed[serviceName] = map[string]Hour{}
 		}
-		observed[serviceName][observedAt] = state
+		hour := Hour{ObservedAt: observedAt, Status: state}
+		if samples.Operational+samples.Starting+samples.Unavailable > 0 {
+			hour.Status, hour.Samples = sampledState(samples), &samples
+		}
+		observed[serviceName][observedAt] = hour
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("statusstore: iterate history: %w", err)
@@ -302,7 +364,22 @@ func readObservedHours(
 	return observed, nil
 }
 
-func denseHistory(start, currentHour time.Time, observed map[string]map[string]State) History {
+// sampledState is the state an hour shows from its samples: unavailable, or
+// starting, only when that disruption was sustained or most of what was
+// observed, so a brief restart does not paint the hour as an outage.
+func sampledState(samples HourSamples) State {
+	total := samples.Operational + samples.Starting + samples.Unavailable
+	sustained := func(count int) bool { return count >= sustainedSamples || 2*count > total }
+	switch {
+	case sustained(samples.Unavailable):
+		return StateUnavailable
+	case sustained(samples.Starting + samples.Unavailable):
+		return StateStarting
+	}
+	return StateOperational
+}
+
+func denseHistory(start, currentHour time.Time, observed map[string]map[string]Hour) History {
 	names := make([]string, 0, len(observed))
 	for name := range observed {
 		names = append(names, name)
@@ -314,11 +391,11 @@ func denseHistory(start, currentHour time.Time, observed map[string]map[string]S
 		hours := make([]Hour, 0, RetentionHours)
 		for hour := start; !hour.After(currentHour); hour = hour.Add(time.Hour) {
 			observedAt := hour.Format(time.RFC3339)
-			state := observed[name][observedAt]
-			if state == "" {
-				state = StateUnknown
+			recorded, ok := observed[name][observedAt]
+			if !ok {
+				recorded = Hour{ObservedAt: observedAt, Status: StateUnknown}
 			}
-			hours = append(hours, Hour{ObservedAt: observedAt, Status: state})
+			hours = append(hours, recorded)
 		}
 		services = append(services, ServiceHistory{Name: name, Hours: hours})
 	}
