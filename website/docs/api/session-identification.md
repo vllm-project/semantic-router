@@ -32,8 +32,9 @@ such as compaction. Replay reports a fingerprinted conversation with the
 identity source `message_hash`. Codex names its conversations: its `thread-id`
 replaces the fingerprint the same way. On `/v1/responses` the conversation is
 named without the header only for a request that carries its whole
-conversation, with `store: false` and no `previous_response_id`, as Codex
-sends it.
+conversation: no `previous_response_id`, and `store: false`, as Codex sends
+it, or `store` left unset. A request with `store: true` keeps the lineage of
+its stored responses instead.
 
 Without the session header the request still routes, but protection does not
 retain a model.
