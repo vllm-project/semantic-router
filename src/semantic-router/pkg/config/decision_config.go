@@ -82,7 +82,8 @@ type Decision struct {
 //
 // Runtime consumes Drop (response-cache, memory, and Responses-object write
 // suppression), TTLTurns (per-entry cache TTL bound), and KeepCurrentModel
-// (model-switch-gate forced stay). Drop does not delete existing objects or
+// (protection keeps the model its key holds, under either scope, when that
+// model is a candidate). Drop does not delete existing objects or
 // disable explicit history reads, telemetry, or backend-side persistence.
 // PreferPrefixRetention is only reported; its session-aware scoring bias and
 // KV-cache eviction integration are follow-up work. All set fields are also

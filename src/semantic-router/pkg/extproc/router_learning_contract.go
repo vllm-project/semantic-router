@@ -22,6 +22,7 @@ const (
 	routerLearningActionAllowSwitch       routerLearningAction = "allow_switch"
 	routerLearningActionRescueSwitch      routerLearningAction = "rescue_switch"
 	routerLearningActionReleaseSwitch     routerLearningAction = "release_switch"
+	routerLearningActionHoldDecision      routerLearningAction = "hold_decision"
 )
 
 type routerLearningMethod string

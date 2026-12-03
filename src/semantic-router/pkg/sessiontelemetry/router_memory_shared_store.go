@@ -297,6 +297,7 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 		lastDecisionReason:              snapshot.LastDecisionReason,
 		lastCacheAccountingSource:       snapshot.LastCacheAccountingSource,
 		lastPolicy:                      clonePolicyMap(snapshot.LastPolicy),
+		decisionTurn:                    snapshot.DecisionTurn,
 		recentOutcomes:                  cloneTurnOutcomes(snapshot.RecentOutcomes),
 		lastCacheReceipt:                cloneCacheReceipt(snapshot.LastCacheReceipt),
 	}

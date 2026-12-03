@@ -1760,6 +1760,9 @@ class RouterLearningProtectionConfig(BaseModel):
     identity: Optional[RouterLearningIdentityConfig] = None
     tuning: Optional[RouterLearningProtectionTuningConfig] = None
     release: Optional[RouterLearningProtectionReleaseConfig] = None
+    # A tool-loop continuation reuses its instruction's decision and model
+    # without evaluating signals.
+    hold_decision_on_tool_turns: Optional[StrictBool] = None
 
 
 class RouterLearningRedisStateStoreConfig(BaseModel):

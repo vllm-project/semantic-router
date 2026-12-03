@@ -149,13 +149,15 @@ config:
     router:
       strategy: priority
       # Session protection at its default tuning, keyed on a header only the
-      # session cases send, so the masking cases are never held.
+      # session cases send, so the masking cases are never held. A session's
+      # tool turns keep the decision of the instruction that started them.
       learning:
         enabled: true
         adaptation: {enabled: false}
         protection:
           enabled: true
           scope: session
+          hold_decision_on_tool_turns: true
           identity:
             headers: {session: x-e2e-agent-session, agent: x-e2e-agent-id}
           tuning:
