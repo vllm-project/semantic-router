@@ -12,9 +12,11 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
-// flakyTurnMarker in the last message makes flaky-model answer an empty 500,
-// as a gateway's top model failed one tool turn of a held loop.
-const flakyTurnMarker = "__flaky_turn__"
+// failingTurnMarker in the last message makes model answer an empty 500, as a
+// gateway's top model failed one tool turn of a held loop.
+func failingTurnMarker(model string) string {
+	return "__fail_" + model + "__"
+}
 
 const heldLadderModels = `    - name: flaky-msg
       provider_model_id: flaky-model
@@ -85,9 +87,54 @@ func withHeldLadder(cfg string) string {
 
 // An instruction kept on a ladder's top model, whose first tool turn that
 // model answers with an empty 500: the held turn fails over to the other
-// model of the top rung, not up the ladder from its bottom, and the session
-// still holds the top model, which the next tool turn goes to first.
+// model of the top rung, not up the ladder from its bottom; the rest of the
+// instruction stays on that model, and the next instruction is kept on the
+// top model again.
 func TestAHeldToolTurnFailsOverWithinItsRung(t *testing.T) {
+	send, history := keptOnTheTopRung(t)
+	history = append(history, agentToolCall("t1", "Read"), agentToolResult("t1", failingTurnMarker("flaky-model")))
+	held := send(history)
+	require.Equal(t, http.StatusOK, held.status)
+	require.Equal(t, []string{"flaky-model", "astra-model"}, held.called, "the held turn fails over within its rung")
+	require.Equal(t, "astra-msg", held.record.SelectedModel)
+
+	for _, id := range []string{"t2", "t3"} {
+		history = append(history, agentToolCall(id, "Grep"), agentToolResult(id, "3 matches"))
+		require.Equal(t, []string{"astra-model"}, send(history).called, "tool turn %s stays on the model that answered", id)
+	}
+
+	history = append(history, agentAssistantText("Done."), agentUserText("KEEPGOING with the tests"))
+	next := send(history)
+	require.Equal(t, []string{"flaky-model"}, next.called, "the next instruction starts from the model the last one was held on")
+	require.Equal(t, "keepladder", next.record.Decision)
+}
+
+// A second failover in the same instruction moves the rest of it again, and
+// the next instruction still starts from the model the instruction was first
+// held on.
+func TestASecondFailoverKeepsTheInstructionsHeldModel(t *testing.T) {
+	send, history := keptOnTheTopRung(t)
+	for _, turn := range []struct {
+		id, result string
+		called     []string
+	}{
+		{"t1", failingTurnMarker("flaky-model"), []string{"flaky-model", "astra-model"}},
+		{"t2", failingTurnMarker("astra-model"), []string{"astra-model", "flaky-model"}},
+		{"t3", "3 matches", []string{"flaky-model"}},
+	} {
+		history = append(history, agentToolCall(turn.id, "Grep"), agentToolResult(turn.id, turn.result))
+		require.Equal(t, turn.called, send(history).called, "tool turn %s", turn.id)
+	}
+	history = append(history, agentAssistantText("Done."), agentUserText("KEEPGOING with the tests"))
+	require.Equal(t, []string{"flaky-model"}, send(history).called)
+}
+
+// keptOnTheTopRung starts a Claude Code session whose instruction is kept on
+// the ladder's top model and returns its sender and history.
+func keptOnTheTopRung(t *testing.T) (func([]map[string]any) servedCall, []map[string]any) {
+	t.Helper()
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
 	h := newServedModelHarness(t, withHeldLadder)
 	session := routing.HeaderField{Name: "x-claude-code-session-id", Value: "held-ladder"}
 	send := func(messages []map[string]any) servedCall {
@@ -97,20 +144,11 @@ func TestAHeldToolTurnFailsOverWithinItsRung(t *testing.T) {
 	}
 	history := []map[string]any{agentUserText("TOPTASK plan the migration")}
 	require.Equal(t, []string{"flaky-model"}, send(history).called)
-
 	history = append(history, agentAssistantText("Here is the plan."), agentUserText("KEEPGOING continue"))
 	kept := send(history)
 	require.Equal(t, []string{"flaky-model"}, kept.called)
 	require.Equal(t, "keepladder", kept.record.Decision)
-
-	history = append(history, agentToolCall("t1", "Read"), agentToolResult("t1", flakyTurnMarker))
-	held := send(history)
-	require.Equal(t, http.StatusOK, held.status)
-	require.Equal(t, []string{"flaky-model", "astra-model"}, held.called, "the held turn fails over within its rung")
-	require.Equal(t, "astra-msg", held.record.SelectedModel)
-
-	history = append(history, agentToolCall("t2", "Grep"), agentToolResult("t2", "3 matches"))
-	require.Equal(t, []string{"flaky-model"}, send(history).called, "the session still holds the model the turn was held on")
+	return send, history
 }
 
 // A model's first_byte_timeout bounds that model's calls only: the other

@@ -16,9 +16,10 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 	if ctx == nil || candidate == nil || candidate.dispatch == nil {
 		return
 	}
-	// A held tool turn's fallback serves that turn only: the session keeps
-	// the held model, which its next tool turn tries first.
-	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil && ctx.toolTurnHold == nil {
+	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil {
+		if hold := ctx.toolTurnHold; hold != nil {
+			r.rememberHeldFailover(ctx, owner, hold.candidate)
+		}
 		sessiontelemetry.RecordSessionServedModel(owner.SessionID, owner.SelectedModel, candidate.ref.Model, candidate.ref)
 	}
 	recorder := r.responseGuardReplayRecorder(ctx)
