@@ -158,9 +158,9 @@ providers:
 | `repetition_penalty` | 大于 0 的有限数。 |
 | `cache_salt` | 1 到 128 个字符的字符串，不含 `@`、`/`、`\` 和 NUL。 |
 
-`cache_salt` 在不改变提示词的情况下选择后端前缀缓存的命名空间。对可能共享缓存前缀的请求复用同一个 salt。Router 还会保留 `chat_template_kwargs`，例如 `enable_thinking`。当目标协议无法表示这些扩展时，它们会被拒绝。
+`cache_salt` 在不改变提示词的情况下选择后端前缀缓存的命名空间。对可能共享缓存前缀的请求复用同一个 salt。Router 还会保留 `chat_template_kwargs`，例如 `enable_thinking`。当目标协议无法表示这两者时，它们会被拒绝。
 
-`logit_bias`（把 token ID 映射到 -100 到 100 之间的偏置）以同样的方式到达 Chat 后端，对 Responses 和 Messages 后端则会被拒绝。运行推测解码的 vLLM 后端会拒绝 `min_p` 和 `logit_bias`；[在模型的 `unsupported_capabilities` 中列出它们](../installation/protocol-compatibility#sampling-controls-a-backend-rejects)，即可向该模型发送不含它们的请求。
+`logit_bias`（把 token ID 映射到 -100 到 100 之间的偏置）以同样的方式到达 Chat 后端。`top_k`、`min_p`、`repetition_penalty` 和 `logit_bias`，与 `seed` 以及 frequency 和 presence 惩罚一样，都是[可选的采样控制](../installation/protocol-compatibility#optional-sampling-controls)：发往无法携带它们的 Responses 或 Messages 后端时，Router 会省略它们，并在 `x-vsr-warnings` 中把每一项报告为 `dropped`（Messages 可以携带 `top_k`，`-1` 除外）。运行推测解码的 vLLM 后端会拒绝 `min_p` 和 `logit_bias`；[在模型的 `unsupported_capabilities` 中列出它们](../installation/protocol-compatibility#sampling-controls-a-backend-rejects)，即可向该模型发送不含它们的请求。
 
 ### Responses API {#responses-api}
 

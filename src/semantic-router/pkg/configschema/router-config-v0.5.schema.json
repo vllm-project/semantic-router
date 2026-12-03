@@ -951,6 +951,10 @@
           "items": {
             "type": "string",
             "enum": [
+              "sampling_seed",
+              "sampling_top_k",
+              "sampling_penalties",
+              "repetition_penalty",
               "sampling_min_p",
               "sampling_logit_bias",
               "developer_role"

@@ -2867,9 +2867,10 @@ class Model(ModelFacts):
     external_model_ids: Optional[Dict[str, str]] = None
     unsupported_capabilities: Optional[List[str]] = Field(
         default=None,
-        description="Request capabilities the model's backends reject, "
-        "sampling_min_p or sampling_logit_bias; the Router sends this model "
-        "requests without those fields.",
+        description="Request capabilities the model's backends reject: optional "
+        "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
+        "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
+        "Router leaves out of this model's requests, or developer_role.",
     )
     tokenizer: Optional[str] = Field(
         default=None,

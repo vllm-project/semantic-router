@@ -43,6 +43,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return projected, nil, err
 	}
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, target)
+	projected, samplingDiagnostics := r.projectSamplingForFormat(projected, target)
 	projected, toolChoiceDiagnostics := llmprotocol.ProjectToolChoiceNone(projected, target)
 	projected, fileDiagnostics := r.projectUnreadableFiles(ctx, projected, model, target)
 	projected, storeDiagnostics := r.projectUnstoredRequest(ctx, projected, target)
@@ -54,7 +55,23 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
 	projected = r.projectControlTokens(projected, model)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
-		toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics, otherDiagnostics), err
+		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
+		otherDiagnostics), err
+}
+
+// projectSamplingForFormat sends a backend the request without the optional
+// sampling controls its API cannot carry, such as seed toward Messages, so
+// that candidate qualification never passes a model over for one; dispatch
+// reports each in x-vsr-warnings. Controls the API carries still reach it.
+func (r *OpenAIRouter) projectSamplingForFormat(
+	request llmprotocol.Request,
+	target llmprotocol.WireFormat,
+) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	available, ok := r.codecCapabilitiesForFormat(target)
+	if !ok {
+		return request, nil
+	}
+	return llmprotocol.ProjectSamplingForFormat(request, available, target)
 }
 
 // projectUnsupportedReasoningBudget follows the same projection path during

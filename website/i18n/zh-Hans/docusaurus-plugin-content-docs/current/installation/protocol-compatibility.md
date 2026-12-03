@@ -146,7 +146,7 @@ providers.models[claude-via-gateway].backend_refs[0]: compat_gateway was removed
 
 ## 功能可移植性 {#feature-portability}
 
-Router 在编码后端请求之前检查所需的语义。所选后端格式无法表示的功能会明确失败，而不是被悄悄丢弃。
+Router 在编码后端请求之前检查所需的语义。所选后端格式无法表示的功能会明确失败，而不是被悄悄丢弃。可选的采样控制是例外：它会对该后端省略并报告为 `dropped`，因此模型永远不会因为它而被跳过（参见[可选的采样控制](#optional-sampling-controls)）。
 
 | 语义功能 | Chat Completions | Responses | Messages |
 | --- | --- | --- | --- |
@@ -165,10 +165,11 @@ Router 在编码后端请求之前检查所需的语义。所选后端格式无�
 | 提示词缓存指令 | 支持 | 不支持 | 支持 |
 | 提示词缓存键（`prompt_cache_key`） | 支持 | 支持 | 不转发；报告为 `dropped` |
 | 推理 token 预算 | 支持（扩展） | 不支持 | 支持 |
-| Seed 以及 frequency 或 presence 惩罚 | 支持 | 不支持 | 不支持 |
-| `top_k` 采样 | 支持（扩展） | 不支持 | 支持非负值 |
-| `min_p`、repetition 惩罚和 cache salt | 支持（扩展） | 不支持 | 不支持 |
-| token logit 偏置（`logit_bias`） | 支持 | 不支持 | 不支持 |
+| Seed 以及 frequency 或 presence 惩罚 | 支持 | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
+| `top_k` 采样 | 支持（扩展） | 不转发；报告为 `dropped` | 支持非负值；`-1`（不限制，即 Messages 的默认值）不转发，报告为 `dropped` |
+| `min_p` 和 repetition 惩罚 | 支持（扩展） | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
+| Cache salt | 支持（扩展） | 不支持 | 不支持 |
+| token logit 偏置（`logit_bias`） | 支持 | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
 | 停止序列 | 支持 | 不支持 | 支持 |
 | 原生响应或对话状态字段 | 不支持 | 支持 | 不支持 |
 | 延迟工具加载（`tools[].defer_loading`） | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 |
@@ -319,6 +320,16 @@ global:
 
 用于再次取用代码执行容器的请求字段 `container` 仍不受支持，因此每个请求都在一个新容器中开始。
 
+### 可选的采样控制 {#optional-sampling-controls}
+
+`seed`、`top_k`、`frequency_penalty`、`presence_penalty`、`repetition_penalty`、`min_p` 和 `logit_bias` 只影响模型如何采样其回答。模型永远不会因为其中某一项而被跳过，因此当客户端发送 `seed` 时，固定到某个 Messages 模型的路由仍由该模型作答：
+
+- **对该模型省略。** 发往其 API 无法携带某项控制的后端时（见上表），无论作为决策的选择还是回退候选，请求都不带该控制。
+- **会被报告。** `x-vsr-warnings` 为每个被省略的字段报告一条 `dropped` 诊断，例如 `protocol;action=dropped;reason="Anthropic Messages has no seed control";field="seed"`。
+- **其他模型不受影响。** API 能携带该控制的模型仍会收到它，客户端的请求也保留它。
+
+停止序列、结构化输出、`n`、`cache_salt`、工具、图像等输入以及上下文窗口，仍然决定哪些模型能为请求提供服务。
+
 ### 后端拒绝的采样控制 {#sampling-controls-a-backend-rejects}
 
 有些后端会拒绝其线路格式定义的某个采样控制。例如，运行推测解码的 vLLM 后端会对任何携带 `min_p` 或 `logit_bias` 的请求返回 HTTP 400。请在模型的 `unsupported_capabilities` 中列出这类控制：
@@ -336,10 +347,10 @@ providers:
 ```
 
 - **对该模型省略。** 发给该模型的请求（无论作为决策的选择还是回退候选）到达时不含所列字段。
-- **会被报告。** `x-vsr-warnings` 为每个被省略的字段（`min_p` 或 `logit_bias`）报告一条 `dropped` 诊断。
+- **会被报告。** `x-vsr-warnings` 为每个被省略的字段报告一条 `dropped` 诊断，原因为 `the selected model does not support min_p`。
 - **其他模型不受影响。** 同一决策的其他模型仍会收到这些字段。
 
-该列表接受 `sampling_min_p`、`sampling_logit_bias` 和 `developer_role`（[见下文](#developer-messages-a-backend-drops)）；其他任何名称都会在加载时失败。网关会把模型的请求分散到它的各个 `backend_refs`，因此只要其中任何一个拒绝某个控制，就应列出它。要为决策路由到的每个模型移除某个控制，请改为在决策的 [`request_params`](../tutorials/plugin/request-params) `blocked_params` 中列出它。
+该列表接受各项可选的采样控制，即 `sampling_seed`、`sampling_top_k`、`sampling_penalties`（两种惩罚）、`repetition_penalty`、`sampling_min_p` 和 `sampling_logit_bias`，以及 `developer_role`（[见下文](#developer-messages-a-backend-drops)）；其他任何名称都会在加载时失败。例如，位于拒绝 `seed` 的模型前面的 Chat Completions 网关会列出 `sampling_seed`。网关会把模型的请求分散到它的各个 `backend_refs`，因此只要其中任何一个拒绝某个控制，就应列出它。要为决策路由到的每个模型移除某个控制，请改为在决策的 [`request_params`](../tutorials/plugin/request-params) `blocked_params` 中列出它。
 
 ### 聊天模板拒绝的 system 消息 {#system-messages-a-chat-template-refuses}
 

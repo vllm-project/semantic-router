@@ -220,7 +220,10 @@ supports the requested capability.
 
 The Router checks required semantics before encoding a backend request. A
 feature that the selected backend format cannot represent fails explicitly
-instead of being silently dropped.
+instead of being silently dropped. An optional sampling control is the
+exception: it is left out for that backend and reported as `dropped`, so a
+model is never passed over for one (see
+[Optional sampling controls](#optional-sampling-controls)).
 
 | Semantic feature | Chat Completions | Responses | Messages |
 | --- | --- | --- | --- |
@@ -239,10 +242,11 @@ instead of being silently dropped.
 | Prompt-cache directives | Supported | Not supported | Supported |
 | Prompt cache key (`prompt_cache_key`) | Supported | Supported | Not forwarded; reported as `dropped` |
 | Reasoning token budget | Supported extension | Not supported | Supported |
-| Seed and frequency or presence penalties | Supported | Not supported | Not supported |
-| `top_k` sampling | Supported extension | Not supported | Supported for nonnegative values |
-| `min_p`, repetition penalty, and cache salt | Supported extensions | Not supported | Not supported |
-| Token logit bias (`logit_bias`) | Supported | Not supported | Not supported |
+| Seed and frequency or presence penalties | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
+| `top_k` sampling | Supported extension | Not forwarded; reported as `dropped` | Supported for nonnegative values; `-1` (no limit, the Messages default) is not forwarded and is reported as `dropped` |
+| `min_p` and repetition penalty | Supported extensions | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
+| Cache salt | Supported extension | Not supported | Not supported |
+| Token logit bias (`logit_bias`) | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | Stop sequences | Supported | Not supported | Supported |
 | Native response or conversation state fields | Not supported | Supported | Not supported |
 | Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full |
@@ -530,6 +534,25 @@ as ordinary `tool_use` blocks:
 The request field `container`, which picks up a code execution container
 again, stays unsupported, so each request starts in a new one.
 
+### Optional sampling controls
+
+`seed`, `top_k`, `frequency_penalty`, `presence_penalty`,
+`repetition_penalty`, `min_p` and `logit_bias` shape only how a model
+samples its answer. A model is never passed over for one, so a route pinned
+to a Messages model still answers from it when a client sends `seed`:
+
+- **Left out for that model.** Toward a backend whose API cannot carry a
+  control (the table above), as the decision's choice or as a fallback
+  candidate, the request goes without it.
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for each
+  field left out, for example
+  `protocol;action=dropped;reason="Anthropic Messages has no seed control";field="seed"`.
+- **Other models are unaffected.** A model whose API carries the control
+  still receives it, and the client's request keeps it.
+
+Stop sequences, structured output, `n`, `cache_salt`, tools, inputs such as
+images, and the context window still decide which models can serve a request.
+
 ### Sampling controls a backend rejects
 
 Some backends reject a sampling control their wire format defines. A vLLM
@@ -552,12 +575,16 @@ providers:
 - **Left out for that model.** A request sent to the model, as the decision's
   choice or as a fallback candidate, reaches it without the listed fields.
 - **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for each field
-  left out, `min_p` or `logit_bias`.
+  left out, with the reason `the selected model does not support min_p`.
 - **Other models are unaffected.** Another model of the same decision still
   receives the fields.
 
-The list accepts `sampling_min_p`, `sampling_logit_bias` and `developer_role`
-([below](#developer-messages-a-backend-drops)); any other name fails at load. The gateway spreads a model's requests across its
+The list accepts the optional sampling controls, `sampling_seed`,
+`sampling_top_k`, `sampling_penalties` (both penalties),
+`repetition_penalty`, `sampling_min_p` and `sampling_logit_bias`, and
+`developer_role` ([below](#developer-messages-a-backend-drops)); any other
+name fails at load. A Chat Completions gateway in front of a model that
+rejects `seed`, for example, lists `sampling_seed`. The gateway spreads a model's requests across its
 `backend_refs`, so list a control when any of them rejects it. To remove a
 control for every model a decision routes to, list it in the decision's
 [`request_params`](../tutorials/plugin/request-params) `blocked_params`
