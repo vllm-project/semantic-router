@@ -408,7 +408,13 @@ def _execute_serve(
 @click.option(
     "--image",
     default=None,
-    help=f"Docker image to use (default: {VLLM_SR_CONTAINER_IMAGE_DEFAULT})",
+    # The default tag follows the installed release, so the help names the
+    # rule rather than the tag and the generated reference stays put.
+    help=(
+        "Docker image to use (default: "
+        f"{VLLM_SR_CONTAINER_IMAGE_DEFAULT.rsplit(':', 1)[0]} at this release's "
+        "tag, or latest from a source checkout)"
+    ),
 )
 @click.option(
     "--router-image",
