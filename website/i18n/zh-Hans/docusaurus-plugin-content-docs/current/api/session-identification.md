@@ -23,7 +23,7 @@ x-conversation-id: conversation-3
 
 在整个 session 内保持 `x-session-id` 稳定，并在其中每个 conversation 内保持 `x-conversation-id` 稳定。`scope: session` 只读取 session 请求头。若自定义了请求头名称，请使用配置中的名称。
 
-在 `scope: conversation` 下，带有 session 请求头但没有 conversation 请求头的请求仍按 conversation 保持模型。Router 按对话的开头为其命名，使用的是[Chat 与 Messages API 优先级](#chat-and-messages-api-priority)中描述的指纹。agent 的主线程与其旁路调用（例如生成标题的请求）会保持各自的模型。如果 harness 自己跟踪对话，请发送 `x-conversation-id`：它会取代指纹，并且在对话开头发生变化（例如压缩上下文）后仍保持不变。Replay 会把通过指纹识别的对话的身份来源记录为 `message_hash`。Codex 会为它的对话命名：它的 `thread-id` 以同样的方式取代指纹。在 `/v1/responses` 上，只有当请求携带完整的对话、带有 `store: false` 且没有 `previous_response_id` 时（Codex 就是这样发送的），才会在没有该请求头的情况下为对话命名。
+在 `scope: conversation` 下，带有 session 请求头但没有 conversation 请求头的请求仍按 conversation 保持模型。Router 按对话的开头为其命名，使用的是[Chat 与 Messages API 优先级](#chat-and-messages-api-priority)中描述的指纹。agent 的主线程与其旁路调用（例如生成标题的请求）会保持各自的模型。如果 harness 自己跟踪对话，请发送 `x-conversation-id`：它会取代指纹，并且在对话开头发生变化（例如压缩上下文）后仍保持不变。Replay 会把通过指纹识别的对话的身份来源记录为 `message_hash`。Codex 会为它的对话命名：它的 `thread-id` 以同样的方式取代指纹。在 `/v1/responses` 上，只有携带完整对话的请求才会在没有该请求头的情况下为对话命名：没有 `previous_response_id`，并且带有 `store: false`（Codex 就是这样发送的）或未设置 `store`。带有 `store: true` 的请求则沿用其已存储响应的谱系。
 
 没有 session 请求头时，请求仍会正常路由，但保护不会保持模型。
 
