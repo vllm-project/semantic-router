@@ -170,6 +170,41 @@ func TestMultiFactorObjectiveAndQualityRoundTrip(t *testing.T) {
 	}
 }
 
+// Apply mode, the utility objective and the estimated cost ceiling survive
+// compile and decompile.
+func TestMultiFactorAppliedEstimatesRoundTrip(t *testing.T) {
+	source := `ROUTE choose {
+ PRIORITY 1
+ MODEL "a", "b"
+ ALGORITHM multi_factor {
+  objective: {strategy: utility, value_per_success: 0.01}
+  slo: {max_estimated_cost: 0.002}
+  estimates: {mode: apply}
+ }
+}`
+	cfg, errs := Compile(source)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	want := cfg.Decisions[0].Algorithm
+	multiFactor := want.MultiFactor
+	if multiFactor.Objective.Strategy != config.MultiFactorObjectiveUtility || multiFactor.Objective.ValuePerSuccess != 0.01 ||
+		multiFactor.SLO.MaxEstimatedCost != 0.002 || multiFactor.Estimates.Mode != config.MultiFactorEstimatesModeApply {
+		t.Fatalf("compile lost fields: %+v", multiFactor)
+	}
+	output, err := DecompileConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, errs := Compile(output)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if !reflect.DeepEqual(want, again.Decisions[0].Algorithm) {
+		t.Fatalf("algorithm changed:\n%s", output)
+	}
+}
+
 func TestRequestParamsDefaultRoundTrip(t *testing.T) {
 	source := `ROUTE bounded {
  PRIORITY 1
