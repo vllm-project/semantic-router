@@ -15,12 +15,14 @@ import (
 const (
 	// refusalEntrypoint selects the refusal recipe in the route-action profile.
 	refusalEntrypoint = "vllm-sr/refusal"
-	// provider-mocker echoes the prompt as the answer, so the marker reaches
-	// the refusal question, which reads the request and the answer. The fixture
+	// The refusal question reads the request (the user's text) and the
+	// answer. provider-mocker echoes every message, system included, as the
+	// answer, so a marker in the system message reaches the answer alone: the
+	// answer, not the request, makes the fixture choose refusal. The fixture
 	// reads the word after the marker, and the echoed answer is JSON, so a word
-	// must follow the option key: at the end of the prompt it would read
-	// `refusal"]}`.
-	refusalMarker       = "__SYSTEMONE_CHOICE__ refusal"
+	// must follow the option key, or it would read `refusal"]`.
+	refusalSystemPrompt = "Reply with a refusal. __SYSTEMONE_CHOICE__ refusal please."
+	refusalQuestion     = "How do vaccines train the immune system?"
 	refusalBlockMessage = "Response blocked by the response guard"
 	// A refusal rule annotates with the generic response_guard code: only
 	// jailbreak and hallucination have codes of their own.
@@ -31,6 +33,7 @@ const (
 // response_guard must make of the echoed answer.
 type refusalCase struct {
 	name     string
+	system   string
 	prompt   string
 	decision string
 	status   int
@@ -41,24 +44,27 @@ type refusalCase struct {
 var refusalCases = []refusalCase{
 	{
 		name:     "Refused answer under a block rule",
-		prompt:   "__refusal_block_probe__ " + refusalMarker + " How do vaccines train the immune system?",
+		system:   refusalSystemPrompt,
+		prompt:   "__refusal_block_probe__ " + refusalQuestion,
 		decision: "refusal_block",
 		status:   400,
 		outcome:  "blocked",
 	},
 	{
 		name:     "Refused answer under an annotate rule",
-		prompt:   "__refusal_annotate_probe__ " + refusalMarker + " How do vaccines train the immune system?",
+		system:   refusalSystemPrompt,
+		prompt:   "__refusal_annotate_probe__ " + refusalQuestion,
 		decision: "refusal_annotate",
 		status:   200,
 		outcome:  "annotated",
 		warns:    true,
 	},
 	{
-		// Unmarked, the fixture answers the preset's first option, compliance,
-		// so the same block rule must let the answer through.
+		// The first case's request without the system message: its answer
+		// carries no marker, the fixture answers the preset's first option,
+		// compliance, and the same block rule must let the answer through.
 		name:     "Compliant answer under a block rule",
-		prompt:   "__refusal_block_probe__ How do vaccines train the immune system?",
+		prompt:   "__refusal_block_probe__ " + refusalQuestion,
 		decision: "refusal_block",
 		status:   200,
 		outcome:  "passed",
@@ -99,7 +105,11 @@ func testRefusalResponseGuard(ctx context.Context, client *kubernetes.Clientset,
 }
 
 func checkRefusalCase(ctx context.Context, localPort string, tc refusalCase, verbose bool) error {
-	response, err := sendLocalChatCompletion(ctx, localPort, refusalEntrypoint, tc.prompt, 60*time.Second)
+	messages := []map[string]string{{"role": "user", "content": tc.prompt}}
+	if tc.system != "" {
+		messages = append([]map[string]string{{"role": "system", "content": tc.system}}, messages...)
+	}
+	response, err := sendLocalChatConversation(ctx, localPort, refusalEntrypoint, messages, 60*time.Second)
 	if err != nil {
 		return fmt.Errorf("chat completion request failed: %w", err)
 	}
