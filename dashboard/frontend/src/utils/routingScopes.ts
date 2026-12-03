@@ -105,16 +105,18 @@ export function effectiveChatEntrypoints(config: Pick<RoutingScopedConfigLike, '
     : [...authored, { model_names: ['vllm-sr/auto'], recipe: DEFAULT_ROUTING_SCOPE_ID }]
 }
 
-function entrypointNamesForRecipe(config: RoutingScopedConfigLike, recipeName: string): string[] {
-  return [
-    ...new Set(
-      effectiveChatEntrypoints(config)
-        .filter((entrypoint) => entrypoint.recipe === recipeName)
-        .flatMap((entrypoint) => entrypoint.model_names)
-        .map((name) => name.trim())
-        .filter(Boolean),
-    ),
-  ]
+/** Each recipe's public model names, in entrypoint order, from one pass over the entrypoints. */
+function entrypointNamesByRecipe(config: RoutingScopedConfigLike): Map<string, string[]> {
+  const names = new Map<string, Set<string>>()
+  for (const entrypoint of effectiveChatEntrypoints(config)) {
+    const set = names.get(entrypoint.recipe) ?? new Set<string>()
+    for (const name of entrypoint.model_names) {
+      const trimmed = name.trim()
+      if (trimmed) set.add(trimmed)
+    }
+    names.set(entrypoint.recipe, set)
+  }
+  return new Map([...names].map(([recipe, set]) => [recipe, [...set]]))
 }
 
 export function listRoutingScopes(config: RoutingScopedConfigLike | null): RoutingScope[] {
@@ -124,20 +126,21 @@ export function listRoutingScopes(config: RoutingScopedConfigLike | null): Routi
   const explicitDefault = recipes.find((recipe) => recipe.name === DEFAULT_ROUTING_SCOPE_ID)
   const namedRecipes = recipes.filter((recipe) => recipe.name !== DEFAULT_ROUTING_SCOPE_ID)
   const defaultRouting = explicitDefault?.routing ?? defaultRoutingProfile(config)
+  const namesByRecipe = entrypointNamesByRecipe(config)
 
   const scopes: RoutingScope[] = []
   scopes.push({
     id: DEFAULT_ROUTING_SCOPE_ID,
     label: 'Default routing',
     description: explicitDefault?.description ?? 'Top-level routing profile.',
-    entrypointModelNames: entrypointNamesForRecipe(config, DEFAULT_ROUTING_SCOPE_ID),
+    entrypointModelNames: namesByRecipe.get(DEFAULT_ROUTING_SCOPE_ID) ?? [],
     routing: defaultRouting,
     isDefault: true,
     source: explicitDefault ? 'recipe' : 'routing',
   })
 
   for (const recipe of namedRecipes) {
-    const entrypointModelNames = entrypointNamesForRecipe(config, recipe.name)
+    const entrypointModelNames = namesByRecipe.get(recipe.name) ?? []
     scopes.push({
       id: recipe.name,
       label: recipe.name,
@@ -164,15 +167,18 @@ export function projectConfigForRoutingScope<T extends RoutingScopedConfigLike>(
   scopeId?: string | null,
 ): T {
   const scope = resolveRoutingScope(config, scopeId)
-  if (!scope) return cloneValue(config)
+  if (!scope) return { ...config }
 
-  const projected = cloneValue(config)
+  // Only the selected scope is copied; recipes, providers and the rest stay shared with the authored config, which
+  // editors clone before changing. Copying a fleet-sized config on every recipe switch would cost seconds.
   const routing = cloneValue(scope.routing)
-  projected.routing = routing
-  projected.signals = cloneValue(routing.signals)
-  projected.projections = cloneValue(routing.projections)
-  projected.decisions = cloneValue(routing.decisions ?? [])
-  return projected
+  return {
+    ...config,
+    routing,
+    signals: cloneValue(routing.signals),
+    projections: cloneValue(routing.projections),
+    decisions: cloneValue(routing.decisions ?? []),
+  }
 }
 
 export function applyRoutingScopeProjection<T extends RoutingScopedConfigLike>(
