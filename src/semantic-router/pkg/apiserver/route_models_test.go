@@ -3,12 +3,18 @@
 package apiserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 )
 
@@ -74,6 +80,84 @@ func TestOpenAIModelsEndpoint(t *testing.T) {
 			assertOpenAIModelList(t, resp, tt.expectedModels, tt.expectedModelResultLength)
 		})
 	}
+}
+
+func TestRouterAPIModelDiscoveryUsesTheServingClientPolicy(t *testing.T) {
+	t.Setenv("MODELS_MANAGEMENT_TOKEN", "operator-token")
+	t.Setenv("MODELS_CLIENT_KEY", "old-key")
+	t.Setenv("MODELS_CLIENT_KEY_NEXT", "new-key")
+	management := config.ManagementAPIConfig{Auth: config.ManagementAPIAuthConfig{
+		Mode:   config.ManagementAuthModeBearer,
+		Tokens: []config.ManagementAPITokenRef{{Env: "MODELS_MANAGEMENT_TOKEN", Role: "viewer"}},
+	}}
+	snapshot := func(env string, protectedOnly bool) *configsnapshot.Snapshot {
+		t.Helper()
+		cfg := openAIModelsEntrypointTestConfig()
+		cfg.ManagementAPI = management
+		cfg.Entrypoints[0].ClientAuth = &config.EntrypointClientAuth{
+			Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{env},
+		}
+		if protectedOnly {
+			cfg.EntrypointsOnly = true
+			cfg.Entrypoints = cfg.Entrypoints[:1]
+		}
+		installed, err := configsnapshot.NewManager(configsnapshot.Options{}).Install(context.Background(), configsnapshot.Update{Config: cfg})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = installed.Release(context.Background()) })
+		return installed
+	}
+	initial := snapshot("MODELS_CLIENT_KEY", false)
+	rotated := snapshot("MODELS_CLIENT_KEY_NEXT", false)
+	registry := routerruntime.NewRegistry(nil)
+	server := testManagementAPIServer(t, management)
+	server.config = initial.Config()
+	server.runtimeRegistry = registry
+	mux := server.setupRoutes()
+	list := func(key string, want ...string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		if key != "" {
+			request.Header.Set("Authorization", "Bearer "+key)
+		}
+		mux.ServeHTTP(response, request)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+		var payload OpenAIModelList
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &payload))
+		require.NotNil(t, payload.Data, "the listing must be a JSON array")
+		assertOpenAIModelList(t, payload, want, len(want))
+	}
+	const public, protected = "vllm-sr/default-alias", "vllm-sr/privacy"
+	list("old-key", public) // No activated policy yet.
+	active := initial.ClientAuth()
+	publish := func(current *configsnapshot.Snapshot) {
+		registry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{
+			Config: current.Config(), ConfigSnapshot: current,
+			ActiveClientAuth: func() *clientauth.Policy { return active },
+		})
+	}
+	publish(initial)
+	list("", public)
+	list("operator-token", public)
+	list("old-key", public, protected)
+	list("wrong-key", public)
+	active = rotated.ClientAuth()
+	list("old-key", public) // The serving owner has rotated the key before publication.
+	publish(rotated)
+	list("old-key", public)
+	list("new-key", public, protected)
+
+	protectedOnly := snapshot("MODELS_CLIENT_KEY_NEXT", true)
+	active = protectedOnly.ClientAuth()
+	publish(protectedOnly)
+	list("")
+	list("wrong-key")
+	list("new-key", protected)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/config", nil))
+	require.Equal(t, http.StatusUnauthorized, response.Code)
 }
 
 func openAIModelsTestConfigForCase(cfg *config.RouterConfig, includeConfiguredModels bool) *config.RouterConfig {

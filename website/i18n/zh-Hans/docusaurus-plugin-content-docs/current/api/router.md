@@ -31,12 +31,16 @@ Router 数据面在配置的监听器上接收模型请求。默认的 standalon
 | `POST` | `/v1/systemone`、`/v1/decisions` | 原生 System One | standalone listener 上显式发布的决策模型回答问题 |
 | `GET` | `/v1/systemone/models` | 原生模型发现 | 列出该 listener 发布的 System One 模型 |
 
+模型发现返回调用者可见的模型。没有可见模型时，OpenAI 格式的响应返回 `200` 和 `data: []`。目录响应带有 `Cache-Control: no-store`。
+
 Engine 模式关闭配方路由，并提供原生 System One 接口。在
 listener 在 `apis` 中列出 `systemone`（`listeners[].apis.systemone`，可加 `models`）时提供原生 API；
 LLM API 的 `models` 不会授权原生访问。所有 API 都使用 listener 的 API keys，`apis.systemone.schema`
 设置 listener 使用的 System One schema（默认 `vllm-sr/5.0`，或 `vllm-sr/4.0`），见
 [System One schema](../system-one/use/schemas.md)。完整请求见
 [模型运行时快速开始](../model-runtime/get-started/quickstart.md)。
+
+请求的模型超出 System One listener 的授权范围时，返回 `403 model_not_allowed`，并列出调用者可见的模型名称（如有）。
 
 其他 `/v1/*` 路径默认拒绝。特别是 `/v1/files`、`/v1/vector_stores` 和路由回放路径在公网推理监听器上不可用。Router 自有的文件和向量存储操作使用管理监听器上的 `/api/v1/storage/files` 和 `/api/v1/storage/vector-stores`。其他 `/openai/*` 操作，例如 embeddings 和读取已存储的 response，返回 `404`。
 

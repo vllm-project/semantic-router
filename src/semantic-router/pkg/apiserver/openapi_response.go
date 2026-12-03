@@ -73,7 +73,7 @@ func routeOpenAPIResponses(route apiRoute) map[string]OpenAPIResponse {
 		response.Headers = headers
 		responses[status] = response
 	}
-	if route.Permission != PermHealthRead {
+	if route.requiresManagementAuth() {
 		responses["401"] = openAPIErrorResponse("A management bearer token is required or invalid when bearer authentication is enabled")
 		responses["403"] = openAPIErrorResponse("The authenticated role lacks the operation permission")
 		if _, exists := responses["500"]; !exists {

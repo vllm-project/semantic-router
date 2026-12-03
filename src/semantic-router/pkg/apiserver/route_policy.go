@@ -28,6 +28,10 @@ const (
 	PermCompressionManage  RoutePermission = "compression.manage"
 )
 
+// PermModelsDiscover identifies discovery in route metadata. The data-plane
+// catalog checks entrypoint visibility and is independent of management roles.
+const PermModelsDiscover RoutePermission = "models.discover"
+
 // RouteSensitivity classifies response risk for inventory and policy.
 type RouteSensitivity string
 
@@ -69,6 +73,10 @@ type routePolicy struct {
 	Permission  RoutePermission
 	Sensitivity RouteSensitivity
 	AuditAction RouteAuditAction
+}
+
+func (r apiRoute) requiresManagementAuth() bool {
+	return r.Permission != PermHealthRead && r.Permission != PermModelsDiscover
 }
 
 func managedRoute(

@@ -46,8 +46,9 @@ func init() {
 		Fn:          testStandaloneChatCompletions,
 	})
 	pkgtestcases.Register("standalone-models", pkgtestcases.TestCase{
-		Description: "GET /v1/models through the standalone Router's Service lists the configured models",
+		Description: "Both Router ports serve public model discovery without shared caching, and the management port protects config reads",
 		Tags:        []string{"standalone", "gateway", "kubernetes"},
+		Priority:    pkgtestcases.P0,
 		Fn:          testStandaloneModels,
 	})
 	pkgtestcases.Register("standalone-fallback", pkgtestcases.TestCase{
@@ -183,12 +184,48 @@ func testStandaloneModels(ctx context.Context, client *kubernetes.Clientset, opt
 		return err
 	}
 	defer session.Close()
+	if err = assertStandaloneModelListing(ctx, session); err != nil {
+		return fmt.Errorf("standalone listener: %w", err)
+	}
+	management, err := fixtures.OpenRouterAPISession(ctx, client, opts)
+	if err != nil {
+		return err
+	}
+	defer management.Close()
+	if err = assertStandaloneModelListing(ctx, management); err != nil {
+		return fmt.Errorf("management port: %w", err)
+	}
+	response, err := fixtures.DoGETRequest(ctx, management.HTTPClient(30*time.Second), management.URL("/api/v1/config"))
+	if err != nil {
+		return err
+	}
+	if response.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("anonymous GET /api/v1/config status %d, want 401", response.StatusCode)
+	}
+	var denial struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err = response.DecodeJSON(&denial); err != nil {
+		return fmt.Errorf("decode anonymous GET /api/v1/config response: %w", err)
+	}
+	if denial.Error.Code != "UNAUTHORIZED" {
+		return fmt.Errorf("anonymous GET /api/v1/config error code %q, want UNAUTHORIZED with a configured management token", denial.Error.Code)
+	}
+	return nil
+}
+
+func assertStandaloneModelListing(ctx context.Context, session *fixtures.ServiceSession) error {
 	response, err := fixtures.DoGETRequest(ctx, session.HTTPClient(30*time.Second), session.URL("/v1/models"))
 	if err != nil {
 		return err
 	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET /v1/models status %d: %s", response.StatusCode, truncateString(string(response.Body), 400))
+	}
+	if cache := response.Headers.Get("Cache-Control"); cache != "no-store" {
+		return fmt.Errorf("GET /v1/models Cache-Control %q, want no-store", cache)
 	}
 	var list struct {
 		Object string `json:"object"`
@@ -198,6 +235,9 @@ func testStandaloneModels(ctx context.Context, client *kubernetes.Clientset, opt
 	}
 	if err := response.DecodeJSON(&list); err != nil {
 		return fmt.Errorf("decode /v1/models: %w", err)
+	}
+	if list.Object != "list" || list.Data == nil {
+		return fmt.Errorf("GET /v1/models has no OpenAI model list: %s", truncateString(string(response.Body), 400))
 	}
 	ids := make([]string, 0, len(list.Data))
 	for _, model := range list.Data {

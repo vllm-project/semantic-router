@@ -69,10 +69,11 @@ and token sources in the management API configuration. Then send:
 Authorization: Bearer <token>
 ```
 
-`GET /health` remains public. Other routes enforce their assigned permission
-when bearer authentication is enabled. Configuration and replay responses can
-also redact sensitive fields unless the principal has the corresponding detail
-permission.
+`GET /health` and `GET /v1/models` are public routes on this port. Model
+discovery returns the caller's visible models with `Cache-Control: no-store`.
+Management routes enforce their assigned permission when bearer authentication
+is enabled. Configuration and replay responses can redact sensitive fields
+according to the principal's detail permission.
 
 ## Health and discovery
 
@@ -692,7 +693,7 @@ Inspect configured and loaded model and classifier resources.
 | `GET` | `/api/v1/inventory/classifier` | Get classifier information and status (secrets redacted without secret_view) |
 | `GET` | `/api/v1/inventory/embedding-models` | Get information about loaded embedding models |
 | `GET` | `/api/v1/inventory/model-runtime` | Get the model_runtime deployments: process, readiness, restarts and served model cards |
-| `GET` | `/v1/models` | OpenAI-compatible public model and Entrypoint listing |
+| `GET` | `/v1/models` | List OpenAI-compatible models visible to the caller |
 
 ### observability
 

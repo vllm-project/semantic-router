@@ -209,10 +209,13 @@ func apiInventoryRoutes() []apiRoute {
 func apiOpenAIDataRoutes() []apiRoute {
 	return []apiRoute{
 		managedRoute(
-			EndpointMetadata{Path: "/v1/models", Method: "GET", Description: "OpenAI-compatible public model and Entrypoint listing"},
-			routePolicy{Permission: PermConfigRead, Sensitivity: SensitivityConfig},
+			EndpointMetadata{Path: "/v1/models", Method: "GET", Description: "List OpenAI-compatible models visible to the caller"},
+			routePolicy{Permission: PermModelsDiscover, Sensitivity: SensitivityPublic},
 			(*ClassificationAPIServer).handleOpenAIModels,
-			jsonResponse[publicmodels.OpenAIModelList](http.StatusOK, "Successful response"),
+			jsonResponse[publicmodels.OpenAIModelList](http.StatusOK, "Model listing, with an empty data array if no model is visible"),
+			responseHeaders(http.StatusOK, map[string]OpenAPIHeader{
+				"Cache-Control": {Description: "The listing is specific to the caller.", Schema: OpenAPISchema{Type: "string", Enum: []string{"no-store"}}},
+			}),
 		),
 	}
 }
