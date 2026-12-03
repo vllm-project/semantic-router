@@ -90,7 +90,10 @@ gateway that carries Gemini's thought signature in a 441-character tool-call id
 first tool under that id, and answers a later request with the call and its
 result under any other id with the gateway's `missing a thought_signature` 400. Messages also recognizes `__mock_protocol_matrix__`
 and `__mock_gateway_fields__`, which adds fields no Messages schema declares: a
-`usage.total_cost` in exponent form and a top-level `gateway_trace_id`.
+`usage.total_cost` in exponent form and a top-level `gateway_trace_id`. With
+`__mock_signed_thinking__`, Messages answers with a thinking block the requested
+model signs, and answers a request whose history holds a thinking block another
+model signed with an empty 500, as Claude-Fable-5-2 does at a gateway.
 
 ## System One
 
