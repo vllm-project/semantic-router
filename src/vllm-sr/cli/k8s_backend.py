@@ -35,6 +35,7 @@ from cli.k8s_env_secret import (
     env_secret_owner,
     is_managed_env_secret_name,
     managed_env_secret_names,
+    manifest_env_secret_names,
     referenced_secret_names,
 )
 from cli.logo import print_vllm_logo
@@ -74,6 +75,14 @@ K8S_SERVICE_TO_LABEL: dict[str, str] = {
     "dashboard": "app.kubernetes.io/component=dashboard",
     "envoy": "app.kubernetes.io/component=envoy",
 }
+
+DASHBOARD_SERVICE_LABELS = "app.kubernetes.io/component=dashboard"
+# The chart gives the Router Service only its common labels. `app` leaves out
+# the Services of chart dependencies; the other two leave out the chart's
+# headless, metrics and Dashboard Services.
+ROUTER_SERVICE_LABELS = (
+    "app=semantic-router,!service,app.kubernetes.io/component!=dashboard"
+)
 
 
 def _external_dashboard_management_entry(
@@ -299,6 +308,7 @@ class K8sBackend:
             active_secret_name=secret_name,
             previous_secret_refs=previous_secret_refs,
             previous_managed_secrets=previous_managed_secrets,
+            preserve_helm_history=True,
         )
         log.info("Helm release deployed successfully")
 
@@ -334,7 +344,12 @@ class K8sBackend:
         )
         success("Helm release uninstalled")
 
-    def logs(self, service: str, follow: bool = False) -> None:
+    def logs(
+        self,
+        service: str,
+        follow: bool = False,
+        max_log_requests: int | None = None,
+    ) -> None:
         self._require_tool("kubectl")
 
         label = self._label_for_service(service)
@@ -350,6 +365,10 @@ class K8sBackend:
         ]
         if follow:
             cmd.append("--follow")
+            # kubectl follows at most five streams for a selector unless told
+            # otherwise, and a scaled-out release has more Pods than that.
+            if max_log_requests is not None:
+                cmd.append(f"--max-log-requests={max_log_requests}")
 
         log.info(f"Streaming {service} logs from Kubernetes ...")
         try:
@@ -435,7 +454,8 @@ class K8sBackend:
             return None
         return None
 
-    def _dashboard_service_query(self, jsonpath: str) -> str | None:
+    def _service_query(self, labels: str, jsonpath: str) -> str | None:
+        """Query the release's Services that also carry ``labels``."""
         cmd = [
             *self._kubectl_base_cmd(),
             "get",
@@ -443,8 +463,7 @@ class K8sBackend:
             "--namespace",
             self.namespace,
             "-l",
-            f"app.kubernetes.io/instance={self.release_name},"
-            "app.kubernetes.io/component=dashboard",
+            f"app.kubernetes.io/instance={self.release_name},{labels}",
             "-o",
             jsonpath,
         ]
@@ -453,12 +472,32 @@ class K8sBackend:
             return None
         return result.stdout.strip()
 
+    def _dashboard_service_query(self, jsonpath: str) -> str | None:
+        return self._service_query(DASHBOARD_SERVICE_LABELS, jsonpath)
+
+    def _router_service_name(self) -> str | None:
+        """Return the name the chart gave the Router Service, or None.
+
+        ``fullnameOverride`` and ``nameOverride`` rename it, so the release
+        name is not the Service name.
+        """
+        return self._service_query(
+            ROUTER_SERVICE_LABELS, "jsonpath={.items[0].metadata.name}"
+        )
+
     def get_dashboard_url(self) -> str | None:
         """Return the in-cluster Dashboard address, not reachable from outside."""
         address = self._dashboard_service_query(
             "jsonpath={.items[0].spec.clusterIP}:{.items[0].spec.ports[0].port}"
         )
-        return f"http://{address}" if address else None
+        if address is None:
+            return None
+        host, _, port = address.rpartition(":")
+        if not host or not port:
+            return None
+        if ":" in host:
+            host = f"[{host}]"
+        return f"http://{host}:{port}"
 
     def get_dashboard_port_forward(self) -> str | None:
         """Return the command that makes the Dashboard reachable locally."""
@@ -693,12 +732,40 @@ class K8sBackend:
                 "reference could not be verified; existing Secrets were preserved"
             )
 
+    def _helm_history_env_secret_refs(self, candidates: set[str]) -> set[str]:
+        """Find credential references in retained release manifests."""
+        helm = self._helm_base_cmd()
+        scope = [self.release_name, "--namespace", self.namespace]
+        # Helm defaults to showing only 256 revisions, regardless of retention.
+        history = self._run(
+            [*helm, "history", *scope, "--max", str(2**31 - 1), "--output", "json"],
+            capture_output=True,
+        )
+        revisions = json.loads(history.stdout)
+        if not isinstance(revisions, list) or not revisions:
+            raise ValueError("Expected retained Helm revisions")
+
+        protected: set[str] = set()
+        for entry in revisions:
+            revision = entry["revision"]
+            if type(revision) is not int or revision < 1:
+                raise ValueError("Invalid Helm revision")
+            manifest = self._run(
+                [*helm, "get", "manifest", *scope, "--revision", str(revision)],
+                capture_output=True,
+            )
+            protected.update(candidates & manifest_env_secret_names(manifest.stdout))
+            if protected == candidates:
+                break
+        return protected
+
     def _cleanup_obsolete_env_secrets(
         self,
         *,
         active_secret_name: str | None,
         previous_secret_refs: set[str],
         previous_managed_secrets: set[str],
+        preserve_helm_history: bool = False,
     ) -> None:
         """Delete stale owned revisions only after Helm commits successfully."""
 
@@ -719,6 +786,24 @@ class K8sBackend:
             and not self._namespace_references_secret(LEGACY_ENV_SECRET_NAME)
         ):
             obsolete.add(LEGACY_ENV_SECRET_NAME)
+        if obsolete and preserve_helm_history:
+            try:
+                obsolete -= self._helm_history_env_secret_refs(obsolete)
+            except (
+                OSError,
+                subprocess.CalledProcessError,
+                AttributeError,
+                KeyError,
+                RecursionError,
+                TypeError,
+                ValueError,
+                yaml.YAMLError,
+            ):
+                log.warning(
+                    "Could not verify Helm release history; existing Kubernetes "
+                    "credential Secrets were preserved"
+                )
+                return
         for name in sorted(obsolete):
             self._delete_secret_if_exists(name, required=True)
 
@@ -816,6 +901,9 @@ class K8sBackend:
         echo("  vllm-sr status --target kubernetes")
         echo("  vllm-sr logs router --target kubernetes [-f]")
         echo("  vllm-sr stop --target kubernetes")
+        service = self._router_service_name()
+        if service is None:
+            return
         echo()
         heading("Local access")
         fields(
@@ -823,7 +911,7 @@ class K8sBackend:
                 (
                     "Port forward",
                     f"kubectl port-forward -n {self.namespace} "
-                    f"svc/{self.release_name} {client_port}:{client_port}",
+                    f"svc/{service} {client_port}:{client_port}",
                 ),
             )
         )

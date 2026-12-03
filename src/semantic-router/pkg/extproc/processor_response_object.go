@@ -96,7 +96,7 @@ func (r *OpenAIRouter) persistResponse(ctx *RequestContext, answer *llmprotocol.
 		return
 	}
 
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		logResponseObjectPersistenceFailure(ctx, err)
 		return
@@ -124,7 +124,7 @@ func (r *OpenAIRouter) persistResponse(ctx *RequestContext, answer *llmprotocol.
 	}
 
 	stored := &responseapi.StoredResponse{
-		ID: response.ID, Object: "response",
+		ID: response.ID, Object: "response", Origin: state.Origin,
 		CreatedAt: response.CreatedAt, Model: response.Model, Status: response.Status,
 		IncompleteDetails: response.IncompleteDetails,
 		Input:             cloneResponseInputItems(state.Input), Output: response.Output,

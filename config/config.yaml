@@ -1,5 +1,11 @@
 version: v0.5
 
+# Optional operator-chosen tag of this config, e.g. a git tag or a counter
+# kept by deploy tooling. Unrelated to the schema version above and to the
+# Router's release. Reported by GET /api/v1/config/hash (active_tag) and
+# the x-vsr-config-tag response header.
+tag: reference-2026.12.1
+
 # Optional operator-owned benchmark definitions, versioned index DAGs, and
 # model-linked measurements live together under evaluation.
 
@@ -356,6 +362,7 @@ entrypoints:
     default: true
     review_model: vllm-sr/exhaustive-privacy
     memory_model: vllm-sr/exhaustive-privacy
+    allow_lossy_translation: [tools.defer_loading]
   - model_names: ["vllm-sr/exhaustive-privacy"]
     recipe: privacy-first
   - api: systemone
@@ -389,7 +396,6 @@ recipes:
           ngram_arity: 3
         - name: fuzzy_sensitive_keywords
           operator: OR
-          method: fuzzy
           keywords: ["social security", "credit card", "password", "api key"]
           case_sensitive: false
           fuzzy_match: true
@@ -402,6 +408,28 @@ recipes:
           keywords: ["local model only", "do not upload to cloud"]
           case_sensitive: false
           include_history: true
+        # input adds the request's textual tool results, each matched on its
+        # own, and request: false leaves the current user turn out, so this
+        # rule reads only what an agent's tools brought back. on_unscanned
+        # decides a tool result the Router cannot read as text, such as an
+        # image or a fetched PDF, when no keyword was found in the text read:
+        # match counts it as a match (strict); a keyword found counts regardless.
+        # The x-vsr-trace header and Router Replay name a matched rule
+        # (keyword:<name>), and the matched keywords in logs are the configured
+        # patterns, not the text they matched; whether Replay stores the tool
+        # result itself is its own capture setting (capture_tool_results under
+        # raw prompt capture). The full gitleaks-derived rule set is in
+        # fragments/signal/keyword/credentials.yaml.
+        - name: credential_cloud_keys
+          description: Cloud provider access key ids in the output of an agent's tools.
+          operator: OR
+          method: regex
+          keywords: ['\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b']
+          case_sensitive: true
+          input:
+            tool_results: true
+            request: false
+          on_unscanned: match
         # count and density make an OR rule match on how often its keywords
         # occur: count on the number of occurrences, density on occurrences per
         # 1,000 characters. Either is published as keyword:<rule>.
@@ -1325,6 +1353,15 @@ recipes:
               # result, bounded by max_tool_trace_bytes, and requires
               # prompt_capture: raw; use it for development or audit.
               capture_tool_results: false
+              # Records keep the name a run reads by, the harness's title or
+              # /rename, else the first 120 characters of a headless run's
+              # first prompt, whatever prompt_capture says; false keeps none.
+              capture_session_name: true
+              # Records keep the tool history, each call's tool name, call id
+              # and result status, the names of the tools each request offered
+              # and each subagent's kind, without arguments, results or schemas,
+              # whatever prompt_capture says; false keeps none.
+              capture_tool_names: true
               max_body_bytes: 4096
               # The prompt a record keeps under raw or verified, cut on a
               # character boundary with the whole prompt's size and SHA-256.
@@ -1967,6 +2004,11 @@ recipes:
             latency_percentile: 95
             latency_metric: ttft
             on_no_candidates: cheapest
+            # Ask the decision model, per candidate, for P(success) and the
+            # output length; recorded in Router Replay, selection unchanged.
+            estimates:
+              mode: observe
+              timeout_ms: 1000
 
       - name: random_route
         description: Uniform random baseline for routing experiments and evaluations.
@@ -2310,6 +2352,7 @@ global:
     config_source: file
     strategy: priority
     list_backend_models: true
+    entrypoints_only: false
     clear_route_cache: true
     # Standalone mode: how long, in seconds, the listeners let the requests in
     # flight finish once the Router begins to shut down (25 when unset, at most
@@ -2360,8 +2403,8 @@ global:
     # messages[].role sends a Chat backend the leading system and developer
     # messages as one system message and those inside the conversation as user
     # text, for chat templates that accept one system message, only first; an
-    # Anthropic system message inside the conversation reaches Responses
-    # backends as user text too. content.file sends each file in the
+    # in-conversation system or developer message reaches Responses backends
+    # as user text too. content.file sends each file in the
     # conversation as a short note to a model whose capabilities leave out
     # file_input.
     # tools.defer_loading sends tools that a coding agent marks for tool search
@@ -2881,6 +2924,19 @@ global:
         conn_max_lifetime: 300
         table_name: vector_store_registry
 
+    # Optional sharing of complete request-stage guard window answers.
+    # Omit this block (or use backend: local) for process-local caching.
+    guard_verdicts:
+      backend: redis
+      hmac_key_env: VLLM_SR_GUARD_HMAC_KEY
+      timeout_ms: 50
+      redis:
+        address: redis.example.com:6379
+        username: router
+        password_env: VLLM_SR_GUARD_REDIS_PASSWORD
+        database: 0
+        tls: false
+
     # Session-scoped sticky tool-set selection's shared store (issue #3347).
     # Constructed only when at least one decision's tools.select.sticky is
     # enabled; see website/docs/tutorials/plugin/tools.md. backend:
@@ -2914,6 +2970,8 @@ global:
       timeout_seconds: 120
       headers:
         X-Trace-Source: looper
+      streaming:
+        enabled: false
       flow:
         state:
           store_backend: file
@@ -3109,6 +3167,9 @@ global:
         auth:
           api_key_env: SYSTEMONE_STANDARD_KEY
         timeout_ms: 6000
+        # Custom System One signals can try this ordered list after a
+        # retryable outage, within the original signal deadline.
+        fallbacks: [decision-kai]
         # A routing question (a rule that does not read its whole input)
         # reads at most max_tokens of a long input: its head (head_share of
         # it) and its tail around a marker. A guard rule (jailbreak, safety,
@@ -3275,6 +3336,11 @@ global:
         capture_response_body: true
         # Client tool results stay redacted; true requires prompt_capture: raw.
         capture_tool_results: false
+        # Session names are kept whatever prompt_capture says; false keeps none.
+        capture_session_name: true
+        # Tool names, result statuses and subagent kinds are kept whatever
+        # prompt_capture says; false keeps none.
+        capture_tool_names: true
         max_records: 10000
         max_body_bytes: 4096
         # max_prompt_bytes is left unset, so the prompt keeps the bound of a

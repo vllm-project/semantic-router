@@ -194,6 +194,9 @@ under `/api/v1/storage/response-cache/*`:
 - **Invalidation** defaults to a dry run.
 - **Flush** requires the explicit confirmation phrase `flush response cache`,
   and never calls a backend-wide `FLUSHALL`.
+- **Scope.** Invalidation and flush survive a configuration reload, but not a
+  restart, and reach only the replica that received them. See
+  [Operate the response cache](../../api/apiserver.md#operate-the-response-cache).
 
 All six cache backends apply an always-on English lexical check before serving
 a semantic hit:

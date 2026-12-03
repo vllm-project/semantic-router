@@ -199,24 +199,20 @@ class NativeEngineModel(EngineModel):
         # other, and a frozenset consents to some slots only. The accelerator
         # scope narrows consent further when a record covers only some of the
         # device class's accelerators.
-        consents = (
-            spec.dtype.approximate_cpu_kernels
-            if self.device.type == "cpu"
-            else spec.dtype.approximate_kernels
-        )
-        self.kernels.allow_approximate = (
-            not options.exact_kernels_only
-            and bool(consents)
-            and (
-                spec.dtype.approximate_accelerators is None
-                or accelerator.name in spec.dtype.approximate_accelerators
-            )
-        )
-        # A family may consent to some slots only (DtypePolicy.approximate_cpu_kernels).
-        self.kernels.approximate_slots = (
-            consents if isinstance(consents, frozenset) else None
+        self.kernels.consent(
+            spec.dtype.consents_on(accelerator.name, self.device.type == "cpu"),
+            options.exact_kernels_only,
         )
         self.kernels.use_variants(spec.kernel_variants)
+        # Unpadded noncausal forwards longer than a graph holds attend to every key;
+        # measured on CUDA only, so ROCm keeps the mask.
+        self.unmasked_above = (
+            fast.MAX_GRAPH_TOKENS
+            if self.kernels.allow_approximate
+            and self.device.type == "cuda"
+            and torch.version.hip is None
+            else None
+        )
         fused_int4 = self.kernels.allow_approximate and torch.version.hip is None
         nvfp4: list[quantized.NVFP4Linear] = []
         for layer in self._quantized():
@@ -336,7 +332,11 @@ class NativeEngineModel(EngineModel):
         ):
             self.fast["lora"] = fast.install_lean_lora(backbone)
         if options.fused_kernels or options.graphs:
-            self.masks = fast.NoncausalMasks() if self.noncausal else fast.Masks()
+            self.masks = (
+                fast.NoncausalMasks(self.unmasked_above)
+                if self.noncausal
+                else fast.Masks()
+            )
         if options.graphs and not quantized.capture_safe(backbone):
             self.fast["graphs_skipped"] = (
                 "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
@@ -1000,7 +1000,7 @@ class NativeEngineModel(EngineModel):
         self, input_ids: torch.Tensor, attention_mask: torch.Tensor, padded: bool
     ) -> torch.Tensor:
         """The backbone under the noncausal full-attention mask (eager)."""
-        full, linear = noncausal_masks(attention_mask, padded)
+        full, linear = noncausal_masks(attention_mask, padded, self.unmasked_above)
         hidden: torch.Tensor = self.backbone(
             input_ids, attention_mask, masks={"full": full, "linear": linear}
         )

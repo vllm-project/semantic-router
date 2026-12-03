@@ -58,8 +58,11 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 	// provider, native finish reason and accounting decorations were dropped
 	// from the neutral response, so render it again instead of leaking them.
 	// LiteLLM's provider_specific_fields are similarly non-canonical and must
-	// not be replayed.
-	needsReencode := wire.hasOpenRouterDecorations() || wire.hasLiteLLMDecorations() || chatChoicesHaveReasoningDetails(wire.Choices) || wire.hasDeepSeekDecorations()
+	// not be replayed. Mistral's structured thinking/text content arrays are
+	// normalized to canonical string content and separate reasoning_content.
+	needsReencode := wire.hasOpenRouterDecorations() || wire.hasLiteLLMDecorations() ||
+		chatChoicesHaveReasoningDetails(wire.Choices) || chatChoicesHaveStructuredContent(wire.Choices) ||
+		wire.hasDeepSeekDecorations()
 	var replay []byte
 	public := false
 	if !needsReencode {
@@ -214,6 +217,7 @@ func decodeChatResponseEnvelope(wire chatResponseWire) llmprotocol.Response {
 		response.Error = &llmprotocol.ProtocolError{
 			Category: decodeProviderErrorCategory(wire.Error.Type, string(wire.Error.Code)),
 			Code:     string(wire.Error.Code), Message: wire.Error.Message, Parameter: wire.Error.Param,
+			ProviderFramed: true,
 		}
 		response.StopReason = llmprotocol.StopError
 	}
