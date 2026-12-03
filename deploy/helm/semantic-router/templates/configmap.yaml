@@ -57,6 +57,10 @@
 {{- if and $responseRedisValues.password (not (get $responseRedis "password")) -}}
 {{- $_ := set $responseRedis "password" $responseRedisValues.password -}}
 {{- end -}}
+{{- $bundledTLS := and (not $responseRedisValues.host) (dig "tls" "enabled" false ((index .Values "response-api-redis") | default (dict))) -}}
+{{- if and (or $bundledTLS (dig "tls" "enabled" false $responseRedisValues)) (not (and (get $responseRedis "tls_enabled") (get $responseRedis "tls_cert_path") (get $responseRedis "tls_key_path"))) -}}
+{{- fail "Responses API Redis is set up for TLS only (response-api-redis.tls.enabled or dependencies.responseApi.redis.tls.enabled), but the generated Router config has no client TLS settings and would connect in plaintext. Set config.global.services.response_api.redis.tls_enabled, tls_cert_path and tls_key_path (and tls_ca_path for a private CA), and mount the certificate into the Router." -}}
+{{- end -}}
 {{- end -}}
 {{- $_ := set $responseAPI "redis" $responseRedis -}}
 {{- end -}}
