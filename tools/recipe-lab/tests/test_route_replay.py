@@ -824,3 +824,43 @@ def test_route_replay_drift_release_is_counted_separately(route_stack, tmp_path)
     assert gates["max_unprotected_tool_loop_switches"].passed is True
     assert gates["max_decision_drift_switches_per_task"].value == pytest.approx(1.0)
     assert gates["max_decision_drift_switches_per_task"].passed is False
+
+
+def test_route_replay_missing_session_is_incomplete(monkeypatch, tmp_path):
+    # Two sessions replay, but the store returns records for only one. The
+    # remaining session must not make the stability gates look green: the
+    # result is incomplete and every gate stays unevaluated.
+    cases = [_session_case("s1", "conv-1"), _session_case("s2", "conv-2")]
+    prefix = "rl-rt-missing-"
+    records = [
+        {"request_id": f"{prefix}s1-{index}", "routed": "local/model-a"}
+        for index in range(3)
+    ]
+    statuses = {f"s1-{index}": 200 for index in range(3)} | {
+        f"s2-{index}": 200 for index in range(3)
+    }
+    timings = {"switch_s": 0.0, "request_s": 0.0, "fetch_s": 0.0}
+    monkeypatch.setattr(
+        "recipe_lab.run.runner.probe_route_replay",
+        lambda *args, **kwargs: (records, statuses, timings),
+    )
+    result = evaluate_route_replay(
+        candidate_config=tmp_path / "unused.yaml",
+        cases=cases,
+        env=RunnerEnv(
+            router_bin="unused",
+            mock_backend_script="unused",
+            python_bin=sys.executable,
+            work_dir=tmp_path,
+        ),
+        request_id_prefix=prefix,
+        gates={
+            "max_unprotected_tool_loop_switches": 0,
+            "max_selection_rejected": 0,
+        },
+    )
+    assert result["incomplete"] is True
+    assert result["missing_sessions"] == ["conv-2"]
+    assert result["missing_requests"] == [f"{prefix}s2-{index}" for index in range(3)]
+    assert result["statuses"] == statuses
+    assert all(not gate.evaluated for gate in result["gate_results"])
