@@ -102,7 +102,7 @@ func responseWarnings(ctx *RequestContext) string {
 	if ctx.guardOverloadAnswered {
 		warnings = append(warnings, headers.WarningGuardOverloaded)
 	}
-	value, included := formatWarnings(append(warnings, ctx.ResponseGuard.warnings()...), ctx.ProtocolDiagnostics)
+	value, included := formatWarnings(append(warnings, ctx.ResponseGuard.warnings()...), fallbackWarnings(ctx), ctx.ProtocolDiagnostics)
 	if reported := min(ctx.protocolDiagnosticsReported, included); included > reported {
 		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:included])
 		ctx.protocolDiagnosticsReported = included
@@ -138,13 +138,16 @@ func bufferedWarnings(ctx *RequestContext) (string, bool) {
 }
 
 // formatWarnings encodes x-vsr-warnings as an RFC 8941 list: the guard codes,
-// then one protocol member per diagnostic while they fit warningsSizeLimit,
-// then a truncated member counting the diagnostics left out. It returns the
-// value and how many diagnostics it carries.
-func formatWarnings(codes []string, diagnostics llmprotocol.Diagnostics) (string, int) {
-	members := make([]string, 0, len(codes)+len(diagnostics))
+// the other warnings, then one protocol member per diagnostic while they fit
+// warningsSizeLimit, then a truncated member counting the diagnostics left
+// out. It returns the value and how many diagnostics it carries.
+func formatWarnings(codes []string, others []headers.Item, diagnostics llmprotocol.Diagnostics) (string, int) {
+	members := make([]string, 0, len(codes)+len(others)+len(diagnostics))
 	for _, code := range codes {
 		members = append(members, headers.Token(code).String())
+	}
+	for _, other := range others {
+		members = append(members, other.String())
 	}
 	// Reserve the largest possible truncation member before adding entries,
 	// so one diagnostic obeys the same bound as a long list.

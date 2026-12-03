@@ -326,6 +326,7 @@ func newServedModelHarness(t *testing.T, edits ...func(string) string) *servedMo
 // the Replay record it left and the models its upstream calls named.
 type servedCall struct {
 	status int
+	header routing.Header
 	body   []byte
 	record routerreplay.RoutingRecord
 	called []string
@@ -349,9 +350,13 @@ func (h *servedModelHarness) send(t *testing.T, path, body string, header ...rou
 	plan, err := h.engine.Plan(ctx, &routing.Request{Header: request, Body: []byte(body)})
 	require.NoError(t, err)
 	answer := plan.Immediate
+	var result *upstream.Result
 	if answer == nil {
-		result, err := h.set.Execute(ctx, plan.Call, looperListener)
+		result, err = h.set.Execute(ctx, plan.Call, looperListener)
 		require.NoError(t, err)
+		answer = result.Immediate
+	}
+	if answer == nil {
 		require.NotNil(t, result.Response)
 		answer, err = h.engine.Respond(ctx, plan, &routing.UpstreamResponse{
 			Status: result.Response.StatusCode, Header: routingHeaderOf(result.Response.Header), Body: result.Response.Body,
@@ -367,7 +372,7 @@ func (h *servedModelHarness) send(t *testing.T, path, body string, header ...rou
 		_ = result.Response.Body.Close()
 	}
 	plan.Finish(nil)
-	call := servedCall{status: answer.Status, body: answer.Body, bodies: h.backend.takeCalls()}
+	call := servedCall{status: answer.Status, header: answer.Header, body: answer.Body, bodies: h.backend.takeCalls()}
 	for _, upstreamBody := range call.bodies {
 		model, _ := upstreamBody["model"].(string)
 		call.called = append(call.called, model)

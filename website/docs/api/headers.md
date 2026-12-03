@@ -32,7 +32,7 @@ Every response of the routing pipeline carries the headers that apply to it: ans
 | `x-vsr-config-version` | v0.5 | Version of the configuration snapshot that served the request. |
 | `x-vsr-config-tag` | v0.5 | Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none. |
 | `x-vsr-config-hash` | v0.4 | SHA-256 of the active runtime document, on routing previews and `GET /api/v1/config`. |
-| `x-vsr-warnings` | v0.5 | Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`. |
+| `x-vsr-warnings` | v0.5 | Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`. |
 | `x-vsr-selected-recipe` | v0.4 | Recipe the effective entrypoint selected; omitted for concrete backend models. |
 | `x-vsr-selected-decision` | v0.1 | Decision the decision engine selected; omitted when no decision matched. |
 | `x-vsr-selected-model` | v0.1 | Model alias the Router selected. |
@@ -118,6 +118,7 @@ Highest priority first:
 | `algorithm` | routing | Selector or executor that chose the model after the decision matched, such as `static`. |
 | `routing_latency_ms` | routing | Time spent choosing the model, in milliseconds. |
 | `fallback_attempts` | fallback | Attempts cross-model fallback made, the primary included, when a fallback candidate served the response. |
+| `fallback_from` | fallback | The models that failed before the fallback candidate that served the response, in order, each with its HTTP `status`. |
 | `on_unknown` | routing | Decisions whose unknown result `rules.on_unknown` resolved, each with its `policy`. |
 | `client_protocol` | protocol | Client wire protocol, such as `anthropic`. |
 | `upstream_protocol` | protocol | Provider wire protocol, such as `openai`. |
@@ -164,6 +165,7 @@ Projection scores and full projection traces stay in the Router Replay record ra
 | `unverified_factual` | The answer was factual, but a `hallucination` rule had no context to check it against. |
 | `response_jailbreak` | A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer. |
 | `response_guard` | A `response_guard` rule over any other signal flagged the answer. |
+| `fallback` | A model failed before the fallback candidate that answered, with its `model` and HTTP `status`. |
 | `protocol` | Protocol translation changed or dropped part of the request, with its `action`, `reason` and `field`. |
 | `truncated` | Protocol warnings left out to keep the header within 4 KB, with their `count`. |
 
