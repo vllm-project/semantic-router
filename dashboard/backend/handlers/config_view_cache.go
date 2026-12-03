@@ -59,7 +59,7 @@ func (c *configViewCache) get(key string, build func() ([]byte, error)) ([]byte,
 // WarmConfigViews builds the views every page load asks for whenever the
 // config file changes, so the first request after a change is served from
 // memory too. It checks the file every interval until ctx ends.
-func WarmConfigViews(ctx context.Context, configPath string, interval time.Duration) {
+func WarmConfigViews(ctx context.Context, configPath string, interval time.Duration, editorReadonly bool) {
 	var last [sha256.Size]byte
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -68,7 +68,7 @@ func WarmConfigViews(ctx context.Context, configPath string, interval time.Durat
 			if sum := sha256.Sum256(data); sum != last {
 				last = sum
 				started := time.Now()
-				warmConfigViews(configPath, data)
+				warmConfigViews(configPath, data, editorReadonly)
 				log.Printf("Config views ready for revision %x in %v", sum[:6], time.Since(started).Round(time.Millisecond))
 			}
 		}
@@ -80,11 +80,20 @@ func WarmConfigViews(ctx context.Context, configPath string, interval time.Durat
 	}
 }
 
-func warmConfigViews(configPath string, data []byte) {
+func warmConfigViews(configPath string, data []byte, editorReadonly bool) {
 	_, _ = setupConfigFactsOf(configPath)
 	_, _ = configSummaryView(data)
+	_, _ = catalogPricesView(data)
 	for _, withCredentials := range []bool{true, false} {
 		_, _ = configAllView(data, withCredentials)
 		_, _ = globalDefaultsView(data, withCredentials)
+		_, _ = effectiveGlobalYAMLView(data, withCredentials)
+	}
+	// The config editor's first view of a large revision takes seconds to
+	// decompile and parse; build it for both kinds of viewer before anyone
+	// opens the editor.
+	_, _ = activeDSLBody(data, "view", activeDSLViewBuilder(editorReadonly))
+	if redacted, err := redactedConfigView(data); err == nil {
+		_, _ = activeDSLBody(redacted, "view", activeDSLViewBuilder(editorReadonly))
 	}
 }

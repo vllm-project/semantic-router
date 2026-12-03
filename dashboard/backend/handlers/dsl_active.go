@@ -40,6 +40,12 @@ func activeConfigYAML(r *http.Request, configPath string) ([]byte, error) {
 	if err != nil || callerCanViewConfigSecrets(r) {
 		return data, err
 	}
+	return redactedConfigView(data)
+}
+
+// redactedConfigView is the configuration a viewer without the secrets
+// permission reads, built once per revision.
+func redactedConfigView(data []byte) ([]byte, error) {
 	sum := sha256.Sum256(data)
 	return configViews.get("redacted:"+hex.EncodeToString(sum[:]), func() ([]byte, error) {
 		return redactConfigYAML(data)
@@ -50,13 +56,17 @@ func activeConfigYAML(r *http.Request, configPath string) ([]byte, error) {
 // opens it, decompiled and parsed on the server: opening the editor sends
 // nothing from the browser, however large the configuration.
 func ActiveDSLHandler(configPath string, readonly bool) http.HandlerFunc {
-	return activeDSLHandler(configPath, readonly, "view", func(yaml []byte, source activeDSLSource) any {
+	return activeDSLHandler(configPath, readonly, "view", activeDSLViewBuilder(readonly))
+}
+
+func activeDSLViewBuilder(readonly bool) func([]byte, activeDSLSource) any {
+	return func(yaml []byte, source activeDSLSource) any {
 		decompiled := editor.Decompile(string(yaml))
 		if decompiled.Error != "" {
 			return activeDSLView{ParseASTResult: editor.ParseASTResult{Error: decompiled.Error}, Source: source, Readonly: readonly}
 		}
 		return activeDSLView{DSL: decompiled.DSL, ParseASTResult: editor.Parse(decompiled.DSL), Source: source, Readonly: readonly}
-	})
+	}
 }
 
 // ActiveDSLCompiledHandler serves the compile of the active configuration's
