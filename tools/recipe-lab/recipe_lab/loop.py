@@ -491,7 +491,7 @@ def next_context(ledger, extra, schedule_cards=()):
     )
 
 
-def main(argv=None, *, prog=None):
+def build_parser(*, prog=None):
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
     subs = parser.add_subparsers(dest="cmd", required=True)
@@ -700,6 +700,11 @@ def main(argv=None, *, prog=None):
         metavar=("BASE", "OTHER"),
         help="predeclared fixed-arm comparison for a paired pilot MDE",
     )
+    return parser
+
+
+def main(argv=None, *, prog=None):
+    parser = build_parser(prog=prog)
     args = parser.parse_args(argv)
     ledger = Ledger(args.workspace)
     try:
