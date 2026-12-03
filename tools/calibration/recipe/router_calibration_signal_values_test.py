@@ -230,7 +230,7 @@ class RawSignalValueTest(unittest.TestCase):
             "policy": doc["coverage"],
         }
         result = coverage.collect_coverage(**kwargs)
-        self.assertEqual(result["signals"]["asserted"], ["domains:information"])
+        self.assertEqual(result["signals"]["asserted"], ["default:domains:information"])
         self.assertTrue(result["passed"])
         conformance._validate_probe_signals(
             Path("probes.yaml"), probes[0], {"domains": {"information"}}
