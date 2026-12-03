@@ -15,7 +15,7 @@ from recipe_lab.adapters.router_replay import (
     records_to_cases,
     records_to_rows,
 )
-from recipe_lab.contract import ContractError
+from recipe_lab.core.contract import ContractError
 
 
 def fake_record(request_id: str, prompt: str, decision: str, selected: str) -> dict:
