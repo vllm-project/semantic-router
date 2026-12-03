@@ -123,13 +123,13 @@ func (r *OpenAIRouter) protectionReleaseHeaderForRemoval() []string {
 	return []string{header}
 }
 
+// recordProtectionReleaseWarning lists a refused release for x-vsr-warnings,
+// which renders only its action, reason and field.
 func recordProtectionReleaseWarning(ctx *RequestContext, verdict protectionReleaseVerdict) {
 	if ctx == nil || !verdict.requested || verdict.honored {
 		return
 	}
 	ctx.protectionReleaseWarnings = append(ctx.protectionReleaseWarnings, llmprotocol.Diagnostic{
-		Source: ctx.SourceFormat,
-		Target: ctx.TargetFormat,
 		Field:  verdict.header,
 		Action: llmprotocol.DiagnosticDropped,
 		Reason: verdict.reason,

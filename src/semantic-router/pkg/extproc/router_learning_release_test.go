@@ -467,7 +467,8 @@ func TestProtectionReleaseRefusalWarnsWithoutTranslationLoss(t *testing.T) {
 }
 
 // On the bypass and missing-identity paths the protection decision starts
-// from the preflight policy; the release belongs only to the decision.
+// from the preflight policy, so both blocks are recorded; the release belongs
+// only to the decision.
 func TestProtectionReleaseRecordedOnlyUnderProtection(t *testing.T) {
 	assertReleaseOnlyUnderProtection := func(t *testing.T, ctx *RequestContext, reason string) {
 		t.Helper()
@@ -476,7 +477,9 @@ func TestProtectionReleaseRecordedOnlyUnderProtection(t *testing.T) {
 			diagnostics.Protection.Release.Reason != reason {
 			t.Fatalf("protection release missing: %#v", diagnostics)
 		}
-		if preflight := diagnostics.ProtectionPreflight; preflight != nil && preflight.Release != nil {
+		if preflight := diagnostics.ProtectionPreflight; preflight == nil {
+			t.Fatal("protection_preflight missing")
+		} else if preflight.Release != nil {
 			t.Fatalf("release also recorded under protection_preflight: %#v", preflight.Release)
 		}
 	}

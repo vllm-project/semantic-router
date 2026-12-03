@@ -345,8 +345,10 @@ func isLookupTableConfigConfigured(cfg LookupTableConfig) bool {
 }
 
 // validateProtectionRelease checks the release header against the headers
-// protection reads identity from; sessionHeaders carry the session id when
-// identity.headers.session names none.
+// protection reads identity from, and against authzIdentityHeaders, the
+// headers global.services.authz.identity reads the caller from;
+// sessionHeaders carry the session id when identity.headers.session names
+// none.
 func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeaders, authzIdentityHeaders []string) error {
 	const field = "global.router.learning.protection.release"
 	release := cfg.Release

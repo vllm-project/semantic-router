@@ -189,8 +189,12 @@ a tool loop; tool hops do not count.
 
 What a release does:
 
-- **Refused:** the current hold stays, the reason appears in `x-vsr-warnings`,
-  and the interval is not used up.
+- **Refused:** the current hold stays, and the interval is not used up. The
+  reason appears in `x-vsr-warnings` as a `protocol` member after any
+  translation warnings, and `llm_translation_lossy_total` does not count it.
+  Because it is listed last, a header truncated at its 4 KB limit drops it
+  before any translation warning and counts it in `truncated;count=N`; Replay
+  still records the release reason.
 - **Honored:** it skips the held-model shortcut and rescue. Hard candidate
   eligibility still applies, and Replay records `release_switch` with the
   previous and selected model.
