@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from recipe_lab.contract import OraclePolicy
+from recipe_lab.core.contract import OraclePolicy
 
 POLICY = OraclePolicy.from_dict(
     {

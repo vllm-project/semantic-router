@@ -82,15 +82,17 @@ func TestReplayRunShowsToolCallsAndSubagentReturns(t *testing.T) {
 	// for the calls of one response.
 	for id, want := range map[string]int64{"main-1": 9000, "main-2": 1000} {
 		for _, tool := range byID[ids[id]].ToolCalls {
+			require.Equal(t, "gateway", tool.TimingSource)
 			require.NotNil(t, tool.ClientMS, "%s %s", id, tool.Name)
 			require.Equal(t, want, *tool.ClientMS, "%s %s", id, tool.Name)
 			require.Equal(t, tool.RequestedAt.Add(time.Duration(want)*time.Millisecond), *tool.ReturnedAt)
+			require.Nil(t, tool.StartedAt, "no plugin reported this call")
 		}
 	}
 	for id, entry := range byID {
 		for index := range entry.ToolCalls {
 			tool := &entry.ToolCalls[index]
-			tool.RequestedAt, tool.ReturnedAt, tool.ClientMS = nil, nil, nil
+			tool.TimingSource, tool.RequestedAt, tool.ReturnedAt, tool.ClientMS = "", nil, nil, nil
 		}
 		byID[id] = entry
 	}

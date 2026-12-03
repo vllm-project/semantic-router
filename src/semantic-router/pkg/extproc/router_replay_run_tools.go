@@ -13,6 +13,9 @@ import (
 const (
 	replayToolSummaryRunes   = 60
 	replayToolArgumentsRunes = 240
+
+	replayToolTimingGateway = "gateway"
+	replayToolTimingPlugin  = "plugin"
 )
 
 // replayToolSummaryKeys are the arguments a tool call reads by, in order:
@@ -192,7 +195,7 @@ func replayGatewayToolTimes(tools []routerreplay.RunToolCall, call routerreplay.
 	requested := call.Timestamp.Add(time.Duration(call.DurationMS) * time.Millisecond)
 	timed := make([]routerreplay.RunToolCall, len(tools))
 	for index, tool := range tools {
-		tool.RequestedAt = &requested
+		tool.TimingSource, tool.RequestedAt = replayToolTimingGateway, &requested
 		if returned != nil && tool.Status != "" {
 			client := max(returned.Sub(requested).Milliseconds(), 0)
 			tool.ReturnedAt, tool.ClientMS = returned, &client
