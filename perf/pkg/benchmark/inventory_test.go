@@ -60,8 +60,9 @@ func TestBenchmarkProgressCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Skip("benchmark progress checkpoints require bash")
 	}
-	if out, err := exec.Command(bash, "-c", "command -v python3").CombinedOutput(); err != nil || len(bytes.TrimSpace(out)) == 0 {
-		t.Skipf("bash cannot run the checkpoint script: %v", err)
+	out, lookErr := exec.Command(bash, "-c", "command -v python3").CombinedOutput()
+	if lookErr != nil || len(bytes.TrimSpace(out)) == 0 {
+		t.Skipf("bash cannot run the checkpoint script: %v", lookErr)
 	}
 	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "benchmark-progress.sh"))
 	if err != nil {
@@ -92,8 +93,8 @@ func TestBenchmarkProgressCheckpoint(t *testing.T) {
 			Status     *int     `json:"status"`
 			Benchmarks []string `json:"benchmarks"`
 		}
-		if err := json.Unmarshal(line, &record); err != nil {
-			t.Fatal(err)
+		if unmarshalErr := json.Unmarshal(line, &record); unmarshalErr != nil {
+			t.Fatal(unmarshalErr)
 		}
 		records = append(records, record)
 	}
@@ -145,8 +146,8 @@ func TestBenchmarkProgressRetainsFailedGroupWithoutPassing(t *testing.T) {
 		Phase  string `json:"phase"`
 		Status *int   `json:"status"`
 	}
-	if err := json.Unmarshal(lines[len(lines)-1], &finished); err != nil {
-		t.Fatal(err)
+	if unmarshalErr := json.Unmarshal(lines[len(lines)-1], &finished); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
 	}
 	if finished.Phase != "finished" || finished.Status == nil || *finished.Status != 7 {
 		t.Fatalf("failed checkpoint = %+v", finished)
