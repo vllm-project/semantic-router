@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import tempfile
 import unittest
@@ -31,6 +32,15 @@ def render(release: str, values: dict) -> list[dict]:
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     return [doc for doc in yaml.safe_load_all(result.stdout) if isinstance(doc, dict)]
+
+
+def name_hash(name: str) -> str:
+    """The 8 characters of sha256 the chart adds to a shortened name."""
+    return hashlib.sha256(name.encode()).hexdigest()[:8]
+
+
+def metrics(enabled: bool) -> dict:
+    return {"service": {"metrics": {"enabled": enabled}}}
 
 
 def service_names(docs: list[dict]) -> list[str]:
@@ -113,10 +123,43 @@ class ServiceNamesTest(unittest.TestCase):
                 self.assertLessEqual(len(matches[0]), LIMIT, matches[0])
 
     def test_shortened_name_drops_a_dash_left_at_the_cut(self):
-        # Shortening for -metrics keeps 55 characters, which end in a dash here.
-        override = "a" * 54 + "-" + "b" * 8
+        # Shortening for -metrics keeps 46 characters, which end in a dash here.
+        override = "a" * 45 + "-" + "b" * 17
         names = service_names(render("demo", {"fullnameOverride": override}))
-        self.assertIn("a" * 54 + "-metrics", names)
+        self.assertIn(f"{'a' * 45}-{name_hash(override + '-metrics')}-metrics", names)
+
+    def test_shortened_name_cannot_take_the_primary_service_name(self):
+        # A valid fullname that ends in a suffix: shortening "<fullname>-metrics"
+        # without a hash produced the fullname itself.
+        override = "a" * 55 + "-metrics"
+        before = service_names(
+            render("demo", {"fullnameOverride": override, **metrics(False)})
+        )
+        self.assertEqual(before, [override])
+        # An existing release that turns metrics on during an upgrade.
+        values = {**EVERY_SERVICE, "fullnameOverride": override, **metrics(True)}
+        after = service_names(render("demo", values))
+        self.assertIn(override, after)
+        self.assertEqual(len(after), len(set(after)), after)
+        for name in after:
+            self.assertLessEqual(len(name), LIMIT, name)
+        self.assertIn(f"{'a' * 46}-{name_hash(override + '-metrics')}-metrics", after)
+
+    def test_shortened_names_differ_between_releases(self):
+        # Two releases in one namespace whose fullnames differ only past the
+        # part a shortened name keeps: the hash keeps their Services apart.
+        names = [
+            set(
+                service_names(
+                    render(release, {**EVERY_SERVICE, "fullnameOverride": override})
+                )
+            )
+            for release, override in (
+                ("one", "f" * 60 + "one"),
+                ("two", "f" * 60 + "two"),
+            )
+        ]
+        self.assertFalse(names[0] & names[1], names[0] & names[1])
 
     def test_references_reach_the_shortened_services(self):
         docs = render(

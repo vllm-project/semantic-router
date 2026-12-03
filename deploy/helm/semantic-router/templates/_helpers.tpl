@@ -24,14 +24,21 @@ Create a default fully qualified app name.
 {{/*
 The name of a Service the chart adds beside the primary one: the fullname, a
 dash and the suffix, within the 63 characters Kubernetes allows a Service name.
-Only the fullname is shortened, never the suffix, so a name that already fits
-stays the same on upgrade and each Service keeps its role in its name.
+A name that fits is used as it is, so it stays the same on upgrade. A longer
+one keeps its suffix and shortens the fullname, adding 8 characters of the
+full name's sha256 so that it cannot take the name of another Service.
 Call it with (dict "root" . "suffix" "metrics").
 */}}
 {{- define "semantic-router.serviceName" -}}
 {{- $suffix := printf "-%s" .suffix -}}
-{{- $base := include "semantic-router.fullname" .root | trunc (sub 63 (len $suffix) | int) | trimSuffix "-" -}}
-{{- printf "%s%s" $base $suffix -}}
+{{- $name := printf "%s%s" (include "semantic-router.fullname" .root) $suffix -}}
+{{- if le (len $name) 63 -}}
+{{- $name -}}
+{{- else -}}
+{{- $hash := sha256sum $name | trunc 8 -}}
+{{- $base := include "semantic-router.fullname" .root | trunc (sub 63 (add (len $suffix) 9) | int) | trimSuffix "-" -}}
+{{- printf "%s-%s%s" $base $hash $suffix -}}
+{{- end -}}
 {{- end }}
 
 {{/*
