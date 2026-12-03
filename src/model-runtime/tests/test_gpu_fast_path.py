@@ -1,4 +1,4 @@
-"""GPU: the native engine's fast path reproduces its eager backbone bit for bit (ROCm gfx942).
+"""GPU: the native engine's fast path reproduces its eager backbone bit for bit (ROCm gfx942, gfx1201).
 
 Random backbones at the released sizes' layer dimensions (few layers), held as the engine holds them
 (BF16-resident Linear weights, everything else FP32): Qwen3 dense at Kai-0.6B's dims, Qwen3.5 hybrids at
@@ -16,7 +16,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from vllm_srun.accel.rocm import ROCmAccelerator  # noqa: E402
+from vllm_srun.accel.rocm import FUSED_ARCHS, ROCmAccelerator  # noqa: E402
 from vllm_srun.engines.native import fast, models  # noqa: E402
 from vllm_srun.engines.native.models.forest import ForestShape  # noqa: E402
 from vllm_srun.engines.native.models.lora import attach  # noqa: E402
@@ -45,9 +45,15 @@ def _device():
     if not accelerator.available():
         pytest.skip("needs a ROCm GPU")
     device = accelerator.devices()[0]
-    if device.arch != "gfx942":
-        pytest.skip("the fused kernels are validated on gfx942")
+    if device.arch not in FUSED_ARCHS:
+        pytest.skip(f"the fused kernels are validated on {', '.join(FUSED_ARCHS)}")
     return accelerator, device
+
+
+def _skip_without_gated_delta_prep(kernels):
+    """The fused gated-delta prep of the default convolution runs on causal-conv1d and FLA."""
+    if not kernels.has("gdn_prep"):
+        pytest.skip("the fused gated-delta prep needs causal-conv1d and FLA")
 
 
 def qwen3(layers: int) -> dict:
@@ -156,6 +162,8 @@ def test_fast_path_equals_eager(case):
     accelerator, device = _device()
     make, lora = CASES[case]
     reference = build(make(), 7, lora, accelerator, device)
+    if reference.model_type == "qwen3_5_text":
+        _skip_without_gated_delta_prep(reference.kernels)
     fused = copy.deepcopy(reference)
     fused.kernels = reference.kernels
     assert fast.fused_unavailable(fused, fused.kernels) is None
@@ -182,6 +190,7 @@ def test_noncausal_graphs_equal_eager():
     config = {**qwen3_5(8, 1024, 16, 8), "attention_mode": "noncausal_full_attention"}
     reference = build(config, 7, False, accelerator, device)
     assert reference.noncausal
+    _skip_without_gated_delta_prep(reference.kernels)
     fused = copy.deepcopy(reference)
     fused.kernels = reference.kernels
     assert fast.install_fused(fused) == len(fused.layers)
@@ -204,6 +213,7 @@ def test_full_graph_cache_runs_eager():
     """Past the cache limit new shapes run eagerly; the captured graphs stay and replay."""
     accelerator, device = _device()
     reference = build(qwen3_5(4, 1024, 16, 8), 7, False, accelerator, device)
+    _skip_without_gated_delta_prep(reference.kernels)
     fused = copy.deepcopy(reference)
     fused.kernels = reference.kernels
     fast.install_fused(fused)
@@ -227,6 +237,7 @@ def test_captures_share_one_stream(monkeypatch):
     32 workspaces."""
     accelerator, device = _device()
     fused = build(qwen3_5(4, 1024, 16, 8), 7, False, accelerator, device)
+    _skip_without_gated_delta_prep(fused.kernels)
     fast.install_fused(fused)
     graphs = fast.Graphs(fused, fast.Masks())
     created = []
