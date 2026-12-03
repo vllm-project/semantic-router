@@ -603,7 +603,7 @@ class V2ActionSpacesTest(unittest.TestCase):
         )
         identifiers = [action["class_id"] for action in report["actions"]]
         self.assertEqual(len(identifiers), len(set(identifiers)))
-        self.assertGreaterEqual(len(identifiers), 3)  # noqa: PLR2004
+        self.assertGreaterEqual(len(identifiers), 3)
         self.assertIn("condition:fast:guarded:negated", identifiers)
         self.assertIn("window:1:4", identifiers)
         self.assertEqual(

@@ -842,7 +842,9 @@ def main(argv=None, *, prog=None):
         elif args.cmd == "casebook-merge":
             from recipe_lab.search import casebook_store  # noqa: PLC0415
 
-            cases = args.cases or Path(__file__).resolve().parent / "search" / "cases.json"
+            cases = (
+                args.cases or Path(__file__).resolve().parent / "search" / "cases.json"
+            )
             result = casebook_store.merge(
                 args.input,
                 cases,

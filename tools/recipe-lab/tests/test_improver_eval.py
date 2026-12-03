@@ -268,7 +268,7 @@ class ImproverEvalTest(unittest.TestCase):
         self.assertEqual(result["conclusion"], "comparison_available")
         self.assertEqual(
             result["arm_divergence"],
-            {method: 1 for method in METHODS},
+            dict.fromkeys(METHODS, 1),
         )
         self.assertEqual(result["invalid_holdout"]["existing_skill"]["wall_seconds"], 3)
         self.assertEqual(self.cli(*args), result)
@@ -392,10 +392,7 @@ class ImproverEvalTest(unittest.TestCase):
             },
         }
         enrollment = fixtures.get(
-            trial.run.workspace
-            / "search-enrollments"
-            / "three"
-            / "enrollment.json"
+            trial.run.workspace / "search-enrollments" / "three" / "enrollment.json"
         )
         spec = fixtures.get(self.selections)["methods"]["guided"]
         result = improver_eval.read_method(

@@ -108,8 +108,7 @@ def _record_card(summary):
             summary.get("limitations")
             or "Single development study; transfer requires independent tasks."
         ),
-        "verify": reopen_if
-        or "Repeat the discriminating task with the same controls.",
+        "verify": reopen_if or "Repeat the discriminating task with the same controls.",
         "rules_out": rules_out,
         "reopen_if": reopen_if,
         "tree_node": summary.get("tree_node"),
@@ -157,7 +156,10 @@ def export(workspace, output):
     target = Path(output)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
-        "".join(json.dumps(card, sort_keys=True, ensure_ascii=False) + "\n" for card in cards),
+        "".join(
+            json.dumps(card, sort_keys=True, ensure_ascii=False) + "\n"
+            for card in cards
+        ),
         encoding="utf-8",
     )
     return {

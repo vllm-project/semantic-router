@@ -52,8 +52,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
     )
     target = preflight["target_development"]
     eligible = {
-        a.get("class_id", a.get("upper")): a["config_sha256"]
-        for a in target["actions"]
+        a.get("class_id", a.get("upper")): a["config_sha256"] for a in target["actions"]
     }
     common = meta["shared_class_representatives"]
     configs = {eligible[u] for u in common}
@@ -461,9 +460,7 @@ def score(study, fingerprint, manifest_path):
             if "guided" in methods
             else {}
         ),
-        "arm_divergence": {
-            m: len(set(study["methods"][m]["tried"])) for m in methods
-        },
+        "arm_divergence": {m: len(set(study["methods"][m]["tried"])) for m in methods},
         "unique_final_candidates": len(
             {study["methods"][m]["policy_sha256"] for m in methods}
         ),

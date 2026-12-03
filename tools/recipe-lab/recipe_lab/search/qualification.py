@@ -65,8 +65,7 @@ def validate(record):
         )
     check(meaningful(headroom["method"]), "headroom needs a measurement method")
     check(
-        isinstance(headroom["tasks"], list)
-        and all(map(meaningful, headroom["tasks"])),
+        isinstance(headroom["tasks"], list) and all(map(meaningful, headroom["tasks"])),
         "headroom tasks must be strings",
     )
     check(

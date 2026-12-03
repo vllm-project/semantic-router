@@ -248,9 +248,7 @@ def action_space_classes(doc, base, entries, folder):
             record["family"] == family,
             "qualification family differs from the action space",
         )
-        gate = qualification.status(
-            record, expected_parent=base["config_sha256"]
-        )
+        gate = qualification.status(record, expected_parent=base["config_sha256"])
         row = {
             "file": entry["file"],
             "sha256": entry["sha256"],
@@ -352,7 +350,10 @@ def preflight(ledger, args):
     check(
         isinstance(protocol, dict)
         and (
-            (schema == "recipe-lab-search-preflight-v1" and set(protocol) == BASE_FIELDS)
+            (
+                schema == "recipe-lab-search-preflight-v1"
+                and set(protocol) == BASE_FIELDS
+            )
             or (
                 schema == "recipe-lab-search-preflight-v2"
                 and set(protocol) == V2_FIELDS

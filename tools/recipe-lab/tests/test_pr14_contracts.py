@@ -50,9 +50,7 @@ class CardV3Test(unittest.TestCase):
     def test_measure_card_needs_measurement(self):
         with self.assertRaises(ValueError):
             _v3_checks(v3_card(mode="MEASURE"))
-        _v3_checks(
-            v3_card(mode="MEASURE", measurement={"cases": ["guard-task"]})
-        )
+        _v3_checks(v3_card(mode="MEASURE", measurement={"cases": ["guard-task"]}))
 
     def test_fallback_and_mde_are_validated(self):
         with self.assertRaises(ValueError):
@@ -192,9 +190,7 @@ class QualificationTest(unittest.TestCase):
                 "episodes": 1,
             }
         )
-        self.assertEqual(
-            qualification.status(zero)["reasons"], ["headroom_zero"]
-        )
+        self.assertEqual(qualification.status(zero)["reasons"], ["headroom_zero"])
         unknown = self.record(
             headroom={
                 "status": "unknown",
@@ -245,9 +241,7 @@ class QualificationTest(unittest.TestCase):
         del missing["parent_config_sha256"]
         with self.assertRaises(ValueError):
             qualification.validate(missing)
-        changed = qualification.status(
-            self.record(), expected_parent="c" * 64
-        )
+        changed = qualification.status(self.record(), expected_parent="c" * 64)
         self.assertIn("parent_changed", changed["reasons"])
         self.assertFalse(changed["qualified"])
         same = qualification.status(self.record(), expected_parent="b" * 64)
@@ -280,9 +274,7 @@ class CasebookStoreTest(unittest.TestCase):
             cases.write_text("[]\n", encoding="utf-8")
             exported = casebook_store.export(root, root / "out.jsonl")
             self.assertEqual(exported["cards"], 1)
-            dry = casebook_store.merge(
-                root / "out.jsonl", cases, apply=False
-            )
+            dry = casebook_store.merge(root / "out.jsonl", cases, apply=False)
             self.assertFalse(dry["applied"])
             self.assertEqual(dry["added"], ["study:s"])
             self.assertEqual(json.loads(cases.read_text(encoding="utf-8")), [])
@@ -308,7 +300,6 @@ class CasebookStoreTest(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 casebook_store.export(root, root / "bad.jsonl")
-
 
     def summary(self, **overrides):
         summary = {
@@ -351,16 +342,16 @@ class CasebookStoreTest(unittest.TestCase):
             self.assertIsNone(
                 casebook_store.record(root, self.summary(explanation_class=None))
             )
-            self.assertIsNone(
-                casebook_store.record(root, self.summary(rules_out=None))
-            )
+            self.assertIsNone(casebook_store.record(root, self.summary(rules_out=None)))
             self.assertIsNone(
                 casebook_store.record(
                     root, self.summary(rules_out=None, reopen_if=None)
                 )
             )
             self.assertEqual((root / "casebook.jsonl").read_bytes(), written)
-            self.assertEqual(casebook_store.export(root, root / "out.jsonl")["cards"], 1)
+            self.assertEqual(
+                casebook_store.export(root, root / "out.jsonl")["cards"], 1
+            )
 
     def test_cli_export_and_merge(self):
         with tempfile.TemporaryDirectory() as folder:
