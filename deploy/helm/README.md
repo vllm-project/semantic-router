@@ -151,10 +151,14 @@ strategy. Keep the Router at one replica and cap any autoscaler at one. The Rout
 is unavailable from the time the old Pod exits until the replacement is ready.
 Other model PVC access modes use Kubernetes' default rolling update.
 
-When `persistence.existingClaim` is set, Helm reads that PVC in the Router's
-namespace, so the Helm caller needs permission to get it. For offline rendering,
-set `persistence.accessMode` to the existing PVC's access mode so the chart can
-select the correct strategy without reading the claim.
+Set `persistence.accessMode` to match the PVC when using `persistence.existingClaim`
+with offline rendering or a Helm identity that cannot read the claim. An explicit
+mode lets Helm select the strategy without querying the PVC. With the mode empty,
+cluster-backed renders look up the claim in the Router's namespace and require
+permission to get it. A chart-created model PVC defaults to `ReadWriteOnce`.
+
+On an upgrade with `--reuse-values`, pass `--set-string persistence.accessMode=`
+to request detection when the previous chart supplied a default mode.
 
 ## Validate chart changes
 
