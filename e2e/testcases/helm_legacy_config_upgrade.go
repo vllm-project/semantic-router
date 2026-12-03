@@ -38,8 +38,8 @@ func testHelmLegacyConfigUpgrade(ctx context.Context, client *kubernetes.Clients
 		Chart:       publishedChart,
 		Version:     "0.4.0",
 	}
-	if err := deployer.Install(ctx, release); err != nil {
-		return fmt.Errorf("install the published Helm chart 0.4.0: %w", err)
+	if installErr := deployer.Install(ctx, release); installErr != nil {
+		return fmt.Errorf("install the published Helm chart 0.4.0: %w", installErr)
 	}
 	configMaps := client.CoreV1().ConfigMaps(namespace)
 	deployments := client.AppsV1().Deployments(namespace)
@@ -50,8 +50,8 @@ func testHelmLegacyConfigUpgrade(ctx context.Context, client *kubernetes.Clients
 	var config struct {
 		Version string `json:"version"`
 	}
-	if err := yaml.Unmarshal([]byte(beforeConfig.Data["config.yaml"]), &config); err != nil {
-		return fmt.Errorf("parse the 0.4.0 ConfigMap: %w", err)
+	if decodeErr := yaml.Unmarshal([]byte(beforeConfig.Data["config.yaml"]), &config); decodeErr != nil {
+		return fmt.Errorf("parse the 0.4.0 ConfigMap: %w", decodeErr)
 	}
 	if config.Version != "v0.3" {
 		return fmt.Errorf("the 0.4.0 chart wrote config version %q, want v0.3", config.Version)
@@ -93,15 +93,15 @@ func testHelmLegacyConfigUpgrade(ctx context.Context, client *kubernetes.Clients
 	}
 
 	release.Set["configMap.applyValuesRevision"] = "legacy-upgrade-control"
-	if err := deployer.Install(ctx, release); err != nil {
-		return fmt.Errorf("upgrade with an explicit config replacement: %w", err)
+	if installErr := deployer.Install(ctx, release); installErr != nil {
+		return fmt.Errorf("upgrade with an explicit config replacement: %w", installErr)
 	}
 	replacedConfig, err := configMaps.Get(ctx, beforeConfig.Name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("read the replacement ConfigMap: %w", err)
 	}
-	if err := yaml.Unmarshal([]byte(replacedConfig.Data["config.yaml"]), &config); err != nil {
-		return fmt.Errorf("parse the replacement ConfigMap: %w", err)
+	if decodeErr := yaml.Unmarshal([]byte(replacedConfig.Data["config.yaml"]), &config); decodeErr != nil {
+		return fmt.Errorf("parse the replacement ConfigMap: %w", decodeErr)
 	}
 	if config.Version != "v0.5" {
 		return fmt.Errorf("the explicit replacement wrote config version %q, want v0.5", config.Version)
