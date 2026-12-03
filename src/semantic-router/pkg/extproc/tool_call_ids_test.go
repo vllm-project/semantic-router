@@ -93,6 +93,12 @@ func clientRewritesToolCallID(id string) string {
 	return rewritten[:min(len(rewritten), toolCallIDMaxLength)]
 }
 
+// openClawRewritesToolCallID rewrites an id as OpenClaw 2026.12.1 does, which
+// also strips every "_".
+func openClawRewritesToolCallID(id string) string {
+	return strings.ReplaceAll(clientRewritesToolCallID(id), "_", "")
+}
+
 func toolCallIDContext(t *testing.T, client llmprotocol.WireFormat) *RequestContext {
 	t.Helper()
 	ctx := &RequestContext{
@@ -161,8 +167,9 @@ func TestToolCallIDsClientsCannotKeepAreShortened(t *testing.T) {
 		require.False(t, toolCallIDNeedsShortID(id), id)
 	}
 	short := shortToolCallID(gatewaySignedToolCallID, llmprotocol.OpenAIChatV1)
-	require.Regexp(t, `^call_[0-9a-f]{24}$`, short)
+	require.Regexp(t, `^call[0-9a-f]{24}$`, short)
 	require.Equal(t, short, clientRewritesToolCallID(short), "a client keeps the short id as it is")
+	require.Equal(t, short, openClawRewritesToolCallID(short), "so does one that strips every \"_\"")
 	require.Regexp(t, `^toolu_[0-9a-f]{24}$`, shortToolCallID(gatewaySignedToolCallID, llmprotocol.AnthropicMessagesV1))
 }
 
@@ -194,10 +201,31 @@ func TestASignedToolCallIDSurvivesTheRoundTripBuffered(t *testing.T) {
 		require.NotContains(t, body, "CiQBjz1rX", "the client must not receive the signed id")
 		require.Equal(t, short, ctx.SemanticResponse.Output[0].Content[0].ToolCall.ID)
 
-		dispatched := dispatchFollowUp(t, router, client, clientRewritesToolCallID(short), "gemini")
+		dispatched := dispatchFollowUp(t, router, client, openClawRewritesToolCallID(short), "gemini")
 		require.NoError(t, gatewayCheck(t, dispatched))
 		require.Equal(t, 2, strings.Count(string(dispatched), signed), string(dispatched))
 	})
+}
+
+// A short id comes back as the Router issued it, with the "_" of an earlier
+// build that a proxy still restores, or for a Messages client stripped of its
+// "_"; each reaches the gateway as its own id. An id that only looks like a
+// short one goes as the client sent it.
+func TestAShortToolCallIDComesBackInTheFormsClientsSend(t *testing.T) {
+	resetToolCallIDsForTesting()
+	t.Cleanup(resetToolCallIDsForTesting)
+	router := &OpenAIRouter{}
+	for client, forms := range map[llmprotocol.WireFormat]func(short string) []string{
+		llmprotocol.OpenAIChatV1:        func(short string) []string { return []string{short, "call_" + short[len("call"):]} },
+		llmprotocol.AnthropicMessagesV1: func(short string) []string { return []string{short, "toolu" + short[len("toolu_"):]} },
+	} {
+		short := router.toolCallIDShortener(toolCallIDContext(t, client), func() string { return "gemini" })(gatewaySignedToolCallID)
+		for _, form := range forms(short) {
+			require.NoError(t, gatewayCheck(t, dispatchFollowUp(t, router, client, form, "gemini")), "%s as %s", short, form)
+		}
+	}
+	lookalike := "call_" + strings.Repeat("0", 24)
+	require.Contains(t, string(dispatchFollowUp(t, router, llmprotocol.OpenAIChatV1, lookalike, "gemini")), lookalike)
 }
 
 func TestASignedToolCallIDSurvivesTheRoundTripStreamed(t *testing.T) {

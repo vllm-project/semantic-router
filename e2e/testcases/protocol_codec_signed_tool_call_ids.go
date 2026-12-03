@@ -16,7 +16,7 @@ import (
 
 func init() {
 	pkgtestcases.Register("protocol-codec-signed-tool-call-ids", pkgtestcases.TestCase{
-		Description: "A gateway that carries a thought signature in a tool-call id of 441 or 4,101 characters gets it back: Chat, Responses and Messages clients, buffered and streamed, receive a short id, send it back with the call's result, and the gateway receives its own id; an id the Router never gave goes as sent and the gateway refuses it",
+		Description: "A gateway that carries a thought signature in a tool-call id of 441 or 4,101 characters gets it back: Chat, Responses and Messages clients, buffered and streamed, receive a short id (letters and digits for Chat and Responses), send it back with the call's result, also in its other form, and the gateway receives its own id; an id the Router never gave goes as sent and the gateway refuses it",
 		Tags:        []string{"protocol-codec", "response-api", "streaming", "tools"},
 		Fn:          testSignedToolCallIDs,
 	})
@@ -39,7 +39,7 @@ var (
 		{signedToolCallMarker, "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 28)[:434] + "=="},
 		{signedToolCallMarker + " " + longSignatureMarker, "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 256)[:4094] + "=="},
 	}
-	shortToolCallIDRef = regexp.MustCompile(`"(?:id|call_id)":\s*"((?:call|toolu)_[0-9a-f]{24})"`)
+	shortToolCallIDRef = regexp.MustCompile(`"(?:id|call_id)":\s*"((?:call|toolu_)[0-9a-f]{24})"`)
 )
 
 // rewrittenToolCallID is a signed id as a harness that keeps ids within its
@@ -181,6 +181,19 @@ func checkSignedToolCallID(ctx context.Context, session *fixtures.ServiceSession
 	}
 	if kept.StatusCode != http.StatusOK || !strings.Contains(string(kept.Body), signedToolCallAnswer) {
 		return "", fmt.Errorf("the follow-up with %s returned HTTP %d: %s", short, kept.StatusCode, truncateString(string(kept.Body), 400))
+	}
+	// The other form a client or a proxy may send: with the "_" an earlier
+	// build gave Chat and Responses ids, or a Messages id stripped of its "_".
+	other := "call_" + strings.TrimPrefix(short, "call")
+	if digest, ok := strings.CutPrefix(short, "toolu_"); ok {
+		other = "toolu" + digest
+	}
+	again, err := sendProtocolMatrixRaw(ctx, session, protocol.path, protocol.followUp(stream, other), stream, headers)
+	if err != nil {
+		return "", err
+	}
+	if again.StatusCode != http.StatusOK || !strings.Contains(string(again.Body), signedToolCallAnswer) {
+		return "", fmt.Errorf("the follow-up with %s returned HTTP %d: %s", other, again.StatusCode, truncateString(string(again.Body), 400))
 	}
 
 	rewritten, err := sendProtocolMatrixRaw(ctx, session, protocol.path, protocol.followUp(stream, rewrittenToolCallID(signed)), stream, headers)

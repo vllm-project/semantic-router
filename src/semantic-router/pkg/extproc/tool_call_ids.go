@@ -33,16 +33,33 @@ func toolCallIDRune(r rune) bool {
 }
 
 // shortToolCallID is the id a client of the format receives for a provider
-// id, in that format's style. It depends on the id alone, so a buffered and a
-// streamed reply agree, and for a Messages client it is the id the codec
-// derives for a call from a backend of another format.
+// id: "call" and 24 hex characters, letters and digits only since OpenClaw
+// strips "_" from the ids it keeps, or for a Messages client "toolu_" and 24
+// hex characters, the id the codec derives for a call from a backend of
+// another format. It depends on the id alone, so a buffered and a streamed
+// reply agree.
 func shortToolCallID(id string, client llmprotocol.WireFormat) string {
-	prefix := "call_"
+	prefix := "call"
 	if client == llmprotocol.AnthropicMessagesV1 {
 		prefix = "toolu_"
 	}
 	sum := sha256.Sum256([]byte(id))
 	return prefix + hex.EncodeToString(sum[:12])
+}
+
+// issuedShortToolCallID is the short id the Router issued that id may stand
+// for: id itself, "call" and the rest for "call_" and the rest, the form of an
+// earlier build that a proxy may still restore, and "toolu_" and the rest for
+// a Messages id stripped of its "_". An id the session never issued is found
+// in none of these forms and goes as the client sent it.
+func issuedShortToolCallID(id string) string {
+	if rest, ok := strings.CutPrefix(id, "call_"); ok {
+		return "call" + rest
+	}
+	if rest, ok := strings.CutPrefix(id, "toolu"); ok && !strings.HasPrefix(rest, "_") {
+		return "toolu_" + rest
+	}
+	return id
 }
 
 // routerToolCallIDs keeps, per session, the provider id behind each short id
@@ -113,7 +130,7 @@ func (r *OpenAIRouter) projectToolCallIDs(ctx *RequestContext, request llmprotoc
 		if id == "" {
 			return id, false
 		}
-		entry, ok := routerToolCallIDs.get(sessionMemoKey{scope: scope, id: id}, ttl, now)
+		entry, ok := routerToolCallIDs.get(sessionMemoKey{scope: scope, id: issuedShortToolCallID(id)}, ttl, now)
 		if !ok || entry.model != model {
 			return id, false
 		}
