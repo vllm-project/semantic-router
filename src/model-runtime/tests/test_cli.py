@@ -3,7 +3,7 @@ import os
 import pytest
 from vllm_srun import cli
 from vllm_srun.cli import build_parser, config_from_args, main
-from vllm_srun.config import EngineArgs
+from vllm_srun.config import EngineArgs, OptionError, ServeConfig
 from vllm_srun.plugins import registry
 
 
@@ -114,6 +114,103 @@ def test_removed_flags_name_their_replacements(capsys, argv, message):
 def test_invalid_engine_arguments_are_refused(argv, message):
     with pytest.raises(SystemExit, match=message):
         config_from_args(build_parser().parse_args(["serve", "m", *argv]))
+
+
+# A process option's flag, its ServeConfig field, values out of its range and
+# what the refusal asks for.
+OUT_OF_RANGE = [
+    ("--max-request-bytes", "max_request_bytes", ("0", "-1"), "a positive integer"),
+    ("--max-bundle-tasks", "max_bundle_tasks", ("0", "-1"), "a positive integer"),
+    ("--threads", "threads", ("0", "-2"), "a positive integer"),
+    ("--max-queue", "max_queue", ("-1",), "a non-negative integer"),
+    ("--max-queued-tokens", "max_queued_tokens", ("-1",), "a non-negative integer"),
+    (
+        "--result-cache-entries",
+        "result_cache_entries",
+        ("-1",),
+        "a non-negative integer",
+    ),
+    ("--media-workers", "media_workers", ("-1",), "a non-negative integer"),
+    (
+        "--memory-budget",
+        "memory_budget_gib",
+        ("0", "-1", "nan", "inf"),
+        "a positive number of GiB",
+    ),
+    (
+        "--load-retry-seconds",
+        "load_retry_seconds",
+        ("-1", "nan", "inf"),
+        "a non-negative number of seconds",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "flag, field, value, requirement",
+    [
+        (flag, field, value, requirement)
+        for flag, field, values, requirement in OUT_OF_RANGE
+        for value in values
+    ],
+)
+def test_out_of_range_serve_options_are_refused(flag, field, value, requirement):
+    args = build_parser().parse_args(["serve", "m", flag, value])
+    with pytest.raises(SystemExit, match=f"^{flag} must be {requirement}$"):
+        config_from_args(args)
+    parsed = getattr(args, flag[2:].replace("-", "_"))
+    with pytest.raises(
+        OptionError, match=f"^{field} must be {requirement}$"
+    ) as refusal:
+        ServeConfig(**{field: parsed})
+    assert refusal.value.field == field
+
+
+def test_a_refusal_that_names_no_option_keeps_its_message():
+    args = build_parser().parse_args(["serve", "m"])
+    # The parser refuses this value itself; set it past the parser.
+    args.systemone_schema = "vllm-sr/3.0"
+    with pytest.raises(
+        ValueError, match=r"^systemone_schema is vllm-sr/5\.0"
+    ) as refusal:
+        config_from_args(args)
+    assert not isinstance(refusal.value, OptionError)
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("max_request_bytes", 1.5),
+        ("max_bundle_tasks", "64"),
+        ("threads", True),
+        ("max_queue", 2.0),
+        ("memory_budget_gib", "8"),
+        ("memory_budget_gib", True),
+        ("load_retry_seconds", "5"),
+    ],
+)
+def test_serve_options_of_the_wrong_type_are_refused(field, value):
+    with pytest.raises(ValueError, match=f"^{field} must be "):
+        ServeConfig(**{field: value})
+
+
+def test_serve_options_keep_zero_where_it_is_a_setting():
+    config = config_from_args(
+        build_parser().parse_args(
+            [
+                "serve",
+                "m",
+                *("--max-queue", "0"),
+                *("--max-queued-tokens", "0"),
+                *("--result-cache-entries", "0"),
+                *("--load-retry-seconds", "0"),
+            ]
+        )
+    )
+    assert (config.max_queue, config.max_queued_tokens) == (0, 0)
+    assert (config.result_cache_entries, config.load_retry_seconds) == (0, 0.0)
+    # Left out, the runtime picks the threads and no budget applies.
+    assert config.threads is None and config.memory_budget_gib is None
 
 
 def test_models_and_fixture_commands(capsys, tmp_path):
