@@ -412,7 +412,7 @@ const DashboardPage = () => {
                 routerModels={status?.models}
                 onConfigure={() => navigate('/models/decision')}
                 onViewAll={() => navigate('/routing/recipes?tab=recipes')}
-                className="max-h-[36rem] xl:col-span-2 xl:h-0 xl:max-h-none xl:min-h-full"
+                className="xl:col-span-2"
               />
               <HomeConfigTiles config={config} loading={loading} />
             </div>

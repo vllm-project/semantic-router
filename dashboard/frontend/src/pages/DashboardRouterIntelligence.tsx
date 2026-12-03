@@ -75,7 +75,7 @@ export default function DashboardRouterIntelligence({
     <Card
       aria-labelledby="router-intelligence-title"
       role="region"
-      className={cn('flex min-h-0 flex-col', className)}
+      className={cn('flex flex-col', className)}
     >
       <CardHeader>
         <CardTitle id="router-intelligence-title">Router intelligence</CardTitle>
@@ -87,23 +87,23 @@ export default function DashboardRouterIntelligence({
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pt-3">
+      <CardContent className="flex flex-col gap-5 pt-3">
         {health ? (
           <div
             className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-subtle/60 px-3.5 py-3"
             data-testid="decision-model-overview"
           >
             <IconTile icon={BrainCircuit} tone="violet" size="md" />
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-w-48 flex-1 flex-col">
               <span className="text-xs text-subtle-foreground">Decision model</span>
               <h3 className="truncate font-mono text-[13.5px] font-semibold">{health.model}</h3>
               <p className="text-xs text-muted-foreground">
                 Answers learned signals, custom questions and decision selectors.
               </p>
             </div>
-            <div className="flex min-w-0 flex-col items-start gap-1 sm:items-end">
+            <div className="flex min-w-0 max-w-full flex-col items-start gap-1 sm:max-w-[55%] sm:items-end">
               <StatusLabel tone={health.tone}>{health.label}</StatusLabel>
-              <span className="text-xs text-muted-foreground">{health.detail}</span>
+              <span className="text-xs text-muted-foreground sm:text-right">{health.detail}</span>
             </div>
           </div>
         ) : loading ? (
