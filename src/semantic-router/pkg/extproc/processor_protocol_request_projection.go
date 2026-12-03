@@ -54,6 +54,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	}
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
 	projected = r.projectControlTokens(projected, model)
+	projected = r.projectToolCallIDs(ctx, projected, model)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
 		otherDiagnostics), err

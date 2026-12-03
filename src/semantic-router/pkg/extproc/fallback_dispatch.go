@@ -417,7 +417,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return nil, evalResult, engineErr
 	}
 
-	mutation := clientResponseMutation(ctx, dispatch.targetFormat)
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return candidateModel }))
 	translated, translateErr := responseEngine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, resBody, mutation)
 	if translateErr != nil {
 		attemptOutcome.Error = translateErr

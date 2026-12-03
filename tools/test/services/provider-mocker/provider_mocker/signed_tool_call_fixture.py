@@ -1,0 +1,107 @@
+"""A gateway that carries Gemini's thought signature in its tool-call ids.
+
+A request marked with MARKER is answered with a tool call whose id is
+SIGNED_ID, "call_" and a signature-shaped payload in 441 characters, with the
+base64 characters "+", "/" and "=" that clients rewrite. A later request of
+the conversation must send the call and its result back under that very id:
+any other id has lost the signature, and the gateway answers with its 400.
+The payload is a fixed pattern, not a real signature.
+"""
+
+import json
+from collections.abc import Iterator
+
+from fastapi.responses import JSONResponse
+
+from .chat_request import ChatRequest
+from .chat_wire import build_chat_usage
+from .provider_boundary import invalid_request_response
+
+MARKER = "__mock_signed_tool_call__"
+SIGNED_ID = "call_" + ("CiQBjz1rX+9yT/v2" * 28)[:434] + "=="
+ANSWER = "signature verified"
+MISSING_SIGNATURE = (
+    "Generate one or more content (text prompts) completions by VertexGenAI returned "
+    "BadRequest. Reason: Function call is missing a thought_signature in functionCall "
+    "parts. This is required for tools to work correctly, and missing thought_signature "
+    "may lead to degraded model performance."
+)
+
+
+def follow_up(req: ChatRequest) -> bool:
+    return any(message.role == "tool" for message in req.messages)
+
+
+def signatures_intact(req: ChatRequest) -> bool:
+    """Every tool call and tool result of the conversation carries SIGNED_ID."""
+    ids: list[str | None] = []
+    for message in req.messages:
+        for call in message.tool_calls or []:
+            ids.append(call.get("id"))
+        if message.role == "tool":
+            ids.append(message.tool_call_id)
+    return bool(ids) and all(found == SIGNED_ID for found in ids)
+
+
+def missing_signature_response() -> JSONResponse:
+    return invalid_request_response(MISSING_SIGNATURE)
+
+
+def _tool_call(req: ChatRequest) -> dict:
+    name = "read"
+    for tool in req.tools or []:
+        function = tool.get("function") if isinstance(tool, dict) else None
+        if isinstance(function, dict) and isinstance(function.get("name"), str):
+            name = function["name"]
+            break
+    return {
+        "id": SIGNED_ID,
+        "type": "function",
+        "function": {"name": name, "arguments": '{"path":"deal.md"}'},
+    }
+
+
+def buffered_reply(req: ChatRequest, created_ts: int) -> dict:
+    message: dict = {"role": "assistant", "content": ANSWER}
+    finish_reason = "stop"
+    if not follow_up(req):
+        message = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [_tool_call(req)],
+        }
+        finish_reason = "tool_calls"
+    return {
+        "id": "chatcmpl-mock-signed-1",
+        "object": "chat.completion",
+        "created": created_ts,
+        "model": req.model,
+        "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+        "usage": build_chat_usage(req, ANSWER),
+    }
+
+
+def streamed_reply(req: ChatRequest, created_ts: int) -> Iterator[str]:
+    base = {
+        "id": "chatcmpl-mock-signed-1",
+        "object": "chat.completion.chunk",
+        "created": created_ts,
+        "model": req.model,
+    }
+
+    def chunk(delta: dict, finish_reason: str | None) -> str:
+        choice = {"index": 0, "delta": delta, "finish_reason": finish_reason}
+        return "data: " + json.dumps({**base, "choices": [choice]}) + "\n\n"
+
+    if follow_up(req):
+        yield chunk({"role": "assistant", "content": ANSWER}, None)
+        yield chunk({}, "stop")
+    else:
+        yield chunk(
+            {"role": "assistant", "tool_calls": [{"index": 0, **_tool_call(req)}]}, None
+        )
+        yield chunk({}, "tool_calls")
+    yield "data: " + json.dumps(
+        {**base, "choices": [], "usage": build_chat_usage(req, ANSWER)}
+    ) + "\n\n"
+    yield "data: [DONE]\n\n"
