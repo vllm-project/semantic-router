@@ -560,6 +560,11 @@ recipes:
           labels: [NEED_CLARIFICATION]
           predicate:
             gte: 0.55
+          # The previous instruction beside the answer, as one labelled text.
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
           deployment: primary
           timeout_ms: 300
       language:
@@ -891,6 +896,20 @@ recipes:
           input:
             tool_results: true
             request: false
+        # The previous instruction, a short previous answer and the current
+        # instruction go as one labelled text, for a deployment whose gateway
+        # takes text states only. Rules asking one deployment with the same
+        # input share that text: one state of the stage's one call.
+        - name: instruction_follow_up
+          description: Whether the instruction follows up on the previous instruction.
+          deployment: decision-gateway
+          question:
+            type: noul
+            instructions: Does the current instruction follow up on the previous instruction?
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
         # Image and video parts of the current turn go to a deployment that
         # declares the input modality (input.audio is refused until one can).
         - name: chart_request
@@ -995,6 +1014,14 @@ recipes:
             previous_turns: 8
           deployment: primary
           timeout_ms: 300
+        # The last instruction in place of the previous turns, as one text.
+        - name: continues_instruction
+          description: Whether the instruction continues the previous instruction's task.
+          labels: [continue]
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
     projections:
       # A partition keeps the highest-scoring member of a group of domain rules.
       partitions:

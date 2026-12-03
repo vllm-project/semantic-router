@@ -7030,6 +7030,9 @@
         "history": {
           "type": "boolean"
         },
+        "history_turns": {
+          "type": "integer"
+        },
         "previous_turns": {
           "type": "integer"
         },
@@ -7056,6 +7059,13 @@
         },
         "video": {
           "type": "boolean"
+        },
+        "render": {
+          "type": "string",
+          "enum": [
+            "parts",
+            "text"
+          ]
         }
       },
       "additionalProperties": false,
@@ -7476,6 +7486,19 @@
       "properties": {
         "previous_turns": {
           "type": "integer"
+        },
+        "history_turns": {
+          "type": "integer"
+        },
+        "render": {
+          "type": "string",
+          "enum": [
+            "parts",
+            "text"
+          ]
+        },
+        "max_state_bytes": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -7544,10 +7567,32 @@
         "predicate": {
           "$ref": "#/$defs/NumericPredicate"
         },
+        "input": {
+          "$ref": "#/$defs/UserFeedbackRuleInput"
+        },
         "deployment": {
           "type": "string"
         },
         "timeout_ms": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "UserFeedbackRuleInput": {
+      "properties": {
+        "history_turns": {
+          "type": "integer"
+        },
+        "render": {
+          "type": "string",
+          "enum": [
+            "parts",
+            "text"
+          ]
+        },
+        "max_state_bytes": {
           "type": "integer"
         }
       },
