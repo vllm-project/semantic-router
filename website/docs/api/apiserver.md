@@ -214,6 +214,12 @@ When the matched decision uses `fast_response`, Preview reports
 capability/context admission. The client-facing response model identifier does
 not imply that a generation backend was selected or called.
 
+When no decision matches, Preview reports the model the live router uses for an
+unmatched request: `selected_model` is `providers.defaults.model`, with
+`selection_status: fallback` and `selection_method: default`. A configuration
+with no routing decisions is the exception: the live router answers no route
+for it, so Preview leaves `selected_model` empty.
+
 Guard and PII report `input_limit` in `signal_errors` when input exceeds their
 configured inference budget. Check the effective model and deployment limits
 before retrying. Other inference failures retain their bounded signal error
@@ -341,6 +347,13 @@ file with the mode, owner and group it had, and trigger reload;
 an active config still does not prove that upstream model backends are
 healthy. Check `/ready` and send a representative request after a change.
 
+For file-backed configuration, the Router uses filesystem notifications when
+available for paths with no symbolic links. If the config file or a parent
+directory is a symbolic link, the Router polls the resolved path and file
+contents every three seconds. On a whole-directory ConfigMap mount, rotating
+the `..data` link can trigger a reload even when the YAML bytes are identical,
+because relative assets can resolve in a different directory.
+
 A mutation stores keys rather than writing them literally. Before it writes
 the document and its history, the Router replaces each literal backend
 `api_key`, and in standalone mode each literal listener `api_keys` entry, with
@@ -414,28 +427,7 @@ and rollbacks that change `global.services.observability.tracing` return
 `409 RESTART_REQUIRED` without persisting the candidate. Apply those changes
 through the deployment workflow and restart the Router.
 
-## Manage knowledge bases and stored data
-
-Knowledge-base configuration:
-
-| Method | Path | Use |
-| --- | --- | --- |
-| `GET`, `POST` | `/api/v1/storage/knowledge-bases` | List or create managed knowledge bases |
-| `GET`, `PUT`, `DELETE` | `/api/v1/storage/knowledge-bases/{name}` | Read, update, or delete one knowledge base |
-| `GET` | `/api/v1/storage/knowledge-bases/{name}/map/metadata` | Read generated map metadata |
-| `GET` | `/api/v1/storage/knowledge-bases/{name}/map/data.ndjson` | Stream map data as NDJSON |
-
-In a router process, create, update, and delete persist a candidate and return
-`202` with `activation_status: pending` and `generated_runtime_hash` while the
-replacement generation prepares. Poll `/api/v1/config/hash` until
-`active_runtime_hash` matches that candidate, or stop on `activation_status: failed` and inspect `activation`. A failure already observed at mutation time
-returns `503` with the persisted candidate's activation detail. A second KB mutation while pending
-returns `409` with `CONFIG_ACTIVATION_PENDING` and does not overwrite it.
-Updates use independent asset revision paths; deletion removes the candidate
-config entry while retaining files needed by old and rollback generations.
-Old revisions require offline cleanup after their configuration references
-have been retired. Standalone API servers report `activation_status: unknown`
-with their normal success status because no router generation registry is present.
+## Manage stored data
 
 Router-managed storage and memory:
 
@@ -520,6 +512,12 @@ partition, the global epoch, and needs `cache.manage` and
 entries it reaches, so both report `matched_estimate` and `deleted` as `0`
 with `count_unknown: true`.
 
+Each Router process keeps these epochs in memory. They carry over a
+configuration reload, but a restart starts them again from zero, so a store
+that keeps entries across restarts, such as Redis, serves the flushed entries
+again until they expire. A flush also reaches only the replica that received
+it; send it to every replica that shares the store.
+
 Prefer scoped invalidation and a dry run before a destructive cache mutation.
 Bearer roles distinguish read, invalidate, and broader cache-management
 permissions.
@@ -583,6 +581,38 @@ not the optional `source` body field, determines provenance. Use a stable
 `Idempotency-Key` when a client may retry. Ingestion also requires an active
 Router Learning runtime and the `learning.ingest` permission when bearer auth
 is enabled.
+
+A harness plugin reports the tool calls it ran, so Router Replay's run view can
+show each call's own time instead of the gateway's window:
+
+```bash
+curl -sS http://localhost:8080/api/v1/observability/tool-events \
+  -H "Authorization: Bearer ${VSR_MGMT_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "harness": "claude-code",
+    "session_id": "0b6f8c2e-3d1a-4f6b-9a57-2c8e4d1f7a90",
+    "events": [{
+      "tool_call_id": "toolu_01A",
+      "tool": "Bash",
+      "status": "succeeded",
+      "approval_requested_at": "2026-11-17T01:00:00.000Z",
+      "started_at": "2026-11-17T01:00:04.500Z",
+      "ended_at": "2026-11-17T01:00:05.250Z"
+    }]
+  }'
+```
+
+`session_id` is the session Replay files the run under, and each event needs
+`tool_call_id`, `tool` and `status` (`succeeded`, `failed`, or `denied` for a
+call refused before it ran). A batch holds at most 64 calls, a body at most
+64 KiB, and a field the request does not define, such as a tool's arguments,
+refuses the batch. The answer is `{"accepted": n}`. Replay keeps at most 5,000
+reported calls, none older than its records' TTL (seven days without one),
+beside the records: in `.vllm-sr/router-tool-events.jsonl` with the file store,
+and in memory, across configuration reloads but not restarts, with the others.
+The `learning.ingest` permission is required when bearer auth is enabled, and a
+Router without Router Replay answers 404.
 
 ## API boundaries
 
@@ -672,12 +702,13 @@ Inspect routing replays, metrics, and management audit; submit outcome evidence.
 | --- | --- | --- |
 | `GET` | `/api/v1/observability/classification-metrics` | Get classification metrics and statistics |
 | `POST` | `/api/v1/observability/outcomes` | Submit Router Learning outcome feedback linked to a replay record |
+| `POST` | `/api/v1/observability/tool-events` | Report a harness session's tool calls for Router Replay's run view: each call's tool name, call id, start and end, outcome, and when it was put to approval, never its input or output. Router Replay joins them to the run's tool calls by session and call id. |
 | `GET` | `/api/v1/observability/replays` | List Router Replay records |
 | `GET` | `/api/v1/observability/replays/aggregate` | Aggregate Router Replay routing and cost metadata |
 | `GET` | `/api/v1/observability/replays/trajectory` | Build a recipe-scoped session trajectory with each recorded routing result |
 | `GET` | `/api/v1/observability/replays/runs` | List agent runs, one summary per session over the filtered records, latest activity first |
 | `GET` | `/api/v1/observability/replays/run` | Read one agent run as a tree: its agents and their calls in time order, with each call's route, cost and outcome |
-| `GET` | `/api/v1/observability/replays/models` | List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id |
+| `GET` | `/api/v1/observability/replays/models` | List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id, else its configured name where two models would read alike |
 | `GET` | `/api/v1/observability/replays/dataset` | Export a shadow comparison dataset manifest built from the selected Router Replay records |
 | `GET` | `/api/v1/observability/replays/dataset/judge-tasks` | Build blinded pairwise judge tasks over the shadow comparison dataset |
 | `GET` | `/api/v1/observability/replays/{id}` | Read one Router Replay record |

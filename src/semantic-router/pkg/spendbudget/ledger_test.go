@@ -146,6 +146,27 @@ func TestRefusalTellsInFlightReservationsFromSpend(t *testing.T) {
 	busy.Release()
 }
 
+// A call refused only while another held the room, which fits once that
+// call settles below its estimate, still asks for a retry, with what the
+// budget has left after the settlement.
+func TestRecheckReportsWhatIsLeftForACallThatFitsNow(t *testing.T) {
+	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
+	ledger := testLedger(&now)
+	limits := []Limit{run(1.5)}
+	held, _ := ledger.Reserve(limits, 1)
+	if _, refusal := ledger.Reserve(limits, 1); refusal == nil || !refusal.InFlight {
+		t.Fatalf("1 fits the 1.5 left once 1 in flight settles: %+v", refusal)
+	}
+	held.Settle(0.25)
+	again := ledger.Recheck(limits, 1)
+	if again == nil || !again.InFlight || again.Remaining != 1.25 || again.Reserved != 0 {
+		t.Fatalf("1 fits the 1.25 left after 0.25 settled: %+v", again)
+	}
+	if want := "the run spend budget of 1.500000 has 1.250000 left (0.250000 spent), and this call is estimated at 1.000000: retry"; again.Error() != want {
+		t.Fatalf("refusal %q, want %q", again.Error(), want)
+	}
+}
+
 func TestCheckRefusesOnlyAnExhaustedBudget(t *testing.T) {
 	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
 	ledger := testLedger(&now)
