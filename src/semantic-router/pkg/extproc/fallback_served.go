@@ -19,6 +19,8 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil {
 		if hold := ctx.toolTurnHold; hold != nil {
 			r.rememberHeldFailover(ctx, owner, hold.candidate)
+		} else if _, moved := ctx.retentionMoves[ctx.VSRSelectedDecisionName]; moved && owner.SelectedCandidate != nil {
+			r.rememberHeldFailover(ctx, owner, *owner.SelectedCandidate)
 		}
 		sessiontelemetry.RecordSessionServedModel(owner.SessionID, owner.SelectedModel, candidate.ref.Model, candidate.ref)
 	}

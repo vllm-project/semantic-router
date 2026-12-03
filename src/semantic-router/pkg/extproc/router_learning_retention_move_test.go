@@ -131,8 +131,9 @@ func retentionTraceOf(t *testing.T, ctx *RequestContext) string {
 
 // A move routes from the model the conversation holds, a rung at a time:
 // to the first model of the next rung up or down, with only that rung's
-// other models as its failover, and stays on the held model at the
-// ladder's ends. Each instruction asks the decision model once.
+// other models as its failover, or the nearest rungs' for a model alone on
+// its rung, and stays on the held model at the ladder's ends. Each
+// instruction asks the decision model once.
 func TestRetentionMoveClimbsTheLadderFromTheHeldModel(t *testing.T) {
 	router, decider := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"),
 		"start", "keep", "up", "up", "down", "down", "down")
@@ -146,11 +147,11 @@ func TestRetentionMoveClimbsTheLadderFromTheHeldModel(t *testing.T) {
 		action          routerLearningAction
 	}{
 		{"keep", "mid-b", []string{"mid-b", "mid-a"}, routerLearningActionHoldCurrent},
-		{"up", "top", []string{"top"}, routerLearningActionMoveUp},
-		{"up", "top", []string{"top"}, routerLearningActionHoldCurrent},
+		{"up", "top", []string{"top", "mid-a", "mid-b"}, routerLearningActionMoveUp},
+		{"up", "top", []string{"top", "mid-a", "mid-b"}, routerLearningActionHoldCurrent},
 		{"down", "mid-a", []string{"mid-a", "mid-b"}, routerLearningActionMoveDown},
-		{"down", "small", []string{"small"}, routerLearningActionMoveDown},
-		{"down", "small", []string{"small"}, routerLearningActionHoldCurrent},
+		{"down", "small", []string{"small", "mid-a", "mid-b"}, routerLearningActionMoveDown},
+		{"down", "small", []string{"small", "mid-a", "mid-b"}, routerLearningActionHoldCurrent},
 	} {
 		turn := session.instruct("Go on.")
 		if turn.decision != step.decision || turn.model != step.model || !slices.Equal(eligibleModels(turn.ctx), step.failover) {

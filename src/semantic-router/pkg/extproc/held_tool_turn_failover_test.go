@@ -40,11 +40,14 @@ const heldLadderSignals = `        - {name: toptask, operator: OR, keywords: ["T
         - {name: keepgoing, operator: OR, keywords: ["KEEPGOING"], case_sensitive: true}
         - {name: latefirst, operator: OR, keywords: ["LATEFIRST"], case_sensitive: true}
         - {name: latecandidate, operator: OR, keywords: ["LATECANDIDATE"], case_sensitive: true}
+        - {name: topastra, operator: OR, keywords: ["TOPASTRA"], case_sensitive: true}
+        - {name: keepsolo, operator: OR, keywords: ["KEEPSOLO"], case_sensitive: true}
 `
 
-// heldLadderDecisions: an instruction routed to the ladder's top model, a
-// keep along a ladder whose top rung has a second model, and models that
-// start late beside a model with a first-byte timeout.
+// heldLadderDecisions: instructions routed to the top models, a keep along a
+// ladder whose top rung has a second model, a keep along a ladder whose top
+// models sit alone on their rungs, and models that start late beside a model
+// with a first-byte timeout.
 const heldLadderDecisions = `      - name: toptask
         priority: 200
         rules: {operator: AND, conditions: [{type: keyword, name: toptask}]}
@@ -57,6 +60,20 @@ const heldLadderDecisions = `      - name: toptask
           - {model: mid-msg, rung: 1}
           - {model: flaky-msg, rung: 2}
           - {model: astra-msg, rung: 2}
+        retention: {move: keep}
+        fallback: {enabled: true, max_attempts: 4, retryable_status_codes: [429, 500, 502, 503, 504]}
+      - name: topastra
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: topastra}]}
+        modelRefs: [{model: astra-msg}]
+      - name: keepsolo
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: keepsolo}]}
+        modelRefs:
+          - {model: plain-msg}
+          - {model: mid-msg, rung: 1}
+          - {model: flaky-msg, rung: 2}
+          - {model: astra-msg, rung: 3}
         retention: {move: keep}
         fallback: {enabled: true, max_attempts: 4, retryable_status_codes: [429, 500, 502, 503, 504]}
       - name: latefirst
@@ -168,4 +185,62 @@ func TestAModelsFirstByteTimeoutStaysOnItsModel(t *testing.T) {
 		require.Equal(t, tc.called, answer.called, tc.text)
 		require.Contains(t, string(answer.body), "ok from late-model", tc.text)
 	}
+}
+
+// Bench's second smoke: the ladder's top model sits alone on its rung, below a
+// model alone on its own rung. A held tool turn it fails goes to the rung
+// above, not down the ladder; the rest of the instruction stays there, and the
+// next instruction is kept on the top model again.
+func TestAModelAloneOnItsRungFailsOverToTheRungAbove(t *testing.T) {
+	send, history := soloLadderSession(t, "TOPTASK", "flaky-model")
+	history = append(history, agentUserText("KEEPSOLO continue"))
+	kept := send(history)
+	require.Equal(t, []string{"flaky-model"}, kept.called)
+	require.Equal(t, "keepsolo", kept.record.Decision)
+	history = append(history, agentToolCall("t1", "Read"), agentToolResult("t1", failingTurnMarker("flaky-model")))
+	require.Equal(t, []string{"flaky-model", "astra-model"}, send(history).called)
+	history = append(history, agentToolCall("t2", "Grep"), agentToolResult("t2", "3 matches"))
+	require.Equal(t, []string{"astra-model"}, send(history).called, "the rest of the instruction stays on the model that answered")
+	history = append(history, agentAssistantText("Done."), agentUserText("KEEPSOLO with the tests"))
+	require.Equal(t, []string{"flaky-model"}, send(history).called, "the next instruction is kept on the model it was held on")
+}
+
+// A model alone on the ladder's top rung has no rung above, so it fails over
+// to the rung below.
+func TestAModelAloneOnTheTopRungFailsOverToTheRungBelow(t *testing.T) {
+	send, history := soloLadderSession(t, "TOPASTRA", "astra-model")
+	history = append(history, agentUserText("KEEPSOLO continue"))
+	require.Equal(t, []string{"astra-model"}, send(history).called)
+	history = append(history, agentToolCall("t1", "Read"), agentToolResult("t1", failingTurnMarker("astra-model")))
+	require.Equal(t, []string{"astra-model", "flaky-model"}, send(history).called)
+}
+
+// A kept request whose model, alone on its rung, fails moves its instruction
+// to the rung above, and the next instruction is kept on its model again.
+func TestAKeptRequestsFailoverHoldsOnlyItsInstruction(t *testing.T) {
+	send, history := soloLadderSession(t, "TOPTASK", "flaky-model")
+	history = append(history, agentUserText("KEEPSOLO continue "+failingTurnMarker("flaky-model")))
+	require.Equal(t, []string{"flaky-model", "astra-model"}, send(history).called)
+	history = append(history, agentToolCall("t1", "Grep"), agentToolResult("t1", "3 matches"))
+	require.Equal(t, []string{"astra-model"}, send(history).called, "the rest of the instruction stays on the model that answered")
+	history = append(history, agentAssistantText("Done."), agentUserText("KEEPSOLO with the tests"))
+	require.Equal(t, []string{"flaky-model"}, send(history).called, "the next instruction is kept on the model the last one was kept on")
+}
+
+// soloLadderSession starts a Claude Code session with an instruction routed to
+// model and returns its sender and history.
+func soloLadderSession(t *testing.T, instruction, model string) (func([]map[string]any) servedCall, []map[string]any) {
+	t.Helper()
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
+	h := newServedModelHarness(t, withHeldLadder)
+	session := routing.HeaderField{Name: "x-claude-code-session-id", Value: "solo-ladder"}
+	send := func(messages []map[string]any) servedCall {
+		body, err := json.Marshal(map[string]any{"model": "vllm-sr/auto", "max_tokens": 50, "messages": messages})
+		require.NoError(t, err)
+		return h.send(t, "/v1/messages", string(body), session)
+	}
+	history := []map[string]any{agentUserText(instruction + " plan the migration")}
+	require.Equal(t, []string{model}, send(history).called)
+	return send, append(history, agentAssistantText("Here is the plan."))
 }
