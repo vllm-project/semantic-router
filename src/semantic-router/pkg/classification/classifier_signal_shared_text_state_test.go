@@ -250,6 +250,45 @@ func TestThePaceQuestionSharesTheInstructionCall(t *testing.T) {
 	if !slices.Contains(signals.MatchedSystemOneRules, "pace:deeper") {
 		t.Fatalf("the pace answer does not reach its label: %v", signals.MatchedSystemOneRules)
 	}
+	assertThePaceQuestionSaysWhatIsFaster(t, questions["systemone:pace"])
+}
+
+// assertThePaceQuestionSaysWhatIsFaster checks the pace question the decision
+// model receives: faster is an explicit ask for speed or less depth, quoted
+// as its cues, and a limit on the answer's length or format is normal, with
+// a word count, "shorter", a Slack version, bullet points and two whole
+// counter-examples quoted there and not under faster.
+func assertThePaceQuestionSaysWhatIsFaster(t *testing.T, raw json.RawMessage) {
+	t.Helper()
+	var pace struct {
+		Instructions string            `json:"instructions"`
+		Criteria     map[string]string `json:"criteria"`
+	}
+	if err := json.Unmarshal(raw, &pace); err != nil {
+		t.Fatalf("the pace question %.300s: %v", raw, err)
+	}
+	for option, cues := range map[string][]string{
+		"faster": {`"quicker"`, `"faster"`, `"hurry"`, `"just the answer"`, `"skip the explanation"`},
+		"normal": {
+			`"at most 120 words"`, `"shorter"`, `"Slack version"`, `"bullet points"`,
+			`"Good. Now give me the Slack version: at most 120 words, keeping every fact"`, `"Make it shorter, as bullet points"`,
+		},
+		"deeper": {`"think harder"`},
+	} {
+		for _, cue := range cues {
+			if !strings.Contains(pace.Criteria[option], cue) {
+				t.Errorf("the %s option does not quote %s: %q", option, cue, pace.Criteria[option])
+			}
+		}
+	}
+	for _, limit := range []string{"shorter", "Slack", "bullet", "words"} {
+		if strings.Contains(pace.Criteria["faster"], limit) {
+			t.Errorf("the faster option names the length or format limit %q: %q", limit, pace.Criteria["faster"])
+		}
+	}
+	if !strings.Contains(pace.Instructions, "A limit on the length or format of the answer") {
+		t.Errorf("the instructions do not say a length or format limit is neither: %q", pace.Instructions)
+	}
 }
 
 // The routing rules of an agent session read one input as one text: they
