@@ -45,7 +45,10 @@ type catalogSystemOne struct {
 	deployments []decisionModelDeployment
 	catalog     map[string]routerconfig.ModelDeployment
 	remote      *modelservice.RemoteSystemOne
-	err         error
+	// unknown names the fields of a newer Router's config this build does
+	// not know, which the catalog was read without.
+	unknown []string
+	err     error
 }
 
 // DecisionForward sends the Dashboard's tests of external decision APIs
@@ -128,7 +131,9 @@ func (c *catalogSystemOne) load(configPath string) ([]decisionModelDeployment, *
 		_ = c.remote.Close()
 	}
 	c.loaded, c.hash, c.deployments, c.remote, c.err = true, hash, nil, nil, nil
-	cfg, err := routerconfig.ParseGlobalYAMLBytesWithoutEnvExpansion(data)
+	readable, unknown := readableRouterConfig(data)
+	c.unknown = unknown
+	cfg, err := routerconfig.ParseGlobalYAMLBytesWithoutEnvExpansion(readable)
 	if err != nil {
 		c.err = err
 		return nil, nil, err
@@ -144,6 +149,14 @@ func (c *catalogSystemOne) load(configPath string) ([]decisionModelDeployment, *
 		c.remote, c.err = modelservice.NewRemoteSystemOne(cfg)
 	}
 	return c.deployments, c.remote, c.err
+}
+
+// unknownFields names the fields of the last revision load read that this
+// build does not know.
+func (c *catalogSystemOne) unknownFields() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.unknown
 }
 
 // catalogDeployments are the System One deployments of the revision load

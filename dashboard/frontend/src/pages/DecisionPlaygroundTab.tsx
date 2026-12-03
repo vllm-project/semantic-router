@@ -256,6 +256,12 @@ export default function DecisionPlaygroundTab() {
           </Alert>
         </div>
       ) : null}
+      {runtime.capabilities?.unknown_fields?.length ? (
+        <Alert tone="neutral" title="Read from a newer Router's configuration">
+          {runtime.capabilities.unknown_fields.length} of its fields are unknown to this Dashboard;
+          the targets come from the rest.
+        </Alert>
+      ) : null}
       {runtime.routeError ? (
         <Alert tone="warning" title="Automatic routes are unavailable; direct models still work">
           {runtime.routeError}
