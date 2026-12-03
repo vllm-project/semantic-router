@@ -89,10 +89,12 @@ directive. Explicit values are reported in the `retention` member of
 
 `modelRefs[].rung` places each model of a decision on a ladder, lowest first.
 The models of one rung are one step: the first is its primary and the others,
-in order, its failover. Failover never leaves the rung. A second vendor's top
-model can sit on its own rung above the top one. A kept or moved request that
-fails over holds the model that answered for the rest of its instruction, and
-the next instruction starts again from the step its decision routes to.
+in order, its failover. A model alone on its rung fails over to the nearest
+rungs instead: the one above first, then the one below. A second vendor's top
+model can sit on its own rung above the top one.
+A kept or moved request that fails
+over holds the model that answered for the rest of its instruction, and the
+next instruction starts again from the step its decision routes to.
 
 ```yaml
       - name: escalate

@@ -186,11 +186,26 @@ func ladderRung(refs []config.ModelRef, rung int, first config.ModelRef) []confi
 }
 
 // rungCandidates narrows a move decision's eligible candidates to its rung,
-// in the rung's order.
-func rungCandidates(move retentionMove, eligible []config.ModelRef, decisionName string) ([]config.ModelRef, error) {
+// in the rung's order. A model alone on its rung keeps the nearest rungs of
+// the ladder refs place models on as its failover: the rung above, then the
+// rung below.
+func rungCandidates(move retentionMove, refs, eligible []config.ModelRef, decisionName string) ([]config.ModelRef, error) {
 	rung := move.within(eligible)
 	if len(rung) == 0 {
 		return nil, fmt.Errorf("%w: no model of rung %d of decision %q can serve this request", selection.ErrNoEligibleCandidates, move.to, decisionName)
+	}
+	if len(rung) > 1 {
+		return rung, nil
+	}
+	for _, neighbour := range []int{ladderTarget(refs, move.to, config.RetentionMoveUp), ladderTarget(refs, move.to, config.RetentionMoveDown)} {
+		if neighbour == move.to {
+			continue
+		}
+		for _, ref := range refs {
+			if ref.Rung == neighbour && modelRefInEligibility(ref, eligible) {
+				rung = append(rung, ref)
+			}
+		}
 	}
 	return rung, nil
 }

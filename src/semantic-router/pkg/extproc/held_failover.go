@@ -9,14 +9,14 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
-// After a fallback answers a held tool turn, the session holds the model that
-// answered for the rest of the instruction, so a loop whose model fails meets
-// one failure, not one per tool turn. The next instruction starts again from
-// the model the instruction was held on, so a keep, a move or a fresh decision
-// can route to it again.
+// After a fallback answers a held tool turn, or a kept or moved request, the
+// session holds the model that answered for the rest of the instruction, so a
+// loop whose model fails meets one failure, not one per tool turn. The next
+// instruction starts again from the model the instruction was held on, so a
+// keep, a move or a fresh decision can route to it again.
 
 // routerHeldFailovers keeps, per session, the model an instruction was held
-// on before a fallback answered one of its tool turns.
+// on before a fallback answered one of its requests.
 var routerHeldFailovers = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
 
 const heldFailoverID = "held_failover"
