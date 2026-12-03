@@ -140,6 +140,7 @@ variables. Defaults are defined in
 | `VLLM_SR_CONFIG_BASE_DIR` | Absolute shared asset root for relative tools database paths; defaults to the process working directory. The development launcher sets the repository root and the CLI sets `/app`. |
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
 | `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. |
+| `DASHBOARD_PACKAGED_DATA_DIR` | A directory holding `model-catalog.json` and `builtin-recipes.json`, which a build generates from the vllm-sr package, for an install that runs the Dashboard without that package: Model Hub and the built-in recipes read them when the package does not answer. Default: `data/` beside the binary's directory. |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
 | `TARGET_GRAFANA_URL` | Optional Grafana base URL. |
 | `TARGET_PROMETHEUS_URL` | Optional Prometheus base URL. |

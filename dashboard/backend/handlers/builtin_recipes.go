@@ -92,7 +92,9 @@ func NewPackagedBuiltinRecipeRunner(pythonPath string) BuiltinRecipeRunner {
 }
 
 func (runner *packagedBuiltinRecipeRunner) List(ctx context.Context) ([]byte, error) {
-	return runner.cli.run(ctx, builtinRecipeTimeout, nil, builtinRecipeModule, "list")
+	return withPackagedDataFallback(packagedBuiltinRecipesFile, func() ([]byte, error) {
+		return runner.cli.run(ctx, builtinRecipeTimeout, nil, builtinRecipeModule, "list")
+	})
 }
 
 func (runner *packagedBuiltinRecipeRunner) Compose(ctx context.Context, configPath string, request BuiltinRecipeComposeRequest) ([]byte, error) {
