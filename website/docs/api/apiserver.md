@@ -347,6 +347,13 @@ file with the mode, owner and group it had, and trigger reload;
 an active config still does not prove that upstream model backends are
 healthy. Check `/ready` and send a representative request after a change.
 
+For file-backed configuration, the Router uses filesystem notifications when
+available for paths with no symbolic links. If the config file or a parent
+directory is a symbolic link, the Router polls the resolved path and file
+contents every three seconds. On a whole-directory ConfigMap mount, rotating
+the `..data` link can trigger a reload even when the YAML bytes are identical,
+because relative assets can resolve in a different directory.
+
 A mutation stores keys rather than writing them literally. Before it writes
 the document and its history, the Router replaces each literal backend
 `api_key`, and in standalone mode each literal listener `api_keys` entry, with
@@ -668,7 +675,7 @@ Inspect routing replays, metrics, and management audit; submit outcome evidence.
 | `GET` | `/api/v1/observability/replays/trajectory` | Build a recipe-scoped session trajectory with each recorded routing result |
 | `GET` | `/api/v1/observability/replays/runs` | List agent runs, one summary per session over the filtered records, latest activity first |
 | `GET` | `/api/v1/observability/replays/run` | Read one agent run as a tree: its agents and their calls in time order, with each call's route, cost and outcome |
-| `GET` | `/api/v1/observability/replays/models` | List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id |
+| `GET` | `/api/v1/observability/replays/models` | List the configured models, each with the label Insights shows for it: its catalog display name, else its provider model id, else its configured name where two models would read alike |
 | `GET` | `/api/v1/observability/replays/dataset` | Export a shadow comparison dataset manifest built from the selected Router Replay records |
 | `GET` | `/api/v1/observability/replays/dataset/judge-tasks` | Build blinded pairwise judge tasks over the shadow comparison dataset |
 | `GET` | `/api/v1/observability/replays/{id}` | Read one Router Replay record |

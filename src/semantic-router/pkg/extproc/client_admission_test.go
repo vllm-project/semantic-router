@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -70,7 +71,12 @@ func (s *countingResponseStore) GetConversationChain(ctx context.Context, id str
 // taking the keys envs hold.
 func clientAuthGeneration(t *testing.T, store *countingResponseStore, envs ...string) (*OpenAIRouter, *configsnapshot.Snapshot) {
 	t.Helper()
-	cfg, err := config.ParseYAMLBytes([]byte(clientAuthTestConfig))
+	return clientAuthGenerationFrom(t, clientAuthTestConfig, store, envs...)
+}
+
+func clientAuthGenerationFrom(t *testing.T, document string, store *countingResponseStore, envs ...string) (*OpenAIRouter, *configsnapshot.Snapshot) {
+	t.Helper()
+	cfg, err := config.ParseYAMLBytes([]byte(document))
 	require.NoError(t, err)
 	if len(envs) > 0 {
 		cfg.Entrypoints[0].ClientAuth = &config.EntrypointClientAuth{Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: envs}
@@ -330,4 +336,127 @@ func TestSkipProcessingGivesWayToClientKeys(t *testing.T) {
 		require.NoError(t, reloaded.swapSnapshot(router, snapshot, nil))
 	})
 	requireRefusal(t, response, 409, refusedSuperseded)
+}
+
+func TestEntrypointsOnlyReloadDuringRequest(t *testing.T) {
+	store := &countingResponseStore{MockResponseStore: NewMockResponseStore()}
+	document := strings.Replace(clientAuthTestConfig, "  router:\n", "  router:\n    entrypoints_only: true\n", 1)
+	for _, tc := range []struct {
+		name, model   string
+		skip, allowed bool
+	}{
+		{"backend no longer allowed", "worker", false, false},
+		{"unparsed request must retry", "worker", true, false},
+		{"public alias still allowed", "company/public", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := clientAuthService(t, store)
+			header := map[string]string{}
+			if tc.skip {
+				header["x-vsr-skip-processing"] = "true"
+			}
+			requests := clientAuthRequest("/v1/chat/completions", header, `{"model":"`+tc.model+`","messages":[{"role":"user","content":"hi"}]}`)
+			response := processClientAuthRequest(t, service, requests, func() {
+				router, snapshot := clientAuthGenerationFrom(t, document, store)
+				require.NoError(t, service.swapSnapshot(router, snapshot, nil))
+			})
+			if tc.allowed {
+				requireDispatched(t, response)
+			} else {
+				requireRefusal(t, response, 409, refusedSuperseded)
+			}
+			// A new request sees strict mode. Admission precedes any history lookup.
+			response = processClientAuthRequest(t, service, clientAuthRequest("/v1/responses", nil,
+				`{"model":"worker","input":"hi","previous_response_id":"resp_previous"}`), nil)
+			requireRefusal(t, response, 403, "not an explicitly configured entrypoint")
+			require.Zero(t, store.reads)
+		})
+	}
+}
+
+func TestEntrypointsOnlyKeepsListenerGrantsAndStoredObjectAccess(t *testing.T) {
+	store := &countingResponseStore{MockResponseStore: NewMockResponseStore()}
+	document := strings.Replace(clientAuthTestConfig, "  router:\n", "  router:\n    entrypoints_only: true\n", 1)
+	router, snapshot := clientAuthGenerationFrom(t, document, store)
+	service := NewRouterServiceForSnapshot(router, snapshot)
+	t.Cleanup(func() { _ = service.Close() })
+	ctx := routing.WithUnservedModelRoute(routing.WithListenerModels(t.Context(), []string{"company/fast"}), "company/fast")
+	session := router.newRoutingSession(ctx, nil)
+	_, err := session.RequestHeaders(routing.Header{{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}}, false)
+	require.NoError(t, err)
+	effect, err := session.RequestBody([]byte(`{"model":"company/public","messages":[{"role":"user","content":"hi"}]}`), true)
+	require.NoError(t, err)
+	require.NotNil(t, effect.Immediate, "a listener must not rewrite a withheld alias into a different entrypoint")
+	require.Equal(t, 403, effect.Immediate.Status)
+
+	const id = "resp_existing"
+	require.NoError(t, store.StoreResponse(t.Context(), &responseapi.StoredResponse{ID: id, Model: "worker", Status: "completed"}))
+	for _, method := range []string{"GET", "DELETE"} {
+		session := router.newRoutingSession(t.Context(), nil)
+		effect, err := session.RequestHeaders(routing.Header{{Name: ":method", Value: method}, {Name: ":path", Value: "/v1/responses/" + id}}, true)
+		require.NoError(t, err)
+		require.NotNil(t, effect.Immediate)
+		require.Equal(t, 200, effect.Immediate.Status, "strict mode is not an object access policy")
+	}
+}
+
+func TestEntrypointsOnlyReloadChangesListenerFallback(t *testing.T) {
+	store := &countingResponseStore{MockResponseStore: NewMockResponseStore()}
+	strict := strings.Replace(clientAuthTestConfig, "  router:\n", "  router:\n    entrypoints_only: true\n", 1)
+	for _, tc := range []struct{ name, before, after string }{
+		{"enable strict mode", clientAuthTestConfig, strict},
+		{"disable strict mode", strict, clientAuthTestConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, snapshot := clientAuthGenerationFrom(t, tc.before, store)
+			service := NewRouterServiceForSnapshot(router, snapshot)
+			t.Cleanup(func() { _ = service.Close() })
+			ctx := routing.WithUnservedModelRoute(routing.WithListenerModels(t.Context(), []string{"company/fast"}), "company/fast")
+			session, err := service.Open(ctx)
+			require.NoError(t, err)
+			defer session.Close(nil)
+			_, err = session.RequestHeaders(routing.Header{{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}}, false)
+			require.NoError(t, err)
+
+			next, snapshot := clientAuthGenerationFrom(t, tc.after, store)
+			require.NoError(t, service.swapSnapshot(next, snapshot, nil))
+			// Both generations declare this alias, but only compatibility mode
+			// can send it to the listener's fallback.
+			effect, err := session.RequestBody([]byte(`{"model":"company/public","messages":[{"role":"user","content":"hi"}]}`), true)
+			require.NoError(t, err)
+			require.NotNil(t, effect.Immediate)
+			require.Equal(t, 409, effect.Immediate.Status)
+		})
+	}
+}
+
+// A model the listener routes to its unserved_models route_to needs the key
+// of the entrypoint it reaches.
+func TestAnUnservedModelNeedsTheKeyOfItsRoute(t *testing.T) {
+	t.Setenv("FAST_KEY", "fast-1")
+	service := clientAuthService(t, &countingResponseStore{MockResponseStore: NewMockResponseStore()}, "FAST_KEY")
+	for authorization, wantRefused := range map[string]bool{"": true, "Bearer fast-1": false} {
+		ctx := routing.WithUnservedModelRoute(routing.WithListenerModels(context.Background(), []string{"company/fast"}), "company/fast")
+		session, err := service.Open(ctx)
+		require.NoError(t, err)
+		header := routing.Header{
+			{Name: ":method", Value: "POST"},
+			{Name: ":path", Value: "/v1/chat/completions"},
+			{Name: "content-type", Value: "application/json"},
+		}
+		if authorization != "" {
+			header = append(header, routing.HeaderField{Name: "authorization", Value: authorization})
+		}
+		_, err = session.RequestHeaders(header, false)
+		require.NoError(t, err)
+		effect, err := session.RequestBody([]byte(`{"model":"gpt-unknown","messages":[{"role":"user","content":"hi"}]}`), true)
+		require.NoError(t, err)
+		if wantRefused {
+			require.NotNil(t, effect.Immediate, "an unserved model reached company/fast without its key")
+			assert.Equal(t, 401, effect.Immediate.Status)
+		} else {
+			assert.Nil(t, effect.Immediate, "the route's key was refused")
+		}
+		session.Close(nil)
+	}
 }

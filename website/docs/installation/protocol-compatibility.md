@@ -669,7 +669,7 @@ Completions or Responses backend, the request fails before routing with
 `unsupported_capability`, and the message names the first signed block:
 
 ```text
-messages[1].content[0].signature: the selected model cannot accept signed thinking; an operator can accept this loss by listing reasoning.signature in global.router.allow_lossy_translation
+messages[1].content[0].signature: the selected model cannot accept signed thinking; an operator can accept this loss by listing reasoning.signature in global.router.allow_lossy_translation or, for an entrypoint that sets its own list, in that entrypoint's allow_lossy_translation
 ```
 
 The same setting lets these requests through:
@@ -812,7 +812,10 @@ one tool, and a `tool_choice` other than `none`:
   Envoy, the ext_proc `message_timeout` bounds it too.
 
 Every backend format takes the two calls, including APIs that already allow
-tool calls beside an output format. `x-vsr-warnings` still reports what the
+tool calls beside an output format, except OpenAI's own Responses API
+(`api.openai.com`, `chatgpt.com` and Azure OpenAI). That API holds only the
+final answer to the format, and its ChatGPT login refuses a call that does
+not stream, so it receives the tools and the format in one call. `x-vsr-warnings` still reports what the
 format loses toward the backend, such as `output_format.name` toward Messages,
 although the first call carries no format. A format the backend can't carry is
 refused before any call, as without tools.
@@ -915,7 +918,8 @@ tools or error translation.
   that cannot be represented return a typed protocol error. A
   `lossy_translation` error for a loss an operator may accept, such as
   `tool_result.is_error`, names the `global.router.allow_lossy_translation`
-  setting that accepts it, and so do the `unsupported_tools_defer_loading`
+  setting and the entrypoint's own `allow_lossy_translation` that accept it,
+  and so do the `unsupported_tools_defer_loading`
   error and the `unsupported_capability` error for signed thinking in a
   request. The `unsupported_capability` errors for files, signed reasoning in
   a response and stored completions don't; their sections above name the
@@ -944,6 +948,9 @@ tools or error translation.
   request's history (see signed reasoning above), `store` (see stored
   completions above), and `reasoning_budget_tokens` (see Chat reasoning budgets
   above). Every other lossy translation still fails closed.
+  An entrypoint's own `allow_lossy_translation` replaces the global list for
+  the requests that name it, and `[]` accepts no loss; see
+  [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
 - The response keeps the client protocol's JSON or SSE shape. Provider
   transport errors and incomplete streams are translated separately from
   successful model responses.
@@ -1076,6 +1083,12 @@ tools or error translation.
   `stream_terminal_output_mismatch`. For Responses clients, the Router keeps
   the item-done ciphertext and reuses it in terminal output. Other client
   formats omit it with the reasoning continuity diagnostic.
+- A Responses terminal event whose `output` list is empty ends the stream
+  normally. ChatGPT's Codex backend sends one for a request that carries
+  namespace tools, and the items streamed before it are the answer, so a
+  Responses client gets them in its terminal event. A terminal output that
+  lists some streamed items but not all still fails with
+  `stream_terminal_output_mismatch`.
 - `x-vsr-warnings` and the `client_protocol` and `upstream_protocol` members of
   `x-vsr-trace` expose translation details when applicable. See
   [VSR routing headers](../api/headers).
@@ -1189,10 +1202,16 @@ MCP server's tools arrive in a namespace named `mcp__<server>` by default. The
 Router accepts them, so `multi_agent` no longer needs to be disabled. This was
 checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
 
-- Every backend, a Responses backend included, receives each namespaced tool as
-  one tool named `<namespace>__<name>`, for example `mcp__echo__echo` or
-  `multi_agent_v1__spawn_agent`. The namespace's description precedes the
-  tool's own.
+- Every backend, a compatible Responses backend included, receives each
+  namespaced tool as one tool named `<namespace>__<name>`, for example
+  `mcp__echo__echo` or `multi_agent_v1__spawn_agent`. The namespace's
+  description precedes the tool's own.
+- An OpenAI-hosted Responses backend (provider `openai` at `api.openai.com`,
+  `chatgpt.com` or an Azure OpenAI host) reads namespaces, and receives them as
+  Codex declared them, as it would without the gateway. Its models are trained
+  on that surface: through a flat name, `gpt-6-luna` on a ChatGPT login did not
+  use the `Agent` tool that `vllm-sr connect codex --delegate claude-code`
+  registers, and said the tool was not available.
 - A flat name keeps to 64 characters of letters, digits, `_` and `-`. A longer
   name, or one with other characters, is shortened and made unique with a hash
   of the namespace and name; a call in a later turn maps to the same name.
@@ -1206,7 +1225,7 @@ checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
 - The model's calls reach Codex with `namespace` and the tool's own `name`,
   buffered and streamed. Calls in the input history, including history
   retained behind `previous_response_id`, are sent to the backend under the
-  flat name.
+  flat name, or under their namespace to an OpenAI-hosted backend.
 - A custom tool inside a namespace follows the custom-tool rules above, so it
   cannot reach a Messages backend.
 - Tool filters, conversation signals and Router Replay see the flat name.
