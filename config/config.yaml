@@ -2493,6 +2493,9 @@ global:
           enabled: true
           header: x-vsr-protection-release
           min_user_turns_between: 2
+        # A request that continues an active tool loop reuses the decision and
+        # model of the instruction it serves, without evaluating signals.
+        hold_decision_on_tool_turns: false
       state_store:
         backend: redis
         ttl_seconds: 86400

@@ -28,9 +28,9 @@ const retentionDropReason = "retention.drop"
 //   - `ttl_turns` is consumed separately as a per-entry TTL bound
 //     (applyRetentionTTLOverride), not as a skip; `drop` and `ttl_turns` are
 //     mutually exclusive by validation.
-//   - `keep_current_model` is only observed and reported in x-vsr-trace; no
-//     runtime path reads it. `prefer_prefix_retention` is emitted to the pool
-//     as a response header.
+//   - `keep_current_model` makes protection keep the model its key holds
+//     (heldModelProtectedResult). `prefer_prefix_retention` is emitted to the
+//     pool as a response header.
 //   - This gate does NOT affect cache reads; read-side gating lives in
 //     req_filter_cache.go.
 func ShouldSkipCacheWrite(ctx *RequestContext) (bool, string) {

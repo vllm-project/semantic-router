@@ -12,7 +12,14 @@ from cli.config_contract import (
     build_signal_reference_index,
     signal_reference_exists,
 )
-from cli.models import Decision, PIIRule, Projections, Signals, UserConfig
+from cli.models import (
+    Decision,
+    PIIRule,
+    Projections,
+    RouterLearningProtectionConfig,
+    Signals,
+    UserConfig,
+)
 
 
 def test_entrypoints_only_round_trips_as_a_boolean():
@@ -51,6 +58,14 @@ def test_pii_input_can_leave_the_user_turn_out_only_with_something_else_to_read(
         ValueError, match=re.escape("input.history or input.tool_results")
     ):
         PIIRule(name="nothing", input={"request": False})
+
+
+def test_hold_decision_on_tool_turns_loads_as_a_boolean():
+    assert RouterLearningProtectionConfig(
+        hold_decision_on_tool_turns=True
+    ).hold_decision_on_tool_turns
+    with pytest.raises(ValueError):
+        RouterLearningProtectionConfig(hold_decision_on_tool_turns="yes")
 
 
 def test_unknown_policy_literal_matches_allowed_values():
