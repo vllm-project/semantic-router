@@ -174,10 +174,11 @@ global:
 
 ### 智能体会话路由 {#agent-session-routing}
 
-对于智能体 harness，以下两个选项让每条用户指令只做一次路由决策：
+对于智能体 harness，以下三个选项让每条用户指令只做一次路由决策：
 
 - `hold_decision_on_tool_turns: true` 让每条指令只询问一次决策模型，并在该指令的整个工具循环中保持模型。
-- 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention#move-along-a-ladder)，会在任一范围下从对话持有的模型出发路由：续接（“continue”、“looks good”）用 `keep`，用户否定回答时用 `up`，快速提问用 `down`。
+- 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention#move-along-a-ladder)，会在任一范围下从对话持有的那一级（某个推理强度下的模型）出发路由：续接（“continue”、“looks good”）或澄清用 `keep`；用户否定回答（“that's wrong”、“think harder”）时用 `up`，它先提高被保持模型的推理强度，再更换模型；用户想换一种做法时用 `next_model`；用户明确要求更快或更浅（“quicker”、“just the answer”、“skip the explanation”）时用 `down`，它先降低推理强度，再更换模型。对回答长度或格式的限制（“at most 120 words”、Slack 版本、要点列表）属于续接，不是向下移动。新任务则重新选择它所匹配的决策，使用该决策的推理强度。
+- 在判断指令的 `systemone`、`user_feedbacks` 和 `turn_relation` 规则上设置 [`input.history_turns: 1` 和 `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)，让它们以纯文本读取上一条指令、较短的上一条回答和当前指令，纯文本决策部署也能接受这种输入。读取相同输入的规则共享这段文本：在该阶段的一次调用中只有一个状态。`config/fragments/signal/systemone/pace.yaml` 中的节奏问题就在这次调用中提问，不单独发起调用：指令是明确要求更快或更浅（`faster`）、要求更仔细的推理（`deeper`），还是两者都不是（`normal`）。对回答长度或格式的限制，例如字数、更短的回答、Slack 版本或要点列表，属于 `normal`；每个选项都会向决策模型引用其提示语和反例。
 
 ```yaml
 recipes:
@@ -186,24 +187,54 @@ recipes:
       turn_relation:
         - name: continues
           labels: [continue]
+          input: {history_turns: 1, render: text}
       user_feedbacks:
-        - name: rejects
-          labels: [WRONG_ANSWER, WANT_DIFFERENT]
+        - name: wrong
+          labels: [WRONG_ANSWER]
+          input: {history_turns: 1, render: text}
+        - name: different
+          labels: [WANT_DIFFERENT]
+          input: {history_turns: 1, render: text}
+      systemone:
+        - name: pace # config/fragments/signal/systemone/pace.yaml, whose options quote their cues
+          question:
+            type: choice
+            instructions: Does the current instruction explicitly ask the assistant for speed or less depth (faster), for more careful reasoning (deeper), or for neither (normal)? A limit on the length or format of the answer, such as a word count, a shorter answer, a Slack version or bullet points, asks for neither. Read the previous instruction and answer, when there are any, only to understand the current instruction.
+            choices: [{key: faster}, {key: normal}, {key: deeper}]
+          input: {history_turns: 1, render: text}
     decisions:
       - name: escalate
-        priority: 300
-        rules: {type: user_feedback, name: rejects}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        priority: 500
+        rules: {type: user_feedback, name: wrong}
+        modelRefs: &ladder
+          - {model: general-model, use_reasoning: true, reasoning_effort: medium, rung: 0}
+          - {model: general-model, use_reasoning: true, reasoning_effort: high, rung: 1}
+          - {model: strong-model, use_reasoning: true, reasoning_effort: high, rung: 2}
+        retention: {move: up}
+      - name: faster
+        priority: 450
+        rules: {type: systemone, name: pace, label: faster}
+        modelRefs: *ladder
+        retention: {move: down}
+      - name: another-approach
+        priority: 400
+        rules: {type: user_feedback, name: different}
+        modelRefs: *ladder
+        retention: {move: next_model}
+      - name: deeper
+        priority: 350
+        rules: {type: systemone, name: pace, label: deeper}
+        modelRefs: *ladder
         retention: {move: up}
       - name: keep
         priority: 200
         rules: {type: turn_relation, name: continues}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        modelRefs: *ladder
         retention: {move: keep}
       - name: default
         priority: 100
         rules: {operator: AND, conditions: []}
-        modelRefs: [{model: general-model}]
+        modelRefs: [{model: general-model, use_reasoning: true, reasoning_effort: medium}]
 global:
   router:
     learning:
@@ -212,6 +243,8 @@ global:
         enabled: true
         hold_decision_on_tool_turns: true
 ```
+
+每个响应都在 `x-vsr-selected-reasoning-effort` 中说明其模型发送时所用的推理强度，并在 `x-vsr-ladder-move` 中说明它走的那一步（`effort_up`、`model_up`、`effort_down`、`model_down`、`keep`、`end`、`hold` 或 `fresh`）；缓冲响应在 `x-vsr-reasoning-tokens` 中给出其推理 token 数。Router Replay 记录 `ladder_move`、`reasoning_effort`、`reasoning_effort_source` 以及用量中的 `cost_accounting.reasoning_tokens`。
 
 ## 守卫 {#guards}
 
