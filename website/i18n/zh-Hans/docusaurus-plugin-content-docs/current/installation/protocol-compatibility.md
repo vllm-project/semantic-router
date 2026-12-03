@@ -71,7 +71,7 @@ System One 是一个独立的类型化 API：
 
 ### Router 不建模的响应字段 {#response-fields-the-router-does-not-model}
 
-提供方和网关会在回复中加入自己的字段：网关的成本或 trace ID、提供方元数据，或者提供方在 Router 建模之前就已发布的字段。任何后端都可以发送这些字段，无需任何设置。下面两个后端，一个通过网关提供 Anthropic Messages 格式，一个通过中继提供 Chat Completions，除了地址之外不需要任何配置，即使每个回复都在 `usage` 中带有 `"total_cost": 3e-05` 这样的字段：
+提供方和网关会在回复中加入自己的字段：网关的 trace ID 或积分、提供方元数据，或者提供方在 Router 建模之前就已发布的字段。任何后端都可以发送这些字段，无需任何设置。下面两个后端，一个通过网关提供 Anthropic Messages 格式，一个通过中继提供 Chat Completions，除了地址之外不需要任何配置，即使每个回复都在 `usage` 中带有 `"credits_used": 7` 这样的字段：
 
 ```yaml
 providers:
@@ -100,6 +100,16 @@ providers:
 - 带有 `fusion`、`flow` 或 `reasoning_mom_responses` 的 Chat 回复会被拒绝。这些名称属于 Router 自己的 Looper 输出，因此客户端不能在这些名称下收到后端的值。
 
 这适用于第一次尝试和原生回退，也适用于非流式、流式和 gzip 压缩的回复。
+
+### 网关对一次调用的收费 {#a-gateways-charge-for-a-call}
+
+按调用计费的网关可以在回复的用量中以 `total_cost` 报告其收费，例如 `"total_cost": 3e-05`，适用于 Chat Completions、Responses 和 Messages：在非流式回复中，以及在流的用量中，即 Chat 的最终用量块、Responses 的 `response.completed`，或 Messages 的 `message_start` 和 `message_delta`（以最后一个为准）。Router 把它读作该调用的计费成本：
+
+- `x-vsr-cost` 报告它，代替按模型定价计算的用量，`x-vsr-cost-source` 为 `billed`。没有收费时，用量照旧计价，缓存读取和写入按各自的费率，来源为 `priced`。流在其用量出现之前就发送了响应头，因此两个响应头都不带。
+- Router Replay 把它记录为调用的 `actual_cost`，并带有 `cost_accounting.cost_source: billed`。支出预算、会话遥测和 `llm_usage` 日志事件计入同一个数字。
+- 它以模型的 `pricing.currency` 读取，模型没有定价时为 USD。
+- 任何格式的客户端都会在其自己的用量对象中以 `total_cost` 收到它，因此读取流用量的客户端会在 token 旁边找到这笔收费。
+- 负的收费会被忽略。用量涵盖多次调用的 Looper 回答不采用计费成本。响应缓存命中没有发出调用，因此 Router 不为它计入成本，尽管存储的回复用量中仍显示原始调用的 token 和收费。
 
 backend ref 设置 `compat_gateway`（也写作 `openai_compat_gateway`）已不再存在。仍设置它的配置：
 

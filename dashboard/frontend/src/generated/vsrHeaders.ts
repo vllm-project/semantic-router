@@ -202,11 +202,14 @@ export const X_VSR_CONFIG_TAG = 'x-vsr-config-tag'
 /** Version of the configuration snapshot that served the request. Surface: public. */
 export const X_VSR_CONFIG_VERSION = 'x-vsr-config-version'
 
-/** Usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. Surface: public. */
+/** The provider's own charge for the call when its usage reports one (`total_cost`), else the usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. Surface: public. */
 export const X_VSR_COST = 'x-vsr-cost'
 
-/** Currency of `x-vsr-cost`, from `pricing.currency`. Surface: public. */
+/** Currency of `x-vsr-cost`, from `pricing.currency` (USD when unset); a billed cost is read in that currency. Surface: public. */
 export const X_VSR_COST_CURRENCY = 'x-vsr-cost-currency'
+
+/** Where `x-vsr-cost` came from: `billed`, the provider's charge its usage reported, or `priced`, the usage at the model's pricing. Not sent on a Looper answer, whose calls may differ. Surface: public. */
+export const X_VSR_COST_SOURCE = 'x-vsr-cost-source'
 
 /** `true` asks for `x-vsr-trace` on the response; honored only for a caller `global.router.headers.debug` allows. Surface: control. */
 export const X_VSR_DEBUG = 'x-vsr-debug'

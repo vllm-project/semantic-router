@@ -73,6 +73,7 @@
             "x-vsr-config-version",
             "x-vsr-cost",
             "x-vsr-cost-currency",
+            "x-vsr-cost-source",
             "x-vsr-debug",
             "x-vsr-delegated-credential",
             "x-vsr-internal-auth",

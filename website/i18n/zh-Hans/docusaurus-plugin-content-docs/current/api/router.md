@@ -379,11 +379,11 @@ Dashboard 的 **Requests** 页面把这些路由与记录的信号、投影、�
 
 ### 按配置费率的成本估算 {#configured-rate-cost-estimates}
 
-Dashboard 的 **Requests** 页面使用记录的 token 用量，以及配置的输入、缓存输入、缓存写入和输出费率。这些是估算值，而不是发票或 GPU 运行成本；不包括基础设施费用和计费调整。
+Dashboard 的 **Requests** 页面使用记录的 token 用量，以及配置的输入、缓存输入、缓存写入和输出费率。这些是估算值，而不是发票或 GPU 运行成本；不包括基础设施费用和计费调整。提供方报告了自身收费的调用，改按该收费记录。
 
 | 字段 | 含义 |
 | --- | --- |
-| `actual_cost` | 所选模型针对记录的用量的估算成本。 |
+| `actual_cost` | 调用的成本：提供方的用量报告了它自身的收费时为该收费，否则为所选模型针对记录的用量的估算（`cost_accounting.cost_source`）。 |
 | `baseline_cost` | 基线模型针对同样用量的估算：请求的 `router_replay` 插件设置了 `cost_baseline_model` 时为该模型，否则为所选配方模型池中同币种的最高估算。 |
 | `baseline_model` | 用于该比较的模型。成本相同时按模型名称排序。 |
 | `cost_savings` | 基线估算与实际估算之差。基线更便宜时为负值。 |
@@ -395,6 +395,7 @@ Dashboard 的 **Requests** 页面使用记录的 token 用量，以及配置的�
 | 字段 | 含义 |
 | --- | --- |
 | `pricing_source` | 使用模型的 `providers.models[].pricing` 时为 `configured`；没有设置、而内置目录为该模型的提供方列出了价格时为 `catalog_list_price`。目录价格是估算值。 |
+| `cost_source` | 当 `actual_cost` 是提供方为该调用收取的费用（按其用量中 `total_cost` 的报告，以模型的定价币种读取；模型没有定价时为 USD）时为 `billed`；当它是记录的用量按模型费率计价的结果时为 `priced`。响应缓存命中没有发出调用，因此没有该字段。 |
 | `caller_login` | 模型的后端使用客户端自己的登录凭据（`auth.credential: caller`）。其成本是这些 token 按 API 价格计算的费用，而不是客户端套餐实际收取的费用。 |
 | `unpriced_reason` | 缺少 `actual_cost` 的原因：`no_usage`、`pricing_not_configured`，或者对于 Looper 跳转自己的记录为 `counted_in_parent`。 |
 | `partial_usage` | 该用量是流在被其客户端或后端截断之前报告的用量：提示词是完整的（与 Anthropic 在 `message_start` 中的计数一致），输出只计到流已经计入的部分。`actual_cost` 按这么多计价，该记录在 `summary.coverage` 和运行视图中计为已计价，支出预算按这个价格计费（`settlement: partial_usage`）。结束之前没有报告任何用量的流（OpenAI 流最后才发送用量）不保留任何用量。 |

@@ -468,6 +468,11 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 		merged[index] = value
 	}
 	result := usageFromCounts(mergedUsageState(current.State, update.State), merged)
+	// A provider reports its charge once the call is done; the latest stands.
+	result.BilledCost = update.BilledCost
+	if result.BilledCost == nil {
+		result.BilledCost = current.BilledCost
+	}
 	if result.InputCacheWrite.Value != nil &&
 		result.InputCacheWrite5m.Value != nil && result.InputCacheWrite1h.Value != nil {
 		if *result.InputCacheWrite5m.Value+*result.InputCacheWrite1h.Value != *result.InputCacheWrite.Value {
