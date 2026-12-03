@@ -284,12 +284,17 @@ these fields through routing and request edits:
 
 `cache_salt` selects a backend prefix-cache namespace without changing the
 prompt. Reuse a salt for requests that may share cached prefixes. The Router
-also preserves `chat_template_kwargs`, such as `enable_thinking`. These
-extensions are rejected when the target protocol cannot represent them.
+also preserves `chat_template_kwargs`, such as `enable_thinking`. These two
+are rejected when the target protocol cannot represent them.
 
 `logit_bias`, which maps token IDs to a bias from -100 to 100, reaches Chat
-backends the same way and is rejected for Responses and Messages backends. A
-vLLM backend that runs speculative decoding rejects `min_p` and `logit_bias`;
+backends the same way. `top_k`, `min_p`, `repetition_penalty` and
+`logit_bias`, like `seed` and the frequency and presence penalties, are
+[optional sampling controls](../installation/protocol-compatibility#optional-sampling-controls):
+toward a Responses or Messages backend, which cannot carry them, the Router
+leaves them out and reports each as `dropped` in `x-vsr-warnings` (Messages
+carries `top_k` except `-1`). A vLLM backend that runs speculative decoding
+rejects `min_p` and `logit_bias`;
 [list them in the model's `unsupported_capabilities`](../installation/protocol-compatibility#sampling-controls-a-backend-rejects)
 to send that model requests without them.
 
