@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from recipe_lab.contract import Constraint, ContractError, OraclePolicy
-from recipe_lab.runner import (
+from recipe_lab.core.contract import Constraint, ContractError, OraclePolicy
+from recipe_lab.run.runner import (
     RunnerEnv,
     RunnerError,
     RunnerTimeoutError,
@@ -142,6 +142,20 @@ def test_replay_constraint_evidence_flags_violation():
     assert entry["baseline"] == 5.0 and entry["candidate"] == 5.5
     assert entry["bound_value"] == 5.0
     assert entry["reason"] == "constraint cost-not-worse violated (replay cost proxy)"
+
+
+def test_replay_constraint_evidence_leaves_an_accuracy_floor_unevaluated():
+    # the cost proxy measures no accuracy, so a cheaper candidate is not
+    # judged as violating an accuracy floor
+    floor = _cost_constraint(
+        name="accuracy-not-worse", metric="capability.score", op="gte"
+    )
+    evidence, warning = replay_constraint_evidence(
+        (floor,), candidate_index=0.4, baseline_index=0.8
+    )
+    assert warning is False
+    assert evidence[0]["status"] == "not_evaluated"
+    assert "proxy" not in evidence[0]
 
 
 def test_replay_constraint_evidence_numeric_bound_pass():

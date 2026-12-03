@@ -13,7 +13,7 @@ perturbed here. Deterministic by construction, like threshold_search.
 
 Rule sites are read inside one recipe of the canonical v0.5 document
 (``recipes[].decisions[]``); a document with several recipes needs the recipe
-selected by the caller (see :mod:`recipe_lab.layout`).
+selected by the caller (see :mod:`recipe_lab.core.layout`).
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ from typing import Any
 
 import yaml
 
-from ..contract import ContractError
-from ..layout import RecipeRef, find_signal, select_recipe
+from recipe_lab.core.contract import ContractError
+from recipe_lab.core.layout import RecipeRef, find_signal, select_recipe
 
 _PRED_OPS = ("gte", "gt", "lte", "lt")
 

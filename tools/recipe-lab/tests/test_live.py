@@ -10,9 +10,15 @@ from pathlib import Path
 import pytest
 import yaml
 from recipe_lab.cli import main
-from recipe_lab.contract import ContractError, CostBasis, ExperimentSpec, References
-from recipe_lab.ledger import Ledger, LedgerRecord
-from recipe_lab.live import (
+from recipe_lab.core.contract import (
+    ContractError,
+    CostBasis,
+    ExperimentSpec,
+    References,
+)
+from recipe_lab.eval.verdict import PairedStats, evaluate_verdict
+from recipe_lab.evidence.ledger import Ledger, LedgerRecord
+from recipe_lab.run.live import (
     _merge_paired_stats,
     _pair_metrics,
     _worst_rates,
@@ -26,7 +32,6 @@ from recipe_lab.live import (
     resolve_gates,
     verify_live,
 )
-from recipe_lab.verdict import PairedStats, evaluate_verdict
 from tests.fixtures import VALID_SPEC, VALID_SPLITS_SPEC
 from tests.test_contract import _write_splits_dataset
 
@@ -57,7 +62,7 @@ def test_measurements_from_rows_rejects_floors_and_unknown_keys():
 
 
 def test_resolve_gates_numeric_floor_pass_and_breach():
-    from recipe_lab.contract import Gate
+    from recipe_lab.core.contract import Gate
 
     gates = [Gate(name="pii-recall-floor", metric="guard.pii.recall", floor=0.95)]
     guards, _undeclared = resolve_gates(
@@ -167,7 +172,7 @@ def test_pair_metrics_ambiguous_is_incomplete():
 
 
 def _spec():
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     return ExperimentSpec.from_dict(VALID_SPEC)
 
@@ -245,6 +250,39 @@ def test_live_verdict_missing_measurement_is_inconclusive():
     assert result["verdict"] == "INCONCLUSIVE"
     assert result["gates"] == {"pii-recall-floor": "incomplete"}
     assert "guard evaluation incomplete" in result["reasons"][0]
+
+
+@pytest.mark.parametrize("failed_arm", ["baseline", "candidate"])
+def test_live_verdict_on_a_run_that_did_not_complete_is_inconclusive(failed_arm):
+    # sr-bench scores a failed run's failed cases as wrong, so a failed
+    # baseline would otherwise read as the candidate's improvement.
+    class FakeCli:
+        def show(self, run_id):
+            return dict(_RUN_DOC)
+
+        def compare(self, base, cand):
+            return {
+                "baseline_status": (
+                    "failed" if failed_arm == "baseline" else "completed"
+                ),
+                "candidate_status": (
+                    "failed" if failed_arm == "candidate" else "completed"
+                ),
+                "baseline": {"capability.score": 0.43},
+                "candidate": {"capability.score": 0.86},
+            }
+
+    result = live_verdict_from_runs(
+        spec=_spec(),
+        cli=FakeCli(),
+        baseline_run_id="run-a",
+        candidate_run_id="run-b",
+        measurements=[
+            {"name": "pii-recall-floor", "candidate": 0.97, "baseline": 0.96}
+        ],
+    )
+    assert result["verdict"] == "INCONCLUSIVE"
+    assert any(f"{failed_arm} run is failed" in r for r in result["reasons"])
 
 
 def test_live_verdict_undeclared_measurement_does_not_veto():
@@ -800,7 +838,7 @@ def test_verify_cli_requires_targets(tmp_path, capsys):
 
 def _seed_replay_ledger(tmp_path) -> tuple[str, str]:
     """An empty ledger with one replay record; returns (ledger_path, record_id)."""
-    from recipe_lab.ledger import Ledger, LedgerRecord
+    from recipe_lab.evidence.ledger import Ledger, LedgerRecord
 
     ledger_path = tmp_path / "seed-ledger.jsonl"
     stored = Ledger(ledger_path).append(
@@ -1035,7 +1073,7 @@ def test_guard_violation_is_listed_before_constraint_violation():
 
 
 def test_numeric_bound_and_tolerance_relax_in_permissive_direction():
-    from recipe_lab.verdict import evaluate_verdict
+    from recipe_lab.eval.verdict import evaluate_verdict
 
     # tolerance 10% on an lte baseline bound of 5.0 -> 5.5 allowed
     evidence = [
@@ -1292,7 +1330,7 @@ def test_live_verdict_accepts_bare_hexdigest_dataset_hash():
 
 def _srbench_bound_spec():
     """The dev split declares the sr-bench rendering of the same cases."""
-    from recipe_lab.contract import ExperimentSpec
+    from recipe_lab.core.contract import ExperimentSpec
 
     raw = copy.deepcopy(VALID_SPLITS_SPEC)
     raw["workload"]["splits"]["dev"]["srbench_dataset"] = "dev.srbench.jsonl"

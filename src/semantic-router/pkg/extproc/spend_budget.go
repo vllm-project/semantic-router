@@ -119,7 +119,7 @@ func (r *OpenAIRouter) spendLimits(ctx *RequestContext) []spendbudget.Limit {
 	identity := r.buildRateLimitContext(ctx, "")
 	var limits []spendbudget.Limit
 	if run := budgets.Run; run != nil {
-		session, _ := protectionSessionID(ctx, r.Config.RouterLearning.Protection)
+		session := harnessRunSession(ctx, r.Config.RouterLearning.Protection)
 		idle := run.IdleTimeout()
 		if session == "" {
 			session, idle = fmt.Sprintf("request %s %p", ctx.RequestID, ctx), sessionlessRunIdle
@@ -392,7 +392,7 @@ func (s *requestSpend) hopRefusal() *budgetRefusal {
 // recheck reads a Looper hop's refusal again once the run's other calls are
 // done: a call that only calls in flight kept out and that what they settled
 // leaves no room for is out of budget, and one that fits now keeps asking
-// for a retry.
+// for a retry, with what the budget has left now.
 func (s *requestSpend) recheck(refusal *budgetRefusal) *budgetRefusal {
 	if !refusal.inFlight {
 		return refusal

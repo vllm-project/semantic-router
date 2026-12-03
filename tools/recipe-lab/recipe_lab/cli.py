@@ -26,6 +26,12 @@ Subcommands:
 
 from __future__ import annotations
 
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import argparse
 import json
 import re
@@ -34,41 +40,59 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NoReturn
 
 import yaml
 
-from . import __version__
-from .adapters.router_replay import (
+from recipe_lab import __version__
+from recipe_lab.adapters.router_replay import (
     fetch_replays,
     records_to_cases,
     records_to_rows,
     write_cases,
 )
-from .attribution import (
-    attribute,
-    load_records,
-    render_markdown,
-    summarize,
-    write_jsonl,
-)
-from .bank import apply_bank, build_bank, load_bank, write_bank
-from .contract import (
+from recipe_lab.core.contract import (
     ContractError,
     ExperimentSpec,
     Workload,
     check_runnable_split,
     dataset_content_hash,
 )
-from .insights import merge_insight_refs, parse_insight_refs, resolve_insight_refs
-from .layout import select_recipe
-from .ledger import Ledger, LedgerRecord
-from .live import live_verdict_from_runs, measurements_from_rows, verify_live
-from .next import write_next_context
-from .proposers import rule_threshold, threshold_search
-from .provenance import promotion_candidate, write_run_manifest
-from .report import render_promotion_draft, write_run_report
-from .report_delivery import write_report
-from .runner import (
+from recipe_lab.core.layout import select_recipe
+from recipe_lab.core.provenance import promotion_candidate, write_run_manifest
+from recipe_lab.eval.srbench import SrbenchCli, cases_to_srbench_rows
+from recipe_lab.eval.srbench import evaluate as srbench_evaluate
+from recipe_lab.evidence.attribution import (
+    attribute,
+    load_records,
+    render_markdown,
+    summarize,
+    write_jsonl,
+)
+from recipe_lab.evidence.bank import apply_bank, build_bank, load_bank, write_bank
+from recipe_lab.evidence.insights import (
+    merge_insight_refs,
+    parse_insight_refs,
+    resolve_insight_refs,
+)
+from recipe_lab.evidence.ledger import Ledger, LedgerRecord
+from recipe_lab.evidence.splitting import (
+    default_split_rule,
+    load_cases,
+    parse_ratios,
+    split_cases,
+    write_splits,
+)
+from recipe_lab.proposers import rule_threshold, threshold_search
+from recipe_lab.report.next import write_next_context
+from recipe_lab.report.report import render_promotion_draft, write_run_report
+from recipe_lab.report.report_delivery import write_report
+from recipe_lab.run.live import (
+    live_verdict_from_runs,
+    measurements_from_rows,
+    verify_live,
+)
+from recipe_lab.run.runner import (
     COST_PROXY_METRIC,
     HotReloadSession,
     RunnerEnv,
@@ -80,15 +104,6 @@ from .runner import (
     replay_metric_value,
     routed_cost_index,
 )
-from .splitting import (
-    default_split_rule,
-    load_cases,
-    parse_ratios,
-    split_cases,
-    write_splits,
-)
-from .srbench import SrbenchCli, cases_to_srbench_rows
-from .srbench import evaluate as srbench_evaluate
 
 
 def _print_json(value: object) -> None:
@@ -114,6 +129,13 @@ def _fail(message: str) -> None:
     """Print the error and exit with the contract-error code (2)."""
     print(message, file=sys.stderr)
     raise SystemExit(2)
+
+
+def _require_json_object(row: object, path: str, what: str = "candidate") -> None:
+    """A candidate or ledger record is a JSON object; an array or scalar is an
+    input error (exit 2), never the FAIL-verdict code."""
+    if not isinstance(row, dict):
+        _fail(f"{what} must be a JSON object (got {type(row).__name__}): {path}")
 
 
 def _load_spec(path: str) -> ExperimentSpec:
@@ -355,7 +377,10 @@ def cmd_propose(args: argparse.Namespace) -> int:
             base = yaml.safe_load(fh)
     except (OSError, yaml.YAMLError) as exc:
         _fail(f"cannot read base config: {exc}")
-    deltas = [float(part) for part in str(args.deltas).split(",") if part.strip()]
+    try:
+        deltas = [float(part) for part in str(args.deltas).split(",") if part.strip()]
+    except ValueError as exc:
+        _fail(f"--deltas must be numbers: {exc}")
     if not deltas:
         _fail("--deltas must list at least one perturbation")
     try:
@@ -382,7 +407,7 @@ def cmd_propose_rule(args: argparse.Namespace) -> int:
         with Path(args.base_config).open("r", encoding="utf-8") as fh:
             base = yaml.safe_load(fh)
     except (OSError, yaml.YAMLError) as exc:
-        raise SystemExit(f"cannot read base config: {exc}") from exc
+        _fail(f"cannot read base config: {exc}")
     try:
         recipe = select_recipe(base, recipe=args.recipe, public_model=args.public_model)
         if args.list_sites:
@@ -407,29 +432,28 @@ def cmd_propose_rule(args: argparse.Namespace) -> int:
             )
             return 0
     except ContractError as exc:
-        raise SystemExit(f"proposer error: {exc}") from exc
+        _fail(f"proposer error: {exc}")
     if not args.signal:
-        raise SystemExit("propose-rule-thresholds: --signal is required")
-    values = (
-        [float(part) for part in str(args.values).split(",") if part.strip()]
-        if args.values
-        else None
-    )
-    deltas = (
-        [float(part) for part in str(args.deltas).split(",") if part.strip()]
-        if args.deltas
-        else None
-    )
+        _fail("propose-rule-thresholds: --signal is required")
+    try:
+        values = (
+            [float(part) for part in str(args.values).split(",") if part.strip()]
+            if args.values
+            else None
+        )
+        deltas = (
+            [float(part) for part in str(args.deltas).split(",") if part.strip()]
+            if args.deltas
+            else None
+        )
+    except ValueError as exc:
+        _fail(f"--values/--deltas must be numbers: {exc}")
     if values is None and deltas is None:
-        raise SystemExit(
-            "propose-rule-thresholds: one of --values or --deltas is required"
-        )
+        _fail("propose-rule-thresholds: one of --values or --deltas is required")
     if values is not None and deltas is not None:
-        raise SystemExit(
-            "propose-rule-thresholds: --values and --deltas are mutually exclusive"
-        )
+        _fail("propose-rule-thresholds: --values and --deltas are mutually exclusive")
     if not args.output_dir:
-        raise SystemExit("propose-rule-thresholds: --output-dir is required")
+        _fail("propose-rule-thresholds: --output-dir is required")
     decisions = (
         [d.strip() for d in str(args.decisions).split(",") if d.strip()]
         if args.decisions
@@ -451,7 +475,7 @@ def cmd_propose_rule(args: argparse.Namespace) -> int:
         )
         paths = rule_threshold.write_candidates(candidates, args.output_dir)
     except ContractError as exc:
-        raise SystemExit(f"proposer error: {exc}") from exc
+        _fail(f"proposer error: {exc}")
     _print_json(
         {
             "recipe": recipe.name,
@@ -513,7 +537,8 @@ def _candidate_entry(
     try:
         raw = json.loads(sidecar.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise SystemExit(f"cannot read candidate sidecar {sidecar}: {exc}") from exc
+        _fail(f"cannot read candidate sidecar {sidecar}: {exc}")
+    _require_json_object(raw, str(sidecar), "candidate sidecar")
     return {
         "kind": raw.get("kind", "config"),
         "ref": raw.get("ref", str(path)),
@@ -666,13 +691,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         except RunnerTimeoutError as exc:
             if session is not None:
                 session.stop()  # H: no leaked router/backend on the exit path
-            raise SystemExit(
-                f"baseline evaluation exceeded the trial budget: {exc}"
-            ) from exc
+            _fail(f"baseline evaluation exceeded the trial budget: {exc}")
         except (RunnerError, ContractError, OSError) as exc:
             if session is not None:
                 session.stop()  # H: no leaked router/backend on the exit path
-            raise SystemExit(f"baseline evaluation failed: {exc}") from exc
+            _fail(f"baseline evaluation failed: {exc}")
         if result.get("incomplete"):
             # H: a partial baseline capture has no summary to read, and it
             # cannot anchor the attribution deltas the candidates' records
@@ -680,7 +703,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             # on the missing summary.
             if session is not None:
                 session.stop()  # no leaked router/backend on the exit path
-            raise SystemExit(
+            _fail(
                 "baseline replay capture incomplete: "
                 f"{result.get('incomplete_reason', '')}"
             )
@@ -933,6 +956,7 @@ def cmd_ledger(args: argparse.Namespace) -> int:
             _fail(f"cannot read record file: {exc}")
         # G2: merge --insight-refs into the record's candidate provenance;
         # unresolvable refs raise ContractError -> main() exits 2.
+        _require_json_object(raw, args.record, "ledger record")
         if args.insight_refs:
             refs = resolve_insight_refs(parse_insight_refs(args.insight_refs), ledger)
             merge_insight_refs(
@@ -1032,6 +1056,8 @@ def cmd_live_verdict(args: argparse.Namespace) -> int:
     # 2); a rec- reference needs the ledger it is resolved against.
     ledger = Ledger(args.ledger) if args.ledger else None
     insight_refs = resolve_insight_refs(parse_insight_refs(args.insight_refs), ledger)
+    if candidate_row is not None:
+        _require_json_object(candidate_row, args.candidate)
     candidate_row = candidate_row or {
         "kind": "config",
         "ref": args.candidate_run_id,
@@ -1129,7 +1155,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         )
         candidate_row = json.loads(Path(args.candidate).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise SystemExit(f"cannot load guard measurements or candidate: {exc}") from exc
+        _fail(f"cannot load guard measurements or candidate: {exc}")
     # A3: measurement schema violations are contract errors (exit 2); a
     # `floor` key in the file must never silently override spec.gates.
     measurements = measurements_from_rows(raw_measurements)
@@ -1137,6 +1163,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     # 2); a rec- reference needs the ledger it is resolved against.
     ledger = Ledger(args.ledger) if args.ledger else None
     insight_refs = resolve_insight_refs(parse_insight_refs(args.insight_refs), ledger)
+    _require_json_object(candidate_row, args.candidate)
     merge_insight_refs(candidate_row.setdefault("provenance", {}), insight_refs)
     # sr-bench MoM target ids the router is serving the candidate on: the
     # CLI flag wins; otherwise the candidate file must carry srbench_targets.
@@ -1184,7 +1211,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             run_cache=run_cache,
         )
     except (ContractError, RuntimeError) as exc:
-        raise SystemExit(f"verify error: {exc}") from exc
+        _fail(f"verify error: {exc}")
 
     if args.ledger:
         preview = result.get("preview") or {}
@@ -1289,9 +1316,23 @@ def cmd_provenance(args: argparse.Namespace) -> int:
 
 def cmd_record_draft(args: argparse.Namespace) -> int:
     ledger = Ledger(args.ledger)
-    records = ledger.filter(tier="live", verdict="PASS")
+
+    # --final stores a config ref as ~/..., so compare every ref in that form.
+    def ref(record: dict) -> str | None:
+        return promotion_candidate(record.get("candidate") or {}).get("ref")
+
+    # A later FAIL for the same candidate, such as its --final frozen_test
+    # verdict, withdraws an earlier PASS.
+    records: list[dict] = []
+    for r in ledger.filter(tier="live"):
+        if r.get("verdict") == "PASS":
+            records.append(r)
+        elif r.get("verdict") == "FAIL":
+            records = [p for p in records if ref(p) != ref(r)]
     if not records:
-        raise SystemExit("no PASS live record in the ledger; nothing to draft")
+        _fail(
+            "no PASS live record that a later FAIL did not withdraw; nothing to draft"
+        )
     record = records[-1]
     draft = render_promotion_draft(record)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
@@ -1314,8 +1355,31 @@ def cmd_score_candidate(args: argparse.Namespace) -> int:
     return verdict_exit_code(receipt["verdict"])
 
 
+class CommandParser(argparse.ArgumentParser):
+    """Report a usage error in the JSON contract that agents consume.
+
+    Every command prints one JSON document on stdout; argparse's default
+    (prose on stderr) would leave a driving agent with nothing to parse. The
+    receipt is INCONCLUSIVE, like any other run that could not be evaluated.
+    """
+
+    def error(self, message: str) -> NoReturn:
+        print(
+            json.dumps(
+                {
+                    "schema": "recipe-lab-cli-error-v1",
+                    "verdict": "INCONCLUSIVE",
+                    "reason": message,
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        )
+        raise SystemExit(2)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = CommandParser(
         prog="recipe-lab",
         description="Closed-loop experiments for semantic-router routing recipes (RSI workbench).",
     )
