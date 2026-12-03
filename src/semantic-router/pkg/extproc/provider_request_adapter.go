@@ -220,7 +220,7 @@ func (r *OpenAIRouter) projectProviderRequest(
 		return body, nil, nil
 	}
 	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch)
-	if dispatch.decisionName == "" && !explicitDisable {
+	if (dispatch.decisionName == "" || r.keepsClientEffort(ctx)) && !explicitDisable {
 		return body, nil, nil
 	}
 	model := dispatch.effectiveBackendModel()

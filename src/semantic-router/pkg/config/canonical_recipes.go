@@ -28,6 +28,10 @@ type CanonicalEntrypoint struct {
 	// for requests to this entrypoint. Unset, the global list applies; an
 	// empty list accepts no loss.
 	AllowLossyTranslation *[]string `yaml:"allow_lossy_translation,omitempty"`
+	// ReasoningEffortPolicy replaces providers.defaults.reasoning_effort_policy
+	// for requests to this entrypoint, such as when_client_unset for one whose
+	// clients keep their own effort.
+	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty" jsonschema:"enum=always,enum=when_client_unset"`
 }
 
 // CanonicalRecipe is a named routing profile: its signals, projections and
@@ -246,6 +250,9 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 		if err != nil {
 			return nil, err
 		}
+		if err := validateReasoningEffortPolicy(fmt.Sprintf("entrypoints[%d].reasoning_effort_policy", index), entrypoint.ReasoningEffortPolicy); err != nil {
+			return nil, err
+		}
 
 		result = append(result, EntrypointMapping{
 			API:         entrypoint.API,
@@ -257,6 +264,7 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 			MemoryModel: strings.TrimSpace(entrypoint.MemoryModel),
 
 			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	view := *cfg
@@ -374,6 +382,7 @@ func canonicalEntrypointsFromRouterConfig(cfg *RouterConfig) []CanonicalEntrypoi
 			MemoryModel: strings.TrimSpace(entrypoint.MemoryModel),
 
 			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	return entrypoints
