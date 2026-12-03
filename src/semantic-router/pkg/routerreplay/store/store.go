@@ -71,7 +71,15 @@ type ToolTrace struct {
 	// the timeline when StepsTruncated is true. Zero when no truncation
 	// happened.
 	DroppedStepCount int `json:"dropped_step_count,omitempty"`
+	// OfferedTools names the tools the request offered the model, an MCP
+	// tool with its server as the backend saw it, at most MaxOfferedTools of
+	// them: names only, never their schemas or descriptions.
+	OfferedTools []string `json:"offered_tools,omitempty"`
 }
+
+// MaxOfferedTools bounds the tool names a record keeps of what a request
+// offered.
+const MaxOfferedTools = 256
 
 // ToolTraceStep represents a single step in a request-local tool-calling flow.
 type ToolTraceStep struct {
@@ -256,6 +264,7 @@ type RouteDiagnostics struct {
 	RequestDemandSnapshots         []RequestDemandSnapshot              `json:"request_demand_snapshots,omitempty"`
 	Annotations                    map[string]interface{}               `json:"annotations,omitempty"`
 	SignalErrors                   map[string]string                    `json:"signal_errors,omitempty"`
+	SignalDeployments              map[string]string                    `json:"signal_deployments,omitempty"`
 	AppliedUnknownPolicies         map[string]string                    `json:"applied_unknown_policies,omitempty"`
 	DecisionRanking                *DecisionRanking                     `json:"decision_ranking,omitempty"`
 	Retention                      *retention.Outcome                   `json:"retention,omitempty"`
@@ -294,7 +303,7 @@ type Record struct {
 	ID                       string                 `json:"id"`
 	Timestamp                time.Time              `json:"timestamp"`
 	RequestID                string                 `json:"request_id,omitempty"`
-	RequestKind              string                 `json:"request_kind,omitempty"`
+	RequestKind              RequestKind            `json:"request_kind,omitempty"`
 	Review                   *Review                `json:"review,omitempty"`
 	SessionID                string                 `json:"session_id,omitempty"`
 	SessionName              string                 `json:"session_name,omitempty"`
@@ -333,10 +342,14 @@ type Record struct {
 	EndedAt                  *time.Time             `json:"ended_at,omitempty"`
 	DurationMS               int64                  `json:"duration_ms,omitempty"`
 	TerminalReason           string                 `json:"terminal_reason,omitempty"`
-	FromCache                bool                   `json:"from_cache,omitempty"`
-	Streaming                bool                   `json:"streaming,omitempty"`
-	RequestBodyTruncated     bool                   `json:"request_body_truncated,omitempty"`
-	ResponseBodyTruncated    bool                   `json:"response_body_truncated,omitempty"`
+	// Disposition is who answered a settled request, as the Router reads it
+	// when it serves the record: DispositionRefused, DispositionUnanswered or
+	// DispositionAnswered. Records do not store it.
+	Disposition           string `json:"disposition,omitempty"`
+	FromCache             bool   `json:"from_cache,omitempty"`
+	Streaming             bool   `json:"streaming,omitempty"`
+	RequestBodyTruncated  bool   `json:"request_body_truncated,omitempty"`
+	ResponseBodyTruncated bool   `json:"response_body_truncated,omitempty"`
 
 	// The agent's own ids for the thread and turn a request belongs to, as
 	// Codex names them in its turn metadata. ParentTurnID is the turn that
@@ -348,6 +361,9 @@ type Record struct {
 	// ParentRequestID the client request a Looper hop was made for.
 	Agent           *AgentIdentity `json:"agent,omitempty"`
 	ParentRequestID string         `json:"parent_request_id,omitempty"`
+	// SessionNameFromPrompt marks a SessionName the main agent's first prompt
+	// gave, which a name the harness gave outranks.
+	SessionNameFromPrompt bool `json:"session_name_from_prompt,omitempty"`
 	// ImageCount is the images in the request's newest turn, after its last
 	// assistant message, and HistoryImageCount the images before it.
 	ImageCount        int `json:"image_count,omitempty"`
@@ -606,6 +622,7 @@ func cloneToolTrace(trace *ToolTrace) *ToolTrace {
 	}
 	cloned := *trace
 	cloned.ToolNames = cloneStringSlice(trace.ToolNames)
+	cloned.OfferedTools = cloneStringSlice(trace.OfferedTools)
 	cloned.Steps = cloneToolTraceSteps(trace.Steps)
 	return &cloned
 }
@@ -718,6 +735,7 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 	cloned.RequestDemandSnapshots = append([]RequestDemandSnapshot(nil), value.RequestDemandSnapshots...)
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
+	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)
 	cloned.AppliedUnknownPolicies = cloneStringMap(value.AppliedUnknownPolicies)
 	cloned.Retention = value.Retention.Clone()
 	if value.DecisionRanking != nil {

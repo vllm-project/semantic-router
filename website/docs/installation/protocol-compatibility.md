@@ -726,6 +726,23 @@ Chat provider.
   current input follows the stored turns, so its developer and system items
   stay in their place there, at its start or later. The earlier request's
   top-level `instructions` are not carried over.
+- **Access to stored Responses.** Use the creation entrypoint's exact alias
+  for every continuation, including requests with `store: false`. Two aliases
+  that share a recipe or keys still have separate histories. Requests made
+  directly to a model can continue through that same model name. The Router
+  applies these checks even when the client asks to skip processing.
+  Retrieval, input-item listing, and deletion use the creation alias's
+  current access policy. Removing an alias denies access to its retained
+  Responses. Recreating it before expiry restores access under its current
+  policy. Strict routing does not change object access.
+  An access denial returns `401`. Missing or expired history returns `404`,
+  and an unavailable store returns a server error.
+- **Upgrades and rollback.** The Router keeps the origin in the existing
+  stored JSON record. Records from older versions have no origin and are
+  accessible only while every entrypoint is public. Older binaries ignore
+  the origin and may discard it when rewriting a record. Rolling back restores
+  the older access behavior. The public configuration still reserves
+  `entrypoints[].client_auth` for a later step.
 - **Conversations.** The Router keeps no Conversations objects, so it can
   neither load a conversation's items nor add a response to them. A request
   that names a `conversation`, as an ID or an object, fails with `400`
@@ -1083,6 +1100,12 @@ tools or error translation.
   `stream_terminal_output_mismatch`. For Responses clients, the Router keeps
   the item-done ciphertext and reuses it in terminal output. Other client
   formats omit it with the reasoning continuity diagnostic.
+- A Responses terminal event whose `output` list is empty ends the stream
+  normally. ChatGPT's Codex backend sends one for a request that carries
+  namespace tools, and the items streamed before it are the answer, so a
+  Responses client gets them in its terminal event. A terminal output that
+  lists some streamed items but not all still fails with
+  `stream_terminal_output_mismatch`.
 - `x-vsr-warnings` and the `client_protocol` and `upstream_protocol` members of
   `x-vsr-trace` expose translation details when applicable. See
   [VSR routing headers](../api/headers).
@@ -1196,10 +1219,16 @@ MCP server's tools arrive in a namespace named `mcp__<server>` by default. The
 Router accepts them, so `multi_agent` no longer needs to be disabled. This was
 checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
 
-- Every backend, a Responses backend included, receives each namespaced tool as
-  one tool named `<namespace>__<name>`, for example `mcp__echo__echo` or
-  `multi_agent_v1__spawn_agent`. The namespace's description precedes the
-  tool's own.
+- Every backend, a compatible Responses backend included, receives each
+  namespaced tool as one tool named `<namespace>__<name>`, for example
+  `mcp__echo__echo` or `multi_agent_v1__spawn_agent`. The namespace's
+  description precedes the tool's own.
+- An OpenAI-hosted Responses backend (provider `openai` at `api.openai.com`,
+  `chatgpt.com` or an Azure OpenAI host) reads namespaces, and receives them as
+  Codex declared them, as it would without the gateway. Its models are trained
+  on that surface: through a flat name, `gpt-6-luna` on a ChatGPT login did not
+  use the `Agent` tool that `vllm-sr connect codex --delegate claude-code`
+  registers, and said the tool was not available.
 - A flat name keeps to 64 characters of letters, digits, `_` and `-`. A longer
   name, or one with other characters, is shortened and made unique with a hash
   of the namespace and name; a call in a later turn maps to the same name.
@@ -1213,7 +1242,7 @@ checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
 - The model's calls reach Codex with `namespace` and the tool's own `name`,
   buffered and streamed. Calls in the input history, including history
   retained behind `previous_response_id`, are sent to the backend under the
-  flat name.
+  flat name, or under their namespace to an OpenAI-hosted backend.
 - A custom tool inside a namespace follows the custom-tool rules above, so it
   cannot reach a Messages backend.
 - Tool filters, conversation signals and Router Replay see the flat name.
