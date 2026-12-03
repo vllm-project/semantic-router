@@ -9,9 +9,17 @@ import { decisionModelRuntimeState, type ModelRuntimeInventory } from './decisio
 import {
   configuredDecisionModel,
   configuredDecisionDeployment,
+  configuredDecisionTransport,
   type DecisionModelName,
 } from './decisionModelSupport'
 import type { RouterConfig } from './dashboardPageTypes'
+import { endpointHost } from './systemOneDeploymentPresentation'
+import {
+  externalDecisionHealth,
+  formatLatency,
+  formatRate,
+  type DecisionObservations,
+} from './useDecisionObservations'
 
 interface NamedItem {
   name: string
@@ -121,9 +129,13 @@ export function decisionModelHealth(
   config: RouterConfig,
   inventory?: ModelRuntimeInventory | null,
   routerModels?: RouterModelsInfo | null,
+  observations?: DecisionObservations | null,
 ): DecisionModelHealth {
   const model = configuredDecisionModel(config)
   const deployment = configuredDecisionDeployment(config)
+  const transport = configuredDecisionTransport(config)
+  if (transport.provider === 'systemone')
+    return externalDecisionModelHealth(model, deployment, transport.endpoint, observations)
   const observed = inventory?.deployments?.find((entry) => entry.name === deployment)
   if (observed && inventory) {
     const label = decisionModelRuntimeState(deployment, inventory)
@@ -165,5 +177,42 @@ export function decisionModelHealth(
     tone: 'neutral',
     label: 'Not reported',
     detail: `The model runtime has not reported the ${deployment} deployment yet`,
+  }
+}
+
+/**
+ * An external decision API runs outside the model runtime, which never lists
+ * it: its state is what its recent decision calls show.
+ */
+function externalDecisionModelHealth(
+  model: DecisionModelName,
+  deployment: string,
+  endpoint: string | undefined,
+  observations: DecisionObservations | null | undefined,
+): DecisionModelHealth {
+  const host = endpointHost(endpoint)
+  const where = host ? `External decision API at ${host}` : 'External decision API'
+  const health = externalDecisionHealth(observations, deployment)
+  if (!health || health.requests === 0)
+    return {
+      model,
+      deployment,
+      tone: 'neutral',
+      label: 'External API',
+      detail: health ? `${where} · no decision calls in recent Router Replay records` : where,
+    }
+  const rate = health.successRate ?? 0
+  return {
+    model,
+    deployment,
+    tone: rate >= 0.9 ? 'success' : rate >= 0.5 ? 'warning' : 'danger',
+    label: rate >= 0.9 ? 'Answering' : 'Failing calls',
+    detail: [
+      where,
+      `${formatRate(health.successRate)} of ${health.requests} recent requests answered`,
+      health.p50 !== undefined ? `p50 ${formatLatency(health.p50)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
   }
 }

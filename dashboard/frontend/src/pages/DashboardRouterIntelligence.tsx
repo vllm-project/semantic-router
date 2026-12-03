@@ -22,6 +22,7 @@ import {
   decisionModelHealth,
 } from './dashboardRouterIntelligenceSupport'
 import type { ModelRuntimeInventory } from './decisionModelManagement'
+import type { DecisionObservations } from './useDecisionObservations'
 
 interface DashboardRouterIntelligenceProps {
   config: RouterConfig | null
@@ -29,6 +30,8 @@ interface DashboardRouterIntelligenceProps {
   loading: boolean
   inventory?: ModelRuntimeInventory | null
   routerModels?: RouterModelsInfo | null
+  /** Recent decision calls, which state an external decision API's health. */
+  decisionObservations?: DecisionObservations | null
   onConfigure: () => void
   /** Opens every recipe; shown when the card lists only the first ones. */
   onViewAll?: () => void
@@ -60,11 +63,14 @@ export default function DashboardRouterIntelligence({
   loading,
   inventory,
   routerModels,
+  decisionObservations,
   onConfigure,
   onViewAll,
   className,
 }: DashboardRouterIntelligenceProps) {
-  const health = config ? decisionModelHealth(config, inventory, routerModels) : null
+  const health = config
+    ? decisionModelHealth(config, inventory, routerModels, decisionObservations)
+    : null
   const allScopes = React.useMemo(
     () => (config ? buildIntelligenceRoutingScopes(config) : []),
     [config],

@@ -139,7 +139,7 @@ variables. Defaults are defined in
 | `DASHBOARD_CONFIG_DIR` | Directory for config versions and related state. |
 | `VLLM_SR_CONFIG_BASE_DIR` | Absolute shared asset root for relative tools database paths; defaults to the process working directory. The development launcher sets the repository root and the CLI sets `/app`. |
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
-| `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. |
+| `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. Without Prometheus, **Models › Decision models** reads the decision calls' latency from it when it answers; their volume, timeouts and answers come from Router Replay. |
 | `DASHBOARD_PACKAGED_DATA_DIR` | A directory holding `model-catalog.json` and `builtin-recipes.json`, which a build generates from the vllm-sr package, for an install that runs the Dashboard without that package: Model Hub and the built-in recipes read them when the package does not answer. Default: `data/` beside the binary's directory. |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
 | `TARGET_ROUTING_URL` | Where clients reach routing in a deployment without Envoy; **Status** checks routing access there, says which address it probed, and counts any HTTP answer below 500, a `401` included, as reachable. Unset, Status probes `TARGET_ENVOY_URL` when it is set, and otherwise the first listener the Router config declares: its address, or `127.0.0.1` for a listener on every interface, at its port, over HTTPS when it serves TLS. That last guess holds only when the Dashboard shares the Router's host; in Kubernetes, set `TARGET_ROUTING_URL` or `TARGET_ENVOY_URL` to the Router's Service. In the Dashboard container of a `vllm-sr serve` stack, Status checks `TARGET_ROUTING_URL` when it is set, Envoy's health when the stack runs Envoy, and otherwise `TARGET_ENVOY_URL`; it does not guess from the config's listener there. With no listener and no Envoy, routing access is listed as not configured, which counts toward no Degraded state. |
@@ -175,6 +175,19 @@ Deployment facts, which have no flags:
 | `VLLM_SR_K8S_ROUTER_LOG_SELECTOR` | Label selector of the Router pods **Logs** reads when no spool is mounted and the Dashboard runs in Kubernetes; default `app=router`. |
 | `VLLM_SR_K8S_DASHBOARD_LOG_SELECTOR` | Label selector of the Dashboard pods; default `app=dashboard`. |
 | `VLLM_SR_K8S_ENVOY_LOG_SELECTOR` | Label selector of the Envoy pods; unset, Envoy logs are not read from Kubernetes. |
+
+### External decision APIs
+
+A decision deployment the model catalog serves with `provider: systemone` is
+an external decision API: the model runtime never runs it, so **Models ›
+Decision models** shows its endpoint and what its recent decision calls show
+(the share answered, timeouts, and latency when `TARGET_ROUTER_METRICS_URL`
+answers) instead of replicas or an engine. Its Monitoring reads the calls
+from Router Replay. The Playground lists it under External decision APIs and
+sends an admin's test from the Dashboard process to the API itself, so the
+Dashboard's host must reach the API. For a deployment with `auth.credential:
+delegated`, the admin gives the credential for each test; it is sent once and
+never stored or logged.
 
 ### Config on Kubernetes
 
