@@ -131,6 +131,13 @@ def _fail(message: str) -> None:
     raise SystemExit(2)
 
 
+def _require_candidate_object(row: object, path: str) -> None:
+    """A candidate receipt is a JSON object; an array or scalar is an input
+    error (exit 2), never the FAIL-verdict code."""
+    if not isinstance(row, dict):
+        _fail(f"candidate must be a JSON object (got {type(row).__name__}): {path}")
+
+
 def _load_spec(path: str) -> ExperimentSpec:
     try:
         return ExperimentSpec.from_yaml(path)
@@ -1047,6 +1054,8 @@ def cmd_live_verdict(args: argparse.Namespace) -> int:
     # 2); a rec- reference needs the ledger it is resolved against.
     ledger = Ledger(args.ledger) if args.ledger else None
     insight_refs = resolve_insight_refs(parse_insight_refs(args.insight_refs), ledger)
+    if candidate_row is not None:
+        _require_candidate_object(candidate_row, args.candidate)
     candidate_row = candidate_row or {
         "kind": "config",
         "ref": args.candidate_run_id,
@@ -1152,6 +1161,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     # 2); a rec- reference needs the ledger it is resolved against.
     ledger = Ledger(args.ledger) if args.ledger else None
     insight_refs = resolve_insight_refs(parse_insight_refs(args.insight_refs), ledger)
+    _require_candidate_object(candidate_row, args.candidate)
     merge_insight_refs(candidate_row.setdefault("provenance", {}), insight_refs)
     # sr-bench MoM target ids the router is serving the candidate on: the
     # CLI flag wins; otherwise the candidate file must carry srbench_targets.

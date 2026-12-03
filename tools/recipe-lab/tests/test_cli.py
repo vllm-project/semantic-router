@@ -904,6 +904,37 @@ def test_verify_input_error_exits_2(tmp_path, capsys):
     assert excinfo.value.code == EXIT_CONTRACT_ERROR
     assert "cannot load guard measurements or candidate" in capsys.readouterr().err
 
+    # valid JSON that is not an object crashed with an AttributeError (exit 1)
+    array = tmp_path / "array.json"
+    array.write_text("[]", encoding="utf-8")
+    with pytest.raises(SystemExit) as excinfo:
+        main([*base, str(array)])
+    assert excinfo.value.code == EXIT_CONTRACT_ERROR
+    assert "candidate must be a JSON object" in capsys.readouterr().err
+
+
+def test_live_verdict_rejects_non_object_candidate(tmp_path, capsys):
+    # the same input error must not become the FAIL-verdict code here either
+    spec_path, _ = _write_frozen_spec(tmp_path)
+    array = tmp_path / "array.json"
+    array.write_text("[]", encoding="utf-8")
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "live-verdict",
+                "--spec",
+                spec_path,
+                "--baseline-run-id",
+                "run-b",
+                "--candidate-run-id",
+                "run-c",
+                "--candidate",
+                str(array),
+            ]
+        )
+    assert excinfo.value.code == EXIT_CONTRACT_ERROR
+    assert "candidate must be a JSON object" in capsys.readouterr().err
+
 
 def test_verify_tool_error_exits_2(tmp_path, monkeypatch, capsys):
     # the documented contract puts tool and contract errors at 2, never at the
