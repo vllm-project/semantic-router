@@ -1,5 +1,6 @@
 """Tests for Kubernetes deployment backend and CLI target routing."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -12,8 +13,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from cli import execution_platform  # noqa: E402
 from cli.commands import runtime as rt  # noqa: E402
 from cli.deployment_backend import resolve_target  # noqa: E402
+from cli.execution_platform import (  # noqa: E402
+    _cluster_devices as read_cluster_devices,
+)
 from cli.k8s_backend import (  # noqa: E402
     PUBLISHED_CHART,
     K8sBackend,
@@ -573,6 +578,9 @@ class TestCLITargetRouting:
         built = []
 
         class _FakeK8s:
+            def router_tolerations(self):
+                return []
+
             def teardown(self):
                 pass
 
@@ -668,6 +676,9 @@ class TestCLITargetRouting:
         )
 
         class _FakeK8s:
+            def router_tolerations(self):
+                return []
+
             def deploy(self, **kwargs):
                 captured.update(kwargs)
 
@@ -739,6 +750,9 @@ class TestCLITargetRouting:
         config_path.write_text(yaml.safe_dump(source), encoding="utf-8")
 
         class _FakeK8s:
+            def router_tolerations(self):
+                return []
+
             def deploy(self, **kwargs):
                 captured.update(kwargs)
 
@@ -792,6 +806,9 @@ class TestCLITargetRouting:
         captured = {}
 
         class _FakeK8s:
+            def router_tolerations(self):
+                return []
+
             def deploy(self, **kwargs):
                 captured.update(kwargs)
 
@@ -856,6 +873,9 @@ class TestCLITargetRouting:
         )
 
         class _FakeK8s:
+            def router_tolerations(self):
+                return []
+
             def deploy(self, **kwargs):
                 captured.update(kwargs)
 
@@ -1055,3 +1075,100 @@ class TestK8sChartResolution:
             "cli.k8s_backend.image_tag_for_cli_version", lambda version: f"v{version}"
         )
         assert published_chart_version("0.5.0") == "0.5.0"
+
+
+@pytest.mark.parametrize(
+    "defaults,profile,requested,expected",
+    [
+        ([], {}, "auto", "cpu"),
+        (
+            [],
+            {"tolerations": [{"key": "dedicated", "value": "training"}]},
+            "auto",
+            "cuda",
+        ),
+        (
+            [],
+            {"tolerations": [{"key": "dedicated", "operator": "Exists"}]},
+            "auto",
+            "cuda",
+        ),
+        ([], {"tolerations": [{"key": "dedicated", "value": "other"}]}, "auto", "cpu"),
+        (
+            [],
+            {"tolerations": [{"operator": "Exists", "effect": "NoExecute"}]},
+            "auto",
+            "cpu",
+        ),
+        ([{"operator": "Exists"}], {}, "auto", "cuda"),
+        ([{"operator": "Exists"}], {"tolerations": []}, "auto", "cpu"),
+        ([{"operator": "Exists"}], {"tolerations": None}, "auto", "cpu"),
+        ([], {"dashboard": {"tolerations": [{"operator": "Exists"}]}}, "auto", "cpu"),
+        ([], {}, "cuda", "cuda"),
+        ([{"operator": "Exists"}], {}, "cpu", "cpu"),
+    ],
+)
+def test_serve_uses_effective_router_tolerations(
+    monkeypatch, tmp_path, defaults, profile, requested, expected
+):
+    chart = tmp_path / "chart"
+    chart.mkdir()
+    (chart / "values.yaml").write_text(yaml.safe_dump({"tolerations": defaults}))
+    (chart / "values-fixture.yaml").write_text(yaml.safe_dump(profile))
+    config = tmp_path / "config.yaml"
+    config.write_text("version: v0.5\nlisteners:\n- name: http\n  port: 8899\n")
+    inventory = {
+        "items": [
+            {
+                "spec": {
+                    "taints": [
+                        {
+                            "key": "dedicated",
+                            "value": "training",
+                            "effect": "NoSchedule",
+                        }
+                    ]
+                },
+                "status": {
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                    "allocatable": {"nvidia.com/gpu": "1"},
+                },
+            }
+        ]
+    }
+    monkeypatch.setattr(execution_platform, "_cluster_devices", read_cluster_devices)
+    monkeypatch.setattr(execution_platform, "_output", lambda _: json.dumps(inventory))
+    monkeypatch.setattr(K8sBackend, "_require_tool", staticmethod(lambda _: None))
+    deployed = {}
+
+    def capture(self, values_path, **kwargs):
+        deployed.update(yaml.safe_load(Path(values_path).read_text()))
+        assert self.chart_dir == str(chart)
+
+    monkeypatch.setattr(K8sBackend, "_deploy_helm_values", capture)
+    result = CliRunner().invoke(
+        main,
+        [
+            "serve",
+            "--target",
+            "kubernetes",
+            "--platform",
+            requested,
+            "--minimal",
+            "--config",
+            str(config),
+            "--chart-dir",
+            str(chart),
+            "--profile",
+            "fixture",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    if expected == "cuda":
+        assert deployed["image"]["repository"].endswith("/vllm-sr-cuda")
+        assert deployed["resources"]["limits"]["nvidia.com/gpu"] == 1
+    else:
+        assert "nvidia.com/gpu" not in deployed.get("resources", {}).get("limits", {})
+        assert "repository" not in deployed.get(
+            "image", {}
+        )  # Use the CPU chart default.

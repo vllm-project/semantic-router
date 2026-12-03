@@ -30,6 +30,13 @@ PyTorch for CUDA:
 `vllm-sr serve --target kubernetes --platform rocm|cuda` writes the image and
 the GPU limit into the chart's values for you.
 
+With `--platform auto` (the default), GPU discovery considers Ready, uncordoned
+nodes whose `NoSchedule` and `NoExecute` taints are tolerated by the Router's
+effective chart and `--profile` tolerations. If no eligible GPU pool remains,
+it selects CPU. `PreferNoSchedule` is a preference and does not exclude a pool.
+Explicit platform flags bypass discovery. This check does not simulate resource
+occupancy, node selectors, affinity, or admission-time Pod changes.
+
 ## The model volume
 
 On first start the runtime downloads the models a Router uses into its model

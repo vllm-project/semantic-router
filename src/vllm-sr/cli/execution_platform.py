@@ -33,7 +33,22 @@ def _output(command):
     return result.stdout
 
 
-def _cluster_devices(context=None):
+def _tolerates(taint, toleration):
+    """Match one configured toleration as Kubernetes does for scheduling."""
+    if toleration.get("effect") and toleration["effect"] != taint.get("effect"):
+        return False
+    if toleration.get("key") and toleration["key"] != taint.get("key"):
+        return False
+    operator = toleration.get("operator") or "Equal"
+    return operator == "Exists" or (
+        operator == "Equal"
+        and toleration.get("key") == taint.get("key")
+        and (toleration.get("value") or "") == taint.get("value", "")
+    )
+
+
+def _cluster_devices(context=None, *, tolerations=None):
+    """Inventory usable GPU pools, without attempting full scheduler simulation."""
     command = ["kubectl"]
     if context:
         command += ["--context", context]
@@ -41,6 +56,12 @@ def _cluster_devices(context=None):
     counts = dict.fromkeys(GPU_RESOURCES, 0)
     for node in nodes.get("items", []):
         if node.get("spec", {}).get("unschedulable"):
+            continue
+        if tolerations is not None and any(
+            taint.get("effect") in ("NoSchedule", "NoExecute")
+            and not any(_tolerates(taint, item) for item in tolerations)
+            for taint in node.get("spec", {}).get("taints", [])
+        ):
             continue
         status = node.get("status", {})
         if not any(
@@ -143,7 +164,9 @@ def _any_visible(platform, available):
     return bool(visible_device_ids(platform, available))
 
 
-def resolve_execution_platform(platform=None, *, target="docker", context=None):
+def resolve_execution_platform(
+    platform=None, *, target="docker", context=None, tolerations_provider=None
+):
     requested = (
         platform
         if platform is not None
@@ -155,7 +178,14 @@ def resolve_execution_platform(platform=None, *, target="docker", context=None):
         if target == "docker" and sys.platform != "linux" and requested != "cpu":
             raise ValueError("GPU container platforms require a Linux execution host")
         return requested
-    inventory = _cluster_devices(context) if target == "kubernetes" else _host_devices()
+    inventory = (
+        _cluster_devices(
+            context,
+            tolerations=tolerations_provider() if tolerations_provider else (),
+        )
+        if target == "kubernetes"
+        else _host_devices()
+    )
     candidates = [
         name
         for name, ids in inventory.items()
