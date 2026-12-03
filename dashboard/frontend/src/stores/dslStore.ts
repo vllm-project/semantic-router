@@ -13,6 +13,7 @@
 
 import { create } from 'zustand'
 import { dslCompiler } from '@/lib/dslCompiler'
+import { isLargeDslSource } from '@/lib/dslSourceLimits'
 import {
   updateModel,
   addModel as addModelMut,
@@ -98,8 +99,10 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       compileError: null,
     })
 
-    // Debounced auto-validation
+    // Debounced auto-validation. A large draft is checked on demand: sending
+    // it on every pause in typing would cost more than the check is worth.
     if (validateTimer) clearTimeout(validateTimer)
+    if (isLargeDslSource(source)) return
     validateTimer = setTimeout(() => {
       const state = get()
       if (state.compilerReady && state.dslSource) {
@@ -126,9 +129,13 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
 
     const requestId = ++compileRequestId
     const revision = sourceRevision
+    const unchangedActive =
+      base.activeConfigHash !== '' && base.baseConfigFromRouter && dslSource === base.savedSource
     set({ loading: true })
     try {
-      const result: CompileResult = await dslCompiler.compile(dslSource)
+      const result: CompileResult = unchangedActive
+        ? await dslCompiler.activeCompiled(editorRequests.signal)
+        : await dslCompiler.compile(dslSource)
 
       if (requestId !== compileRequestId || revision !== sourceRevision) return
       const compiledYaml = result.yaml || ''
@@ -137,7 +144,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
         yamlOutput: compiledYaml,
         crdOutput: result.crd || '',
         diagnostics: result.diagnostics || [],
-        ast: result.ast || null,
+        ast: unchangedActive ? get().ast : result.ast || null,
         compileError: result.error || null,
         dirty: false,
         lastCompileAt: Date.now(),
@@ -145,7 +152,11 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       })
       if (compiledYaml) {
         const requestId = ++renderedYamlRequestId
-        void renderCanonicalYaml(compiledYaml, dslSource, base, editorRequests.signal)
+        // The unchanged active configuration is its own full YAML.
+        const rendered = unchangedActive
+          ? dslCompiler.activeYaml(editorRequests.signal)
+          : renderCanonicalYaml(compiledYaml, dslSource, base, editorRequests.signal)
+        void rendered
           .then((renderedYamlOutput) => {
             if (requestId !== renderedYamlRequestId || get().yamlOutput !== compiledYaml) return
             set({ renderedYamlOutput })
@@ -296,6 +307,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       diagnostics: [],
       compileError: null,
       baseConfigYaml: '',
+      activeConfigHash: '',
       renderedYamlOutput: '',
     })
     // Trigger validation after load
@@ -325,6 +337,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       compileError: null,
       baseConfigYaml: yaml,
       baseConfigFromRouter: fromRouter,
+      activeConfigHash: '',
       renderedYamlOutput: yaml,
     })
     const state = get()
@@ -337,18 +350,30 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
     const { compilerReady } = get()
     if (!compilerReady) throw new Error('Compiler not ready')
 
+    // The server decompiles and parses the active configuration, so opening
+    // it sends nothing from the browser, however large it is.
     const revision = sourceRevision
-    const resp = await fetch('/api/router/config/yaml', { signal: editorRequests.signal })
-    if (!resp.ok) {
-      throw new Error(`Failed to fetch config: HTTP ${resp.status}`)
-    }
-    const yaml = await resp.text()
-    if (!yaml.trim()) {
-      throw new Error('Router config is empty')
-    }
-    if (revision !== sourceRevision)
+    const requestId = ++importRequestId
+    const view = await dslCompiler.active(editorRequests.signal)
+    if (requestId !== importRequestId || revision !== sourceRevision)
       throw new Error('The draft changed while loading. Load again to replace it.')
-    await get().importYaml(yaml, true)
+    if (view.error) throw new Error(view.error)
+    if (!view.dsl.trim()) throw new Error('Router config is empty')
+    set({
+      dslSource: view.dsl,
+      dirty: false,
+      savedSource: view.dsl,
+      diagnostics: view.diagnostics || [],
+      symbols: view.symbols || null,
+      ast: view.ast || null,
+      compileError: null,
+      baseConfigYaml: '',
+      baseConfigFromRouter: true,
+      activeConfigHash: view.source.hash,
+      renderedYamlOutput: '',
+      yamlOutput: '',
+      crdOutput: '',
+    })
   },
 
   // --- Visual Builder mutations (Phase 2) ---

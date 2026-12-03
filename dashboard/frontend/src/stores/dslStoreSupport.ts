@@ -20,6 +20,7 @@ export const initialDSLState: DSLState = {
   ast: null,
   baseConfigYaml: '',
   baseConfigFromRouter: false,
+  activeConfigHash: '',
   compilerReady: false,
   compilerError: null,
   loading: false,

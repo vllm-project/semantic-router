@@ -10,6 +10,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { canDeployConfig } from '@/utils/accessControl'
 import {
   Alert,
+  Badge,
   Button,
   IconTile,
   PageContainer,
@@ -271,10 +272,7 @@ const BuilderPage: React.FC = () => {
       setConfigLoadError(null)
       try {
         await loadFromRouter()
-        if (!cancelled) {
-          await compile()
-          autoLoaded.current = true
-        }
+        if (!cancelled) autoLoaded.current = true
       } catch (error) {
         if (!cancelled) setConfigLoadError(`Failed to load router config: ${errorMessage(error)}`)
       } finally {
@@ -286,7 +284,7 @@ const BuilderPage: React.FC = () => {
     return () => {
       cancelled = true
     }
-  }, [compilerReady, readonlyLoading, dslSource, loadFromRouter, compile])
+  }, [compilerReady, readonlyLoading, dslSource, loadFromRouter])
 
   React.useEffect(() => {
     setCheckedAt(Date.now())
@@ -680,6 +678,7 @@ const BuilderPage: React.FC = () => {
         onDelete={deleteEntity}
         onShowSource={showSource}
         onBack={showOverview}
+        readOnly={serverReadonly}
       />
     ) : busyLoading && !ast ? (
       <OverviewSkeleton />
@@ -690,7 +689,7 @@ const BuilderPage: React.FC = () => {
         entities={entities}
         errors={errorCount}
         warnings={warningCount}
-        readOnly={false}
+        readOnly={serverReadonly}
         onSelect={openEntity}
         onAdd={startAdd}
         onShowProblems={() => setShowProblems(true)}
@@ -704,8 +703,21 @@ const BuilderPage: React.FC = () => {
         <PageHeader
           className="mb-5"
           icon={<IconTile icon={Braces} tone="violet" size="lg" />}
-          title="Config editor"
-          description="Edit routing as code or with forms, validate it with the compiler and deploy it as a new version."
+          title={
+            <span className="inline-flex items-center gap-2">
+              Config editor
+              {serverReadonly ? (
+                <Badge tone="warning" dot>
+                  Read-only
+                </Badge>
+              ) : null}
+            </span>
+          }
+          description={
+            serverReadonly
+              ? 'This Router configuration is managed elsewhere. Browse, search and validate it here; editing and deploying are off.'
+              : 'Edit routing as code or with forms, validate it with the compiler and deploy it as a new version.'
+          }
           actions={
             <>
               <Button
@@ -765,6 +777,7 @@ const BuilderPage: React.FC = () => {
             onToggleProblems={() => setShowProblems((current) => !current)}
             onToggleGuide={() => setGuideOpen((current) => !current)}
             onReloadFromRouter={() => void reloadFromRouter()}
+            readOnly={serverReadonly}
             onCopyDsl={() => {
               void navigator.clipboard?.writeText(dslSource)
               toast.success('DSL copied')
@@ -819,7 +832,7 @@ const BuilderPage: React.FC = () => {
                 }}
                 onGlobal={showGlobal}
                 onSelect={openEntity}
-                onAdd={startAdd}
+                onAdd={serverReadonly ? undefined : startAdd}
               />
             </aside>
 
@@ -856,6 +869,7 @@ const BuilderPage: React.FC = () => {
                     ref={codePane}
                     value={dslSource}
                     diagnostics={diagnostics}
+                    readOnly={serverReadonly}
                     onChange={setDslSource}
                     onCursor={setCursor}
                     onCompile={() => void runCompile()}
