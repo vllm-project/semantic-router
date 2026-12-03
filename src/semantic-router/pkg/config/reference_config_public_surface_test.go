@@ -267,11 +267,14 @@ func assertReferenceConfigDecisionCoverage(t testingT, decisions []interface{}) 
 		reflect.TypeOf(CandidateIterationConfig{}),
 		"recipes[default].decisions[].candidateIterations",
 	)
+	// A rung places a model on a decision's modelRefs ladder; an iteration's
+	// models take none.
 	assertSliceUnionCoversStructFields(
 		t,
 		collectNestedSliceItems(t, candidateIterations, "models", "recipes[default].decisions[].candidateIterations"),
 		reflect.TypeOf(ModelRef{}),
 		"recipes[default].decisions[].candidateIterations[].models",
+		"rung",
 	)
 	assertSliceUnionCoversStructFields(
 		t,

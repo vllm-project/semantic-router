@@ -1896,7 +1896,8 @@ class DecisionRetention(BaseModel):
 
     Mirrors the Go-side `config.DecisionRetention`: drop suppresses response
     cache, memory and Responses-object writes; ttl_turns bounds cache entries;
-    keep_current_model and prefer_prefix_retention are retention hints.
+    keep_current_model and move route from the model protection holds;
+    prefer_prefix_retention is a retention hint.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1905,12 +1906,19 @@ class DecisionRetention(BaseModel):
     ttl_turns: Optional[int] = Field(default=None, ge=0)
     keep_current_model: Optional[StrictBool] = None
     prefer_prefix_retention: Optional[StrictBool] = None
+    # Routes from the model protection holds along the decision's modelRefs rungs.
+    move: Optional[Literal["up", "down", "keep"]] = None
 
     @model_validator(mode="after")
     def reject_drop_with_ttl(self):
         if self.drop and self.ttl_turns:
             raise ValueError(
                 f"retention: drop=true conflicts with ttl_turns={self.ttl_turns}"
+            )
+        if self.move and self.keep_current_model:
+            raise ValueError(
+                "retention: keep_current_model and move both route from the model "
+                "protection holds; use move: keep"
             )
         return self
 

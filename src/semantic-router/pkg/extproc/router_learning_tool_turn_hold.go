@@ -159,18 +159,15 @@ func (r *OpenAIRouter) applyToolTurnHold(
 }
 
 // selectHeldCandidate selects the held model among the decision's eligible
-// candidates, which stay its fallbacks, through Router Learning like any
-// selection, and records the hold as protection's action. A held model that
-// can no longer serve the request fails closed, as an ownership lock does.
+// candidates, which stay its fallbacks, and records the hold as protection's
+// action. A held model that can no longer serve the request fails closed, as
+// an ownership lock does.
 func (r *OpenAIRouter) selectHeldCandidate(
 	selCtx *selection.SelectionContext,
 	hold *toolTurnHold,
 	ctx *RequestContext,
 ) (*config.ModelRef, string, error) {
-	ctx.VSRSelectedCandidate = nil
-	ctx.VSRSelectionTrace = nil
-	ctx.dispatchSelection = nil
-	ctx.pendingSessionDecision = nil
+	resetPinnedSelection(ctx)
 	filtered, err := r.capabilityEligibleSelectionContext(selCtx, nil, ctx)
 	if err != nil {
 		return nil, selectionMethodHoldDecision, err
@@ -179,39 +176,65 @@ func (r *OpenAIRouter) selectHeldCandidate(
 	if listed == nil {
 		return nil, selectionMethodHoldDecision, fmt.Errorf("%w: held model %q cannot serve this tool turn", selection.ErrNoEligibleCandidates, hold.candidate.Model)
 	}
-	held := *listed
+	selected, err := r.selectPinnedCandidate(filtered, *listed, "router_learning protection: tool turn holds its decision", ctx,
+		routerLearningActionHoldDecision, toolTurnHoldReason)
+	return selected, selectionMethodHoldDecision, err
+}
+
+// resetPinnedSelection clears what an earlier selection of the request left
+// before a selection that does not run the decision's algorithm.
+func resetPinnedSelection(ctx *RequestContext) {
+	ctx.VSRSelectedCandidate = nil
+	ctx.VSRSelectionTrace = nil
+	ctx.dispatchSelection = nil
+	ctx.pendingSessionDecision = nil
+}
+
+// selectPinnedCandidate selects primary, which the caller chose without the
+// decision's algorithm, through Router Learning like any selection; the
+// other candidates of filtered stay its fallbacks, in their order. The
+// caller's choice is protection's action, which Replay, x-vsr-trace and the
+// staged session decision report.
+func (r *OpenAIRouter) selectPinnedCandidate(
+	filtered *selection.SelectionContext,
+	primary config.ModelRef,
+	reasoning string,
+	ctx *RequestContext,
+	action routerLearningAction,
+	reason string,
+) (*config.ModelRef, error) {
 	base := (&selection.SelectionResult{
 		Score:      1,
 		Confidence: 1,
 		Method:     selection.MethodStatic,
 		Tier:       selection.TierSupported,
-		Reasoning:  "router_learning protection: tool turn holds its decision",
-		AllScores:  map[string]float64{held.Model: 1},
-	}).WithCandidate(held)
-	recordCtx, result, selected, _, err := r.applyRouterLearning(filtered, base, &held, ctx)
+		Reasoning:  reasoning,
+		AllScores:  map[string]float64{primary.Model: 1},
+	}).WithCandidate(primary)
+	recordCtx, result, selected, _, err := r.applyRouterLearning(filtered, base, &primary, ctx)
 	if err != nil {
-		return nil, selectionMethodHoldDecision, err
+		return nil, err
 	}
 	if ctx.VSRProgressGateError != nil {
-		return nil, selectionMethodHoldDecision, ctx.VSRProgressGateError
+		return nil, ctx.VSRProgressGateError
 	}
-	recordToolTurnHoldPolicy(ctx, r.Config.RouterLearning.Protection)
+	recordProtectionAction(ctx, r.Config.RouterLearning.Protection, action, reason)
 	ctx.VSRSelectionReasoning = boundedSelectionReasoning(result.Reasoning)
 	ctx.dispatchSelection = result
 	ctx.VSRSelectedCandidate = (&selection.SelectionResult{}).WithCandidate(*selected).SelectedCandidate
 	stageAgenticSessionDecision(recordCtx, result, selected, ctx)
-	return selected, selectionMethodHoldDecision, nil
+	return selected, nil
 }
 
-// recordToolTurnHoldPolicy records the hold as protection's action, which
-// Replay, x-vsr-trace and the staged session decision report.
-func recordToolTurnHoldPolicy(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) {
+// recordProtectionAction records an action taken outside protection's own
+// policy as protection's action.
+func recordProtectionAction(ctx *RequestContext, cfg config.RouterLearningProtectionConfig, action routerLearningAction, reason string) {
 	policy, ok := ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
 	if !ok {
-		policy = newProtectionPolicy(ctx, cfg, protectionMode(ctx), routerLearningActionHoldDecision, toolTurnHoldReason, cfg.EffectiveScope())
+		policy = newProtectionPolicy(ctx, cfg, protectionMode(ctx), action, reason, cfg.EffectiveScope())
 	}
-	policy.Action = routerLearningActionHoldDecision
-	policy.Reason = toolTurnHoldReason
+	policy.Action = action
+	policy.Reason = reason
 	ctx.VSRLearningPolicies.Set(policy)
 	ctx.VSRLearningPolicy = &policy
 }

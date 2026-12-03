@@ -46,6 +46,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
 		return r.applyToolTurnHold(hold, originalModel, signalInput, history.currentUserMessage, ctx)
 	}
+	candidates = r.applicableDecisions(ctx, candidates, signalInput.conversationFacts)
 	signals, authzErr := r.evaluateSignalsForDecision(originalModel, signalInput, history.nonUserMessages, ctx, candidates)
 	if authzErr != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr
