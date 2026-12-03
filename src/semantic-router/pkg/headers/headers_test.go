@@ -20,6 +20,7 @@ func TestWarningCodes(t *testing.T) {
 	// Assert the constants directly — a map keyed by the constant would
 	// compare each value to itself and never fail.
 	for _, tt := range []struct{ got, want string }{
+		{WarningWithheld, "tool_result_withheld"},
 		{WarningHallucination, "hallucination"},
 		{WarningUnverifiedFactual, "unverified_factual"},
 		{WarningJailbreak, "response_jailbreak"},
@@ -34,7 +35,7 @@ func TestWarningCodes(t *testing.T) {
 }
 
 func TestWarningCodesDocumentEachCode(t *testing.T) {
-	want := []string{WarningScanPartial, WarningHallucination, WarningUnverifiedFactual, WarningJailbreak, WarningGuard, WarningProtocol, WarningTruncated}
+	want := []string{WarningScanPartial, WarningWithheld, WarningHallucination, WarningUnverifiedFactual, WarningJailbreak, WarningGuard, WarningProtocol, WarningTruncated}
 	var got []string
 	for _, code := range WarningCodes() {
 		got = append(got, code.Code)

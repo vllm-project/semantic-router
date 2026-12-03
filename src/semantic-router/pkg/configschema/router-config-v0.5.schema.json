@@ -2352,6 +2352,25 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "withhold"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "configuration": {
+                "$ref": "#/$defs/WithholdPluginConfig"
+              }
+            }
+          }
         }
       ],
       "properties": {
@@ -2368,7 +2387,8 @@
             "response_guard",
             "router_replay",
             "system_prompt",
-            "tools"
+            "tools",
+            "withhold"
           ]
         },
         "configuration": {
@@ -7904,6 +7924,24 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "WithholdPluginConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/SignalRef"
+          },
+          "type": "array"
+        },
+        "notice": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "WorkflowFinalConfig": {
       "properties": {
         "model": {
@@ -8448,6 +8486,12 @@
         "display_name": "Masking",
         "description": "Replace the personal data a pii rule finds in the provider-bound request with placeholders.",
         "schema_ref": "#/$defs/MaskingPluginConfig"
+      },
+      {
+        "type": "withhold",
+        "display_name": "Withhold",
+        "description": "Replace the tool results a keyword rule matches with a fixed notice before the request is sent.",
+        "schema_ref": "#/$defs/WithholdPluginConfig"
       }
     ],
     "projections": [

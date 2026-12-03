@@ -63,6 +63,7 @@ recipes:
 | `router_replay` | Override replay capture for one route, and shadow a sampled copy to a candidate model | `global.services.router_replay` | [Router Replay](./router-replay) |
 | `response_guard` | Block or annotate an answer on the signals it is checked with | The response-stage signals its rules read | [Response Guard](./response-guard) |
 | `masking` | Replace the personal data a named `pii` rule finds in the provider-bound request with placeholders | A `pii` rule on a deployment that answers span questions | [Masking](./masking) |
+| `withhold` | Replace the tool results a keyword rule matches with a fixed notice before the request is sent | A keyword rule that reads tool results | [Withhold](./withhold) |
 
 [Content Safety](./content-safety) bundles three supported
 plugins, not an additional plugin type.

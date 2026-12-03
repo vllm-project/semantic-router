@@ -74,6 +74,8 @@ config:
       recipe: replay-second
     - model_names: ["vllm-sr/replay-tool-results"]
       recipe: replay-tool-results
+    - model_names: ["vllm-sr/replay-withhold"]
+      recipe: replay-withhold
     - model_names: ["vllm-sr/shadow-multi"]
       recipe: shadow-multi
     - model_names: ["vllm-sr/shadow-multi-failure"]
@@ -180,6 +182,44 @@ config:
                 capture_tool_results: true
                 max_body_bytes: 65536
                 max_tool_trace_bytes: 32
+    # Withholds a tool result that holds a cloud key (#5539) on a route that
+    # captures tool results: the record reports the withhold and stores the
+    # notice the model was sent, not the tool result.
+    - name: replay-withhold
+      strategy: priority
+      plugins:
+        - type: withhold
+          configuration:
+            enabled: true
+            rules: [{type: keyword, name: credential_cloud_keys}]
+            notice: "The router withheld this tool result because it contains a credential. Tell the user."
+      signals:
+        keywords:
+          - name: credential_cloud_keys
+            operator: OR
+            method: regex
+            case_sensitive: true
+            keywords: ['\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b']
+            input: {tool_results: true, request: false}
+      decisions:
+        - name: withhold_decision
+          priority: 1
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: openai/gpt-oss-20b
+              use_reasoning: false
+          plugins:
+            - type: router_replay
+              configuration:
+                enabled: true
+                prompt_capture: raw
+                max_records: 1000
+                capture_request_body: true
+                capture_response_body: true
+                capture_tool_results: true
+                max_body_bytes: 65536
     - name: shadow-ok
       strategy: priority
       signals: {}

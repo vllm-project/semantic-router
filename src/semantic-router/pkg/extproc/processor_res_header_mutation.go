@@ -102,6 +102,9 @@ func responseWarnings(ctx *RequestContext) string {
 	if ctx.guardOverloadAnswered {
 		warnings = append(warnings, headers.WarningGuardOverloaded)
 	}
+	if len(ctx.WithheldToolResults) > 0 {
+		warnings = append(warnings, headers.WarningWithheld)
+	}
 	value, included := formatWarnings(append(warnings, ctx.ResponseGuard.warnings()...), ctx.ProtocolDiagnostics)
 	if reported := min(ctx.protocolDiagnosticsReported, included); included > reported {
 		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:included])

@@ -90,6 +90,7 @@ export const monarchTokens: monacoNs.languages.IMonarchLanguage = {
     'response_guard',
     'prompt_cache',
     'masking',
+    'withhold',
   ],
 
   algoTypes: [
@@ -135,7 +136,7 @@ export const monarchTokens: monacoNs.languages.IMonarchLanguage = {
 
       // Plugin types
       [
-        /\b(response_cache|memory|system_prompt|header_mutation|router_replay|rag|tools|fast_response|request_params|response_guard|prompt_cache|masking)\b/,
+        /\b(response_cache|memory|system_prompt|header_mutation|router_replay|rag|tools|fast_response|request_params|response_guard|prompt_cache|masking|withhold)\b/,
         'type.plugin',
       ],
 
@@ -245,6 +246,7 @@ const PLUGIN_TYPE_SUGGESTIONS = [
   },
   { label: 'prompt_cache', detail: 'Route-local Anthropic prompt-cache marker injection' },
   { label: 'masking', detail: 'Provider-bound PII masking plugin' },
+  { label: 'withhold', detail: 'Replace tool results a keyword rule matches with a notice' },
 ]
 
 const ALGO_TYPE_SUGGESTIONS = [

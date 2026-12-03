@@ -47,6 +47,9 @@ var pluginConfigCompilers = map[string]pluginConfigCompiler{
 	"masking": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
 		return compileStrictPluginFields(c, "masking", fields, &config.MaskingPluginConfig{})
 	},
+	"withhold": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
+		return compileStrictPluginFields(c, "withhold", fields, &config.WithholdPluginConfig{})
+	},
 	"response_guard": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
 		return compileStrictPluginFields(c, "response_guard", fields, &config.ResponseGuardPluginConfig{})
 	},

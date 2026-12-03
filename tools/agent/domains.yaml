@@ -1071,11 +1071,14 @@ profiles:
       - e2e/profiles/masking/**
       - deploy/kubernetes/masking/**
       - e2e/testcases/masking_cross_protocol.go
+      - e2e/testcases/credential_withhold.go
       # The router surface this profile exists to protect, so a change to the
       # masking path cannot land without exercising it.
       - src/semantic-router/pkg/masking/**
       - src/semantic-router/pkg/config/masking_plugin.go
+      - src/semantic-router/pkg/config/withhold_plugin.go
       - src/semantic-router/pkg/extproc/req_filter_masking.go
+      - src/semantic-router/pkg/extproc/req_filter_withhold.go
       - src/semantic-router/pkg/classification/classifier_signal_application.go
   signal-routing:
     display_name: Signal Routing

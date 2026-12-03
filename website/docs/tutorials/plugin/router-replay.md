@@ -863,6 +863,7 @@ Each record's `route_diagnostics` explains the route:
 | `prepared_dispatch` | Detail responses only: a versioned receipt for the exact provider-bound body of the primary dispatch, with its wire format, SHA-256 digest and byte length, but no copy of the body. Executor calls and fallback attempts are not part of it. |
 | `final_admission` | The backend model, context window, count or bound when available, output reserve, and verdict from final admission. Request-demand snapshots continue to show estimates at each request stage. |
 | `looper` | Executor requests that keep an execution trace, such as `escalate`: bounded attempts, token and cost accounting, timings, disposition reasons and the final attempt. |
+| `tool_results_withheld`, `withheld_rules` | Requests in which the [withhold](./withhold) plugin replaced tool results: how many, and the keyword rules that matched them. Never a tool result's text. |
 | `signal_deployments` | For each answered request-stage custom System One signal with [deployment failover](../../system-one/reference/configuration#decision-deployment-fallbacks), maps `systemone:<rule>` to the deployment that answered. |
 
 - `prepared_dispatch` is derived from content, so responses without
