@@ -235,6 +235,15 @@ func TestALocalForwardCarriesAnExternalDecisionTest(t *testing.T) {
 		t.Errorf("the forward received authorization %q", got)
 	}
 
+	t.Setenv("SYNTHETIC_FORWARD_TOKEN", "synthetic-env-token")
+	fromEnv := httptest.NewRecorder()
+	DecisionModelHandlerWithConfig(emptyRuntime(t, nil).URL, configPath, DecisionForward{URL: forward.URL, TokenEnv: "SYNTHETIC_FORWARD_TOKEN"})(fromEnv,
+		asDecisionAdmin(httptest.NewRequest(http.MethodPost, "/api/decision-model/test",
+			strings.NewReader(`{"deployment":"remote-decider","request":`+syntheticDecisionRequest+`,"credential":"`+syntheticDecisionCredential+`"}`)), true))
+	if got, _ := token.Load().(string); fromEnv.Code != http.StatusOK || got != "synthetic-env-token" {
+		t.Errorf("a token from the environment: %d, the forward received %q", fromEnv.Code, got)
+	}
+
 	if err := os.Remove(tokenFile); err != nil {
 		t.Fatal(err)
 	}

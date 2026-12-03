@@ -51,12 +51,13 @@ type catalogSystemOne struct {
 // DecisionForward sends the Dashboard's tests of external decision APIs
 // through a local forward, for a host that reaches only the loopback: each
 // deployment's endpoint keeps its path and query and takes URL's scheme and
-// host, and each test carries the forward's token, read from TokenFile at
-// the test, in TokenHeader. The caller's credential still goes in the
-// deployment's own auth header.
+// host, and each test carries the forward's token in TokenHeader, read at the
+// test from TokenFile, or else from the environment variable TokenEnv names.
+// The caller's credential still goes in the deployment's own auth header.
 type DecisionForward struct {
 	URL         string
 	TokenFile   string
+	TokenEnv    string
 	TokenHeader string
 }
 
@@ -76,12 +77,17 @@ func (f DecisionForward) remote(catalog map[string]routerconfig.ModelDeployment)
 		return nil, fmt.Errorf("the decision forward URL is not an absolute URL")
 	}
 	token := ""
-	if strings.TrimSpace(f.TokenFile) != "" {
+	switch {
+	case strings.TrimSpace(f.TokenFile) != "":
 		data, readErr := os.ReadFile(f.TokenFile)
 		if readErr != nil {
 			return nil, errDecisionForwardToken
 		}
 		token = strings.TrimSpace(string(data))
+	case strings.TrimSpace(f.TokenEnv) != "":
+		if token = strings.TrimSpace(os.Getenv(strings.TrimSpace(f.TokenEnv))); token == "" {
+			return nil, errDecisionForwardToken
+		}
 	}
 	header := cmp.Or(strings.TrimSpace(f.TokenHeader), defaultDecisionForwardHeaderName)
 	routed := make(map[string]routerconfig.ModelDeployment, len(catalog))
@@ -228,7 +234,7 @@ func (t decisionModelTransport) forwardCatalog(ctx context.Context, w http.Respo
 		if forwardErr != nil {
 			message := "The decision forward is misconfigured: its URL is not an absolute URL"
 			if errors.Is(forwardErr, errDecisionForwardToken) {
-				message = "The decision forward's token file cannot be read"
+				message = "The decision forward's token is not available to the Dashboard"
 			}
 			decisionModelError(w, http.StatusServiceUnavailable, "forward_unavailable", message)
 			return
