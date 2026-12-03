@@ -339,6 +339,9 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
+	// toolTurnHold is the decision and model a tool-loop continuation reuses
+	// instead of evaluating signals (hold_decision_on_tool_turns).
+	toolTurnHold *toolTurnHold
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool

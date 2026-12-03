@@ -6279,6 +6279,9 @@
         },
         "release": {
           "$ref": "#/$defs/RouterLearningProtectionReleaseConfig"
+        },
+        "hold_decision_on_tool_turns": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,

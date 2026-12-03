@@ -4,7 +4,8 @@
 
 A decision's `retention` attribute adds bounded state-handling instructions to
 the decision. It can skip a response-cache write, shorten that write's lifetime,
-keep the current model for a session, or emit a prefix-retention hint.
+keep the current model of a conversation or session, or emit a prefix-retention
+hint.
 
 Retention is a decision attribute, not a signal, algorithm, or plugin. It
 replaces the `emits` list, whose only kind was retention; a configuration that
@@ -28,7 +29,7 @@ Use retention when a matched route needs one of these side effects:
 
 - do not write this response to the response cache
 - apply a shorter cache lifetime for this response
-- preserve the current model during a known session
+- keep the current model when the turn continues the previous one
 - tell the inference pool that prompt-prefix retention is preferred
 
 Do not use retention to match traffic, authorize a caller, redact content, or
@@ -73,7 +74,7 @@ ROUTE sensitive-turn {
 |---|---|---|
 | `drop: true` | Skips the response-cache write for the matched decision | It does not prevent a cache read earlier in the same request |
 | `ttl_turns` | Shortens the response-cache entry lifetime to at most `ttl_turns` turns, using the Router's turn-to-time mapping; a shorter `ttl_seconds` (the plugin's, else the store's) or caller `ttl` still applies, and a `0` from either still stores nothing | It is a cache TTL hint, not durable conversation retention |
-| `keep_current_model: true` | Forces the model-switch gate to stay on the known current model | It has no effect when session/current-model identity is unavailable |
+| `keep_current_model: true` | [Protection](../learning/protection) keeps the model its key holds for the conversation or session, under either scope, even when the decision lists another candidate first, and after the idle timeout or a release | It needs protection identity in `apply` mode and a held model that is one of the decision's candidates; a qualified rescue can still move it |
 | `prefer_prefix_retention: true` | Reported as `prefer_prefix` in the `retention` member of `x-vsr-trace` | The Router does not itself manage a provider's KV-cache eviction |
 
 `drop: true` and a positive `ttl_turns` cannot be set together. A decision can

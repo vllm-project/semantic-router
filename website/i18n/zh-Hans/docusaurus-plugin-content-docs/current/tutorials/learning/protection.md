@@ -139,6 +139,77 @@ protection:
 不要把释放请求头放进 Claude Code 的 `ANTHROPIC_CUSTOM_HEADERS`。该设置在启动时固定，并在每个请求上发送，于是每个请求都会请求释放。防护随后每隔 `min_user_turns_between + 1` 个用户轮次就重新决策一次，这实际上关闭了保持。
 :::
 
+### 在工具轮次保持决策 {#hold-the-decision-on-tool-turns}
+
+智能体用一串工具调用来完成一条用户指令，每个工具结果都会作为一个新请求返回。没有保持时，这些请求都会再次运行配方的信号：每个工具轮次都会就同一条指令询问决策模型，而一旦回答发生变化，循环就会在任务中途转到另一个决策。
+
+```yaml
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true   # 默认 false
+```
+
+开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
+
+- **不调用决策模型。** 该轮次的请求阶段信号和决策的算法都不会运行。决策的插件、模型的回退和响应阶段守卫照常运行。
+- **新的指令就是新的决策。** 用户消息为新的请求照常评估，其决策可以与上一个不同。
+- **可追踪。** Replay 和 `x-vsr-trace` 记录 `action=hold_decision`，原因为 `tool_loop_continuation`，路由的选择方法为 `hold_decision`。
+
+只有满足以下全部条件时，工具轮次才会被保持；其他情况照常评估：
+
+| 条件 | 目的 |
+| --- | --- |
+| 该键保持着来自同一用户轮次、为同一已认证用户做出的决策 | 一个轮次只复用它自己指令的决策，绝不复用其他键、其他轮次或其他用户的决策 |
+| 该决策仍在配方中，列出了被保持的模型，并在 `apply` 或 `bypass` 模式下选择模型 | 配置变更、路由动作或执行器算法会被重新评估 |
+| 被保持的模型能够服务该请求：其上下文窗口、能力以及配方的候选要求 | 超出模型能力的循环会被重新评估，并可转到适合它的决策 |
+| 配方决策使用的请求阶段规则都不读取工具结果（`input.tool_results`） | 针对工具输出的守卫会在每个工具轮次继续检查 |
+
+被保持轮次的信号不会运行，因此其匹配信号的请求头和 Replay 的信号字段为空；其回答也不会写入响应缓存，因为响应缓存的 PII 检查没有运行。配方的 `authz` 绑定仍会运行。
+
+### 智能体会话路由 {#agent-session-routing}
+
+对于智能体 harness，以下两个选项让每条用户指令只做一次路由决策：
+
+- `hold_decision_on_tool_turns: true` 让每条指令只询问一次决策模型，并在该指令的整个工具循环中保持模型。
+- 在续接（“continue”、“looks good”）所匹配的决策上设置 [`retention.keep_current_model: true`](../decision/retention)，会在任一范围下保持对话持有的模型。
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      turn_relation:
+        - name: continues
+          labels: [continue]
+      user_feedbacks:
+        - name: rejects
+          labels: [WRONG_ANSWER, WANT_DIFFERENT]
+    decisions:
+      - name: escalate
+        priority: 300
+        rules: {type: user_feedback, name: rejects}
+        modelRefs: [{model: strong-model}]
+      - name: keep
+        priority: 200
+        rules: {type: turn_relation, name: continues}
+        modelRefs: [{model: general-model}, {model: strong-model}]
+        retention: {keep_current_model: true}
+      - name: default
+        priority: 100
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: general-model}]
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true
+```
+
 ## 守卫 {#guards}
 
 防护有两个守卫点：
@@ -171,7 +242,7 @@ switch if proposal_gain >= switch_margin + stability_weight * switch_cost
 
 - **超出模型池：** 如果硬性锁的之前模型不在已准入的模型池中，返回 `503`，而不是转移所有权或强制使用该模型。
 - **Responses 历史**在 Router 把它展开为完整的无状态请求后就变为可迁移；仅保留的 `previous_response_id` 不会产生锁。未知的 response ID 会在历史查找时失败，早于选择。
-- **进行中的工具循环**在对话仍停留在准入该循环的决策上时会加锁。当分类转到另一个决策时，锁会释放，新决策从自己的候选中路由，追踪记录为 `decision_drift`。
+- **进行中的工具循环**在对话仍停留在准入该循环的决策上时会加锁。当分类转到另一个决策时，锁会释放，新决策从自己的候选中路由，追踪记录为 `decision_drift`。启用 [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns) 时，工具轮次不会再次分类，因此其决策不会变化。
 - **不透明的提供方状态**始终绑定在创建它的模型上。
 
 ## 缓存经济性 {#cache-economics}
@@ -389,8 +460,11 @@ x-vsr-trace: session_phase=user_turn, learning=(protection;action=hold_current;s
 | 动作 | 显示为 |
 | --- | --- |
 | `hold_current` | “保持运行模型” |
+| `hold_decision` | “保持该指令的路由” |
 | `allow_switch` | “允许切换” |
 | `rescue_switch` | “救援切换” |
 | `bypass` | “已绕过学习” |
+
+保留设置为保持当前模型的决策会记录 `hold_current`，原因为 `retention_keep_current_model`。
 
 Router Replay 存储完整的防护追踪：身份来源和哈希、受保护的模型、基础模型、提议的模型、最终模型、切换成本、缓存证据、工具循环状态、模式、范围、动作和原因。
