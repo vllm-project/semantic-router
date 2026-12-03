@@ -73,8 +73,20 @@ jobs:
           PERF_BASE_REF: ${{ inputs.base-ref || 'HEAD^' }}
         run: make perf-model-baseline PERF_BASE_REF="$PERF_BASE_REF"
 
+      - name: Upload base benchmark progress
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: performance-base-progress-${{ github.run_number }}
+          path: reports/model-baseline-progress/
+          retention-days: 30
+          if-no-files-found: warn
+
       - name: Run component benchmarks
         id: bench
+        env:
+          PERF_PROGRESS_DIR: ${{ github.workspace }}/reports/current-progress
         run: |
           set -o pipefail
           mkdir -p reports

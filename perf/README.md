@@ -85,6 +85,14 @@ classification, and long-input classification in separate Go test processes.
 Each process releases its model runtime when it exits. The current revision
 also runs the remaining component benchmarks in a separate process.
 
+CI writes a heartbeat when each model and component group starts, appends its
+output as it arrives, and records a checkpoint when the group finishes. While
+the group runs it samples available memory, load, and the kernel `oom_kill`
+counter. The base-side artifacts upload before the current-side benchmarks
+start, so a later runner disconnect still leaves the completed groups. They are
+diagnostic only: the performance gate still requires the complete benchmark
+results and comparison.
+
 ```bash
 bash perf/scripts/compare-model-baseline.sh "$BASE_REF" reports
 cd perf
