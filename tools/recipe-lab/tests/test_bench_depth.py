@@ -58,7 +58,10 @@ def study(tmp_path, monkeypatch):
             "config_hash": runtime,
             "request": {
                 "effective_body": {
-                    **(state.get("lower_request", {}) if case == "lower" else {}),
+                    **(
+                        state.get("case_requests", {}).get(case)
+                        or (state.get("lower_request", {}) if case == "lower" else {})
+                    ),
                     **({"parallel_tool_calls": False} if case == "tool-case" else {}),
                     "messages": [
                         {
@@ -82,7 +85,9 @@ def study(tmp_path, monkeypatch):
             "target_id": target,
             "status": "completed",
             "correct": (
-                target == "parent" or case == "lower" or state["fast_solves_guard"]
+                target == "parent"
+                or case in state.get("fast_solved", {"lower"})
+                or state["fast_solves_guard"]
             ),
             "latency_s": 4 if target == "parent" else 2,
         }
@@ -134,8 +139,9 @@ def study(tmp_path, monkeypatch):
             "selected_model": DEPTH_STRONG,
             "decision_result": {"decision_name": "reasoning"},
             "signal_values": {
-                "systemone:depth": (
-                    0.66 if body["messages"][0]["content"] == "lower" else 0.90
+                "systemone:depth": state.get("scores", {}).get(
+                    body["messages"][0]["content"],
+                    0.66 if body["messages"][0]["content"] == "lower" else 0.90,
                 )
             },
             "eval_trace": [
@@ -240,7 +246,31 @@ def test_successful_direct_backend_must_also_be_eligible_in_sr(
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "keep-parent" and not dest.exists()
     lower = next(r for r in result["observations"] if r["case"] == "lower")
-    assert lower["role"] == "skip" and reason in lower["reason"]
+    assert lower["role"] == "protect" and reason in lower["reason"]
+
+
+def test_fast_ineligible_case_between_cutoffs_stays_protected(study, capsys):
+    args, state, manifest, dest = study
+    manifest["cases"] = [{"id": "movable"}, {"id": "ineligible"}, {"id": "guarded"}]
+    state["scores"] = {"movable": 0.62, "ineligible": 0.75, "guarded": 0.90}
+    state["fast_solved"] = {"movable"}
+    state["case_requests"] = {
+        "ineligible": {
+            "tools": [{"type": "function", "function": {"name": "read_status"}}]
+        }
+    }
+    assert cli.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "proposed"
+    # 0.75 sits between the old cutoff and the boundary movable/guarded
+    # alone would propose: the known-ineligible case caps the move at 0.685
+    # instead of 0.76, so it stays on the strong lane.
+    assert result["after"] == (0.62 + 0.75) / 2
+    roles = {r["case"]: r for r in result["observations"]}
+    assert roles["movable"]["role"] == "move"
+    assert roles["ineligible"]["role"] == "protect"
+    assert "tools capability" in roles["ineligible"]["reason"]
+    assert roles["guarded"]["role"] == "protect"
 
 
 @pytest.mark.parametrize(
