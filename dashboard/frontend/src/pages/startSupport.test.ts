@@ -318,3 +318,22 @@ describe('buildStartChecklist', () => {
     expect(degraded[2]).toMatchObject({ state: 'todo', detail: 'vela3-turbo · Degraded capacity' })
   })
 })
+
+describe('the decision model step', () => {
+  it('counts an external decision API as deployed once its calls answer', () => {
+    const step = (label: string) =>
+      buildStartChecklist({
+        status: null,
+        statusFailed: false,
+        config: null,
+        replay: { state: 'loading', count: 0 },
+        decisionModel: { model: 'synthetic-decider', label },
+      }).find((item) => item.id === 'decision-model')
+    expect(step('Answering')).toMatchObject({
+      state: 'done',
+      detail: 'synthetic-decider answers as an external API',
+    })
+    expect(step('External API')).toMatchObject({ state: 'todo' })
+    expect(step('Ready')).toMatchObject({ state: 'done' })
+  })
+})

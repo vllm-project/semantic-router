@@ -61,6 +61,8 @@ import {
 } from '../generated/vsrHeaders'
 import { useDashboardObservation } from '../utils/useDashboardObservation'
 import { decisionModelHealth } from './dashboardRouterIntelligenceSupport'
+import { configuredDecisionTransport } from './decisionModelSupport'
+import { useDecisionObservations } from './useDecisionObservations'
 import type { ModelRuntimeInventory } from './decisionModelManagement'
 import { formatLatency, timeAgo } from './insightsDisplayFormat'
 import { HarnessLogo } from './InsightsHarness.tsx'
@@ -710,6 +712,9 @@ function listenerApis(listeners: unknown, name?: string): string {
 
 export default function GetStartedPage() {
   const data = useGetStartedData()
+  const decisionObservations = useDecisionObservations(
+    configuredDecisionTransport(data.config).provider === 'systemone',
+  )
   const inventory = useDashboardObservation<ModelRuntimeInventory>(
     '/api/router/api/v1/inventory/model-runtime',
   )
@@ -789,7 +794,12 @@ export default function GetStartedPage() {
     config: data.config,
     replay: data.replay,
     decisionModel: data.config
-      ? decisionModelHealth(data.config, inventory.data, data.status?.models)
+      ? decisionModelHealth(
+          data.config,
+          inventory.data,
+          data.status?.models,
+          decisionObservations.data,
+        )
       : null,
   }).map((step) => (step.id === 'first-request' ? { ...step, to: '/observe/requests' } : step))
   const firstRequestSeen = data.replay.state === 'ready' && data.replay.count > 0
