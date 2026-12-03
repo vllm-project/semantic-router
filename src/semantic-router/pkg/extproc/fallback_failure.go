@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -162,6 +163,24 @@ func (r *OpenAIRouter) noteLengthRefusal(
 		"window":     window,
 		"from_body":  len(body) > 0,
 	})
+}
+
+// noteEscalationFailure marks a failed answer to a request that moved up its
+// ladder, which falls back to the rest of its target rung whatever statuses
+// the policy lists: a server error, or an error reply with an empty body, as
+// a gateway's top model may give. Refusals of the caller's own credential or
+// rate stay where the policy puts them.
+func noteEscalationFailure(ctx *RequestContext, attempt *fallback.AttemptOutcome, body []byte) {
+	if !ctx.escalates() || attempt.StatusCode < http.StatusBadRequest {
+		return
+	}
+	switch attempt.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+		return
+	}
+	if attempt.StatusCode >= http.StatusInternalServerError || len(bytes.TrimSpace(body)) == 0 {
+		attempt.EscalationFailure = true
+	}
 }
 
 // refusedForLength reads a refusal for length from the error body, or, when

@@ -174,6 +174,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *e
 
 	source, _ := responseWireFormats(ctx)
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
+	noteEscalationFailure(ctx, &primaryOutcome, body)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
 	if !evalResult.CanFallback {
 		logging.ComponentDebugEvent("extproc", "fallback_not_allowed", map[string]interface{}{
@@ -366,6 +367,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		attemptOutcome.ErrorMessage = string(resBody)
 		if callErr == nil {
 			r.noteLengthRefusal(ctx, &attemptOutcome, dispatch.targetFormat, resBody)
+			noteEscalationFailure(ctx, &attemptOutcome, resBody)
 		}
 		ctx.fallbackLastFailure = failedCandidateAttempt(dispatch, statusCode, resBody, callErr)
 		evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, attemptOutcome, commit)

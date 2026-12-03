@@ -230,3 +230,13 @@ func (r *OpenAIRouter) selectRungCandidate(
 		move.action(), protectionReasonRetentionMove)
 	return selected, selectionMethodRetentionMove, err
 }
+
+// escalates reports whether a retention move took the request up its ladder,
+// to a higher rung.
+func (ctx *RequestContext) escalates() bool {
+	if ctx == nil {
+		return false
+	}
+	move, moved := ctx.retentionMoves[ctx.VSRSelectedDecisionName]
+	return moved && move.to > move.from
+}
