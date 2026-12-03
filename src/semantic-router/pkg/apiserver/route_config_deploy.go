@@ -96,7 +96,10 @@ type configHashResponse struct {
 	GeneratedRuntimeHash string `json:"generated_runtime_hash"`
 	ActiveRuntimeHash    string `json:"active_runtime_hash,omitempty"`
 	// ActiveVersion is the version of the configuration snapshot that serves.
-	ActiveVersion    uint64                    `json:"active_version,omitempty"`
+	ActiveVersion uint64 `json:"active_version,omitempty"`
+	// ActiveTag is the operator-chosen tag of the document that serves,
+	// when it sets one.
+	ActiveTag        string                    `json:"active_tag,omitempty"`
 	ActivationStatus string                    `json:"activation_status"`
 	Activation       *configActivationResponse `json:"activation,omitempty"`
 	// LastRejection is the most recent rejected update, if any.
@@ -578,7 +581,8 @@ func (s *ClassificationAPIServer) handleConfigHash(w http.ResponseWriter, _ *htt
 		return
 	}
 
-	activeHash := s.activeConfigDocumentHash()
+	active := s.activeConfigIdentity()
+	activeHash := active.hash
 	status := s.configActivationStatus(runtimeHash, activeHash)
 	if kubernetesTarget && status != "active" {
 		// A mismatch here can never resolve by polling: the ConfigMap write
@@ -589,7 +593,8 @@ func (s *ClassificationAPIServer) handleConfigHash(w http.ResponseWriter, _ *htt
 		SourceConfigHash:     sourceHash,
 		GeneratedRuntimeHash: runtimeHash,
 		ActiveRuntimeHash:    activeHash,
-		ActiveVersion:        s.activeConfigVersion(activeHash),
+		ActiveVersion:        active.version,
+		ActiveTag:            active.tag,
 		ActivationStatus:     status,
 		Activation:           s.configActivation(runtimeHash),
 		LastRejection:        s.lastConfigRejection(),

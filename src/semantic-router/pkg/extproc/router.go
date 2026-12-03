@@ -130,6 +130,9 @@ type OpenAIRouter struct {
 	// configVersion is the version of the configuration snapshot this router
 	// serves, 0 when it serves without the lifecycle.
 	configVersion atomic.Uint64
+	// configTag is the operator-chosen tag (top-level tag) of the
+	// document that snapshot was compiled from, "" when it sets none.
+	configTag atomic.Value
 	// extensions holds the decoded payloads of extension plugins by their
 	// configuration, so a generation decodes each one once.
 	extensions              sync.Map
