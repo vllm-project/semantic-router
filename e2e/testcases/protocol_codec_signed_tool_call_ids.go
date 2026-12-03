@@ -16,7 +16,7 @@ import (
 
 func init() {
 	pkgtestcases.Register("protocol-codec-signed-tool-call-ids", pkgtestcases.TestCase{
-		Description: "A gateway that carries a thought signature in a 441-character tool-call id gets it back: Chat, Responses and Messages clients, buffered and streamed, receive a short id, send it back with the call's result, and the gateway receives its own id; an id the Router never gave goes as sent and the gateway refuses it",
+		Description: "A gateway that carries a thought signature in a tool-call id of 441 or 4,101 characters gets it back: Chat, Responses and Messages clients, buffered and streamed, receive a short id, send it back with the call's result, and the gateway receives its own id; an id the Router never gave goes as sent and the gateway refuses it",
 		Tags:        []string{"protocol-codec", "response-api", "streaming", "tools"},
 		Fn:          testSignedToolCallIDs,
 	})
@@ -24,23 +24,28 @@ func init() {
 
 // The provider simulator's signed tool-call fixture
 // (tools/test/services/provider-mocker): its tool call's id carries a
-// signature, and a later request with any other id gets the gateway's 400.
+// signature, longer with the long-signature marker, and a later request with
+// any other id gets the gateway's 400.
 const (
 	signedToolCallMarker    = "__mock_signed_tool_call__"
+	longSignatureMarker     = "__mock_long_signature__"
 	signedToolCallAnswer    = "signature verified"
 	signedToolCallSignature = "CiQBjz1rX"
 	signedToolCallRefusal   = "missing a thought_signature"
 )
 
 var (
-	signedToolCallID   = "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 28)[:434] + "=="
+	signedToolCallIDs = []struct{ markers, id string }{
+		{signedToolCallMarker, "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 28)[:434] + "=="},
+		{signedToolCallMarker + " " + longSignatureMarker, "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 256)[:4094] + "=="},
+	}
 	shortToolCallIDRef = regexp.MustCompile(`"(?:id|call_id)":\s*"((?:call|toolu)_[0-9a-f]{24})"`)
 )
 
-// rewrittenToolCallID is the signed id as a harness that keeps ids within
-// its own limits rewrites it.
-func rewrittenToolCallID() string {
-	rewritten := regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllString(signedToolCallID, "_")
+// rewrittenToolCallID is a signed id as a harness that keeps ids within its
+// own limits rewrites it.
+func rewrittenToolCallID(signed string) string {
+	rewritten := regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllString(signed, "_")
 	return rewritten[:64]
 }
 
@@ -50,8 +55,8 @@ type signedToolCallClient struct {
 	followUp func(stream bool, id string) map[string]any
 }
 
-func signedToolCallClients() []signedToolCallClient {
-	prompt := "Price the deal. " + signedToolCallMarker
+func signedToolCallClients(markers string) []signedToolCallClient {
+	prompt := "Price the deal. " + markers
 	return []signedToolCallClient{
 		{
 			path: "/v1/chat/completions",
@@ -130,46 +135,60 @@ func testSignedToolCallIDs(ctx context.Context, client *kubernetes.Clientset, op
 	defer session.Close()
 
 	var seen []string
-	for _, protocol := range signedToolCallClients() {
-		for _, stream := range []bool{false, true} {
-			name := fmt.Sprintf("%s stream=%t", protocol.path, stream)
-			headers := map[string]string{"x-vsr-session-id": fmt.Sprintf("signed-tool-call-%d", time.Now().UnixNano())}
-			first, err := sendProtocolMatrixRaw(ctx, session, protocol.path, protocol.first(stream), stream, headers)
-			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+	for _, signed := range signedToolCallIDs {
+		for _, protocol := range signedToolCallClients(signed.markers) {
+			for _, stream := range []bool{false, true} {
+				name := fmt.Sprintf("%s stream=%t id=%d", protocol.path, stream, len(signed.id))
+				short, err := checkSignedToolCallID(ctx, session, protocol, stream, signed.id)
+				if err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+				seen = append(seen, name+" "+short)
 			}
-			if first.StatusCode != http.StatusOK {
-				return fmt.Errorf("%s: first turn returned HTTP %d: %s", name, first.StatusCode, truncateString(string(first.Body), 300))
-			}
-			if strings.Contains(string(first.Body), signedToolCallSignature) {
-				return fmt.Errorf("%s: the client received the signed id: %s", name, truncateString(string(first.Body), 300))
-			}
-			match := shortToolCallIDRef.FindSubmatch(first.Body)
-			if match == nil {
-				return fmt.Errorf("%s: no short tool-call id in the reply: %s", name, truncateString(string(first.Body), 500))
-			}
-			short := string(match[1])
-
-			kept, err := sendProtocolMatrixRaw(ctx, session, protocol.path, protocol.followUp(stream, short), stream, headers)
-			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-			if kept.StatusCode != http.StatusOK || !strings.Contains(string(kept.Body), signedToolCallAnswer) {
-				return fmt.Errorf("%s: the follow-up with %s returned HTTP %d: %s", name, short, kept.StatusCode, truncateString(string(kept.Body), 400))
-			}
-
-			rewritten, err := sendProtocolMatrixRaw(ctx, session, protocol.path, protocol.followUp(stream, rewrittenToolCallID()), stream, headers)
-			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-			if rewritten.StatusCode != http.StatusBadRequest || !strings.Contains(string(rewritten.Body), signedToolCallRefusal) {
-				return fmt.Errorf("%s: a rewritten id returned HTTP %d, want the gateway's 400: %s", name, rewritten.StatusCode, truncateString(string(rewritten.Body), 400))
-			}
-			seen = append(seen, name+" "+short)
 		}
 	}
 	if opts.SetDetails != nil {
 		opts.SetDetails(map[string]any{"short_ids": seen})
 	}
 	return nil
+}
+
+// checkSignedToolCallID runs one conversation of a session: the first turn
+// gives the client a short id for the signed one, the follow-up with that id
+// reaches the gateway with the signed id, and a rewritten id still gets the
+// gateway's 400. It returns the short id.
+func checkSignedToolCallID(ctx context.Context, session *fixtures.ServiceSession, protocol signedToolCallClient, stream bool, signed string) (string, error) {
+	headers := map[string]string{"x-vsr-session-id": fmt.Sprintf("signed-tool-call-%d", time.Now().UnixNano())}
+	first, err := sendProtocolMatrixRaw(ctx, session, protocol.path, protocol.first(stream), stream, headers)
+	if err != nil {
+		return "", err
+	}
+	if first.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("first turn returned HTTP %d: %s", first.StatusCode, truncateString(string(first.Body), 300))
+	}
+	if strings.Contains(string(first.Body), signedToolCallSignature) {
+		return "", fmt.Errorf("the client received the signed id: %s", truncateString(string(first.Body), 300))
+	}
+	match := shortToolCallIDRef.FindSubmatch(first.Body)
+	if match == nil {
+		return "", fmt.Errorf("no short tool-call id in the reply: %s", truncateString(string(first.Body), 500))
+	}
+	short := string(match[1])
+
+	kept, err := sendProtocolMatrixRaw(ctx, session, protocol.path, protocol.followUp(stream, short), stream, headers)
+	if err != nil {
+		return "", err
+	}
+	if kept.StatusCode != http.StatusOK || !strings.Contains(string(kept.Body), signedToolCallAnswer) {
+		return "", fmt.Errorf("the follow-up with %s returned HTTP %d: %s", short, kept.StatusCode, truncateString(string(kept.Body), 400))
+	}
+
+	rewritten, err := sendProtocolMatrixRaw(ctx, session, protocol.path, protocol.followUp(stream, rewrittenToolCallID(signed)), stream, headers)
+	if err != nil {
+		return "", err
+	}
+	if rewritten.StatusCode != http.StatusBadRequest || !strings.Contains(string(rewritten.Body), signedToolCallRefusal) {
+		return "", fmt.Errorf("a rewritten id returned HTTP %d, want the gateway's 400: %s", rewritten.StatusCode, truncateString(string(rewritten.Body), 400))
+	}
+	return short, nil
 }

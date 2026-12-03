@@ -5,16 +5,23 @@ import httpx
 import pytest
 from provider_mocker.app import create_app
 from provider_mocker.settings import Settings
-from provider_mocker.signed_tool_call_fixture import ANSWER, MARKER, SIGNED_ID
+from provider_mocker.signed_tool_call_fixture import (
+    ANSWER,
+    LONG_MARKER,
+    LONG_SIGNED_ID,
+    MARKER,
+    SIGNED_ID,
+)
 
 TOOLS = [
     {"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}
 ]
+VARIANTS = [(MARKER, SIGNED_ID), (f"{MARKER} {LONG_MARKER}", LONG_SIGNED_ID)]
 
 
-def follow_up(call_id: str) -> list[dict]:
+def follow_up(markers: str, call_id: str) -> list[dict]:
     return [
-        {"role": "user", "content": f"Price the deal. {MARKER}"},
+        {"role": "user", "content": f"Price the deal. {markers}"},
         {
             "role": "assistant",
             "content": None,
@@ -30,10 +37,17 @@ def follow_up(call_id: str) -> list[dict]:
     ]
 
 
-@pytest.mark.parametrize("streamed", [False, True])
-async def test_only_the_signed_id_carries_the_call_back(streamed):
+def test_the_signed_ids_have_the_gateways_shape():
     assert len(SIGNED_ID) == 441
-    assert {"+", "/", "="} <= set(SIGNED_ID)
+    assert len(LONG_SIGNED_ID) == 4101
+    for signed in (SIGNED_ID, LONG_SIGNED_ID):
+        assert signed.startswith("call_")
+        assert {"+", "/", "="} <= set(signed)
+
+
+@pytest.mark.parametrize(("markers", "signed"), VARIANTS)
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_only_the_signed_id_carries_the_call_back(streamed, markers, signed):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(Settings())),
         base_url="http://fixture",
@@ -44,11 +58,11 @@ async def test_only_the_signed_id_carries_the_call_back(streamed):
                 "model": "m",
                 "tools": TOOLS,
                 "stream": streamed,
-                "messages": [{"role": "user", "content": f"Price the deal. {MARKER}"}],
+                "messages": [{"role": "user", "content": f"Price the deal. {markers}"}],
             },
         )
         assert first.status_code == 200
-        assert SIGNED_ID in first.text
+        assert signed in first.text
 
         kept = await client.post(
             "/v1/chat/completions",
@@ -56,7 +70,7 @@ async def test_only_the_signed_id_carries_the_call_back(streamed):
                 "model": "m",
                 "tools": TOOLS,
                 "stream": streamed,
-                "messages": follow_up(SIGNED_ID),
+                "messages": follow_up(markers, signed),
             },
         )
         assert kept.status_code == 200
@@ -68,7 +82,7 @@ async def test_only_the_signed_id_carries_the_call_back(streamed):
                 "model": "m",
                 "tools": TOOLS,
                 "stream": streamed,
-                "messages": follow_up(SIGNED_ID[:64]),
+                "messages": follow_up(markers, signed[:64]),
             },
         )
         assert rewritten.status_code == 400

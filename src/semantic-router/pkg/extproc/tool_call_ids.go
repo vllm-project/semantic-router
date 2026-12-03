@@ -20,9 +20,10 @@ import (
 const (
 	// toolCallIDMaxLength is the longest provider id a client receives as is.
 	toolCallIDMaxLength = 64
-	// toolCallIDStoreLimit bounds the ids kept across all sessions; the least
-	// recently used go first.
+	// toolCallIDStoreLimit and toolCallIDStoreBytes bound the ids kept across
+	// all sessions, by count and by size; the least recently used go first.
 	toolCallIDStoreLimit = 1 << 16
+	toolCallIDStoreBytes = 64 << 20
 	// toolCallIDTTLWithoutIdleTimeout keeps ids of sessions that never idle
 	// out, as protection with idle_timeout_seconds: 0 holds them.
 	toolCallIDTTLWithoutIdleTimeout = 24 * time.Hour
@@ -67,6 +68,10 @@ type toolCallIDEntry struct {
 	expires  time.Time
 }
 
+func (entry *toolCallIDEntry) size() int {
+	return len(entry.key.scope) + len(entry.key.id) + len(entry.original) + len(entry.model)
+}
+
 // toolCallIDStore keeps the provider ids clients hold in short form, per
 // session, for as long as the session stays in use.
 type toolCallIDStore struct {
@@ -74,18 +79,20 @@ type toolCallIDStore struct {
 	entries map[toolCallIDKey]*list.Element
 	order   *list.List // front: most recently used
 	limit   int
+	budget  int // bytes
+	bytes   int
 }
 
-func newToolCallIDStore(limit int) *toolCallIDStore {
-	return &toolCallIDStore{entries: make(map[toolCallIDKey]*list.Element), order: list.New(), limit: limit}
+func newToolCallIDStore(limit, budget int) *toolCallIDStore {
+	return &toolCallIDStore{entries: make(map[toolCallIDKey]*list.Element), order: list.New(), limit: limit, budget: budget}
 }
 
 // routerToolCallIDs is process memory, as Router session state is without a
 // shared state store.
-var routerToolCallIDs = newToolCallIDStore(toolCallIDStoreLimit)
+var routerToolCallIDs = newToolCallIDStore(toolCallIDStoreLimit, toolCallIDStoreBytes)
 
 func resetToolCallIDsForTesting() {
-	routerToolCallIDs = newToolCallIDStore(toolCallIDStoreLimit)
+	routerToolCallIDs = newToolCallIDStore(toolCallIDStoreLimit, toolCallIDStoreBytes)
 }
 
 func (store *toolCallIDStore) put(key toolCallIDKey, original, model string, ttl time.Duration, now time.Time) {
@@ -93,12 +100,16 @@ func (store *toolCallIDStore) put(key toolCallIDKey, original, model string, ttl
 	defer store.mu.Unlock()
 	if element, ok := store.entries[key]; ok {
 		entry := element.Value.(*toolCallIDEntry)
+		store.bytes -= entry.size()
 		entry.original, entry.model, entry.expires = original, model, now.Add(ttl)
+		store.bytes += entry.size()
 		store.order.MoveToFront(element)
-		return
+	} else {
+		entry := &toolCallIDEntry{key: key, original: original, model: model, expires: now.Add(ttl)}
+		store.entries[key] = store.order.PushFront(entry)
+		store.bytes += entry.size()
 	}
-	store.entries[key] = store.order.PushFront(&toolCallIDEntry{key: key, original: original, model: model, expires: now.Add(ttl)})
-	for store.order.Len() > store.limit {
+	for store.order.Len() > store.limit || store.bytes > store.budget {
 		store.remove(store.order.Back())
 	}
 	for oldest := store.order.Back(); oldest != nil && oldest.Value.(*toolCallIDEntry).expires.Before(now); oldest = store.order.Back() {
@@ -126,7 +137,9 @@ func (store *toolCallIDStore) get(key toolCallIDKey, ttl time.Duration, now time
 }
 
 func (store *toolCallIDStore) remove(element *list.Element) {
-	delete(store.entries, element.Value.(*toolCallIDEntry).key)
+	entry := element.Value.(*toolCallIDEntry)
+	delete(store.entries, entry.key)
+	store.bytes -= entry.size()
 	store.order.Remove(element)
 }
 

@@ -85,10 +85,10 @@ SSE (`__mock_incomplete_stream__`), a Chat stream held after its first chunk unt
 /debug/held-stream/{session}` reports `holding`, `released` or `cancelled`) and
 partial-output errors
 (`__mock_midstream_error__`). Chat also recognizes `__mock_signed_tool_call__`, a
-gateway that carries Gemini's thought signature in a 441-character tool-call id:
-it calls the request's first tool under that id, and answers a later request with
-the call and its result under any other id with the gateway's
-`missing a thought_signature` 400. Messages also recognizes `__mock_protocol_matrix__`
+gateway that carries Gemini's thought signature in a 441-character tool-call id
+(4,101 characters with `__mock_long_signature__` as well): it calls the request's
+first tool under that id, and answers a later request with the call and its
+result under any other id with the gateway's `missing a thought_signature` 400. Messages also recognizes `__mock_protocol_matrix__`
 and `__mock_gateway_fields__`, which adds fields no Messages schema declares: a
 `usage.total_cost` in exponent form and a top-level `gateway_trace_id`.
 

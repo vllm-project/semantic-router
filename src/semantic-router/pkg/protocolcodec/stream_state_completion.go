@@ -153,7 +153,7 @@ func (state *streamState) claimStreamToolCallID(itemIndex int, callID string) er
 }
 
 func (state *streamState) validateStreamToolIdentity(call llmprotocol.ToolCall, required bool) error {
-	if len(call.ID) > state.policy.Limits.IdentifierBytes || len(call.Name) > state.policy.Limits.ToolNameBytes {
+	if len(call.ID) > state.policy.Limits.ToolCallIDBytes || len(call.Name) > state.policy.Limits.ToolNameBytes {
 		return llmprotocol.NewError(
 			llmprotocol.ErrorUpstreamUnavailable,
 			"stream_tool_identity_limit",

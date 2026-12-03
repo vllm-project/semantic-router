@@ -665,7 +665,7 @@ func positiveProtocolLimits(limits llmprotocol.Limits) bool {
 		limits.OutputItems, limits.ContentBlocks, limits.Citations,
 		limits.CitationURLBytes, limits.CitationTitleBytes, limits.JSONDepth,
 		limits.ToolResultDepth, limits.Tools, limits.ToolNameBytes,
-		limits.ToolDescriptionBytes, limits.IdentifierBytes, limits.SchemaBytes,
+		limits.ToolDescriptionBytes, limits.IdentifierBytes, limits.ToolCallIDBytes, limits.SchemaBytes,
 		limits.MetadataBytes, limits.MetadataEntries, limits.MetadataKeyBytes,
 		limits.MetadataValueBytes, limits.ToolArgumentsBytes, limits.ReasoningEffortBytes,
 		limits.StopSequences, limits.StopBytes, limits.LogitBiasEntries, limits.TextBytes,
