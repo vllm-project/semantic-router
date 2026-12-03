@@ -422,7 +422,9 @@ def test_run_round_beyond_budget_exits_2(tmp_path, capsys):
     assert "budget exhausted" in capsys.readouterr().err
 
 
-def test_run_baseline_incomplete_capture_surfaces_the_reason(monkeypatch, tmp_path):
+def test_run_baseline_incomplete_capture_surfaces_the_reason(
+    monkeypatch, tmp_path, capsys
+):
     # review follow-up: the baseline path read result["summary"] directly,
     # so a partial baseline capture died as a bare KeyError. The run must
     # surface the capture reason instead, and write no ledger records -
@@ -476,8 +478,10 @@ def test_run_baseline_incomplete_capture_surfaces_the_reason(monkeypatch, tmp_pa
                 str(tmp_path / "out"),
             ]
         )
-    assert "baseline replay capture incomplete" in str(exc.value)
-    assert "1 of 2 cases joined" in str(exc.value)
+    assert exc.value.code == EXIT_CONTRACT_ERROR
+    err = capsys.readouterr().err
+    assert "baseline replay capture incomplete" in err
+    assert "1 of 2 cases joined" in err
     assert not ledger_path.exists()
 
 
@@ -969,6 +973,68 @@ def test_verify_tool_error_exits_2(tmp_path, monkeypatch, capsys):
         )
     assert excinfo.value.code == EXIT_CONTRACT_ERROR
     assert "verify error" in capsys.readouterr().err
+
+
+def test_candidate_sidecar_must_be_a_json_object(tmp_path, capsys):
+    # review follow-up: a valid JSON array in the sidecar crashed on .get()
+    import recipe_lab.cli as cli_module
+
+    config = tmp_path / "cand.yaml"
+    config.write_text("kind: config\n", encoding="utf-8")
+    config.with_suffix(".candidate.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(SystemExit) as excinfo:
+        cli_module._candidate_entry(config, "threshold-search", 1, 1)
+    assert excinfo.value.code == EXIT_CONTRACT_ERROR
+    assert "candidate sidecar must be a JSON object" in capsys.readouterr().err
+
+
+def test_ledger_append_rejects_non_object_record(tmp_path, capsys):
+    ledger = tmp_path / "ledger.jsonl"
+    valid = tmp_path / "valid.json"
+    valid.write_text(
+        json.dumps(
+            {
+                "round": 1,
+                "ts": "2026-12-03T00:00:00Z",
+                "candidate": {
+                    "kind": "config",
+                    "ref": "c1.yaml",
+                    "provenance": {"proposer": "threshold-search"},
+                },
+                "tier": "replay",
+                "baseline_ref": "config-revision@main",
+                "metrics": {"routed_accuracy": 0.8},
+                "verdict": "RANKED",
+                "dataset_hash": "sha256:" + "a" * 64,
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        main(["ledger", "append", "--file", str(ledger), "--record", str(valid)]) == 0
+    )
+    record_id = json.loads(ledger.read_text(encoding="utf-8").splitlines()[0])[
+        "record_id"
+    ]
+    capsys.readouterr()
+    # a resolvable ref reached raw.setdefault on a JSON array before the fix
+    record = tmp_path / "record.json"
+    record.write_text("[]", encoding="utf-8")
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "ledger",
+                "append",
+                "--file",
+                str(ledger),
+                "--record",
+                str(record),
+                "--insight-refs",
+                record_id,
+            ]
+        )
+    assert excinfo.value.code == EXIT_CONTRACT_ERROR
+    assert "ledger record must be a JSON object" in capsys.readouterr().err
 
 
 def test_plan_prints_single_json_document(tmp_path, capsys):
