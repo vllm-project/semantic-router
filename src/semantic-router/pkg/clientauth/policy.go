@@ -15,7 +15,9 @@ import (
 // Policy holds the keys each protected entrypoint name accepts, per API
 // namespace. A nil Policy protects nothing.
 type Policy struct {
-	protected map[name][]digest
+	protected       map[name][]digest
+	explicit        map[name]struct{}
+	entrypointsOnly bool
 }
 
 type name struct {
@@ -34,14 +36,19 @@ type Problem struct {
 	Message string
 }
 
-// Compile resolves the keys of every protected entrypoint with lookup, which
+// Compile uses the source declarations (without built-in aliases) as the set
+// of allowed targets in entrypoints-only mode. It resolves keys with lookup, which
 // reads the serving process's environment. Each referenced variable must hold
 // one Bearer token. Compile returns every Problem it finds, and a Policy only
 // when there is none.
-func Compile(entrypoints []config.EntrypointMapping, lookup func(string) (string, bool)) (*Policy, []Problem) {
-	policy := &Policy{protected: make(map[name][]digest)}
+func Compile(entrypoints []config.EntrypointMapping, entrypointsOnly bool, lookup func(string) (string, bool)) (*Policy, []Problem) {
+	policy := &Policy{protected: make(map[name][]digest), explicit: make(map[name]struct{}), entrypointsOnly: entrypointsOnly}
 	var problems []Problem
 	for index, entrypoint := range entrypoints {
+		api := namespace(entrypoint.API)
+		for _, model := range entrypoint.ModelNames {
+			policy.explicit[name{api: api, model: model}] = struct{}{}
+		}
 		auth := entrypoint.ClientAuth
 		if auth == nil {
 			continue
@@ -66,7 +73,6 @@ func Compile(entrypoints []config.EntrypointMapping, lookup func(string) (string
 		if !resolved {
 			digests = nil
 		}
-		api := namespace(entrypoint.API)
 		for _, model := range entrypoint.ModelNames {
 			policy.protected[name{api: api, model: model}] = digests
 		}
@@ -149,6 +155,28 @@ func (p *Policy) Authorize(api config.InferenceAPI, model, key string) bool {
 // objects without an origin are accessible only while it is false.
 func (p *Policy) AnyRequired() bool {
 	return p != nil && len(p.protected) > 0
+}
+
+// EntrypointsOnly reports whether a client must use an explicit entrypoint.
+func (p *Policy) EntrypointsOnly() bool { return p != nil && p.entrypointsOnly }
+
+// RequiresTarget reports whether forwarding an unparsed request could skip admission.
+// Unlike AnyRequired, this includes an explicit-only router with no client keys.
+func (p *Policy) RequiresTarget() bool {
+	return p.EntrypointsOnly() || p.AnyRequired()
+}
+
+func (p *Policy) allowsTarget(api config.InferenceAPI, model string) bool {
+	return !p.EntrypointsOnly() || p.IsExplicit(api, model)
+}
+
+// IsExplicit reports whether the configuration declares this exact alias in api.
+func (p *Policy) IsExplicit(api config.InferenceAPI, model string) bool {
+	if p == nil {
+		return false
+	}
+	_, ok := p.explicit[name{api: namespace(api), model: model}]
+	return ok
 }
 
 func (p *Policy) keys(api config.InferenceAPI, model string) ([]digest, bool) {

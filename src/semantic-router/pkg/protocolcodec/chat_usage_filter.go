@@ -636,7 +636,11 @@ func filterChatUsageFrame(
 		if choiceErr != nil {
 			return nil, false, true, false, nil, choiceErr
 		}
-		if removed {
+		choice, normalized, normErr := normalizeChatMistralDeltaChoice(choice, llmprotocol.DefaultPolicy())
+		if normErr != nil {
+			return nil, false, true, false, nil, normErr
+		}
+		if removed || normalized {
 			choices[index] = choice
 			changed = true
 		}
@@ -826,4 +830,67 @@ func stripOpenRouterUsageDecorations(raw json.RawMessage, changed bool) (json.Ra
 	}
 	encoded, err := json.Marshal(usage)
 	return encoded, true, err
+}
+
+// normalizeChatMistralDeltaChoice rewrites a same-format Chat stream choice
+// carrying Mistral's structured delta.content array into canonical plain-string
+// content and separate reasoning_content. Non-array choices pass through
+// untouched.
+func normalizeChatMistralDeltaChoice(rawChoice json.RawMessage, policy llmprotocol.Policy) (json.RawMessage, bool, error) {
+	if !bytes.Contains(rawChoice, []byte("[")) {
+		return rawChoice, false, nil
+	}
+	var choice map[string]json.RawMessage
+	if err := json.Unmarshal(rawChoice, &choice); err != nil {
+		return rawChoice, false, nil
+	}
+	rawDelta, hasDelta := choice["delta"]
+	if !hasDelta || bytes.Equal(bytes.TrimSpace(rawDelta), []byte("null")) {
+		return rawChoice, false, nil
+	}
+	var delta map[string]json.RawMessage
+	if err := json.Unmarshal(rawDelta, &delta); err != nil {
+		return rawChoice, false, nil
+	}
+	rawContent, hasContent := delta["content"]
+	if !hasContent || !hasJSONArrayEnvelope(rawContent) {
+		return rawChoice, false, nil
+	}
+	parts, err := decodeChatMistralContentParts(rawContent, policy, false)
+	if err != nil {
+		return nil, false, err
+	}
+	if parts.hasText && parts.answerText != "" {
+		encoded, marshalErr := json.Marshal(parts.answerText)
+		if marshalErr != nil {
+			return nil, false, marshalErr
+		}
+		delta["content"] = encoded
+	} else {
+		delete(delta, "content")
+	}
+	if parts.thinkingText != "" {
+		combined := parts.thinkingText
+		if existingRaw, exists := delta["reasoning_content"]; exists {
+			var existing string
+			if json.Unmarshal(existingRaw, &existing) == nil {
+				combined = existing + combined
+			}
+		}
+		encoded, marshalErr := json.Marshal(combined)
+		if marshalErr != nil {
+			return nil, false, marshalErr
+		}
+		delta["reasoning_content"] = encoded
+	}
+	encodedDelta, err := json.Marshal(delta)
+	if err != nil {
+		return nil, false, err
+	}
+	choice["delta"] = encodedDelta
+	encodedChoice, err := json.Marshal(choice)
+	if err != nil {
+		return nil, false, err
+	}
+	return encodedChoice, true, nil
 }

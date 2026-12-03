@@ -287,6 +287,11 @@ func decodeResponsesOutput(
 		if err != nil {
 			return nil, err
 		}
+		// A reasoning item with no summary, text or ciphertext carries nothing,
+		// so it is left out as the stream path does.
+		if item.Type == "reasoning" && len(decoded.Content) == 0 {
+			continue
+		}
 		output = append(output, decoded)
 	}
 	return output, nil
