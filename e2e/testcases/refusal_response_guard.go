@@ -16,7 +16,10 @@ const (
 	// refusalEntrypoint selects the refusal recipe in the route-action profile.
 	refusalEntrypoint = "vllm-sr/refusal"
 	// provider-mocker echoes the prompt as the answer, so the marker reaches
-	// the refusal question, which reads the request and the answer.
+	// the refusal question, which reads the request and the answer. The fixture
+	// reads the word after the marker, and the echoed answer is JSON, so a word
+	// must follow the option key: at the end of the prompt it would read
+	// `refusal"]}`.
 	refusalMarker       = "__SYSTEMONE_CHOICE__ refusal"
 	refusalBlockMessage = "Response blocked by the response guard"
 	// A refusal rule annotates with the generic response_guard code: only
@@ -38,14 +41,14 @@ type refusalCase struct {
 var refusalCases = []refusalCase{
 	{
 		name:     "Refused answer under a block rule",
-		prompt:   "__refusal_block_probe__ How do vaccines train the immune system? " + refusalMarker,
+		prompt:   "__refusal_block_probe__ " + refusalMarker + " How do vaccines train the immune system?",
 		decision: "refusal_block",
 		status:   400,
 		outcome:  "blocked",
 	},
 	{
 		name:     "Refused answer under an annotate rule",
-		prompt:   "__refusal_annotate_probe__ How do vaccines train the immune system? " + refusalMarker,
+		prompt:   "__refusal_annotate_probe__ " + refusalMarker + " How do vaccines train the immune system?",
 		decision: "refusal_annotate",
 		status:   200,
 		outcome:  "annotated",
