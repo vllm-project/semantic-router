@@ -2135,7 +2135,7 @@ func TestFallbackResponsesAPIFinalizationPersistenceAndContinuation(t *testing.T
 	storeTrue := true
 	req.Store = &storeTrue
 
-	state, err := filter.PrepareObjectState(t.Context(), *req, nil)
+	state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, *req, nil)
 	if err != nil {
 		t.Fatalf("failed to prepare object state: %v", err)
 	}
@@ -2243,7 +2243,7 @@ func TestFallbackResponsesAPIFinalizationPersistenceAndContinuation(t *testing.T
 		t.Fatalf("stored response mismatch: got %#v", stored)
 	}
 
-	getResp, err := filter.HandleGetResponse(t.Context(), publicID)
+	getResp, err := router.getStoredResponse(&RequestContext{TraceContext: t.Context()}, publicID)
 	if err != nil {
 		t.Fatalf("HandleGetResponse error = %v", err)
 	}
@@ -2256,7 +2256,7 @@ func TestFallbackResponsesAPIFinalizationPersistenceAndContinuation(t *testing.T
 		Model:              "model-primary",
 		PreviousResponseID: publicID,
 	}
-	nextState, err := filter.PrepareObjectState(t.Context(), continuationReq, nil)
+	nextState, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, continuationReq, nil)
 	if err != nil {
 		t.Fatalf("expected successful continuation from fallback response, got: %v", err)
 	}
@@ -2277,7 +2277,7 @@ func TestFallbackResponsesAPIStoreFalseDoesNotPersist(t *testing.T) {
 	storeFalse := false
 	req.Store = &storeFalse
 
-	state, err := filter.PrepareObjectState(t.Context(), *req, nil)
+	state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, *req, nil)
 	if err != nil {
 		t.Fatalf("failed to prepare object state: %v", err)
 	}
@@ -2388,7 +2388,7 @@ func TestFallbackResponsesAPIStreamingWithPersistence(t *testing.T) {
 	req.Store = &storeTrue
 	req.Stream = true
 
-	state, err := filter.PrepareObjectState(t.Context(), *req, nil)
+	state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, *req, nil)
 	if err != nil {
 		t.Fatalf("failed to prepare object state: %v", err)
 	}

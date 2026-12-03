@@ -79,7 +79,7 @@ func TestAnthropicThinkingBudgetToChatUsesLossyPolicy(t *testing.T) {
 			}
 
 			candidateErr := router.candidateCapabilityMismatch(
-				config.ModelRef{Model: model}, &request, nil, nil, nil, true,
+				nil, config.ModelRef{Model: model}, &request, nil, nil, nil, true,
 			)
 			if allow && candidateErr != nil {
 				t.Fatalf("opted-in candidate qualification: %v", candidateErr)
@@ -243,7 +243,7 @@ func TestReasoningBudgetProjectionReturnsProviderResolutionErrors(t *testing.T) 
 		Trusted:               llmprotocol.TrustedMetadata{SourceFormat: llmprotocol.OpenAIChatV1},
 	}
 
-	_, _, err := router.projectRequestForBackendWithDiagnostics(request, model, llmprotocol.OpenAIChatV1)
+	_, _, err := router.projectRequestForBackendWithDiagnostics(nil, request, model, llmprotocol.OpenAIChatV1)
 	if err == nil || hasReasoningBudgetLossError(err) || !strings.Contains(err.Error(), "invalid provider base_url") {
 		t.Fatalf("provider resolution error = %v, want invalid provider base_url without lossy hint", err)
 	}
@@ -271,11 +271,11 @@ func TestReasoningBudgetQualificationKeepsVLLMFallbackCandidate(t *testing.T) {
 	}
 	request.Trusted.SourceFormat = llmprotocol.OpenAIChatV1
 
-	openAICandidateErr := router.candidateCapabilityMismatch(config.ModelRef{Model: openAIModel}, &request, nil, nil, nil, true)
+	openAICandidateErr := router.candidateCapabilityMismatch(nil, config.ModelRef{Model: openAIModel}, &request, nil, nil, nil, true)
 	if !hasReasoningBudgetLossError(openAICandidateErr) {
 		t.Fatalf("strict non-vLLM candidate error = %v, want lossy_translation", openAICandidateErr)
 	}
-	vllmCandidateErr := router.candidateCapabilityMismatch(config.ModelRef{Model: vllmModel}, &request, nil, nil, nil, true)
+	vllmCandidateErr := router.candidateCapabilityMismatch(nil, config.ModelRef{Model: vllmModel}, &request, nil, nil, nil, true)
 	if vllmCandidateErr != nil {
 		t.Fatalf("strict vLLM fallback candidate was rejected: %v", vllmCandidateErr)
 	}

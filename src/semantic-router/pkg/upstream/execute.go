@@ -44,7 +44,7 @@ func (s *Set) Execute(ctx context.Context, call *routing.Call, listener string) 
 	var primary *Response
 	started := time.Now()
 	for hop := 1; ; hop++ {
-		resp, err := s.Do(ctx, RequestFromCall(call, listener))
+		resp, err := s.do(ctx, RequestFromCall(call, listener), hop > 1)
 		switch {
 		case err != nil && primary == nil:
 			return nil, err
@@ -91,11 +91,24 @@ func failed(resp *Response) bool {
 	return resp.Local != nil || resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices
 }
 
+// bufferFailedCandidate reads the part of a rejected candidate's body that
+// fallback needs while the candidate deadline still bounds the transport.
+func bufferFailedCandidate(resp *Response) {
+	head := readFailureBody(resp.Body)
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(head))
+}
+
+func readFailureBody(body io.Reader) []byte {
+	head, _ := io.ReadAll(io.LimitReader(body, fallbackBodyLimit))
+	return head
+}
+
 // failureOutcome describes a failed response to the fallback. It reads at most
 // fallbackBodyLimit of the body and returns a body that replays those bytes
 // ahead of the rest, so the response can still be returned whole.
 func failureOutcome(route string, resp *Response, elapsed time.Duration) (routing.Outcome, io.ReadCloser) {
-	head, _ := io.ReadAll(io.LimitReader(resp.Body, fallbackBodyLimit))
+	head := readFailureBody(resp.Body)
 	outcome := routing.Outcome{
 		Route:    route,
 		Status:   resp.StatusCode,
@@ -149,12 +162,13 @@ func RequestFromCall(call *routing.Call, listener string) *Request {
 		}
 	}
 	return &Request{
-		Method:      call.Request.Header.Get(":method"),
-		Path:        call.Request.Header.Get(":path"),
-		Header:      header,
-		Body:        call.Request.Body,
-		RouteKey:    call.Route,
-		Listener:    listener,
-		Reliability: call.Reliability,
+		Method:                call.Request.Header.Get(":method"),
+		Path:                  call.Request.Header.Get(":path"),
+		Header:                header,
+		Body:                  call.Request.Body,
+		RouteKey:              call.Route,
+		Listener:              listener,
+		Reliability:           call.Reliability,
+		ResponseStartDeadline: call.ResponseStartDeadline,
 	}
 }
