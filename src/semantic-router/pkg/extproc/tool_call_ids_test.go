@@ -275,25 +275,25 @@ func TestAShortToolCallIDIsRestoredOnlyForItsModel(t *testing.T) {
 // A session keeps its ids while it is in use, protection's idle timeout after
 // each use, and the store keeps the most recently used ids within its bound.
 func TestToolCallIDStoreKeepsIDsWhileTheSessionIsInUse(t *testing.T) {
-	store := newToolCallIDStore(2, toolCallIDStoreBytes)
+	store := newSessionMemo(2, sessionMemoBytes)
 	start := time.Unix(1_700_000_000, 0)
 	ttl := 30 * time.Minute
-	first := toolCallIDKey{scope: "s", id: "call_a"}
+	first := sessionMemoKey{scope: "s", id: "call_a"}
 	store.put(first, "signed-a", "gemini", ttl, start)
 	entry, ok := store.get(first, ttl, start.Add(29*time.Minute))
 	require.True(t, ok)
-	require.Equal(t, "signed-a", entry.original)
+	require.Equal(t, "signed-a", entry.value)
 	_, ok = store.get(first, ttl, start.Add(58*time.Minute))
 	require.True(t, ok, "each use keeps the id for another idle timeout")
 	_, ok = store.get(first, ttl, start.Add(89*time.Minute))
 	require.False(t, ok, "an id unused for the idle timeout is gone")
 
-	store.put(toolCallIDKey{scope: "s", id: "call_b"}, "signed-b", "gemini", ttl, start)
-	store.put(toolCallIDKey{scope: "s", id: "call_c"}, "signed-c", "gemini", ttl, start)
-	store.put(toolCallIDKey{scope: "s", id: "call_d"}, "signed-d", "gemini", ttl, start)
-	_, ok = store.get(toolCallIDKey{scope: "s", id: "call_b"}, ttl, start)
+	store.put(sessionMemoKey{scope: "s", id: "call_b"}, "signed-b", "gemini", ttl, start)
+	store.put(sessionMemoKey{scope: "s", id: "call_c"}, "signed-c", "gemini", ttl, start)
+	store.put(sessionMemoKey{scope: "s", id: "call_d"}, "signed-d", "gemini", ttl, start)
+	_, ok = store.get(sessionMemoKey{scope: "s", id: "call_b"}, ttl, start)
 	require.False(t, ok, "the least recently used id goes first")
-	_, ok = store.get(toolCallIDKey{scope: "s", id: "call_d"}, ttl, start)
+	_, ok = store.get(sessionMemoKey{scope: "s", id: "call_d"}, ttl, start)
 	require.True(t, ok)
 }
 
@@ -302,9 +302,9 @@ func TestToolCallIDStoreKeepsIDsWhileTheSessionIsInUse(t *testing.T) {
 func TestToolCallIDStoreKeepsWithinItsBytes(t *testing.T) {
 	signed := func(fill byte) string { return strings.Repeat(string(fill), 4000) }
 	entrySize := len("s") + len("call_a") + 4000 + len("gemini")
-	store := newToolCallIDStore(16, 2*entrySize)
+	store := newSessionMemo(16, 2*entrySize)
 	now, ttl := time.Unix(1_700_000_000, 0), 30*time.Minute
-	key := func(id string) toolCallIDKey { return toolCallIDKey{scope: "s", id: id} }
+	key := func(id string) sessionMemoKey { return sessionMemoKey{scope: "s", id: id} }
 	store.put(key("call_a"), signed('a'), "gemini", ttl, now)
 	store.put(key("call_b"), signed('b'), "gemini", ttl, now)
 	store.put(key("call_b"), signed('c'), "gemini", ttl, now)
@@ -324,11 +324,11 @@ func TestToolCallIDsLiveAsLongAsProtectionIdleTimeout(t *testing.T) {
 	router := &OpenAIRouter{Config: routerLearningProtectionOnlyTestConfig("conversation")}
 	idle := 1800
 	router.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds = &idle
-	require.Equal(t, 30*time.Minute, router.toolCallIDTTL())
+	require.Equal(t, 30*time.Minute, router.sessionMemoTTL())
 	never := 0
 	router.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds = &never
-	require.Equal(t, toolCallIDTTLWithoutIdleTimeout, router.toolCallIDTTL())
-	require.Equal(t, 300*time.Second, (&OpenAIRouter{}).toolCallIDTTL())
+	require.Equal(t, sessionMemoTTLWithoutIdleTimeout, router.sessionMemoTTL())
+	require.Equal(t, 300*time.Second, (&OpenAIRouter{}).sessionMemoTTL())
 }
 
 // A reply whose ids clients keep as they are is not re-encoded: a client of
