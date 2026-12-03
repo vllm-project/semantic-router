@@ -72,7 +72,7 @@ func Setup(cfg *config.Config, setupResolver *setupmode.Resolver) *Server {
 	statusMonitor := handlers.NewStatusMonitor(cfg.RouterAPIURL, cfg.EnvoyURL, cfg.ConfigDir, stackState(cfg, setupResolver), statusHistory, recipeStore)
 	statusMonitor.Start()
 	warmCtx, stopWarming := context.WithCancel(context.Background())
-	go handlers.WarmConfigViews(warmCtx, cfg.AbsConfigPath, configViewWarmInterval)
+	go handlers.WarmConfigViews(warmCtx, cfg.AbsConfigPath, configViewWarmInterval, cfg.ReadonlyMode)
 
 	var clientNetworks handlers.ClientNetworkResolver
 	if authSvc != nil {

@@ -16,11 +16,11 @@ func TestConfigViewsAreReadyBeforeTheFirstRequest(t *testing.T) {
 	path := writeConfigFile(t, syntheticRecipeConfig(5, 2))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go WarmConfigViews(ctx, path, 10*time.Millisecond)
+	go WarmConfigViews(ctx, path, 10*time.Millisecond, true)
 
 	ready := func(content string) bool {
 		sum := sha256.Sum256([]byte(content))
-		for _, key := range []string{fmt.Sprintf("summary:%x", sum), fmt.Sprintf("all:%x:true", sum), fmt.Sprintf("all:%x:false", sum), fmt.Sprintf("global:%x:true", sum)} {
+		for _, key := range []string{fmt.Sprintf("summary:%x", sum), fmt.Sprintf("all:%x:true", sum), fmt.Sprintf("all:%x:false", sum), fmt.Sprintf("global:%x:true", sum), fmt.Sprintf("globalraw:%x:false", sum), fmt.Sprintf("view:%x", sum)} {
 			if _, ok := configViews.lookup(key); !ok {
 				return false
 			}

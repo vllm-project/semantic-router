@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -88,10 +89,34 @@ func CatalogPricesHandler(configPath string) http.HandlerFunc {
 			http.Error(w, "Failed to read config", http.StatusInternalServerError)
 			return
 		}
+		body, err := catalogPricesView(data)
+		var invalid *catalogPricesInvalidError
+		if errors.As(err, &invalid) {
+			http.Error(w, fmt.Sprintf("Config validation failed: %v", invalid.err), http.StatusUnprocessableEntity)
+			return
+		}
+		if err != nil {
+			log.Printf("Error encoding catalog prices: %v", err)
+			http.Error(w, "Failed to read catalog prices", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}
+}
+
+type catalogPricesInvalidError struct{ err error }
+
+func (e *catalogPricesInvalidError) Error() string { return e.err.Error() }
+
+// catalogPricesView is the catalog list prices of a revision's models, built
+// once per revision: it parses the whole configuration.
+func catalogPricesView(data []byte) ([]byte, error) {
+	return configViews.get(fmt.Sprintf("prices:%x", sha256.Sum256(data)), func() ([]byte, error) {
 		parsed, err := routerconfig.ParseYAMLBytes(data)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("Config validation failed: %v", err), http.StatusUnprocessableEntity)
-			return
+			return nil, &catalogPricesInvalidError{err: err}
 		}
 		prices := map[string]routerconfig.ModelPricing{}
 		for name := range parsed.ModelConfig {
@@ -100,11 +125,8 @@ func CatalogPricesHandler(configPath string) http.HandlerFunc {
 				prices[name] = pricing
 			}
 		}
-		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-		if err := writeYAMLTaggedJSON(w, map[string]any{"catalog_list_prices": prices}); err != nil {
-			log.Printf("Error encoding catalog prices: %v", err)
-		}
-	}
+		return marshalYAMLTaggedJSON(map[string]any{"catalog_list_prices": prices})
+	})
 }
 
 // UpdateConfigHandler replaces config.yaml with a validated full config payload.
