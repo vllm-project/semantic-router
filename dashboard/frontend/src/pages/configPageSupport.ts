@@ -539,6 +539,8 @@ export interface UserFeedbackSignal {
   description: string
   labels?: string[]
   predicate?: NumericPredicate
+  /** The last history_turns earlier instructions beside the answer the turn replies to, and how the state goes. */
+  input?: { history_turns?: number; render?: 'parts' | 'text'; max_state_bytes?: number }
   deployment?: string
   timeout_ms?: number
 }
@@ -548,8 +550,13 @@ export interface TurnRelationSignal {
   description?: string
   /** continue, reask, shift or return; a rule without labels matches nothing itself. */
   labels?: string[]
-  /** How many turns before the current one the rule reads (default 4). */
-  input?: { previous_turns?: number }
+  /** How many turns before the current one the rule reads (default 4), or the last history_turns instructions instead, and how the state goes. */
+  input?: {
+    previous_turns?: number
+    history_turns?: number
+    render?: 'parts' | 'text'
+    max_state_bytes?: number
+  }
   deployment?: string
   timeout_ms?: number
 }
