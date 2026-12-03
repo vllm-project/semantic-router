@@ -14,10 +14,10 @@ from typing import Any
 
 import yaml
 
-from .contract import ContractError
-from .deployed_config import config_identity
-from .loop_evidence import check, digest, sha, target
-from .report_delivery import snapshot
+from recipe_lab.authoring.deployed_config import config_identity
+from recipe_lab.core.contract import ContractError
+from recipe_lab.core.loop_evidence import check, digest, sha, target
+from recipe_lab.report.report_delivery import snapshot
 
 
 def encoded(value):

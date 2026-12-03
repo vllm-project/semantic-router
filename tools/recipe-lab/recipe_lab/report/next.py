@@ -31,10 +31,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .attribution import ALL_CLASSES, summarize
-from .casebook import search_cases
-from .contract import ContractError, ExperimentSpec
-from .ledger import Ledger, best_replay, scoped_records
+from recipe_lab.core.contract import ContractError, ExperimentSpec
+from recipe_lab.evidence.attribution import ALL_CLASSES, summarize
+from recipe_lab.evidence.ledger import Ledger, best_replay, scoped_records
+from recipe_lab.search.casebook import search_cases
 
 UNTRUSTED_HEADER = (
     "# recipe-lab knowledge context\n"

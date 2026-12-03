@@ -16,6 +16,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
@@ -62,9 +63,9 @@ func (s *countingResponseStore) GetResponse(ctx context.Context, id string) (*re
 	return s.MockResponseStore.GetResponse(ctx, id)
 }
 
-func (s *countingResponseStore) GetConversationChain(ctx context.Context, id string) ([]*responseapi.StoredResponse, error) {
+func (s *countingResponseStore) ReadAuthorizedChain(ctx context.Context, id string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, error) {
 	s.reads++
-	return s.MockResponseStore.GetConversationChain(ctx, id)
+	return s.MockResponseStore.ReadAuthorizedChain(ctx, id, authorize)
 }
 
 // clientAuthGeneration is a router and the snapshot it serves, company/fast
@@ -74,7 +75,7 @@ func clientAuthGeneration(t *testing.T, store *countingResponseStore, envs ...st
 	return clientAuthGenerationFrom(t, clientAuthTestConfig, store, envs...)
 }
 
-func clientAuthGenerationFrom(t *testing.T, document string, store *countingResponseStore, envs ...string) (*OpenAIRouter, *configsnapshot.Snapshot) {
+func clientAuthGenerationFrom(t *testing.T, document string, store responsestore.ResponseStore, envs ...string) (*OpenAIRouter, *configsnapshot.Snapshot) {
 	t.Helper()
 	cfg, err := config.ParseYAMLBytes([]byte(document))
 	require.NoError(t, err)

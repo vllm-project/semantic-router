@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .ledger import Ledger
+from recipe_lab.evidence.ledger import Ledger
 
 _MIN_LIVE_BENCH_REFS = 2  # a decisive live record must carry at least two bench refs
 

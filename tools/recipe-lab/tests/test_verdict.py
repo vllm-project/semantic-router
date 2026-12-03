@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 import pytest
-from recipe_lab.verdict import (
+from recipe_lab.eval.verdict import (
     GuardResult,
     PairedStats,
     compute_paired_stats,

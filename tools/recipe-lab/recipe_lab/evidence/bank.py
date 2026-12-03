@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .contract import ContractError
+from recipe_lab.core.contract import ContractError
 
 _MCQ_LETTER: Any = None
 
@@ -52,10 +52,10 @@ def _load_mcq_letter() -> Any:
     Result is cached; tests may monkeypatch the module-level `_MCQ_LETTER`
     to grade without the training package on sys.path.
     """
-    global _MCQ_LETTER
+    global _MCQ_LETTER  # noqa: PLW0603
     if _MCQ_LETTER is None:
         try:
-            from training.model_eval.mcq_judge import (
+            from training.model_eval.mcq_judge import (  # noqa: PLC0415
                 extract_letter,  # type: ignore
             )
         except ImportError as exc:

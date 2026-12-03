@@ -61,6 +61,8 @@ For pip, uv, or agent-driven installation, see the **[Installation Guide](https:
 
 **Upgrading from v0.4?** Follow the **[v0.5 migration guide](https://vllm-sr.ai/docs/installation/migrate-to-v0-5/)** before starting the new release.
 
+To build a routing recipe for your own model pair and evaluate changes on graded tasks, see [Recipe Lab](tools/recipe-lab/README.md).
+
 ### Try it online
 
 Try [System Duo](https://app.vllm-sr.ai/#try): pick an example and it runs live in your browser, with a free key on first run.

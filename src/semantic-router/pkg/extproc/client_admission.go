@@ -98,9 +98,9 @@ func (r *OpenAIRouter) clientPolicies() (served, active *clientauth.Policy) {
 	generation := r.generation
 	r.routerLearningMu.Unlock()
 	if generation == nil {
-		return nil, nil
+		return r.fileClientAuth, r.fileClientAuth
 	}
-	served = snapshotClientAuth(generation.snapshot)
+	served = generation.clientAuth()
 	return served, generation.service.activeClientAuth(served)
 }
 
@@ -121,7 +121,14 @@ func (rs *RouterService) activeClientAuth(fallback *clientauth.Policy) *clientau
 	if generation == nil {
 		return fallback
 	}
-	return snapshotClientAuth(generation.snapshot)
+	return generation.clientAuth()
+}
+
+func (g *routerGeneration) clientAuth() *clientauth.Policy {
+	if g.snapshot == nil && g.router != nil {
+		return g.router.fileClientAuth
+	}
+	return snapshotClientAuth(g.snapshot)
 }
 
 func snapshotClientAuth(snapshot *configsnapshot.Snapshot) *clientauth.Policy {
