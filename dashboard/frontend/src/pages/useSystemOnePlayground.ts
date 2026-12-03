@@ -20,6 +20,8 @@ interface Capabilities {
   serving_mode: 'router' | 'engine'
   timeout_ms: number
   deployments: SystemOneDeployment[]
+  /** Fields of a newer Router's config this Dashboard does not know, which it read the deployments without. */
+  unknown_fields?: string[]
 }
 export interface SystemOneRun {
   request: SystemOneRequest

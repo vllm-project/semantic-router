@@ -47,6 +47,9 @@ type decisionModelCapabilities struct {
 	ServingMode string                    `json:"serving_mode"`
 	TimeoutMS   int                       `json:"timeout_ms"`
 	Deployments []decisionModelDeployment `json:"deployments"`
+	// UnknownFields names the fields of a newer Router's config this
+	// Dashboard does not know, which it read the deployments without.
+	UnknownFields []string `json:"unknown_fields,omitempty"`
 }
 
 type decisionModelTransport struct {
@@ -227,6 +230,7 @@ func (t decisionModelTransport) capabilities(ctx context.Context) (decisionModel
 		catalog = forwarded
 	}
 	listed.Deployments = mergeCatalogDeployments(listed.Deployments, catalog)
+	listed.UnknownFields = catalogSystemOnes.unknownFields()
 	return listed, nil
 }
 
