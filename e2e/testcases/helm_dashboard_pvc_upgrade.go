@@ -81,15 +81,15 @@ func testHelmDashboardPVCUpgrade(ctx context.Context, client *kubernetes.Clients
 			"dashboard.persistence.storageClassName": "-",
 		},
 	}
-	if err := deployer.Install(ctx, release); err != nil {
-		return fmt.Errorf("install the published chart 0.5.0: %w", err)
+	if installErr := deployer.Install(ctx, release); installErr != nil {
+		return fmt.Errorf("install the published chart 0.5.0: %w", installErr)
 	}
 	claims := client.CoreV1().PersistentVolumeClaims(namespace)
-	if err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
-		pvc, err := claims.Get(ctx, claim.Name, metav1.GetOptions{})
-		return err == nil && pvc.Status.Phase == corev1.ClaimBound, err
-	}); err != nil {
-		return fmt.Errorf("wait for the Dashboard PVC to bind: %w", err)
+	if pollErr := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
+		pvc, getErr := claims.Get(ctx, claim.Name, metav1.GetOptions{})
+		return getErr == nil && pvc.Status.Phase == corev1.ClaimBound, getErr
+	}); pollErr != nil {
+		return fmt.Errorf("wait for the Dashboard PVC to bind: %w", pollErr)
 	}
 	claimUID, err := boundDashboardClaimUID(ctx, client, claim, volume)
 	if err != nil {
@@ -101,12 +101,12 @@ func testHelmDashboardPVCUpgrade(ctx context.Context, client *kubernetes.Clients
 	release.Set["dashboard.persistence.existingClaim"] = claim.Name
 	upgradeErr := deployer.Install(ctx, release)
 	if upgradeErr == nil {
-		return errors.New("Helm accepted an upgrade that stops managing the Dashboard PVC while still mounting it")
+		return errors.New("upgrade accepted even though Helm would stop managing the Dashboard PVC it still mounts")
 	}
 	if !strings.Contains(upgradeErr.Error(), "dashboard.persistence.existingClaim") ||
 		!strings.Contains(upgradeErr.Error(), claim.Name) ||
 		!strings.Contains(upgradeErr.Error(), "this Helm release manages") {
-		return fmt.Errorf("Helm did not report the same-name Dashboard PVC conflict: %w", upgradeErr)
+		return fmt.Errorf("expected Helm to report the same-name Dashboard PVC conflict: %w", upgradeErr)
 	}
 	afterUID, err := boundDashboardClaimUID(ctx, client, claim, volume)
 	if err != nil {
@@ -117,8 +117,8 @@ func testHelmDashboardPVCUpgrade(ctx context.Context, client *kubernetes.Clients
 	}
 
 	delete(release.Set, "dashboard.persistence.existingClaim")
-	if err := deployer.Install(ctx, release); err != nil {
-		return fmt.Errorf("upgrade without changing PVC ownership: %w", err)
+	if installErr := deployer.Install(ctx, release); installErr != nil {
+		return fmt.Errorf("upgrade without changing PVC ownership: %w", installErr)
 	}
 	afterUID, err = boundDashboardClaimUID(ctx, client, claim, volume)
 	if err != nil {
@@ -136,7 +136,7 @@ func boundDashboardClaimUID(ctx context.Context, client *kubernetes.Clientset, c
 		return "", fmt.Errorf("read Dashboard PVC %s: %w", claim, err)
 	}
 	if pvc.DeletionTimestamp != nil || pvc.Status.Phase != corev1.ClaimBound || pvc.Spec.VolumeName != originalVolume.Name {
-		return "", fmt.Errorf("Dashboard PVC %s must remain bound to PV %s without pending deletion, got phase %s, volume %q, deletion time %v",
+		return "", fmt.Errorf("expected Dashboard PVC %s to remain bound to PV %s without pending deletion, got phase %s, volume %q, deletion time %v",
 			claim, originalVolume.Name, pvc.Status.Phase, pvc.Spec.VolumeName, pvc.DeletionTimestamp)
 	}
 	pv, err := client.CoreV1().PersistentVolumes().Get(ctx, originalVolume.Name, metav1.GetOptions{})
@@ -146,7 +146,7 @@ func boundDashboardClaimUID(ctx context.Context, client *kubernetes.Clientset, c
 	ref := pv.Spec.ClaimRef
 	if pv.UID != originalVolume.UID || pv.Status.Phase != corev1.VolumeBound || ref == nil ||
 		ref.Namespace != pvc.Namespace || ref.Name != pvc.Name || ref.UID != pvc.UID {
-		return "", fmt.Errorf("Dashboard PV %s must retain UID %s and bind to PVC %s with UID %s, got phase %s, UID %s, claim %v",
+		return "", fmt.Errorf("expected Dashboard PV %s to retain UID %s and bind to PVC %s with UID %s, got phase %s, UID %s, claim %v",
 			pv.Name, originalVolume.UID, claim, pvc.UID, pv.Status.Phase, pv.UID, ref)
 	}
 	return pvc.UID, nil
