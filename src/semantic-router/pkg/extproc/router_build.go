@@ -2,11 +2,13 @@ package extproc
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/authz"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
@@ -78,11 +80,16 @@ func NewOpenAIRouter(configPath string) (*OpenAIRouter, error) {
 		return nil, err
 	}
 
+	policy, problems := clientauth.Compile(cfg.Entrypoints, cfg.EntrypointsOnly, os.LookupEnv)
+	if len(problems) != 0 {
+		return nil, fmt.Errorf("%s: %s", problems[0].Path, problems[0].Message)
+	}
 	router, err := buildOpenAIRouterFromConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
 
+	router.fileClientAuth = policy
 	router.commitReplayFileRetention()
 	config.Replace(cfg)
 	publishRouterLearningStateStore(router)
