@@ -141,6 +141,7 @@ variables. Defaults are defined in
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
 | `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
+| `TARGET_ROUTING_URL` | Where clients reach routing in a deployment without Envoy; **Status** checks routing access there, says which address it probed, and counts any HTTP answer below 500, a `401` included, as reachable. Unset, Status probes the first listener the Router config declares: its address, or `127.0.0.1` for a listener on every interface, at its port, over HTTPS when it serves TLS. With no listener and no Envoy, routing access is listed as not configured, which counts toward no Degraded state. |
 | `TARGET_GRAFANA_URL` | Optional Grafana base URL. |
 | `TARGET_PROMETHEUS_URL` | Optional Prometheus base URL. |
 | `TARGET_JAEGER_URL` | Optional Jaeger base URL. |
@@ -169,7 +170,7 @@ Deployment facts, which have no flags:
 | `VLLM_SR_PUBLIC_REQUIRES_KEY` | `true` when clients of `VLLM_SR_PUBLIC_BASE_URL` must send an API key; **Get started** then puts the key in its snippets. It also does so whenever the listener itself checks client keys. |
 | `VLLM_SR_K8S_CONFIGMAP_NAME`, `VLLM_SR_K8S_CONFIGMAP_NAMESPACE` | The ConfigMap that backs the mounted Router config. With both set, the Dashboard saves and reads the config through the Kubernetes API; see [Config on Kubernetes](#config-on-kubernetes). |
 | `VLLM_SR_K8S_CONFIGMAP_KEY` | The key that holds the config in that ConfigMap; default `config.yaml`. |
-| `VLLM_SR_LOG_SPOOL_DIR` | The bounded log spool `vllm-sr serve` mounts. **Logs** reads it when it is mounted. |
+| `VLLM_SR_LOG_SPOOL_DIR` | A directory holding `router.log`, `envoy.log` and `dashboard.log`, such as the bounded log spool `vllm-sr serve` mounts. **Logs** reads it when it is set, and shows no request text, credential or email address: those fields and values are redacted before a line leaves the Dashboard. |
 | `VLLM_SR_K8S_ROUTER_LOG_SELECTOR` | Label selector of the Router pods **Logs** reads when no spool is mounted and the Dashboard runs in Kubernetes; default `app=router`. |
 | `VLLM_SR_K8S_DASHBOARD_LOG_SELECTOR` | Label selector of the Dashboard pods; default `app=dashboard`. |
 | `VLLM_SR_K8S_ENVOY_LOG_SELECTOR` | Label selector of the Envoy pods; unset, Envoy logs are not read from Kubernetes. |

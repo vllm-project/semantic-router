@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 
@@ -17,6 +18,10 @@ import (
 type StackState struct {
 	ConfigPath string
 	Setup      *setupmode.Resolver
+	// RoutingURL is where clients reach routing, such as the Router's own
+	// listener, for a deployment without Envoy. Routing access is checked
+	// there; with neither it nor Envoy, routing access is not configured.
+	RoutingURL string
 }
 
 // stoppedService is the state a managed service reports while it does not
@@ -53,11 +58,11 @@ func collectInContainerStatus(ctx context.Context, runtimePath string, stack Sta
 	return collectManagedStackStatus(ctx, runtimePath, stack, routerAPIURL, envoyURL, credentialProvider...)
 }
 
-func collectHostStatus(ctx context.Context, runtimePath, routerAPIURL, envoyURL string, credentialProvider ...routerauth.CredentialProvider) SystemStatus {
-	if status, ok := collectDirectStatus(ctx, runtimePath, routerAPIURL, envoyURL, credentialProvider...); ok {
+func collectHostStatus(ctx context.Context, runtimePath, routerAPIURL, envoyURL string, routing routingTarget, credentialProvider ...routerauth.CredentialProvider) SystemStatus {
+	if status, ok := collectDirectStatus(ctx, runtimePath, routerAPIURL, envoyURL, routing, credentialProvider...); ok {
 		return status
 	}
-	return collectDashboardOnlyHostStatus(ctx, routerAPIURL, envoyURL)
+	return collectDashboardOnlyHostStatus(ctx, routerAPIURL, envoyURL, routing)
 }
 
 // collectManagedStackStatus reports the stack `vllm-sr serve` runs, from its
@@ -101,7 +106,7 @@ func collectManagedStackStatus(ctx context.Context, runtimePath string, stack St
 	return status
 }
 
-func collectDirectStatus(ctx context.Context, runtimePath, routerAPIURL, envoyURL string, credentialProvider ...routerauth.CredentialProvider) (SystemStatus, bool) {
+func collectDirectStatus(ctx context.Context, runtimePath, routerAPIURL, envoyURL string, routing routingTarget, credentialProvider ...routerauth.CredentialProvider) (SystemStatus, bool) {
 	routerAPIURL = strings.TrimRight(routerAPIURL, "/")
 	if routerAPIURL == "" {
 		return SystemStatus{}, false
@@ -128,15 +133,61 @@ func collectDirectStatus(ctx context.Context, runtimePath, routerAPIURL, envoyUR
 	status.Models = fetchModelsWhenReady(ctx, routerAPIURL, routerReady, credentialProvider...)
 	status.Services = append(status.Services, buildServiceStatus("Router", "running", true, routerMsg, "process"))
 
-	envoyHealthy := appendDirectEnvoyStatus(ctx, &status, envoyURL)
-	status.Services = append([]ServiceStatus{buildServiceStatus("Routing access", boolToStatus(routerReady && envoyHealthy), routerReady && envoyHealthy, routingAccessMessage(routerReady, envoyHealthy), "gateway")}, status.Services...)
+	access, configured := directRoutingAccess(ctx, &status, routerReady, envoyURL, routing)
+	if configured {
+		status.Services = append([]ServiceStatus{access}, status.Services...)
+	} else {
+		status.NotConfigured = append(status.NotConfigured, access)
+	}
 	status.Services = append(status.Services, buildServiceStatus("Dashboard", "running", true, "Running", "process"))
-	setDegradedWhenUnhealthy(&status, routerReady, envoyHealthy)
+	setDegradedWhenUnhealthy(&status, routerReady, !configured || access.Healthy)
 
 	return status, true
 }
 
-func collectDashboardOnlyHostStatus(ctx context.Context, routerAPIURL, envoyURL string) SystemStatus {
+// routingTarget is where Status checks routing access, and where that
+// address came from.
+type routingTarget struct {
+	URL    string
+	Source string
+}
+
+// directRoutingAccess checks routing access for a Router the Dashboard reaches
+// directly: at the routing target, which any HTTP answer below 500 proves
+// reachable (a listener that requires a key answers 401), else through an
+// Envoy that answers. With neither, routing access is not configured: a
+// deployment without Envoy is not degraded for lacking one. The message
+// names the address it probed.
+func directRoutingAccess(ctx context.Context, status *SystemStatus, routerReady bool, envoyURL string, routing routingTarget) (ServiceStatus, bool) {
+	envoyRunning, envoyHealthy := appendDirectEnvoyStatus(ctx, status, envoyURL)
+	reachable := envoyHealthy
+	message := ""
+	switch {
+	case strings.TrimSpace(routing.URL) != "":
+		reachable = routingURLReachable(ctx, routing.URL)
+		probe := strings.TrimRight(routing.URL, "/") + "/v1/models"
+		switch {
+		case !reachable:
+			message = fmt.Sprintf("No answer at %s (%s)", probe, routing.Source)
+		case !routerReady:
+			message = fmt.Sprintf("%s answers, but the Router is not ready (%s)", probe, routing.Source)
+		default:
+			message = fmt.Sprintf("Ready at %s (%s)", probe, routing.Source)
+		}
+	case !envoyRunning && strings.TrimSpace(envoyURL) == "":
+		return buildServiceStatus("Routing access", "not_configured", false,
+			"No routing endpoint to check: the Router config names no listener, and neither TARGET_ROUTING_URL nor TARGET_ENVOY_URL is set", "gateway"), false
+	default:
+		message = routingAccessMessage(routerReady, reachable)
+	}
+	state := "unavailable"
+	if routerReady && reachable {
+		state = "running"
+	}
+	return buildServiceStatus("Routing access", state, routerReady && reachable, message, "gateway"), true
+}
+
+func collectDashboardOnlyHostStatus(ctx context.Context, routerAPIURL, envoyURL string, routing routingTarget) SystemStatus {
 	status := baseSystemStatus()
 	routerMsg := "Router API URL is not configured"
 	if routerAPIURL != "" {
@@ -144,11 +195,15 @@ func collectDashboardOnlyHostStatus(ctx context.Context, routerAPIURL, envoyURL 
 		routerMsg = "Router health check failed"
 	}
 
+	access, configured := directRoutingAccess(ctx, &status, false, envoyURL, routing)
+	if configured {
+		status.Services = append(status.Services, access)
+	} else {
+		status.NotConfigured = append(status.NotConfigured, access)
+	}
 	status.Services = append(status.Services,
-		buildServiceStatus("Routing access", "unavailable", false, "Router or gateway is unavailable", "gateway"),
 		buildServiceStatus("Router", "not running", false, routerMsg, "process"),
 	)
-	appendDirectEnvoyStatus(ctx, &status, envoyURL)
 	status.Services = append(status.Services,
 		buildServiceStatus("Dashboard", "running", true, "Running", "process"),
 	)
@@ -163,21 +218,23 @@ func routingAccessMessage(routerHealthy, envoyHealthy bool) string {
 	return "Router or gateway is unavailable"
 }
 
-func appendDirectEnvoyStatus(ctx context.Context, status *SystemStatus, envoyURL string) bool {
+// appendDirectEnvoyStatus reports an Envoy that answers its probe, and
+// whether it runs and is healthy.
+func appendDirectEnvoyStatus(ctx context.Context, status *SystemStatus, envoyURL string) (bool, bool) {
 	readyURL := "http://localhost:8801/ready"
 	if envoyURL != "" {
 		readyURL = strings.TrimRight(envoyURL, "/") + "/v1/models"
 	}
 	envoyRunning, envoyHealthy, envoyMsg := checkEnvoyHealth(ctx, readyURL)
 	if !envoyRunning {
-		return false
+		return false, false
 	}
 
 	status.Services = append(status.Services, buildServiceStatus("Envoy", boolToStatus(envoyHealthy), envoyHealthy, envoyMsg, "proxy"))
 	if !envoyHealthy {
 		status.Overall = "degraded"
 	}
-	return envoyHealthy
+	return true, envoyHealthy
 }
 
 func buildServiceStatus(name, serviceStatus string, healthy bool, message, component string) ServiceStatus {
