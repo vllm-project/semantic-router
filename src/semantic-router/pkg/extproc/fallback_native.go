@@ -170,6 +170,7 @@ func (f *sessionFallback) prepare(
 	}
 	now := time.Now()
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
+	call.Started = s.candidateStarted(candidate)
 	f.current, f.sent = candidate, now
 	return routing.FallbackStep{Call: call}, prepared, nil
 }
