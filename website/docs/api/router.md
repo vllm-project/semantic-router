@@ -226,6 +226,14 @@ names the logical model, the name `x-vsr-selected-model` reports. See
 [VSR routing headers](../api/headers) for the stable
 observability contract.
 
+A client can learn the route before the model answers. With
+`x-vsr-early-hints: 1` on the request, the native gateway sends a
+`103 Early Hints` response once it has routed the request and before it calls
+the provider. That response carries `x-vsr-selected-recipe`,
+`x-vsr-selected-decision` and `x-vsr-selected-model`, and `x-vsr-trace` for a
+caller allowed it. The final response still names the model that served,
+which a fallback can change. Behind Envoy the header changes nothing.
+
 The model names accepted by the Router come from canonical provider entries.
 `name` is the logical alias used by decisions and clients,
 `provider_model_id` is sent to the upstream provider, and

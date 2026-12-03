@@ -484,6 +484,17 @@
       "doc": "`true` asks for `x-vsr-trace` on the response; honored only for a caller `global.router.headers.debug` allows."
     },
     {
+      "name": "x-vsr-early-hints",
+      "direction": [
+        "request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing."
+    },
+    {
       "name": "x-vsr-cache-control",
       "direction": [
         "request"

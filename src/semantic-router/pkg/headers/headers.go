@@ -95,6 +95,10 @@ const (
 	// global.router.headers.debug allows.
 	VSRDebug = "x-vsr-debug"
 
+	// VSREarlyHints asks the native gateway to send the routing decision as a
+	// 103 Early Hints response before it calls the provider.
+	VSREarlyHints = "x-vsr-early-hints"
+
 	// VSRProtectionRelease asks router-learning protection for a fresh
 	// decision on the request's protection key. Only true or 1
 	// (case-insensitive) requests it, and the Router removes the header

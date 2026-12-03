@@ -189,6 +189,7 @@ Clients send these to steer or identify a request. See [Session identification](
 | `x-vsr-memory` | no | v0.5 | `off` keeps Router-managed memory out of the request. |
 | `x-vsr-skip-processing` | no | v0.3 | `true` opts the request out of Router processing when `global.router.skip_processing.enabled` is set. |
 | `x-vsr-debug` | no | v0.4 | `true` asks for `x-vsr-trace` on the response; honored only for a caller `global.router.headers.debug` allows. |
+| `x-vsr-early-hints` | no | v0.5 | Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing. |
 | `x-vsr-cache-control` | no | v0.4 | Response-cache directives for the request, when the plugin's `request_controls` allow them. |
 | `x-vsr-probe` | no | v0.5 | Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list. |
 | `x-vsr-compression-control` | no | v0.4 | Context-compression directives for the request, when the plugin's `request_controls` allow them. |

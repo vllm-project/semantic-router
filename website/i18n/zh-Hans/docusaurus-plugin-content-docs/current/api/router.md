@@ -121,6 +121,8 @@ curl -sS http://localhost:8899/v1/chat/completions \
 
 响应保持客户端协议的结构。其模型、内容、token 用量以及可选的路由器响应头取决于所选的后端和配方。由后端产生的回复按后端报告的方式给出模型名，无论是否流式，也无论后端使用什么格式。后端在第一个事件中没有给出模型名的流保留逻辑名称。由 Router 自己组成的回复（来自 Looper 算法或它自己的拒绝）给出逻辑模型名，即 `x-vsr-selected-model` 报告的名称。稳定的可观测性契约参见 [VSR 路由头](../api/headers)。
 
+客户端可以在模型作答之前得知路由结果。请求带有 `x-vsr-early-hints: 1` 时，原生网关会在完成路由之后、调用提供方之前发送一个 `103 Early Hints` 响应。该响应带有 `x-vsr-selected-recipe`、`x-vsr-selected-decision` 和 `x-vsr-selected-model`，对获准的调用方还带有 `x-vsr-trace`。最终响应仍会写明实际提供服务的模型，回退可能会改变它。在 Envoy 之后，该请求头不起作用。
+
 Router 接受的模型名称来自规范的提供方条目。`name` 是决策和客户端使用的逻辑别名，`provider_model_id` 发送给上游提供方，`providers.models[].backend_refs[]` 标识物理端点：
 
 ```yaml
