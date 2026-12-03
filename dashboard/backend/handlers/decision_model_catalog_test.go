@@ -81,7 +81,7 @@ func TestThePlaygroundListsAnExternalDecisionAPI(t *testing.T) {
 
 	for _, upstream := range []string{emptyRuntime(t, nil).URL, failing.URL} {
 		response := httptest.NewRecorder()
-		DecisionModelHandlerWithConfig(upstream, configPath)(response, httptest.NewRequest(http.MethodGet, "/api/decision-model/capabilities", nil))
+		DecisionModelHandlerWithConfig(upstream, configPath, DecisionForward{})(response, httptest.NewRequest(http.MethodGet, "/api/decision-model/capabilities", nil))
 		capabilities := decodeCapabilities(t, response)
 		if response.Code != http.StatusOK || len(capabilities.Deployments) != 1 {
 			t.Fatalf("capabilities %d: %+v", response.Code, capabilities)
@@ -110,7 +110,7 @@ func TestAnAdminTestsAnExternalDecisionAPIWithADelegatedCredential(t *testing.T)
 	t.Cleanup(api.Close)
 	var routerBody atomic.Value
 	runtime := emptyRuntime(t, &routerBody)
-	handler := DecisionModelHandlerWithConfig(runtime.URL, writeCatalogDecisionConfig(t, api.URL+"/v1/systemone", "delegated"))
+	handler := DecisionModelHandlerWithConfig(runtime.URL, writeCatalogDecisionConfig(t, api.URL+"/v1/systemone", "delegated"), DecisionForward{})
 	post := func(body string, admin bool) *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
 		handler(response, asDecisionAdmin(httptest.NewRequest(http.MethodPost, "/api/decision-model/test", strings.NewReader(body)), admin))
@@ -152,7 +152,7 @@ func TestAnAdminTestsAnExternalDecisionAPIWithADelegatedCredential(t *testing.T)
 func TestAnUnreachableExternalDecisionAPIIsNamed(t *testing.T) {
 	catalogSystemOnes = &catalogSystemOne{}
 	unreachable := closedHTTPAddress(t)
-	handler := DecisionModelHandlerWithConfig(emptyRuntime(t, nil).URL, writeCatalogDecisionConfig(t, unreachable+"/v1/systemone", ""))
+	handler := DecisionModelHandlerWithConfig(emptyRuntime(t, nil).URL, writeCatalogDecisionConfig(t, unreachable+"/v1/systemone", ""), DecisionForward{})
 	response := httptest.NewRecorder()
 	handler(response, asDecisionAdmin(httptest.NewRequest(http.MethodPost, "/api/decision-model/test",
 		strings.NewReader(`{"deployment":"remote-decider","request":`+syntheticDecisionRequest+`,"credential":"`+syntheticDecisionCredential+`"}`)), true))
@@ -182,12 +182,66 @@ func TestARuntimeDeploymentTestSendsTheRouterNoCredential(t *testing.T) {
 	}))
 	t.Cleanup(runtime.Close)
 	response := httptest.NewRecorder()
-	DecisionModelHandlerWithConfig(runtime.URL, "")(response, asDecisionAdmin(httptest.NewRequest(http.MethodPost, "/api/decision-model/test",
+	DecisionModelHandlerWithConfig(runtime.URL, "", DecisionForward{})(response, asDecisionAdmin(httptest.NewRequest(http.MethodPost, "/api/decision-model/test",
 		strings.NewReader(`{"deployment":"local","request":{"questions":[]},"credential":"`+syntheticDecisionCredential+`"}`)), true))
 	if response.Code != http.StatusOK {
 		t.Fatalf("runtime test %d: %s", response.Code, response.Body.String())
 	}
 	if got, _ := received.Load().(string); got != `{"deployment":"local","request":{"questions":[]}}` {
 		t.Errorf("the Router received %s", got)
+	}
+}
+
+// Through a local decision forward, a test goes to the forward at the
+// deployment's path and query, with the forward's token in its header and
+// the caller's credential in the deployment's own; the deployment is listed
+// as forwarded.
+func TestALocalForwardCarriesAnExternalDecisionTest(t *testing.T) {
+	catalogSystemOnes = &catalogSystemOne{}
+	var path, token, authorization atomic.Value
+	forward := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path.Store(r.URL.RequestURI())
+		token.Store(r.Header.Get(defaultDecisionForwardHeaderName))
+		authorization.Store(r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"synthetic-decider","answers":{"task":{"label":"yes"}}}`))
+	}))
+	t.Cleanup(forward.Close)
+	tokenFile := filepath.Join(t.TempDir(), "forward-token")
+	if err := os.WriteFile(tokenFile, []byte("synthetic-forward-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := writeCatalogDecisionConfig(t, "https://decisions.example.test/v1/systemone?tenant=synthetic", "delegated")
+	handler := DecisionModelHandlerWithConfig(emptyRuntime(t, nil).URL, configPath, DecisionForward{URL: forward.URL, TokenFile: tokenFile})
+
+	listed := httptest.NewRecorder()
+	handler(listed, httptest.NewRequest(http.MethodGet, "/api/decision-model/capabilities", nil))
+	if capabilities := decodeCapabilities(t, listed); len(capabilities.Deployments) != 1 || !capabilities.Deployments[0].Forwarded {
+		t.Fatalf("capabilities %+v", capabilities)
+	}
+	response := httptest.NewRecorder()
+	handler(response, asDecisionAdmin(httptest.NewRequest(http.MethodPost, "/api/decision-model/test",
+		strings.NewReader(`{"deployment":"remote-decider","request":`+syntheticDecisionRequest+`,"credential":"`+syntheticDecisionCredential+`"}`)), true))
+	if response.Code != http.StatusOK {
+		t.Fatalf("forwarded test %d: %s", response.Code, response.Body.String())
+	}
+	if got, _ := path.Load().(string); got != "/v1/systemone?tenant=synthetic" {
+		t.Errorf("the forward received %q", got)
+	}
+	if got, _ := token.Load().(string); got != "synthetic-forward-token" {
+		t.Errorf("the forward received token %q", got)
+	}
+	if got, _ := authorization.Load().(string); got != "Bearer "+syntheticDecisionCredential {
+		t.Errorf("the forward received authorization %q", got)
+	}
+
+	if err := os.Remove(tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	missing := httptest.NewRecorder()
+	handler(missing, asDecisionAdmin(httptest.NewRequest(http.MethodPost, "/api/decision-model/test",
+		strings.NewReader(`{"deployment":"remote-decider","request":`+syntheticDecisionRequest+`,"credential":"`+syntheticDecisionCredential+`"}`)), true))
+	if missing.Code != http.StatusServiceUnavailable || !strings.Contains(missing.Body.String(), "forward_unavailable") || strings.Contains(missing.Body.String(), syntheticDecisionCredential) {
+		t.Errorf("a forward without its token answered %d: %s", missing.Code, missing.Body.String())
 	}
 }

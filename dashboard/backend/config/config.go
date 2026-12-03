@@ -40,6 +40,11 @@ type Config struct {
 	RouterMetrics string
 	JaegerURL     string
 	EnvoyURL      string // Envoy proxy for chat completions
+	// DecisionForward* send the Dashboard's tests of external decision APIs
+	// through a local forward, with its token, instead of to their endpoints.
+	DecisionForwardURL         string
+	DecisionForwardTokenFile   string
+	DecisionForwardTokenHeader string
 
 	// ReadonlyMode is the explicit, process-wide hard deny. The writable flags
 	// describe the two independent persisted surfaces discovered by the
@@ -177,6 +182,9 @@ type parsedFlags struct {
 	routerMetrics          *string
 	jaegerURL              *string
 	envoyURL               *string
+	decisionForwardURL     *string
+	decisionForwardToken   *string
+	decisionForwardHeader  *string
 	readonlyMode           *bool
 	runtimeConfigWritable  *bool
 	recipeStoreWritable    *bool
@@ -205,6 +213,9 @@ func applyCoreConfig(cfg *Config, flags parsedFlags) {
 	cfg.RouterMetrics = *flags.routerMetrics
 	cfg.JaegerURL = *flags.jaegerURL
 	cfg.EnvoyURL = *flags.envoyURL
+	cfg.DecisionForwardURL = strings.TrimSpace(*flags.decisionForwardURL)
+	cfg.DecisionForwardTokenFile = strings.TrimSpace(*flags.decisionForwardToken)
+	cfg.DecisionForwardTokenHeader = strings.TrimSpace(*flags.decisionForwardHeader)
 	cfg.ReadonlyMode = *flags.readonlyMode
 	cfg.RuntimeConfigWritable = *flags.runtimeConfigWritable
 	cfg.RecipeStoreWritable = *flags.recipeStoreWritable
@@ -294,6 +305,15 @@ func bindCoreFlags() parsedFlags {
 		),
 		jaegerURL: flag.String("jaeger", env("TARGET_JAEGER_URL", ""), "Jaeger base URL"),
 		envoyURL:  flag.String("envoy", env("TARGET_ENVOY_URL", ""), "Envoy proxy URL for chat completions"),
+		decisionForwardURL: flag.String(
+			"decision-forward-url", env("DASHBOARD_DECISION_FORWARD_URL", ""), "local forward for Playground tests of external decision APIs",
+		),
+		decisionForwardToken: flag.String(
+			"decision-forward-token-file", env("DASHBOARD_DECISION_FORWARD_TOKEN_FILE", ""), "file holding the decision forward's token",
+		),
+		decisionForwardHeader: flag.String(
+			"decision-forward-token-header", env("DASHBOARD_DECISION_FORWARD_TOKEN_HEADER", "X-VSR-Forward-Token"), "header carrying the decision forward's token",
+		),
 		readonlyMode: flag.Bool(
 			"readonly", env("DASHBOARD_READONLY", "false") == "true", "enable read-only mode (disable config editing)",
 		),

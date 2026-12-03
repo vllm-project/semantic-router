@@ -140,6 +140,8 @@ variables. Defaults are defined in
 | `VLLM_SR_CONFIG_BASE_DIR` | Absolute shared asset root for relative tools database paths; defaults to the process working directory. The development launcher sets the repository root and the CLI sets `/app`. |
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
 | `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. Without Prometheus, **Models › Decision models** reads the decision calls' latency from it when it answers; their volume, timeouts and answers come from Router Replay. |
+| `DASHBOARD_DECISION_FORWARD_URL` | A local forward for Playground tests of external decision APIs, for a Dashboard that reaches only the loopback: each test goes to this URL with the deployment's endpoint path and query. Unset, tests go to the endpoints themselves. |
+| `DASHBOARD_DECISION_FORWARD_TOKEN_FILE` | A file holding the forward's token, read at each test and sent in `DASHBOARD_DECISION_FORWARD_TOKEN_HEADER` (default `X-VSR-Forward-Token`). |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
 | `TARGET_GRAFANA_URL` | Optional Grafana base URL. |
 | `TARGET_PROMETHEUS_URL` | Optional Prometheus base URL. |
@@ -183,7 +185,8 @@ Decision models** shows its endpoint and what its recent decision calls show
 answers) instead of replicas or an engine. Its Monitoring reads the calls
 from Router Replay. The Playground lists it under External decision APIs and
 sends an admin's test from the Dashboard process to the API itself, so the
-Dashboard's host must reach the API. For a deployment with `auth.credential:
+Dashboard's host must reach the API, or a local forward set with
+`DASHBOARD_DECISION_FORWARD_URL` that passes the test on. For a deployment with `auth.credential:
 delegated`, the admin gives the credential for each test; it is sent once and
 never stored or logged.
 

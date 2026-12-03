@@ -134,7 +134,7 @@ func registerConfigRoutes(mux routeRegistrar, cfg *config.Config, routeOptions .
 	}
 	runtimeConfigReadonly := cfg.ReadonlyMode || !cfg.RuntimeConfigWritable
 	store := selectedRecipeStore(cfg, []*recipe.Store{options.credentialStore})
-	decisionModel := handlers.DecisionModelHandlerWithConfig(cfg.RouterAPIURL, cfg.AbsConfigPath, store)
+	decisionModel := handlers.DecisionModelHandlerWithConfig(cfg.RouterAPIURL, cfg.AbsConfigPath, handlers.DecisionForward{URL: cfg.DecisionForwardURL, TokenFile: cfg.DecisionForwardTokenFile, TokenHeader: cfg.DecisionForwardTokenHeader}, store)
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/decision-model/tasks", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet), handlers.DecisionTaskCatalogHandler(cfg.AbsConfigPath, cfg.RouterAPIURL, store))
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/decision-model/capabilities", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet), decisionModel)
 	registerRouteFunc(mux, auth.ProtectedBoundedRoute("/api/decision-model/test", auth.PermEvalRun, auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 2<<20, http.MethodPost), decisionModel)

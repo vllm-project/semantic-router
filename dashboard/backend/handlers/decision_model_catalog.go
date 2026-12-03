@@ -1,14 +1,17 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -40,8 +43,62 @@ type catalogSystemOne struct {
 	loaded      bool
 	hash        [sha256.Size]byte
 	deployments []decisionModelDeployment
+	catalog     map[string]routerconfig.ModelDeployment
 	remote      *modelservice.RemoteSystemOne
 	err         error
+}
+
+// DecisionForward sends the Dashboard's tests of external decision APIs
+// through a local forward, for a host that reaches only the loopback: each
+// deployment's endpoint keeps its path and query and takes URL's scheme and
+// host, and each test carries the forward's token, read from TokenFile at
+// the test, in TokenHeader. The caller's credential still goes in the
+// deployment's own auth header.
+type DecisionForward struct {
+	URL         string
+	TokenFile   string
+	TokenHeader string
+}
+
+const defaultDecisionForwardHeaderName = "X-VSR-Forward-Token"
+
+var errDecisionForwardToken = errors.New("decision forward token unreadable")
+
+func (f DecisionForward) enabled() bool {
+	return strings.TrimSpace(f.URL) != ""
+}
+
+// remote is a client for the catalog's System One deployments sent through
+// the forward; its caller closes it.
+func (f DecisionForward) remote(catalog map[string]routerconfig.ModelDeployment) (*modelservice.RemoteSystemOne, error) {
+	base, err := url.Parse(strings.TrimSpace(f.URL))
+	if err != nil || base.Scheme == "" || base.Host == "" {
+		return nil, fmt.Errorf("the decision forward URL is not an absolute URL")
+	}
+	token := ""
+	if strings.TrimSpace(f.TokenFile) != "" {
+		data, readErr := os.ReadFile(f.TokenFile)
+		if readErr != nil {
+			return nil, errDecisionForwardToken
+		}
+		token = strings.TrimSpace(string(data))
+	}
+	header := cmp.Or(strings.TrimSpace(f.TokenHeader), defaultDecisionForwardHeaderName)
+	routed := make(map[string]routerconfig.ModelDeployment, len(catalog))
+	for name, deployment := range catalog {
+		if endpoint, parseErr := url.Parse(deployment.Endpoint); parseErr == nil {
+			endpoint.Scheme, endpoint.Host, endpoint.User = base.Scheme, base.Host, nil
+			deployment.Endpoint = endpoint.String()
+		}
+		headers := make(map[string]string, len(deployment.Headers)+1)
+		maps.Copy(headers, deployment.Headers)
+		if token != "" {
+			headers[header] = token
+		}
+		deployment.Headers = headers
+		routed[name] = deployment
+	}
+	return modelservice.NewRemoteSystemOne(&routerconfig.RouterConfig{InlineModels: routerconfig.InlineModels{ModelDeployments: routed}})
 }
 
 var catalogSystemOnes = &catalogSystemOne{}
@@ -71,10 +128,24 @@ func (c *catalogSystemOne) load(configPath string) ([]decisionModelDeployment, *
 		return nil, nil, err
 	}
 	c.deployments = catalogSystemOneDeployments(cfg)
+	c.catalog = map[string]routerconfig.ModelDeployment{}
+	for name, deployment := range cfg.ModelDeployments {
+		if deployment.IsSystemOne() {
+			c.catalog[name] = deployment
+		}
+	}
 	if len(c.deployments) > 0 {
 		c.remote, c.err = modelservice.NewRemoteSystemOne(cfg)
 	}
 	return c.deployments, c.remote, c.err
+}
+
+// catalogDeployments are the System One deployments of the revision load
+// read last.
+func (c *catalogSystemOne) catalogDeployments() map[string]routerconfig.ModelDeployment {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.catalog
 }
 
 func catalogSystemOneDeployments(cfg *routerconfig.RouterConfig) []decisionModelDeployment {
@@ -151,6 +222,22 @@ func (t decisionModelTransport) forwardCatalog(ctx context.Context, w http.Respo
 	if err != nil || remote == nil || !remote.Serves(selected.ID) {
 		decisionModelError(w, http.StatusNotFound, "model_not_found", "The selected deployment is no longer configured")
 		return
+	}
+	if t.forward.enabled() {
+		forwarded, forwardErr := t.forward.remote(catalogSystemOnes.catalogDeployments())
+		if forwardErr != nil {
+			message := "The decision forward is misconfigured: its URL is not an absolute URL"
+			if errors.Is(forwardErr, errDecisionForwardToken) {
+				message = "The decision forward's token file cannot be read"
+			}
+			decisionModelError(w, http.StatusServiceUnavailable, "forward_unavailable", message)
+			return
+		}
+		defer forwarded.Close()
+		remote = forwarded
+		if parsed, parseErr := url.Parse(t.forward.URL); parseErr == nil {
+			selected.Endpoint = (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host}).String()
+		}
 	}
 	credential = strings.TrimSpace(credential)
 	if selected.Auth == decisionAuthDelegated && credential == "" {

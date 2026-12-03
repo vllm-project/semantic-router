@@ -312,12 +312,15 @@ export default function DecisionPlaygroundTab() {
             {external ? (
               <div className="flex flex-col gap-2 rounded-md border border-border/70 bg-muted/30 p-3">
                 <p className="text-xs text-muted-foreground">
-                  An external decision API. The Dashboard sends this test to{' '}
+                  An external decision API. The Dashboard sends this test
+                  {external.forwarded ? ' through its local decision forward' : ''} to{' '}
                   <span className="font-mono text-foreground">
                     {endpointHost(external.endpoint) || external.id}
-                  </span>{' '}
-                  itself, so the host running the Dashboard must reach it. Admins only; no
-                  configuration changes.
+                  </span>
+                  {external.forwarded
+                    ? '.'
+                    : ' itself, so the host running the Dashboard must reach it.'}{' '}
+                  Admins only; no configuration changes.
                 </p>
                 {runtime.needsCredential ? (
                   <label className="flex flex-col gap-1 text-[13px] font-medium">
