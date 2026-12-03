@@ -760,6 +760,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 			*semanticResponse = protocolcodec.AnthropicReplyIdentifiers(source, *semanticResponse)
 		}
 		ctx.SemanticResponse = semanticResponse
+		r.recordReasoningSigners(ctx, semanticResponse, ctx.VSRSelectedModel)
 		if replace != nil && !ctx.StreamingAborted {
 			semanticResponse = replace(semanticResponse)
 		}
