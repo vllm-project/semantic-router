@@ -1204,7 +1204,7 @@
     {
       "key": "retention",
       "owner": "retention",
-      "doc": "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model` and `prefer_prefix` it sets."
+      "doc": "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets."
     },
     {
       "key": "prompt_cache",

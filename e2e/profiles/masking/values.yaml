@@ -136,7 +136,15 @@ config:
         keywords:
           - {name: session_plan, operator: OR, keywords: ["e2e-session-plan"], case_sensitive: false}
           - {name: session_edit, operator: OR, keywords: ["e2e-session-edit"], case_sensitive: false}
+          - {name: session_up, operator: OR, keywords: ["e2e-session-up"], case_sensitive: false}
       decisions:
+        # Moves one rung up the ladder from the model the session holds; with
+        # nothing held it does not apply and the next matching decision routes.
+        - name: session_up
+          priority: 200
+          rules: {operator: AND, conditions: [{type: keyword, name: session_up}]}
+          modelRefs: [{model: openai/mock-model, rung: 0}, {model: openai/mock-model-b, rung: 1}]
+          retention: {move: up}
         - name: session_plan
           priority: 100
           rules: {operator: AND, conditions: [{type: keyword, name: session_plan}]}

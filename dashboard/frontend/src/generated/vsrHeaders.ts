@@ -348,7 +348,7 @@ export const TRACE_SYSTEM_PROMPT = 'system_prompt'
 /** Similarity score of the response-cache lookup. */
 export const TRACE_CACHE_SIMILARITY = 'cache_similarity'
 
-/** The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model` and `prefer_prefix` it sets. */
+/** The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets. */
 export const TRACE_RETENTION = 'retention'
 
 /** Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts. */
