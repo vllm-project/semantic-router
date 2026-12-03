@@ -1,7 +1,7 @@
 ---
 slug: coding-agent-runs
 title: "Routing and Tracing Coding Agents"
-description: "vllm-sr connect puts Claude Code or Codex behind vLLM Semantic Router in one command, checked by running the harness once. A recipe can route each call by who sent it, and the Dashboard shows the whole task as one run: its agents, the model behind each call and, with the vSR plugin in Claude Code, each tool's own time apart from the wait for approval."
+description: "vllm-sr connect puts Claude Code or Codex behind vLLM Semantic Router in one command, checked by running the harness once. A recipe can route each call by who sent it, and the Dashboard shows the whole task as one run page: its agents, the model behind each call and, with the vSR plugin in Claude Code, each tool's own time apart from the wait for approval."
 authors: [subin9]
 tags: [claude-code, agents, routing, observability, semantic-router]
 image: /img/blog/coding-agent-runs/00-hero.png
@@ -21,19 +21,32 @@ In the session behind this post, Claude Code fixed two failing tests in **15 mod
 
 <!-- truncate -->
 
-## The whole run, in one view
+## The whole run, in the Dashboard
 
-**The Dashboard's [Agent runs view](/docs/tutorials/plugin/router-replay#agent-runs) turns a session's records into one run**, named by the title the harness gave it. Each lane is an agent, each block a stretch of its calls on one model, and the totals add up the main agent, the subagent and every side request.
+**The Dashboard keeps each coding-agent session as one run.** Open it with `vllm-sr dashboard` and go to **Observe → Requests → Agent runs**: every run is listed by the title the harness gave it, with its agents, calls, models, cost, duration and status, and one click opens its page.
 
-**Failures show up in the run.** Claude Code's startup quota check got a `429` from the provider, so the run marks it Failed, and the task still finished.
+<ArticleFigure
+  src="/img/blog/coding-agent-runs/dashboard.png"
+  width={1600} height={1296}
+  diagram
+  alt="The Dashboard's page for the run Pricing.py test failures, answered, from Claude Code: totals of 1m 32s, 15 calls, 2 agents, 2 models, $0.1179 and 408k input and 4.9k output tokens; a Timeline with a lane for the main agent and one for Subagent 1, Explore, with Failed and Subagent markers; and the Calls tab listing each call with its agent, decision, model, status, latency, tokens and cost."
+>
+  This session's run page, with the Dashboard's sidebar on the left.
+</ArticleFigure>
+
+- **Totals** add up the main agent, the subagent and every side request.
+- **The Timeline** gives each agent a lane and each model a colour, with markers for what happened, such as a subagent starting or a call failing.
+- **Calls** lists every call with the agent that sent it, the decision that took it, the model, latency, tokens and list-price cost. **Agents** shows the agents as a tree with their calls, models and cost, and **Outcomes** shows how the run ended and what was reported about it.
+
+**Failures show up in the run.** Claude Code's startup quota check got a `429` from the provider, so the Timeline marks it Failed. It is a side request, so the run does not count it as a failure, and the task still finished.
 
 <ArticleFigure
   src="/img/blog/coding-agent-runs/run.png"
   width={1600} height={802}
   diagram
-  alt="The Timeline of the run Pricing.py test failures in the Dashboard: a Failed marker for the quota check's 429 and a Subagent marker above two lanes, the main agent's blocks on Claude Haiku 5.5 and Claude Sonnet 5.5, and Subagent 1, Explore, on Claude Haiku 5.5. Below, 1m 32s, 15 calls, 2 agents, 2 models and $0.12 at list price."
+  alt="The Timeline of the run Pricing.py test failures, close up: a Failed marker for the quota check's 429 and a Subagent marker above two lanes, the main agent's blocks on Claude Haiku 5.5 and Claude Sonnet 5.5, and Subagent 1, Explore, on Claude Haiku 5.5. Below, 1m 32s, 15 calls, 2 agents, 2 models and $0.12 at list price."
 >
-  One Timeline for both agents.
+  The Timeline, close up. The [Agent runs view](/docs/tutorials/plugin/router-replay#agent-runs) documents every part of the page.
 </ArticleFigure>
 
 <ArticleVideo
@@ -210,15 +223,15 @@ entrypoints:
 
 ## Codex, on its own login
 
-**Codex ran 7 calls on GPT-6.1 Sol through its own Router, on its own ChatGPT login.** `vllm-sr connect codex` writes a profile of its own (`codex --profile vllm-sr`) with a model catalog of only what the Router serves. No plugin reported from Codex here, so its tool times are the gateway's window, marked `≈`.
+**Codex's run lands in its own Router's Dashboard the same way: 7 calls on GPT-6.1 Sol, on its own ChatGPT login, named by Codex's own title.** `vllm-sr connect codex` writes a profile of its own (`codex --profile vllm-sr`) with a model catalog of only what the Router serves. No plugin reported from Codex here, so its tool times are the gateway's window, marked `≈`.
 
 <ArticleFigure
   src="/img/blog/coding-agent-runs/codex-run.png"
   width={1600} height={1694}
   diagram
-  alt="A Codex run in its Router's Dashboard: Test 150% discount floor, answered, 25.6s, 7 calls, 1 agent, gpt-6.1-sol, $0.1249, 258k input and 679 output tokens. Below, its nine exec_command tool rows, each time a gateway estimate marked with an approximate sign."
+  alt="The Codex run in its Router's Dashboard: Test 150% discount floor, answered, 25.6s, 7 calls, 1 agent, gpt-6.1-sol, $0.1249, 258k input and 679 output tokens. Below, its nine exec_command tool rows, each time a gateway estimate marked with an approximate sign."
 >
-  All nine Codex tool rows, with gateway timing estimates.
+  The Codex run page, and all nine of its tool rows with gateway timing estimates.
 </ArticleFigure>
 
 ## How this compares
