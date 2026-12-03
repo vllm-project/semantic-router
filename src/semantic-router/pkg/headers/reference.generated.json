@@ -388,7 +388,7 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`; providers receive it."
+      "doc": "Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`, and protection reads as the conversation under `scope: conversation` when the request carries no conversation header; providers receive it."
     },
     {
       "name": "x-openai-subagent",

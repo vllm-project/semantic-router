@@ -60,14 +60,14 @@ global:
 
 | 范围 | 保护什么 | 什么可以重新路由 |
 | --- | --- | --- |
-| `conversation` | 共享同一个 `x-conversation-id` 的轮次；没有该请求头时，为同一 session 中对话开头相同的轮次。 | 同一 `x-session-id` 中新的 `x-conversation-id` 或新的对话，或显式释放。 |
+| `conversation` | 共享同一个 `x-conversation-id` 的轮次；没有该请求头时，为同一个 Codex 线程（`thread-id`）的轮次，或同一 session 中对话开头相同的轮次。 | 同一 `x-session-id` 中新的 `x-conversation-id` 或新的对话，或显式释放。 |
 | `session` | 共享同一个 `x-session-id` 的轮次。 | 空闲超时、带 `adaptations.mode: bypass` 的决策，或显式释放。 |
 
 - **使用 `conversation`**：每次 agent 运行都应单独路由。决策变化会重置最少轮次和连续性成本的偏好。
 - **使用 `session`**：一个模型选择应在多次用户发起的运行中保持不变。仅仅是决策或对话发生变化，不会释放一个仍合格的当前模型；空闲超时、绕过、候选被排除、符合条件的救援或显式释放才可以。
 - **两种范围**都不能把之前的模型保留在已准入的候选集合之外。
 
-如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
+如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，只有当请求携带完整的对话、带有 `store: false` 且没有 `previous_response_id` 时（Codex 就是这样发送的），才会以这两种方式之一为请求命名；延续存储状态的请求需要对话请求头。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
 
 ### 委派子代理的 Agent {#agents-that-delegate-to-subagents}
 
@@ -82,6 +82,7 @@ protection:
 - **Claude Code** 在每个请求上发送 `x-claude-code-session-id`，只在子代理的请求上发送 `x-claude-code-agent-id`，因此主代理保留自己的会话键，每个子代理获得各自的键。
 - **Codex CLI** 在每个请求上都发送 `session-id` 和 `thread-id`。根线程在两者中都发送自己的 ID，Codex 在它上面启动的子代理或评审子线程保留根线程的 `session-id`，并发送自己的 `thread-id`。因此根线程就是主代理，保留自己的会话键，即使请求固定了另一个会话也是如此，而每个子线程获得各自的键。
 - **两个 Codex ID 都保持不变**，无论是工具续接，还是 `codex exec resume` 之后的轮次，因此防护在整个会话中把根线程和每个子线程保持在各自的模型上。`codex exec review` 会启动新的会话，因此它的评审子线程无论如何都会获得自己的键。
+- **Codex 的旁路调用**，即它的上下文压缩（最后一条用户消息是其检查点提示词、且不带工具的调用）和标题线程，会以自己类别的键保持，与 Claude Code 的旁路请求相同，因此它们永远不会设置或移动其所服务线程的模型。
 - **Claude Code 的旁路请求**，例如会话标题和上下文压缩，携带它们所服务的 agent 的 session ID。设置 `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` 时，Claude Code 还会发送 `x-claude-code-request-class`，类别不是 `main`、`subagent` 或 `workflow` 的请求，会在其 agent 的键旁边、以自己类别的键保持。每个类别保持其第一个请求获得的模型；旁路请求绝不会设置或移动其 agent 的模型，也不会替换其缓存回执，即使标题请求是会话的第一次调用也是如此。可以用 `agent` 信号的 `request_classes` 路由它们。
 - **OpenCode** 在每个请求上用 `x-session-id` 发送其会话。子代理运行在自己的子会话中，并在 `x-parent-session-id` 中发送派生它的会话。除非请求在 `x-vsr-session-id` 中固定了会话，子代理会以自己的子会话 ID 作为该会话的一个 agent 来生成键，而主代理保留会话键。
 

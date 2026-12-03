@@ -29,7 +29,11 @@ main thread and its side calls, such as a title request, keep separate models.
 Send `x-conversation-id` when your harness tracks its conversations: it
 replaces the fingerprint and survives a change to the conversation's opening,
 such as compaction. Replay reports a fingerprinted conversation with the
-identity source `message_hash`.
+identity source `message_hash`. Codex names its conversations: its `thread-id`
+replaces the fingerprint the same way. On `/v1/responses` the conversation is
+named without the header only for a request that carries its whole
+conversation, with `store: false` and no `previous_response_id`, as Codex
+sends it.
 
 Without the session header the request still routes, but protection does not
 retain a model.
@@ -56,6 +60,13 @@ configured, because protection reads what they send:
   a child session of its own and sends the session that spawned it in
   `x-parent-session-id`; unless the request pins a session in
   `x-vsr-session-id`, protection keys the call by that parent session.
+- **Conversation.** Under `scope: conversation`, for a request without a
+  conversation header (`x-conversation-id`, or the one
+  `identity.headers.conversation` names), protection reads Codex's
+  `thread-id`, or the `thread_id` of its turn metadata, as the conversation,
+  and without one the conversation's start. Codex's compaction, a tool-less
+  call whose last user message is its checkpoint prompt, and its title thread
+  are held under a key of their own class beside the thread they serve.
 - **Agent.** With `identity.headers.agent` unset, protection reads
   `x-claude-code-agent-id`, then `thread-id`. A `thread-id` equal to the
   request's `session-id` marks Codex's root thread, the main agent, and names no
@@ -94,12 +105,12 @@ Replay records the session and conversation protection reads, from the
 configured headers or the defaults above, when that identity is available.
 When protection cannot key a call, Replay still files it under the session
 the harness names: the configured session header, the pinned session, or
-Codex's `session-id`. A Codex Responses call under `scope: conversation`
-without `x-conversation-id`, which has no conversation start to name its
-conversation by, or under an `identity.headers.session` Codex does not send,
-is filed under its `session-id` that way, so a run is one session rather than
-one per call. An OpenCode subagent's calls are filed under the session that
-spawned it. Replay also records the agent of each call from the harness
+Codex's `session-id`. A Codex Responses call that continues stored state,
+under `scope: conversation` without `x-conversation-id`, or a call under an
+`identity.headers.session` Codex does not send, is filed under its
+`session-id` that way, so a run is one session rather than one per call. An
+OpenCode subagent's calls are filed under the session that spawned it.
+Replay also records the agent of each call from the harness
 defaults above, whichever agent header protection reads, and the agent that
 spawned it, Codex's `x-codex-parent-thread-id`: see
 [Agent runs](../tutorials/plugin/router-replay#agent-runs). Recording a
