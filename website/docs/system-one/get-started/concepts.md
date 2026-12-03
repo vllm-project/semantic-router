@@ -14,10 +14,11 @@ every question with probabilities, and a rule matches on those numbers.
 ```json title="One state, two questions"
 {
   "state": {"request": "My card was charged twice.", "history": "Where is my order?"},
+  "roles": {"request": "user", "history": "context"},
   "questions": {
     "team": {"type": "choice", "instructions": "Which team should handle this?",
-             "choices": [{"key": "billing", "description": "Payments and refunds"},
-                         {"key": "other", "description": "Anything else"}]},
+             "criteria": {"billing": "Payments and refunds",
+                          "other": "Anything else"}},
     "urgent": {"type": "noul", "instructions": "Does the user report a problem that blocks them?"}
   }
 }
@@ -25,13 +26,16 @@ every question with probabilities, and a rule matches on those numbers.
 
 ## Question types
 
+The table names the fields of the HTTP request, as `POST /v1/systemone` takes
+them. Router YAML spells the same options `choices`, `levels` and `labels`.
+
 | Type | Asks | You write | The answer | A rule reads |
 | --- | --- | --- | --- | --- |
-| `choice` | Which of these options fits? | 2 to 255 `choices`, each a `key` and a `description` | The chosen option and every option's probability | P(chosen option), or P(option) for a label |
+| `choice` | Which of these options fits? | 2 to 255 `criteria` entries, each an option key and a description | The chosen option and every option's probability | P(chosen option), or P(option) for a label |
 | `noul` | Is this true? | The `instructions` only | P(yes) | P(yes) |
-| `score` | How much, on an ordered scale? | 2 to 10 `levels` | The expected level (counted from 0) and each level's probability | The expected level |
-| `set` | Which of these labels apply? | 1 to 255 `labels` | Each label's probability, and the labels the model selects | P(label) |
-| `span` | Where in the text is each label? | 1 to 255 `labels` | Labelled character spans, each with its probability | The most probable span of a label |
+| `score` | How much, on an ordered scale? | 2 to 10 `criteria` entries, in order | The expected level (counted from 0) and each level's probability | The expected level |
+| `set` | Which of these labels apply? | 1 to 255 `criteria` entries, each a label and a description | Each label's probability, and the labels the model selects | P(label) |
+| `span` | Where in the text is each label? | 1 to 255 `criteria` entries, each a label and a description | Labelled character spans, each with its probability | The most probable span of a label |
 
 - `noul` is System One's yes/no type.
 - A model with no native `set` answers a set question as one `noul` per label,
