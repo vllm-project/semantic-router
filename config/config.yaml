@@ -2161,6 +2161,28 @@ recipes:
                 - name: x-escalation-reason
                   value: repeated-question
 
+      # retention.move routes from the model Router Learning protection holds
+      # for the conversation: up to the rung above it on this ladder (the top
+      # rung stays), down to the rung below, keep to its own rung. The models
+      # of one rung are one step, the first its primary and the others its
+      # failover. With nothing held, or a held model off the ladder, the
+      # decision does not apply and the next matching decision routes.
+      - name: wrong_answer_escalation
+        description: Move one rung up from the held model when the user says the answer was wrong.
+        priority: 113
+        rules:
+          operator: AND
+          conditions:
+            - type: user_feedback
+              name: wrong_answer
+        modelRefs:
+          - model: qwen3-8b
+            rung: 0
+          - model: qwen3-32b
+            rung: 1
+        retention:
+          move: up
+
       # A route action sends every request matching this decision to
       # action.destination, overriding a caller-pinned model, so a detected
       # prompt attack cannot bypass the guard by naming a model. The action

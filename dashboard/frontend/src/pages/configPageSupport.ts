@@ -226,6 +226,8 @@ export interface DecisionModelRef {
   reasoning_effort?: string
   lora_name?: string
   weight?: number
+  /** The model's place on the decision's ladder, which retention.move moves along. */
+  rung?: number
 }
 
 export interface DecisionPluginConfig {

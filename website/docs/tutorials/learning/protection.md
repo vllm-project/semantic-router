@@ -267,9 +267,10 @@ instruction:
 
 - `hold_decision_on_tool_turns: true` asks the decision model once per
   instruction and keeps the model through the instruction's tool loop.
-- [`retention.keep_current_model: true`](../decision/retention) on the
-  decision a continuation matches ("continue", "looks good") keeps the model
-  the conversation holds, under either scope.
+- [`retention.move`](../decision/retention#move-along-a-ladder) on the
+  decisions a follow-up matches routes from the model the conversation holds,
+  under either scope: `keep` for a continuation ("continue", "looks good"),
+  `up` when the user rejects the answer, `down` for a quick question.
 
 ```yaml
 recipes:
@@ -285,12 +286,13 @@ recipes:
       - name: escalate
         priority: 300
         rules: {type: user_feedback, name: rejects}
-        modelRefs: [{model: strong-model}]
+        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        retention: {move: up}
       - name: keep
         priority: 200
         rules: {type: turn_relation, name: continues}
-        modelRefs: [{model: general-model}, {model: strong-model}]
-        retention: {keep_current_model: true}
+        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        retention: {move: keep}
       - name: default
         priority: 100
         rules: {operator: AND, conditions: []}
@@ -650,12 +652,16 @@ Client UIs should translate raw actions into user-facing text:
 | --- | --- |
 | `hold_current` | "kept run model" |
 | `hold_decision` | "kept the instruction's route" |
+| `move_up` | "moved up a rung" |
+| `move_down` | "moved down a rung" |
 | `allow_switch` | "switch allowed" |
 | `rescue_switch` | "rescue switch" |
 | `bypass` | "learning bypassed" |
 
 A decision whose retention keeps the current model records `hold_current`
-with the reason `retention_keep_current_model`.
+with the reason `retention_keep_current_model`. A decision whose retention
+moves records `move_up` or `move_down`, or `hold_current` when the rung does
+not change, with the reason `retention_move`.
 
 Router Replay stores the full protection trace: identity source and hash,
 protected model, base model, proposal model, final model, switch cost, cache

@@ -77,23 +77,38 @@ type Decision struct {
 }
 
 // DecisionRetention expresses keep / drop / prefer-retain semantics over the
-// Router-owned response content of a decision. All fields are tri-state
-// pointers so we can distinguish "unset" from an explicit zero value.
+// Router-owned response content of a decision. Its boolean and integer
+// fields are tri-state pointers so we can distinguish "unset" from an
+// explicit zero value; Move is unset when empty.
 //
 // Runtime consumes Drop (response-cache, memory, and Responses-object write
-// suppression), TTLTurns (per-entry cache TTL bound), and KeepCurrentModel
+// suppression), TTLTurns (per-entry cache TTL bound), KeepCurrentModel
 // (protection keeps the model its key holds, under either scope, when that
-// model is a candidate). Drop does not delete existing objects or
-// disable explicit history reads, telemetry, or backend-side persistence.
-// PreferPrefixRetention is only reported; its session-aware scoring bias and
-// KV-cache eviction integration are follow-up work. All set fields are also
-// observed via log + trace attributes and reported in the retention member of
-// x-vsr-trace (issues #1747, #2009).
+// model is a candidate), and Move (the decision routes to the rung of its
+// modelRefs ladder above, below or at the model protection holds). Drop does
+// not delete existing objects or disable explicit history reads, telemetry,
+// or backend-side persistence. PreferPrefixRetention is only reported; its
+// session-aware scoring bias and KV-cache eviction integration are follow-up
+// work. All set fields are also observed via log + trace attributes and
+// reported in the retention member of x-vsr-trace (issues #1747, #2009).
 type DecisionRetention struct {
-	Drop                  *bool `yaml:"drop,omitempty" json:"drop,omitempty"`
-	TTLTurns              *int  `yaml:"ttl_turns,omitempty" json:"ttl_turns,omitempty"`
-	KeepCurrentModel      *bool `yaml:"keep_current_model,omitempty" json:"keep_current_model,omitempty"`
-	PreferPrefixRetention *bool `yaml:"prefer_prefix_retention,omitempty" json:"prefer_prefix_retention,omitempty"`
+	Drop                  *bool  `yaml:"drop,omitempty" json:"drop,omitempty"`
+	TTLTurns              *int   `yaml:"ttl_turns,omitempty" json:"ttl_turns,omitempty"`
+	KeepCurrentModel      *bool  `yaml:"keep_current_model,omitempty" json:"keep_current_model,omitempty"`
+	PreferPrefixRetention *bool  `yaml:"prefer_prefix_retention,omitempty" json:"prefer_prefix_retention,omitempty"`
+	Move                  string `yaml:"move,omitempty" json:"move,omitempty" jsonschema:"enum=up,enum=down,enum=keep"`
+}
+
+// The moves of retention.move along a decision's ladder (ModelRef.Rung).
+const (
+	RetentionMoveUp   = "up"
+	RetentionMoveDown = "down"
+	RetentionMoveKeep = "keep"
+)
+
+// Moves reports whether the decision moves along its ladder.
+func (d *Decision) Moves() bool {
+	return d != nil && d.Retention != nil && d.Retention.Move != ""
 }
 
 // CandidateIterationConfig is the canonical, bounded representation of a DSL
@@ -173,9 +188,13 @@ type ModelReasoningControl struct {
 }
 
 type ModelRef struct {
-	Model                 string  `yaml:"model"`
-	LoRAName              string  `yaml:"lora_name,omitempty"`
-	Weight                float64 `yaml:"weight,omitempty"`
+	Model    string  `yaml:"model"`
+	LoRAName string  `yaml:"lora_name,omitempty"`
+	Weight   float64 `yaml:"weight,omitempty"`
+	// Rung places the model on its decision's ladder, which retention.move
+	// moves along, lowest first. The models of one rung are one step: the
+	// first is its primary and the others its failover.
+	Rung                  int `yaml:"rung,omitempty" json:"rung,omitempty" jsonschema:"minimum=0"`
 	ModelReasoningControl `yaml:",inline"`
 }
 

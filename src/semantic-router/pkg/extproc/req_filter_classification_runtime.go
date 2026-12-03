@@ -431,6 +431,12 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	move, moving := ctx.retentionMoves[decisionName]
+	if moving {
+		if eligibleModelRefs, err = rungCandidates(move, eligibleModelRefs, decisionName); err != nil {
+			return "", entropy.ReasoningDecision{}, err
+		}
+	}
 	if minimumErr := validateMinimumEligibleDecisionModels(
 		result.Decision,
 		eligibleModelRefs,
@@ -459,9 +465,12 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	selCtx.CandidateDemands = ctx.AutomaticCandidateDemands
 	var selectedModelRef *config.ModelRef
 	var usedMethod string
-	if hold := ctx.toolTurnHold; hold != nil {
+	switch hold := ctx.toolTurnHold; {
+	case hold != nil:
 		selectedModelRef, usedMethod, err = r.selectHeldCandidate(selCtx, hold, ctx)
-	} else {
+	case moving:
+		selectedModelRef, usedMethod, err = r.selectRungCandidate(selCtx, move, ctx)
+	default:
 		selectedModelRef, usedMethod, err = r.selectModelFromCandidates(selCtx, result.Decision.Algorithm, ctx)
 	}
 	if err != nil {

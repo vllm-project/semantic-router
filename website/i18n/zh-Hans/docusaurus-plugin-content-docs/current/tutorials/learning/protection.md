@@ -175,7 +175,7 @@ global:
 对于智能体 harness，以下两个选项让每条用户指令只做一次路由决策：
 
 - `hold_decision_on_tool_turns: true` 让每条指令只询问一次决策模型，并在该指令的整个工具循环中保持模型。
-- 在续接（“continue”、“looks good”）所匹配的决策上设置 [`retention.keep_current_model: true`](../decision/retention)，会在任一范围下保持对话持有的模型。
+- 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention#move-along-a-ladder)，会在任一范围下从对话持有的模型出发路由：续接（“continue”、“looks good”）用 `keep`，用户否定回答时用 `up`，快速提问用 `down`。
 
 ```yaml
 recipes:
@@ -191,12 +191,13 @@ recipes:
       - name: escalate
         priority: 300
         rules: {type: user_feedback, name: rejects}
-        modelRefs: [{model: strong-model}]
+        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        retention: {move: up}
       - name: keep
         priority: 200
         rules: {type: turn_relation, name: continues}
-        modelRefs: [{model: general-model}, {model: strong-model}]
-        retention: {keep_current_model: true}
+        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        retention: {move: keep}
       - name: default
         priority: 100
         rules: {operator: AND, conditions: []}
@@ -461,10 +462,12 @@ x-vsr-trace: session_phase=user_turn, learning=(protection;action=hold_current;s
 | --- | --- |
 | `hold_current` | “保持运行模型” |
 | `hold_decision` | “保持该指令的路由” |
+| `move_up` | “上移一级” |
+| `move_down` | “下移一级” |
 | `allow_switch` | “允许切换” |
 | `rescue_switch` | “救援切换” |
 | `bypass` | “已绕过学习” |
 
-保留设置为保持当前模型的决策会记录 `hold_current`，原因为 `retention_keep_current_model`。
+保留设置为保持当前模型的决策会记录 `hold_current`，原因为 `retention_keep_current_model`。保留设置为移动的决策会记录 `move_up` 或 `move_down`，梯级不变时记录 `hold_current`，原因为 `retention_move`。
 
 Router Replay 存储完整的防护追踪：身份来源和哈希、受保护的模型、基础模型、提议的模型、最终模型、切换成本、缓存证据、工具循环状态、模式、范围、动作和原因。
