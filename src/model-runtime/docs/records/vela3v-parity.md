@@ -96,6 +96,23 @@ all count **254,681,857** parameters. That includes the SigLIP pooling head's
 The CPU golden answers in `registry/golden_answers_vela3.json` were recorded
 on the same machine. A second load of the pinned model matches all 4 of them.
 
+## x86_64
+
+On 2026-12-03 the tool ran again on a GitHub-hosted x86_64 runner, with the
+same versions and 8 threads. Its output is
+[`vela3v-parity-x86_64.json`](vela3v-parity-x86_64.json).
+
+- **Machine:** Intel Xeon 6975P-C (PyTorch's AVX512 capability), 4 vCPUs,
+  Linux, the CPU build of PyTorch 2.14.1 that CI installs, Python 3.13.18.
+- **Result:** the same as on arm64. All 21 questions and 15 requests are
+  identical, the 5 staged questions match at every stage, nothing fails, and
+  all three sides count 254,681,857 parameters.
+- **Golden answers:** `tools/golden_answers.py` loaded the pinned model as
+  `vllm-srun serve` does. It answers all 4 golden requests with the recorded
+  choices, and its probabilities are at most 1.1e-6 from the arm64 ones. The
+  startup check, which compares against the `cpu` reference within 1e-3,
+  passes on this machine.
+
 ## Findings
 
 - **Today's padded CPU layout reproduces the reference's masks.** The
@@ -125,8 +142,6 @@ on the same machine. A second load of the pinned model matches all 4 of them.
 
 ## Not covered
 
-- **x86_64**, the CI's CPU. Only this arm64 machine ran the tool. A run on
-  another CPU compares the same stages, so it would show any difference.
 - **GPUs.** The runtime computes in FP32 there too, while the package
   autocasts to BF16 on CUDA. No GPU run is recorded.
 - **Thread counts other than 8.** Both sides used the same count.
