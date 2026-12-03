@@ -2,10 +2,12 @@
 
 A request marked with MARKER is answered with a tool call whose id is
 SIGNED_ID, "call_" and a signature-shaped payload in 441 characters, with the
-base64 characters "+", "/" and "=" that clients rewrite. A later request of
-the conversation must send the call and its result back under that very id:
-any other id has lost the signature, and the gateway answers with its 400.
-The payload is a fixed pattern, not a real signature.
+base64 characters "+", "/" and "=" that clients rewrite; with LONG_MARKER as
+well, the id is LONG_SIGNED_ID, the signature of a longer thought in 4,101
+characters. A later request of the conversation must send the call and its
+result back under that very id: any other id has lost the signature, and the
+gateway answers with its 400. The payload is a fixed pattern, not a real
+signature.
 """
 
 import json
@@ -14,11 +16,13 @@ from collections.abc import Iterator
 from fastapi.responses import JSONResponse
 
 from .chat_request import ChatRequest
-from .chat_wire import build_chat_usage
+from .chat_wire import build_chat_usage, chat_contains
 from .provider_boundary import invalid_request_response
 
 MARKER = "__mock_signed_tool_call__"
+LONG_MARKER = "__mock_long_signature__"
 SIGNED_ID = "call_" + ("CiQBjz1rX+9yT/v2" * 28)[:434] + "=="
+LONG_SIGNED_ID = "call_" + ("CiQBjz1rX+9yT/v2" * 256)[:4094] + "=="
 ANSWER = "signature verified"
 MISSING_SIGNATURE = (
     "Generate one or more content (text prompts) completions by VertexGenAI returned "
@@ -28,19 +32,23 @@ MISSING_SIGNATURE = (
 )
 
 
+def signed_id(req: ChatRequest) -> str:
+    return LONG_SIGNED_ID if chat_contains(req, LONG_MARKER) else SIGNED_ID
+
+
 def follow_up(req: ChatRequest) -> bool:
     return any(message.role == "tool" for message in req.messages)
 
 
 def signatures_intact(req: ChatRequest) -> bool:
-    """Every tool call and tool result of the conversation carries SIGNED_ID."""
+    """Every tool call and tool result of the conversation carries the signed id."""
     ids: list[str | None] = []
     for message in req.messages:
         for call in message.tool_calls or []:
             ids.append(call.get("id"))
         if message.role == "tool":
             ids.append(message.tool_call_id)
-    return bool(ids) and all(found == SIGNED_ID for found in ids)
+    return bool(ids) and all(found == signed_id(req) for found in ids)
 
 
 def missing_signature_response() -> JSONResponse:
@@ -55,7 +63,7 @@ def _tool_call(req: ChatRequest) -> dict:
             name = function["name"]
             break
     return {
-        "id": SIGNED_ID,
+        "id": signed_id(req),
         "type": "function",
         "function": {"name": name, "arguments": '{"path":"deal.md"}'},
     }

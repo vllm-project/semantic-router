@@ -1,6 +1,9 @@
 package protocolcodec
 
 import (
+	"bytes"
+	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,4 +58,40 @@ data: [DONE]
 	require.Contains(t, public, `"arguments":"\"a.md\"}"`, "the call's argument fragments still follow it")
 	require.Contains(t, public, `{"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"Reading it."},"finish_reason":null}]}`,
 		"a frame without tool calls keeps its bytes")
+}
+
+// Gemini's thought signature grows with its thought, and a gateway's stream
+// then carries a tool-call id over the identifier limit; a client of another
+// format still receives the call. An id over its own limit still ends the
+// stream.
+func TestAStreamedToolCallIDOverTheIdentifierLimitTranslates(t *testing.T) {
+	limits := llmprotocol.DefaultPolicy().Limits
+	signed := "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 256)
+	require.Greater(t, len(signed), limits.IdentifierBytes)
+	translate := func(id string) ([]byte, []llmprotocol.Event, error) {
+		upstream := `data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"` + id + `","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`
+		stream, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1,
+			llmprotocol.StreamContext{Context: context.Background(), PublicModel: "m"})
+		require.NoError(t, err)
+		frames, events, _, err := stream.Push([]byte(upstream))
+		if err != nil {
+			return nil, nil, err
+		}
+		last, tail, _, err := stream.Finalize(nil)
+		return bytes.Join(append(frames, last...), nil), append(events, tail...), err
+	}
+
+	body, events, err := translate(signed)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"type":"tool_use"`)
+	require.True(t, slices.ContainsFunc(events, func(event llmprotocol.Event) bool {
+		return event.ToolCall != nil && event.ToolCall.ID == signed
+	}), "the decoded call keeps the provider's id")
+
+	_, _, err = translate(strings.Repeat("s", limits.ToolCallIDBytes+1))
+	assertProtocolError(t, err, llmprotocol.ErrorUpstreamUnavailable, "stream_tool_identity_limit")
 }

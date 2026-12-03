@@ -3,6 +3,7 @@ package extproc
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,12 @@ import (
 // the base64 characters "+", "/" and "=" clients rewrite. The signature is a
 // fixed pattern, not a real one.
 var gatewaySignedToolCallID = "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 28)[:434] + "=="
+
+// gatewayLongSignedToolCallID carries a longer signature, as Gemini gives
+// after more thought: over the 1,024 bytes the Router allows other ids.
+var gatewayLongSignedToolCallID = "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 256)[:4094] + "=="
+
+var gatewaySignedToolCallIDs = []string{gatewaySignedToolCallID, gatewayLongSignedToolCallID}
 
 // gatewayMissingSignature is the error the gateway answers a tool call whose
 // id lost its thought signature with.
@@ -66,7 +73,7 @@ func gatewayCheck(t *testing.T, body []byte) error {
 	walk(decoded)
 	require.NotEmpty(t, ids, string(body))
 	for id := range ids {
-		if id != gatewaySignedToolCallID {
+		if !slices.Contains(gatewaySignedToolCallIDs, id) {
 			return fmt.Errorf("400 invalid_request: %s", gatewayMissingSignature)
 		}
 	}
@@ -146,7 +153,8 @@ var toolCallIDClients = []llmprotocol.WireFormat{
 
 func TestToolCallIDsClientsCannotKeepAreShortened(t *testing.T) {
 	require.Len(t, gatewaySignedToolCallID, 441)
-	for _, id := range []string{gatewaySignedToolCallID, "call_" + strings.Repeat("a", 60), "call.1", "call:1", "call/1"} {
+	require.Greater(t, len(gatewayLongSignedToolCallID), llmprotocol.DefaultPolicy().Limits.IdentifierBytes)
+	for _, id := range []string{gatewaySignedToolCallID, gatewayLongSignedToolCallID, "call_" + strings.Repeat("a", 60), "call.1", "call:1", "call/1"} {
 		require.True(t, toolCallIDNeedsShortID(id), id)
 	}
 	for _, id := range []string{"call_1", "toolu_01ABC", "chatcmpl-tool-" + strings.Repeat("f", 32), strings.Repeat("a", 64)} {
@@ -158,47 +166,55 @@ func TestToolCallIDsClientsCannotKeepAreShortened(t *testing.T) {
 	require.Regexp(t, `^toolu_[0-9a-f]{24}$`, shortToolCallID(gatewaySignedToolCallID, llmprotocol.AnthropicMessagesV1))
 }
 
+// forEachSignedToolCallID runs test for a client of every format and each
+// signed id the gateway gives.
+func forEachSignedToolCallID(t *testing.T, test func(t *testing.T, client llmprotocol.WireFormat, signed string)) {
+	for _, signed := range gatewaySignedToolCallIDs {
+		for _, client := range toolCallIDClients {
+			t.Run(fmt.Sprintf("%s/%d", client, len(signed)), func(t *testing.T) {
+				resetToolCallIDsForTesting()
+				t.Cleanup(resetToolCallIDsForTesting)
+				test(t, client, signed)
+			})
+		}
+	}
+}
+
 // The gateway's reply reaches a client of every format with a short id, the
 // client sends that id back, and the gateway receives its own id again: in the
 // call and in its result.
 func TestASignedToolCallIDSurvivesTheRoundTripBuffered(t *testing.T) {
-	for _, client := range toolCallIDClients {
-		t.Run(string(client), func(t *testing.T) {
-			resetToolCallIDsForTesting()
-			t.Cleanup(resetToolCallIDsForTesting)
-			router := &OpenAIRouter{}
-			ctx := toolCallIDContext(t, client)
-			response := router.handleNonStreamingResponseBody(gatewayChatReply(gatewaySignedToolCallID), ctx, 0, false)
-			body := string(response.GetResponseBody().GetResponse().GetBodyMutation().GetBody())
-			short := shortToolCallID(gatewaySignedToolCallID, client)
-			require.Contains(t, body, short)
-			require.NotContains(t, body, "CiQBjz1rX", "the client must not receive the signed id")
-			require.Equal(t, short, ctx.SemanticResponse.Output[0].Content[0].ToolCall.ID)
+	forEachSignedToolCallID(t, func(t *testing.T, client llmprotocol.WireFormat, signed string) {
+		router := &OpenAIRouter{}
+		ctx := toolCallIDContext(t, client)
+		response := router.handleNonStreamingResponseBody(gatewayChatReply(signed), ctx, 0, false)
+		body := string(response.GetResponseBody().GetResponse().GetBodyMutation().GetBody())
+		short := shortToolCallID(signed, client)
+		require.Contains(t, body, short)
+		require.NotContains(t, body, "CiQBjz1rX", "the client must not receive the signed id")
+		require.Equal(t, short, ctx.SemanticResponse.Output[0].Content[0].ToolCall.ID)
 
-			dispatched := dispatchFollowUp(t, router, client, clientRewritesToolCallID(short), "gemini")
-			require.NoError(t, gatewayCheck(t, dispatched))
-			require.Equal(t, 2, strings.Count(string(dispatched), gatewaySignedToolCallID), string(dispatched))
-		})
-	}
+		dispatched := dispatchFollowUp(t, router, client, clientRewritesToolCallID(short), "gemini")
+		require.NoError(t, gatewayCheck(t, dispatched))
+		require.Equal(t, 2, strings.Count(string(dispatched), signed), string(dispatched))
+	})
 }
 
 func TestASignedToolCallIDSurvivesTheRoundTripStreamed(t *testing.T) {
-	for _, client := range toolCallIDClients {
-		t.Run(string(client), func(t *testing.T) {
-			resetToolCallIDsForTesting()
-			t.Cleanup(resetToolCallIDsForTesting)
-			router := &OpenAIRouter{}
-			ctx := toolCallIDContext(t, client)
-			response := router.handleSemanticStreamingResponseBody(gatewayChatStream(gatewaySignedToolCallID), true, ctx)
-			body := string(response.GetResponseBody().GetResponse().GetBodyMutation().GetBody())
-			short := shortToolCallID(gatewaySignedToolCallID, client)
-			require.Contains(t, body, short)
-			require.NotContains(t, body, "CiQBjz1rX", "the client must not receive the signed id")
+	forEachSignedToolCallID(t, func(t *testing.T, client llmprotocol.WireFormat, signed string) {
+		router := &OpenAIRouter{}
+		ctx := toolCallIDContext(t, client)
+		response := router.handleSemanticStreamingResponseBody(gatewayChatStream(signed), true, ctx)
+		body := string(response.GetResponseBody().GetResponse().GetBodyMutation().GetBody())
+		short := shortToolCallID(signed, client)
+		require.Contains(t, body, short)
+		require.NotContains(t, body, "CiQBjz1rX", "the client must not receive the signed id")
+		require.NotContains(t, body, "stream_tool_identity_limit")
 
-			dispatched := dispatchFollowUp(t, router, client, short, "gemini")
-			require.NoError(t, gatewayCheck(t, dispatched))
-		})
-	}
+		dispatched := dispatchFollowUp(t, router, client, short, "gemini")
+		require.NoError(t, gatewayCheck(t, dispatched))
+		require.Equal(t, 2, strings.Count(string(dispatched), signed), string(dispatched))
+	})
 }
 
 // What bench reproduced: a client that rewrites the signed id it was given
@@ -206,19 +222,23 @@ func TestASignedToolCallIDSurvivesTheRoundTripStreamed(t *testing.T) {
 // turn. A request without a session to keep ids for still gets the signed id,
 // as before.
 func TestARewrittenSignedIDLosesItsSignature(t *testing.T) {
-	resetToolCallIDsForTesting()
-	t.Cleanup(resetToolCallIDsForTesting)
-	router := &OpenAIRouter{}
-	ctx := toolCallIDContext(t, llmprotocol.OpenAIChatV1)
-	ctx.SessionProvenance = SessionProvenanceRequestID
-	response := router.handleNonStreamingResponseBody(gatewayChatReply(gatewaySignedToolCallID), ctx, 0, false)
-	require.Empty(t, response.GetResponseBody().GetResponse().GetBodyMutation().GetBody(), "the provider's bytes pass")
-	require.Equal(t, gatewaySignedToolCallID, ctx.SemanticResponse.Output[0].Content[0].ToolCall.ID)
+	for _, signed := range gatewaySignedToolCallIDs {
+		t.Run(fmt.Sprint(len(signed)), func(t *testing.T) {
+			resetToolCallIDsForTesting()
+			t.Cleanup(resetToolCallIDsForTesting)
+			router := &OpenAIRouter{}
+			ctx := toolCallIDContext(t, llmprotocol.OpenAIChatV1)
+			ctx.SessionProvenance = SessionProvenanceRequestID
+			response := router.handleNonStreamingResponseBody(gatewayChatReply(signed), ctx, 0, false)
+			require.Empty(t, response.GetResponseBody().GetResponse().GetBodyMutation().GetBody(), "the provider's bytes pass")
+			require.Equal(t, signed, ctx.SemanticResponse.Output[0].Content[0].ToolCall.ID)
 
-	require.NoError(t, gatewayCheck(t, dispatchFollowUp(t, router, llmprotocol.OpenAIChatV1, gatewaySignedToolCallID, "gemini")),
-		"echoing the signed id works")
-	err := gatewayCheck(t, dispatchFollowUp(t, router, llmprotocol.OpenAIChatV1, clientRewritesToolCallID(gatewaySignedToolCallID), "gemini"))
-	require.ErrorContains(t, err, gatewayMissingSignature)
+			require.NoError(t, gatewayCheck(t, dispatchFollowUp(t, router, llmprotocol.OpenAIChatV1, signed, "gemini")),
+				"echoing the signed id works")
+			err := gatewayCheck(t, dispatchFollowUp(t, router, llmprotocol.OpenAIChatV1, clientRewritesToolCallID(signed), "gemini"))
+			require.ErrorContains(t, err, gatewayMissingSignature)
+		})
+	}
 }
 
 // Only the model that gave an id gets it back: a failover candidate, or any
@@ -255,7 +275,7 @@ func TestAShortToolCallIDIsRestoredOnlyForItsModel(t *testing.T) {
 // A session keeps its ids while it is in use, protection's idle timeout after
 // each use, and the store keeps the most recently used ids within its bound.
 func TestToolCallIDStoreKeepsIDsWhileTheSessionIsInUse(t *testing.T) {
-	store := newToolCallIDStore(2)
+	store := newToolCallIDStore(2, toolCallIDStoreBytes)
 	start := time.Unix(1_700_000_000, 0)
 	ttl := 30 * time.Minute
 	first := toolCallIDKey{scope: "s", id: "call_a"}
@@ -275,6 +295,29 @@ func TestToolCallIDStoreKeepsIDsWhileTheSessionIsInUse(t *testing.T) {
 	require.False(t, ok, "the least recently used id goes first")
 	_, ok = store.get(toolCallIDKey{scope: "s", id: "call_d"}, ttl, start)
 	require.True(t, ok)
+}
+
+// Long ids count by their size: the store drops the least recently used ids
+// to stay within its bytes, and replacing an id counts the difference.
+func TestToolCallIDStoreKeepsWithinItsBytes(t *testing.T) {
+	signed := func(fill byte) string { return strings.Repeat(string(fill), 4000) }
+	entrySize := len("s") + len("call_a") + 4000 + len("gemini")
+	store := newToolCallIDStore(16, 2*entrySize)
+	now, ttl := time.Unix(1_700_000_000, 0), 30*time.Minute
+	key := func(id string) toolCallIDKey { return toolCallIDKey{scope: "s", id: id} }
+	store.put(key("call_a"), signed('a'), "gemini", ttl, now)
+	store.put(key("call_b"), signed('b'), "gemini", ttl, now)
+	store.put(key("call_b"), signed('c'), "gemini", ttl, now)
+	require.Equal(t, 2*entrySize, store.bytes)
+	_, ok := store.get(key("call_a"), ttl, now)
+	require.True(t, ok, "both ids fit")
+
+	store.put(key("call_c"), signed('c'), "gemini", ttl, now)
+	_, ok = store.get(key("call_b"), ttl, now)
+	require.False(t, ok, "the least recently used id goes first")
+	_, ok = store.get(key("call_a"), ttl, now)
+	require.True(t, ok)
+	require.Equal(t, 2*entrySize, store.bytes)
 }
 
 func TestToolCallIDsLiveAsLongAsProtectionIdleTimeout(t *testing.T) {
