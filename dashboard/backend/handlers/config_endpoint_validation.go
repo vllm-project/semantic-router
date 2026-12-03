@@ -109,21 +109,24 @@ func validateCanonicalEndpointRefs(configData routerconfig.CanonicalConfig) erro
 }
 
 func currentGlobalDefaults(configPath string) (*routerconfig.CanonicalGlobal, error) {
-	defaults := routerconfig.DefaultCanonicalGlobal()
 	configData, err := readPersistedDashboardConfig(configPath)
 	if err != nil {
+		defaults := routerconfig.DefaultCanonicalGlobal()
 		return &defaults, nil
 	}
+	return globalDefaultsOf(configData), nil
+}
 
+// globalDefaultsOf is the global block a config's bytes set, over the
+// defaults.
+func globalDefaultsOf(configData []byte) *routerconfig.CanonicalGlobal {
+	defaults := routerconfig.DefaultCanonicalGlobal()
 	parsed, err := routerconfig.ParseYAMLBytesWithoutEnvExpansion(configData)
 	if err != nil {
-		return &defaults, nil
+		return &defaults
 	}
-
-	global := routerconfig.CanonicalGlobalFromRouterConfig(parsed)
-	if global == nil {
-		return &defaults, nil
+	if global := routerconfig.CanonicalGlobalFromRouterConfig(parsed); global != nil {
+		return global
 	}
-
-	return global, nil
+	return &defaults
 }

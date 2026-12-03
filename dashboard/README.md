@@ -150,7 +150,7 @@ Feature controls:
 
 | Variable | Purpose |
 | --- | --- |
-| `DASHBOARD_READONLY` | Hard-disable all config mutation: every state-changing request to a route that needs `config.write` (Router configuration, Recipes and their packages, setup imports, model discovery) answers `403 read_only`. Dashboard accounts stay manageable. |
+| `DASHBOARD_READONLY` | Hard-disable all config mutation: every state-changing request to a route that needs `config.write` (Router configuration, Recipes and their packages, setup imports, model discovery) answers `403 read_only`, and the config editor opens as a read-only viewer. Dashboard accounts stay manageable. |
 | `DASHBOARD_RUNTIME_CONFIG_WRITABLE` | Allow mutation of the mounted runtime config surface. |
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |

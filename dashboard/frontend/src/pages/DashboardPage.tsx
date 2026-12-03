@@ -42,40 +42,71 @@ import {
 } from './insightsConfigFacts'
 import { useNow } from './insightsDisplayFormat'
 import { ModelLabelsProvider } from './insightsModelLabelSupport'
-import { fetchInsightsJSON, insightsUnavailableReason } from './insightsPageApi'
+import { insightsUnavailableReason } from './insightsPageApi'
+import { fetchAbortableInsightsJSON } from './insightsPageRequestSupport'
 import type { InsightsListResponse } from './insightsPageTypes'
 import { listPublicModels, buildStartChecklist, type ReplayFacts } from './startSupport'
 import { StartChecklistCard } from './StartChecklist'
 import { useInstanceDeployment } from './useInstanceDeployment'
 import { createVisibilityAwareRequest } from './visibilityAwareRequest'
+import { withRequestTimeout } from '../utils/boundedRequest'
 
 const STATUS_POLL_MS = 10_000
 const REFRESH_MS = 30_000
+
+// A busy Router Replay must not hold the checklist: its answer is awaited this long.
+const LATEST_REPLAY_TIMEOUT_MS = 8_000
+// Once a deployment has taken a request it always has: later visits start from that.
+const FIRST_REQUEST_SEEN_KEY = 'vsr.home.firstRequestSeen'
+
+function firstRequestSeen(): boolean {
+  try {
+    return localStorage.getItem(FIRST_REQUEST_SEEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 /**
  * Whether any request was ever recorded, for the checklist. The range's newest
  * records answer it when they hold any; only an empty range asks Router Replay.
  */
 function useLatestReplay(refreshKey: number, enabled: boolean): ReplayFacts {
-  const [facts, setFacts] = useState<ReplayFacts>({ state: 'loading', count: 0 })
+  const [facts, setFacts] = useState<ReplayFacts>(() =>
+    firstRequestSeen() ? { state: 'ready', count: 1 } : { state: 'loading', count: 0 },
+  )
   useEffect(() => {
     if (!enabled) return undefined
     let cancelled = false
-    fetchInsightsJSON<InsightsListResponse>(
-      '/api/router/api/v1/observability/replays?limit=1&offset=0&showDetails=false',
-      'recent requests',
+    withRequestTimeout(
+      (signal) =>
+        fetchAbortableInsightsJSON<InsightsListResponse>(
+          '/api/router/api/v1/observability/replays?limit=1&offset=0&showDetails=false',
+          'recent requests',
+          signal,
+        ),
+      undefined,
+      LATEST_REPLAY_TIMEOUT_MS,
     )
       .then((list) => {
         if (cancelled) return
-        setFacts({
-          state: 'ready',
-          count: typeof list.total === 'number' ? list.total : (list.data?.length ?? 0),
-          latestAt: list.data?.[0]?.timestamp,
-        })
+        const count = typeof list.total === 'number' ? list.total : (list.data?.length ?? 0)
+        if (count > 0) {
+          try {
+            localStorage.setItem(FIRST_REQUEST_SEEN_KEY, '1')
+          } catch {
+            /* storage unavailable */
+          }
+        }
+        setFacts({ state: 'ready', count, latestAt: list.data?.[0]?.timestamp })
       })
       .catch((error: unknown) => {
-        if (!cancelled)
-          setFacts({ state: 'unavailable', count: 0, reason: insightsUnavailableReason(error) })
+        if (cancelled) return
+        setFacts((current) =>
+          current.state === 'ready' && current.count > 0
+            ? current
+            : { state: 'unavailable', count: 0, reason: insightsUnavailableReason(error) },
+        )
       })
     return () => {
       cancelled = true

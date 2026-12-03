@@ -25,6 +25,8 @@ interface DSLState {
   baseConfigYaml: string
   /** Set when baseConfigYaml was loaded from the Router rather than imported. */
   baseConfigFromRouter: boolean
+  /** The hash of the active configuration the draft was loaded from, or ''. */
+  activeConfigHash: string
 
   // --- Runtime ---
   compilerReady: boolean

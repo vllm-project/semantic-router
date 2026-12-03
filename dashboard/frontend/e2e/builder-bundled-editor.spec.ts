@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 
-import { mockAuthenticatedAppShell, test } from './support/compiler'
+import { mockAuthenticatedAppShell, test, routeActiveConfig } from './support/compiler'
 
 test.use({ screenshot: 'only-on-failure' })
 
@@ -27,7 +27,7 @@ const deployed = config.replace('priority: 100', 'priority: 200')
 
 async function openEditor(page: Page) {
   await mockAuthenticatedAppShell(page)
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: config }))
+  await routeActiveConfig(page, config)
   await page.route('**/api/router/config/deploy/preview', (route) =>
     route.fulfill({ json: { current: config, preview: deployed } }),
   )

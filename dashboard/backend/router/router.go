@@ -1,9 +1,11 @@
 package router
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/basepath"
@@ -15,6 +17,10 @@ import (
 	"github.com/vllm-project/semantic-router/dashboard/backend/statusstore"
 	"github.com/vllm-project/semantic-router/dashboard/backend/workflowstore"
 )
+
+// configViewWarmInterval is how often the config file is checked for a new
+// revision whose views to build ahead of the first request.
+const configViewWarmInterval = 15 * time.Second
 
 // Server bundles the dashboard mux with lifecycle hooks for durable stores.
 type Server struct {
@@ -65,6 +71,8 @@ func Setup(cfg *config.Config, setupResolver *setupmode.Resolver) *Server {
 	}
 	statusMonitor := handlers.NewStatusMonitor(cfg.RouterAPIURL, cfg.EnvoyURL, cfg.ConfigDir, stackState(cfg, setupResolver), statusHistory, recipeStore)
 	statusMonitor.Start()
+	warmCtx, stopWarming := context.WithCancel(context.Background())
+	go handlers.WarmConfigViews(warmCtx, cfg.AbsConfigPath, configViewWarmInterval)
 
 	var clientNetworks handlers.ClientNetworkResolver
 	if authSvc != nil {
@@ -93,10 +101,11 @@ func Setup(cfg *config.Config, setupResolver *setupmode.Resolver) *Server {
 		handler = readonlyGuard(handler, mux)
 	}
 	return &Server{
-		Handler:       basepath.Mount(cfg.BasePath, handler),
+		Handler:       compressResponses(basepath.Mount(cfg.BasePath, handler)),
 		routePolicies: mux,
 		mcpManager:    mcpManager,
 		Close: func() error {
+			stopWarming()
 			if mcpManager != nil {
 				mcpManager.Close()
 			}
