@@ -81,8 +81,11 @@ type RequestContext struct {
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
 	ConfigVersion uint64
-	Headers       map[string]string
-	RequestID     string
+	// ConfigTag is the operator-chosen tag of the document that
+	// serves the request; "" when it sets none.
+	ConfigTag string
+	Headers   map[string]string
+	RequestID string
 	// IngressBodyBytes records only transport size. Source bytes live in the
 	// bounded, ephemeral protocol envelope and are never general-purpose state.
 	IngressBodyBytes  int
@@ -242,6 +245,10 @@ type RequestContext struct {
 	// Routing is the single source of truth for entrypoint resolution. A
 	// resolved context with no recipe represents concrete-model passthrough.
 	Routing RequestRoutingContext
+	// entrypoint is the entrypoint the request's model names, resolved before
+	// the ingress decode; nil for a concrete model. A hop takes its client
+	// request's. Its accepted losses are the request's (acceptedLosses).
+	entrypoint *config.EntrypointMapping
 
 	// VSR decision tracking
 	VSRSelectedCategory                 string                               // The category from domain classification (MMLU category)
@@ -378,6 +385,7 @@ type RequestContext struct {
 	VSRProjectionScores       map[string]float64
 	VSRSignalConfidences      map[string]float64
 	VSRSignalValues           map[string]float64
+	VSRSignalDeployments      map[string]string
 	VSRSignalErrors           map[string]string
 	VSRSignalErrorMatches     map[string]bool
 	// VSRGuardOverload are the rules ("type:name") unread on an overloaded
@@ -397,6 +405,9 @@ type RequestContext struct {
 	// ResponseStage is what response-stage rules read about the request; the
 	// answer and its grounding context join it once the model has answered.
 	ResponseStage classification.ResponseInput
+	// responseGroundingRequest holds the projected input of the backend that
+	// answers the request.
+	responseGroundingRequest *llmprotocol.Request
 	// ResponseGuard is what the selected decision's response_guard made of
 	// the answer, nil until it ran.
 	ResponseGuard *responseGuardRun
@@ -485,6 +496,9 @@ type RequestContext struct {
 	// only, like ApprovalReview.
 	SessionTitleRequest bool
 	sessionName         string
+	// titleSession is the run a Codex title thread was matched to, whose
+	// first prompt it titles.
+	titleSession string
 	// cancelAbandonedWork stops request-scoped background work if the response
 	// ends early. Completed responses allow that work to finish on its own.
 	cancelAbandonedWork      context.CancelFunc
@@ -548,6 +562,7 @@ type RequestContext struct {
 	// shadow arm's.
 	PrimaryOutputDigest      string
 	PrimaryOutputChars       int
+	PrimaryOutputStop        llmprotocol.StopReason
 	ProtocolEnvelope         llmprotocol.Envelope
 	ResponseEnvelope         llmprotocol.Envelope
 	ResponseBodyNeedsRewrite bool // The decoded client wire differs from the provider body.
