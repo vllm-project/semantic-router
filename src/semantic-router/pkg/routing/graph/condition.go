@@ -132,11 +132,13 @@ func averageLogprob(body []byte) (float64, bool) {
 	return sum / float64(count), true
 }
 
-// choiceLogprobs returns the token log probabilities the first choice of one
-// chat completion or one stream event reports.
+// choiceLogprobs returns the token log probabilities of choice index 0 in one
+// chat completion or one stream event. An n>1 stream interleaves choices, so
+// the first choice listed in an event is not necessarily index 0.
 func choiceLogprobs(payload []byte) []float64 {
 	var completion struct {
 		Choices []struct {
+			Index    int `json:"index"`
 			Logprobs struct {
 				Content []struct {
 					Logprob float64 `json:"logprob"`
@@ -144,10 +146,17 @@ func choiceLogprobs(payload []byte) []float64 {
 			} `json:"logprobs"`
 		} `json:"choices"`
 	}
-	if json.Unmarshal(payload, &completion) != nil || len(completion.Choices) == 0 {
+	if json.Unmarshal(payload, &completion) != nil {
 		return nil
 	}
-	tokens := completion.Choices[0].Logprobs.Content
+	var tokens []struct {
+		Logprob float64 `json:"logprob"`
+	}
+	for _, choice := range completion.Choices {
+		if choice.Index == 0 {
+			tokens = append(tokens, choice.Logprobs.Content...)
+		}
+	}
 	if len(tokens) == 0 {
 		return nil
 	}
