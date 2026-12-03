@@ -3509,6 +3509,7 @@ func TestFormatDeclarationNames(t *testing.T) {
 		{"/local", true},
 		{"two words", true},
 		{"模型", true},
+		{"", true},
 		{"_128k", false},
 		{"Model-2.0/local", false},
 	} {

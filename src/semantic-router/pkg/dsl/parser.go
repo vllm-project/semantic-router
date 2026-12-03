@@ -844,7 +844,7 @@ func LookupIdent(ident string) TokenType {
 	return TOKEN_IDENT
 }
 
-// isIdentPart returns true if ch is valid in a DSL identifier.
+// isIdentPart reports whether ch is allowed after the first character of a DSL identifier.
 func isIdentPart(ch rune) bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
 		(ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.' || ch == '/'
