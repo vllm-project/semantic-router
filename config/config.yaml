@@ -2468,16 +2468,20 @@ global:
     allow_lossy_translation: []
     allow_request_extension_fields: []
     # The user text that routing reads. A user message whose text matches a
-    # skip pattern (RE2) is never routing text, and each strip block cuts its
-    # literal start...end spans from the routing text. Jailbreak, PII and
-    # content-safety signals still scan both; the request sent to the model is
-    # unchanged. Empty lists route on the last user message that has text.
+    # skip pattern (RE2) is never routing text, each strip block cuts its
+    # literal start...end spans from the routing text, and each strip pattern
+    # (RE2) then cuts its matches, such as a client's timestamp. Jailbreak,
+    # PII and content-safety signals still scan all of it; the request sent to
+    # the model is unchanged. Empty lists route on the last user message that
+    # has text.
     routing_input:
       skip_user_messages_matching:
         - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
       strip_blocks:
         - start: '<relevant-memories>'
           end: '</relevant-memories>'
+      strip_matching:
+        - '^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*'
     # The check of a prompt against the context windows of the models that
     # can serve it, counted beside the signals. A count with a model's own
     # tokenizer within margin of a window (3%) is left to the backend; beyond
