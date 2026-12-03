@@ -26,6 +26,7 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 			r.rememberHeldFailover(owner, *owner.SelectedCandidate, candidate.ref.Model)
 		}
 	}
+	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = candidate.dispatch.reasoningMode, candidate.dispatch.reasoningEffort
 	recorder := r.responseGuardReplayRecorder(ctx)
 	if recorder == nil {
 		return

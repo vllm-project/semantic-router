@@ -296,24 +296,27 @@ func TestRetentionMoveNeedsARungThatServes(t *testing.T) {
 	}
 }
 
-// ladderTarget moves one distinct rung at a time and stays at the ends.
-func TestLadderTargetMovesOneRungAtATime(t *testing.T) {
+// nextRung moves one distinct rung at a time, from a rung or from between
+// two, and finds none past the ends.
+func TestNextRungMovesOneRungAtATime(t *testing.T) {
 	refs := []config.ModelRef{{Model: "a", Rung: 0}, {Model: "b", Rung: 3}, {Model: "c", Rung: 3}, {Model: "d", Rung: 7}}
 	for _, tc := range []struct {
-		from int
-		move string
-		want int
+		from      float64
+		direction int
+		want      int
+		ok        bool
 	}{
-		{0, config.RetentionMoveUp, 3},
-		{3, config.RetentionMoveUp, 7},
-		{7, config.RetentionMoveUp, 7},
-		{7, config.RetentionMoveDown, 3},
-		{3, config.RetentionMoveDown, 0},
-		{0, config.RetentionMoveDown, 0},
-		{3, config.RetentionMoveKeep, 3},
+		{0, 1, 3, true},
+		{3, 1, 7, true},
+		{2.5, 1, 3, true},
+		{7, 1, 0, false},
+		{7, -1, 3, true},
+		{3.5, -1, 3, true},
+		{3, -1, 0, true},
+		{0, -1, 0, false},
 	} {
-		if got := ladderTarget(refs, tc.from, tc.move); got != tc.want {
-			t.Fatalf("%s from %d = %d, want %d", tc.move, tc.from, got, tc.want)
+		if got, ok := nextRung(refs, tc.from, tc.direction); got != tc.want || ok != tc.ok {
+			t.Fatalf("from %v by %d = %d, %v; want %d, %v", tc.from, tc.direction, got, ok, tc.want, tc.ok)
 		}
 	}
 }

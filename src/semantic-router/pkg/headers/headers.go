@@ -154,6 +154,31 @@ const (
 	// VSRSelectedModel is the model alias the Router selected.
 	VSRSelectedModel = "x-vsr-selected-model"
 
+	// VSRSelectedReasoningEffort is the reasoning effort the request was sent
+	// to the selected model with, after reasoning_effort_policy and the
+	// model's accepted levels: the step of the model's ladder it ran at.
+	// Example: "high"
+	VSRSelectedReasoningEffort = "x-vsr-selected-reasoning-effort"
+
+	// VSRLadderMove is what the request did along its decision's ladder of
+	// (model, effort) steps. Value is one of the LadderMove* constants.
+	VSRLadderMove = "x-vsr-ladder-move"
+
+	// LadderMove* are the values of VSRLadderMove.
+	LadderMoveEffortUp   = "effort_up"   // the same model at a higher effort
+	LadderMoveModelUp    = "model_up"    // another model up the ladder
+	LadderMoveEffortDown = "effort_down" // the same model at a lower effort
+	LadderMoveModelDown  = "model_down"  // another model down the ladder
+	LadderMoveKeep       = "keep"        // the held model at the held effort
+	LadderMoveEnd        = "end"         // a move that could go no further kept the held step
+	LadderMoveHold       = "hold"        // a tool turn held on its instruction's step
+	LadderMoveFresh      = "fresh"       // a fresh choice of the decision that matched
+
+	// VSRReasoningTokens is how many of the response's output tokens went to
+	// reasoning, as the provider's usage reported them. Buffered responses
+	// only; omitted when the usage reports none.
+	VSRReasoningTokens = "x-vsr-reasoning-tokens" // #nosec G101 -- header name, not a credential
+
 	// RouterReplayID carries the identifier for a captured replay record.
 	// Value: opaque replay token
 	RouterReplayID = "x-vsr-replay-id"
