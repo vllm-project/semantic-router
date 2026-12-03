@@ -219,7 +219,7 @@ var registry = []Header{
 	{VSRCacheControl, FromClient, SurfaceControl, SensitivityNone, "response_cache", "v0.4", "Response-cache directives for the request, when the plugin's `request_controls` allow them."},
 	{VSRProbe, FromClient, SurfaceControl, SensitivityNone, "router_replay", "v0.5", "Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list."},
 	{VSRCompressionControl, FromClient, SurfaceControl, SensitivityNone, "context", "v0.4", "Context-compression directives for the request, when the plugin's `request_controls` allow them."},
-	{VSRProtectionRelease, FromClient, SurfaceControl, SensitivityNone, "router_learning", "v0.5", "Any non-empty value asks router-learning protection for a fresh decision on the request's protection key; `global.router.learning.protection.release.header` can rename it."},
+	{VSRProtectionRelease, FromClient, SurfaceControl, SensitivityNone, "router_learning", "v0.5", "`true` or `1` (case-insensitive) asks router-learning protection for a fresh decision on the request's protection key; other values are ignored, and the Router removes the header whatever its value. `global.router.learning.protection.release.header` can rename it."},
 	{VSRBenchExpectedConfigHash, FromClient, SurfaceControl, SensitivityNone, "benchmark", "v0.5", "Configuration hash an evaluation request requires; another active configuration fails it with 412."},
 	{VSRBenchMaxInferenceCalls, FromClient, SurfaceControl, SensitivityNone, "benchmark", "v0.5", "Provider-call limit of an evaluation request; only `1` is supported."},
 

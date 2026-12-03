@@ -158,15 +158,17 @@ protection:
     min_user_turns_between: 2            # default; 0 removes the limit
 ```
 
-Any non-empty value requests a release. It applies only to the request's
+Only `true` or `1` (case-insensitive) requests a release; the Router ignores
+other values, such as `false` or `0`. A release applies only to the request's
 protection key: with an `agent` header configured, releasing one subagent
 leaves the main agent and the other subagents held.
 
-The Router removes the header before the request reaches a backend, whether or
-not release is enabled. Config load therefore accepts only an `x-` header name,
-and rejects:
+The Router removes the header before the request reaches a backend, whatever its
+value and whether or not release is enabled. Config load therefore accepts only
+an `x-` header name, and rejects:
 
-- an identity header;
+- an identity header, including `user_id_header` and `user_groups_header` under
+  `global.services.authz.identity`;
 - a credential header, such as `x-api-key` or `x-goog-api-key`;
 - a gateway header: `x-envoy-*`, `x-authz-*`, `x-forwarded-*`, `x-request-id`;
 - another `x-vsr-` control header.

@@ -191,7 +191,7 @@ Clients send these to steer or identify a request. See [Session identification](
 | `x-vsr-cache-control` | no | v0.4 | Response-cache directives for the request, when the plugin's `request_controls` allow them. |
 | `x-vsr-probe` | no | v0.5 | Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list. |
 | `x-vsr-compression-control` | no | v0.4 | Context-compression directives for the request, when the plugin's `request_controls` allow them. |
-| `x-vsr-protection-release` | no | v0.5 | Any non-empty value asks router-learning protection for a fresh decision on the request's protection key; `global.router.learning.protection.release.header` can rename it. |
+| `x-vsr-protection-release` | no | v0.5 | `true` or `1` (case-insensitive) asks router-learning protection for a fresh decision on the request's protection key; other values are ignored, and the Router removes the header whatever its value. `global.router.learning.protection.release.header` can rename it. |
 | `x-vsr-bench-expected-config-hash` | no | v0.5 | Configuration hash an evaluation request requires; another active configuration fails it with 412. |
 | `x-vsr-bench-max-inference-calls` | no | v0.5 | Provider-call limit of an evaluation request; only `1` is supported. |
 

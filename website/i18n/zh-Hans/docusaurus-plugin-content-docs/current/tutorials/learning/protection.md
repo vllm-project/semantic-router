@@ -118,11 +118,11 @@ protection:
     min_user_turns_between: 2            # default; 0 removes the limit
 ```
 
-任何非空值都表示请求释放。它只作用于该请求的防护键：配置了 `agent` 请求头时，释放一个子代理不会影响主代理和其他子代理的保持。
+只有 `true` 或 `1`（不区分大小写）表示请求释放；Router 会忽略其他值，例如 `false` 或 `0`。释放只作用于该请求的防护键：配置了 `agent` 请求头时，释放一个子代理不会影响主代理和其他子代理的保持。
 
-无论是否启用释放，Router 都会在请求到达后端之前删除该请求头。因此，加载配置时只接受 `x-` 开头的请求头名，并拒绝：
+无论该请求头的值是什么、是否启用释放，Router 都会在请求到达后端之前删除它。因此，加载配置时只接受 `x-` 开头的请求头名，并拒绝：
 
-- 身份请求头；
+- 身份请求头，包括 `global.services.authz.identity` 下的 `user_id_header` 和 `user_groups_header`；
 - 凭据请求头，例如 `x-api-key` 或 `x-goog-api-key`；
 - 网关请求头：`x-envoy-*`、`x-authz-*`、`x-forwarded-*`、`x-request-id`；
 - 其他 `x-vsr-` 控制请求头。

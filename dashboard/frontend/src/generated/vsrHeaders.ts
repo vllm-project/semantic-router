@@ -241,7 +241,7 @@ export const X_VSR_OUTCOME_SOURCE = 'x-vsr-outcome-source'
 /** Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list. Surface: control. */
 export const X_VSR_PROBE = 'x-vsr-probe'
 
-/** Any non-empty value asks router-learning protection for a fresh decision on the request's protection key; `global.router.learning.protection.release.header` can rename it. Surface: control. */
+/** `true` or `1` (case-insensitive) asks router-learning protection for a fresh decision on the request's protection key; other values are ignored, and the Router removes the header whatever its value. `global.router.learning.protection.release.header` can rename it. Surface: control. */
 export const X_VSR_PROTECTION_RELEASE = 'x-vsr-protection-release'
 
 /** Router Replay record id, when the record was persisted. Surface: public. */

@@ -17,7 +17,9 @@ func validateGlobalRouterLearningConfig(cfg *RouterConfig) error {
 	if err := validateRouterLearningAdaptationConfig(cfg.RouterLearning.Adaptation); err != nil {
 		return err
 	}
-	if err := validateRouterLearningProtectionConfig(cfg.RouterLearning.Protection, cfg.Headers.SessionIDHeaderNames()); err != nil {
+	if err := validateRouterLearningProtectionConfig(
+		cfg.RouterLearning.Protection, cfg.Headers.SessionIDHeaderNames(), cfg.Authz.Identity.HeaderNames(),
+	); err != nil {
 		return err
 	}
 	return validateRouterLearningStateStoreConfig(cfg.RouterLearning.StateStore)
@@ -90,7 +92,7 @@ func validateRouterLearningAdaptationConfig(cfg RouterLearningAdaptationConfig) 
 	return nil
 }
 
-func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, sessionHeaders []string) error {
+func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, sessionHeaders, authzIdentityHeaders []string) error {
 	if err := validateProtectionScope(
 		"global.router.learning.protection.scope",
 		cfg.Scope,
@@ -107,7 +109,7 @@ func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, 
 	if cfg.Identity.Headers.Agent != nil && strings.TrimSpace(*cfg.Identity.Headers.Agent) == "" {
 		return fmt.Errorf("global.router.learning.protection.identity.headers.agent cannot be empty")
 	}
-	if err := validateProtectionRelease(cfg, sessionHeaders); err != nil {
+	if err := validateProtectionRelease(cfg, sessionHeaders, authzIdentityHeaders); err != nil {
 		return err
 	}
 
@@ -345,7 +347,7 @@ func isLookupTableConfigConfigured(cfg LookupTableConfig) bool {
 // validateProtectionRelease checks the release header against the headers
 // protection reads identity from; sessionHeaders carry the session id when
 // identity.headers.session names none.
-func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeaders []string) error {
+func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeaders, authzIdentityHeaders []string) error {
 	const field = "global.router.learning.protection.release"
 	release := cfg.Release
 	if release.Header != nil {
@@ -370,6 +372,12 @@ func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeader
 			if strings.EqualFold(header, name) {
 				return fmt.Errorf("%s.header %q must differ from identity header %s", field, header, identity)
 			}
+		}
+	}
+	// The authenticator sets these on every authenticated request.
+	for _, name := range authzIdentityHeaders {
+		if strings.EqualFold(header, name) {
+			return fmt.Errorf("%s.header %q must differ from authz identity header %q (global.services.authz.identity)", field, header, name)
 		}
 	}
 	if release.MinUserTurnsBetween != nil && *release.MinUserTurnsBetween < 0 {

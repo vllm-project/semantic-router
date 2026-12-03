@@ -96,8 +96,10 @@ const (
 	VSRDebug = "x-vsr-debug"
 
 	// VSRProtectionRelease asks router-learning protection for a fresh
-	// decision on the request's protection key. Any non-empty value requests
-	// it; global.router.learning.protection.release.header can rename it.
+	// decision on the request's protection key. Only true or 1
+	// (case-insensitive) requests it, and the Router removes the header
+	// whatever its value; global.router.learning.protection.release.header
+	// can rename it.
 	VSRProtectionRelease = "x-vsr-protection-release"
 
 	// VSRCacheControl is the default header of the response_cache plugin's

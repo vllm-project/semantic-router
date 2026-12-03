@@ -1,11 +1,16 @@
 package extproc
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
@@ -17,8 +22,11 @@ type releaseRequest struct {
 	agent    string
 	proposal string
 	release  bool
-	toolLoop bool
-	decision *config.Decision
+	// releaseValue is the release header's value; "1" when empty.
+	releaseValue       string
+	toolLoop           bool
+	previousResponseID string
+	decision           *config.Decision
 }
 
 type releaseHarness struct {
@@ -54,8 +62,13 @@ func (h *releaseHarness) stage(req releaseRequest) (string, *RequestContext, err
 		ctx.Headers["x-claude-code-agent-id"] = req.agent
 	}
 	if req.release {
-		ctx.Headers[releaseTestHeader] = "1"
+		value := req.releaseValue
+		if value == "" {
+			value = "1"
+		}
+		ctx.Headers[releaseTestHeader] = value
 	}
+	ctx.PreviousResponseID = req.previousResponseID
 	ctx.VSRSelectedDecision = req.decision
 	if ctx.VSRSelectedDecision == nil {
 		ctx.VSRSelectedDecision = &config.Decision{Name: "choice"}
@@ -82,7 +95,7 @@ func releaseBlock(t *testing.T, ctx *RequestContext) map[string]interface{} {
 
 func releaseWarnings(ctx *RequestContext) []string {
 	var reasons []string
-	for _, diagnostic := range ctx.ProtocolDiagnostics {
+	for _, diagnostic := range ctx.protectionReleaseWarnings {
 		if diagnostic.Field == releaseTestHeader {
 			reasons = append(reasons, diagnostic.Reason)
 		}
@@ -344,4 +357,150 @@ func TestProtectionReleaseNotReportedWhenSelectionFails(t *testing.T) {
 	if block := releaseBlock(t, ctx); block != nil && block["honored"] == true {
 		t.Fatalf("failed selection reported an honored release: %#v", block)
 	}
+}
+
+func TestProtectionReleaseHonorsOnlyTrueOrOne(t *testing.T) {
+	session := &selection.AgenticSessionContext{PreviousModel: "frontier"}
+	for _, tc := range []struct {
+		value     string
+		requested bool
+	}{
+		{value: "true", requested: true},
+		{value: "TRUE", requested: true},
+		{value: " True ", requested: true},
+		{value: "1", requested: true},
+		{value: "false"},
+		{value: "0"},
+		{value: "yes"},
+		{value: "2"},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			ctx := &RequestContext{Headers: map[string]string{releaseTestHeader: tc.value}}
+			verdict := evaluateProtectionRelease(ctx, config.RouterLearningProtectionConfig{}, session, config.DecisionAdaptationModeApply)
+			if verdict.requested != tc.requested || verdict.honored != tc.requested {
+				t.Fatalf("value %q: verdict = %+v, want requested=%v", tc.value, verdict, tc.requested)
+			}
+		})
+	}
+	ctx := &RequestContext{Headers: map[string]string{releaseTestHeader: "false"}}
+	if verdict := unavailableProtectionRelease(ctx, config.RouterLearningProtectionConfig{}, protectionReleaseReasonProtectionBypassed); verdict != (protectionReleaseVerdict{}) {
+		t.Fatalf("unavailable release for %q = %+v", "false", verdict)
+	}
+}
+
+func TestProtectionReleaseFalseValueKeepsHold(t *testing.T) {
+	h := newReleaseHarness(t, routerLearningProtectionOnlyTestConfig(config.RouterLearningScopeSession))
+	h.send(releaseRequest{proposal: "frontier"})
+	model, ctx := h.send(releaseRequest{proposal: "cheap", release: true, releaseValue: "false"})
+	if model != "frontier" {
+		t.Fatalf("release header %q released the hold: %q", "false", model)
+	}
+	if warnings := releaseWarnings(ctx); len(warnings) != 0 {
+		t.Fatalf("ignored release warned: %v", warnings)
+	}
+	if block := releaseBlock(t, ctx); block != nil {
+		t.Fatalf("ignored release recorded: %#v", block)
+	}
+	if model, _ := h.send(releaseRequest{proposal: "cheap", release: true, releaseValue: "TRUE"}); model != "cheap" {
+		t.Fatalf("release after an ignored value not honored: %q", model)
+	}
+}
+
+func TestProtectionReleaseRejectedWithNonPortableContext(t *testing.T) {
+	h := newReleaseHarness(t, routerLearningProtectionOnlyTestConfig(config.RouterLearningScopeSession))
+	h.send(releaseRequest{proposal: "frontier"})
+	model, ctx := h.send(releaseRequest{proposal: "cheap", release: true, previousResponseID: "resp_1"})
+	if model != "frontier" {
+		t.Fatalf("release honored with nonportable context: %q", model)
+	}
+	if warnings := releaseWarnings(ctx); len(warnings) != 1 || warnings[0] != "release_not_at_turn_boundary" {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	if block := releaseBlock(t, ctx); block["honored"] != false || block["reason"] != "release_not_at_turn_boundary" {
+		t.Fatalf("release block = %#v", block)
+	}
+	trace := ctx.VSRLearningPolicy.Details.Protection.trace
+	if trace == nil || !trace.HasNonPortableContext || trace.ActiveToolLoop {
+		t.Fatalf("trace = %#v", trace)
+	}
+	if model, _ := h.send(releaseRequest{proposal: "cheap", release: true}); model != "cheap" {
+		t.Fatalf("rejected release consumed the interval: %q", model)
+	}
+}
+
+// A refused release is a routing outcome, not a translation loss: it rides in
+// x-vsr-warnings after the translation diagnostics but stays out of
+// llm_translation_lossy_total.
+func TestProtectionReleaseRefusalWarnsWithoutTranslationLoss(t *testing.T) {
+	h := newReleaseHarness(t, routerLearningProtectionOnlyTestConfig(config.RouterLearningScopeSession))
+	h.send(releaseRequest{proposal: "frontier"})
+	if model, _ := h.send(releaseRequest{proposal: "cheap", release: true}); model != "cheap" {
+		t.Fatalf("first release not honored: %q", model)
+	}
+	model, ctx := h.send(releaseRequest{proposal: "frontier", release: true})
+	if model != "cheap" {
+		t.Fatalf("release honored inside the interval: %q", model)
+	}
+	if warnings := releaseWarnings(ctx); len(warnings) != 1 || warnings[0] != "release_interval" {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	const translationReason = "release test translation loss"
+	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, llmprotocol.Diagnostic{
+		Action: llmprotocol.DiagnosticDropped, Reason: translationReason, Field: "vendor_extension",
+	})
+	releaseCounter := metrics.TranslationLossyTotal.WithLabelValues("openai", "openai", "dropped", "release_interval")
+	translationCounter := metrics.TranslationLossyTotal.WithLabelValues("openai", "openai", "dropped", translationReason)
+	releaseBefore, translationBefore := testutil.ToFloat64(releaseCounter), testutil.ToFloat64(translationCounter)
+
+	warning := protocolDiagnosticsHeader(buildResponseHeaderMutation(ctx))
+	refusal := strings.Index(warning, `;reason="release_interval";field="x-vsr-protection-release"`)
+	translation := strings.Index(warning, `;field="vendor_extension"`)
+	if refusal < 0 || translation < 0 || translation > refusal {
+		t.Errorf("x-vsr-warnings = %q", warning)
+	}
+	if got := testutil.ToFloat64(releaseCounter) - releaseBefore; got != 0 {
+		t.Errorf("refused release counted as a translation loss: +%v", got)
+	}
+	if got := testutil.ToFloat64(translationCounter) - translationBefore; got != 1 {
+		t.Errorf("translation diagnostic counted %v times, want 1", got)
+	}
+}
+
+// On the bypass and missing-identity paths the protection decision starts
+// from the preflight policy; the release belongs only to the decision.
+func TestProtectionReleaseRecordedOnlyUnderProtection(t *testing.T) {
+	assertReleaseOnlyUnderProtection := func(t *testing.T, ctx *RequestContext, reason string) {
+		t.Helper()
+		diagnostics := buildReplayLearningDiagnostics(ctx)
+		if diagnostics == nil || diagnostics.Protection == nil || diagnostics.Protection.Release == nil ||
+			diagnostics.Protection.Release.Reason != reason {
+			t.Fatalf("protection release missing: %#v", diagnostics)
+		}
+		if preflight := diagnostics.ProtectionPreflight; preflight != nil && preflight.Release != nil {
+			t.Fatalf("release also recorded under protection_preflight: %#v", preflight.Release)
+		}
+	}
+	t.Run("bypass", func(t *testing.T) {
+		h := newReleaseHarness(t, routerLearningProtectionOnlyTestConfig(config.RouterLearningScopeSession))
+		h.send(releaseRequest{proposal: "frontier"})
+		bypass := &config.Decision{Name: "choice", Adaptations: config.DecisionAdaptationsConfig{Mode: config.DecisionAdaptationModeBypass}}
+		_, ctx := h.send(releaseRequest{proposal: "cheap", release: true, decision: bypass})
+		assertReleaseOnlyUnderProtection(t, ctx, protectionReleaseReasonProtectionBypassed)
+	})
+	t.Run("missing_identity", func(t *testing.T) {
+		sessiontelemetry.ResetRouterSessionMemoryForTesting()
+		t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+		router := &OpenAIRouter{Config: routerLearningProtectionOnlyTestConfig(config.RouterLearningScopeConversation)}
+		ctx := &RequestContext{Headers: map[string]string{"x-session-id": "session-a", releaseTestHeader: "1"}}
+		ctx.VSRSelectedDecision = &config.Decision{Name: "simple"}
+		selected, _, err := router.selectModelFromCandidates(&selection.SelectionContext{
+			SessionID:       "session-a",
+			DecisionName:    "simple",
+			CandidateModels: []config.ModelRef{{Model: "cheap"}},
+		}, nil, ctx)
+		if err != nil || selected == nil {
+			t.Fatalf("selection failed: %#v %v", selected, err)
+		}
+		assertReleaseOnlyUnderProtection(t, ctx, protectionReasonMissingIdentity)
+	})
 }

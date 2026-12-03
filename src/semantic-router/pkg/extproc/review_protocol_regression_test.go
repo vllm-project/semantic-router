@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -120,5 +121,46 @@ func TestReviewBufferedDiagnosticTruncationCountsOnlyReportedEntries(t *testing.
 	}
 	if got := testutil.ToFloat64(counter) - before; got != float64(included) {
 		t.Fatalf("truncated diagnostics metric increased by %v, want %d", got, included)
+	}
+}
+
+// A refused protection release shares the bounded header with translation
+// diagnostics, but only the translation diagnostics the header carries are
+// counted as translation losses.
+func TestReviewBufferedDiagnosticTruncationCountsOnlyTranslationDiagnostics(t *testing.T) {
+	const reason = "review bounded diagnostics with a refused release"
+	ctx := &RequestContext{
+		SourceFormat: llmprotocol.AnthropicMessagesV1,
+		TargetFormat: llmprotocol.OpenAIChatV1,
+	}
+	for i := 0; i < 100; i++ {
+		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, llmprotocol.Diagnostic{
+			Action: llmprotocol.DiagnosticDropped,
+			Reason: reason,
+			Field:  "vendor." + strings.Repeat("x", 80),
+		})
+	}
+	ctx.protectionReleaseWarnings = llmprotocol.Diagnostics{{
+		Action: llmprotocol.DiagnosticDropped,
+		Reason: protectionReleaseReasonInterval,
+		Field:  "x-vsr-protection-release",
+	}}
+	counter := metrics.TranslationLossyTotal.WithLabelValues("anthropic", "openai", "dropped", reason)
+	releaseCounter := metrics.TranslationLossyTotal.WithLabelValues("anthropic", "openai", "dropped", protectionReleaseReasonInterval)
+	before, releaseBefore := testutil.ToFloat64(counter), testutil.ToFloat64(releaseCounter)
+	warning, ok := bufferedWarnings(ctx)
+	if !ok {
+		t.Fatal("buffered diagnostics were not reported")
+	}
+	_, included := formatWarnings(nil, ctx.ProtocolDiagnostics)
+	truncated := fmt.Sprintf("truncated;count=%d", len(ctx.ProtocolDiagnostics)+1-included)
+	if included == 0 || included >= len(ctx.ProtocolDiagnostics) || !strings.HasSuffix(warning, truncated) {
+		t.Fatalf("warning was not bounded: included=%d warning=%q", included, warning)
+	}
+	if got := testutil.ToFloat64(counter) - before; got != float64(included) {
+		t.Fatalf("truncated diagnostics metric increased by %v, want %d", got, included)
+	}
+	if got := testutil.ToFloat64(releaseCounter) - releaseBefore; got != 0 {
+		t.Fatalf("refused release counted as a translation loss: +%v", got)
 	}
 }

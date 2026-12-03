@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -84,8 +85,8 @@ func (builder *responseHeaderMutationBuilder) addPublicRoutingHeaders(ctx *Reque
 	builder.addString(headers.RouterReplayID, ctx.RouterReplayID)
 }
 
-// addWarnings encodes the response_guard codes and the protocol diagnostics
-// known so far into x-vsr-warnings.
+// addWarnings encodes the response_guard codes, the protocol diagnostics known
+// so far and any refused protection release into x-vsr-warnings.
 func (builder *responseHeaderMutationBuilder) addWarnings(ctx *RequestContext) {
 	builder.addString(headers.VSRWarnings, responseWarnings(ctx))
 }
@@ -96,16 +97,19 @@ func (builder *responseHeaderMutationBuilder) addTrace(ctx *RequestContext) {
 }
 
 // responseWarnings encodes x-vsr-warnings and counts and logs, once per
-// request, each diagnostic it carries.
+// request, each translation diagnostic it carries. Refused protection
+// releases follow the translation diagnostics and are not counted.
 func responseWarnings(ctx *RequestContext) string {
 	warnings := scanWarnings(ctx.VSRScanCoverage)
 	if ctx.guardOverloadAnswered {
 		warnings = append(warnings, headers.WarningGuardOverloaded)
 	}
-	value, included := formatWarnings(append(warnings, ctx.ResponseGuard.warnings()...), ctx.ProtocolDiagnostics)
-	if reported := min(ctx.protocolDiagnosticsReported, included); included > reported {
-		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:included])
-		ctx.protocolDiagnosticsReported = included
+	diagnostics := append(slices.Clip(ctx.ProtocolDiagnostics), ctx.protectionReleaseWarnings...)
+	value, included := formatWarnings(append(warnings, ctx.ResponseGuard.warnings()...), diagnostics)
+	translated := min(included, len(ctx.ProtocolDiagnostics))
+	if reported := min(ctx.protocolDiagnosticsReported, translated); translated > reported {
+		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:translated])
+		ctx.protocolDiagnosticsReported = translated
 	}
 	return value
 }
