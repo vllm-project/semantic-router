@@ -167,6 +167,17 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	if refused := r.clientAdmissionRefusal(ctx, request.Model); refused != nil {
 		return nil, refused
 	}
+	if ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 {
+		state, stateErr := r.prepareResponseObjectState(ctx, request, body)
+		if stateErr != nil {
+			var protocolError *llmprotocol.ProtocolError
+			if errors.As(stateErr, &protocolError) {
+				return nil, r.responseObjectProtocolError(ctx, protocolError)
+			}
+			return nil, r.createErrorResponse(503, "retained response history is unavailable")
+		}
+		ctx.ResponseObjectState = state
+	}
 	request.Trusted.SourceFormat = ctx.SourceFormat
 	request.Trusted.CorrelationID = ctx.RequestID
 	ctx.IngressBodyBytes = len(body)
@@ -180,19 +191,6 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
-	if ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 {
-		state, stateErr := r.ResponseAPIFilter.PrepareObjectState(ctx.TraceContext, request, body)
-		if stateErr != nil {
-			var protocolError *llmprotocol.ProtocolError
-			if errors.As(stateErr, &protocolError) {
-				copy := *protocolError
-				ctx.ImmediateProtocolError = &copy
-				return nil, r.createErrorResponse(responseObjectStateHTTPStatus(protocolError), protocolError.Message)
-			}
-			return nil, r.createErrorResponse(503, "retained response history is unavailable")
-		}
-		ctx.ResponseObjectState = state
-	}
 	populateSessionTransitionFields(ctx)
 	return &request, nil
 }
@@ -207,6 +205,16 @@ func (r *OpenAIRouter) ingressDecodeErrorResponse(ctx *RequestContext, err error
 		ctx.ImmediateProtocolError = &copy
 	}
 	return r.createErrorResponse(400, "invalid inference request")
+}
+
+func (r *OpenAIRouter) responseObjectProtocolError(ctx *RequestContext, protocolError *llmprotocol.ProtocolError) *ext_proc.ProcessingResponse {
+	ctx.ImmediateProtocolError = protocolError
+	if protocolError.Category == llmprotocol.ErrorAuthentication {
+		response := r.createErrorResponse(401, protocolError.Message)
+		appendImmediateResponseHeader(response, "WWW-Authenticate", clientKeyChallenge)
+		return response
+	}
+	return r.createErrorResponse(responseObjectStateHTTPStatus(protocolError), protocolError.Message)
 }
 
 func responseObjectStateHTTPStatus(protocolError *llmprotocol.ProtocolError) int {
