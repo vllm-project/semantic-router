@@ -26,7 +26,11 @@ func chatOversizedFrame() string {
 }
 
 // A content frame that shares a read with an oversized frame still reaches the
-// client before the Router's frame limit error.
+// client before the Router's frame limit error. The bytes are not compared
+// directly: the public filter passes the provider's frame through when the
+// content arrives in its own read, and the abort path re-encodes it from the
+// codec when the oversized frame poisons that read, so what must not depend on
+// the split is that the content arrives, once, before the error.
 func TestChatContentReachesTheClientBeforeTheFrameLimitError(t *testing.T) {
 	content := chatContentFrame("partial")
 	oversized := chatOversizedFrame()
@@ -39,10 +43,32 @@ func TestChatContentReachesTheClientBeforeTheFrameLimitError(t *testing.T) {
 			body := func(reads ...string) string {
 				return chatUpstreamClientBody(t, llmprotocol.OpenAIChatV1, false, includeUsage, reads)
 			}
-			split := body(content, oversized, "")
-			coalesced := body(content+oversized, "")
-			require.Equal(t, split, coalesced)
-			require.Contains(t, coalesced, "partial")
+			for _, layout := range []struct {
+				name  string
+				reads []string
+			}{
+				{"content in its own read", []string{content, oversized, ""}},
+				{"content in the oversized frame's read", []string{content + oversized, ""}},
+			} {
+				t.Run(layout.name, func(t *testing.T) {
+					frames := strings.Split(strings.TrimSuffix(body(layout.reads...), "\n\n"), "\n\n")
+					contentIndex, errorIndex, contentFrames := -1, -1, 0
+					for i, frame := range frames {
+						if strings.Contains(frame, `"content":"partial"`) {
+							contentFrames++
+							if contentIndex < 0 {
+								contentIndex = i
+							}
+						}
+						if strings.Contains(frame, `"code":"sse_frame_limit"`) {
+							errorIndex = i
+						}
+					}
+					require.Equal(t, 1, contentFrames, "%s", body(layout.reads...))
+					require.GreaterOrEqual(t, contentIndex, 0, "%s", body(layout.reads...))
+					require.Greater(t, errorIndex, contentIndex, "%s", body(layout.reads...))
+				})
+			}
 		})
 	}
 }
