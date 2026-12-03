@@ -474,6 +474,16 @@
       }
     },
     {
+      "name": "reasoning_display",
+      "outcome": {
+        "status": "error",
+        "error": {
+          "category": "unsupported_feature",
+          "code": "unsupported_capability"
+        }
+      }
+    },
+    {
       "name": "reasoning_effort",
       "outcome": {
         "status": "ok",

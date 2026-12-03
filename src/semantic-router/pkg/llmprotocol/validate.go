@@ -520,10 +520,8 @@ func validateReasoningDisplay(request Request) error {
 	default:
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_display", "reasoning display mode is invalid", nil)
 	}
-	if request.ReasoningDisplay != "" &&
-		request.ReasoningMode != ReasoningModeEnabled &&
-		request.ReasoningMode != ReasoningModeAdaptive {
-		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires enabled or adaptive reasoning", nil)
+	if request.ReasoningDisplay != "" && request.ReasoningMode == ReasoningModeDisabled {
+		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires reasoning that is not disabled", nil)
 	}
 	return nil
 }

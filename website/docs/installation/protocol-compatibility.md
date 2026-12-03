@@ -769,6 +769,19 @@ provider's default reasoning behavior applies after the budget is removed.
 This also applies when an Anthropic Messages request is routed to a non-vLLM
 Chat provider.
 
+### Chat reasoning display
+
+A Chat client can ask to see a model's reasoning with `reasoning_display`,
+Anthropic's thinking display: `summarized` or `omitted`. It is a preference,
+not a requirement:
+
+- A Messages backend gets it as `thinking.display`, with adaptive thinking when
+  the request sets no budget, so a Claude model returns its thinking, which a
+  Chat client reads as `reasoning_content`.
+- A Chat or Responses backend has no display control and gets the request
+  without it, so the decision's candidates stay as they are, as they do for an
+  Anthropic Messages client's `thinking.display`.
+
 ### Responses state, custom tools and verbosity
 
 - **Stored state.** A Responses client can still use `previous_response_id`

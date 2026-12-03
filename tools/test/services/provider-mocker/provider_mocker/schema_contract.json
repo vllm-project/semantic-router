@@ -46,6 +46,7 @@
         "chat_template_kwargs",
         "min_p",
         "reasoning_budget_tokens",
+        "reasoning_display",
         "repetition_penalty",
         "top_k"
       ],

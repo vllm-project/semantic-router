@@ -442,6 +442,13 @@ Router 把 Chat 的 `reasoning_budget_tokens` 映射为 vLLM 的 `thinking_token
 
 在 `global.router.allow_lossy_translation` 中列出 `reasoning_budget_tokens` 时，非 vLLM 的 Chat 请求会不带预算发送，并在 `x-vsr-warnings` 中报告一条 `dropped` 诊断。Router 保留 `reasoning_effort` 和其他请求字段。如果源请求使用了 `thinking.type: enabled`，移除预算后适用提供方的默认推理行为。Anthropic Messages 请求被路由到非 vLLM 的 Chat 提供方时同样如此。
 
+### Chat 推理展示 {#chat-reasoning-display}
+
+Chat 客户端可以用 `reasoning_display`（即 Anthropic 的 thinking display：`summarized` 或 `omitted`）要求查看模型的推理过程。这是一项偏好，而不是硬性要求：
+
+- Messages 后端以 `thinking.display` 收到它；请求没有设置预算时还会启用自适应 thinking，因此 Claude 模型会返回其 thinking，Chat 客户端以 `reasoning_content` 读取。
+- Chat 或 Responses 后端没有展示控制，收到的请求不带这一项，因此决策的候选保持不变，与 Anthropic Messages 客户端的 `thinking.display` 相同。
+
 ### Responses 状态、自定义工具和详略程度 {#responses-state-custom-tools-and-verbosity}
 
 - **存储的状态。** Responses 客户端仍然可以在 Chat Completions 或 Messages 后端上使用 `previous_response_id`。Router 会取回并展开保留的历史，移除 Router 自己负责的对象控制，然后以所选后端格式编码无状态请求。存储输入开头的 developer 和 system 条目作为指令返回，位于当前请求顶层的 `instructions` 之后。当前输入跟在存储的轮次之后，因此其 developer 和 system 条目保留在那里原来的位置，无论在开头还是之后。之前请求的顶层 `instructions` 不会被带过来。
