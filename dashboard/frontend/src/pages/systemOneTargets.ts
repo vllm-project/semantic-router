@@ -21,6 +21,8 @@ export interface SystemOneDeployment {
   auth?: 'delegated' | 'key' | 'none'
   schema?: string
   call_timeout_ms?: number
+  /** The Dashboard reaches the external API through its local decision forward. */
+  forwarded?: boolean
 }
 export interface SystemOneRoute {
   model: string

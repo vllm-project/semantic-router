@@ -38,6 +38,9 @@ type decisionModelDeployment struct {
 	Auth          string `json:"auth,omitempty"`
 	Schema        string `json:"schema,omitempty"`
 	CallTimeoutMS int    `json:"call_timeout_ms,omitempty"`
+	// Forwarded marks an external API the Dashboard reaches through its
+	// local decision forward.
+	Forwarded bool `json:"forwarded,omitempty"`
 }
 
 type decisionModelCapabilities struct {
@@ -49,6 +52,7 @@ type decisionModelCapabilities struct {
 type decisionModelTransport struct {
 	upstream   string
 	configPath string
+	forward    DecisionForward
 	provider   routerauth.CredentialProvider
 	client     *http.Client
 }
@@ -56,14 +60,14 @@ type decisionModelTransport struct {
 // DecisionModelHandler only calls the configured frontend. A request names
 // a published deployment or served model ID, never a target URL or socket path.
 func DecisionModelHandler(upstream string, providers ...routerauth.CredentialProvider) http.HandlerFunc {
-	return DecisionModelHandlerWithConfig(upstream, "", providers...)
+	return DecisionModelHandlerWithConfig(upstream, "", DecisionForward{}, providers...)
 }
 
 // DecisionModelHandlerWithConfig also offers the System One deployments the
 // config at configPath declares in its model catalog, which the Router's
 // runtime does not list.
-func DecisionModelHandlerWithConfig(upstream, configPath string, providers ...routerauth.CredentialProvider) http.HandlerFunc {
-	transport := decisionModelTransport{upstream: strings.TrimRight(upstream, "/"), configPath: configPath, client: &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+func DecisionModelHandlerWithConfig(upstream, configPath string, forward DecisionForward, providers ...routerauth.CredentialProvider) http.HandlerFunc {
+	transport := decisionModelTransport{upstream: strings.TrimRight(upstream, "/"), configPath: configPath, forward: forward, client: &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if len(providers) > 0 {
 		transport.provider = providers[0]
 	}
@@ -213,6 +217,14 @@ func (t decisionModelTransport) capabilities(ctx context.Context) (decisionModel
 	}
 	if err != nil {
 		listed = decisionModelCapabilities{ServingMode: servingModeRouter, TimeoutMS: 30000, Deployments: []decisionModelDeployment{}}
+	}
+	if t.forward.enabled() {
+		forwarded := make([]decisionModelDeployment, len(catalog))
+		for i, deployment := range catalog {
+			deployment.Forwarded = true
+			forwarded[i] = deployment
+		}
+		catalog = forwarded
 	}
 	listed.Deployments = mergeCatalogDeployments(listed.Deployments, catalog)
 	return listed, nil

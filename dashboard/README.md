@@ -141,6 +141,8 @@ variables. Defaults are defined in
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
 | `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. Without Prometheus, **Models › Decision models** reads the decision calls' latency from it when it answers; their volume, timeouts and answers come from Router Replay. |
 | `DASHBOARD_PACKAGED_DATA_DIR` | A directory holding `model-catalog.json` and `builtin-recipes.json`, which a build generates from the vllm-sr package, for an install that runs the Dashboard without that package: Model Hub and the built-in recipes read them when the package does not answer. Default: `data/` beside the binary's directory. |
+| `DASHBOARD_DECISION_FORWARD_URL` | A local forward for Playground tests of external decision APIs, for a Dashboard that reaches only the loopback: each test goes to this URL with the deployment's endpoint path and query. Unset, tests go to the endpoints themselves. |
+| `DASHBOARD_DECISION_FORWARD_TOKEN_FILE` | A file holding the forward's token, read at each test and sent in `DASHBOARD_DECISION_FORWARD_TOKEN_HEADER` (default `X-VSR-Forward-Token`). |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
 | `TARGET_ROUTING_URL` | Where clients reach routing in a deployment without Envoy; **Status** checks routing access there, says which address it probed, and counts any HTTP answer below 500, a `401` included, as reachable. Unset, Status probes `TARGET_ENVOY_URL` when it is set, and otherwise the first listener the Router config declares: its address, or `127.0.0.1` for a listener on every interface, at its port, over HTTPS when it serves TLS. That last guess holds only when the Dashboard shares the Router's host; in Kubernetes, set `TARGET_ROUTING_URL` or `TARGET_ENVOY_URL` to the Router's Service. In the Dashboard container of a `vllm-sr serve` stack, Status checks `TARGET_ROUTING_URL` when it is set, Envoy's health when the stack runs Envoy, and otherwise `TARGET_ENVOY_URL`; it does not guess from the config's listener there. With no listener and no Envoy, routing access is listed as not configured, which counts toward no Degraded state. |
 | `TARGET_GRAFANA_URL` | Optional Grafana base URL. |
@@ -185,7 +187,8 @@ Decision models** shows its endpoint and what its recent decision calls show
 answers) instead of replicas or an engine. Its Monitoring reads the calls
 from Router Replay. The Playground lists it under External decision APIs and
 sends an admin's test from the Dashboard process to the API itself, so the
-Dashboard's host must reach the API. For a deployment with `auth.credential:
+Dashboard's host must reach the API, or a local forward set with
+`DASHBOARD_DECISION_FORWARD_URL` that passes the test on. For a deployment with `auth.credential:
 delegated`, the admin gives the credential for each test; it is sent once and
 never stored or logged.
 
