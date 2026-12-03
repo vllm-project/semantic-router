@@ -80,7 +80,7 @@ spec:
   {{- if and .Values.persistence.enabled (not $customModelsMount) }}
   {{- $modelAccessMode := default "" .Values.persistence.accessMode }}
   {{- $modelClaimIsExclusive := eq $modelAccessMode "ReadWriteOncePod" }}
-  {{- if and .Values.persistence.existingClaim (not $modelAccessMode) }}
+  {{- if and .Values.persistence.existingClaim (eq $modelAccessMode "auto") }}
   {{- $claim := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) .Values.persistence.existingClaim }}
   {{- if $claim }}
   {{- $modelClaimIsExclusive = has "ReadWriteOncePod" $claim.spec.accessModes }}

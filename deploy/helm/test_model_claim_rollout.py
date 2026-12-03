@@ -49,8 +49,8 @@ def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> 
 
 
 @contextmanager
-def restricted_kubeconfig(directory: Path) -> Iterator[Path]:
-    """Expose Kubernetes discovery but deny reads of the external claim."""
+def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterator[Path]:
+    """Expose Kubernetes discovery and an optionally readable external claim."""
     discovery = {
         "/version": {"major": "1", "minor": "34", "gitVersion": "v1.34.3"},
         "/api": {"kind": "APIVersions", "versions": ["v1"]},
@@ -74,6 +74,13 @@ def restricted_kubeconfig(directory: Path) -> Iterator[Path]:
             path = urlsplit(self.path).path
             if path in discovery:
                 status, body = 200, discovery[path]
+            elif path == claim_path and access_mode:
+                status, body = 200, {
+                    "apiVersion": "v1",
+                    "kind": "PersistentVolumeClaim",
+                    "metadata": {"name": EXTERNAL_CLAIM, "namespace": "default"},
+                    "spec": {"accessModes": [access_mode]},
+                }
             else:
                 status = 403 if path == claim_path else 404
                 body = {
@@ -167,30 +174,54 @@ class ModelClaimRolloutTest(unittest.TestCase):
                 self.assertNotIn("strategy", render_spec(values))
 
     def test_managed_model_claim_defaults_to_read_write_once(self) -> None:
-        self.assertEqual(
-            render_spec({}, template="pvc.yaml")["accessModes"], ["ReadWriteOnce"]
-        )
+        for values in ({}, {"persistence": {"accessMode": "auto"}}):
+            with self.subTest(values=values):
+                self.assertEqual(
+                    render_spec(values, template="pvc.yaml")["accessModes"],
+                    ["ReadWriteOnce"],
+                )
 
-    def test_explicit_mode_does_not_require_permission_to_read_the_claim(self) -> None:
-        values = {
-            "dashboard": {"enabled": False},
-            "persistence": {"existingClaim": EXTERNAL_CLAIM},
-        }
-        with TemporaryDirectory() as directory, restricted_kubeconfig(
+    def test_existing_claim_upgrade_works_without_permission_to_read_the_claim(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as directory, claim_kubeconfig(
             Path(directory)
         ) as config:
             args = ("--dry-run=server", "--kubeconfig", str(config))
-            with self.assertRaisesRegex(AssertionError, FORBIDDEN):
-                render_spec(values, *args)
             for mode, strategy in (
+                (None, None),
                 ("ReadWriteOnce", None),
                 (EXCLUSIVE, {"type": "Recreate", "rollingUpdate": None}),
             ):
                 with self.subTest(mode=mode):
-                    explicit = {
-                        **values,
-                        "persistence": {**values["persistence"], "accessMode": mode},
+                    persistence = {"existingClaim": EXTERNAL_CLAIM}
+                    if mode is not None:
+                        persistence["accessMode"] = mode
+                    values = {
+                        "dashboard": {"enabled": False},
+                        "persistence": persistence,
                     }
                     self.assertEqual(
-                        render_spec(explicit, *args).get("strategy"), strategy
+                        render_spec(values, *args).get("strategy"), strategy
                     )
+
+    def test_auto_mode_reads_the_claim(self) -> None:
+        values = {
+            "dashboard": {"enabled": False},
+            "persistence": {"existingClaim": EXTERNAL_CLAIM, "accessMode": "auto"},
+        }
+        with TemporaryDirectory() as directory:
+            for mode, expected in (
+                (EXCLUSIVE, {"type": "Recreate", "rollingUpdate": None}),
+                ("ReadWriteOnce", None),
+            ):
+                with self.subTest(mode=mode), claim_kubeconfig(
+                    Path(directory), mode
+                ) as config:
+                    args = ("--dry-run=server", "--kubeconfig", str(config))
+                    self.assertEqual(
+                        render_spec(values, *args).get("strategy"), expected
+                    )
+            with claim_kubeconfig(Path(directory)) as config:
+                with self.assertRaisesRegex(AssertionError, FORBIDDEN):
+                    render_spec(values, "--dry-run=server", "--kubeconfig", str(config))

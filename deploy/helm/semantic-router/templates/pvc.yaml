@@ -1,4 +1,5 @@
 {{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+{{- $accessMode := default "ReadWriteOnce" .Values.persistence.accessMode }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -12,7 +13,7 @@ metadata:
   {{- end }}
 spec:
   accessModes:
-    - {{ default "ReadWriteOnce" .Values.persistence.accessMode }}
+    - {{ ternary "ReadWriteOnce" $accessMode (eq $accessMode "auto") }}
   {{- if .Values.persistence.storageClassName }}
   {{- if (eq "-" .Values.persistence.storageClassName) }}
   storageClassName: ""
