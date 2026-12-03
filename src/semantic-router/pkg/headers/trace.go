@@ -18,6 +18,7 @@ const (
 	TraceAlgorithm                = "algorithm"
 	TraceRoutingLatencyMs         = "routing_latency_ms"
 	TraceFallbackAttempts         = "fallback_attempts"
+	TraceFallbackFrom             = "fallback_from"
 	TraceOnUnknown                = "on_unknown"
 	TraceClientProtocol           = "client_protocol"
 	TraceUpstreamProtocol         = "upstream_protocol"
@@ -63,6 +64,7 @@ var traceMembers = []TraceMember{
 	{TraceAlgorithm, "routing", "Selector or executor that chose the model after the decision matched, such as `static`."},
 	{TraceRoutingLatencyMs, "routing", "Time spent choosing the model, in milliseconds."},
 	{TraceFallbackAttempts, "fallback", "Attempts cross-model fallback made, the primary included, when a fallback candidate served the response."},
+	{TraceFallbackFrom, "fallback", "The models that failed before the fallback candidate that served the response, in order, each with its HTTP `status`."},
 	{TraceOnUnknown, "routing", "Decisions whose unknown result `rules.on_unknown` resolved, each with its `policy`."},
 	{TraceClientProtocol, "protocol", "Client wire protocol, such as `anthropic`."},
 	{TraceUpstreamProtocol, "protocol", "Provider wire protocol, such as `openai`."},

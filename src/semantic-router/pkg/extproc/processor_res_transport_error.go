@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 
@@ -49,7 +50,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 			"status":     ctx.UpstreamStatusCode,
 			"error":      err.Error(),
 		})
-		protocolError := upstreamTransportFallback(ctx.UpstreamStatusCode, err)
+		protocolError := upstreamTransportFallback(ctx.UpstreamStatusCode, body, err)
 		encoded, encodeErr := engine.EncodeError(target, protocolError)
 		if encodeErr != nil {
 			return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid error response")
@@ -90,7 +91,10 @@ func responseWireFormats(ctx *RequestContext) (llmprotocol.WireFormat, llmprotoc
 	return source, target
 }
 
-func upstreamTransportFallback(status int, cause error) *llmprotocol.ProtocolError {
+// upstreamTransportFallback is the client's error for an upstream error body
+// its protocol cannot carry: the upstream status and what came back, never
+// the body's text, which may repeat the prompt.
+func upstreamTransportFallback(status int, body []byte, cause error) *llmprotocol.ProtocolError {
 	category, code := llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_error"
 	switch status {
 	case 429:
@@ -98,5 +102,9 @@ func upstreamTransportFallback(status int, cause error) *llmprotocol.ProtocolErr
 	case 408, 504:
 		category, code = llmprotocol.ErrorUpstreamTimeout, "upstream_timeout"
 	}
-	return llmprotocol.NewError(category, code, "model service returned an invalid error response", cause)
+	message := fmt.Sprintf("the model service answered HTTP %d with an empty body", status)
+	if len(bytes.TrimSpace(body)) > 0 {
+		message = fmt.Sprintf("the model service answered HTTP %d with a reply that is not a readable error (%d bytes)", status, len(body))
+	}
+	return llmprotocol.NewError(category, code, message, cause)
 }
