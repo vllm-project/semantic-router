@@ -24,11 +24,13 @@ type CanonicalProviderDefaults struct {
 	ReasoningMinOutputTokens int `yaml:"reasoning_min_output_tokens,omitempty" jsonschema:"minimum=0"`
 	// ReasoningEffortPolicy is whether a decision's reasoning reaches a request
 	// whose client set an effort itself (a reasoning effort, an
-	// output_config.effort or a thinking budget): always, the default, applies
-	// the decision's; when_client_unset leaves that request's reasoning as the
-	// client sent it. An entrypoint can set its own. A request whose client set
-	// no effort always gets the decision's.
-	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty" jsonschema:"enum=always,enum=when_client_unset"`
+	// output_config.effort, a thinking budget or thinking turned off): always,
+	// the default, applies the decision's; when_client_unset leaves that
+	// request's reasoning as the client sent it, and a request whose client
+	// set none gets the decision's; never leaves every request's reasoning as
+	// the client sent it, as for a model without a reasoning family. An
+	// entrypoint can set its own.
+	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty" jsonschema:"enum=always,enum=when_client_unset,enum=never"`
 	// TLS is the trust of every https backend whose own tls names no CA.
 	TLS *ProviderDefaultsTLS `yaml:"tls,omitempty"`
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
@@ -21,36 +22,68 @@ const (
 )
 
 // retentionMove is where a retention.move decision routes a request: from
-// the rung of its ladder the model protection holds is on to the rung the
-// move takes, whose models go in order, the held model first when it is on
-// that rung.
+// the step of its ladder the session holds to the step the move takes. The
+// step's rung goes first, the step leading; a step alone on its rung among
+// the models that can serve the request fails over to the nearest rungs
+// that hold another model, the rung above first.
 type retentionMove struct {
-	from, to int
+	// direction is +1 for a move up the ladder, -1 for a move down and 0
+	// for a keep or a move at the ladder's end.
+	direction int
+	// from is the step the session holds and to the step the move takes.
+	from, to config.ModelRef
 	rung     []config.ModelRef
+	failover []config.ModelRef
+	// added marks a step the ladder does not list, which the decision's
+	// copy carries for the request.
+	added bool
+	// ladder is the headers.LadderMove* value of the move.
+	ladder string
 }
 
 // action is the protection action a move records: move_up or move_down when
-// it changes rungs, else hold_current (a keep, or a move at the end of the
-// ladder).
+// it takes another step, else hold_current (a keep, or a move at the end of
+// the ladder).
 func (m retentionMove) action() routerLearningAction {
 	switch {
-	case m.to > m.from:
+	case m.direction > 0:
 		return routerLearningActionMoveUp
-	case m.to < m.from:
+	case m.direction < 0:
 		return routerLearningActionMoveDown
 	}
 	return routerLearningActionHoldCurrent
 }
 
-// within is the rung's models among refs, in the rung's order.
-func (m retentionMove) within(refs []config.ModelRef) []config.ModelRef {
+// candidates are the move's rung among the eligible refs, in the rung's
+// order, and, for a step alone on its rung, its failover after it.
+func (m retentionMove) candidates(eligible []config.ModelRef) []config.ModelRef {
+	rung := refsIn(m.rung, eligible)
+	if len(rung) != 1 {
+		return rung
+	}
+	return append(rung, refsIn(m.failover, eligible)...)
+}
+
+// refsIn is the refs among eligible, in their order.
+func refsIn(refs, eligible []config.ModelRef) []config.ModelRef {
 	var kept []config.ModelRef
-	for _, ref := range m.rung {
-		if modelRefInEligibility(ref, refs) {
+	for _, ref := range refs {
+		if modelRefInEligibility(ref, eligible) {
 			kept = append(kept, ref)
 		}
 	}
 	return kept
+}
+
+// routesFromHeldStep reports whether a decision routes from the step
+// protection holds: a retention.move decision, or one whose retention keeps
+// the current model.
+func routesFromHeldStep(decision config.Decision) bool {
+	return decision.Moves() || keepsCurrentModel(&decision)
+}
+
+func keepsCurrentModel(decision *config.Decision) bool {
+	return decision.Retention != nil && decision.Retention.KeepCurrentModel != nil && *decision.Retention.KeepCurrentModel
 }
 
 // applicableDecisions leaves out the retention.move decisions the request
@@ -58,40 +91,68 @@ func (m retentionMove) within(refs []config.ModelRef) []config.ModelRef {
 // same signals match, and records where each remaining move routes. A move
 // does not apply when protection holds no model for the request's key, when
 // the held model is not on the ladder, when a move up or down would leave
-// the held model in an active tool loop or with provider state only it
-// reads, or when no model of the target rung can serve the request.
+// the held step in an active tool loop or the held model with provider
+// state only it reads, or when no model of the target rung can serve the
+// request. A move to a step the ladder does not list, and a decision that
+// keeps the current model at another reasoning setting than the held one,
+// route the request on a copy that lists the step.
 func (r *OpenAIRouter) applicableDecisions(
 	ctx *RequestContext,
 	candidates []config.Decision,
 	facts classification.ConversationFacts,
 ) []config.Decision {
-	if !slices.ContainsFunc(candidates, func(decision config.Decision) bool { return decision.Moves() }) {
+	if !slices.ContainsFunc(candidates, routesFromHeldStep) {
 		return candidates
 	}
 	held, holding := r.protectionHeldCandidate(ctx)
 	applicable := make([]config.Decision, 0, len(candidates))
 	for index := range candidates {
-		decision := &candidates[index]
-		if !decision.Moves() {
-			applicable = append(applicable, *decision)
-			continue
+		decision := candidates[index]
+		switch {
+		case decision.Moves():
+			move, reason := r.planRetentionMove(ctx, &decision, held, holding, facts)
+			if reason != "" {
+				logging.ComponentEvent("extproc", "retention_move_not_applicable", map[string]interface{}{
+					"request_id": ctx.RequestID,
+					"decision":   decision.Name,
+					"reason":     reason,
+				})
+				continue
+			}
+			if move.added {
+				decision.ModelRefs = append(slices.Clone(decision.ModelRefs), move.to)
+			}
+			if ctx.retentionMoves == nil {
+				ctx.retentionMoves = make(map[string]retentionMove)
+			}
+			ctx.retentionMoves[decision.Name] = move
+		case holding && keepsCurrentModel(&decision):
+			decision.ModelRefs = refsHoldingStep(decision.ModelRefs, held)
 		}
-		move, reason := r.planRetentionMove(ctx, decision, held, holding, facts)
-		if reason != "" {
-			logging.ComponentEvent("extproc", "retention_move_not_applicable", map[string]interface{}{
-				"request_id": ctx.RequestID,
-				"decision":   decision.Name,
-				"reason":     reason,
-			})
-			continue
-		}
-		if ctx.retentionMoves == nil {
-			ctx.retentionMoves = make(map[string]retentionMove)
-		}
-		ctx.retentionMoves[decision.Name] = move
-		applicable = append(applicable, *decision)
+		applicable = append(applicable, decision)
 	}
 	return applicable
+}
+
+// refsHoldingStep is refs with step in place of its model's refs, at the
+// first one's place, when refs list its model at another reasoning setting
+// only; otherwise refs.
+func refsHoldingStep(refs []config.ModelRef, step config.ModelRef) []config.ModelRef {
+	first := slices.IndexFunc(refs, func(ref config.ModelRef) bool { return sameLadderModel(ref, step) })
+	if first < 0 || candidateWithIdentity(refs, step) != nil {
+		return refs
+	}
+	held := make([]config.ModelRef, 0, len(refs))
+	for index, ref := range refs {
+		switch {
+		case index == first:
+			step.Rung = ref.Rung
+			held = append(held, step)
+		case !sameLadderModel(ref, step):
+			held = append(held, ref)
+		}
+	}
+	return held
 }
 
 // protectionHeldCandidate is the candidate Router Learning protection holds
@@ -124,20 +185,17 @@ func (r *OpenAIRouter) planRetentionMove(
 	if !holding {
 		return retentionMove{}, "nothing_held"
 	}
-	listed := selection.CandidateForModel(decision.ModelRefs, held.Model, &held)
-	if listed == nil {
+	place, onLadder := r.placeOnLadder(decision.ModelRefs, held)
+	if !onLadder {
 		return retentionMove{}, "held_model_off_ladder"
 	}
-	move := retentionMove{from: listed.Rung, to: ladderTarget(decision.ModelRefs, listed.Rung, decision.Retention.Move)}
-	if move.to != move.from {
-		if conversationFactsIndicateActiveToolLoop(facts) {
-			return retentionMove{}, "active_tool_loop"
-		}
-		if bound, _ := nonPortableContextBinding(ctx); bound {
-			return retentionMove{}, "provider_state"
-		}
+	move := r.ladderMove(decision.ModelRefs, held, place, decision.Retention.Move, !r.passesReasoningThrough(ctx))
+	if move.direction != 0 && conversationFactsIndicateActiveToolLoop(facts) {
+		return retentionMove{}, "active_tool_loop"
 	}
-	move.rung = ladderRung(decision.ModelRefs, move.to, *listed)
+	if bound, _ := nonPortableContextBinding(ctx); bound && !sameLadderModel(move.to, held) {
+		return retentionMove{}, "provider_state"
+	}
 	selected := ctx.VSRSelectedDecision
 	ctx.VSRSelectedDecision = decision
 	servable := r.eligibleLearningModelRefs(move.rung, ctx)
@@ -148,66 +206,98 @@ func (r *OpenAIRouter) planRetentionMove(
 	return move, ""
 }
 
-// ladderTarget is the rung a move takes from rung from: the next rung up or
-// down the ladder refs place models on, or from itself for a keep and at the
-// ladder's end.
-func ladderTarget(refs []config.ModelRef, from int, move string) int {
-	rungs := make([]int, 0, len(refs))
-	for _, ref := range refs {
-		rungs = append(rungs, ref.Rung)
-	}
-	slices.Sort(rungs)
-	rungs = slices.Compact(rungs)
-	position, _ := slices.BinarySearch(rungs, from)
-	switch {
-	case move == config.RetentionMoveUp && position+1 < len(rungs):
-		return rungs[position+1]
-	case move == config.RetentionMoveDown && position > 0:
-		return rungs[position-1]
-	}
-	return from
-}
-
-// ladderRung is the models refs place on rung, in their order, with the one
-// that is first leading.
-func ladderRung(refs []config.ModelRef, rung int, first config.ModelRef) []config.ModelRef {
-	var models []config.ModelRef
-	for _, ref := range refs {
-		if ref.Rung != rung {
-			continue
+// ladderMove is the step a move takes from held, which place puts on the
+// ladder refs make. Up and down go to the next rung, which is the same
+// model at the next effort the ladder lists for it, or the next model; past
+// the ladder's top or bottom, the held model steps to the next effort it
+// accepts, unless effortSteps is false. next_model goes to the nearest rung
+// above with another model, or, at the top, the nearest one below. A keep,
+// and a move that can go no further, keep the held step.
+func (r *OpenAIRouter) ladderMove(refs []config.ModelRef, held config.ModelRef, place ladderPlace, move string, effortSteps bool) retentionMove {
+	switch move {
+	case config.RetentionMoveUp, config.RetentionMoveDown:
+		direction, from := 1, place.high
+		if move == config.RetentionMoveDown {
+			direction, from = -1, place.low
 		}
-		if selection.CandidateIdentity(ref) == selection.CandidateIdentity(first) {
-			models = slices.Insert(models, 0, ref)
-		} else {
-			models = append(models, ref)
+		if rung, ok := nextRung(refs, from, direction); ok {
+			return ladderStep(refs, held, leadOf(refs, rung, held), direction)
 		}
-	}
-	return models
-}
-
-// rungCandidates narrows a move decision's eligible candidates to its rung,
-// in the rung's order. A model alone on its rung keeps the nearest rungs of
-// the ladder refs place models on as its failover: the rung above, then the
-// rung below.
-func rungCandidates(move retentionMove, refs, eligible []config.ModelRef, decisionName string) ([]config.ModelRef, error) {
-	rung := move.within(eligible)
-	if len(rung) == 0 {
-		return nil, fmt.Errorf("%w: no model of rung %d of decision %q can serve this request", selection.ErrNoEligibleCandidates, move.to, decisionName)
-	}
-	if len(rung) > 1 {
-		return rung, nil
-	}
-	for _, neighbour := range []int{ladderTarget(refs, move.to, config.RetentionMoveUp), ladderTarget(refs, move.to, config.RetentionMoveDown)} {
-		if neighbour == move.to {
-			continue
+		if next, ok := r.adjacentEffort(held, direction); ok && effortSteps {
+			return addedStep(refs, held, next, from+0.5*float64(direction), direction)
 		}
-		for _, ref := range refs {
-			if ref.Rung == neighbour && modelRefInEligibility(ref, eligible) {
-				rung = append(rung, ref)
+	case config.RetentionMoveNextModel:
+		for _, direction := range []int{1, -1} {
+			from := place.high
+			if direction < 0 {
+				from = place.low
+			}
+			if others := nearestOtherRung(refs, from, direction, held); len(others) > 0 {
+				return ladderStep(refs, held, others[0], direction)
 			}
 		}
 	}
-	return rung, nil
+	var kept retentionMove
+	if place.listed != nil && selection.CandidateIdentity(*place.listed) == selection.CandidateIdentity(held) {
+		kept = ladderStep(refs, held, *place.listed, 0)
+	} else {
+		kept = addedStep(refs, held, held, place.low, 0)
+	}
+	if move != config.RetentionMoveKeep {
+		kept.ladder = headers.LadderMoveEnd
+	}
+	return kept
+}
+
+// ladderStep is a move from held to lead, a step the ladder lists: lead's
+// rung, with the rung's other models after it, and the nearest rungs with
+// another model as its failover.
+func ladderStep(refs []config.ModelRef, held, lead config.ModelRef, direction int) retentionMove {
+	at := float64(lead.Rung)
+	return retentionMove{
+		direction: direction, from: held, to: lead,
+		rung:     append([]config.ModelRef{lead}, rungWithout(refs, lead.Rung, lead)...),
+		failover: append(nearestOtherRung(refs, at, 1, lead), nearestOtherRung(refs, at, -1, lead)...),
+		ladder:   ladderOutcome(held, lead, direction),
+	}
+}
+
+// addedStep is a move from held to step, which the ladder does not list and
+// which sits at at: alone on its place, with the nearest rungs with another
+// model as its failover.
+func addedStep(refs []config.ModelRef, held, step config.ModelRef, at float64, direction int) retentionMove {
+	step.Rung = max(0, int(at))
+	return retentionMove{
+		direction: direction, from: held, to: step, added: true,
+		rung:     []config.ModelRef{step},
+		failover: append(nearestOtherRung(refs, at, 1, step), nearestOtherRung(refs, at, -1, step)...),
+		ladder:   ladderOutcome(held, step, direction),
+	}
+}
+
+// ladderOutcome is the headers.LadderMove* value of a move from held to step.
+func ladderOutcome(held, step config.ModelRef, direction int) string {
+	switch {
+	case direction == 0:
+		return headers.LadderMoveKeep
+	case sameLadderModel(held, step) && direction > 0:
+		return headers.LadderMoveEffortUp
+	case sameLadderModel(held, step):
+		return headers.LadderMoveEffortDown
+	case direction > 0:
+		return headers.LadderMoveModelUp
+	}
+	return headers.LadderMoveModelDown
+}
+
+// rungCandidates narrows a move decision's eligible candidates to the move's
+// step and its failover.
+func rungCandidates(move retentionMove, eligible []config.ModelRef, decisionName string) ([]config.ModelRef, error) {
+	candidates := move.candidates(eligible)
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("%w: no model of the rung of %q in decision %q can serve this request", selection.ErrNoEligibleCandidates, move.to.Model, decisionName)
+	}
+	return candidates, nil
 }
 
 // selectRungCandidate selects the first model of the move's rung that can
@@ -226,25 +316,59 @@ func (r *OpenAIRouter) selectRungCandidate(
 	if ctx.VSRPolicyEligibleModelRefs != nil {
 		ctx.VSRPolicyEligibleModelRefs = cloneModelRefs(filtered.CandidateModels)
 	}
-	ctx.movingRung = move.to != move.from
-	selected, err := r.selectPinnedCandidate(filtered, filtered.CandidateModels[0], fmt.Sprintf("retention.move: rung %d from rung %d", move.to, move.from), ctx,
-		move.action(), protectionReasonRetentionMove)
+	reasoning := fmt.Sprintf("retention.move %s: %s from %s", move.ladder, ladderStepName(move.to), ladderStepName(move.from))
+	ctx.ladderMove = move.ladder
+	selected, err := r.selectPinnedCandidate(filtered, filtered.CandidateModels[0], reasoning, ctx, move.action(), protectionReasonRetentionMove)
 	return selected, selectionMethodRetentionMove, err
 }
 
-// movesRung reports whether a retention move takes the request to another rung
-// of its ladder: protection's own action, which neither the held model's
-// shortcut nor the switch guard keeps the session from.
-func (ctx *RequestContext) movesRung() bool {
-	return ctx != nil && ctx.movingRung
-}
-
-// escalates reports whether a retention move took the request up its ladder,
-// to a higher rung.
-func (ctx *RequestContext) escalates() bool {
+// movesStep reports whether a retention move takes the request to another
+// step of its ladder, which protection's session scope does not hold it
+// back from: the move is protection's own action.
+func (ctx *RequestContext) movesStep() bool {
 	if ctx == nil {
 		return false
 	}
-	move, moved := ctx.retentionMoves[ctx.VSRSelectedDecisionName]
-	return moved && move.to > move.from
+	switch ctx.ladderMove {
+	case headers.LadderMoveEffortUp, headers.LadderMoveEffortDown, headers.LadderMoveModelUp, headers.LadderMoveModelDown:
+		return true
+	}
+	return false
+}
+
+// escalates reports whether a retention move took the request up its ladder:
+// a higher effort or the next model.
+func (ctx *RequestContext) escalates() bool {
+	return ctx != nil && (ctx.ladderMove == headers.LadderMoveEffortUp || ctx.ladderMove == headers.LadderMoveModelUp)
+}
+
+// ladderStepName names a step in selection reasoning: its model and, with
+// reasoning on, its effort.
+func ladderStepName(step config.ModelRef) string {
+	name := candidateModelIdentity(step)
+	switch {
+	case step.UseReasoning == nil:
+	case !*step.UseReasoning:
+		name += " (reasoning off)"
+	case step.ReasoningEffort != "":
+		name += " (" + step.ReasoningEffort + ")"
+	}
+	return name
+}
+
+// ladderRung is the models refs place on rung, in their order, with the one
+// that is first leading.
+func ladderRung(refs []config.ModelRef, rung int, first config.ModelRef) []config.ModelRef {
+	var models []config.ModelRef
+	for _, ref := range refs {
+		if ref.Rung != rung {
+			continue
+		}
+		if selection.CandidateIdentity(ref) == selection.CandidateIdentity(first) {
+			models = slices.Insert(models, 0, ref)
+		} else {
+			models = append(models, ref)
+		}
+	}
+	return models
 }

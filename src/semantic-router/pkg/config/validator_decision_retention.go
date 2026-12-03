@@ -58,7 +58,8 @@ func warnDecisionRetentionNoOp(context string, retention *DecisionRetention) {
 // ladder it moves along: rungs only on a decision that moves, a known move
 // of a decision that routes to one of its models, each model once on the
 // ladder at each reasoning setting, so that a step can raise the effort on
-// the same model, and two rungs or more to move up or down along.
+// the same model, and two rungs or more to move up or down along. A
+// next_model ladder of one model, which never moves, is only warned about.
 func validateDecisionLadder(decision *Decision) error {
 	context := fmt.Sprintf("decision '%s'", decision.Name)
 	for index, ref := range decision.ModelRefs {
@@ -81,9 +82,9 @@ func validateDecisionLadder(decision *Decision) error {
 	}
 	move := decision.Retention.Move
 	switch move {
-	case RetentionMoveUp, RetentionMoveDown, RetentionMoveKeep:
+	case RetentionMoveUp, RetentionMoveDown, RetentionMoveKeep, RetentionMoveNextModel:
 	default:
-		return fmt.Errorf("%s retention: move must be %s, %s or %s, got %q", context, RetentionMoveUp, RetentionMoveDown, RetentionMoveKeep, move)
+		return fmt.Errorf("%s retention: move must be %s, %s, %s or %s, got %q", context, RetentionMoveUp, RetentionMoveDown, RetentionMoveKeep, RetentionMoveNextModel, move)
 	}
 	switch {
 	case decision.Retention.KeepCurrentModel != nil && *decision.Retention.KeepCurrentModel:
@@ -96,6 +97,7 @@ func validateDecisionLadder(decision *Decision) error {
 		return fmt.Errorf("%s retention: move routes to a model of the ladder, and the decision answers without one", context)
 	}
 	rungs := make(map[int]bool)
+	models := make(map[string]bool)
 	placed := make(map[ladderPlace]int)
 	for index, ref := range decision.ModelRefs {
 		place := ladderPlaceOf(ref)
@@ -104,9 +106,13 @@ func validateDecisionLadder(decision *Decision) error {
 		}
 		placed[place] = index
 		rungs[ref.Rung] = true
+		models[ref.Model+"\x00"+ref.LoRAName] = true
 	}
 	if move != RetentionMoveKeep && len(rungs) < 2 {
 		return fmt.Errorf("%s retention: move: %s needs a ladder of two rungs or more; set modelRefs[].rung", context, move)
+	}
+	if move == RetentionMoveNextModel && len(models) < 2 {
+		logging.Warnf("%s retention: move: %s on a ladder of one model never moves; list another model", context, move)
 	}
 	return nil
 }

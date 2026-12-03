@@ -171,7 +171,7 @@ or for one entrypoint:
 ```yaml
 providers:
   defaults:
-    reasoning_effort_policy: always # the default; or when_client_unset
+    reasoning_effort_policy: always # the default; or when_client_unset, or never
 entrypoints:
   - model_names: [vllm-sr/own-effort]
     recipe: default
@@ -180,13 +180,19 @@ entrypoints:
 
 - **What sets an effort.** A Chat `reasoning_effort` or
   `chat_template_kwargs.reasoning_effort`, a Responses `reasoning.effort`, a
-  Messages `output_config.effort`, or a thinking budget (Messages
-  `thinking.budget_tokens`, Chat `reasoning_budget_tokens`).
+  Messages `output_config.effort`, a thinking budget (Messages
+  `thinking.budget_tokens`, Chat `reasoning_budget_tokens`), or thinking turned
+  off (Messages `thinking.type: disabled`).
 - **`always`, the default.** Every request gets the decision's reasoning, the
   client's effort replaced.
 - **`when_client_unset`.** A request whose client sets an effort reaches its
   model with the reasoning its client sent. Every other request gets the
   decision's. A fallback candidate follows the same rule.
+- **`never`.** Every request reaches its model with the reasoning its client
+  sent, as to a model without a reasoning family: no decision's reasoning, no
+  clamp to the family's levels and no effort step past a ladder's ends. Routes
+  that should keep today's pass-through can share models whose families other
+  routes use.
 - **An entrypoint's policy** replaces the `providers.defaults` one for the
   requests to its model names.
 - **An effort the model accepts.** A client's effort that a request keeps and
@@ -217,7 +223,26 @@ retention:
 `move: up` from the first rung keeps Claude Sonnet and sends it the request at
 `high`: the session holds the same model, counts no model switch and keeps
 its prompt cache, and protection records the move. The next `move: up` goes
-to Claude Opus.
+to Claude Opus, and past the top rung Opus steps on to the next effort its
+family accepts. `move: down` lowers the effort before it changes model,
+`move: next_model` goes to the next model directly, and a keep holds the
+model at the effort the session holds; see
+[Move along a ladder](../tutorials/decision/retention#move-along-a-ladder).
+
+## See the effort a request ran at
+
+Every response names the effort its model was sent with, and the Router
+reports the reasoning tokens the provider's usage counts:
+
+| Where | What |
+| --- | --- |
+| `x-vsr-selected-reasoning-effort` | The effort the request was sent to the selected model with, such as `high` |
+| `x-vsr-ladder-move` | Under Router Learning protection, what the request did along its ladder: `effort_up`, `effort_down`, `model_up`, `model_down`, `keep`, `end`, `hold` or `fresh` |
+| `x-vsr-reasoning-tokens` | On a buffered response, the output tokens that went to reasoning: OpenAI's `completion_tokens_details.reasoning_tokens` or `output_tokens_details.reasoning_tokens`, Anthropic's `output_tokens_details.thinking_tokens` |
+| Router Replay | `reasoning_effort`, `reasoning_effort_source` (`route` or `client`), `ladder_move` and `cost_accounting.reasoning_tokens` |
+
+A streamed response's client reads the reasoning tokens in the stream's
+usage, where its format carries them.
 
 ## Send the effort through a gateway
 

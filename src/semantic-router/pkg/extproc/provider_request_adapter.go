@@ -54,6 +54,9 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	}
 	if dispatch != nil {
 		dispatch.reasoningMode = r.sentReasoningMode(dispatch, mutation, enabled)
+		if mutation == nil && r.passesReasoningThrough(ctx) {
+			dispatch.reasoningMode = ""
+		}
 		dispatch.reasoningEffort = sentReasoningEffort(body, mutation, enabled)
 		body, err = adaptMaxTokensOutputLimit(body, dispatch.targetFormat, dispatch.profile)
 		if err != nil {
@@ -220,7 +223,7 @@ func (r *OpenAIRouter) projectProviderRequest(
 		return body, nil, nil
 	}
 	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch)
-	if (dispatch.decisionName == "" || r.keepsClientEffort(ctx)) && !explicitDisable {
+	if (dispatch.decisionName == "" || r.keepsClientEffort(ctx) || r.passesReasoningThrough(ctx)) && !explicitDisable {
 		return body, nil, nil
 	}
 	model := dispatch.effectiveBackendModel()

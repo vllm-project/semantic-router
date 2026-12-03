@@ -636,7 +636,8 @@
           "type": "string",
           "enum": [
             "always",
-            "when_client_unset"
+            "when_client_unset",
+            "never"
           ]
         }
       },
@@ -908,7 +909,8 @@
           "type": "string",
           "enum": [
             "always",
-            "when_client_unset"
+            "when_client_unset",
+            "never"
           ]
         },
         "tls": {
@@ -2474,7 +2476,8 @@
           "enum": [
             "up",
             "down",
-            "keep"
+            "keep",
+            "next_model"
           ]
         }
       },

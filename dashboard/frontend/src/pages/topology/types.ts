@@ -496,7 +496,7 @@ export interface ConfigData {
     review_model?: string
     memory_model?: string
     allow_lossy_translation?: string[]
-    reasoning_effort_policy?: 'always' | 'when_client_unset'
+    reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
     model_names: string[]
     recipe: string
   }>

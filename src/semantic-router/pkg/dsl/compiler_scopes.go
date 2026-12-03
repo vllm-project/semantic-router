@@ -142,10 +142,10 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			continue
 		}
 		switch entrypoint.ReasoningEffortPolicy {
-		case "", config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset:
+		case "", config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, config.ReasoningEffortNever:
 		default:
-			c.addError(entrypoint.Pos, "ENTRYPOINT reasoning_effort_policy must be %s or %s, got %q",
-				config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, entrypoint.ReasoningEffortPolicy)
+			c.addError(entrypoint.Pos, "ENTRYPOINT reasoning_effort_policy must be %s, %s or %s, got %q",
+				config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, config.ReasoningEffortNever, entrypoint.ReasoningEffortPolicy)
 		}
 		if entrypoint.Default {
 			switch {

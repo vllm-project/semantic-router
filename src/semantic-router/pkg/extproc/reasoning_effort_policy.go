@@ -10,11 +10,15 @@ import (
 
 // clientReasoningEffort is the effort a client request sets for its answer: a
 // Chat or Responses reasoning effort, a Messages output_config.effort, a chat
-// template reasoning_effort, or "budget" for a thinking budget alone. It is ""
+// template reasoning_effort, "budget" for a thinking budget alone, or "none"
+// for thinking turned off, as Claude Code's housekeeping calls do. It is ""
 // for a request that sets none.
 func clientReasoningEffort(request llmprotocol.Request) string {
 	if request.ReasoningEffort != "" {
 		return request.ReasoningEffort
+	}
+	if request.ReasoningMode == llmprotocol.ReasoningModeDisabled {
+		return "none"
 	}
 	var kwargs map[string]json.RawMessage
 	if json.Unmarshal(request.ChatTemplateKwargs, &kwargs) == nil {
@@ -38,6 +42,16 @@ func (r *OpenAIRouter) keepsClientEffort(ctx *RequestContext) bool {
 		return false
 	}
 	return r.Config.ReasoningEffortPolicyFor(ctx.entrypoint) == config.ReasoningEffortWhenClientUnset
+}
+
+// passesReasoningThrough reports whether the Router writes no reasoning of
+// its own for a request: its policy is never, so a decision's use_reasoning
+// and reasoning_effort, the clamp to a family's levels and effort steps past
+// a ladder's ends all leave it alone, as for a model without a reasoning
+// family.
+func (r *OpenAIRouter) passesReasoningThrough(ctx *RequestContext) bool {
+	return ctx != nil && r != nil && r.Config != nil &&
+		r.Config.ReasoningEffortPolicyFor(ctx.entrypoint) == config.ReasoningEffortNever
 }
 
 // keepClientReasoning makes the request's reasoning the client's: on at the

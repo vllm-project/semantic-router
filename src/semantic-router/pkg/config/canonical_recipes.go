@@ -30,8 +30,9 @@ type CanonicalEntrypoint struct {
 	AllowLossyTranslation *[]string `yaml:"allow_lossy_translation,omitempty"`
 	// ReasoningEffortPolicy replaces providers.defaults.reasoning_effort_policy
 	// for requests to this entrypoint, such as when_client_unset for one whose
-	// clients keep their own effort.
-	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty" jsonschema:"enum=always,enum=when_client_unset"`
+	// clients keep their own effort, or never for one that leaves every
+	// request's reasoning as its client sent it.
+	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty" jsonschema:"enum=always,enum=when_client_unset,enum=never"`
 }
 
 // CanonicalRecipe is a named routing profile: its signals, projections and

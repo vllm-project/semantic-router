@@ -17,7 +17,7 @@ const reasoningEffortRouteMarker = "__mock_reasoning_effort_route__"
 
 func init() {
 	pkgtestcases.Register("protocol-codec-reasoning-effort-policy", pkgtestcases.TestCase{
-		Description: "A route's reasoning effort reaches a gateway that reads OpenAI's reasoning_effort as that field and replaces a client's own, except through an entrypoint whose policy keeps the client's",
+		Description: "A route's reasoning effort reaches a gateway that reads OpenAI's reasoning_effort as that field and replaces a client's own, except through an entrypoint whose policy keeps the client's, and the response names the effort it was sent with",
 		Tags:        []string{"protocol-codec", "reasoning"},
 		Fn:          testReasoningEffortPolicy,
 	})
@@ -61,6 +61,9 @@ func testReasoningEffortPolicy(ctx context.Context, client *kubernetes.Clientset
 		}
 		if decision := result.Headers.Get("x-vsr-selected-decision"); decision != "reasoning_effort_route_decision" {
 			return fmt.Errorf("%s selected decision %q, want reasoning_effort_route_decision", tc.name, decision)
+		}
+		if effort := result.Headers.Get("x-vsr-selected-reasoning-effort"); effort != tc.want {
+			return fmt.Errorf("%s: x-vsr-selected-reasoning-effort %q, want %q", tc.name, effort, tc.want)
 		}
 		raw, err := lastProviderSimulatorRequest(ctx, provider, sessionID)
 		if err != nil {
