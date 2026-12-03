@@ -59,7 +59,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
@@ -1004,6 +1004,54 @@ def route_replay_evidence(
     }
 
 
+def _route_replay_completeness(
+    cases: list[dict[str, Any]],
+    records: list[dict[str, Any]],
+    request_id_prefix: str | None,
+) -> dict[str, Any]:
+    """Check every replayed request has exactly one replay record.
+
+    The stability gates only read the records that arrived. A session whose
+    records were lost would be silently absent, and the remaining sessions
+    could make every gate look green. Compare the expected request ids built
+    from the cases against the pulled records before any gate is evaluated.
+    """
+    expected = route_replay_phases(cases, request_id_prefix or "")
+    if not request_id_prefix:
+        return {
+            "checked": False,
+            "complete": True,
+            "expected_requests": len(expected),
+            "recorded_requests": len(records),
+            "missing_requests": [],
+            "duplicate_requests": [],
+            "missing_sessions": [],
+        }
+    request_sessions: dict[str, str] = {}
+    for case in cases:
+        session = str(case.get("session_id") or case["case_id"])
+        requests = case.get("requests")
+        count = len(requests) if isinstance(requests, list) else 1
+        for index in range(count):
+            request_sessions[f"{request_id_prefix}{case['case_id']}-{index}"] = session
+    counts = Counter(str(record.get("request_id") or "") for record in records)
+    missing = sorted(rid for rid in expected if counts.get(rid, 0) == 0)
+    duplicate = sorted(
+        rid for rid, count in counts.items() if rid in expected and count > 1
+    )
+    return {
+        "checked": True,
+        "complete": not missing and not duplicate,
+        "expected_requests": len(expected),
+        "recorded_requests": len(records),
+        "missing_requests": missing,
+        "duplicate_requests": duplicate,
+        "missing_sessions": sorted(
+            {request_sessions[rid] for rid in missing if rid in request_sessions}
+        ),
+    }
+
+
 def evaluate_route_replay(
     *,
     candidate_config: str | Path,
@@ -1031,6 +1079,52 @@ def evaluate_route_replay(
         trial_timeout_s=trial_timeout_s,
         request_id_prefix=request_id_prefix,
     )
+    completeness = _route_replay_completeness(cases, records, request_id_prefix)
+    if not completeness["complete"]:
+        missing = completeness["missing_requests"]
+        duplicate = completeness["duplicate_requests"]
+        reason = (
+            f"route-replay incomplete: {len(missing)} of "
+            f"{completeness['expected_requests']} replayed requests lack a replay record"
+        )
+        if duplicate:
+            reason += f"; {len(duplicate)} request(s) carry duplicate records"
+        return {
+            "summary": {
+                "records": len(records),
+                "sessions": len(
+                    {str(c.get("session_id") or c["case_id"]) for c in cases}
+                ),
+                "model_switches": 0,
+                "tool_loop_switches": 0,
+                "decision_drift_switches": 0,
+                "selection_rejected": 0,
+                "tool_loop_interrupted": 0,
+                "mean_switches_per_session": None,
+                "model_shares": {},
+                "first_turn_decisions": {},
+                "strong_model_share": None,
+                "cost_index": None,
+            },
+            # No gate may read a partial session set: every gate stays
+            # unevaluated, so a missing session cannot read as green.
+            "gate_results": agentic_gate_results(
+                gates or {},
+                candidate_continuity=None,
+                candidate_events=None,
+                candidate_switches=None,
+            ),
+            "reasons": [reason],
+            "statuses": statuses,
+            "timings": timings,
+            "records_count": len(records),
+            "reload": "restart",
+            "incomplete": True,
+            "incomplete_reason": reason,
+            "missing_requests": missing,
+            "duplicate_requests": duplicate,
+            "missing_sessions": completeness["missing_sessions"],
+        }
     evidence = route_replay_evidence(
         records,
         phases_by_request_id=route_replay_phases(cases, request_id_prefix or ""),
@@ -1047,6 +1141,7 @@ def evaluate_route_replay(
         "timings": timings,
         "records_count": len(records),
         "reload": "restart",
+        "incomplete": False,
     }
 
 
