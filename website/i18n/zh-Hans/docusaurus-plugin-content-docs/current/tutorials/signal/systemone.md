@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"
+  source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
   source_file: "docs/tutorials/signal/systemone.md"
   outdated: false
 ---
@@ -113,6 +113,8 @@ global:
 | `choice` | 选中的选项属于 `labels`，并且设置了 `predicate` 时其概率满足它；没有 `labels` 的规则只能通过 label 匹配 | 该 label 就是选中的选项，并且设置了 `predicate` 时其概率满足它 |
 | `set` | 有计入的标签匹配 | 该标签的概率满足 `predicate`；不设置时，模型选中了该标签 |
 | `span` | 有计入的标签匹配 | 带该标签的某个 span 概率满足 `predicate`；不设置时，模型找到了带该标签的 span |
+
+`span` 规则会指出每个标签在文本中的位置，因此[脱敏插件](../plugin/masking#masking-your-own-rules)可以隐藏它找到的内容：在插件的 `rules` 中以 `{type: systemone, name: <rule>}` 指定它。
 
 `set` 或 `span` 规则计入 `labels`（不写时为问题的所有标签），再减去 `ignore_labels`。条件可以加上自己的 `predicate`；带 `label` 的条件读取该标签的值。以下情况配置会被拒绝：`label`、`labels` 或 `ignore_labels` 中的某项不是问题的选项；条件指定了 `set` 或 `span` 规则不计入的标签（被忽略的标签，或不在其 `labels` 中的标签）；不带 label 的条件指定了没有 `labels` 的 `choice` 规则。
 
