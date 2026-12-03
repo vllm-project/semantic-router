@@ -1196,13 +1196,45 @@ without `replay.detail`. A run without a name reads by its session id.
 
 #### Tool timing
 
-Each tool call in a run's `tool_calls` carries the times the Router sees: `requested_at`, when the response that asked for
+Each tool call in a run's `tool_calls` carries `timing_source: gateway` and
+the times the Router sees: `requested_at`, when the response that asked for
 the call ended, `returned_at`, when the agent's next request that carried its
 result began, and `client_ms`, the time between. That window holds the tool's
 execution, any approval the harness waited for and the harness's own time,
 and the tool calls one response asked for share it, since the gateway sees
 them leave together and their results come back together. A call whose result
 no later request carried has no `returned_at`.
+
+The vSR plugins for Claude Code and Codex report each tool call as the
+harness ran it to `POST /api/v1/observability/tool-events`
+([Tool timing in the run view](../../installation/agent-harness#tool-timing-in-the-run-view)).
+A report joins the call of the same tool call id (Claude Code's `tool_use`
+id, Codex's `call_id`) in the run's session and sets `timing_source: plugin`
+with the plugin's times: `started_at` and `ended_at`, when the tool started
+and when it ended or was refused, and `approval_requested_at`, when the
+harness put it to approval. `started_at` only ever means the tool's own start,
+so a harness that does not know it leaves it out: Codex's hooks do not say
+when an approval was answered, and a Codex call that asked for one reports no
+`started_at`. `approval_ms`, the wait from the ask to the start, is there only
+when a report has both, as Claude Code's does.
+The call's `status` becomes the plugin's, `succeeded`, `failed` or `denied`
+for a call refused before it ran: the gateway reads a result's status only
+from its error flag, which a Responses `function_call_output` does not carry
+and a refused call's result sets. The run's `tool_failures`, each call's
+`tool_failures` and the `tool_failure` marker, in the run and in Runs, count
+that status, so a denied call is no failed tool. The gateway's fields stay
+beside them, and a call no plugin reported keeps `timing_source: gateway` and
+the result's status. The run page shows a plugin's time as the tool's
+run with its approval wait apart, a call with no start as the time from its
+ask to its end, the wait included, and the gateway's window as an estimate
+marked `≈`.
+
+Replay keeps at most 5,000 reports, none older than its records' TTL, or
+seven days without one: with the file store in
+`.vllm-sr/router-tool-events.jsonl` beside the records, which a restart reads
+back, and otherwise in memory, which a configuration reload keeps and a
+restart does not. PostgreSQL, Redis, Milvus and Qdrant keep the records but
+not the reports.
 
 #### Model labels
 
