@@ -2488,7 +2488,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
             url=args.srbench_url,
             store=args.srbench_store,
             timeout_s=args.timeout,
-
         )
         # Z4: the replay-sourced stability gates judge the arms' own router
         # replay records, and the CLI is their only source - an agentic
@@ -2585,7 +2584,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
             paired=result.get("paired"),
             # AG1: agentic continuity evidence for agentic workloads.
             agentic=result.get("agentic"),
-
             attribution_delta=None,
             verification={
                 "baseline": result["metrics"]["baseline"],
