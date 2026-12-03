@@ -1205,6 +1205,9 @@
     },
     "CanonicalRouterGlobal": {
       "properties": {
+        "entrypoints_only": {
+          "type": "boolean"
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -3482,11 +3485,34 @@
         "include_history": {
           "type": "boolean"
         },
+        "input": {
+          "$ref": "#/$defs/KeywordRuleInput"
+        },
+        "on_unscanned": {
+          "type": "string",
+          "enum": [
+            "best_effort",
+            "match",
+            "no_match"
+          ]
+        },
         "count": {
           "$ref": "#/$defs/NumericPredicate"
         },
         "density": {
           "$ref": "#/$defs/NumericPredicate"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "KeywordRuleInput": {
+      "properties": {
+        "tool_results": {
+          "type": "boolean"
+        },
+        "request": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -5256,6 +5282,7 @@
         "type": {
           "type": "string",
           "enum": [
+            "image_features",
             "keyword",
             "domain",
             "fact_check",
@@ -8067,6 +8094,9 @@
     },
     "evaluation": {
       "$ref": "#/$defs/CanonicalEvaluation"
+    },
+    "tag": {
+      "type": "string"
     }
   },
   "additionalProperties": false,
@@ -8446,6 +8476,7 @@
       }
     ],
     "projection_input_types": [
+      "image_features",
       "keyword",
       "domain",
       "fact_check",

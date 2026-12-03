@@ -203,7 +203,10 @@ global:
 - **Held by calls in flight** means the spend alone leaves room, but the
   reservations of other calls in flight do not. The message says so and asks
   for a retry once they finish, with `Retry-After: 5` and
-  `x-should-retry: true`.
+  `x-should-retry: true`. A Looper run that fails because one of its calls
+  was held out reads that refusal again once its other calls settle: it
+  answers out of budget if what they spent leaves no room, and otherwise asks
+  for a retry with what the budget has left then.
 - **A model with no price** in `currency` is refused with `403`
   `budget_unpriced` under `unpriced: refuse`, the default. `unpriced: allow`
   sends the call, spends nothing for it, and counts it in Replay.

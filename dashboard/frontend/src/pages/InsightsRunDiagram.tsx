@@ -1155,18 +1155,50 @@ export function RunSegmentPanel({
   )
 }
 
+function msBetween(from: string, to: string): number {
+  return Date.parse(to) - Date.parse(from)
+}
+
+// A tool call's time as the run reads it. A plugin's report is the tool's
+// own run, with the time it waited for approval apart, or, where the harness
+// does not know when the tool started, the time from the ask to its end; the
+// gateway's window is an estimate, marked ≈, that the calls of one response
+// share.
+function toolTimeText(tool: RunToolCall): string {
+  if (tool.timing_source !== 'plugin') {
+    return tool.client_ms === undefined ? '' : `≈${formatRunDuration(tool.client_ms)}`
+  }
+  const { started_at: started, ended_at: ended, approval_requested_at: asked } = tool
+  if (started && ended) {
+    const ran = `ran ${formatRunDuration(msBetween(started, ended))}`
+    return tool.approval_ms === undefined
+      ? ran
+      : `${ran}, waited ${formatRunDuration(tool.approval_ms)} for approval`
+  }
+  if (asked && ended && tool.status !== 'denied') {
+    return `${formatRunDuration(msBetween(asked, ended))}, approval wait included`
+  }
+  return asked ? 'asked for approval' : ''
+}
+
 function toolStatusText(status?: string): string {
   if (status === 'succeeded') return 'ok'
   if (status === 'failed') return 'failed'
+  if (status === 'denied') return 'refused'
   return 'no result yet'
 }
 
-// How long a tool call took on the client, as the gateway saw it.
+// How long a tool call took on the client, and whose clock says so.
 function ToolDuration({ tool }: { tool: RunToolCall }) {
-  if (tool.client_ms === undefined) return <span />
+  const text = toolTimeText(tool)
+  if (!text) return <span />
+  const source =
+    tool.timing_source === 'plugin'
+      ? "As the harness's vSR plugin reported it: the tool's own run, and its approval wait apart"
+      : 'Estimated by the gateway: from the response that asked for the call to the request that carried its result, shared by the calls of one response'
   return (
-    <span title="From the response that asked for it to the request that carried its result, as the gateway saw it">
-      {formatRunDuration(tool.client_ms)}
+    <span title={source} data-timing={tool.timing_source}>
+      {text}
     </span>
   )
 }
