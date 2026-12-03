@@ -3498,6 +3498,45 @@ ROUTE r{PRIORITY 100 WHEN domain("math") MODEL "m:1b"(reasoning=true)}`
 	}
 }
 
+func TestFormatDeclarationNames(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		quoted bool
+	}{
+		{"128k_context", true},
+		{"-local", true},
+		{".local", true},
+		{"/local", true},
+		{"two words", true},
+		{"模型", true},
+		{"_128k", false},
+		{"Model-2.0/local", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fmt.Sprintf(`SIGNAL context %[1]q { min_tokens: "100K" }
+ROUTE %[1]q { PRIORITY 100 WHEN context(%[1]q) MODEL "m:1b" }`, tc.name)
+			formatted, err := Format(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, errs := Compile(formatted)
+			if len(errs) > 0 {
+				t.Fatalf("compile errors: %v\n%s", errs, formatted)
+			}
+			if cfg.ContextRules[0].Name != tc.name || cfg.Decisions[0].Name != tc.name {
+				t.Fatalf("formatted signal = %q, route = %q, want %q", cfg.ContextRules[0].Name, cfg.Decisions[0].Name, tc.name)
+			}
+			want := tc.name
+			if tc.quoted {
+				want = fmt.Sprintf("%q", want)
+			}
+			if !strings.Contains(formatted, "SIGNAL context "+want+" {") || !strings.Contains(formatted, "ROUTE "+want+" {") {
+				t.Fatalf("expected declarations with name %s:\n%s", want, formatted)
+			}
+		})
+	}
+}
+
 func TestFormatIdempotency(t *testing.T) {
 	// Format once to get canonical form, then format again — second and third should be identical
 	input := fullDSLExample

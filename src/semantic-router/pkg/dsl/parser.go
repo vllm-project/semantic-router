@@ -2,12 +2,17 @@ package dsl
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/alecthomas/participle/v2"
 	"github.com/alecthomas/participle/v2/lexer"
 )
+
+const identifierPattern = `[a-zA-Z_][a-zA-Z0-9_\-\.\/]*`
+
+var bareIdentifier = regexp.MustCompile("^" + identifierPattern + "$")
 
 // dslLexer defines the lexical rules for the DSL.
 var dslLexer = lexer.MustSimple([]lexer.SimpleRule{
@@ -17,7 +22,7 @@ var dslLexer = lexer.MustSimple([]lexer.SimpleRule{
 	{Name: "Int", Pattern: `[+-]?[0-9]+`},
 	{Name: "String", Pattern: `"(?:[^"\\]|\\.)*"`},
 	{Name: "Arrow", Pattern: `->|→`},
-	{Name: "Ident", Pattern: `[a-zA-Z_][a-zA-Z0-9_\-\.\/]*`},
+	{Name: "Ident", Pattern: identifierPattern},
 	{Name: "LBrace", Pattern: `\{`},
 	{Name: "RBrace", Pattern: `\}`},
 	{Name: "LParen", Pattern: `\(`},
