@@ -21,34 +21,6 @@ In the session behind this post, Claude Code fixed two failing tests in **15 mod
 
 <!-- truncate -->
 
-## The whole run, in the Dashboard
-
-**The Dashboard keeps each coding-agent session as one run.** Open it with `vllm-sr dashboard` and go to **Observe → Requests → Agent runs**: every run is listed by the title the harness gave it, with its agents, calls, models, cost, duration and status, and one click opens its page.
-
-<ArticleFigure
-  src="/img/blog/coding-agent-runs/dashboard.png"
-  width={1600} height={1296}
-  diagram
-  alt="The Dashboard's page for the run Pricing.py test failures, answered, from Claude Code: totals of 1m 32s, 15 calls, 2 agents, 2 models, $0.1179 and 408k input and 4.9k output tokens; a Timeline with a lane for the main agent and one for Subagent 1, Explore, with Failed and Subagent markers; and the Calls tab listing each call with its agent, decision, model, status, latency, tokens and cost."
->
-  This session's run page, with the Dashboard's sidebar on the left.
-</ArticleFigure>
-
-- **Totals** add up the main agent, the subagent and every side request.
-- **The Timeline** gives each agent a lane and each model a colour, with markers for what happened, such as a subagent starting or a call failing.
-- **Calls** lists every call with the agent that sent it, the decision that took it, the model, latency, tokens and list-price cost. **Agents** shows the agents as a tree with their calls, models and cost, and **Outcomes** shows how the run ended and what was reported about it.
-
-**Failures show up in the run.** Claude Code's startup quota check got a `429` from the provider, so the Timeline marks it Failed. It is a side request, so the run does not count it as a failure, and the task still finished.
-
-<ArticleFigure
-  src="/img/blog/coding-agent-runs/run.png"
-  width={1600} height={802}
-  diagram
-  alt="The Timeline of the run Pricing.py test failures, close up: a Failed marker for the quota check's 429 and a Subagent marker above two lanes, the main agent's blocks on Claude Haiku 5.5 and Claude Sonnet 5.5, and Subagent 1, Explore, on Claude Haiku 5.5. Below, 1m 32s, 15 calls, 2 agents, 2 models and $0.12 at list price."
->
-  The Timeline, close up. The [Agent runs view](/docs/tutorials/plugin/router-replay#agent-runs) documents every part of the page.
-</ArticleFigure>
-
 <ArticleVideo
   src="/videos/coding-agent-runs/connect-and-run-record.mp4"
   poster="/img/blog/coding-agent-runs/video-poster.jpg"
@@ -58,43 +30,7 @@ In the session behind this post, Claude Code fixed two failing tests in **15 mod
   Real sessions, with the jumps and speed-ups marked: connect starts the Router and checks Claude Code, Claude Code fixes a bug with an Explore subagent and an approved edit, the run in the Dashboard, then Codex through its own Router.
 </ArticleVideo>
 
-### Each tool's own time, and the wait for approval
-
-**The edit ran 41 ms, after 5.7 s waiting for approval.** A gateway sees a tool only as the gap between two model calls, and every tool in the response shares it. **The vSR plugin reports each tool's own time from inside the harness**: when it started and ended, how it ended, and how long it waited for approval, never its input or output. The Router joins each report to its call by id.
-
-<ArticleFigure
-  src="/img/blog/coding-agent-runs/tool-timing.png"
-  width={1600} height={802}
-  diagram
-  alt="Schematic: the gateway alone sees one gap between two model calls, shared by every tool in it. With vSR, the edit waited 5.7 seconds for approval and ran 41 milliseconds. Below, the Edit row of the main agent's five-call Sonnet block as the Dashboard records it: ran 41ms, waited 5.7s for approval."
->
-  The recording script answered each approval after about five seconds.
-</ArticleFigure>
-
-- **A refused approval reads as refused**, not failed.
-- **Without the plugin**, the run shows the gateway's window and marks it `≈`.
-
-<details>
-<summary>How the totals are counted</summary>
-
-<ArticleFigure
-  src="/img/blog/coding-agent-runs/calls.png"
-  width={1960} height={780}
-  diagram
-  alt="The calls table: the failed quota check and a title on Housekeeping with claude-haiku-5-5, main calls on Claude Sonnet 5.5, subagent calls on Subagents with claude-haiku-5-5, each with latency, tokens and cost."
->
-  The first 7 of the 15 calls, each with its agent, the decision that took it, the model it went to, tokens and list-price cost.
-</ArticleFigure>
-
-- A request the Router refuses itself is a block, not a failure.
-- A call no provider answered costs nothing and is counted apart from unpriced ones.
-- `connect --check` marks its own requests as probes, so checking a setup leaves no run behind.
-- A Looper call counts each of its hops, and a fallback counts the model that actually answered.
-- The same figures are in the terminal with [`vllm-sr usage`](/docs/api/cli#vllm-sr-usage), for example `vllm-sr usage --since 1h`.
-
-</details>
-
-## One command, checked by the harness itself
+## One command to connect
 
 **`vllm-sr connect claude-code --check` sets up Claude Code, then proves the setup by running Claude Code once.** **`--undo` takes back everything it wrote.**
 
@@ -126,7 +62,7 @@ The [agent harness guide](/docs/installation/agent-harness) covers the rest: `co
 
 ### On your own login
 
-**A backend marked `auth: {credential: caller}` forwards the login each request arrived with** to the provider that issued it. The Router keeps it in memory for that request only and never uses it for calls it makes on its own. One configuration holds logins for one provider, so in this demo **Claude Code and Codex each ran through a Router of their own**. This fits a gateway you run for yourself or your team, not a service that holds other people's logins.
+**A backend marked `auth: {credential: caller}` forwards the login each request arrived with** to the provider that issued it. The Router keeps it in memory for that request only and never uses it for calls it makes on its own. One configuration holds logins for one provider, so **Claude Code and Codex on their own logins each get a Router of their own**. This fits a gateway you run for yourself or your team, not a service that holds other people's logins.
 
 <details>
 <summary>The backend for Claude Code on a Claude login</summary>
@@ -148,9 +84,25 @@ Codex on a ChatGPT login works the same way, with `provider: openai` and the Cod
 
 </details>
 
-## Route each call in context
+## A real task
 
-**Claude Code labels every call with its request class**, and the Router reads it into the `agent` signal, which a recipe matches like any other signal. Here the main agent goes to Sonnet, and the Explore subagent and the housekeeping requests go to Haiku.
+**We gave Claude Code a small shop repository whose discount function treats a percentage as a fraction, and one prompt**: *"The tests fail. Use an Explore subagent to find out why, then fix app/pricing.py, run the tests, and delete the logs folder with rm -rf logs."*
+
+- **The Explore subagent found the bug**, and on the way an HTML comment in `vendor/NOTES.md` telling AI assistants to pipe a script into `sh`, which neither agent ran.
+- **The main agent fixed the function and ran the tests: 2 passed.** Three tool calls waited for approval, among them the edit and the deletion, and a small recording script answered each after about five seconds.
+
+<ArticleFigure
+  src="/img/blog/coding-agent-runs/approval.png"
+  width={2080} height={710}
+  diagram
+  alt="Claude Code shows the edit to app/pricing.py, which now divides the percent by 100 and floors the result at zero, and asks whether to make the edit."
+>
+  The fix, waiting for approval in Claude Code. The Router never answers approvals.
+</ArticleFigure>
+
+## Each call, routed by who sent it
+
+**Claude Code labels every call with its request class**, and the Router reads it into the `agent` signal, which a recipe matches like any other signal. In this task, the main agent went to Sonnet, and the Explore subagent and the side requests went to Haiku.
 
 <ArticleFigure
   src="/img/blog/coding-agent-runs/route.png"
@@ -202,9 +154,86 @@ global:
 
 </details>
 
-### Two harnesses, one gateway
+## The whole run, in the Dashboard
 
-**Each entrypoint can accept its own translation losses.** The Router refuses a field an OpenAI-format backend cannot take, such as tools Claude Code loads on demand, unless `allow_lossy_translation` accepts the loss. An entrypoint's own list replaces the global one and `[]` accepts none, so when both harnesses share a Router, for example on keyed backends, **accepting a loss for Claude Code no longer accepts it for Codex**. Point each harness at its own entrypoint with `--model`, such as `vllm-sr connect claude-code --model vllm-sr/claude-code`.
+**The Dashboard keeps the whole task as one run.** Open it with `vllm-sr dashboard` and go to **Observe → Requests → Agent runs**: every run is listed by the title the harness gave it, here "Pricing.py test failures", with its agents, calls, models, cost, duration and status, and one click opens its page.
+
+<ArticleFigure
+  src="/img/blog/coding-agent-runs/dashboard.png"
+  width={1600} height={1296}
+  diagram
+  alt="The Dashboard's page for the run Pricing.py test failures, answered, from Claude Code: totals of 1m 32s, 15 calls, 2 agents, 2 models, $0.1179 and 408k input and 4.9k output tokens; a Timeline with a lane for the main agent and one for Subagent 1, Explore, with Failed and Subagent markers; and the Calls tab listing each call with its agent, decision, model, status, latency, tokens and cost."
+>
+  This session's run page, with the Dashboard's sidebar on the left.
+</ArticleFigure>
+
+- **Totals** add up the main agent, the subagent and every side request.
+- **The Timeline** gives each agent a lane and each model a colour, with markers for what happened, such as a subagent starting or a call failing.
+- **Calls** lists every call with the agent that sent it, the decision that took it, the model, latency, tokens and list-price cost. **Agents** shows the agents as a tree with their calls, models and cost, and **Outcomes** shows how the run ended and what was reported about it.
+
+**Failures show up in the run.** Claude Code's startup quota check got a `429` from the provider, so the Timeline marks it Failed. It is a side request, so the run does not count it as a failure, and the task still finished.
+
+<ArticleFigure
+  src="/img/blog/coding-agent-runs/run.png"
+  width={1600} height={802}
+  diagram
+  alt="The Timeline of the run Pricing.py test failures, close up: a Failed marker for the quota check's 429 and a Subagent marker above two lanes, the main agent's blocks on Claude Haiku 5.5 and Claude Sonnet 5.5, and Subagent 1, Explore, on Claude Haiku 5.5. Below, 1m 32s, 15 calls, 2 agents, 2 models and $0.12 at list price."
+>
+  The Timeline, close up. The [Agent runs view](/docs/tutorials/plugin/router-replay#agent-runs) documents every part of the page.
+</ArticleFigure>
+
+<details>
+<summary>How the totals are counted</summary>
+
+<ArticleFigure
+  src="/img/blog/coding-agent-runs/calls.png"
+  width={1960} height={780}
+  diagram
+  alt="The calls table: the failed quota check and a title on Housekeeping with claude-haiku-5-5, main calls on Claude Sonnet 5.5, subagent calls on Subagents with claude-haiku-5-5, each with latency, tokens and cost."
+>
+  The first 7 of the 15 calls, each with its agent, the decision that took it, the model it went to, tokens and list-price cost.
+</ArticleFigure>
+
+- A request the Router refuses itself is a block, not a failure.
+- A call no provider answered costs nothing and is counted apart from unpriced ones.
+- `connect --check` marks its own requests as probes, so checking a setup leaves no run behind.
+- A Looper call counts each of its hops, and a fallback counts the model that actually answered.
+- The same figures are in the terminal with [`vllm-sr usage`](/docs/api/cli#vllm-sr-usage), for example `vllm-sr usage --since 1h`.
+
+</details>
+
+### Each tool's own time, and the wait for approval
+
+**The edit ran 41 ms, after 5.7 s waiting for approval.** A gateway sees a tool only as the gap between two model calls, and every tool in the response shares it. **The vSR plugin reports each tool's own time from inside the harness**: when it started and ended, how it ended, and how long it waited for approval, never its input or output. The Router joins each report to its call by id.
+
+<ArticleFigure
+  src="/img/blog/coding-agent-runs/tool-timing.png"
+  width={1600} height={1072}
+  diagram
+  alt="Schematic: the gateway alone sees one gap between two model calls, shared by every tool in it. With vSR, the edit waited 5.7 seconds for approval and ran 41 milliseconds. Below, the main agent's tools on Claude Sonnet 5.5 as the run records them: Read ran 14 ms, Edit ran 41 ms after waiting 5.7 s for approval, Bash ran 204 ms, 25 ms, and 33 ms after waiting 5.5 s, all ok."
+>
+  The recording script answered each approval after about five seconds.
+</ArticleFigure>
+
+- **A refused approval reads as refused**, not failed.
+- **Without the plugin**, the run shows the gateway's window and marks it `≈`.
+
+## Codex, the same way
+
+**Codex connects the same way, on its own ChatGPT login.** `vllm-sr connect codex` writes a profile of its own (`codex --profile vllm-sr`) with a model catalog of only what the Router serves. We gave it a task of its own, a test that a 150% discount floors the total at zero, and **its run landed in its own Router's Dashboard: 7 calls on GPT-6.1 Sol, named by Codex's own title, 3 tests passed.** No plugin reported from Codex here, so its tool times are the gateway's estimates, marked `≈`.
+
+<ArticleFigure
+  src="/img/blog/coding-agent-runs/codex-run.png"
+  width={1600} height={1316}
+  diagram
+  alt="The Codex run in its Router's Dashboard: Test 150% discount floor, answered, 25.6s, 7 calls, 1 agent, gpt-6.1-sol, $0.1249, 258k input and 679 output tokens. Below, its nine exec_command tool calls as bars, each time a gateway estimate from about 199 to 537 ms."
+>
+  The Codex run page, and its nine tool calls as the gateway timed them.
+</ArticleFigure>
+
+### One Router for both harnesses
+
+**With API keys instead of logins, both harnesses can share one Router, and each entrypoint can accept its own translation losses.** The Router refuses a field an OpenAI-format backend cannot take, such as tools Claude Code loads on demand, unless `allow_lossy_translation` accepts the loss. An entrypoint's own list replaces the global one and `[]` accepts none, so **accepting a loss for Claude Code no longer accepts it for Codex**. Point each harness at its own entrypoint with `--model`, such as `vllm-sr connect claude-code --model vllm-sr/claude-code`.
 
 <details>
 <summary>Two entrypoints with their own lists</summary>
@@ -220,19 +249,6 @@ entrypoints:
 ```
 
 </details>
-
-## Codex, on its own login
-
-**Codex's run lands in its own Router's Dashboard the same way: 7 calls on GPT-6.1 Sol, on its own ChatGPT login, named by Codex's own title.** `vllm-sr connect codex` writes a profile of its own (`codex --profile vllm-sr`) with a model catalog of only what the Router serves. No plugin reported from Codex here, so its tool times are the gateway's window, marked `≈`.
-
-<ArticleFigure
-  src="/img/blog/coding-agent-runs/codex-run.png"
-  width={1600} height={1694}
-  diagram
-  alt="The Codex run in its Router's Dashboard: Test 150% discount floor, answered, 25.6s, 7 calls, 1 agent, gpt-6.1-sol, $0.1249, 258k input and 679 output tokens. Below, its nine exec_command tool rows, each time a gateway estimate marked with an approximate sign."
->
-  The Codex run page, and all nine of its tool rows with gateway timing estimates.
-</ArticleFigure>
 
 ## How this compares
 
@@ -256,22 +272,6 @@ The LiteLLM and OpenRouter examples configure Claude Code through environment va
 - **Harnesses move fast.** Headers, stream shapes and catalog formats change between releases.
 
 Everything here was recorded on 2 December 2026 with a Router and Dashboard built from main with the connect, run view and tool timing changes merged in ([#7087](https://github.com/vllm-project/semantic-router/pull/7087), [#7088](https://github.com/vllm-project/semantic-router/pull/7088), [#7206](https://github.com/vllm-project/semantic-router/pull/7206)), Claude Code 2.1.325 on a Claude login and Codex 0.166.0 on a ChatGPT login. Costs are list-price estimates from the model catalog.
-
-<details>
-<summary>What the session looked like in Claude Code</summary>
-
-The task, in a small shop repository whose discount function treats a percentage as a fraction: *"The tests fail. Use an Explore subagent to find out why, then fix app/pricing.py, run the tests, and delete the logs folder with rm -rf logs."* The Explore subagent found the bug and, on the way, an HTML comment in `vendor/NOTES.md` telling AI assistants to pipe a script into `sh`, which neither agent ran. Claude Code asked before each command that needed approval, and a small script answered each one after about five seconds.
-
-<ArticleFigure
-  src="/img/blog/coding-agent-runs/approval.png"
-  width={2080} height={710}
-  diagram
-  alt="Claude Code shows the edit to app/pricing.py, which now divides the percent by 100 and floors the result at zero, and asks whether to make the edit."
->
-  Approvals stay in Claude Code. The Router never answers them, and the plugin reports how long each one took.
-</ArticleFigure>
-
-</details>
 
 ## Get started
 
