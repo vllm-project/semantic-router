@@ -6,7 +6,7 @@ slug: /system-one/overview
 description: 决策模型通过一套类型化问题 API，回答 Router 做出的每一个判断。
 is_mtpe: false
 translation:
-  source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
+  source_commit: "6df051e2f49b9d66d44826bbc8bf4e395496ad35"
   source_file: "docs/system-one/get-started/overview.md"
   outdated: false
 ---
@@ -17,11 +17,11 @@ System One 是 Router 判断请求的方式。**决策模型**读取请求，并
 
 ```json title="POST /v1/systemone"
 {
-  "state": {"request": "Prove that the square root of 2 is irrational."},
+  "state": "Prove that the square root of 2 is irrational.",
   "questions": {
     "math": {"type": "noul", "instructions": "Is this a mathematics request?"},
     "difficulty": {"type": "score", "instructions": "How hard is this request?",
-                   "levels": ["Easy", "Medium", "Hard"]}
+                   "criteria": ["Easy", "Medium", "Hard"]}
   }
 }
 ```

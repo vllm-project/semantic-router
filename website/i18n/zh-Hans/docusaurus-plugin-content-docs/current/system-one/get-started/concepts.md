@@ -5,7 +5,7 @@ sidebar_position: 2
 description: 问题类型、状态及其组成部分、预设、训练与零样本回答、span 能力和协议限制。
 is_mtpe: false
 translation:
-  source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
+  source_commit: "6df051e2f49b9d66d44826bbc8bf4e395496ad35"
   source_file: "docs/system-one/get-started/concepts.md"
   outdated: false
 ---
@@ -17,10 +17,11 @@ translation:
 ```json title="One state, two questions"
 {
   "state": {"request": "My card was charged twice.", "history": "Where is my order?"},
+  "roles": {"request": "user", "history": "context"},
   "questions": {
     "team": {"type": "choice", "instructions": "Which team should handle this?",
-             "choices": [{"key": "billing", "description": "Payments and refunds"},
-                         {"key": "other", "description": "Anything else"}]},
+             "criteria": {"billing": "Payments and refunds",
+                          "other": "Anything else"}},
     "urgent": {"type": "noul", "instructions": "Does the user report a problem that blocks them?"}
   }
 }
@@ -28,13 +29,15 @@ translation:
 
 ## 问题类型 {#question-types}
 
+下表列出的是 HTTP 请求的字段，即 `POST /v1/systemone` 接受的写法。Router YAML 中同样的选项写作 `choices`、`levels` 和 `labels`。
+
 | 类型 | 问什么 | 需要写 | 答案 | 规则读取 |
 | --- | --- | --- | --- | --- |
-| `choice` | 这些选项中哪个合适？ | 2 到 255 个 `choices`，每个有 `key` 和 `description` | 选中的选项以及每个选项的概率 | P(选中选项)，或某个标签的 P(选项) |
+| `choice` | 这些选项中哪个合适？ | 2 到 255 个 `criteria` 条目，每个是选项键加描述 | 选中的选项以及每个选项的概率 | P(选中选项)，或某个标签的 P(选项) |
 | `noul` | 这是否成立？ | 只需 `instructions` | P(是) | P(是) |
-| `score` | 在有序刻度上程度如何？ | 2 到 10 个 `levels` | 期望等级（从 0 开始计）以及每个等级的概率 | 期望等级 |
-| `set` | 这些标签中哪些适用？ | 1 到 255 个 `labels` | 每个标签的概率，以及模型选中的标签 | P(标签) |
-| `span` | 每个标签出现在文本的什么位置？ | 1 到 255 个 `labels` | 带标签的字符 span，每个附带概率 | 某个标签最可能的 span |
+| `score` | 在有序刻度上程度如何？ | 2 到 10 个 `criteria` 条目，按顺序排列 | 期望等级（从 0 开始计）以及每个等级的概率 | 期望等级 |
+| `set` | 这些标签中哪些适用？ | 1 到 255 个 `criteria` 条目，每个是标签加描述 | 每个标签的概率，以及模型选中的标签 | P(标签) |
+| `span` | 每个标签出现在文本的什么位置？ | 1 到 255 个 `criteria` 条目，每个是标签加描述 | 带标签的字符 span，每个附带概率 | 某个标签最可能的 span |
 
 - `noul` 是 System One 的是/否类型。
 - 没有原生 `set` 的模型，会在同一次调用中把 set 问题按每个标签一个 `noul` 来回答。
