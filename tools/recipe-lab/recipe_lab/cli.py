@@ -2582,7 +2582,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
             paired=result.get("paired"),
             # AG1: agentic continuity evidence for agentic workloads.
             agentic=result.get("agentic"),
-
             attribution_delta=None,
             verification={
                 "baseline": result["metrics"]["baseline"],
