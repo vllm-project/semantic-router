@@ -436,7 +436,7 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		move, moving = hold.rung()
 	}
 	if moving {
-		if eligibleModelRefs, err = rungCandidates(move, eligibleModelRefs, decisionName); err != nil {
+		if eligibleModelRefs, err = rungCandidates(move, result.Decision.ModelRefs, eligibleModelRefs, decisionName); err != nil {
 			return "", entropy.ReasoningDecision{}, err
 		}
 	}
