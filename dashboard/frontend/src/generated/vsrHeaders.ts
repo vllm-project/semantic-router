@@ -286,7 +286,7 @@ export const X_VSR_TRACE = 'x-vsr-trace'
 /** Endpoint Envoy reports on the provider response for KV registry writes; removed before the client. Surface: internal. */
 export const X_VSR_UPSTREAM_HOST = 'x-vsr-upstream-host'
 
-/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. Surface: public. */
+/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. Surface: public. */
 export const X_VSR_WARNINGS = 'x-vsr-warnings'
 
 // The members of x-vsr-trace, from src/semantic-router/pkg/headers/trace.go.
@@ -311,6 +311,9 @@ export const TRACE_ROUTING_LATENCY_MS = 'routing_latency_ms'
 
 /** Attempts cross-model fallback made, the primary included, when a fallback candidate served the response. */
 export const TRACE_FALLBACK_ATTEMPTS = 'fallback_attempts'
+
+/** The models that failed before the fallback candidate that served the response, in order, each with its HTTP `status`. */
+export const TRACE_FALLBACK_FROM = 'fallback_from'
 
 /** Decisions whose unknown result `rules.on_unknown` resolved, each with its `policy`. */
 export const TRACE_ON_UNKNOWN = 'on_unknown'
@@ -390,6 +393,7 @@ export const TRACE_MEMBERS = [
   TRACE_ALGORITHM,
   TRACE_ROUTING_LATENCY_MS,
   TRACE_FALLBACK_ATTEMPTS,
+  TRACE_FALLBACK_FROM,
   TRACE_ON_UNKNOWN,
   TRACE_CLIENT_PROTOCOL,
   TRACE_UPSTREAM_PROTOCOL,
