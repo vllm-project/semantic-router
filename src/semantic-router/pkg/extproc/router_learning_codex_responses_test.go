@@ -274,15 +274,15 @@ func TestCodexLocalShellItemsAreRefusedAtIngress(t *testing.T) {
 }
 
 // A Responses request that continues stored state, by previous_response_id,
-// or that asks the Router to store its response keeps today's identity: no
-// conversation from the thread or the request, so scope conversation holds
-// nothing unless a conversation header is configured.
+// or that asks the Router to store its response with store: true keeps
+// today's identity: no conversation from the thread or the request, so scope
+// conversation holds nothing unless a conversation header is configured.
 func TestCodexResponsesContinuationsKeepTheirIdentity(t *testing.T) {
 	router, registry := codexConversationRouter(t)
 	cfg := router.Config.RouterLearning.Protection
 	for name, state := range map[string]*ResponseObjectState{
 		"previous_response_id": {PreviousResponseID: "resp_previous"},
-		"store true":           {ShouldStore: true},
+		"store true":           {ShouldStore: true, StoreSet: true},
 	} {
 		session := newCodexSession(t, router, registry)
 		ctx := session.prepare(session.body)
@@ -295,8 +295,44 @@ func TestCodexResponsesContinuationsKeepTheirIdentity(t *testing.T) {
 			t.Fatalf("%s: protection found an identity", name)
 		}
 	}
-	if !(&ResponseObjectState{}).CarriesWholeConversation() || (&ResponseObjectState{ShouldStore: true}).CarriesWholeConversation() ||
+	if !(&ResponseObjectState{StoreSet: true}).CarriesWholeConversation() || !(&ResponseObjectState{ShouldStore: true}).CarriesWholeConversation() ||
+		(&ResponseObjectState{ShouldStore: true, StoreSet: true}).CarriesWholeConversation() ||
 		(&ResponseObjectState{PreviousResponseID: "resp_previous"}).CarriesWholeConversation() {
 		t.Fatal("CarriesWholeConversation")
+	}
+}
+
+// A Responses request that leaves store unset and sends no
+// previous_response_id carries its whole conversation as Codex's store: false
+// request does: its response is still stored, as OpenAI's default, and
+// protection names its conversation and holds its tool turns.
+func TestAResponsesSessionThatLeavesStoreUnsetIsHeldLikeStoreFalse(t *testing.T) {
+	router, registry := codexConversationRouter(t)
+	cfg := router.Config.RouterLearning.Protection
+	session := newCodexSession(t, router, registry)
+	for _, turn := range session.turns {
+		delete(turn, "store")
+	}
+	prepare := func() *RequestContext {
+		ctx := session.prepare(session.body)
+		state, err := router.prepareResponseObjectState(ctx, *ctx.SemanticRequest, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx.ResponseObjectState = state
+		return ctx
+	}
+	first := prepare()
+	state := first.ResponseObjectState
+	if !state.ShouldStore || state.StoreSet || !state.CarriesWholeConversation() {
+		t.Fatalf("store-unset request: stored %v, store set %v, whole conversation %v", state.ShouldStore, state.StoreSet, state.CarriesWholeConversation())
+	}
+	if _, ok := router.protectionIdentity(first, cfg); !ok {
+		t.Fatal("protection found no identity for a request that leaves store unset")
+	}
+	model, key := session.selectModel(first, "frontier")
+	session.capturedToolTurn()
+	if held, heldKey := session.selectModel(prepare(), "cheap"); held != model || heldKey != key {
+		t.Fatalf("tool turn on %q under key %q, want held on %q under %q", held, heldKey, model, key)
 	}
 }
