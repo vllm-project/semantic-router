@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import pytest
 import yaml
 from cli.commands.runtime_support import sensitive_env_names
+from cli.k8s_backend import K8sBackend
 from cli.k8s_env_secret import build_env_secret_plan
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -95,6 +96,53 @@ def dependency_free_chart(tmp_path):
     (chart_copy / "Chart.lock").unlink(missing_ok=True)
 
     return chart_copy
+
+
+@pytest.mark.parametrize(
+    ("release_name", "values", "expected_name"),
+    [
+        pytest.param(
+            "semantic-router",
+            {},
+            "semantic-router-config",
+            id="default-release-name",
+        ),
+        pytest.param(
+            "test-release",
+            {},
+            "test-release-semantic-router-config",
+            id="custom-release-name",
+        ),
+        pytest.param(
+            "test-release",
+            {"nameOverride": "router"},
+            "test-release-router-config",
+            id="name-override",
+        ),
+        pytest.param(
+            "test-release",
+            {"fullnameOverride": "custom-router"},
+            "custom-router-config",
+            id="fullname-override",
+        ),
+    ],
+)
+def test_backend_resolves_configmap_name_from_chart(
+    dependency_free_chart,
+    release_name,
+    values,
+    expected_name,
+):
+    if shutil.which("helm") is None:
+        pytest.skip("Helm is required for this regression test")
+
+    backend = K8sBackend(
+        namespace=NAMESPACE,
+        release_name=release_name,
+        chart_dir=str(dependency_free_chart),
+    )
+
+    assert backend._resolve_config_map_name(values) == expected_name
 
 
 @pytest.mark.parametrize(

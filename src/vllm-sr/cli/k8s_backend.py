@@ -220,6 +220,63 @@ class K8sBackend:
         # read the release, so none of them needs one.
         self.chart_dir = chart_dir
 
+    def _resolve_config_map_name(self, values: dict[str, Any]) -> str:
+        """Resolve the Router ConfigMap name using the chart's Helm templates."""
+        with temporary_helm_values_file(values) as values_path:
+            try:
+                result = self._run(
+                    [
+                        *self._helm_base_cmd(),
+                        "template",
+                        self.release_name,
+                        self._resolve_chart_dir(),
+                        "--namespace",
+                        self.namespace,
+                        "--is-upgrade",
+                        "--dry-run=client",
+                        "--show-only",
+                        "templates/configmap.yaml",
+                        "-f",
+                        values_path,
+                    ],
+                    capture_output=True,
+                )
+            except subprocess.CalledProcessError as exc:
+                detail = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
+                raise RuntimeError(
+                    "Cannot validate preserved Router ConfigMap credentials: "
+                    f"failed to render the Helm ConfigMap: {detail}"
+                ) from exc
+
+        try:
+            configmaps = [
+                resource
+                for resource in yaml.safe_load_all(result.stdout)
+                if isinstance(resource, dict) and resource.get("kind") == "ConfigMap"
+            ]
+        except yaml.YAMLError as exc:
+            raise RuntimeError(
+                "Cannot validate preserved Router ConfigMap credentials: "
+                "failed to parse the Helm-rendered ConfigMap"
+            ) from exc
+
+        if len(configmaps) != 1:
+            raise RuntimeError(
+                "Cannot validate preserved Router ConfigMap credentials: "
+                f"expected one rendered ConfigMap, found {len(configmaps)}"
+            )
+
+        metadata = configmaps[0].get("metadata") or {}
+        name = metadata.get("name")
+
+        if not isinstance(name, str) or not name:
+            raise RuntimeError(
+                "Cannot validate preserved Router ConfigMap credentials: "
+                "Helm-rendered ConfigMap has no metadata.name"
+            )
+
+        return name
+
     def _validate_preserved_config_credentials(
         self,
         *,
@@ -230,7 +287,7 @@ class K8sBackend:
         config_map_values = values.get("configMap") or {}
         requested_revision = str(config_map_values.get("applyValuesRevision") or "")
 
-        config_map_name = f"{self.release_name}-semantic-router-config"
+        config_map_name = self._resolve_config_map_name(values)
 
         result = self._run(
             [

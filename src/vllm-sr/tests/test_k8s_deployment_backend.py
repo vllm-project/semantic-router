@@ -442,6 +442,11 @@ class TestK8sBackend:
         backend.context = None
         backend.chart_dir = str(tmp_path)
         backend.release_name = "sr"
+        monkeypatch.setattr(
+            backend,
+            "_resolve_config_map_name",
+            lambda _values: "sr-semantic-router-config",
+        )
         backend.profile = None
 
         monkeypatch.setattr(backend, "_require_tool", lambda _: None)
