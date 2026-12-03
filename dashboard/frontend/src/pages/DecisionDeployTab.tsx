@@ -399,6 +399,7 @@ export default function DecisionDeployTab() {
         <DataTable
           data={otherRows}
           columns={columns}
+          pagination={{ itemLabel: 'deployments', resetKey: otherRows.length }}
           loading={!model.config && model.observationState.config.loading}
           getRowId={(row) => row.name}
           activeRowId={sheetRow?.name}
