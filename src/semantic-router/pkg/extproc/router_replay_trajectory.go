@@ -117,7 +117,7 @@ func buildTrajectoryTurns(records []routerreplay.RoutingRecord) []trajectoryTurn
 	for _, record := range records {
 		// An approval review quotes the session's transcript to its reviewer;
 		// that copy is not another turn of the conversation.
-		if record.ToolTrace == nil || len(record.ToolTrace.Steps) == 0 || record.RequestKind != "" {
+		if record.ToolTrace == nil || len(record.ToolTrace.Steps) == 0 || !record.RequestKind.IsTurn() {
 			continue
 		}
 
