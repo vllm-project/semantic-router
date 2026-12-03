@@ -60,7 +60,7 @@ func TestBenchmarkProgressCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Skip("benchmark progress checkpoints require bash")
 	}
-	if out, err := exec.Command(bash, "-lc", "command -v python3").CombinedOutput(); err != nil || len(bytes.TrimSpace(out)) == 0 {
+	if out, err := exec.Command(bash, "-c", "command -v python3").CombinedOutput(); err != nil || len(bytes.TrimSpace(out)) == 0 {
 		t.Skipf("bash cannot run the checkpoint script: %v", err)
 	}
 	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "benchmark-progress.sh"))
@@ -69,7 +69,7 @@ func TestBenchmarkProgressCheckpoint(t *testing.T) {
 	}
 	script = filepath.ToSlash(script)
 	output := t.TempDir()
-	command := exec.Command(bash, script, output, "cache", "--", "bash", "-c", "echo BenchmarkProgress-8 1 10 ns/op; sleep 2")
+	command := exec.Command(bash, script, output, "cache", "--", bash, "-c", "echo BenchmarkProgress-8 1 10 ns/op; sleep 2")
 	command.Env = append(os.Environ(), "PERF_RESOURCE_INTERVAL_SECONDS=1")
 	raw, err := command.CombinedOutput()
 	if err != nil {
@@ -129,7 +129,7 @@ func TestBenchmarkProgressRetainsFailedGroupWithoutPassing(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := t.TempDir()
-	command := exec.Command(bash, filepath.ToSlash(script), output, "cache", "--", "bash", "-c", "echo BenchmarkMissing-8 1 10 ns/op; exit 7")
+	command := exec.Command(bash, filepath.ToSlash(script), output, "cache", "--", bash, "-c", "echo BenchmarkMissing-8 1 10 ns/op; exit 7")
 	command.Env = append(os.Environ(), "PERF_RESOURCE_INTERVAL_SECONDS=3600")
 	raw, err := command.CombinedOutput()
 	var exitErr *exec.ExitError
