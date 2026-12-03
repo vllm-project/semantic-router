@@ -145,9 +145,9 @@ class PerformanceWorkflowTests(unittest.TestCase):
         progress = next(
             step
             for step in self.steps
-            if step.get("with", {}).get("name", "").startswith(
-                "performance-base-progress-"
-            )
+            if step.get("with", {})
+            .get("name", "")
+            .startswith("performance-base-progress-")
         )
         self.assertEqual(progress["if"], "always() && !cancelled()")
         self.assertEqual(progress["with"]["if-no-files-found"], "warn")
