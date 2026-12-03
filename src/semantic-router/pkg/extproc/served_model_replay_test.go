@@ -250,6 +250,16 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "stream-model":
 		writeChatStream(w, r, model, chatStreamDelta{delta: `{"content":"ok from stream-model"}`})
 		return
+	case "late-model":
+		writeChatStream(w, r, model, chatStreamDelta{after: 700 * time.Millisecond, delta: `{"content":"ok from late-model"}`})
+		return
+	case "flaky-model":
+		if messages, _ := body["messages"].([]any); len(messages) > 0 {
+			if last, _ := json.Marshal(messages[len(messages)-1]); strings.Contains(string(last), flakyTurnMarker) {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if model == "fail-model" {
