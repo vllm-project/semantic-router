@@ -13,7 +13,7 @@ the vLLM Semantic Router in a production environment.
 
 | Channel | Tag pattern | Updated on | Use case |
 |---------|-------------|------------|----------|
-| **Versioned** | `v0.4.0` / `0.4.0` | Tagged releases only | Production release identifier; verify and pin a digest where immutability is required |
+| **Versioned** | `v0.5.0` / `0.5.0` | Tagged releases only | Production release identifier; verify and pin a digest where immutability is required |
 | **Nightly** | `nightly-YYYYMMDD` | Daily, from the newest `main` commit that passes full qualification | Pre-release testing |
 | **Latest** | `latest` | `main` merges (the newest, when several land together) + releases | Development only |
 
@@ -72,7 +72,7 @@ Always upgrade to a specific version. Never rely on `latest` in production.
 
 ```bash
 # Pull the chart metadata first (optional but useful to verify it exists)
-helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.4.0
+helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.5.0
 
 # Upgrade to a specific version
 # --reset-then-reuse-values (Helm ≥ 3.14) resets to the new chart's defaults
@@ -80,14 +80,14 @@ helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.4.
 # manifests because renamed or incompatible values still require migration.
 helm upgrade semantic-router \
   oci://ghcr.io/vllm-project/charts/semantic-router \
-  --version 0.4.0 \
+  --version 0.5.0 \
   --namespace vllm-semantic-router-system \
   --reset-then-reuse-values \
   --wait \
   --timeout 10m
 ```
 
-From a source checkout, `make helm-upgrade-version CHART_VERSION=0.4.0`
+From a source checkout, `make helm-upgrade-version CHART_VERSION=0.5.0`
 uses the same versioned chart with the configured cluster context.
 
 :::caution Review values before every chart upgrade
@@ -138,16 +138,16 @@ Find the latest version on the [GitHub Releases page](https://github.com/vllm-pr
 
 ```bash
 # Pull by version tag (substitute podman for docker if using podman)
-docker pull ghcr.io/vllm-project/semantic-router/vllm-sr:v0.4.0
+docker pull ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0
 
 # Read the multi-architecture index digest, not a platform-specific manifest.
 DIGEST=$(docker buildx imagetools inspect \
-  ghcr.io/vllm-project/semantic-router/vllm-sr:v0.4.0 \
+  ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0 \
   --format '{{.Manifest.Digest}}')
 echo "Use digest: ${DIGEST}"
 ```
 
-From a source checkout, `make docker-pull-release DOCKER_TAG=v0.4.0`
+From a source checkout, `make docker-pull-release DOCKER_TAG=v0.5.0`
 pulls the full set of production release images.
 
 For Kubernetes manifests, pin to the digest, not the tag:
@@ -160,12 +160,12 @@ Published versioned images for a full release:
 
 | Image | Typical owner |
 |-------|---------------|
-| `ghcr.io/vllm-project/semantic-router/vllm-sr:v0.4.0` | Router image for `vllm-sr serve`, Helm and the Operator (CPU) |
-| `ghcr.io/vllm-project/semantic-router/vllm-sr-cuda:v0.4.0` | The Router image for NVIDIA GPUs |
-| `ghcr.io/vllm-project/semantic-router/vllm-sr-rocm:v0.4.0` | The Router image for AMD GPUs |
-| `ghcr.io/vllm-project/semantic-router/dashboard:v0.4.0` | Dashboard backend/frontend image |
-| `ghcr.io/vllm-project/semantic-router/operator:v0.4.0` | Kubernetes operator image |
-| `ghcr.io/vllm-project/semantic-router/operator-bundle:v0.4.0` | Operator bundle image |
+| `ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0` | Router image for `vllm-sr serve`, Helm and the Operator (CPU) |
+| `ghcr.io/vllm-project/semantic-router/vllm-sr-cuda:v0.5.0` | The Router image for NVIDIA GPUs |
+| `ghcr.io/vllm-project/semantic-router/vllm-sr-rocm:v0.5.0` | The Router image for AMD GPUs |
+| `ghcr.io/vllm-project/semantic-router/dashboard:v0.5.0` | Dashboard backend/frontend image |
+| `ghcr.io/vllm-project/semantic-router/operator:v0.5.0` | Kubernetes operator image |
+| `ghcr.io/vllm-project/semantic-router/operator-bundle:v0.5.0` | Operator bundle image |
 
 Image repositories do not necessarily publish identical release channels.
 
@@ -180,7 +180,7 @@ to a production manifest.
 ### 2c. Python CLI upgrade
 
 ```bash
-pip install --upgrade vllm-sr==0.4.0
+pip install --upgrade vllm-sr==0.5.0
 vllm-sr --version    # verify
 ```
 
@@ -298,7 +298,7 @@ Create a `values-production.yaml` that explicitly pins image tags:
 
 ```yaml
 image:
-  tag: "v0.4.0"   # readable release tag; use a digest when immutability is required
+  tag: "v0.5.0"   # readable release tag; use a digest when immutability is required
   pullPolicy: IfNotPresent
 ```
 
@@ -307,7 +307,7 @@ Then deploy with:
 ```bash
 helm upgrade semantic-router \
   oci://ghcr.io/vllm-project/charts/semantic-router \
-  --version 0.4.0 \
+  --version 0.5.0 \
   -f values-production.yaml \
   --namespace vllm-semantic-router-system
 ```
@@ -372,7 +372,7 @@ for pre-release validation, not as an unpinned production channel.
 oras repo tags ghcr.io/vllm-project/charts/semantic-router
 
 # Verify a specific version exists before installing
-helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.4.0
+helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.5.0
 ```
 
 ### Helm: release is in a broken state after failed upgrade
