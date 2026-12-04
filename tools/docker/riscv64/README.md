@@ -24,8 +24,9 @@ Debian package repositories remain live; this is a reproducible procedure,
 not a promise of byte-identical images on every date or support for every board.
 
 The SDK uses BusyBox tar to avoid GNU tar's `fchmodat2` dependency with older
-container seccomp profiles. Extraction permissions are checked without relaxing
-the host's sandbox. See the [Docker seccomp update](https://github.com/moby/moby/pull/47341).
+container seccomp profiles. It decompresses Rust archives with XZ Utils before
+extracting them with BusyBox tar. Extraction permissions are checked without
+relaxing the host's sandbox. See the [Docker seccomp update](https://github.com/moby/moby/pull/47341).
 
 ## Build
 
