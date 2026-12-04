@@ -226,8 +226,12 @@ Get the dashboard local-state PVC name
 {{- if .Values.dashboard.persistence.existingClaim }}
 {{- .Values.dashboard.persistence.existingClaim }}
 {{- else }}
-{{- printf "%s-dashboard-data" (include "semantic-router.fullname" .) }}
+{{- include "semantic-router.dashboardManagedPvcName" . }}
 {{- end }}
+{{- end }}
+
+{{- define "semantic-router.dashboardManagedPvcName" -}}
+{{- printf "%s-dashboard-data" (include "semantic-router.fullname" .) -}}
 {{- end }}
 
 {{/*
