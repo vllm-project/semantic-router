@@ -1,0 +1,88 @@
+"""The signal-evidence packet keeps observed routing facts and reports gaps."""
+
+import json
+
+import pytest
+from recipe_lab.evidence import signal_evidence
+
+
+def record(**overrides):
+    base = {
+        "request_id": "req-1",
+        "decision": "code",
+        "decision_priority": 450,
+        "selected_model": "glm-5.3",
+        "duration_ms": 1200,
+        "lifecycle_state": "completed",
+        "signals": {"context": ["long_input"], "decision": ["code"]},
+        "signal_values": {
+            "systemone:task:code": 0.82,
+            "systemone:task:stem": 0.11,
+            "systemone:difficulty": 3.0,
+        },
+        "projections": ["effort_high"],
+        "projection_scores": {"effort": 0.91},
+    }
+    base.update(overrides)
+    return base
+
+
+def test_packet_keeps_observed_signal_values():
+    packet = signal_evidence.normalize([record()])
+    (row,) = packet["requests"]
+    assert row["decision"] == "code"
+    assert row["selected_model"] == "glm-5.3"
+    assert row["duration_ms"] == 1200
+    assert row["signal_values"]["systemone:task:code"] == 0.82
+    assert row["signals"] == {"context": ["long_input"], "decision": ["code"]}
+    assert row["projection_scores"] == {"effort": 0.91}
+    assert packet["coverage"] == {"records": 1, "included": 1, "excluded": {}}
+
+
+def test_records_without_routing_facts_are_reported_not_dropped():
+    packet = signal_evidence.normalize(
+        [
+            record(request_id="a"),
+            record(request_id="b", decision=""),
+            record(request_id="c", selected_model=""),
+            record(request_id="d", duration_ms=None),
+            record(request_id="e", lifecycle_state="streaming"),
+        ]
+    )
+    assert [row["request_id"] for row in packet["requests"]] == ["a"]
+    assert packet["coverage"]["excluded"] == {
+        "lifecycle_streaming": 1,
+        "no_decision": 1,
+        "no_duration": 1,
+        "no_selected_model": 1,
+    }
+
+
+def test_duplicate_or_missing_request_id_is_rejected():
+    with pytest.raises(ValueError, match="duplicate request_id"):
+        signal_evidence.normalize([record(), record()])
+    with pytest.raises(ValueError, match="lacks a request_id"):
+        signal_evidence.normalize([record(request_id="")])
+
+
+def test_packet_is_byte_stable(tmp_path):
+    records = [record(request_id="b"), record(request_id="a")]
+    first = tmp_path / "one.json"
+    second = tmp_path / "two.json"
+    signal_evidence.write(signal_evidence.normalize(records), first)
+    signal_evidence.write(signal_evidence.normalize(list(reversed(records))), second)
+    assert first.read_bytes() == second.read_bytes()
+    packet = json.loads(first.read_text(encoding="utf-8"))
+    assert [row["request_id"] for row in packet["requests"]] == ["a", "b"]
+
+
+def test_load_records_accepts_array_and_jsonl(tmp_path):
+    array = tmp_path / "array.json"
+    array.write_text(json.dumps([record()]), encoding="utf-8")
+    lines = tmp_path / "records.jsonl"
+    lines.write_text(
+        "\n".join(json.dumps(record(request_id=str(i))) for i in range(2)) + "\n",
+        encoding="utf-8",
+    )
+    assert len(signal_evidence.load_records(array)) == 1
+    assert len(signal_evidence.load_records(lines)) == 2
