@@ -484,3 +484,28 @@ func TestValidateConfigReferenceConfigBuildsKeywordClassifiers(t *testing.T) {
 		}
 	}
 }
+
+// -validate-config refuses a local rate-limit unit the limiter would read as
+// a minute.
+func TestValidateConfigRefusesUnknownRateLimitUnit(t *testing.T) {
+	withUnit := func(unit string) string {
+		return strings.NewReplacer("CONDITION", "wants_text", "OUTPUT", "").Replace(outputValidationConfig) + `global:
+  services:
+    ratelimit:
+      providers:
+        - type: local-limiter
+          rules:
+            - name: per-model
+              match:
+                model: text-model
+              requests_per_unit: 1000
+              unit: ` + unit + "\n"
+	}
+	if status, report := runValidation(t, withUnit("hour")); status != 0 || !report.Valid {
+		t.Fatalf("status %d, report %+v: unit hour must validate", status, report)
+	}
+	status, report := runValidation(t, withUnit("hours"))
+	if status != 1 || report.Valid || !strings.Contains(report.Error, `unknown unit "hours"`) {
+		t.Fatalf("status %d, report %+v: want the unknown unit refused", status, report)
+	}
+}
