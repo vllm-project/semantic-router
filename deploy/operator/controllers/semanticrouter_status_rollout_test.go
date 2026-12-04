@@ -216,3 +216,71 @@ func TestUpdateStatusReportsBlockedRollout(t *testing.T) {
 		t.Errorf("completed rollout: Available=%+v, want True/AllReplicasReady", available)
 	}
 }
+
+// A rollout past its progress deadline must say so whatever the number of
+// ready replicas, including a first rollout whose Pod never starts.
+func TestUpdateStatusReportsProgressDeadlineWithoutAllReplicasReady(t *testing.T) {
+	deadline := appsv1.DeploymentCondition{
+		Type:    appsv1.DeploymentProgressing,
+		Status:  corev1.ConditionFalse,
+		Reason:  "ProgressDeadlineExceeded",
+		Message: `ReplicaSet "test-1" has timed out progressing.`,
+	}
+	tests := []struct {
+		name          string
+		replicas      int32
+		ready         int32
+		wantPhase     string
+		wantAvailable metav1.ConditionStatus
+	}{
+		{name: "no_replica_ready", replicas: 1, ready: 0, wantPhase: "Pending", wantAvailable: metav1.ConditionFalse},
+		{name: "some_replicas_ready", replicas: 2, ready: 1, wantPhase: "Progressing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := runtime.NewScheme()
+			_ = scheme.AddToScheme(s)
+			_ = vllmv1alpha1.AddToScheme(s)
+			key := types.NamespacedName{Name: "test", Namespace: "default"}
+
+			sr := &vllmv1alpha1.SemanticRouter{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"}}
+			deployment := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Spec:       appsv1.DeploymentSpec{Replicas: &tt.replicas},
+				Status: appsv1.DeploymentStatus{
+					Replicas: tt.replicas, ReadyReplicas: tt.ready, UpdatedReplicas: tt.replicas, AvailableReplicas: tt.ready,
+					Conditions: []appsv1.DeploymentCondition{deadline},
+				},
+			}
+			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment).WithStatusSubresource(sr, deployment).Build()
+			r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+			current := &vllmv1alpha1.SemanticRouter{}
+			if err := cl.Get(context.Background(), key, current); err != nil {
+				t.Fatalf("get SemanticRouter: %v", err)
+			}
+			if err := r.updateStatus(context.Background(), current, current.DeepCopy()); err != nil {
+				t.Fatalf("updateStatus: %v", err)
+			}
+			got := &vllmv1alpha1.SemanticRouter{}
+			if err := cl.Get(context.Background(), key, got); err != nil {
+				t.Fatalf("get SemanticRouter: %v", err)
+			}
+
+			if got.Status.Phase != tt.wantPhase {
+				t.Errorf("phase=%q, want %q", got.Status.Phase, tt.wantPhase)
+			}
+			progressing := meta.FindStatusCondition(got.Status.Conditions, typeProgressingSemanticRouter)
+			if progressing == nil || progressing.Status != metav1.ConditionFalse ||
+				progressing.Reason != "ProgressDeadlineExceeded" || progressing.Message != deadline.Message {
+				t.Errorf("Progressing=%+v, want False/ProgressDeadlineExceeded", progressing)
+			}
+			if tt.wantAvailable != "" {
+				available := meta.FindStatusCondition(got.Status.Conditions, typeAvailableSemanticRouter)
+				if available == nil || available.Status != tt.wantAvailable {
+					t.Errorf("Available=%+v, want %s", available, tt.wantAvailable)
+				}
+			}
+		})
+	}
+}

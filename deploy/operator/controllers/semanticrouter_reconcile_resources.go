@@ -428,15 +428,33 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Reason:             "Pending",
 				Message:            "No replicas are ready",
 			})
-			meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			if rollout := deploymentDeadlineExceeded(deployment); rollout != nil {
+				meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+					ObservedGeneration: sr.Generation,
+					Type:               typeProgressingSemanticRouter,
+					Status:             rollout.status,
+					Reason:             rollout.reason,
+					Message:            rollout.message,
+				})
+			} else {
+				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			}
 		} else if deployment.Status.ReadyReplicas < deployment.Status.Replicas {
 			sr.Status.Phase = "Progressing"
+			rollout := deploymentDeadlineExceeded(deployment)
+			if rollout == nil {
+				rollout = &deploymentRollout{
+					status:  metav1.ConditionTrue,
+					reason:  "Progressing",
+					message: fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
+				}
+			}
 			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
 				ObservedGeneration: sr.Generation,
 				Type:               typeProgressingSemanticRouter,
-				Status:             metav1.ConditionTrue,
-				Reason:             "Progressing",
-				Message:            fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
+				Status:             rollout.status,
+				Reason:             rollout.reason,
+				Message:            rollout.message,
 			})
 		} else {
 			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
@@ -486,14 +504,8 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 			message: "Waiting for the Deployment controller to observe the latest spec",
 		}
 	}
-	for _, c := range deployment.Status.Conditions {
-		if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" {
-			return &deploymentRollout{
-				status:  metav1.ConditionFalse,
-				reason:  "ProgressDeadlineExceeded",
-				message: c.Message,
-			}
-		}
+	if rollout := deploymentDeadlineExceeded(deployment); rollout != nil {
+		return rollout
 	}
 	status := deployment.Status
 	if deployment.Spec.Replicas != nil && status.UpdatedReplicas < *deployment.Spec.Replicas {
@@ -515,6 +527,19 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 			status:  metav1.ConditionTrue,
 			reason:  "RolloutInProgress",
 			message: fmt.Sprintf("%d of %d updated replicas are available", status.AvailableReplicas, status.UpdatedReplicas),
+		}
+	}
+	return nil
+}
+
+func deploymentDeadlineExceeded(deployment *appsv1.Deployment) *deploymentRollout {
+	for _, c := range deployment.Status.Conditions {
+		if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" {
+			return &deploymentRollout{
+				status:  metav1.ConditionFalse,
+				reason:  "ProgressDeadlineExceeded",
+				message: c.Message,
+			}
 		}
 	}
 	return nil
