@@ -580,6 +580,23 @@ def test_populated_cache_entry_invalidation_and_flush_regression(mock_router: An
     assert mock_router.lookup(partition_b, "fp-b") is None
 
 
+def test_selector_preserves_surrounding_whitespace_in_partition_values(
+    mock_router: Any,
+):
+    """Non-blank selector values keep their original surrounding whitespace."""
+    padded = {**_CORE_PARTITION, "decision": " route "}
+    trimmed = _CORE_PARTITION
+    mock_router.store(padded, "fp-padded", '{"answer":"padded"}')
+    mock_router.store(trimmed, "fp-trimmed", '{"answer":"trimmed"}')
+
+    result = _invoke(mock_router, "invalidate", "--execute", *_partition_args(padded))
+
+    assert result.exit_code == 0
+    assert mock_router.state["requests"][0]["json"]["selector"] == {"partition": padded}
+    assert mock_router.lookup(padded, "fp-padded") is None
+    assert mock_router.lookup(trimmed, "fp-trimmed") == '{"answer":"trimmed"}'
+
+
 @pytest.mark.parametrize(
     ("status", "code", "message"),
     [

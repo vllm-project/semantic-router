@@ -78,9 +78,7 @@ def _build_selector(
             "or run `flush` without partition flags to advance the global epoch."
         )
 
-    partition = {
-        key: value.strip() for key, value in raw_values.items() if value is not None
-    }
+    partition = {key: value for key, value in raw_values.items() if value is not None}
     return {"partition": partition}
 
 
