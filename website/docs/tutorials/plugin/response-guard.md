@@ -118,8 +118,8 @@ and
 ## Streamed Answers
 
 A guard that can refuse or rewrite an answer (a `block` rule, an `annotate`
-rule with `details`, `on_unknown: block`, or a guard with `hold_stream: true`)
-applies to streamed answers too.
+rule with `details`, or `on_unknown: block`), or any guard that opts in with
+`hold_stream: true`, applies to streamed answers too.
 When the client of such a decision asks for a stream (`stream: true` on Chat
 Completions, Responses or Messages), the Router holds the model's stream
 until it ends and the guard has read the whole answer. The client then
@@ -143,7 +143,12 @@ answer is bounded at 64 MiB, the size the Router accepts for any model
 response, and Envoy's own buffer limit applies before it. A larger answer is
 refused unread with the same stream error, and a stream that ends without a
 complete answer sends only its failure: nothing the guard has not read
-reaches the client.
+reaches the client. This applies to every held stream, including one held only
+because of `hold_stream: true`: even an annotate-only guard is refused with a
+stream error when the answer exceeds the hold bound, because the Router cannot
+deliver a code it has not finished reading. A guard that opts into the hold
+therefore trades a time-to-first-token cost and this all-or-nothing bound for
+its codes in `x-vsr-warnings`.
 
 A guard whose rules only `annotate` without `details` or record (`none`)
 keeps true streaming by default. The client receives the answer as it is
@@ -153,8 +158,8 @@ generated; the guard reads it once the stream ends and records the outcome in
 such a guard to hold its streamed answers as described above: the client then
 gets the model's events with the guard's codes in `x-vsr-warnings`, at the
 cost of time to first token and the same bounds (64 MiB, idle timeouts,
-Envoy's buffer limit). The opt-in changes no other guard and leaves the
-default unchanged.
+Envoy's buffer limit), including the refusal of an answer over the bound. The
+opt-in changes no other guard and leaves the default unchanged.
 
 Router Replay records the outcomes of a streamed answer with `stream:
 buffered` or `stream: unbuffered`. `x-vsr-trace` carries the guard's outcome

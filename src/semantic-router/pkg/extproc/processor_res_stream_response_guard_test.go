@@ -655,3 +655,47 @@ func TestHoldStreamOptInLetsAnnotateOnlyCodesReachWarnings(t *testing.T) {
 		})
 	}
 }
+
+// An annotate-only guard that opts into holding a stream cannot deliver its
+// codes for an answer it never finished reading, so an over-limit answer is
+// refused unread just like any other held stream. This documents the
+// all-or-nothing bound of hold_stream (see the docs' Streamed Answers).
+func TestHoldStreamOptInAnnotateOnlyRefusesOverLimit(t *testing.T) {
+	limit := responseGuardHoldLimit
+	t.Cleanup(func() { responseGuardHoldLimit = limit })
+	cfg := &config.RouterConfig{}
+	cfg.KeywordRules = []config.KeywordRule{responseStageKeyword()}
+	cfg.JailbreakRules = []config.JailbreakRule{responseStageRule()}
+	cfg.Decisions = []config.Decision{keywordDecision(responseStageRouteName, guardPlugin(config.ResponseGuardPluginConfig{
+		Rules: []config.ResponseGuardRule{{
+			When:   config.RuleNode{Type: config.SignalTypeJailbreak, Name: responseStageRuleName},
+			Action: config.ResponseGuardAnnotate,
+		}},
+		HoldStream: true,
+	}))}
+	router, ctx := routerWithSelectedDecision(cfg, responseStageClassifier(t, cfg, newJailbreakDecider(0.95)), responseStageRouteName)
+	recorder := startResponseStageReplay(t, router, ctx)
+	streamingClient(ctx, llmprotocol.OpenAIChatV1)
+	parts := streamOf(llmprotocol.OpenAIChatV1, unsafeAnswer)
+	responseGuardHoldLimit = len(parts[0]) + 1
+	before := bufferedCount(ctx, responseGuardOverLimit)
+
+	answerHeaders(t, router, ctx, "text/event-stream")
+	client, replies := answerBody(t, router, ctx, whole(parts))
+
+	assertRefusedStream(t, llmprotocol.OpenAIChatV1, client, "larger than the response guard can check", unsafeAnswer)
+	blocked := false
+	for _, reply := range replies {
+		blocked = blocked || bodyPhaseHeader(reply, headers.VSRResponsePath) == headers.ResponsePathBlocked
+	}
+	if !blocked {
+		t.Fatalf("no reply set %s to %q", headers.VSRResponsePath, headers.ResponsePathBlocked)
+	}
+	if got := bufferedCount(ctx, responseGuardOverLimit); got != before+1 {
+		t.Fatalf("llm_response_guard_buffered_total{outcome=over_limit} = %v, want %v", got, before+1)
+	}
+	unread := outcomeFor(t, guardOutcomes(t, recorder, ctx), config.DecisionPluginResponseGuard, "")
+	if unread.Verdict != "unread" || unread.Reason != responseGuardOverLimit {
+		t.Fatalf("guard outcome = %+v, want the answer refused unread over the limit", unread)
+	}
+}

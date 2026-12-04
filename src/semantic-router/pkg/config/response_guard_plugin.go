@@ -96,17 +96,14 @@ func (c *ResponseGuardPluginConfig) EffectiveOnUnknown() string {
 }
 
 // Enforces reports whether the guard can refuse or rewrite an answer: a rule
-// that blocks or writes a note, on_unknown: block, or a guard that opted into
-// holding annotated streams (HoldStream). The Router holds a streamed answer
-// of such a guard until the guard has read all of it.
+// that blocks or writes a note, or on_unknown: block. Annotate-only and
+// record-only guards do not enforce, even with HoldStream — opting into the
+// hold is about delivering their codes, not about refusing the answer.
 func (c *ResponseGuardPluginConfig) Enforces() bool {
 	if c == nil {
 		return false
 	}
 	if c.EffectiveOnUnknown() == ResponseGuardBlock {
-		return true
-	}
-	if c.HoldStream {
 		return true
 	}
 	for _, rule := range c.Rules {
@@ -115,6 +112,15 @@ func (c *ResponseGuardPluginConfig) Enforces() bool {
 		}
 	}
 	return false
+}
+
+// HoldsStream reports whether the Router must hold a streamed answer until
+// the guard has read all of it: a guard that enforces, or any guard that opts
+// in with HoldStream so its annotate-only codes reach x-vsr-warnings. A held
+// answer is still bound by the hold limit; an answer that exceeds it is
+// refused unread, whatever the guard's rules do.
+func (c *ResponseGuardPluginConfig) HoldsStream() bool {
+	return c != nil && (c.Enforces() || c.HoldStream)
 }
 
 // validateResponseGuardPlugin checks a guard's shape: its rules, their

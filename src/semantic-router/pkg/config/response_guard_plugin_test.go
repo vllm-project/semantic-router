@@ -36,18 +36,23 @@ global:
 }
 
 // An annotate-only guard opts into holding a streamed answer with hold_stream,
-// without changing the default or an unrelated guard's behavior.
+// without changing the default or an unrelated guard's behavior. Holding a
+// stream and being able to refuse an answer are separate: the opt-in only
+// changes the former.
 func TestResponseGuardHoldStreamOptIn(t *testing.T) {
 	jailbreak := RuleNode{Type: SignalTypeJailbreak, Name: "jailbreak"}
 	annotate := ResponseGuardPluginConfig{
 		Rules: []ResponseGuardRule{{When: jailbreak, Action: ResponseGuardAnnotate}},
 	}
-	if annotate.Enforces() {
+	if annotate.Enforces() || annotate.HoldsStream() {
 		t.Fatal("an annotate-only guard holds a stream by default")
 	}
 	annotate.HoldStream = true
-	if !annotate.Enforces() {
-		t.Fatal("hold_stream did not make an annotate-only guard enforce")
+	if annotate.Enforces() {
+		t.Fatal("hold_stream must not turn an annotate-only guard into a refusing guard")
+	}
+	if !annotate.HoldsStream() {
+		t.Fatal("hold_stream did not make an annotate-only guard hold its stream")
 	}
 	// A guard that already holds needs no opt-in, and the opt-in leaves other
 	// rules' actions unchanged.
@@ -55,14 +60,17 @@ func TestResponseGuardHoldStreamOptIn(t *testing.T) {
 		Rules:      []ResponseGuardRule{{When: jailbreak, Action: ResponseGuardBlock}},
 		HoldStream: true,
 	}
-	if !blocking.Enforces() {
-		t.Fatal("a blocking guard must hold a stream")
+	if !blocking.Enforces() || !blocking.HoldsStream() {
+		t.Fatal("a blocking guard must enforce and hold a stream")
 	}
 	none := ResponseGuardPluginConfig{
 		Rules:      []ResponseGuardRule{{When: jailbreak, Action: ResponseGuardNone}},
 		HoldStream: true,
 	}
-	if !none.Enforces() {
+	if none.Enforces() {
+		t.Fatal("hold_stream must not turn a record-only guard into a refusing guard")
+	}
+	if !none.HoldsStream() {
 		t.Fatal("hold_stream must hold even when the rule only records")
 	}
 }
