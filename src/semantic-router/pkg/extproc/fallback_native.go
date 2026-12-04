@@ -165,45 +165,30 @@ func (f *sessionFallback) prepare(
 		return routing.FallbackStep{}, prepared, err
 	}
 	call.Reliability = nil
-	if override := f.candidateReliability(orch, call.Route); override != nil {
+	if override := callReliability(ctx.VSRSelectedDecision); override != nil {
 		call.Reliability = []*routing.Reliability{override}
 	}
-	f.current, f.sent = candidate, time.Now()
+	now := time.Now()
+	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
+	f.current, f.sent = candidate, now
 	return routing.FallbackStep{Call: call}, prepared, nil
 }
 
-// candidateReliability bounds a candidate by the policy's per_attempt_timeout
-// and by what is left of its total_timeout, as the response-phase fallback
-// bounds its HTTP attempt. A native candidate streams, so the bound is a
-// per-try timeout, which never cuts a started response short; it only
-// tightens the decision's or provider model's own per-try timeout.
-func (f *sessionFallback) candidateReliability(orch *fallback.Orchestrator, route string) *routing.Reliability {
-	ctx := f.session.ctx
-	override := callReliability(ctx.VSRSelectedDecision)
-	bound := orch.Policy().PerAttemptTimeout
-	if total := orch.Policy().TotalTimeout; total > 0 && !ctx.ProcessingStartTime.IsZero() {
-		if left := total - time.Since(ctx.ProcessingStartTime); bound <= 0 || left < bound {
-			bound = max(left, time.Millisecond)
+// candidateDeadline gives the candidate one deadline for its initial call,
+// retries and backoff, independent of the provider's per-try timeout.
+func (f *sessionFallback) candidateDeadline(orch *fallback.Orchestrator, now time.Time) time.Time {
+	policy := orch.Policy()
+	var deadline time.Time
+	if policy.PerAttemptTimeout > 0 {
+		deadline = now.Add(policy.PerAttemptTimeout)
+	}
+	if started := f.session.ctx.ProcessingStartTime; policy.TotalTimeout > 0 && !started.IsZero() {
+		chainDeadline := started.Add(policy.TotalTimeout)
+		if deadline.IsZero() || chainDeadline.Before(deadline) {
+			deadline = chainDeadline
 		}
 	}
-	if bound <= 0 {
-		return override
-	}
-	var perTry *time.Duration
-	if cfg := f.session.router.Config; cfg != nil {
-		perTry = reliabilityDuration(cfg.ModelConfig[route].Reliability.PerTryTimeout)
-	}
-	if override != nil && override.PerTryTimeout != nil {
-		perTry = override.PerTryTimeout
-	}
-	if perTry != nil && *perTry > 0 && *perTry <= bound {
-		return override
-	}
-	if override == nil {
-		override = &routing.Reliability{}
-	}
-	override.PerTryTimeout = &bound
-	return override
+	return deadline
 }
 
 // restore puts back the primary's dispatch state after a candidate that did
