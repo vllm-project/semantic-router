@@ -144,6 +144,12 @@ Run `make help` for supported variables such as release, namespace, context,
 and values-file overrides. The chart's `NOTES.txt` prints endpoints for the
 rendered release.
 
+Leave `dashboard.managementApi.existingSecret` unset to keep the chart-managed
+Dashboard management Secret during an upgrade. The chart rejects an upgrade
+that sets this value to the Secret the same release manages. To switch to an
+independently managed Secret, copy the token to a Secret with a different name
+before changing the setting.
+
 ## Validate chart changes
 
 ```bash
