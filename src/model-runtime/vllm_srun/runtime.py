@@ -425,7 +425,14 @@ class ServedModel:
             log.warning("%s: %s", self.label, self.bf16_refused)
             self._load(cpu_bf16=False)
 
-    def _load(self, cpu_bf16: bool) -> None:
+    def prepare(
+        self, *, cpu_bf16: bool = True
+    ) -> tuple[ModelFamily, VerifiedPackage, ModelSpec, Placement]:
+        """Verify the package and check placement without loading an engine.
+
+        Host bridges use this same preparation path before starting a worker,
+        so unsupported devices fail once with the deployment's actual policy.
+        """
         process = self.runtime.config
         config = self.config
         self.golden_dtype = None
@@ -475,6 +482,12 @@ class ServedModel:
             dtype,
             cpu_bf16,
         )
+        return family, package, spec, placement
+
+    def _load(self, cpu_bf16: bool) -> None:
+        process = self.runtime.config
+        config = self.config
+        family, package, spec, placement = self.prepare(cpu_bf16=cpu_bf16)
         device = placement.device
         self.args, self.limits_source = calibration.resolve(self.requested_args, device)
         # The dtype policy a device follows is its torch device's, as the engines read it.
