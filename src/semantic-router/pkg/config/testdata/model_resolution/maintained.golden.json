@@ -81,6 +81,7 @@
   "config/fragments/decision/single/domain-computer-science.yaml": {
     "error": "recipes[default]: removed_field: domain conditions no longer declare the domains they name; run `vllm-sr config migrate` (signals.domains with one rule per domain the conditions name)"
   },
+  "config/fragments/signal/agent/subagent-roles.yaml": {},
   "config/fragments/signal/authz/rbac.yaml": {},
   "config/fragments/signal/complexity/escalation.yaml": {
     "signals": {
@@ -312,6 +313,26 @@
   "config/recipes/built-in/v0.4/mom-v1/metadata.yaml": {
     "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
   },
+  "config/recipes/built-in/v0.5/catalog.yaml": {
+    "error": "reasoning_families: removed_section: top-level reasoning_families belongs to the layout before config v0.3; run `vllm-sr config migrate` (its place in the v0.5 layout)"
+  },
+  "config/recipes/built-in/v0.5/mom-v1/config.yaml": {
+    "signals": {
+      "balance/systemone.correction": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.difficulty": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.needs": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.precise_facts": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.task": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.tool_use": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/user_feedback.wrong_answer": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0"
+    },
+    "started": [
+      "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0"
+    ]
+  },
+  "config/recipes/built-in/v0.5/mom-v1/metadata.yaml": {
+    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+  },
   "config/recipes/feedback/config.yaml": {
     "signals": {
       "default/systemone.clarify": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
@@ -507,7 +528,7 @@
     "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"frontend\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"workers\" in top level; unknown field \"x-gpu-tolerations\" in top level"
   },
   "deploy/kubernetes/dynamo/helm-chart/values.yaml": {
-    "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"dynamoConfig\" in top level; unknown field \"frontend\" in top level; unknown field \"huggingface\" in top level; unknown field \"image\" in top level; unknown field \"imagePullSecrets\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"platform\" in top level; unknown field \"security\" in top level; unknown field \"service\" in top level; unknown field \"volumes\" in top level; unknown field \"workers\" in top level"
+    "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"dynamoConfig\" in top level; unknown field \"frontend\" in top level; unknown field \"huggingface\" in top level; unknown field \"image\" in top level; did you mean \"tag\"?; unknown field \"imagePullSecrets\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"platform\" in top level; unknown field \"security\" in top level; unknown field \"service\" in top level; unknown field \"volumes\" in top level; unknown field \"workers\" in top level"
   },
   "deploy/kubernetes/dynamo/semantic-router-values/values.yaml": {
     "signals": {
@@ -951,7 +972,11 @@
   "e2e/profiles/signal-routing/values.yaml": {
     "signals": {
       "complexity/complexity.task_difficulty": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "fact_check/fact_check.needs_fact_check": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "fact_check/fact_check.no_fact_check_needed": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "fact_check/fact_check.strict_fact_check": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
       "preference/systemone.preference": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "safety/safety.unsafe_request": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
       "user_feedback/user_feedback.need_clarification": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
       "user_feedback/user_feedback.wrong_answer": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
     }

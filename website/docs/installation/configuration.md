@@ -344,6 +344,7 @@ entrypoints:
 | `entrypoints[].default` | Marks the default chat entrypoint. |
 | `entrypoints[].review_model` | Optional model name of another entrypoint in the same API namespace for agent approval reviews. The target cannot have its own `review_model` or `memory_model`. See [Approve for me](agent-harness#approve-for-me-reviews). |
 | `entrypoints[].memory_model` | Optional model name of another entrypoint in the same API namespace for agent memory extraction and consolidation. The target cannot have its own `review_model` or `memory_model`. See [Codex memories](agent-harness#codex-memories). |
+| `entrypoints[].allow_lossy_translation` | Optional losses accepted for requests to this chat entrypoint, replacing `global.router.allow_lossy_translation`; `[]` accepts none. See [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex). |
 | `recipes[]` | One recipe's policy: its signals, projections, decisions, algorithms, plugins, cache, learning and routing state. |
 
 Providers, stores and the model catalog's deployments can be shared without
@@ -478,7 +479,7 @@ every recipe.
 | Where | What it sets |
 | --- | --- |
 | `global.services.router_replay` | Shared storage and retention. |
-| No `router_replay` plugin on any layer | A record of each request's routing data, with no request or response text. |
+| No `router_replay` plugin on any layer | A record of each request's routing data, with no request or response text but the run's name and its tool names. |
 | A `router_replay` plugin in `global.plugins` | Whether capture is on, and the capture defaults. |
 | A recipe's or decision's `router_replay` plugin | Only the fields it sets. `enabled: false` turns capture off there; `enabled: true` opts in when the default is off. |
 
@@ -492,6 +493,14 @@ every recipe.
   and `true` as `raw`, with a warning.
 - **Tool results** stay redacted unless `capture_tool_results: true`, which
   stores them under `prompt_capture: raw` only.
+- **Session names.** A run's name, the harness's title or `/rename`, is kept
+  whatever `prompt_capture` says. A headless run's first prompt cut to 120
+  characters names it only where the record keeps that prompt.
+  `capture_session_name: false` keeps none.
+- **Tool history.** Each tool call's name and result status, the names of
+  the tools each request offered, and each subagent's kind, are kept without
+  arguments, results, schemas or descriptions whatever `prompt_capture` says;
+  `capture_tool_names: false` keeps none.
 - **Rejected requests** without a selected decision use their recipe's
   capture defaults.
 

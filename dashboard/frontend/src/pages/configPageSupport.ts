@@ -301,6 +301,8 @@ export interface EntrypointConfig {
   review_model?: string
   /** Another entrypoint model used for agent memory extraction and consolidation. */
   memory_model?: string
+  /** Replaces global.router.allow_lossy_translation for this entrypoint; [] accepts no loss. */
+  allow_lossy_translation?: string[]
   model_names: string[]
   recipe: string
   api?: 'chat' | 'systemone'
@@ -400,6 +402,8 @@ export interface KeywordSignal {
   ngram_threshold?: number
   ngram_arity?: number
   include_history?: boolean
+  input?: { tool_results?: boolean; request?: boolean }
+  on_unscanned?: 'best_effort' | 'match' | 'no_match'
   count?: NumericPredicate
   density?: NumericPredicate
 }

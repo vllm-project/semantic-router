@@ -319,23 +319,18 @@ func (s *RedisStore) StoreResponse(ctx context.Context, response *responseapi.St
 
 	key := s.buildKey(ResponseKeyPrefix + response.ID)
 
-	exists, err := s.client.Exists(ctx, key).Result()
-	if err != nil {
-		return fmt.Errorf("failed to check response existence: %w", err)
-	}
-	if exists > 0 {
-		return ErrAlreadyExists
-	}
-
 	data, err := json.Marshal(response)
 	if err != nil {
 		return fmt.Errorf("failed to serialize response: %w", err)
 	}
 
-	if err := s.client.Set(ctx, key, data, s.ttl).Err(); err != nil {
+	created, err := s.client.SetNX(ctx, key, data, s.ttl).Result()
+	if err != nil {
 		return fmt.Errorf("failed to store response in Redis: %w", err)
 	}
-
+	if !created {
+		return ErrAlreadyExists
+	}
 	return nil
 }
 
@@ -347,9 +342,11 @@ func (s *RedisStore) GetResponse(ctx context.Context, responseID string) (*respo
 		return nil, ErrInvalidInput
 	}
 
-	key := s.buildKey(ResponseKeyPrefix + responseID)
+	return readRedisResponse(ctx, s.client, s.buildKey(ResponseKeyPrefix+responseID))
+}
 
-	data, err := s.client.Get(ctx, key).Bytes()
+func readRedisResponse(ctx context.Context, reader redis.Cmdable, key string) (*responseapi.StoredResponse, error) {
+	data, err := reader.Get(ctx, key).Bytes()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return nil, ErrNotFound
@@ -375,24 +372,57 @@ func (s *RedisStore) UpdateResponse(ctx context.Context, response *responseapi.S
 
 	key := s.buildKey(ResponseKeyPrefix + response.ID)
 
-	exists, err := s.client.Exists(ctx, key).Result()
-	if err != nil {
-		return fmt.Errorf("failed to check response existence: %w", err)
-	}
-	if exists == 0 {
-		return ErrNotFound
-	}
+	return s.changeResponse(ctx, key, func(current *responseapi.StoredResponse, pipe redis.Pipeliner) error {
+		updated := *response
+		updated.Origin = current.Origin
+		updated.TTL = current.TTL
+		data, err := json.Marshal(&updated)
+		if err != nil {
+			return fmt.Errorf("failed to serialize response: %w", err)
+		}
+		pipe.Set(ctx, key, data, redis.KeepTTL)
+		return nil
+	})
+}
 
-	data, err := json.Marshal(response)
-	if err != nil {
-		return fmt.Errorf("failed to serialize response: %w", err)
+// changeResponse watches just the response's own key, including in Cluster
+// mode. If the value changes or expires before EXEC, retry against the new
+// value so neither an update nor a deletion acts on a different origin.
+func (s *RedisStore) changeResponse(ctx context.Context, key string, change func(*responseapi.StoredResponse, redis.Pipeliner) error) error {
+	for range 3 {
+		err := s.client.Watch(ctx, func(tx *redis.Tx) error {
+			current, err := readRedisResponse(ctx, tx, key)
+			if err != nil {
+				return err
+			}
+			_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error { return change(current, pipe) })
+			return err
+		}, key)
+		if !errors.Is(err, redis.TxFailedErr) {
+			return err
+		}
 	}
+	return redis.TxFailedErr
+}
 
-	if err := s.client.Set(ctx, key, data, s.ttl).Err(); err != nil {
-		return fmt.Errorf("failed to update response in Redis: %w", err)
+func (s *RedisStore) DeleteResponseIf(ctx context.Context, responseID string, authorize func(responseapi.ResponseOrigin) error) error {
+	if !s.enabled {
+		return ErrStoreDisabled
 	}
-
-	return nil
+	if authorize == nil {
+		return ErrInvalidInput
+	}
+	if responseID == "" {
+		return ErrInvalidID
+	}
+	key := s.buildKey(ResponseKeyPrefix + responseID)
+	return s.changeResponse(ctx, key, func(current *responseapi.StoredResponse, pipe redis.Pipeliner) error {
+		if err := authorize(current.Origin); err != nil {
+			return err
+		}
+		pipe.Del(ctx, key)
+		return nil
+	})
 }
 
 func (s *RedisStore) DeleteResponse(ctx context.Context, responseID string) error {
@@ -419,8 +449,15 @@ func (s *RedisStore) DeleteResponse(ctx context.Context, responseID string) erro
 // GetConversationChain retrieves the full conversation chain for a response.
 // It follows the previous_response_id links backwards to build the complete history.
 func (s *RedisStore) GetConversationChain(ctx context.Context, responseID string) ([]*responseapi.StoredResponse, error) {
+	return s.ReadAuthorizedChain(ctx, responseID, func(responseapi.ResponseOrigin) error { return nil })
+}
+
+func (s *RedisStore) ReadAuthorizedChain(ctx context.Context, responseID string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, error) {
 	if !s.enabled {
 		return nil, ErrStoreDisabled
+	}
+	if authorize == nil {
+		return nil, ErrInvalidInput
 	}
 	if responseID == "" {
 		return nil, ErrInvalidInput
@@ -428,7 +465,7 @@ func (s *RedisStore) GetConversationChain(ctx context.Context, responseID string
 
 	// A single walk both validates the links and reads the objects, so a node
 	// that expires between two passes cannot shorten the chain silently.
-	return s.collectChainResponses(ctx, responseID)
+	return s.collectChainResponses(ctx, responseID, authorize)
 }
 
 func (s *RedisStore) ListResponsesByConversation(ctx context.Context, conversationID string, opts ListOptions) ([]*responseapi.StoredResponse, error) {
@@ -647,7 +684,7 @@ func (s *RedisStore) AddResponseToConversation(ctx context.Context, conversation
 
 // collectChainResponses follows the previous_response_id links backwards and
 // returns the responses in chronological order.
-func (s *RedisStore) collectChainResponses(ctx context.Context, startID string) ([]*responseapi.StoredResponse, error) {
+func (s *RedisStore) collectChainResponses(ctx context.Context, startID string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, error) {
 	var chain []*responseapi.StoredResponse
 	currentID := startID
 	visited := make(map[string]bool)
@@ -677,6 +714,9 @@ func (s *RedisStore) collectChainResponses(ctx context.Context, startID string) 
 			return nil, fmt.Errorf("failed to fetch response %s: %w", currentID, err)
 		}
 
+		if err := authorize(response.Origin); err != nil {
+			return nil, err
+		}
 		chain = append([]*responseapi.StoredResponse{response}, chain...)
 		currentID = response.PreviousResponseID
 	}

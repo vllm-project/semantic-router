@@ -47,6 +47,7 @@ function runFiltersOf(filters: RequestFilters): RunFilters {
   return {
     search: filters.search,
     session: filters.session || undefined,
+    model: filters.model || undefined,
     range: filters.range,
     harness: filters.harness.map((value) => (value === API_CLIENT_FILTER ? API_RUN_FILTER : value)),
     status: [],
