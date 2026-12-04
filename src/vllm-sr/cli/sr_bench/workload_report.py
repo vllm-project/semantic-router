@@ -5,6 +5,8 @@ import random
 import statistics
 from collections import Counter, defaultdict
 
+MIN_PAIRED_SAMPLES = 2
+
 
 def _quantile(values, p):
     if not values:
@@ -63,7 +65,7 @@ def _summary(results):
         clusters[result["group"]].append(result["quality"]["delta"])
     samples = list(clusters.values())
     interval = None
-    if len(samples) >= 2:
+    if len(samples) >= MIN_PAIRED_SAMPLES:
         rng = random.Random(917)
         means = []
         cluster_stats = [(sum(values), len(values)) for values in samples]
@@ -129,7 +131,7 @@ def report(run):
         reasons.append("no_quality_scorer")
     if (
         summary["quality"]["scored_pairs"] < thresholds["min_cases"]
-        or summary["quality"]["independent_groups"] < 2
+        or summary["quality"]["independent_groups"] < MIN_PAIRED_SAMPLES
     ):
         reasons.append("insufficient_scored_pairs_or_groups")
     if summary["quality"]["unscored_pairs"]:

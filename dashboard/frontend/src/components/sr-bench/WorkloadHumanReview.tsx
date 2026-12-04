@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { workloadAnalysisApi, type WorkloadOverview } from './workloadAnalysisApi'
-import { percent } from './WorkloadMetricTable'
+import { percent } from './workloadMetricFormat'
 import css from './WorkloadWorkspace.module.css'
 
 export default function WorkloadHumanReview({

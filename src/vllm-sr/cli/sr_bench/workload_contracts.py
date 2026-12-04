@@ -12,6 +12,12 @@ VERSION = "sr-workload-v1"
 MAX_BATCH = 100
 MAX_EVENT_BYTES = 256 * 1024
 MAX_DATASET_CASES = 2000
+MAX_NAME_LENGTH = 120
+MAX_EVENT_DEPTH = 24
+MAX_MODEL_LENGTH = 256
+MAX_TAGS = 20
+MAX_TAG_KEY_LENGTH = 64
+MAX_TAG_VALUE_LENGTH = 256
 IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$")
 EVENT_FIELDS = {
     "schema_version",
@@ -70,19 +76,19 @@ def digest(value):
 def identifier(value, label="identifier"):
     if not isinstance(value, str) or not IDENTITY.fullmatch(value):
         raise ValueError(
-            f"{label} must contain 1–128 letters, numbers, '.', '_', ':' or '-'"
+            f"{label} must contain 1-128 letters, numbers, '.', '_', ':' or '-'"
         )
     return value
 
 
 def name(value):
-    if not isinstance(value, str) or not value.strip() or len(value) > 120:
-        raise ValueError("name must be 1–120 characters")
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_NAME_LENGTH:
+        raise ValueError("name must be 1-120 characters")
     return value.strip()
 
 
 def _no_secrets(value, depth=0):
-    if depth > 24:
+    if depth > MAX_EVENT_DEPTH:
         raise ValueError("event exceeds maximum nesting depth")
     if isinstance(value, str) and "\x00" in value:
         raise ValueError("Capture content cannot contain null characters")
@@ -116,7 +122,10 @@ def validate_event(value):
             raise ValueError()
     except (KeyError, TypeError, AttributeError, ValueError):
         raise ValueError("timestamp must be an ISO timestamp with timezone") from None
-    if not isinstance(value.get("model"), str) or not 1 <= len(value["model"]) <= 256:
+    if (
+        not isinstance(value.get("model"), str)
+        or not 1 <= len(value["model"]) <= MAX_MODEL_LENGTH
+    ):
         raise ValueError("model must be a nonempty string of at most 256 characters")
     if value.get("status") not in ("completed", "error", "partial"):
         raise ValueError("status must be completed, error or partial")
@@ -131,12 +140,12 @@ def validate_event(value):
     tags = value.get("tags", {})
     if (
         not isinstance(tags, dict)
-        or len(tags) > 20
+        or len(tags) > MAX_TAGS
         or any(
             not isinstance(k, str)
             or not isinstance(v, str)
-            or len(k) > 64
-            or len(v) > 256
+            or len(k) > MAX_TAG_KEY_LENGTH
+            or len(v) > MAX_TAG_VALUE_LENGTH
             for k, v in tags.items()
         )
     ):
@@ -184,7 +193,7 @@ def validate_batch(body):
         raise ValueError("body must contain only events")
     values = body["events"]
     if not isinstance(values, list) or not 1 <= len(values) <= MAX_BATCH:
-        raise ValueError(f"events must contain 1–{MAX_BATCH} entries")
+        raise ValueError(f"events must contain 1-{MAX_BATCH} entries")
     events = [validate_event(value) for value in values]
     identities = [v["event"]["event_id"] for v in events]
     if len(set(identities)) != len(identities):
