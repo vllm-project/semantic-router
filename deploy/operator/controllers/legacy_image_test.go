@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -25,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -57,18 +59,35 @@ func TestPinnedLegacyImageDefersStandaloneArgs(t *testing.T) {
 	}
 
 	// The running Deployment came from the pre-standalone Operator: no
-	// -gateway=standalone arg and the same pinned image.
+	// -gateway= flag at all, an Envoy sidecar serving 8801, and gRPC/TCP
+	// probes on the Router. All of it must survive until the image is updated.
 	legacyArgs := []string{"-config=/etc/config.yaml"}
+	legacyReady := &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+		GRPC: &corev1.GRPCAction{Port: DefaultGRPCPort},
+	}}
+	legacyLive := &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+		TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(int(DefaultGRPCPort))},
+	}}
+	envoySidecar := corev1.Container{
+		Name:  "envoy-proxy",
+		Image: "envoyproxy/envoy:v1.35.3",
+		Ports: []corev1.ContainerPort{{Name: "envoy-http", ContainerPort: DefaultListenerPort}},
+		ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+			TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(int(DefaultListenerPort))},
+		}},
+	}
 	existing := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
 		Spec: appsv1.DeploymentSpec{
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{{
-						Name:  "semantic-router",
-						Image: legacyImage,
-						Args:  legacyArgs,
-					}},
+						Name:           "semantic-router",
+						Image:          legacyImage,
+						Args:           legacyArgs,
+						ReadinessProbe: legacyReady,
+						LivenessProbe:  legacyLive,
+					}, envoySidecar},
 				},
 			},
 		},
@@ -98,6 +117,19 @@ func TestPinnedLegacyImageDefersStandaloneArgs(t *testing.T) {
 	if len(args) != len(legacyArgs) || args[0] != legacyArgs[0] {
 		t.Fatalf("legacy args not preserved: got %v, want %v", args, legacyArgs)
 	}
+
+	containers := got.Spec.Template.Spec.Containers
+	if len(containers) != 2 {
+		t.Fatalf("the Envoy sidecar was dropped: got %d containers, want 2", len(containers))
+	}
+	if !reflect.DeepEqual(containers[1], envoySidecar) {
+		t.Fatalf("Envoy sidecar changed:\n got %+v\nwant %+v", containers[1], envoySidecar)
+	}
+	if !reflect.DeepEqual(containers[0].ReadinessProbe, legacyReady) ||
+		!reflect.DeepEqual(containers[0].LivenessProbe, legacyLive) {
+		t.Fatalf("legacy Router probes were replaced with standalone HTTP probes: readiness=%+v liveness=%+v",
+			containers[0].ReadinessProbe, containers[0].LivenessProbe)
+	}
 }
 
 // TestStandaloneArgsAppliedAfterImageUpdate verifies the migration completes
@@ -105,10 +137,15 @@ func TestPinnedLegacyImageDefersStandaloneArgs(t *testing.T) {
 func TestStandaloneArgsAppliedAfterImageUpdate(t *testing.T) {
 	legacyImage := "example.test/router:legacy"
 	newImage := "example.test/router:standalone"
+	enabled := true
+	probe := &vllmv1alpha1.ProbeSpec{Enabled: &enabled}
 	sr := &vllmv1alpha1.SemanticRouter{
 		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default"},
 		Spec: vllmv1alpha1.SemanticRouterSpec{
-			Image: vllmv1alpha1.ImageSpec{Repository: newImage, Tag: ""},
+			Image:          vllmv1alpha1.ImageSpec{Repository: newImage, Tag: ""},
+			StartupProbe:   probe,
+			LivenessProbe:  probe,
+			ReadinessProbe: probe,
 		},
 	}
 	existing := &appsv1.Deployment{
@@ -139,8 +176,71 @@ func TestStandaloneArgsAppliedAfterImageUpdate(t *testing.T) {
 	if err := r.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
 		t.Fatal(err)
 	}
-	args := got.Spec.Template.Spec.Containers[0].Args
-	if len(args) == 0 || args[0] != "-gateway=standalone" {
-		t.Fatalf("standalone args not applied after image update: %v", args)
+	containers := got.Spec.Template.Spec.Containers
+	if len(containers) != 1 || len(containers[0].Args) == 0 || containers[0].Args[0] != "-gateway=standalone" {
+		t.Fatalf("standalone Pod template not applied after image update: %+v", containers)
+	}
+	if containers[0].ReadinessProbe == nil || containers[0].ReadinessProbe.HTTPGet == nil ||
+		containers[0].ReadinessProbe.HTTPGet.Port.StrVal != DefaultListenerName {
+		t.Fatalf("standalone HTTP readiness probe not applied after image update: %+v", containers[0].ReadinessProbe)
+	}
+}
+
+// TestExistingRefModeSwitchAppliesStandaloneTemplate covers the distinction
+// reviewer asked for: a current image in gateway-integration mode already runs
+// with -gateway=extproc. Removing gateway.existingRef is a mode switch, not a
+// legacy-image upgrade, so the standalone args and HTTP probes must be applied
+// even though the image is unchanged.
+func TestExistingRefModeSwitchAppliesStandaloneTemplate(t *testing.T) {
+	image := "example.test/router:current"
+	enabled := true
+	probe := &vllmv1alpha1.ProbeSpec{Enabled: &enabled}
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default"},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Image:          vllmv1alpha1.ImageSpec{Repository: image, Tag: ""},
+			StartupProbe:   probe,
+			LivenessProbe:  probe,
+			ReadinessProbe: probe,
+		},
+	}
+	existing := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "semantic-router",
+						Image: image,
+						Args:  []string{"-gateway=extproc"},
+						ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+							GRPC: &corev1.GRPCAction{Port: DefaultGRPCPort},
+						}},
+					}},
+				},
+			},
+		},
+	}
+	s := newOperatorTestScheme(t)
+	r := &SemanticRouterReconciler{
+		Client: fake.NewClientBuilder().WithScheme(s).WithObjects(sr, existing, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-config", Namespace: sr.Namespace},
+		}).Build(),
+		Scheme: s,
+	}
+	if err := r.reconcileDeployment(context.Background(), sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("reconcileDeployment: %v", err)
+	}
+	got := &appsv1.Deployment{}
+	if err := r.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
+		t.Fatal(err)
+	}
+	container := got.Spec.Template.Spec.Containers[0]
+	if len(container.Args) == 0 || container.Args[0] != "-gateway=standalone" {
+		t.Fatalf("mode switch did not apply standalone args: %v", container.Args)
+	}
+	if container.ReadinessProbe == nil || container.ReadinessProbe.HTTPGet == nil ||
+		container.ReadinessProbe.HTTPGet.Port.StrVal != DefaultListenerName {
+		t.Fatalf("mode switch did not apply the standalone HTTP readiness probe: %+v", container.ReadinessProbe)
 	}
 }

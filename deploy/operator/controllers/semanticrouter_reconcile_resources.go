@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"slices"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
@@ -110,14 +110,29 @@ func (r *SemanticRouterReconciler) reconcilePVC(ctx context.Context, sr *vllmv1a
 	return err
 }
 
-// standaloneUpgradeUsesLegacyImage reports whether switching the existing
-// Deployment to standalone mode would pass -gateway=standalone to a Router
-// image that was pinned before the flag existed. The Pod template is the
-// reliable signal: a running Pod started without the flag cannot accept it
-// after an Operator upgrade, and reusing the same pinned image guarantees the
-// replacement would crash too (issue #7485). Fresh installs and releases whose
-// image was updated alongside the mode change are unaffected.
-func standaloneUpgradeUsesLegacyImage(found *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) bool {
+// legacyRouterArgs reports whether the running Router container was started by
+// an Operator release that predates the -gateway flag. That release never
+// passed any -gateway argument (issue #7485), whereas a current image in
+// gateway-integration mode runs with -gateway=extproc. So "no -gateway= at all"
+// distinguishes an old image from a legitimate mode switch: removing an
+// existingRef from a current image must switch to standalone args and probes.
+func legacyRouterArgs(args []string) bool {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-gateway=") || strings.HasPrefix(arg, "--gateway=") {
+			return false
+		}
+	}
+	return true
+}
+
+// deferLegacyPodSpec reports whether the pinned image is a pre-standalone
+// Router that cannot accept the new Pod template. It keeps the whole running
+// Pod spec — not just the args — because the old Pod also carried the Envoy
+// sidecar and gRPC/TCP probes; applying standalone HTTP probes on 8801 to a
+// legacy image would keep the rollout stalled even with the old args (issue
+// #7485). Only the identity fields the reconciler manages (replicas and pod
+// annotations) are applied afterwards.
+func deferLegacyPodSpec(found *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) bool {
 	if gatewayMode != GatewayModeStandalone || sr.Spec.Image.Repository == "" {
 		return false
 	}
@@ -129,17 +144,7 @@ func standaloneUpgradeUsesLegacyImage(found *appsv1.Deployment, sr *vllmv1alpha1
 	if old.Image != image {
 		return false // image changed together with the mode: assume compatible
 	}
-	return !slices.Contains(old.Args, "-gateway=standalone")
-}
-
-// preserveLegacyGatewayArgs keeps the running Pod's args when a pinned legacy
-// image cannot serve standalone mode yet, so the existing Pod stays ready and
-// the managed Service keeps its inference endpoint until the image is updated.
-func preserveLegacyGatewayArgs(desired, found *appsv1.Deployment) {
-	if len(desired.Spec.Template.Spec.Containers) == 0 || len(found.Spec.Template.Spec.Containers) == 0 {
-		return
-	}
-	desired.Spec.Template.Spec.Containers[0].Args = slices.Clone(found.Spec.Template.Spec.Containers[0].Args)
+	return legacyRouterArgs(old.Args)
 }
 
 func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
@@ -165,13 +170,14 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 		return err
 	}
 
-	// A pinned image that predates -gateway=standalone cannot start the
-	// replacement Pod. Keep the old args so the running Pod stays ready and the
-	// Service keeps its inference endpoint until the image is updated.
-	if standaloneUpgradeUsesLegacyImage(found, sr, gatewayMode) {
-		preserveLegacyGatewayArgs(deployment, found)
+	// A pinned image that predates -gateway=standalone cannot run the new Pod
+	// template. Keep the running Pod spec — args, the Envoy sidecar, and the
+	// gRPC/TCP probes — so the Pod stays ready and the Service keeps its
+	// inference endpoint until spec.image is updated.
+	if deferLegacyPodSpec(found, sr, gatewayMode) {
+		deployment.Spec.Template.Spec = *found.Spec.Template.Spec.DeepCopy()
 		log.FromContext(ctx).Info(
-			"Deferring standalone gateway args for a pinned legacy image; update spec.image to complete the migration",
+			"Deferring standalone Pod template for a pinned legacy image; update spec.image to complete the migration",
 			"image", semanticRouterImage(sr))
 	}
 
