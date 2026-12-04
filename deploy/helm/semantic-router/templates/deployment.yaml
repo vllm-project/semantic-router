@@ -52,6 +52,15 @@
 {{- end -}}
 {{- end }}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
+{{- if not $standalone -}}
+{{- $grpcTargetPort := toString .Values.service.grpc.targetPort -}}
+{{- range .Values.args -}}
+{{- $arg := toString . -}}
+{{- if and (regexMatch "^--?port(=|$)" $arg) (ne (regexReplaceAll "^--?port=" $arg "") $grpcTargetPort) -}}
+{{- fail (printf "args set %s, but the Router's ext_proc port must match service.grpc.targetPort (%s): remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $arg $grpcTargetPort) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
 {{- $tlsSecret := dig "tls" "secretName" "" (.Values.gateway | default (dict)) -}}
 {{- $extprocGRPCTLS := and (not $standalone) (eq (include "semantic-router.extprocGRPCTLS" .) "true") -}}
 {{- $listeners := list -}}
@@ -118,6 +127,10 @@ spec:
           # Every listener binds all of the pod's addresses; the Service decides
           # who reaches it.
           - -listener-address=0.0.0.0
+          {{- else }}
+          # The Router binds ext_proc on -port, so the Services and probes that
+          # follow service.grpc.targetPort reach a port it listens on.
+          - -port={{ .Values.service.grpc.targetPort }}
           {{- end }}
           {{- with .Values.args }}
           {{- toYaml . | nindent 10 }}
