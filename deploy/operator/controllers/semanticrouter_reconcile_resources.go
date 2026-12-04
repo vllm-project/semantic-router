@@ -429,13 +429,7 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Message:            "No replicas are ready",
 			})
 			if rollout := deploymentDeadlineExceeded(deployment); rollout != nil {
-				meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-					ObservedGeneration: sr.Generation,
-					Type:               typeProgressingSemanticRouter,
-					Status:             rollout.status,
-					Reason:             rollout.reason,
-					Message:            rollout.message,
-				})
+				setProgressingCondition(sr, rollout)
 			} else {
 				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
 			}
@@ -449,13 +443,7 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 					message: fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
 				}
 			}
-			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-				ObservedGeneration: sr.Generation,
-				Type:               typeProgressingSemanticRouter,
-				Status:             rollout.status,
-				Reason:             rollout.reason,
-				Message:            rollout.message,
-			})
+			setProgressingCondition(sr, rollout)
 		} else {
 			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
 				ObservedGeneration: sr.Generation,
@@ -469,13 +457,7 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 			// true, but the current generation has not rolled out yet.
 			if rollout := deploymentRolloutState(deployment); rollout != nil {
 				sr.Status.Phase = "Progressing"
-				meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-					ObservedGeneration: sr.Generation,
-					Type:               typeProgressingSemanticRouter,
-					Status:             rollout.status,
-					Reason:             rollout.reason,
-					Message:            rollout.message,
-				})
+				setProgressingCondition(sr, rollout)
 			} else {
 				sr.Status.Phase = "Running"
 				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
@@ -532,7 +514,13 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 	return nil
 }
 
+// deploymentDeadlineExceeded returns the Deployment's ProgressDeadlineExceeded
+// condition, unless it predates a spec the Deployment controller has not yet
+// observed.
 func deploymentDeadlineExceeded(deployment *appsv1.Deployment) *deploymentRollout {
+	if deployment.Generation > deployment.Status.ObservedGeneration {
+		return nil
+	}
 	for _, c := range deployment.Status.Conditions {
 		if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" {
 			return &deploymentRollout{
@@ -543,6 +531,16 @@ func deploymentDeadlineExceeded(deployment *appsv1.Deployment) *deploymentRollou
 		}
 	}
 	return nil
+}
+
+func setProgressingCondition(sr *vllmv1alpha1.SemanticRouter, rollout *deploymentRollout) {
+	meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+		ObservedGeneration: sr.Generation,
+		Type:               typeProgressingSemanticRouter,
+		Status:             rollout.status,
+		Reason:             rollout.reason,
+		Message:            rollout.message,
+	})
 }
 
 func (r *SemanticRouterReconciler) finalizeSemanticRouter(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
