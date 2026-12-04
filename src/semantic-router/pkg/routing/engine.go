@@ -62,6 +62,10 @@ type Call struct {
 	// this call, lowest first: the decision's, then a request-graph step's.
 	// Each merges over the ones before it; none keeps the provider model's.
 	Reliability []*Reliability
+	// ResponseStartDeadline bounds the wait for a response to commit, across
+	// retries. A zero deadline leaves the call's existing timeouts in effect.
+	// The accepted response body keeps its own timeouts.
+	ResponseStartDeadline time.Time
 }
 
 // Budget bounds the work for one request.
