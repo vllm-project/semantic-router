@@ -155,6 +155,12 @@ Chat Completions 和 Responses 后端仍按客户端发送的原样收到 `store
 
 Responses 客户端仍可以与 Chat Completions 或 Messages 后端一起使用 `previous_response_id`。Router 检索并物化保留的历史，移除 Router 拥有的对象控制，然后按所选后端格式编码无状态请求。存储输入开头的 developer 和 system 项作为首部指令重放，位于当前请求的顶层 `instructions` 之后。当前输入接在历史之后，其中的 developer 和 system 项保留在对话中的位置。之前请求的顶层 `instructions` 不会沿用。
 
+续接必须使用创建 Response 时的同一入口别名，`store: false` 的请求也遵守此规则。共享 recipe 或密钥的两个别名各自拥有独立的历史。直接向模型发起的请求可以通过同一个模型名续接。客户端要求跳过处理时，Router 也会检查历史归属。
+
+读取 Response、列出输入项和删除操作都按创建别名的当前策略鉴权。移除别名后，原有记录仍按 TTL 到期，访问会返回 `401`。如果在记录过期前重新声明该别名，则可按新策略访问。严格路由模式不影响对象访问。历史缺失或过期返回 `404`，存储不可用返回服务端错误。
+
+Router 将创建来源保存在现有 JSON 记录中。旧版本写入的记录没有来源，仅在所有入口均公开时可访问。回滚到旧版本会恢复旧的访问行为，旧程序重写记录时还可能丢弃来源字段。公开配置将在后续步骤开放 `entrypoints[].client_auth`。
+
 Router 不保存 Conversations 对象，既无法加载会话中的项，也无法把响应加入会话。指定 `conversation`
 的请求（无论是 ID 还是对象）在到达任何后端之前就会以 `400` `unsupported_conversation` 失败，
 `param` 为 `"conversation"`；`conversation: null` 表示未指定会话。请改用 `previous_response_id`
@@ -320,7 +326,7 @@ vLLM 等模型服务器会把输出格式（Chat 的 `response_format`、Respons
 - **失败。** 第二次调用失败时，客户端收到后端的错误及其状态码；没有后端应答时收到 `503`（超时为 `504`）。流式请求在流的错误事件中收到该错误。第一次回答不会代为发送，因为它不符合格式。
 - **超时。** 第二次调用的上限是决策和模型的 `reliability` 所设 `total_timeout` 或 `per_try_timeout` 中最短的一个，未设置时为 300 秒，并且始终受请求自身截止时间约束。在 Envoy 之后，ext_proc 的 `message_timeout` 也会限制它。
 
-所有后端格式都会进行这两次调用，包括本身已允许在输出格式之外调用工具的 API。尽管第一次调用不带格式，`x-vsr-warnings` 仍会报告格式发往后端时的损失，例如发往 Messages 时的 `output_format.name`。后端无法承载的格式会在任何调用之前被拒绝，与不带工具时相同。
+所有后端格式都会进行这两次调用，包括本身已允许在输出格式之外调用工具的 API，但 OpenAI 自己的 Responses API（`api.openai.com`、`chatgpt.com` 和 Azure OpenAI）除外：该 API 只让最终回答遵守格式，且其 ChatGPT 登录会拒绝非流式调用，因此它在一次调用中同时收到工具和格式。尽管第一次调用不带格式，`x-vsr-warnings` 仍会报告格式发往后端时的损失，例如发往 Messages 时的 `output_format.name`。后端无法承载的格式会在任何调用之前被拒绝，与不带工具时相同。
 
 以下请求仍以一次调用携带格式：`tool_choice: none`、没有工具、多个候选（`n` 大于 1）、回退候选、Looper 决策，以及传输由外部网关负责的仅元数据模型。
 

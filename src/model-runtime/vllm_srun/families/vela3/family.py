@@ -7,7 +7,9 @@ shape of the package's own System One answers. The family reimplements the
 package's runtime (``vela3_encoder.py``, ``vela3_schema.py``); it never imports
 it. The span and router passes reuse the Vela 2.0 0.3B layout, which the
 package copies verbatim: marker sequences, truncation order, windows, word
-units and the span decoder.
+units and the span decoder. A vela3-fast-vision package (``vela3v-encoder/1``)
+answers Choice and Noul decisions over a state and up to three images; this
+module only dispatches it to ``vision_model``.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from ..vela2.request import Plan as PartsPlan
 from ..vela3_answers import Answerer
 from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item
 from ..vela3_shared import PRESETS, decision_state, layout, text, tokens
+from . import vision_model
 from .network import Networks
 from .package import (
     BACKBONE_FILE,
@@ -129,15 +132,12 @@ class Vela3Family(ModelFamily):
         )
 
     def verify(self, package: PackageRef) -> VerifiedPackage:
-        if member_of_vision(package.root) is not None:
-            raise PackageError(
-                f"{package.repo_id or package.root.name}: the {VELA3V_ENCODER} image"
-                " package is recognized, but the image serving path is not implemented"
-            )
         known = builtin.lookup(package.repo_id) if package.repo_id else None
         pinned = (
             known if known is not None and known.revision == package.revision else None
         )
+        if member_of_vision(package.root) is not None:
+            return vision_model.verify(self, package, pinned)
         details = verify(package.root, dict(pinned.files) if pinned else None)
         if pinned and details.model_sha256 != pinned.model_sha256:
             raise PackageError(
@@ -161,6 +161,8 @@ class Vela3Family(ModelFamily):
         )
 
     def describe(self, package: VerifiedPackage) -> ModelSpec:
+        if "vision" in package.details:
+            return vision_model.describe(package)
         details: Vela3Package = package.details["package"]
         backbone = BackboneSpec(
             model_type="ultrabert",
@@ -195,7 +197,9 @@ class Vela3Family(ModelFamily):
 
     def load(
         self, package: VerifiedPackage, spec: ModelSpec, engine_model: EngineModel
-    ) -> Vela3Model:
+    ) -> Vela3Model | vision_model.Vela3VModel:
+        if "vision" in package.details:
+            return vision_model.load(self, package, engine_model)
         details: Vela3Package = package.details["package"]
         networks = Networks(details, engine_model)
         parameters = engine_model.parameter_count() + networks.parameters()
@@ -239,6 +243,8 @@ class Vela3Family(ModelFamily):
         return Vela3Model(info, engine_model, details, networks, router, scan)
 
     def golden(self, package: VerifiedPackage) -> list[dict[str, Any]]:
+        if "vision" in package.details:
+            return vision_model.golden(package)
         return builtin.golden(
             package.model_sha256,
             "decisions",

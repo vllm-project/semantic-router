@@ -135,6 +135,62 @@ class TestK8sBackend:
 
         assert cluster_mutation.call_count == 0
 
+    @pytest.mark.parametrize(
+        ("startup_timeout", "expected_helm_timeout"),
+        [(None, "3600s"), (7200, "7200s")],
+    )
+    def test_deploy_passes_helm_timeout(
+        self, monkeypatch, tmp_path, startup_timeout, expected_helm_timeout
+    ):
+        config = tmp_path / "config.yaml"
+        config.write_text("version: v0.5\n", encoding="utf-8")
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.chart_dir = str(tmp_path)
+        backend.release_name = "sr"
+        backend.profile = None
+
+        monkeypatch.setattr(backend, "_require_tool", lambda _name: None)
+        monkeypatch.setattr("cli.k8s_backend.print_vllm_logo", lambda: None)
+        monkeypatch.setattr("cli.k8s_backend.load_profile_values", lambda *_a: None)
+        monkeypatch.setattr(
+            "cli.k8s_backend.translate_config_to_helm_values", lambda *_a, **_kw: {}
+        )
+        monkeypatch.setattr(backend, "_ensure_namespace", lambda: None)
+        monkeypatch.setattr(backend, "_current_release_env_secret_refs", set)
+        monkeypatch.setattr(backend, "_list_managed_env_secrets", lambda: [])
+        monkeypatch.setattr(backend, "_verify_committed_env_secret", lambda *_a: None)
+        monkeypatch.setattr(
+            backend, "_cleanup_obsolete_env_secrets", lambda **_kw: None
+        )
+        monkeypatch.setattr(backend, "_wait_for_pods", lambda *_a: None)
+        monkeypatch.setattr(backend, "_log_k8s_summary", lambda *_a: None)
+
+        captured_cmds: list[list[str]] = []
+        monkeypatch.setattr(backend, "_run", captured_cmds.append)
+
+        backend.deploy(config_file=str(config), startup_timeout=startup_timeout)
+
+        assert len(captured_cmds) == 1
+        cmd = captured_cmds[0]
+        timeout_idx = cmd.index("--timeout")
+        assert cmd[timeout_idx + 1] == expected_helm_timeout
+
+    def test_deploy_rejects_invalid_startup_timeout(self, monkeypatch, tmp_path):
+        config = tmp_path / "config.yaml"
+        config.write_text("version: v0.5\n", encoding="utf-8")
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.chart_dir = str(tmp_path)
+        backend.release_name = "sr"
+        backend.profile = None
+
+        monkeypatch.setattr(backend, "_require_tool", lambda _name: None)
+        with pytest.raises(ValueError, match="startup timeout"):
+            backend.deploy(config_file=str(config), startup_timeout=0)
+
     @pytest.mark.parametrize("env_field", ["env", "extraEnv"])
     def test_sensitive_profile_env_fails_before_cluster_mutation(
         self, monkeypatch, tmp_path, env_field
@@ -586,6 +642,78 @@ class TestCLITargetRouting:
         runner.invoke(main, ["stop", "--target", "k8s"])
 
         assert built and built[0] == "kubernetes"
+
+    @staticmethod
+    def _kubectl_logs_argv(monkeypatch, arguments: list[str]) -> list[str]:
+        calls: list[list[str]] = []
+
+        def run(cmd, **_kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+        monkeypatch.setattr(subprocess, "run", run)
+
+        result = CliRunner().invoke(
+            main, ["logs", "router", "--target", "kubernetes", *arguments]
+        )
+
+        assert result.exit_code == 0, result.output
+        (argv,) = calls
+        return argv
+
+    def test_logs_follow_passes_the_stream_limit_to_kubectl(self, monkeypatch):
+        # Six Router Pods are one stream more than kubectl follows (#7709).
+        argv = self._kubectl_logs_argv(
+            monkeypatch, ["--namespace", "sr", "--follow", "--max-log-requests", "6"]
+        )
+
+        assert argv == [
+            "kubectl",
+            "logs",
+            "-l",
+            "app.kubernetes.io/instance=semantic-router,"
+            "app.kubernetes.io/component=router",
+            "--namespace",
+            "sr",
+            "--all-containers",
+            "--tail=200",
+            "--follow",
+            "--max-log-requests=6",
+        ]
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [["--follow"], ["--max-log-requests", "6"]],
+        ids=["follow-without-a-limit", "limit-without-follow"],
+    )
+    def test_logs_leave_the_kubectl_stream_limit_alone(self, monkeypatch, arguments):
+        argv = self._kubectl_logs_argv(monkeypatch, arguments)
+
+        assert not [arg for arg in argv if arg.startswith("--max-log-requests")]
+
+    def test_logs_reject_a_stream_limit_below_one(self):
+        result = CliRunner().invoke(
+            main,
+            ["logs", "router", "--target", "kubernetes", "--max-log-requests", "0"],
+        )
+
+        assert result.exit_code == 2
+        assert "Invalid value for '--max-log-requests'" in result.output
+
+    def test_docker_logs_accept_the_stream_limit(self, monkeypatch):
+        shown = []
+        monkeypatch.setattr(
+            "cli.container_backend.show_logs",
+            lambda service, follow=False: shown.append((service, follow)),
+        )
+
+        result = CliRunner().invoke(
+            main, ["logs", "router", "--follow", "--max-log-requests", "6"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert shown == [("router", True)]
 
     def test_k8s_runtime_mode_flags_reach_backend(self, monkeypatch, tmp_path):
         captured = {}

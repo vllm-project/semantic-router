@@ -79,6 +79,10 @@ log_info "Testing the Router's writable data directory..."
 python3 -m unittest discover -s deploy/helm -p test_data_volume.py -v
 echo ""
 
+log_info "Testing the Router's model PVC rollout strategy..."
+python3 -m unittest discover -s deploy/helm -p test_model_claim_rollout.py -v
+echo ""
+
 log_info "Testing the Router pod's grace period and lifecycle hooks..."
 python3 -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
 echo ""
@@ -240,6 +244,10 @@ echo ""
 
 log_info "Testing the bundled Responses API Redis address..."
 python3 -m unittest discover -s deploy/helm -p test_response_api_redis.py -v
+echo ""
+
+log_info "Testing Service names stay within 63 characters..."
+python3 -m unittest discover -s deploy/helm -p test_service_names.py -v
 echo ""
 
 log_info "Testing custom workspace models mount rendering..."
