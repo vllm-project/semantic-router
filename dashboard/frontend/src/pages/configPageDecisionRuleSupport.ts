@@ -2,6 +2,8 @@
 // predicate, on_error}, a group {operator: AND | OR | NOT, conditions}, or an
 // empty tree, which matches every request.
 
+import { formatSignalRef } from '@/lib/dslMutations'
+
 export type RuleNode = Record<string, unknown>
 export type GroupOperator = 'AND' | 'OR' | 'NOT'
 
@@ -23,22 +25,17 @@ export function isEmptyNode(node: RuleNode): boolean {
   return Object.keys(node).filter((key) => key !== 'on_unknown').length === 0
 }
 
-function quoted(value: unknown): string {
-  return JSON.stringify(String(value ?? ''))
-}
-
 /** The rule tree as the DSL writes it, for summaries and the read-only view. */
 export function ruleExpression(node: unknown): string {
   if (!isRecord(node) || isEmptyNode(node)) return 'always'
   const operator = operatorOf(node)
   if (!operator) {
-    const parts = [quoted(node.name)]
-    if (node.label) parts.push(`label: ${quoted(node.label)}`)
-    const bounds = isRecord(node.predicate) ? Object.entries(node.predicate) : []
-    if (bounds.length)
-      parts.push(`predicate: {${bounds.map(([key, value]) => `${key}: ${value}`).join(', ')}}`)
-    if (node.on_error) parts.push(`on_error: ${quoted(node.on_error)}`)
-    return `${node.type || '?'}(${parts.join(', ')})`
+    const { type, name, ...fields } = node
+    // These belong to the rule tree, not to the signal inside WHEN.
+    delete fields.on_unknown
+    delete fields.operator
+    delete fields.conditions
+    return formatSignalRef(String(type || '?'), String(name ?? ''), fields)
   }
   const children = childrenOf(node)
   if (operator === 'NOT') {

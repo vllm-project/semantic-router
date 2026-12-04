@@ -277,5 +277,6 @@ func multiFactorSLOValue(slo *config.MultiFactorSLOConfig) ObjectValue {
 	setFloatValue(fields, "max_ttft_ms", slo.MaxTTFTMs)
 	setFloatValue(fields, "max_cost_per_1m", slo.MaxCostPer1M)
 	setIntValue(fields, "max_inflight", slo.MaxInflight)
+	setFloatValue(fields, "max_estimated_cost", slo.MaxEstimatedCost)
 	return ObjectValue{Fields: fields}
 }
