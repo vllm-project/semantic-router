@@ -111,16 +111,16 @@ func TestRebuildDropsTheSeriesOfARemovedEndpoint(t *testing.T) {
 
 func TestRebuildKeepsTheSeriesOfAnEndpointANewerSetStillHas(t *testing.T) {
 	specs := endpointSpecs("a", "b")
-	first := newSet(t, Options{}, clusterOf("readded", specs...))
-	second := newSet(t, Options{Previous: first}, clusterOf("readded", specs[0]))
-	newSet(t, Options{Previous: second}, clusterOf("readded", specs...))
+	first := newSet(t, Options{}, clusterOf("recreated", specs...))
+	second := newSet(t, Options{Previous: first}, clusterOf("recreated", specs[0]))
+	newSet(t, Options{Previous: second}, clusterOf("recreated", specs...))
 
-	readded := prometheus.Labels{"cluster": "readded", "endpoint": "b"}
+	recreated := prometheus.Labels{"cluster": "recreated", "endpoint": "b"}
 	for _, set := range []*Set{first, second} {
 		if err := set.Close(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if !hasSeries(t, metrics.UpstreamEndpointHealthy, readded) {
+		if !hasSeries(t, metrics.UpstreamEndpointHealthy, recreated) {
 			t.Fatal("an endpoint the newest Set serves lost its series when an older Set closed")
 		}
 	}
