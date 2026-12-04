@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import shutil
 import subprocess
 import tempfile
@@ -204,7 +205,7 @@ class ResponseAPIRedisTest(unittest.TestCase):
         # a client certificate and key would only fail once it tries to connect.
         partial = {"tls_enabled": True, "tls_cert_path": "/etc/redis-tls/tls.crt"}
         for case in (
-            values({"tls": {"enabled": True}}),
+            {**values({"tls": {"enabled": True}}), "response-api-redis": BUNDLED_TLS},
             values({"host": "redis.shared.svc", "tls": {"enabled": True}}),
             {**values(), "response-api-redis": BUNDLED_TLS},
             {
@@ -219,13 +220,42 @@ class ResponseAPIRedisTest(unittest.TestCase):
                 response_api(case)
 
     def test_tls_with_router_tls_settings_renders(self):
-        redis = response_api(
-            values({"tls": {"enabled": True}}, {"redis": dict(ROUTER_TLS)})
-        )["redis"]
-        self.assertEqual(redis["address"], BUNDLED_ADDRESS)
-        for key, value in ROUTER_TLS.items():
-            self.assertEqual(redis[key], value)
-        self.assert_router_accepts(redis)
+        for case, address in (
+            (
+                {
+                    **values(response_api_config={"redis": dict(ROUTER_TLS)}),
+                    "response-api-redis": BUNDLED_TLS,
+                },
+                BUNDLED_ADDRESS,
+            ),
+            (
+                values(
+                    {"host": "redis.shared.svc", "tls": {"enabled": True}},
+                    {"redis": dict(ROUTER_TLS)},
+                ),
+                "redis.shared.svc:6379",
+            ),
+        ):
+            with self.subTest(case=case):
+                redis = response_api(case)["redis"]
+                self.assertEqual(redis["address"], address)
+                for key, value in ROUTER_TLS.items():
+                    self.assertEqual(redis[key], value)
+                self.assert_router_accepts(redis)
+
+    def test_router_tls_against_a_plaintext_bundled_redis_fails(self):
+        # Only the subchart's own tls.enabled turns on TLS in the bundled Redis;
+        # a Router TLS config against it would fail every connection.
+        for case in (
+            values({"tls": {"enabled": True}}, {"redis": dict(ROUTER_TLS)}),
+            values({"tls": {"enabled": True}}),
+            values(response_api_config={"redis": dict(ROUTER_TLS)}),
+        ):
+            with (
+                self.subTest(case=case),
+                self.assertRaisesRegex(AssertionError, "TLS settings disagree"),
+            ):
+                response_api(case)
 
     def test_bundled_tls_is_ignored_for_an_external_host(self):
         case = {
@@ -241,40 +271,60 @@ class ResponseAPIRedisTest(unittest.TestCase):
         archive = bundled_redis_chart()
         if archive is None:
             self.skipTest("chart dependencies are not fetched (helm dependency build)")
+        statefulset_template = (
+            "charts/response-api-redis/templates/master/application.yaml"
+        )
         with tempfile.TemporaryDirectory() as directory:
             chart = redis_only_chart(archive, Path(directory))
-            subchart = BUNDLED_TLS
-            with self.assertRaisesRegex(AssertionError, "no client TLS settings"):
-                response_api({**values(), "response-api-redis": subchart}, chart=chart)
-
-            case = {
-                **values(response_api_config={"redis": dict(ROUTER_TLS)}),
-                "response-api-redis": subchart,
-            }
-            statefulset = next(
-                doc
-                for doc in render(
-                    case,
-                    "charts/response-api-redis/templates/master/application.yaml",
-                    chart=chart,
-                )
-                if doc.get("kind") == "StatefulSet"
-            )
-            container = next(
-                c
-                for c in statefulset["spec"]["template"]["spec"]["containers"]
-                if c["name"] == "redis"
-            )
-            env = {e["name"]: e.get("value") for e in container["env"]}
-            self.assertEqual(env["REDIS_TLS_ENABLED"], "yes")
-            redis = response_api(case, chart=chart)["redis"]
-            self.assertEqual(
-                redis["address"],
-                f"{RELEASE}-response-api-redis-master:{env['REDIS_TLS_PORT']}",
-            )
-            for key, value in ROUTER_TLS.items():
-                self.assertEqual(redis[key], value)
-            self.assert_router_accepts(redis)
+            for redis_tls, dependency_tls, router_tls in itertools.product(
+                (False, True), repeat=3
+            ):
+                case = {
+                    **values(
+                        {"tls": {"enabled": dependency_tls}},
+                        {"redis": dict(ROUTER_TLS)} if router_tls else None,
+                    ),
+                    "response-api-redis": BUNDLED_TLS if redis_tls else {},
+                }
+                with self.subTest(
+                    redis_tls=redis_tls,
+                    dependency_tls=dependency_tls,
+                    router_tls=router_tls,
+                ):
+                    if redis_tls != router_tls or (dependency_tls and not redis_tls):
+                        # Neither the Router ConfigMap nor the Redis StatefulSet
+                        # renders when the two sides disagree.
+                        for template in (
+                            "templates/configmap.yaml",
+                            statefulset_template,
+                        ):
+                            with self.assertRaisesRegex(
+                                AssertionError,
+                                "TLS settings disagree|no client TLS settings",
+                            ):
+                                render(case, template, chart=chart)
+                        continue
+                    statefulset = next(
+                        doc
+                        for doc in render(case, statefulset_template, chart=chart)
+                        if doc.get("kind") == "StatefulSet"
+                    )
+                    container = next(
+                        c
+                        for c in statefulset["spec"]["template"]["spec"]["containers"]
+                        if c["name"] == "redis"
+                    )
+                    env = {e["name"]: e.get("value") for e in container["env"]}
+                    self.assertEqual(
+                        env["REDIS_TLS_ENABLED"], "yes" if redis_tls else "no"
+                    )
+                    port = env["REDIS_TLS_PORT"] if redis_tls else env["REDIS_PORT"]
+                    redis = response_api(case, chart=chart)["redis"]
+                    self.assertEqual(
+                        redis["address"], f"{RELEASE}-response-api-redis-master:{port}"
+                    )
+                    self.assertEqual(bool(redis.get("tls_enabled")), redis_tls)
+                    self.assert_router_accepts(redis)
 
     def test_an_explicit_endpoint_is_kept_as_written(self):
         for explicit in (
