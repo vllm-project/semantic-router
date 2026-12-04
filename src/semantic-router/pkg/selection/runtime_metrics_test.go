@@ -27,7 +27,38 @@ func runtimeSelector(models map[string]runtimemetrics.Model) *MultiFactorSelecto
 	cfg.RuntimeMetrics = metricsSourceFunc(func(context.Context) (runtimemetrics.Snapshot, error) {
 		return runtimemetrics.Snapshot{ObservedAt: time.Now(), Models: models}, nil
 	})
-	return NewMultiFactorSelector(cfg)
+	selector := NewMultiFactorSelector(cfg)
+	selector.getInflight = func(string) int { return 0 }
+	return selector
+}
+
+func TestRuntimeMetricsKeepsImmediateLocalFeedbackWithoutDoubleCounting(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"a": {HealthyReplicas: 2, Inflight: 8, Load: 4},
+		"b": {HealthyReplicas: 1, Inflight: 5, Load: 5},
+	})
+	localA := 6
+	s.getInflight = func(model string) int {
+		if model == "a" {
+			return localA
+		}
+		return 0
+	}
+	input := &SelectionContext{CandidateModels: candidates("a", "b")}
+	view, _, _, err := s.runtimeMetricsView(t.Context(), input)
+	if err != nil || view.getInflight("a") != 8 || view.getLoad("a") != 4 {
+		t.Fatalf("overlapping counters were added: %+v %v", view, err)
+	}
+	localA = 12
+	result, err := s.Select(t.Context(), input)
+	if err != nil || result.SelectedModel != "b" {
+		t.Fatalf("new arrivals were invisible between refreshes: %+v %v", result, err)
+	}
+	// A captured request view remains internally consistent while another
+	// request changes the process counter.
+	if view.getInflight("a") != 8 || view.getLoad("a") != 4 {
+		t.Fatal("local feedback changed an already captured selection view")
+	}
 }
 
 func TestRuntimeMetricsAdapterChangesSelectionThroughHTTP(t *testing.T) {

@@ -3,6 +3,7 @@ package selection
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -42,6 +43,12 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 			id = mapped
 		}
 		if model, ok := snapshot.Models[id]; ok && model.HealthyReplicas > 0 {
+			// Keep immediate feedback for this SR process between fleet refreshes.
+			// Local and fleet counters overlap, so summing would double-count.
+			// Their maximum is a lower bound on the combined outstanding demand.
+			local := s.getInflight(candidate.Model)
+			model.Inflight = max(model.Inflight, local)
+			model.Load = math.Max(model.Load, float64(local)/float64(model.HealthyReplicas))
 			models[candidate.Model] = model
 			filtered.CandidateModels = append(filtered.CandidateModels, candidate)
 		}

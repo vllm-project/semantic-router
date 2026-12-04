@@ -110,6 +110,11 @@ No prompts are sent to the metrics endpoint.
 The load factor uses in-flight requests on healthy regular replicas divided by
 their replica count. `slo.max_inflight` uses the fleet total, including active
 requests on unhealthy regular replicas, without replica normalization.
+Between refreshes, each count also respects SR's current local in-flight count
+as a lower bound: the selector takes the maximum, not the sum, of the two
+overlapping observations. This retains immediate feedback for new local
+requests without counting the same requests twice. It is not an exact union of
+all clients' requests; the next fleet refresh updates the external observation.
 Models absent from a successful observation, or with no healthy regular
 replica, are excluded even when `on_no_candidates` permits a fallback. Those
 models also remain excluded from subsequent candidate adaptation. Prefill and
