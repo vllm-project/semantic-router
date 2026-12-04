@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/ci"))
@@ -86,6 +87,109 @@ class EvaluateTests(unittest.TestCase):
             [commit("1", "one", "a/z.go"), commit("2", "two", "c/d.go"), commit("3", "no", "q.md")],
         )
         self.assertEqual([o.sha for o in verdict.overlaps], ["1", "2"])
+
+
+def run(created: str, started: str, name: str = "Pull Request", conclusion="success") -> dict:
+    return {
+        "name": name,
+        "created_at": created,
+        "run_started_at": started,
+        "conclusion": conclusion,
+    }
+
+
+class TestedAtTests(unittest.TestCase):
+    """The Gate tests the merge its event made; a re-run keeps that merge."""
+
+    def test_a_rerun_counts_from_the_original_event_not_the_rerun(self) -> None:
+        rerun = run("2026-12-02T14:35:00Z", "2026-12-03T19:37:14Z")
+        self.assertEqual(stale_base.tested_at([rerun]), "2026-12-02T14:35:00Z")
+
+    def test_the_latest_event_wins(self) -> None:
+        runs = [
+            run("2026-12-01T10:00:00Z", "2026-12-01T10:00:05Z"),
+            run("2026-12-02T10:00:00Z", "2026-12-02T10:00:05Z"),
+        ]
+        self.assertEqual(stale_base.tested_at(runs), "2026-12-02T10:00:00Z")
+
+    def test_a_cancelled_run_is_superseded_and_ignored(self) -> None:
+        runs = [
+            run("2026-12-01T10:00:00Z", "2026-12-01T10:00:05Z"),
+            run("2026-12-02T10:00:00Z", "2026-12-02T10:00:05Z", conclusion="cancelled"),
+        ]
+        self.assertEqual(stale_base.tested_at(runs), "2026-12-01T10:00:00Z")
+
+    def test_a_running_run_counts(self) -> None:
+        running = run("2026-12-02T10:00:00Z", "2026-12-02T10:00:05Z", conclusion=None)
+        self.assertEqual(stale_base.tested_at([running]), "2026-12-02T10:00:00Z")
+
+    def test_other_workflows_and_no_runs_give_no_time(self) -> None:
+        other = run("2026-12-02T10:00:00Z", "2026-12-02T10:00:05Z", name="Community")
+        self.assertIsNone(stale_base.tested_at([other]))
+        self.assertIsNone(stale_base.tested_at([]))
+
+    def test_main_commits_between_the_event_and_the_rerun_are_not_tested(self) -> None:
+        tested = stale_base.tested_at([run("2026-12-02T14:35:00Z", "2026-12-03T19:37:14Z")])
+        verdict = stale_base.evaluate(
+            PR, ["a/b.go"], tested, [commit("1", "landed between", "a/c.go")]
+        )
+        self.assertEqual(verdict.state, STALE)
+
+
+class TruncationTests(unittest.TestCase):
+    """An incomplete file list must never read as no overlap."""
+
+    def test_a_commit_with_more_files_than_the_api_lists_is_an_overlap(self) -> None:
+        big = stale_base.MainCommit("1", "sweep", ("x/y.md",), truncated=True)
+        verdict = stale_base.evaluate(PR, ["a/b.go"], STARTED, [big])
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(verdict.overlaps[0].units, (stale_base.TOO_MANY_FILES,))
+
+    def test_a_pr_with_more_files_than_the_api_lists_overlaps_every_commit(self) -> None:
+        verdict = stale_base.evaluate(
+            PR, ["a/b.go"], STARTED, [commit("1", "docs", "w/x.md")], pr_files_truncated=True
+        )
+        self.assertEqual(verdict.state, STALE)
+
+    def test_a_truncated_pr_with_no_main_commit_is_still_fresh(self) -> None:
+        verdict = stale_base.evaluate(PR, ["a/b.go"], STARTED, [], pr_files_truncated=True)
+        self.assertEqual(verdict.state, FRESH)
+
+    def test_the_prs_own_truncated_squash_commit_is_ignored(self) -> None:
+        own = stale_base.MainCommit("1", f"this PR (#{PR})", (), truncated=True)
+        self.assertEqual(stale_base.evaluate(PR, ["a/b.go"], STARTED, [own]).state, FRESH)
+
+
+class FetchTests(unittest.TestCase):
+    def test_every_page_of_a_commit_is_read(self) -> None:
+        pages = [
+            {"files": [{"filename": "a.md"}, {"filename": "b.md"}]},
+            {"files": [{"filename": "c.md"}]},
+        ]
+        item = {"sha": "s1", "commit": {"message": "subject\n\nbody"}}
+        with mock.patch.object(stale_base, "gh_pages", return_value=pages):
+            fetched = stale_base.fetch_commit("o/r", item)
+        self.assertEqual(fetched.files, ("a.md", "b.md", "c.md"))
+        self.assertEqual(fetched.subject, "subject")
+        self.assertFalse(fetched.truncated)
+
+    def test_a_commit_at_the_api_cap_is_marked_truncated(self) -> None:
+        page = {"files": [{"filename": f"f{i}"} for i in range(stale_base.API_FILE_CAP)]}
+        item = {"sha": "s1", "commit": {"message": "big"}}
+        with mock.patch.object(stale_base, "gh_pages", return_value=[page]):
+            self.assertTrue(stale_base.fetch_commit("o/r", item).truncated)
+
+    def test_a_rename_counts_the_path_it_left(self) -> None:
+        listed = [{"filename": "new/a.md", "previous_filename": "old/a.md"}, {"filename": "b.md"}]
+        with mock.patch.object(stale_base, "gh_pages", return_value=listed):
+            names, truncated = stale_base.fetch_pr_files("o/r", PR)
+        self.assertEqual(names, ["new/a.md", "old/a.md", "b.md"])
+        self.assertFalse(truncated)
+
+    def test_a_pr_at_the_api_cap_is_marked_truncated(self) -> None:
+        listed = [{"filename": f"f{i}"} for i in range(stale_base.API_FILE_CAP)]
+        with mock.patch.object(stale_base, "gh_pages", return_value=listed):
+            self.assertTrue(stale_base.fetch_pr_files("o/r", PR)[1])
 
 
 class ReportTests(unittest.TestCase):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tools/ci"))
 
 import dequeue_report  # noqa: E402
 import stale_base  # noqa: E402
+from manual_ci import GITHUB_ACTIONS_BOT_ID as ACTIONS_ID  # noqa: E402
 from manual_ci import MERGIFY_BOT_ID  # noqa: E402
 
 LEFT_AT = "2026-12-03T23:02:30.143969+00:00"
@@ -38,6 +40,11 @@ def body(state="dequeued", code=CODE, left_at=LEFT_AT) -> str:
         + json.dumps(payload)
         + "\n-*- Mergify Payload End -*-\n-->\n\n### Left the queue\n"
     )
+
+
+def actions_comment(text: str) -> dict:
+    """A comment the workflow itself posted (github-actions[bot])."""
+    return {"user": {"id": ACTIONS_ID, "login": "github-actions[bot]"}, "body": text}
 
 
 def event(**overrides) -> dict:
@@ -151,25 +158,40 @@ class CommentTests(unittest.TestCase):
 
     def test_the_marker_makes_a_second_report_a_no_op(self) -> None:
         text = dequeue_report.build_comment(CODE, LEFT_AT, None)
-        self.assertTrue(dequeue_report.already_reported(["other", text], LEFT_AT))
-        self.assertFalse(
-            dequeue_report.already_reported([text], "2026-12-04T00:00:00+00:00")
+        mine = actions_comment(text)
+        self.assertTrue(
+            dequeue_report.already_reported([actions_comment("other"), mine], LEFT_AT)
         )
+        self.assertFalse(
+            dequeue_report.already_reported([mine], "2026-12-04T00:00:00+00:00")
+        )
+
+    def test_a_person_pasting_the_marker_cannot_silence_the_report(self) -> None:
+        marker = dequeue_report.MARKER.format(left_at=LEFT_AT)
+        person = {"user": {"id": 5, "login": "someone"}, "body": marker}
+        spoof = {"user": {"id": 5, "login": "github-actions[bot]"}, "body": marker}
+        self.assertFalse(dequeue_report.already_reported([person, spoof], LEFT_AT))
 
 
 class MainTests(unittest.TestCase):
-    def run_main(self, payload_event: dict, *flags: str, existing=()) -> tuple[str, list]:
+    def run_main(
+        self, payload_event: dict, *flags: str, existing=(), collect=None, publish=None
+    ) -> tuple[str, list]:
         posted: list = []
+        collect = collect or mock.Mock(
+            return_value=("h" * 40, stale_base.Verdict(stale_base.FRESH))
+        )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "event.json"
             path.write_text(json.dumps(payload_event), encoding="utf-8")
             out = StringIO()
             with (
-                mock.patch.object(stale_base, "gh_pages", return_value=[{"body": b} for b in existing]),
-                mock.patch.object(stale_base, "collect", return_value=("h" * 40, stale_base.Verdict(stale_base.FRESH))),
-                mock.patch.object(stale_base, "publish_status"),
+                mock.patch.object(stale_base, "gh_pages", return_value=list(existing)),
+                mock.patch.object(stale_base, "collect", collect),
+                mock.patch.object(stale_base, "publish_status", publish or mock.Mock()),
                 mock.patch.object(dequeue_report, "post_comment", side_effect=lambda *a: posted.append(a)),
                 mock.patch("sys.stdout", out),
+                mock.patch("sys.stderr", StringIO()),
             ):
                 dequeue_report.main(["--event", str(path), "--repo", "o/r", *flags])
         return out.getvalue(), posted
@@ -187,9 +209,36 @@ class MainTests(unittest.TestCase):
 
     def test_with_post_a_repeated_edit_writes_nothing(self) -> None:
         marker = dequeue_report.MARKER.format(left_at=LEFT_AT)
-        out, posted = self.run_main(event(), "--post", existing=[marker])
+        out, posted = self.run_main(
+            event(), "--post", existing=[actions_comment(marker)]
+        )
         self.assertIn("already reported", out)
         self.assertEqual(posted, [])
+
+    def test_with_post_a_pasted_marker_does_not_stop_the_report(self) -> None:
+        marker = dequeue_report.MARKER.format(left_at=LEFT_AT)
+        pasted = {"user": {"id": 5, "login": "someone"}, "body": marker}
+        _, posted = self.run_main(event(), "--post", existing=[pasted])
+        self.assertEqual(len(posted), 1)
+
+    def test_a_failed_stale_base_read_still_posts_the_reason(self) -> None:
+        for error in (ValueError("bad json"), KeyError("head")):
+            _, posted = self.run_main(
+                event(), "--post", collect=mock.Mock(side_effect=error)
+            )
+            self.assertEqual(len(posted), 1)
+            self.assertIn("could not be computed", posted[0][2])
+
+    def test_a_failed_status_post_does_not_hide_the_computed_result(self) -> None:
+        stale = stale_base.Verdict(stale_base.STALE, (stale_base.Overlap("a" * 40, "s", ("p/",)),))
+        _, posted = self.run_main(
+            event(),
+            "--post",
+            collect=mock.Mock(return_value=("h" * 40, stale)),
+            publish=mock.Mock(side_effect=subprocess.CalledProcessError(1, "gh")),
+        )
+        self.assertEqual(len(posted), 1)
+        self.assertIn("**STALE**", posted[0][2])
 
     def test_a_forged_event_writes_nothing_even_with_post(self) -> None:
         forged = copy.deepcopy(event())

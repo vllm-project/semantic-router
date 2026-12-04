@@ -21,9 +21,10 @@ from pathlib import Path
 from typing import Any
 
 import stale_base
-from manual_ci import MERGIFY_BOT_ID
+from manual_ci import GITHUB_ACTIONS_BOT_ID, MERGIFY_BOT_ID
 
 MERGIFY_LOGIN = "mergify[bot]"
+ACTIONS_LOGIN = "github-actions[bot]"
 PAYLOAD = re.compile(
     r"-\*- Mergify Payload -\*-\s*(\{.*?\})\s*-\*- Mergify Payload End -\*-", re.S
 )
@@ -50,6 +51,8 @@ NEXT_STEP = {
     stale_base.PENDING: "Wait for PR Gate to start on the head commit, then run Stale Base.",
 }
 GH_TIMEOUT_SECONDS = 60
+# A failed read must not stop the report; the comment says the result is missing.
+API_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, KeyError, ValueError)
 
 
 def parse_payload(body: str) -> dict[str, Any] | None:
@@ -109,9 +112,22 @@ def build_comment(
     return "\n".join(lines) + "\n"
 
 
-def already_reported(comment_bodies: list[str], left_at: str) -> bool:
+def already_reported(comments: list[dict[str, Any]], left_at: str) -> bool:
+    """Count only reports the workflow itself posted.
+
+    left_at is public in Mergify's comment, so anyone could paste the marker to
+    silence the report; a comment by another account does not count.
+    """
     marker = MARKER.format(left_at=left_at)
-    return any(marker in body for body in comment_bodies)
+    for comment in comments:
+        author = comment.get("user") or {}
+        if (
+            author.get("id") == GITHUB_ACTIONS_BOT_ID
+            and author.get("login") == ACTIONS_LOGIN
+            and marker in (comment.get("body") or "")
+        ):
+            return True
+    return False
 
 
 def post_comment(repo: str, number: int, body: str) -> None:
@@ -157,15 +173,19 @@ def main(argv: list[str] | None = None) -> int:
     number = event["issue"]["number"]
     left_at = payload["left_at"]
     existing = stale_base.gh_pages(f"repos/{args.repo}/issues/{number}/comments?per_page=100")
-    if already_reported([c.get("body") or "" for c in existing], left_at):
+    if already_reported(existing, left_at):
         print("already reported for this left_at; nothing written")
         return 0
+    verdict = None
     try:
         head, verdict = stale_base.collect(args.repo, number)
-        stale_base.publish_status(args.repo, head, verdict)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, KeyError) as error:
+    except API_ERRORS as error:
         print(f"Stale Base unavailable: {type(error).__name__}", file=sys.stderr)
-        verdict = None
+    if verdict is not None:
+        try:
+            stale_base.publish_status(args.repo, head, verdict)
+        except API_ERRORS as error:
+            print(f"Stale Base status not posted: {type(error).__name__}", file=sys.stderr)
     post_comment(
         args.repo,
         number,
