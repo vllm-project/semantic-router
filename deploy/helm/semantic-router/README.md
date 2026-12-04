@@ -107,7 +107,7 @@ the locked chart dependencies.
 | dashboard.image.repository | string | `"ghcr.io/vllm-project/semantic-router/dashboard"` | Dashboard image repository |
 | dashboard.image.tag | string | `""` | Dashboard image tag (defaults to the chart appVersion) |
 | dashboard.managementApi.enabled | bool | `true` | Configure authenticated management access when the Dashboard is deployed. |
-| dashboard.managementApi.existingSecret | string | `""` | Existing Secret holding the Dashboard management token. Empty generates a release-scoped Secret. |
+| dashboard.managementApi.existingSecret | string | `""` | Existing Secret holding the Dashboard management token. Empty generates a release-scoped Secret. Must not name that chart-managed Secret; upgrades that do are rejected. |
 | dashboard.managementApi.existingSecretKey | string | `"token"` | Secret key holding the Dashboard management token. |
 | dashboard.jwtSecret | object | `{"existingSecret":"","existingSecretKey":"jwt-secret"}` | JWT signing secret for dashboard auth sessions. Point this at a Secret you manage (ideally an ExternalSecret) so the signing key is stable. If you leave it unset, the dashboard binary falls back to generating a random secret on every pod start, which invalidates all login sessions on each restart (rolling update, chart bump, or node move forces a re-login). A zero-config install still works (the random fallback is a valid signing key, you can log in and use the dashboard); you just lose existing sessions whenever the pod restarts, so leaving it unset is fine for demos but set this for any deployment where sessions need to survive restarts. |
 | dashboard.jwtSecret.existingSecret | string | `""` | Name of an existing Secret holding the JWT signing key. When set, the dashboard reads DASHBOARD_JWT_SECRET from it via secretKeyRef. When empty, no env is injected and the binary uses its per-start random fallback. |
@@ -419,7 +419,11 @@ TLS termination before sending management traffic over an untrusted network.
 Helm keeps the token in a release-scoped Kubernetes Secret and reuses it on a
 server-side upgrade. For render-only or GitOps deployments, set
 `dashboard.managementApi.existingSecret` to a Secret you manage. Its
-`existingSecretKey` must hold 64 lowercase hexadecimal characters. Restart the
+`existingSecretKey` must hold 64 lowercase hexadecimal characters. Use a name
+other than the chart-managed `<release>-dashboard-management`: an upgrade that
+points `existingSecret` at the Secret this release manages is rejected, because
+Helm would otherwise delete the Secret the Deployments still reference. To
+migrate, first copy the token to a Secret with a different name. Restart the
 Router and Dashboard after rotating an externally managed token. Remove any
 manual `VLLM_SR_DASHBOARD_RECIPE_TOKEN` entries from container environment
 overrides when switching to the chart-managed Secret. To supply the
