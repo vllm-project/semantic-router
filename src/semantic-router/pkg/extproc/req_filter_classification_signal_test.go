@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -158,6 +159,20 @@ func TestBuildCompressionConfigAppliesProfileAndOverrides(t *testing.T) {
 	assert.Equal(t, 0.7, cfg.PositionDepth)
 	assert.Equal(t, 0.2, cfg.TextRankWeight)
 	assert.Equal(t, 2, cfg.PreserveFirstN, "coding profile should apply when not explicitly overridden")
+}
+
+// The keyword and language signals read the compressed text, so text whose
+// every sentence is over max_tokens must not reach them as an empty string.
+func TestCompressSignalEvaluationTextKeepsTextWhenNoSentenceFits(t *testing.T) {
+	long := strings.Repeat("alpha beta gamma delta ", 50)
+	text := long + "first part ends here. " + long + "second part ends here."
+
+	compressed, _, _ := compressSignalEvaluationText(text, &config.PromptCompressionConfig{
+		Enabled:   true,
+		MaxTokens: 50,
+	})
+
+	assert.Equal(t, text, compressed)
 }
 
 func TestApplySignalResultsPreservesUnscoredPolicyMatch(t *testing.T) {

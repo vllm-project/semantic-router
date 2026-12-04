@@ -241,6 +241,21 @@ func TestCompressSingleSentence(t *testing.T) {
 	}
 }
 
+func TestCompressKeepsTextWhenNoSentenceFits(t *testing.T) {
+	long := strings.Repeat("alpha beta gamma delta ", 50)
+	text := long + "first part ends here. " + long + "second part ends here."
+	result := Compress(text, DefaultConfig(50))
+	// Like a single long sentence, text whose every sentence is over the
+	// budget is returned whole instead of as an empty string.
+	if result.Compressed != text || result.Ratio != 1.0 {
+		t.Fatalf("Compressed=%q Ratio=%.2f kept=%v; want the original text with ratio 1",
+			result.Compressed, result.Ratio, result.KeptIndices)
+	}
+	if result.CompressedTokens != result.OriginalTokens {
+		t.Errorf("CompressedTokens=%d, want OriginalTokens=%d", result.CompressedTokens, result.OriginalTokens)
+	}
+}
+
 func TestCompressReducesTokenCount(t *testing.T) {
 	// Build a long prompt with 10 sentences
 	sentences := []string{
