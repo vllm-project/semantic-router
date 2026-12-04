@@ -1,7 +1,7 @@
 name: Stale Base
 
-# Run by a Merger before a bypass merge. The merge queue already tests a PR on
-# current main; a bypass merge does not, so this reports whether main changed
+# Run by a Merger before a manual merge. The merge queue already tests a PR on
+# current main; a manual merge does not, so this reports whether main changed
 # files the PR touches after its PR Gate run started. It is not a required
 # check and is not part of the queue conditions.
 on:

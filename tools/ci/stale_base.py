@@ -4,7 +4,7 @@
 The PR Gate run tests the PR merged onto main as of the run's start. A main
 commit that lands afterwards and touches the PR's files or Go packages was
 never tested together with the PR. The merge queue covers this by testing on
-a draft pull request built on current main; a bypass merge does not.
+a draft pull request built on current main; a manual merge does not.
 
 A Go file overlaps by package (its directory); any other file overlaps by path.
 """
