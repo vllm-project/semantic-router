@@ -18,6 +18,22 @@ from cli.utils import get_logger
 
 log = get_logger(__name__)
 
+_REQUIRED_PARTITION_FIELDS: tuple[tuple[str, str], ...] = (
+    ("recipe", "--recipe"),
+    ("request_model", "--request-model"),
+    ("selected_model", "--selected-model"),
+    ("protocol", "--protocol"),
+)
+_ALL_PARTITION_FIELDS: tuple[tuple[str, str], ...] = (
+    ("recipe", "--recipe"),
+    ("decision", "--decision"),
+    ("request_model", "--request-model"),
+    ("selected_model", "--selected-model"),
+    ("protocol", "--protocol"),
+    ("namespace", "--namespace"),
+    ("epoch", "--epoch"),
+)
+
 
 def _build_selector(
     *,
@@ -28,61 +44,114 @@ def _build_selector(
     protocol: str | None = None,
     namespace: str | None = None,
     epoch: str | None = None,
+    require_partition: bool = False,
 ) -> dict[str, Any] | None:
-    partition: dict[str, str] = {}
-    if recipe:
-        partition["recipe"] = recipe
-    if decision:
-        partition["decision"] = decision
-    if request_model:
-        partition["request_model"] = request_model
-    if selected_model:
-        partition["selected_model"] = selected_model
-    if protocol:
-        partition["protocol"] = protocol
-    if namespace:
-        partition["namespace"] = namespace
-    if epoch:
-        partition["epoch"] = epoch
+    raw_values: dict[str, str | None] = {
+        "recipe": recipe,
+        "decision": decision,
+        "request_model": request_model,
+        "selected_model": selected_model,
+        "protocol": protocol,
+        "namespace": namespace,
+        "epoch": epoch,
+    }
 
-    selector: dict[str, Any] = {}
-    if partition:
-        selector["partition"] = partition
-    if epoch:
-        selector["epoch"] = epoch
-    return selector or None
+    for key, flag in _ALL_PARTITION_FIELDS:
+        value = raw_values[key]
+        if value is not None and not value.strip():
+            raise click.UsageError(f"{flag} must not be empty.")
+
+    if not require_partition and not any(
+        value is not None for value in raw_values.values()
+    ):
+        return None
+
+    missing = [
+        flag for key, flag in _REQUIRED_PARTITION_FIELDS if raw_values[key] is None
+    ]
+    if missing:
+        raise click.UsageError(
+            "Exact partition key required (the Router does not match partial filters). "
+            f"Missing: {', '.join(missing)}. "
+            "Pass --recipe, --request-model, --selected-model, and --protocol "
+            "(plus --decision, --namespace, and --epoch when set on that partition), "
+            "or run `flush` without partition flags to advance the global epoch."
+        )
+
+    partition = {
+        key: value.strip() for key, value in raw_values.items() if value is not None
+    }
+    return {"partition": partition}
+
+
+def _format_invalidation_counts(payload: dict[str, Any]) -> tuple[str, str]:
+    if payload.get("count_unknown") is True:
+        return "unknown", "unknown"
+    return (
+        str(payload.get("matched_estimate", 0)),
+        str(payload.get("deleted", 0)),
+    )
 
 
 def _is_interactive() -> bool:
     return hasattr(sys.stdin, "isatty") and sys.stdin.isatty()
 
 
+def _connection_options(command=None, *, timeout: float = 15.0):
+    def decorate(command):
+        command = click.option(
+            "--json",
+            "output_json",
+            is_flag=True,
+            help="Print the raw JSON response payload.",
+        )(command)
+        command = click.option(
+            "--token-env", default="VSR_MGMT_TOKEN", show_default=True
+        )(command)
+        command = click.option(
+            "--timeout", type=float, default=timeout, show_default=True
+        )(command)
+        return click.option(
+            "--endpoint",
+            default=None,
+            help="Router management origin or /api/v1 root.",
+        )(command)
+
+    return decorate(command) if command is not None else decorate
+
+
 def _selector_options(func):
     options = [
+        click.option("--recipe", default=None, help="Exact partition recipe name."),
         click.option(
-            "--recipe", default=None, help="Scope operation to a recipe partition."
-        ),
-        click.option(
-            "--decision", default=None, help="Scope operation to a decision partition."
+            "--decision",
+            default=None,
+            help="Exact partition decision name when matched (optional).",
         ),
         click.option(
             "--request-model",
             default=None,
-            help="Scope operation to an incoming requested model.",
+            help="Exact partition incoming requested model.",
         ),
         click.option(
             "--selected-model",
             default=None,
-            help="Scope operation to a routed target model.",
+            help="Exact partition routed target model.",
         ),
-        click.option("--protocol", default=None, help="Scope operation to a protocol."),
+        click.option(
+            "--protocol",
+            default=None,
+            help="Exact partition wire protocol and mode (e.g. openai.chat.v1:body).",
+        ),
         click.option(
             "--namespace",
             default=None,
-            help="Scope operation to a partition namespace.",
+            help="Exact partition namespace hash when scoped (optional).",
         ),
         click.option(
-            "--epoch", default=None, help="Scope operation to a partition epoch."
+            "--epoch",
+            default=None,
+            help="Exact partition revision/guard epoch when set (optional).",
         ),
     ]
     for opt in reversed(options):
@@ -96,19 +165,7 @@ def response_cache_group() -> None:
 
 
 @response_cache_group.command("capabilities")
-@click.option(
-    "--endpoint",
-    default=None,
-    help="Router management origin or /api/v1 root.",
-)
-@click.option("--timeout", type=float, default=15.0, show_default=True)
-@click.option("--token-env", default="VSR_MGMT_TOKEN", show_default=True)
-@click.option(
-    "--json",
-    "output_json",
-    is_flag=True,
-    help="Print the raw JSON response payload.",
-)
+@_connection_options
 @exit_with_logged_error(log)
 def response_cache_capabilities(
     endpoint: str | None,
@@ -144,19 +201,7 @@ def response_cache_capabilities(
 
 
 @response_cache_group.command("stats")
-@click.option(
-    "--endpoint",
-    default=None,
-    help="Router management origin or /api/v1 root.",
-)
-@click.option("--timeout", type=float, default=15.0, show_default=True)
-@click.option("--token-env", default="VSR_MGMT_TOKEN", show_default=True)
-@click.option(
-    "--json",
-    "output_json",
-    is_flag=True,
-    help="Print the raw JSON response payload.",
-)
+@_connection_options
 @exit_with_logged_error(log)
 def response_cache_stats(
     endpoint: str | None,
@@ -189,24 +234,14 @@ def response_cache_stats(
             ("L1 entries", str(payload.get("l1_entries", 0))),
             ("Singleflight waiters", str(payload.get("singleflight_waiters", 0))),
             ("Invalidation count", str(payload.get("invalidation_count", 0))),
+            ("Stale miss count", str(payload.get("stale_miss_count", 0))),
+            ("Fail-open count", str(payload.get("fail_open_count", 0))),
         ]
     )
 
 
 @response_cache_group.command("health")
-@click.option(
-    "--endpoint",
-    default=None,
-    help="Router management origin or /api/v1 root.",
-)
-@click.option("--timeout", type=float, default=15.0, show_default=True)
-@click.option("--token-env", default="VSR_MGMT_TOKEN", show_default=True)
-@click.option(
-    "--json",
-    "output_json",
-    is_flag=True,
-    help="Print the raw JSON response payload.",
-)
+@_connection_options
 @exit_with_logged_error(log)
 def response_cache_health(
     endpoint: str | None,
@@ -247,19 +282,7 @@ def response_cache_health(
     help="Confirm flush without interactive prompt.",
 )
 @_selector_options
-@click.option(
-    "--endpoint",
-    default=None,
-    help="Router management origin or /api/v1 root.",
-)
-@click.option("--timeout", type=float, default=30.0, show_default=True)
-@click.option("--token-env", default="VSR_MGMT_TOKEN", show_default=True)
-@click.option(
-    "--json",
-    "output_json",
-    is_flag=True,
-    help="Print the raw JSON response payload.",
-)
+@_connection_options(timeout=30.0)
 @exit_with_logged_error(log)
 def response_cache_flush(
     confirmed: bool,
@@ -275,18 +298,15 @@ def response_cache_flush(
     token_env: str,
     output_json: bool,
 ) -> None:
-    """Advance response-cache epoch or flush scoped cache entries."""
+    """Advance the global response-cache epoch or one exact partition epoch.
 
-    if not confirmed:
-        if not _is_interactive():
-            raise click.ClickException(
-                "Confirmation required. Run with --yes in non-interactive environments."
-            )
-        if not click.confirm("Are you sure you want to flush the response cache?"):
-            echo("Aborted.")
-            return
+    Omit all partition flags to advance the global epoch. To target one
+    partition, pass the exact partition key (--recipe, --request-model,
+    --selected-model, and --protocol, plus --decision, --namespace, and
+    --epoch when set on that partition); the Router does not match partial
+    filters.
+    """
 
-    client = RouterManagementClient(endpoint, timeout=timeout, token_env=token_env)
     selector = _build_selector(
         recipe=recipe,
         decision=decision,
@@ -295,20 +315,35 @@ def response_cache_flush(
         protocol=protocol,
         namespace=namespace,
         epoch=epoch,
+        require_partition=False,
     )
+
+    if not confirmed:
+        if not _is_interactive():
+            raise click.ClickException(
+                "Confirmation required. Run with --yes in non-interactive environments."
+            )
+        prompt = (
+            "Are you sure you want to advance the global response-cache epoch "
+            "(flushing all partitions)?"
+            if selector is None
+            else "Are you sure you want to flush this exact response-cache partition?"
+        )
+        click.confirm(prompt, abort=True, err=True)
+
+    client = RouterManagementClient(endpoint, timeout=timeout, token_env=token_env)
     data = client.flush_response_cache(selector=selector).payload
     if output_json:
         click.echo(json.dumps(data, indent=2, sort_keys=True))
         return
 
     payload = data if isinstance(data, dict) else {}
-    deleted = payload.get("deleted", 0)
-    matched = payload.get("matched_estimate", 0)
+    matched, deleted = _format_invalidation_counts(payload)
     success("Response cache flushed")
     fields(
         [
-            ("Deleted", str(deleted)),
-            ("Matched estimate", str(matched)),
+            ("Deleted", deleted),
+            ("Matched estimate", matched),
         ]
     )
 
@@ -321,19 +356,7 @@ def response_cache_flush(
     help="Execute invalidation (default is dry-run mode for safety).",
 )
 @_selector_options
-@click.option(
-    "--endpoint",
-    default=None,
-    help="Router management origin or /api/v1 root.",
-)
-@click.option("--timeout", type=float, default=30.0, show_default=True)
-@click.option("--token-env", default="VSR_MGMT_TOKEN", show_default=True)
-@click.option(
-    "--json",
-    "output_json",
-    is_flag=True,
-    help="Print the raw JSON response payload.",
-)
+@_connection_options(timeout=30.0)
 @exit_with_logged_error(log)
 def response_cache_invalidate(
     execute: bool,
@@ -349,9 +372,13 @@ def response_cache_invalidate(
     token_env: str,
     output_json: bool,
 ) -> None:
-    """Dry-run or invalidate scoped response-cache partitions."""
+    """Dry-run or invalidate one exact response-cache partition.
 
-    client = RouterManagementClient(endpoint, timeout=timeout, token_env=token_env)
+    The Router advances the epoch for an exact partition key, not a partial
+    filter. Pass --recipe, --request-model, --selected-model, and --protocol
+    (plus --decision, --namespace, and --epoch when set on that partition).
+    """
+
     selector = _build_selector(
         recipe=recipe,
         decision=decision,
@@ -360,7 +387,9 @@ def response_cache_invalidate(
         protocol=protocol,
         namespace=namespace,
         epoch=epoch,
+        require_partition=True,
     )
+    client = RouterManagementClient(endpoint, timeout=timeout, token_env=token_env)
     dry_run = not execute
     data = client.invalidate_response_cache(selector=selector, dry_run=dry_run).payload
     if output_json:
@@ -368,14 +397,13 @@ def response_cache_invalidate(
         return
 
     payload = data if isinstance(data, dict) else {}
-    matched = payload.get("matched_estimate", 0)
-    deleted = payload.get("deleted", 0)
+    matched, deleted = _format_invalidation_counts(payload)
     if dry_run:
         heading("Response cache invalidation (dry-run)")
         fields(
             [
-                ("Matched estimate", str(matched)),
-                ("Deleted", str(deleted)),
+                ("Matched estimate", matched),
+                ("Deleted", deleted),
             ]
         )
         echo("Pass --execute to perform actual invalidation.")
@@ -383,7 +411,7 @@ def response_cache_invalidate(
         success("Response cache invalidation completed")
         fields(
             [
-                ("Deleted", str(deleted)),
-                ("Matched estimate", str(matched)),
+                ("Deleted", deleted),
+                ("Matched estimate", matched),
             ]
         )

@@ -106,9 +106,9 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr storage`](#vllm-sr-storage) | Inspect Router storage or manage local storage credentials. |
 | [`vllm-sr storage response-cache`](#vllm-sr-storage-response-cache) | Inspect or manage the Router response cache. |
 | [`vllm-sr storage response-cache capabilities`](#vllm-sr-storage-response-cache-capabilities) | Get response cache backend capabilities. |
-| [`vllm-sr storage response-cache flush`](#vllm-sr-storage-response-cache-flush) | Advance response-cache epoch or flush scoped cache entries. |
+| [`vllm-sr storage response-cache flush`](#vllm-sr-storage-response-cache-flush) | Advance the global response-cache epoch or one exact partition epoch. |
 | [`vllm-sr storage response-cache health`](#vllm-sr-storage-response-cache-health) | Check response cache backend health. |
-| [`vllm-sr storage response-cache invalidate`](#vllm-sr-storage-response-cache-invalidate) | Dry-run or invalidate scoped response-cache partitions. |
+| [`vllm-sr storage response-cache invalidate`](#vllm-sr-storage-response-cache-invalidate) | Dry-run or invalidate one exact response-cache partition. |
 | [`vllm-sr storage response-cache stats`](#vllm-sr-storage-response-cache-stats) | Get response cache performance and usage statistics. |
 | [`vllm-sr storage rotate`](#vllm-sr-storage-rotate) | Replace this stack's storage credentials with freshly generated ones. |
 | [`vllm-sr storage vector-stores`](#vllm-sr-storage-vector-stores) | List vector stores known to the Router management API. |
@@ -1798,18 +1798,24 @@ Get response cache backend capabilities.
 Usage: vllm-sr storage response-cache flush [OPTIONS]
 ```
 
-Advance response-cache epoch or flush scoped cache entries.
+Advance the global response-cache epoch or one exact partition epoch.
+
+Omit all partition flags to advance the global epoch. To target one
+partition, pass the exact partition key (--recipe, --request-model,
+--selected-model, and --protocol, plus --decision, --namespace, and
+--epoch when set on that partition); the Router does not match partial
+filters.
 
 | Parameter | Description |
 | --- | --- |
 | `-y, --yes` | Confirm flush without interactive prompt. Default: false. |
-| `--recipe TEXT` | Scope operation to a recipe partition. |
-| `--decision TEXT` | Scope operation to a decision partition. |
-| `--request-model TEXT` | Scope operation to an incoming requested model. |
-| `--selected-model TEXT` | Scope operation to a routed target model. |
-| `--protocol TEXT` | Scope operation to a protocol. |
-| `--namespace TEXT` | Scope operation to a partition namespace. |
-| `--epoch TEXT` | Scope operation to a partition epoch. |
+| `--recipe TEXT` | Exact partition recipe name. |
+| `--decision TEXT` | Exact partition decision name when matched (optional). |
+| `--request-model TEXT` | Exact partition incoming requested model. |
+| `--selected-model TEXT` | Exact partition routed target model. |
+| `--protocol TEXT` | Exact partition wire protocol and mode (e.g. openai.chat.v1:body). |
+| `--namespace TEXT` | Exact partition namespace hash when scoped (optional). |
+| `--epoch TEXT` | Exact partition revision/guard epoch when set (optional). |
 | `--endpoint TEXT` | Router management origin or /api/v1 root. |
 | `--timeout FLOAT` | [default: 30.0] |
 | `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
@@ -1838,18 +1844,22 @@ Check response cache backend health.
 Usage: vllm-sr storage response-cache invalidate [OPTIONS]
 ```
 
-Dry-run or invalidate scoped response-cache partitions.
+Dry-run or invalidate one exact response-cache partition.
+
+The Router advances the epoch for an exact partition key, not a partial
+filter. Pass --recipe, --request-model, --selected-model, and --protocol
+(plus --decision, --namespace, and --epoch when set on that partition).
 
 | Parameter | Description |
 | --- | --- |
 | `--execute / --dry-run` | Execute invalidation (default is dry-run mode for safety).  [default: dry-run] |
-| `--recipe TEXT` | Scope operation to a recipe partition. |
-| `--decision TEXT` | Scope operation to a decision partition. |
-| `--request-model TEXT` | Scope operation to an incoming requested model. |
-| `--selected-model TEXT` | Scope operation to a routed target model. |
-| `--protocol TEXT` | Scope operation to a protocol. |
-| `--namespace TEXT` | Scope operation to a partition namespace. |
-| `--epoch TEXT` | Scope operation to a partition epoch. |
+| `--recipe TEXT` | Exact partition recipe name. |
+| `--decision TEXT` | Exact partition decision name when matched (optional). |
+| `--request-model TEXT` | Exact partition incoming requested model. |
+| `--selected-model TEXT` | Exact partition routed target model. |
+| `--protocol TEXT` | Exact partition wire protocol and mode (e.g. openai.chat.v1:body). |
+| `--namespace TEXT` | Exact partition namespace hash when scoped (optional). |
+| `--epoch TEXT` | Exact partition revision/guard epoch when set (optional). |
 | `--endpoint TEXT` | Router management origin or /api/v1 root. |
 | `--timeout FLOAT` | [default: 30.0] |
 | `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |

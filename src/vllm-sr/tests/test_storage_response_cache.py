@@ -13,9 +13,12 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import MagicMock
+from typing import Any
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -26,19 +29,15 @@ if str(PROJECT_ROOT) not in sys.path:
 main = importlib.import_module("cli.main").main
 management_client = importlib.import_module("cli.router_management_client")
 
-
-def _fake_response(status_code: int, json_body=None, text: str = "") -> MagicMock:
-    resp = MagicMock()
-    resp.status_code = status_code
-    resp.ok = 200 <= status_code < 400
-    resp.text = text
-    resp.headers = {}
-    if json_body is None:
-        resp.json.side_effect = ValueError("no json")
-    else:
-        resp.json.return_value = json_body
-    return resp
-
+_PARTITION_KEYS = (
+    "recipe",
+    "decision",
+    "request_model",
+    "selected_model",
+    "protocol",
+    "namespace",
+    "epoch",
+)
 
 _SAMPLE_CAPABILITIES = {
     "backend": "redis",
@@ -51,12 +50,7 @@ _SAMPLE_CAPABILITIES = {
     "shared": True,
     "consistency_model": "eventual",
 }
-
-_SAMPLE_HEALTH = {
-    "status": "healthy",
-    "capabilities": _SAMPLE_CAPABILITIES,
-}
-
+_SAMPLE_HEALTH = {"status": "healthy", "capabilities": _SAMPLE_CAPABILITIES}
 _SAMPLE_STATS = {
     "total_entries": 120,
     "hit_count": 48,
@@ -69,490 +63,559 @@ _SAMPLE_STATS = {
     "l1_entries": 60,
     "singleflight_waiters": 0,
     "invalidation_count": 3,
+    "stale_miss_count": 4,
+    "fail_open_count": 2,
+}
+_GET_SAMPLES = {
+    "/api/v1/storage/response-cache/capabilities": _SAMPLE_CAPABILITIES,
+    "/api/v1/storage/response-cache/stats": _SAMPLE_STATS,
+    "/api/v1/storage/response-cache/health": _SAMPLE_HEALTH,
+}
+
+_CORE_PARTITION = {
+    "recipe": "default",
+    "decision": "route",
+    "request_model": "vllm-sr/auto",
+    "selected_model": "qwen-2.5",
+    "protocol": "openai.chat.v1:body",
+}
+_FULL_PARTITION = {
+    "recipe": "code-fast",
+    "decision": "decision-1",
+    "request_model": "gpt-4o",
+    "selected_model": "qwen-2.5",
+    "protocol": "openai.chat.v1:body",
+    "namespace": "team-a",
+    "epoch": "v2",
 }
 
 
-def test_response_cache_registered_on_storage_help():
-    runner = CliRunner()
-    result = runner.invoke(main, ["storage", "--help"])
+def _partition_args(partition: dict[str, str]) -> list[str]:
+    return [
+        token
+        for key, value in partition.items()
+        for token in (f"--{key.replace('_', '-')}", value)
+    ]
 
-    assert result.exit_code == 0
-    assert "response-cache" in result.output
+
+_CORE_ARGS = _partition_args(_CORE_PARTITION)
+_FULL_ARGS = _partition_args(_FULL_PARTITION)
 
 
-def test_response_cache_capabilities_formatted(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    monkeypatch.setattr(
-        management_client.requests,
-        "request",
-        lambda *a, **k: _fake_response(200, _SAMPLE_CAPABILITIES),
+def _partition_key(partition: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(str(partition.get(key, "")) for key in _PARTITION_KEYS)
+
+
+def _invoke(mock_router: Any, *args: str, input_text: str | None = None) -> Any:
+    return CliRunner().invoke(
+        main,
+        ["storage", "response-cache", *args, "--endpoint", mock_router.base_url],
+        input=input_text,
     )
 
-    result = runner.invoke(main, ["storage", "response-cache", "capabilities"])
 
-    assert result.exit_code == 0
-    assert "Response cache capabilities" in result.output
-    assert "Backend" in result.output
-    assert "redis" in result.output
-    assert "Exact" in result.output
-    assert "true" in result.output
-    assert "Semantic" in result.output
-    assert "Per-entry TTL" in result.output
-    assert "Stats" in result.output
-    assert "Invalidate" in result.output
-    assert "Flush" in result.output
-    assert "Shared" in result.output
-    assert "Consistency model" in result.output
-    assert "eventual" in result.output
+@pytest.fixture()
+def mock_router():
+    """In-process mocked Router management HTTP server with exact-partition epochs."""
+    lock = threading.Lock()
+    state: dict[str, Any] = {
+        "global_epoch": 0,
+        "partition_epochs": {},
+        "entries": {},
+        "requests": [],
+        "forced_error": None,
+        "count_unknown": True,
+        "fixed_counts": (0, 0),
+    }
 
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
 
-def test_response_cache_capabilities_json(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    monkeypatch.setattr(
-        management_client.requests,
-        "request",
-        lambda *a, **k: _fake_response(200, _SAMPLE_CAPABILITIES),
+        def _send_json(self, status: int, body: dict[str, Any]) -> None:
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _record(self, method: str, body: dict[str, Any] | None) -> bool:
+            with lock:
+                state["requests"].append(
+                    {
+                        "method": method,
+                        "path": self.path,
+                        "headers": dict(self.headers),
+                        "json": body,
+                    }
+                )
+                forced = state["forced_error"]
+            if forced is not None:
+                self._send_json(forced[0], forced[1])
+                return True
+            return False
+
+        def do_GET(self) -> None:
+            if not self._record("GET", None):
+                self._send_json(200, _GET_SAMPLES[self.path])
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = (
+                json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+            )
+            if self._record("POST", payload):
+                return
+
+            partition = (payload.get("selector") or {}).get("partition")
+            is_invalidate = self.path.endswith("/invalidate")
+            dry_run = bool(payload.get("dry_run", True)) if is_invalidate else False
+
+            with lock:
+                if not dry_run:
+                    if partition is None:
+                        state["global_epoch"] += 1
+                    else:
+                        pkey = _partition_key(partition)
+                        state["partition_epochs"][pkey] = (
+                            state["partition_epochs"].get(pkey, 0) + 1
+                        )
+                matched, deleted = state["fixed_counts"]
+                count_unknown = state["count_unknown"]
+
+            resp: dict[str, Any] = {
+                "dry_run": dry_run,
+                "matched_estimate": matched,
+                "deleted": 0 if dry_run else deleted,
+            }
+            if count_unknown:
+                resp["count_unknown"] = True
+            self._send_json(200, resp)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    host, port = server.server_address
+    server.base_url = f"http://{host}:{port}"
+    server.state = state
+
+    def _entry_key(partition: dict[str, Any], fingerprint: str) -> tuple[Any, ...]:
+        pkey = _partition_key(partition)
+        return (
+            pkey,
+            state["global_epoch"],
+            state["partition_epochs"].get(pkey, 0),
+            fingerprint,
+        )
+
+    def _store(partition: dict[str, Any], fingerprint: str, body: str) -> None:
+        with lock:
+            state["entries"][_entry_key(partition, fingerprint)] = body
+
+    def _lookup(partition: dict[str, Any], fingerprint: str) -> str | None:
+        with lock:
+            return state["entries"].get(_entry_key(partition, fingerprint))
+
+    server.store = _store
+    server.lookup = _lookup
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
     )
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
-    result = runner.invoke(
-        main, ["storage", "response-cache", "capabilities", "--json"]
-    )
+
+def test_response_cache_help_and_exact_partition_docs():
+    runner = CliRunner()
+    storage_help = runner.invoke(main, ["storage", "--help"])
+    assert storage_help.exit_code == 0
+    assert "response-cache" in storage_help.output
+
+    for subcommand in ("invalidate", "flush"):
+        result = runner.invoke(
+            main, ["storage", "response-cache", subcommand, "--help"]
+        )
+        assert result.exit_code == 0
+        assert "exact partition key" in result.output
+        assert "openai.chat.v1:body" in result.output
+
+
+@pytest.mark.parametrize(
+    ("subcommand", "expected_snippets"),
+    [
+        (
+            "capabilities",
+            [
+                "Response cache capabilities",
+                "Backend            redis",
+                "Exact              true",
+                "Semantic           true",
+                "Per-entry TTL      true",
+                "Consistency model  eventual",
+            ],
+        ),
+        (
+            "stats",
+            [
+                "Response cache statistics",
+                "Total entries         120",
+                "Hit count             48",
+                "Miss count            52",
+                "Hit ratio             0.48",
+                "Exact hit count       32",
+                "Semantic hit count    16",
+                "L1 hit count          20",
+                "L2 hit count          28",
+                "L1 entries            60",
+                "Singleflight waiters  0",
+                "Invalidation count    3",
+                "Stale miss count      4",
+                "Fail-open count       2",
+            ],
+        ),
+        (
+            "health",
+            [
+                "Response cache health",
+                "Status   healthy",
+                "Backend  redis",
+            ],
+        ),
+    ],
+)
+def test_response_cache_get_formatted(
+    mock_router: Any, subcommand: str, expected_snippets: list[str]
+):
+    result = _invoke(mock_router, subcommand)
 
     assert result.exit_code == 0
-    parsed = json.loads(result.output)
-    assert parsed["backend"] == "redis"
-    assert parsed["exact"] is True
-    assert parsed["semantic"] is True
-    assert parsed["per_entry_ttl"] is True
-    assert parsed["stats"] is True
-    assert parsed["invalidate"] is True
-    assert parsed["flush"] is True
-    assert parsed["shared"] is True
-    assert parsed["consistency_model"] == "eventual"
+    for snippet in expected_snippets:
+        assert snippet in result.output
 
 
-def test_response_cache_stats_formatted(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    monkeypatch.setattr(
-        management_client.requests,
-        "request",
-        lambda *a, **k: _fake_response(200, _SAMPLE_STATS),
-    )
-
-    result = runner.invoke(main, ["storage", "response-cache", "stats"])
+@pytest.mark.parametrize(
+    ("subcommand", "expected"),
+    [
+        ("capabilities", _SAMPLE_CAPABILITIES),
+        ("stats", _SAMPLE_STATS),
+        ("health", _SAMPLE_HEALTH),
+    ],
+)
+def test_response_cache_get_json(
+    mock_router: Any, subcommand: str, expected: dict[str, Any]
+):
+    result = _invoke(mock_router, subcommand, "--json")
 
     assert result.exit_code == 0
-    assert "Response cache statistics" in result.output
-    assert "Total entries" in result.output
-    assert "120" in result.output
-    assert "Hit count" in result.output
-    assert "48" in result.output
-    assert "Miss count" in result.output
-    assert "52" in result.output
-    assert "Hit ratio" in result.output
-    assert "0.48" in result.output
-    assert "Exact hit count" in result.output
-    assert "32" in result.output
-    assert "Semantic hit count" in result.output
-    assert "16" in result.output
-    assert "L1 hit count" in result.output
-    assert "20" in result.output
-    assert "L2 hit count" in result.output
-    assert "28" in result.output
-    assert "L1 entries" in result.output
-    assert "60" in result.output
-    assert "Singleflight waiters" in result.output
-    assert "0" in result.output
-    assert "Invalidation count" in result.output
-    assert "3" in result.output
+    assert json.loads(result.output) == expected
 
 
-def test_response_cache_stats_json(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    monkeypatch.setattr(
-        management_client.requests,
-        "request",
-        lambda *a, **k: _fake_response(200, _SAMPLE_STATS),
-    )
+@pytest.mark.parametrize(
+    ("args", "count_unknown", "fixed_counts", "expected_lines", "expected_payload"),
+    [
+        (
+            ["flush", "--yes"],
+            True,
+            (0, 0),
+            [
+                "Response cache flushed",
+                "Deleted           unknown",
+                "Matched estimate  unknown",
+            ],
+            {"confirm": "flush response cache"},
+        ),
+        (
+            ["flush", "--yes"],
+            False,
+            (15, 15),
+            [
+                "Response cache flushed",
+                "Deleted           15",
+                "Matched estimate  15",
+            ],
+            {"confirm": "flush response cache"},
+        ),
+        (
+            ["invalidate", *_CORE_ARGS],
+            True,
+            (0, 0),
+            [
+                "Response cache invalidation (dry-run)",
+                "Matched estimate  unknown",
+                "Deleted           unknown",
+                "Pass --execute to perform actual invalidation.",
+            ],
+            {"dry_run": True, "selector": {"partition": _CORE_PARTITION}},
+        ),
+        (
+            ["invalidate", "--execute", *_CORE_ARGS],
+            True,
+            (0, 0),
+            [
+                "Response cache invalidation completed",
+                "Deleted           unknown",
+                "Matched estimate  unknown",
+            ],
+            {"dry_run": False, "selector": {"partition": _CORE_PARTITION}},
+        ),
+        (
+            ["invalidate", "--execute", *_CORE_ARGS],
+            False,
+            (10, 10),
+            [
+                "Response cache invalidation completed",
+                "Deleted           10",
+                "Matched estimate  10",
+            ],
+            {"dry_run": False, "selector": {"partition": _CORE_PARTITION}},
+        ),
+    ],
+)
+def test_response_cache_mutation_counts_display(
+    mock_router: Any,
+    args: list[str],
+    count_unknown: bool,
+    fixed_counts: tuple[int, int],
+    expected_lines: list[str],
+    expected_payload: dict[str, Any],
+):
+    mock_router.state["count_unknown"] = count_unknown
+    mock_router.state["fixed_counts"] = fixed_counts
 
-    result = runner.invoke(main, ["storage", "response-cache", "stats", "--json"])
-
-    assert result.exit_code == 0
-    parsed = json.loads(result.output)
-    assert parsed["total_entries"] == 120
-    assert parsed["hit_ratio"] == 0.48
-
-
-def test_response_cache_health_formatted(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    monkeypatch.setattr(
-        management_client.requests,
-        "request",
-        lambda *a, **k: _fake_response(200, _SAMPLE_HEALTH),
-    )
-
-    result = runner.invoke(main, ["storage", "response-cache", "health"])
-
-    assert result.exit_code == 0
-    assert "Response cache health" in result.output
-    assert "Status" in result.output
-    assert "healthy" in result.output
-    assert "Backend" in result.output
-    assert "redis" in result.output
-
-
-def test_response_cache_health_json(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    monkeypatch.setattr(
-        management_client.requests,
-        "request",
-        lambda *a, **k: _fake_response(200, _SAMPLE_HEALTH),
-    )
-
-    result = runner.invoke(main, ["storage", "response-cache", "health", "--json"])
-
-    assert result.exit_code == 0
-    parsed = json.loads(result.output)
-    assert parsed["status"] == "healthy"
-    assert parsed["capabilities"]["backend"] == "redis"
-
-
-def test_response_cache_flush_with_yes(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    flush_result = {"deleted": 15, "matched_estimate": 15}
-    request_mock = MagicMock(return_value=_fake_response(200, flush_result))
-    monkeypatch.setattr(management_client.requests, "request", request_mock)
-
-    result = runner.invoke(main, ["storage", "response-cache", "flush", "--yes"])
+    result = _invoke(mock_router, *args)
 
     assert result.exit_code == 0
-    assert "Response cache flushed" in result.output
-    assert "Deleted" in result.output
-    assert "15" in result.output
-    assert request_mock.call_args.kwargs["json"] == {"confirm": "flush response cache"}
+    for line in expected_lines:
+        assert line in result.output
+    assert len(mock_router.state["requests"]) == 1
+    assert mock_router.state["requests"][0]["json"] == expected_payload
 
 
-def test_response_cache_flush_interactive_confirm(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    flush_result = {"deleted": 8, "matched_estimate": 8}
-    request_mock = MagicMock(return_value=_fake_response(200, flush_result))
-    monkeypatch.setattr(management_client.requests, "request", request_mock)
+@pytest.mark.parametrize(
+    ("args", "expected_dry_run", "expected_selector"),
+    [
+        (["flush", "--yes", "--json"], False, None),
+        (["invalidate", *_FULL_ARGS, "--json"], True, {"partition": _FULL_PARTITION}),
+    ],
+)
+def test_response_cache_mutation_json_preserves_raw_response(
+    mock_router: Any,
+    args: list[str],
+    expected_dry_run: bool,
+    expected_selector: dict[str, Any] | None,
+):
+    result = _invoke(mock_router, *args)
+
+    assert result.exit_code == 0
+    assert json.loads(result.output) == {
+        "dry_run": expected_dry_run,
+        "matched_estimate": 0,
+        "deleted": 0,
+        "count_unknown": True,
+    }
+    assert mock_router.state["requests"][0]["json"].get("selector") == expected_selector
+
+
+@pytest.mark.parametrize(
+    ("extra_args", "expected_prompt"),
+    [
+        ([], "global response-cache epoch"),
+        (_CORE_ARGS, "exact response-cache partition"),
+    ],
+)
+def test_response_cache_flush_interactive_confirm_keeps_json_stdout_clean(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_router: Any,
+    extra_args: list[str],
+    expected_prompt: str,
+):
     monkeypatch.setattr("cli.commands.response_cache._is_interactive", lambda: True)
 
-    result = runner.invoke(main, ["storage", "response-cache", "flush"], input="y\n")
+    result = _invoke(mock_router, "flush", *extra_args, "--json", input_text="y\n")
 
     assert result.exit_code == 0
-    assert "Response cache flushed" in result.output
-    assert request_mock.call_args.kwargs["json"] == {"confirm": "flush response cache"}
+    assert expected_prompt in result.stderr
+    assert json.loads(result.stdout)["count_unknown"] is True
+    assert len(mock_router.state["requests"]) == 1
 
 
-def test_response_cache_flush_interactive_abort(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
+@pytest.mark.parametrize("input_text", ["n\n", ""])
+def test_response_cache_flush_interactive_abort(
+    monkeypatch: pytest.MonkeyPatch, mock_router: Any, input_text: str
+):
     monkeypatch.setattr("cli.commands.response_cache._is_interactive", lambda: True)
 
-    result = runner.invoke(main, ["storage", "response-cache", "flush"], input="n\n")
+    result = _invoke(mock_router, "flush", "--json", input_text=input_text)
 
-    assert result.exit_code == 0
-    assert "Aborted." in result.output
+    assert result.exit_code == 1
+    assert "Aborted!" in result.stderr
+    assert "Error:" not in result.stderr
+    assert result.stdout == ""
+    assert mock_router.state["requests"] == []
 
 
-def test_response_cache_flush_non_tty_abort():
-    runner = CliRunner()
-    result = runner.invoke(main, ["storage", "response-cache", "flush"])
+def test_response_cache_flush_non_tty_abort(mock_router: Any):
+    result = _invoke(mock_router, "flush")
 
     assert result.exit_code != 0
     assert (
         "Confirmation required. Run with --yes in non-interactive environments."
         in result.output
     )
+    assert mock_router.state["requests"] == []
 
 
-def test_response_cache_flush_with_partition_filters(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    runner = CliRunner()
-    flush_result = {"deleted": 5, "matched_estimate": 5}
-    request_mock = MagicMock(return_value=_fake_response(200, flush_result))
-    monkeypatch.setattr(management_client.requests, "request", request_mock)
-
-    result = runner.invoke(
-        main,
-        [
-            "storage",
-            "response-cache",
-            "flush",
-            "--yes",
-            "--recipe",
-            "code-fast",
-            "--decision",
-            "decision-1",
-            "--request-model",
-            "gpt-4o",
-            "--selected-model",
-            "qwen-2.5",
-            "--protocol",
-            "openai",
-            "--namespace",
-            "team-a",
-            "--epoch",
-            "v2",
-        ],
-    )
-
-    assert result.exit_code == 0
-    payload = request_mock.call_args.kwargs["json"]
-    assert payload["confirm"] == "flush response cache"
-    assert payload["selector"]["partition"] == {
-        "recipe": "code-fast",
-        "decision": "decision-1",
-        "request_model": "gpt-4o",
-        "selected_model": "qwen-2.5",
-        "protocol": "openai",
-        "namespace": "team-a",
-        "epoch": "v2",
-    }
-    assert payload["selector"]["epoch"] == "v2"
-
-
-def test_response_cache_flush_json(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    flush_result = {"deleted": 5, "matched_estimate": 5}
-    request_mock = MagicMock(return_value=_fake_response(200, flush_result))
-    monkeypatch.setattr(management_client.requests, "request", request_mock)
-
-    result = runner.invoke(
-        main, ["storage", "response-cache", "flush", "--yes", "--json"]
-    )
-
-    assert result.exit_code == 0
-    parsed = json.loads(result.output)
-    assert parsed["deleted"] == 5
-    assert parsed["matched_estimate"] == 5
-
-
-def test_response_cache_invalidate_dry_run_by_default(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    runner = CliRunner()
-    invalidation_result = {
-        "dry_run": True,
-        "matched_estimate": 10,
-        "deleted": 0,
-    }
-    request_mock = MagicMock(return_value=_fake_response(200, invalidation_result))
-    monkeypatch.setattr(management_client.requests, "request", request_mock)
-
-    result = runner.invoke(
-        main,
-        [
-            "storage",
-            "response-cache",
-            "invalidate",
-            "--recipe",
-            "default",
-        ],
-    )
-
-    assert result.exit_code == 0
-    assert "Response cache invalidation (dry-run)" in result.output
-    assert "Matched estimate" in result.output
-    assert "10" in result.output
-    assert "Deleted" in result.output
-    assert "0" in result.output
-    assert "Pass --execute to perform actual invalidation." in result.output
-    payload = request_mock.call_args.kwargs["json"]
-    assert payload["dry_run"] is True
-    assert payload["selector"]["partition"] == {"recipe": "default"}
-
-
-def test_response_cache_invalidate_execute(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    invalidation_result = {
-        "dry_run": False,
-        "matched_estimate": 10,
-        "deleted": 10,
-    }
-    request_mock = MagicMock(return_value=_fake_response(200, invalidation_result))
-    monkeypatch.setattr(management_client.requests, "request", request_mock)
-
-    result = runner.invoke(
-        main,
-        [
-            "storage",
-            "response-cache",
-            "invalidate",
-            "--execute",
-            "--recipe",
-            "default",
-        ],
-    )
-
-    assert result.exit_code == 0
-    assert "Response cache invalidation completed" in result.output
-    assert "Deleted" in result.output
-    assert "10" in result.output
-    payload = request_mock.call_args.kwargs["json"]
-    assert payload["dry_run"] is False
-
-
-def test_response_cache_invalidate_with_partition_filters(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    runner = CliRunner()
-    invalidation_result = {
-        "dry_run": True,
-        "matched_estimate": 3,
-        "deleted": 0,
-    }
-    request_mock = MagicMock(return_value=_fake_response(200, invalidation_result))
-    monkeypatch.setattr(management_client.requests, "request", request_mock)
-
-    result = runner.invoke(
-        main,
-        [
-            "storage",
-            "response-cache",
-            "invalidate",
-            "--recipe",
-            "code-fast",
-            "--decision",
-            "decision-1",
-            "--request-model",
-            "gpt-4o",
-            "--selected-model",
-            "qwen-2.5",
-            "--protocol",
-            "openai",
-            "--namespace",
-            "team-a",
-            "--epoch",
-            "v1",
-        ],
-    )
-
-    assert result.exit_code == 0
-    payload = request_mock.call_args.kwargs["json"]
-    assert payload["selector"]["partition"] == {
-        "recipe": "code-fast",
-        "decision": "decision-1",
-        "request_model": "gpt-4o",
-        "selected_model": "qwen-2.5",
-        "protocol": "openai",
-        "namespace": "team-a",
-        "epoch": "v1",
-    }
-    assert payload["selector"]["epoch"] == "v1"
-
-
-def test_response_cache_invalidate_json(monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    invalidation_result = {
-        "dry_run": True,
-        "matched_estimate": 3,
-        "deleted": 0,
-    }
-    request_mock = MagicMock(return_value=_fake_response(200, invalidation_result))
-    monkeypatch.setattr(management_client.requests, "request", request_mock)
-
-    result = runner.invoke(
-        main,
-        [
-            "storage",
-            "response-cache",
-            "invalidate",
-            "--json",
-        ],
-    )
-
-    assert result.exit_code == 0
-    parsed = json.loads(result.output)
-    assert parsed["dry_run"] is True
-    assert parsed["matched_estimate"] == 3
-    assert parsed["deleted"] == 0
-
-
-def test_response_cache_reports_401_unauthorized(
-    caplog, monkeypatch: pytest.MonkeyPatch
-):
-    runner = CliRunner()
-    monkeypatch.setattr(
-        management_client.requests,
-        "request",
-        lambda *a, **k: _fake_response(
-            401,
-            json_body={"error": "UNAUTHORIZED", "message": "unauthorized access"},
+@pytest.mark.parametrize(
+    ("args", "expected_substring"),
+    [
+        (["flush", "--yes", "--recipe", ""], "--recipe must not be empty."),
+        (["flush", "--yes", "--recipe", "   "], "--recipe must not be empty."),
+        (
+            ["flush", "--yes", *_CORE_ARGS, "--namespace", ""],
+            "--namespace must not be empty.",
         ),
+        (
+            ["flush", "--yes", *_CORE_ARGS, "--epoch", "   "],
+            "--epoch must not be empty.",
+        ),
+        (["flush", "--recipe", ""], "--recipe must not be empty."),
+        (["flush", "--recipe", "code-fast"], "Exact partition key required"),
+        (["flush", "--yes", "--recipe", "code-fast"], "Exact partition key required"),
+        (["flush", "--yes", "--epoch", "v2"], "Exact partition key required"),
+        (["flush", "--yes", *_CORE_ARGS[:-2]], "--protocol"),
+        (["invalidate", "--recipe", ""], "--recipe must not be empty."),
+        (["invalidate", "--decision", ""], "--decision must not be empty."),
+        (
+            ["invalidate", *_CORE_ARGS, "--namespace", ""],
+            "--namespace must not be empty.",
+        ),
+        (["invalidate", "--execute"], "Exact partition key required"),
+        (
+            ["invalidate", "--execute", "--recipe", "code-fast"],
+            "Exact partition key required",
+        ),
+        (
+            ["invalidate", "--execute", "--decision", "decision-1"],
+            "Exact partition key required",
+        ),
+        (
+            ["invalidate", "--execute", "--namespace", "team-a"],
+            "Exact partition key required",
+        ),
+    ],
+)
+def test_response_cache_rejects_empty_and_incomplete_selectors_before_prompt_or_http(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_router: Any,
+    args: list[str],
+    expected_substring: str,
+):
+    def _fail_confirm(*a: Any, **k: Any) -> bool:
+        raise AssertionError("click.confirm should not be called on invalid selector")
+
+    monkeypatch.setattr("cli.commands.response_cache._is_interactive", lambda: True)
+    monkeypatch.setattr(click, "confirm", _fail_confirm)
+
+    result = _invoke(mock_router, *args)
+
+    assert result.exit_code != 0
+    assert expected_substring in result.output
+    assert "Confirmation required" not in result.output
+    assert mock_router.state["requests"] == []
+
+
+def test_populated_cache_entry_invalidation_and_flush_regression(mock_router: Any):
+    """Verify partial rejection, exact-partition invalidation/flush, and global flush."""
+    partition_a = _FULL_PARTITION
+    partition_b = {**_FULL_PARTITION, "decision": "decision-2"}
+    unscoped = _CORE_PARTITION
+    no_decision = {k: v for k, v in _CORE_PARTITION.items() if k != "decision"}
+
+    mock_router.store(partition_a, "fp-a", '{"answer":"from-a"}')
+    mock_router.store(partition_b, "fp-b", '{"answer":"from-b"}')
+    mock_router.store(unscoped, "fp-u", '{"answer":"from-u"}')
+    mock_router.store(no_decision, "fp-nd", '{"answer":"from-nd"}')
+
+    # 1. Partial selector (--recipe alone) fails before HTTP; cached entries remain.
+    partial = _invoke(mock_router, "invalidate", "--execute", "--recipe", "code-fast")
+    assert partial.exit_code != 0
+    assert mock_router.state["requests"] == []
+    assert mock_router.lookup(partition_a, "fp-a") == '{"answer":"from-a"}'
+
+    # 2. Dry-run with exact partition leaves cached entries intact.
+    dry_run = _invoke(mock_router, "invalidate", *_FULL_ARGS)
+    assert dry_run.exit_code == 0
+    assert "Matched estimate  unknown" in dry_run.output
+    assert mock_router.lookup(partition_a, "fp-a") == '{"answer":"from-a"}'
+
+    # 3. Execute with full exact partition invalidates only partition_a.
+    executed = _invoke(mock_router, "invalidate", "--execute", *_FULL_ARGS)
+    assert executed.exit_code == 0
+    assert mock_router.lookup(partition_a, "fp-a") is None
+    assert mock_router.lookup(partition_b, "fp-b") == '{"answer":"from-b"}'
+    assert mock_router.lookup(unscoped, "fp-u") == '{"answer":"from-u"}'
+    assert mock_router.lookup(no_decision, "fp-nd") == '{"answer":"from-nd"}'
+
+    # 4. Omitting optional --decision targets Decision=="" (e.g. global.plugins) only.
+    no_dec_res = _invoke(
+        mock_router, "invalidate", "--execute", *_partition_args(no_decision)
+    )
+    assert no_dec_res.exit_code == 0
+    assert mock_router.lookup(no_decision, "fp-nd") is None
+    assert mock_router.lookup(unscoped, "fp-u") == '{"answer":"from-u"}'
+
+    # 5. Exact-partition flush with --decision invalidates only unscoped.
+    scoped_flush = _invoke(mock_router, "flush", "--yes", *_CORE_ARGS)
+    assert scoped_flush.exit_code == 0
+    assert mock_router.lookup(unscoped, "fp-u") is None
+    assert mock_router.lookup(partition_b, "fp-b") == '{"answer":"from-b"}'
+
+    # 6. Global flush (no partition flags) invalidates remaining partition_b.
+    global_flush = _invoke(mock_router, "flush", "--yes")
+    assert global_flush.exit_code == 0
+    assert mock_router.lookup(partition_b, "fp-b") is None
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "message"),
+    [
+        (401, "UNAUTHORIZED", "unauthorized access"),
+        (403, "FORBIDDEN", "insufficient permissions"),
+        (503, "CACHE_UNAVAILABLE", "Response cache is unavailable"),
+    ],
+)
+def test_response_cache_reports_http_errors(
+    caplog, mock_router: Any, status: int, code: str, message: str
+):
+    mock_router.state["forced_error"] = (
+        status,
+        {"error": {"code": code, "message": message}},
     )
 
     with caplog.at_level("ERROR"):
-        result = runner.invoke(main, ["storage", "response-cache", "stats"])
+        result = _invoke(mock_router, "stats")
 
     assert result.exit_code == 1
     combined = "\n".join(record.message for record in caplog.records)
-    assert "HTTP 401" in combined
-    assert "unauthorized access" in combined
-
-
-def test_response_cache_reports_403_forbidden(caplog, monkeypatch: pytest.MonkeyPatch):
-    runner = CliRunner()
-    monkeypatch.setattr(
-        management_client.requests,
-        "request",
-        lambda *a, **k: _fake_response(
-            403,
-            json_body={
-                "error": "FORBIDDEN",
-                "message": "insufficient permissions",
-            },
-        ),
-    )
-
-    with caplog.at_level("ERROR"):
-        result = runner.invoke(main, ["storage", "response-cache", "stats"])
-
-    assert result.exit_code == 1
-    combined = "\n".join(record.message for record in caplog.records)
-    assert "HTTP 403" in combined
-    assert "insufficient permissions" in combined
-
-
-def test_response_cache_reports_503_cache_unavailable(
-    caplog, monkeypatch: pytest.MonkeyPatch
-):
-    runner = CliRunner()
-    monkeypatch.setattr(
-        management_client.requests,
-        "request",
-        lambda *a, **k: _fake_response(
-            503,
-            json_body={
-                "error": "CACHE_UNAVAILABLE",
-                "message": "Response cache is unavailable",
-            },
-        ),
-    )
-
-    with caplog.at_level("ERROR"):
-        result = runner.invoke(main, ["storage", "response-cache", "stats"])
-
-    assert result.exit_code == 1
-    combined = "\n".join(record.message for record in caplog.records)
-    assert "HTTP 503" in combined
-    assert "Response cache is unavailable" in combined
+    assert f"HTTP {status}" in combined
+    assert code in combined
+    assert message in combined
 
 
 def test_response_cache_reports_unreachable_router(
     caplog, monkeypatch: pytest.MonkeyPatch
 ):
-    runner = CliRunner()
-
-    def _boom(*a, **k):
+    def _boom(*a: Any, **k: Any) -> Any:
         raise management_client.requests.ConnectionError("connection refused")
 
     monkeypatch.setattr(management_client.requests, "request", _boom)
 
     with caplog.at_level("ERROR"):
-        result = runner.invoke(main, ["storage", "response-cache", "stats"])
+        result = CliRunner().invoke(main, ["storage", "response-cache", "stats"])
 
     assert result.exit_code == 1
     combined = "\n".join(record.message for record in caplog.records)
@@ -560,10 +623,8 @@ def test_response_cache_reports_unreachable_router(
 
 
 def test_response_cache_uses_canonical_path_and_token_env(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, mock_router: Any
 ):
-    request = MagicMock(return_value=_fake_response(200, _SAMPLE_STATS))
-    monkeypatch.setattr(management_client.requests, "request", request)
     monkeypatch.setenv("CUSTOM_MGMT_TOKEN", "secret-bearer-token")
 
     result = CliRunner().invoke(
@@ -573,19 +634,16 @@ def test_response_cache_uses_canonical_path_and_token_env(
             "response-cache",
             "stats",
             "--endpoint",
-            "http://router.internal:8080/api/v1",
+            f"{mock_router.base_url}/api/v1",
             "--token-env",
             "CUSTOM_MGMT_TOKEN",
         ],
     )
 
     assert result.exit_code == 0
-    assert request.call_args.args[:2] == (
-        "GET",
-        "http://router.internal:8080/api/v1/storage/response-cache/stats",
-    )
-    assert (
-        request.call_args.kwargs["headers"]["Authorization"]
-        == "Bearer secret-bearer-token"
-    )
+    assert len(mock_router.state["requests"]) == 1
+    req = mock_router.state["requests"][0]
+    assert req["method"] == "GET"
+    assert req["path"] == "/api/v1/storage/response-cache/stats"
+    assert req["headers"]["Authorization"] == "Bearer secret-bearer-token"
     assert "secret-bearer-token" not in result.output
