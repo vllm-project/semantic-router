@@ -1,5 +1,11 @@
 """A development loop over independently graded, source-bound v0.5 gateway runs."""
 
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import json
 import os
 import sys
@@ -9,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from .loop_evidence import (
+from recipe_lab.core.loop_evidence import (
     HTTP_OK,
     check,
     check_client,
@@ -19,8 +25,8 @@ from .loop_evidence import (
     packet_split,
     target,
 )
-from .report_delivery import snapshot
-from .schedule import episode_ids
+from recipe_lab.evidence.schedule import episode_ids
+from recipe_lab.report.report_delivery import snapshot
 
 
 def record_id(row):

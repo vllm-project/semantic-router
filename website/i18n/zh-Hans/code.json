@@ -2679,35 +2679,17 @@
   "community.contributors.committers.table.total": {
     "message": "合计"
   },
-  "community.contributors.range.v03ToNow.label": {
-    "message": "v0.3 → 当前"
+  "community.contributors.range.sinceRelease.label": {
+    "message": "{release} → 当前"
   },
-  "community.contributors.range.v03ToNow.caption": {
-    "message": "自 v0.3 起"
+  "community.contributors.range.betweenReleases.label": {
+    "message": "{start} → {end}"
   },
-  "community.contributors.range.v02ToV03.label": {
-    "message": "v0.2 → v0.3"
-  },
-  "community.contributors.range.v02ToV03.caption": {
-    "message": "两个版本之间"
-  },
-  "community.contributors.range.v01ToV02.label": {
-    "message": "v0.1 → v0.2"
-  },
-  "community.contributors.range.v01ToV02.caption": {
-    "message": "两个版本之间"
-  },
-  "community.contributors.range.v0ToV01.label": {
-    "message": "v0 → v0.1"
-  },
-  "community.contributors.range.v0ToV01.caption": {
-    "message": "项目起步阶段"
+  "community.contributors.range.projectStart.label": {
+    "message": "v0 → {release}"
   },
   "community.contributors.range.all.label": {
     "message": "全部历史"
-  },
-  "community.contributors.range.all.caption": {
-    "message": "仓库全量历史"
   },
   "community.layout.eyebrow": {
     "message": "社区"
