@@ -68,7 +68,8 @@ jobs:
              status=$(git status --porcelain) && [ -z "$status" ] &&
              git diff --quiet --no-renames "$merge_base" HEAD -- \
                '*.go' .pre-commit-config.yaml Makefile tools/agent/scripts/ \
-               tools/linter/go/ tools/make/agent.mk tools/make/go-tools.mk; then
+               tools/linter/go/ tools/make/agent.mk tools/make/common.mk \
+               tools/make/go-tools.mk; then
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
