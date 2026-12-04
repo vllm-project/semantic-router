@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/http"
 	"sync"
 	"time"
 )
@@ -17,6 +16,27 @@ type Options struct {
 	Type, Endpoint, TokenEnv string
 	Timeout, Refresh         time.Duration
 	SchedulingEndpoints      map[string]string
+}
+
+// Factory builds an uncached source for one adapter type. The registry wraps
+// the result in a Cache; a factory never owns refresh policy.
+type Factory func(Options) Source
+
+var (
+	factoryMu sync.RWMutex
+	factories = map[string]Factory{}
+)
+
+// RegisterAdapter makes a backend adapter available under its configuration
+// type name. Adapter packages call it from init; importing the package for
+// side effects enables the adapter.
+func RegisterAdapter(name string, factory Factory) {
+	factoryMu.Lock()
+	defer factoryMu.Unlock()
+	if name == "" || factory == nil || factories[name] != nil {
+		panic("runtimemetrics: invalid or duplicate adapter " + name)
+	}
+	factories[name] = factory
 }
 
 type Registry struct {
@@ -46,16 +66,12 @@ func (r *Registry) Source(options Options) Source {
 	if r.sources == nil {
 		r.sources = make(map[string]Source)
 	}
-	var source Source
-	switch options.Type {
-	case "vllm_router":
-		source = &Cache{TTL: options.Refresh, Source: &VLLMRouter{
-			URL: options.Endpoint, TokenEnv: options.TokenEnv, SchedulingEndpoints: options.SchedulingEndpoints,
-			Client: &http.Client{Timeout: options.Timeout,
-				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		}}
-	default:
-		source = unavailableSource{}
+	var source Source = unavailableSource{}
+	factoryMu.RLock()
+	factory := factories[options.Type]
+	factoryMu.RUnlock()
+	if factory != nil {
+		source = &Cache{TTL: options.Refresh, Source: factory(options)}
 	}
 	r.sources[key] = source
 	return source

@@ -5,6 +5,8 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
+	// Registers the vllm_router adapter named by runtime_metrics.type.
+	_ "github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics/vllmrouter"
 )
 
 func (r *OpenAIRouter) runtimeMetricsSource(cfg config.RuntimeMetricsConfig) runtimemetrics.Source {

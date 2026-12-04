@@ -4802,6 +4802,18 @@
         },
         "load": {
           "type": "number"
+        },
+        "kv_pressure": {
+          "type": "number"
+        },
+        "headroom": {
+          "type": "number"
+        },
+        "queue": {
+          "type": "number"
+        },
+        "cache_affinity": {
+          "type": "number"
         }
       },
       "additionalProperties": false,

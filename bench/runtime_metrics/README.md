@@ -40,10 +40,13 @@ Program/session/request identifiers from forecasts; raw rank identities may
 still identify infrastructure. Keep raw captures local and publish sanitized
 aggregates only.
 
-These observations are **analysis-only** in this version. SR still consumes
-health and load for selection. Rich pressure/forecast decisions require explicit
-scope, freshness, support and request-identity eligibility gates plus separate
-ablation tests; merely collecting a field does not establish a routing benefit.
+SR selection consumes health and load by default. The opt-in `kv_pressure`,
+`headroom`, `queue` and `cache_affinity` weights additionally read the
+adapter's worst-fresh-rank pressure. Everything else here, including Program
+forecasts and rolling means, is **analysis-only**: it needs explicit scope,
+freshness, support and request-identity gates plus separate ablation tests
+before it may influence routing. Collecting a field does not establish a routing
+benefit.
 
 ## Controlled follow-up profiles
 

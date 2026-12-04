@@ -205,12 +205,18 @@ type MultiFactorPriorityConfig struct {
 
 // MultiFactorWeightsConfig holds per-signal weights for the multi_factor
 // scoring formula score = w_q*quality + w_l*latency + w_c*cost + w_L*load.
-// Weights are normalized to sum to 1 if they do not. All four default to 0.25.
+// kv_pressure, headroom, queue and cache_affinity read the runtime metrics
+// adapter's capacity evidence. They default to 0, which preserves existing
+// behavior, and only score when every candidate has a fresh observation.
 type MultiFactorWeightsConfig struct {
-	Quality float64 `yaml:"quality,omitempty"`
-	Latency float64 `yaml:"latency,omitempty"`
-	Cost    float64 `yaml:"cost,omitempty"`
-	Load    float64 `yaml:"load,omitempty"`
+	Quality       float64 `yaml:"quality,omitempty"`
+	Latency       float64 `yaml:"latency,omitempty"`
+	Cost          float64 `yaml:"cost,omitempty"`
+	Load          float64 `yaml:"load,omitempty"`
+	KVPressure    float64 `yaml:"kv_pressure,omitempty"`
+	Headroom      float64 `yaml:"headroom,omitempty"`
+	Queue         float64 `yaml:"queue,omitempty"`
+	CacheAffinity float64 `yaml:"cache_affinity,omitempty"`
 }
 
 // MultiFactorSLOConfig sets hard ceilings that prune candidates before

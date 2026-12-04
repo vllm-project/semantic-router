@@ -59,6 +59,7 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 	}
 	view.getInflight = func(model string) int { return models[model].Inflight }
 	view.getLoad = func(model string) float64 { return models[model].Load }
+	view.getPressure = func(model string) runtimemetrics.Pressure { return models[model].Pressure }
 	return view, &filtered, fmt.Sprintf("runtime_metrics=external snapshot_age_ms=%d", time.Since(snapshot.ObservedAt).Milliseconds()), nil
 }
 

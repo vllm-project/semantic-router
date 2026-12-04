@@ -1,5 +1,6 @@
-// Package runtimemetrics translates backend fleet observations into model-level
-// facts. Selection policies depend on Source, never on a backend's wire format.
+// Package runtimemetrics defines backend-neutral fleet observations. Selection
+// policies depend on Source and Model, never on a backend's wire format.
+// Backend adapters live in subpackages and register themselves by name.
 package runtimemetrics
 
 import (
@@ -17,6 +18,23 @@ type Model struct {
 	HealthyReplicas int
 	Inflight        int
 	Load            float64
+	Pressure        Pressure
+}
+
+// Pressure is optional capacity evidence for one model's pool. A nil field
+// means no fresh, supported observation exists; it is never a measured zero.
+// Rank values are reduced to the worst rank and never summed, because ranks
+// are not independent replicas and their capacities are not additive.
+type Pressure struct {
+	// KVUsage is the highest KV cache usage ratio (0..1) among fresh ranks.
+	KVUsage *float64
+	// HeadroomTokens is the smallest estimated token headroom among fresh ranks.
+	HeadroomTokens *uint64
+	// QueuedRequests is the deepest per-rank queue (router plus backend).
+	QueuedRequests *uint64
+	// CachedPromptRatio is a sample-weighted pool-wide mean. It describes the
+	// pool, not the affinity of any one request, and needs enough samples.
+	CachedPromptRatio *float64
 }
 
 // Snapshot is immutable after publication. ObservedAt is the start of the
