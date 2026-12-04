@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	stderrors "errors"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -217,7 +218,13 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 	}
 
 	if err := r.reconcileHPA(ctx, semanticrouter); err != nil {
-		logger.Error(err, "Failed to reconcile HorizontalPodAutoscaler")
+		if stderrors.Is(err, errForeignHPA) {
+			// Not a failure: another actor owns the name. Returning the error
+			// still requeues so we can create our HPA once the name is free.
+			logger.Info("HPA name is externally managed; will retry", "name", semanticrouter.Name)
+		} else {
+			logger.Error(err, "Failed to reconcile HorizontalPodAutoscaler")
+		}
 		return err
 	}
 

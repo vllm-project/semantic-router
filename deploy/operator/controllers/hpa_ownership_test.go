@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
@@ -91,8 +92,8 @@ func TestReconcileHPAEnabledLeavesForeignHPAAlone(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, foreign).Build()
 	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
 
-	if err := r.reconcileHPA(context.Background(), sr); err != nil {
-		t.Fatalf("reconcileHPA() failed: %v", err)
+	if err := r.reconcileHPA(context.Background(), sr); !errors.Is(err, errForeignHPA) {
+		t.Fatalf("reconcileHPA() error = %v, want errForeignHPA (to requeue)", err)
 	}
 
 	got := &autoscalingv2.HorizontalPodAutoscaler{}
@@ -182,8 +183,8 @@ func TestReconcileHPAEnabledStaleReadKeepsForeignReplacement(t *testing.T) {
 		Scheme: s,
 	}
 
-	if err := r.reconcileHPA(context.Background(), sr); err != nil {
-		t.Fatalf("reconcileHPA() failed: %v", err)
+	if err := r.reconcileHPA(context.Background(), sr); !errors.Is(err, errForeignHPA) {
+		t.Fatalf("reconcileHPA() error = %v, want errForeignHPA (to requeue)", err)
 	}
 
 	got := &autoscalingv2.HorizontalPodAutoscaler{}
@@ -195,5 +196,41 @@ func TestReconcileHPAEnabledStaleReadKeepsForeignReplacement(t *testing.T) {
 	}
 	if got.Spec.MaxReplicas != 3 {
 		t.Errorf("foreign replacement was overwritten: maxReplicas = %d", got.Spec.MaxReplicas)
+	}
+}
+
+// Once the foreign HPA is gone, a retry must create the Router's own HPA.
+func TestReconcileHPACreatesOwnedHPAAfterForeignNameIsFree(t *testing.T) {
+	s := hpaOwnershipScheme(t)
+	sr := hpaOwnershipSR(true)
+	foreign := hpaOwnershipForeign()
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, foreign).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	// First reconcile sees the occupied name and asks for a retry.
+	if err := r.reconcileHPA(context.Background(), sr); !errors.Is(err, errForeignHPA) {
+		t.Fatalf("first reconcile error = %v, want errForeignHPA", err)
+	}
+
+	// The external actor removes its HPA; the requeued reconcile can now create ours.
+	if err := cl.Delete(context.Background(), foreign); err != nil {
+		t.Fatalf("delete foreign HPA: %v", err)
+	}
+	if err := r.reconcileHPA(context.Background(), sr); err != nil {
+		t.Fatalf("retry reconcileHPA() failed: %v", err)
+	}
+
+	got := &autoscalingv2.HorizontalPodAutoscaler{}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
+		t.Fatalf("owned HPA not created after the name was freed: %v", err)
+	}
+	if !metav1.IsControlledBy(got, sr) {
+		t.Error("created HPA is not controlled by the SemanticRouter")
+	}
+	if got.Spec.MaxReplicas != 10 {
+		t.Errorf("created HPA maxReplicas = %d, want 10", got.Spec.MaxReplicas)
+	}
+	if got.Spec.ScaleTargetRef.Name != sr.Name {
+		t.Errorf("created HPA scaleTargetRef.name = %q, want %q", got.Spec.ScaleTargetRef.Name, sr.Name)
 	}
 }

@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -249,6 +250,11 @@ func (r *SemanticRouterReconciler) reconcileService(ctx context.Context, sr *vll
 	return nil
 }
 
+// errForeignHPA signals that an HPA with the Router's name is managed by
+// someone else. The caller requeues so the Router can create its own HPA as
+// soon as the name is free; the foreign object is never modified or deleted.
+var errForeignHPA = stderrors.New("HPA name is occupied by an externally managed object")
+
 func (r *SemanticRouterReconciler) reconcileHPA(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
 	if sr.Spec.Autoscaling.Enabled == nil || !*sr.Spec.Autoscaling.Enabled {
 		hpa := &autoscalingv2.HorizontalPodAutoscaler{}
@@ -287,7 +293,10 @@ func (r *SemanticRouterReconciler) reconcileHPA(ctx context.Context, sr *vllmv1a
 	// autoscaling cannot repoint an externally managed HPA at our Deployment
 	// (issue #7889).
 	if !metav1.IsControlledBy(found, sr) {
-		return nil
+		// Do not touch the foreign object, but ask the caller to retry: the
+		// Owns() watch only enqueues HPAs we control, so a late deletion of
+		// this name would otherwise leave autoscaling off indefinitely.
+		return errForeignHPA
 	}
 
 	if !reflect.DeepEqual(found.Spec, hpa.Spec) {
@@ -298,7 +307,7 @@ func (r *SemanticRouterReconciler) reconcileHPA(ctx context.Context, sr *vllmv1a
 			// The object may have been replaced between the Get above and this
 			// fresh read. Check ownership again before replacing its spec.
 			if !metav1.IsControlledBy(found, sr) {
-				return nil
+				return errForeignHPA
 			}
 			found.Spec = hpa.Spec
 			return r.Update(ctx, found)
