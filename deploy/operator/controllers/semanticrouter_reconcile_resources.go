@@ -345,10 +345,15 @@ func (r *SemanticRouterReconciler) reconcileIngress(ctx context.Context, sr *vll
 	if sr.Spec.Ingress.Enabled == nil || !*sr.Spec.Ingress.Enabled {
 		ing := &networkingv1.Ingress{}
 		err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, ing)
-		if err == nil {
-			return r.Delete(ctx, ing)
+		if err != nil || !metav1.IsControlledBy(ing, sr) {
+			return nil
 		}
-		return nil
+		// If the cached Ingress was replaced or changed, the API server returns
+		// a conflict and the next reconcile checks ownership again.
+		return client.IgnoreNotFound(r.Delete(ctx, ing, client.Preconditions{
+			UID:             &ing.UID,
+			ResourceVersion: &ing.ResourceVersion,
+		}))
 	}
 
 	ing := r.generateIngress(sr, gatewayMode)
