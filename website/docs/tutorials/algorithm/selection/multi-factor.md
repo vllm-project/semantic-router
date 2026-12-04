@@ -170,18 +170,38 @@ window means are not TTFT/TPOT percentiles; existing Programs' forecasts are
 not forecasts for a new request. Program/session/request identities are omitted
 from these analysis projections.
 
-These richer observations are currently **analysis-only**, accessible through
-`bench/runtime_metrics`'s collector. The SR selector still consumes health and
-load. A richer decision policy needs explicit scope, freshness and
-request-applicability gates and a separate controlled experiment. Collecting
-more fields alone does not establish a performance improvement.
+Four opt-in weights score the adapter's capacity evidence. They default to 0,
+so omitting them keeps the original ranking:
+
+```yaml
+weights:
+  load: 0.4
+  kv_pressure: 0.3   # highest fresh-rank KV usage; squared, so near-full dominates
+  headroom: 0.2      # tightest fresh-rank estimated token headroom (higher is better)
+  queue: 0.1         # deepest fresh-rank router plus backend queue
+  cache_affinity: 0  # pool-wide cached-prompt mean; not request-specific affinity
+```
+
+The adapter reduces ranks to the worst fresh rank and never sums them. A rank
+whose backend observation is stale contributes nothing, and a missing value is
+unavailable rather than zero. A pressure factor scores only when every
+surviving candidate has that observation, so an unobserved model cannot win by
+lacking a measurement. `cache_affinity` needs at least three rolling samples per
+rank and describes the pool, not the incoming request.
+
+Program forecasts, rolling latency means and per-Program state stay
+**analysis-only**: they describe existing Programs, not the new request, so
+selection does not rank models by them. `bench/runtime_metrics` collects them
+for controlled experiments. Collecting a field does not establish a
+performance improvement; each factor needs its own ablation.
 
 The selector depends on the `runtimemetrics.Source` interface and its normalized
-snapshot. Backend JSON decoding, authentication and caching live outside the
-selection package, allowing additional adapters without changing the scoring
-policy. Metrics describe an observation, not a reservation: concurrent
-selectors can make the same choice, and replica admission remains the backend
-router's responsibility.
+`Model` and `Pressure`. Backend JSON decoding, authentication, freshness and
+caching live in the adapter package (`runtimemetrics/vllmrouter`), which
+registers itself under `runtime_metrics.type`. Adding another backend means
+adding another adapter package, not changing the scoring policy. Metrics
+describe an observation, not a reservation: concurrent selectors can make the
+same choice, and replica admission remains the backend router's responsibility.
 
 ### Accuracy-first
 

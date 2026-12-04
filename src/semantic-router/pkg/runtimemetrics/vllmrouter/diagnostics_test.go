@@ -1,4 +1,4 @@
-package runtimemetrics
+package vllmrouter
 
 import (
 	"encoding/json"
@@ -32,16 +32,42 @@ func TestSchedulingPreservesScopeUnitsMaturityAndMissingValues(t *testing.T) {
 		t.Fatal("prediction maturity lost")
 	}
 	output, _ := json.Marshal(got)
-	if strings.Contains(string(output), "vllm_kv_cache_usage") {
-		t.Fatal("vendor wire names leaked into normalized evidence")
+	for _, leaked := range []string{"vllm_kv_cache_usage", "router_minus_vllm", "PRIVATE-CANARY"} {
+		if strings.Contains(string(output), leaked) {
+			t.Fatalf("%q leaked into backend-neutral evidence", leaked)
+		}
 	}
-	if strings.Contains(string(output), "PRIVATE-CANARY") {
-		t.Fatal("program identity leaked into analysis")
+}
+
+func TestSchedulingDecodesBackendTelemetryWithoutVendorNames(t *testing.T) {
+	body := []byte(`{"enabled":true,"cross_rank_headroom_ratio":0.5,"resume_order":"fcfs","usage_tracking_saturated":true,"token_count_verification_settlements":3,"token_count_model_pools":["m"],"ranks":[{"target_id":"r","observed_active_reasoning_tokens":100,"observed_active_program_tokens":200,"tracked_active_reasoning_requests":5,"active_program_token_delta_since_observation":-12.5,"future_pause_relief_tokens":50,"active_acting_private_tokens":20,"router_minus_vllm_used_tokens":-10,"router_in_flight_requests":7,"router_queued_programs":2,"rolling":{"ttl_pause_samples":4,"avg_rounds_since_ttl_pause":3.5},"programs":[{"predicted_output_p95":512,"output_prediction_support":10,"output_prediction_mature":true,"output_prediction_online_support":8,"output_prediction_backoff_level":1,"last_output_actual_tokens":400,"predicted_return_probability":0.8,"return_prediction_online_support":6,"last_return_actual_seconds":2.5}]}]}`)
+	got, err := decodeScheduling(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode.CrossRankHeadroomRatio == nil || *got.Mode.CrossRankHeadroomRatio != 0.5 || got.Mode.ResumeOrder != "fcfs" {
+		t.Fatal("global scheduling mode lost")
+	}
+	rank := got.Ranks[0]
+	if rank.BackendActiveProgramTokens == nil || *rank.BackendActiveProgramTokens != 200 {
+		t.Fatal("backend active program tokens lost")
+	}
+	if rank.EstimateMinusBackendUsedTokens == nil || *rank.EstimateMinusBackendUsedTokens != -10 {
+		t.Fatal("signed estimate error lost")
+	}
+	if rank.ActiveProgramTokenDelta == nil || *rank.ActiveProgramTokenDelta != -12.5 {
+		t.Fatal("signed token delta rejected or lost")
+	}
+	if rank.Rolling.TTLPauseSamples == nil || *rank.Rolling.TTLPauseSamples != 4 {
+		t.Fatal("ttl pause samples lost")
+	}
+	if f := rank.Forecasts[0]; f.OutputOnlineSupport == nil || *f.OutputOnlineSupport != 8 {
+		t.Fatal("online support lost")
 	}
 }
 
 func TestSchedulingRejectsMalformedEvidence(t *testing.T) {
-	for _, body := range []string{`{}`, `{"enabled":true}`, `{"enabled":true,"ranks":[{"target_id":"x","vllm_kv_cache_usage":1.1}]}`, `{"enabled":true,"ranks":[{"target_id":"x","vllm_waiting_requests":-1}]}`, `{"enabled":true,"ranks":[{"target_id":"x"},{"target_id":"x"}]}`, `{"enabled":true,"ranks":[{"target_id":"x","programs":[{"predicted_return_probability":2}]}]}`} {
+	for _, body := range []string{`{}`, `{"enabled":true}`, `{"enabled":true,"ranks":[{"target_id":"x","vllm_kv_cache_usage":1.1}]}`, `{"enabled":true,"ranks":[{"target_id":"x","vllm_waiting_requests":-1}]}`, `{"enabled":true,"ranks":[{"target_id":"x"},{"target_id":"x"}]}`, `{"enabled":true,"ranks":[{"target_id":"x","programs":[{"predicted_return_probability":2}]}]}`, `{"enabled":true,"cross_rank_headroom_ratio":1.5,"ranks":[{"target_id":"x"}]}`} {
 		if _, err := decodeScheduling([]byte(body)); err == nil {
 			t.Errorf("accepted %s", body)
 		}
@@ -80,6 +106,13 @@ func TestOptionalSchedulingFailurePreservesWorkersAndNegotiatesCapability(t *tes
 			}
 			if got.Scheduling["m"].Status != want {
 				t.Fatalf("capability: %+v", got.Scheduling)
+			}
+			pressure := got.Models["m"].Pressure
+			if code == 200 && (pressure.QueuedRequests == nil || *pressure.QueuedRequests != 3) {
+				t.Fatalf("fresh backend queue missing from model pressure: %+v", pressure)
+			}
+			if code != 200 && pressure.QueuedRequests != nil {
+				t.Fatalf("unavailable scheduler produced pressure: %+v", pressure)
 			}
 		})
 	}

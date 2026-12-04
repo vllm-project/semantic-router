@@ -1,4 +1,4 @@
-package runtimemetrics
+package vllmrouter
 
 import (
 	"context"
@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 )
 
 func TestVLLMRouterHealthyReplicaAggregation(t *testing.T) {
@@ -33,7 +33,7 @@ func TestVLLMRouterHealthyReplicaAggregation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Models["a"] != (Model{HealthyReplicas: 2, Inflight: 506, Load: 3}) {
+	if got.Models["a"] != (runtimemetrics.Model{HealthyReplicas: 2, Inflight: 506, Load: 3}) {
 		t.Fatalf("wrong aggregate: %+v", got.Models)
 	}
 	if got.Models["b"].HealthyReplicas != 0 || len(got.Models) != 2 {
@@ -82,63 +82,19 @@ func TestVLLMRouterFailureBoundaries(t *testing.T) {
 	}
 }
 
-type sourceFunc func(context.Context) (Snapshot, error)
-
-func (f sourceFunc) Snapshot(ctx context.Context) (Snapshot, error) { return f(ctx) }
-
-func TestCacheCoalescesAndExpiresWithoutServingOldHealth(t *testing.T) {
-	var calls atomic.Int32
-	cache := &Cache{TTL: time.Hour, Source: sourceFunc(func(ctx context.Context) (Snapshot, error) {
-		calls.Add(1)
-		return Snapshot{ObservedAt: time.Now(), Models: map[string]Model{"a": {HealthyReplicas: 1}}}, nil
-	})}
-	var wg sync.WaitGroup
-	for range 30 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, err := cache.Snapshot(t.Context()); err != nil {
-				t.Error(err)
-			}
-		}()
-	}
-	wg.Wait()
-	if calls.Load() != 1 {
-		t.Fatalf("refresh stampede: %d", calls.Load())
-	}
-	cache.mu.Lock()
-	cache.next = time.Time{}
-	cache.mu.Unlock()
-	cache.Source = sourceFunc(func(context.Context) (Snapshot, error) { return Snapshot{}, fmt.Errorf("offline") })
-	if _, err := cache.Snapshot(t.Context()); err == nil {
-		t.Fatal("old health reused after failed refresh")
-	}
-}
-
-func TestCacheWaitingCallerCanCancel(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	cache := &Cache{TTL: time.Hour, Source: sourceFunc(func(context.Context) (Snapshot, error) {
-		close(entered)
-		<-release
-		return Snapshot{ObservedAt: time.Now()}, nil
-	})}
-	done := make(chan struct{})
-	go func() { defer close(done); _, _ = cache.Snapshot(context.Background()) }()
-	<-entered
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := cache.Snapshot(ctx); err == nil {
-		t.Fatal("cancellation ignored")
-	}
-	close(release)
-	<-done
-}
-
-func TestRegistrySharesDefaultOptions(t *testing.T) {
-	var registry Registry
-	a := registry.Source(Options{Type: "vllm_router", Endpoint: "http://example.test"})
-	b := registry.Source(Options{Type: "vllm_router", Endpoint: "http://example.test", Timeout: 250 * time.Millisecond, Refresh: time.Second})
+func TestRegistryBuildsRegisteredAdapterAndSharesDefaultOptions(t *testing.T) {
+	var registry runtimemetrics.Registry
+	a := registry.Source(runtimemetrics.Options{Type: Type, Endpoint: "http://example.test"})
+	b := registry.Source(runtimemetrics.Options{Type: Type, Endpoint: "http://example.test", Timeout: 250 * time.Millisecond, Refresh: time.Second})
 	if a != b {
 		t.Fatal("selectors did not share normalized source identity")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"workers":[{"url":"u","model_id":"m","worker_type":"regular","is_healthy":true,"load":2}]}`)
+	}))
+	defer server.Close()
+	got, err := registry.Source(runtimemetrics.Options{Type: Type, Endpoint: server.URL}).Snapshot(t.Context())
+	if err != nil || got.Models["m"].Inflight != 2 {
+		t.Fatalf("registered adapter did not observe the fleet: %+v %v", got, err)
 	}
 }

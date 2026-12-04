@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics/vllmrouter"
 )
 
 type owners map[string]string
@@ -44,7 +44,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	source := &runtimemetrics.VLLMRouter{URL: *endpoint, TokenEnv: *token, SchedulingEndpoints: configured, Client: &http.Client{Timeout: *timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	source := &vllmrouter.VLLMRouter{URL: *endpoint, TokenEnv: *token, SchedulingEndpoints: configured, Client: &http.Client{Timeout: *timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	encoder := json.NewEncoder(os.Stdout)
 	for i := 0; i < *samples; i++ {
 		snapshot, err := source.Snapshot(ctx)

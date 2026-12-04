@@ -13,6 +13,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
+	_ "github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics/vllmrouter"
 )
 
 type metricsSourceFunc func(context.Context) (runtimemetrics.Snapshot, error)
@@ -176,5 +177,75 @@ func TestRuntimeMetricsPreservesQualityAndConcurrentSelectorState(t *testing.T) 
 	wg.Wait()
 	if len(input.CandidateModels) != 2 || s.getLoad != nil {
 		t.Fatal("request view mutated shared selector or input")
+	}
+}
+
+func f64Ptr(v float64) *float64 { return &v }
+func u64Ptr(v uint64) *uint64   { return &v }
+
+func pressureSelector(weights MultiFactorWeights, models map[string]runtimemetrics.Model) *MultiFactorSelector {
+	s := runtimeSelector(models)
+	s.config.Weights = weights
+	normalizeWeights(&s.config.Weights)
+	return s
+}
+
+func TestPressureFactorsChangeSelectionIndependently(t *testing.T) {
+	healthy := func(p runtimemetrics.Pressure) runtimemetrics.Model {
+		return runtimemetrics.Model{HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: p}
+	}
+	models := map[string]runtimemetrics.Model{
+		// Same request load; "tight" has a nearly full cache, a deep queue,
+		// little headroom and a cold prefix cache. "roomy" is the opposite.
+		"tight": healthy(runtimemetrics.Pressure{KVUsage: f64Ptr(0.97), HeadroomTokens: u64Ptr(200), QueuedRequests: u64Ptr(9), CachedPromptRatio: f64Ptr(0.1)}),
+		"roomy": healthy(runtimemetrics.Pressure{KVUsage: f64Ptr(0.2), HeadroomTokens: u64Ptr(9000), QueuedRequests: u64Ptr(0), CachedPromptRatio: f64Ptr(0.8)}),
+	}
+	input := &SelectionContext{CandidateModels: candidates("tight", "roomy")}
+	for name, weights := range map[string]MultiFactorWeights{
+		"kv": {KVPressure: 1}, "headroom": {Headroom: 1}, "queue": {Queue: 1}, "cache": {CacheAffinity: 1},
+	} {
+		result, err := pressureSelector(weights, models).Select(t.Context(), input)
+		if err != nil || result.SelectedModel != "roomy" {
+			t.Errorf("%s factor did not steer selection: %+v %v", name, result, err)
+		}
+	}
+	// With every pressure weight at zero the evidence is inert: equal load ties
+	// exactly as it did before the adapter exposed pressure.
+	result, err := pressureSelector(MultiFactorWeights{Load: 1}, models).Select(t.Context(), input)
+	if err != nil || result.SelectedModel != "tight" {
+		t.Fatalf("pressure evidence changed selection while every pressure weight was zero: %+v %v", result, err)
+	}
+}
+
+func TestPressureFactorSkippedUnlessEveryCandidateIsObserved(t *testing.T) {
+	models := map[string]runtimemetrics.Model{
+		// "unobserved" has no scheduler. Scoring KV for "observed" alone would
+		// reward missing evidence, so the factor must not participate.
+		"observed":   {HealthyReplicas: 1, Inflight: 4, Load: 4, Pressure: runtimemetrics.Pressure{KVUsage: f64Ptr(0.99)}},
+		"unobserved": {HealthyReplicas: 1, Inflight: 1, Load: 1},
+	}
+	s := pressureSelector(MultiFactorWeights{Load: 1, KVPressure: 1}, models)
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("observed", "unobserved")})
+	if err != nil || result.SelectedModel != "unobserved" {
+		t.Fatalf("partial KV coverage changed the load-only ranking: %+v %v", result, err)
+	}
+}
+
+func TestPartialPressureCoverageCreatesNoPreference(t *testing.T) {
+	// Missing pressure is unavailable, not zero: a model lacking evidence must
+	// neither beat nor lose to a measured idle model because of the gap.
+	models := map[string]runtimemetrics.Model{
+		"idle":    {HealthyReplicas: 1, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(0)}},
+		"unknown": {HealthyReplicas: 1},
+	}
+	s := pressureSelector(MultiFactorWeights{Queue: 1}, models)
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("idle", "unknown")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range result.CandidateScores {
+		if row.Score != 0 {
+			t.Fatalf("a factor without full coverage still scored %s: %v", row.Candidate.Model, row.Score)
+		}
 	}
 }
