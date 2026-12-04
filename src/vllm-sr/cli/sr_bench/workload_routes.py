@@ -3,13 +3,15 @@
 import os
 from urllib.parse import parse_qs
 
-from .workload_store import EventConflict
 from .workload_execution import WorkloadExecution
 from .workload_plans import freeze, preflight
+from .workload_store import EventConflictError
 from .workload_views import comparison_page, plan_summary, target_summary
 
 CAPTURE_PATH = "/api/sr-bench/v1/capture/traces"
 PROJECT_ACTION_DEPTH = 4
+PROJECT_ITEM_DEPTH = 5
+RUN_ACTION_DEPTH = 6
 
 
 def capture(handler, method):
@@ -26,7 +28,7 @@ def capture(handler, method):
         return
     try:
         result = store.ingest(token, handler._body())
-    except EventConflict as exc:
+    except EventConflictError as exc:
         handler._send(409, {"error": str(exc), "code": "event_conflict"})
     else:
         handler._send(200, result)
@@ -88,7 +90,11 @@ def workloads(handler, method, route, actor, query):
             handler._send(404, {"error": "Workload comparisons are not available"})
             return
         execution = WorkloadExecution(store)
-        if len(route) == 4 and route[3] == "plans" and method == "POST":
+        if (
+            len(route) == PROJECT_ACTION_DEPTH
+            and route[3] == "plans"
+            and method == "POST"
+        ):
             body = handler._body()
             dataset = store.dataset(actor, project, body.get("dataset_id"))
             plan = freeze(body, dataset, handler._registry_targets())
@@ -98,7 +104,7 @@ def workloads(handler, method, route, actor, query):
                 200, {**saved, "plan": plan_summary(plan), "preflight": checks}
             )
             return
-        if len(route) == 4 and route[3] == "runs":
+        if len(route) == PROJECT_ACTION_DEPTH and route[3] == "runs":
             if method == "GET":
                 handler._send(200, {"runs": execution.runs(actor, project)})
                 return
@@ -111,11 +117,11 @@ def workloads(handler, method, route, actor, query):
                     ),
                 )
                 return
-        if len(route) == 5 and route[3] == "plans" and method == "GET":
+        if len(route) == PROJECT_ITEM_DEPTH and route[3] == "plans" and method == "GET":
             handler._send(200, execution.plan(actor, project, route[4]))
             return
-        if len(route) >= 5 and route[3] == "runs":
-            if len(route) == 5 and method == "GET":
+        if len(route) >= PROJECT_ITEM_DEPTH and route[3] == "runs":
+            if len(route) == PROJECT_ITEM_DEPTH and method == "GET":
                 filters = parse_qs(query, keep_blank_values=True, max_num_fields=1)
                 if set(filters) - {"offset"} or any(
                     len(v) != 1 for v in filters.values()
@@ -132,11 +138,19 @@ def workloads(handler, method, route, actor, query):
                     ),
                 )
                 return
-            if len(route) == 6 and route[5] == "cancel" and method == "POST":
+            if (
+                len(route) == RUN_ACTION_DEPTH
+                and route[5] == "cancel"
+                and method == "POST"
+            ):
                 execution.cancel(actor, project, route[4], include_details=False)
                 handler._send(200, {"cancel_requested": True})
                 return
-        if len(route) == 4 and route[3] == "traces" and method == "GET":
+        if (
+            len(route) == PROJECT_ACTION_DEPTH
+            and route[3] == "traces"
+            and method == "GET"
+        ):
             filters = parse_qs(query, keep_blank_values=True, max_num_fields=4)
             if set(filters) - {"before", "limit", "replayable", "q"} or any(
                 len(v) != 1 for v in filters.values()
@@ -159,7 +173,7 @@ def workloads(handler, method, route, actor, query):
             body = handler._body_fields({"jsonl"})
             handler._send(200, store.preview_upload(actor, project, body.get("jsonl")))
             return
-        if len(route) == 4 and route[3] == "datasets":
+        if len(route) == PROJECT_ACTION_DEPTH and route[3] == "datasets":
             if method == "GET":
                 handler._send(200, {"datasets": store.datasets(actor, project)})
                 return
@@ -190,7 +204,11 @@ def workloads(handler, method, route, actor, query):
                     ),
                 )
                 return
-        if len(route) == 5 and route[3] == "datasets" and method == "GET":
+        if (
+            len(route) == PROJECT_ITEM_DEPTH
+            and route[3] == "datasets"
+            and method == "GET"
+        ):
             filters = parse_qs(query, keep_blank_values=True, max_num_fields=1)
             if set(filters) - {"offset"} or any(len(v) != 1 for v in filters.values()):
                 raise ValueError("unsupported dataset filters")

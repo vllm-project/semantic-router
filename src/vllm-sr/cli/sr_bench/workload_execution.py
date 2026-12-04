@@ -5,7 +5,7 @@ import uuid
 from .workload_contracts import identifier
 
 
-class DispatchStopped(RuntimeError):
+class DispatchStoppedError(RuntimeError):
     pass
 
 
@@ -267,7 +267,7 @@ class WorkloadExecution:
                 (job["id"], job["lease_token"]),
             ).fetchone()
             if not run or run["status"] != "running" or not lease:
-                raise DispatchStopped("Run cancelled or worker lease expired")
+                raise DispatchStoppedError("Run cancelled or worker lease expired")
             budget = job["plan"]["limits"]["max_cost_usd"]
             totals = db.execute(
                 "SELECT count(*) AS calls,COALESCE(sum(COALESCE(a.cost_usd,a.reservation)),0) AS spend,count(*) FILTER(WHERE a.status IN ('interrupted','failed','completed') AND a.cost_usd IS NULL) AS unknown FROM workload_attempts a JOIN workload_jobs j ON j.id=a.job_id WHERE j.run_id=%s",
@@ -294,7 +294,7 @@ class WorkloadExecution:
                     (identity, job["id"], job["lease_token"], role, reservation),
                 )
         if stopped:
-            raise DispatchStopped(stopped)
+            raise DispatchStoppedError(stopped)
         return identity
 
     def after_call(self, identity, status, payload):

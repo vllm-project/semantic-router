@@ -16,8 +16,8 @@ import requests
 from cli.routing_preview import build_preview_request, case_request_fields
 
 from .activity import CallActivity
-from .call_budget import reserve_call
 from .adapters import get_adapter
+from .call_budget import reserve_call
 from .contracts import SESSION_AWARE, digest, plan, planned_cells
 from .failures import failure_reason, failure_summary
 from .native_output import capacity as native_capacity
