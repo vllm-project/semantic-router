@@ -67,7 +67,7 @@ func TestStoredResponseKeepsIncompleteDetails(t *testing.T) {
 					}
 					assertResponseIncompleteDetails(t, live, tc.status, tc.reason)
 					router.persistResponseObject(ctx)
-					get, getErr := router.ResponseAPIFilter.HandleGetResponse(t.Context(), ctx.SemanticResponse.ID)
+					get, getErr := router.getStoredResponse(&RequestContext{TraceContext: t.Context()}, ctx.SemanticResponse.ID)
 					if getErr != nil || get.GetImmediateResponse().GetStatus().GetCode() != 200 {
 						t.Fatalf("stored GET failed: %v %v", get, getErr)
 					}

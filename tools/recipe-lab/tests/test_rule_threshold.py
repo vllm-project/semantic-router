@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 from recipe_lab.cli import main
-from recipe_lab.contract import ContractError
-from recipe_lab.layout import select_recipe
+from recipe_lab.core.contract import ContractError
+from recipe_lab.core.layout import select_recipe
 from recipe_lab.proposers import rule_threshold
 from tests.test_cli import _write_frozen_spec
 
@@ -316,8 +316,8 @@ def test_cli_list_sites(tmp_path, capsys):
     assert all(s["op"] == "gte" and s["value"] == 2.5 for s in parsed["sites"])
 
 
-def test_cli_requires_values_or_deltas(tmp_path):
-    with pytest.raises(SystemExit, match="--values or --deltas"):
+def test_cli_requires_values_or_deltas(tmp_path, capsys):
+    with pytest.raises(SystemExit) as excinfo:
         main(
             [
                 "propose-rule-thresholds",
@@ -329,10 +329,12 @@ def test_cli_requires_values_or_deltas(tmp_path):
                 str(tmp_path / "c"),
             ]
         )
+    assert excinfo.value.code == 2
+    assert "--values or --deltas" in capsys.readouterr().err
 
 
-def test_cli_values_and_deltas_are_exclusive(tmp_path):
-    with pytest.raises(SystemExit, match="mutually exclusive"):
+def test_cli_values_and_deltas_are_exclusive(tmp_path, capsys):
+    with pytest.raises(SystemExit) as excinfo:
         main(
             [
                 "propose-rule-thresholds",
@@ -348,6 +350,80 @@ def test_cli_values_and_deltas_are_exclusive(tmp_path):
                 str(tmp_path / "c"),
             ]
         )
+    assert excinfo.value.code == 2
+    assert "mutually exclusive" in capsys.readouterr().err
+
+
+def test_cli_usage_errors_exit_2(tmp_path):
+    # review follow-up: usage and contract errors must use the documented
+    # contract-error code, never 1, which callers read as a FAIL verdict.
+    base = ["propose-rule-thresholds", "--base-config", str(FIXTURE)]
+    out = str(tmp_path / "c")
+    cases = [
+        [*base],  # --signal missing
+        [*base, "--signal", "difficulty", "--output-dir", out],  # no values/deltas
+        [
+            *base,
+            "--signal",
+            "difficulty",
+            "--values",
+            "1.5",
+            "--deltas",
+            "-0.5",
+            "--output-dir",
+            out,
+        ],  # mutually exclusive
+        [*base, "--signal", "difficulty", "--values", "1.5"],  # --output-dir missing
+        [
+            *base,
+            "--signal",
+            "difficulty",
+            "--values",
+            "abc",
+            "--output-dir",
+            out,
+        ],  # not a number
+    ]
+    for argv in cases:
+        with pytest.raises(SystemExit) as excinfo:
+            main(argv)
+        assert excinfo.value.code == 2, argv
+
+
+def test_cli_missing_base_config_exits_2(tmp_path):
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "propose-rule-thresholds",
+                "--base-config",
+                str(tmp_path / "missing.yaml"),
+                "--signal",
+                "difficulty",
+                "--values",
+                "1.5",
+                "--output-dir",
+                str(tmp_path / "c"),
+            ]
+        )
+    assert excinfo.value.code == 2
+
+
+def test_cli_propose_thresholds_rejects_non_numeric_deltas(tmp_path):
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "propose-thresholds",
+                "--base-config",
+                str(FIXTURE),
+                "--signal",
+                "difficulty",
+                "--deltas",
+                "abc",
+                "--output-dir",
+                str(tmp_path / "c"),
+            ]
+        )
+    assert excinfo.value.code == 2
 
 
 # ---- recipe selection in a multi-recipe document ----
@@ -420,10 +496,8 @@ def test_cli_named_recipe_selects_the_recipe(tmp_path, capsys):
     assert defaults == [0.7, 0.2]
 
 
-def test_cli_several_recipes_without_a_selection_are_rejected(tmp_path):
-    with pytest.raises(
-        SystemExit, match="pass --recipe <name> or --public-model"
-    ) as caught:
+def test_cli_several_recipes_without_a_selection_are_rejected(tmp_path, capsys):
+    with pytest.raises(SystemExit) as excinfo:
         main(
             [
                 "propose-rule-thresholds",
@@ -438,7 +512,10 @@ def test_cli_several_recipes_without_a_selection_are_rejected(tmp_path):
             ]
         )
     # the error lists the recipes and the public models that serve them
-    assert "'balanced' (vllm-sr/mom-blend)" in str(caught.value)
+    err = capsys.readouterr().err
+    assert excinfo.value.code == 2
+    assert "pass --recipe <name> or --public-model" in err
+    assert "'balanced' (vllm-sr/mom-blend)" in err
     assert not (tmp_path / "c").exists()
 
 
@@ -462,7 +539,8 @@ def test_cli_recipe_and_public_model_are_exclusive(tmp_path, capsys):
             ]
         )
     assert caught.value.code == 2
-    assert "not allowed with argument" in capsys.readouterr().err
+    # usage errors are JSON receipts, never prose
+    assert "not allowed with argument" in json.loads(capsys.readouterr().out)["reason"]
 
 
 # ---- run --validate and sidecar provenance ----
