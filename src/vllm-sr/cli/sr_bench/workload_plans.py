@@ -13,6 +13,12 @@ from .workload_contracts import digest, name
 from .workload_requests import prepare_call
 
 VERSION = "sr-workload-run-v1"
+MAX_INFERENCE_CALLS = 16
+MAX_REFERENCE_LENGTH = 32768
+MIN_PAIRED_CASES = 2
+MAX_CRITICAL_SLICES = 20
+MIN_CRITICAL_SLICE_LENGTH = 3
+MAX_CRITICAL_SLICE_LENGTH = 321
 SCORERS = {"diagnostic", "exact_match", "pairwise_judge"}
 PRICE_BUCKETS = {"input", "cached_input", "cache_write", "output"}
 
@@ -50,7 +56,7 @@ def _target(identity, registry, kind):
         raise ValueError("Target prices must map model IDs to price buckets")
     if (
         type(target.get("max_inference_calls", 1)) is not int
-        or not 1 <= target.get("max_inference_calls", 1) <= 16
+        or not 1 <= target.get("max_inference_calls", 1) <= MAX_INFERENCE_CALLS
     ):
         raise ValueError("max_inference_calls must be an integer between 1 and 16")
     if kind == "mom":
@@ -118,7 +124,8 @@ def freeze(body, dataset, registry):
         raise ValueError("Unsupported workload scorer")
     references = body.get("references", (curation or {}).get("references", {}))
     if not isinstance(references, dict) or any(
-        not isinstance(v, str) or len(v) > 32768 for v in references.values()
+        not isinstance(v, str) or len(v) > MAX_REFERENCE_LENGTH
+        for v in references.values()
     ):
         raise ValueError("references must map event IDs to expected answer strings")
     if set(references) - {c["event_id"] for c in dataset["cases"]}:
@@ -161,7 +168,7 @@ def freeze(body, dataset, registry):
     ):
         raise ValueError("max_cost_usd must be positive or null for quality-only runs")
     if budget is not None and any(
-        not t.get("prices") or t["kind"] == "single" and t["model"] not in t["prices"]
+        not t.get("prices") or (t["kind"] == "single" and t["model"] not in t["prices"])
         for t in targets.values()
     ):
         raise ValueError(
@@ -176,7 +183,10 @@ def freeze(body, dataset, registry):
     }
     if set(thresholds) != {"min_cases", "quality_margin", "min_savings", "max_p95_s"}:
         raise ValueError("Unsupported acceptance thresholds")
-    if type(thresholds["min_cases"]) is not int or thresholds["min_cases"] < 2:
+    if (
+        type(thresholds["min_cases"]) is not int
+        or thresholds["min_cases"] < MIN_PAIRED_CASES
+    ):
         raise ValueError("min_cases must be an integer of at least 2")
     for key in ("quality_margin", "min_savings", "max_p95_s"):
         value = thresholds[key]
@@ -184,17 +194,16 @@ def freeze(body, dataset, registry):
             type(value) not in (int, float)
             or not math.isfinite(value)
             or value < 0
-            or key != "max_p95_s"
-            and value > 1
+            or (key != "max_p95_s" and value > 1)
         ):
             raise ValueError("Invalid acceptance threshold")
     critical_slices = body.get("critical_slices", [])
     if (
         not isinstance(critical_slices, list)
-        or len(critical_slices) > 20
+        or len(critical_slices) > MAX_CRITICAL_SLICES
         or any(
             not isinstance(item, str)
-            or not 3 <= len(item) <= 321
+            or not MIN_CRITICAL_SLICE_LENGTH <= len(item) <= MAX_CRITICAL_SLICE_LENGTH
             or not all(item.partition("=")[::2])
             or "\x00" in item
             for item in critical_slices

@@ -2,10 +2,8 @@
 
 import uuid
 
-from .workload_contracts import identifier
 
-
-class DispatchStopped(RuntimeError):
+class DispatchStoppedError(RuntimeError):
     pass
 
 

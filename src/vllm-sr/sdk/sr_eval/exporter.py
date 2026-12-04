@@ -12,6 +12,8 @@ import urllib.request
 from urllib.parse import urlsplit
 
 LOG = logging.getLogger("sr_eval")
+MAX_BATCH_SIZE = 100
+MAX_ATTEMPTS = 3
 
 
 class Exporter:
@@ -30,7 +32,11 @@ class Exporter:
             )
         if not token or not token.startswith("srw_"):
             raise ValueError("Set SR_EVAL_TOKEN to the project's ingest token")
-        if not 1 <= batch_size <= 100 or capacity < batch_size or timeout <= 0:
+        if (
+            not 1 <= batch_size <= MAX_BATCH_SIZE
+            or capacity < batch_size
+            or timeout <= 0
+        ):
             raise ValueError("invalid exporter queue, batch or timeout settings")
         self.url = endpoint.rstrip("/") + "/api/sr-bench/v1/capture/traces"
         self.token = token
@@ -39,7 +45,13 @@ class Exporter:
         self.queue = queue.Queue(maxsize=capacity)
         self.closed = threading.Event()
         self.condition = threading.Condition()
-        self.counts = dict(queued=0, delivered=0, dropped=0, retries=0, pending=0)
+        self.counts = {
+            "queued": 0,
+            "delivered": 0,
+            "dropped": 0,
+            "retries": 0,
+            "pending": 0,
+        }
         self.last_error = None
         self.thread = threading.Thread(
             target=self._run, name="sr-eval-exporter", daemon=True
@@ -102,7 +114,7 @@ class Exporter:
 
     def _send(self, batch):
         body = b'{"events":[' + b",".join(batch) + b"]}"
-        for attempt in range(3):
+        for attempt in range(MAX_ATTEMPTS):
             request = urllib.request.Request(
                 self.url,
                 data=body,
@@ -128,7 +140,7 @@ class Exporter:
                     return False, reason
             except (OSError, ValueError):
                 reason = "ingest_unreachable_or_invalid_response"
-            if attempt < 2:
+            if attempt + 1 < MAX_ATTEMPTS:
                 with self.condition:
                     self.counts["retries"] += 1
                 time.sleep(0.25 * 2**attempt)
