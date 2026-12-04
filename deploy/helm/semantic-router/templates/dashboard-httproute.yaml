@@ -26,6 +26,6 @@ spec:
             type: PathPrefix
             value: /
       backendRefs:
-        - name: {{ include "semantic-router.fullname" . }}-dashboard
+        - name: {{ include "semantic-router.serviceName" (dict "root" . "suffix" "dashboard") }}
           port: {{ .Values.dashboard.service.port }}
 {{- end }}
