@@ -8,6 +8,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
 const replayRunMainAgent = "main"
@@ -31,6 +32,9 @@ type replayRunBuilder struct {
 	// reviews.
 	named, prompted replayRunName
 	sides           int
+	// toolReports holds what the harness plugins reported of the run's tool
+	// calls, by tool call id.
+	toolReports map[string]store.ToolEvent
 }
 
 type replayRunName struct {
@@ -111,7 +115,7 @@ func (b *replayRunBuilder) build() (routerreplay.RunSummary, []routerreplay.RunC
 		}
 		return b.entries[i].call.Timestamp.Before(b.entries[j].call.Timestamp)
 	})
-	countReplayToolResults(b.entries)
+	countReplayToolResults(b.entries, b.toolReports)
 	entries := b.nestHops()
 	lanes := newReplayRunLanes()
 	calls := make([]routerreplay.RunCall, 0, len(entries))
@@ -119,6 +123,7 @@ func (b *replayRunBuilder) build() (routerreplay.RunSummary, []routerreplay.RunC
 		calls = append(calls, lanes.place(entry))
 	}
 	linkReplayRunTools(entries, calls)
+	joinReplayToolReports(calls, b.toolReports)
 	summary := routerreplay.RunSummary{
 		SessionID: b.sessionID, Name: b.sessionName(), Prompt: b.firstMain.prompt, Calls: len(calls),
 		Agents: lanes.agents(b.agentCost, calls), Cost: replayRunCost(b.cost, calls),

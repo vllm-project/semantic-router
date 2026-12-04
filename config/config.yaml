@@ -1,5 +1,11 @@
 version: v0.5
 
+# Optional operator-chosen tag of this config, e.g. a git tag or a counter
+# kept by deploy tooling. Unrelated to the schema version above and to the
+# Router's release. Reported by GET /api/v1/config/hash (active_tag) and
+# the x-vsr-config-tag response header.
+tag: reference-2026.12.1
+
 # Optional operator-owned benchmark definitions, versioned index DAGs, and
 # model-linked measurements live together under evaluation.
 
@@ -402,6 +408,28 @@ recipes:
           keywords: ["local model only", "do not upload to cloud"]
           case_sensitive: false
           include_history: true
+        # input adds the request's textual tool results, each matched on its
+        # own, and request: false leaves the current user turn out, so this
+        # rule reads only what an agent's tools brought back. on_unscanned
+        # decides a tool result the Router cannot read as text, such as an
+        # image or a fetched PDF, when no keyword was found in the text read:
+        # match counts it as a match (strict); a keyword found counts regardless.
+        # The x-vsr-trace header and Router Replay name a matched rule
+        # (keyword:<name>), and the matched keywords in logs are the configured
+        # patterns, not the text they matched; whether Replay stores the tool
+        # result itself is its own capture setting (capture_tool_results under
+        # raw prompt capture). The full gitleaks-derived rule set is in
+        # fragments/signal/keyword/credentials.yaml.
+        - name: credential_cloud_keys
+          description: Cloud provider access key ids in the output of an agent's tools.
+          operator: OR
+          method: regex
+          keywords: ['\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b']
+          case_sensitive: true
+          input:
+            tool_results: true
+            request: false
+          on_unscanned: match
         # count and density make an OR rule match on how often its keywords
         # occur: count on the number of occurrences, density on occurrences per
         # 1,000 characters. Either is published as keyword:<rule>.
@@ -1978,6 +2006,7 @@ recipes:
             on_no_candidates: cheapest
             # Ask the decision model, per candidate, for P(success) and the
             # output length; recorded in Router Replay, selection unchanged.
+            # mode: apply (experimental) lets the objective choose with them.
             estimates:
               mode: observe
               timeout_ms: 1000
@@ -2324,6 +2353,7 @@ global:
     config_source: file
     strategy: priority
     list_backend_models: true
+    entrypoints_only: false
     clear_route_cache: true
     # Standalone mode: how long, in seconds, the listeners let the requests in
     # flight finish once the Router begins to shut down (25 when unset, at most

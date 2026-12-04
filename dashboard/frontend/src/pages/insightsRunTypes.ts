@@ -78,13 +78,20 @@ export interface RunToolCall {
   id?: string
   summary?: string
   arguments?: string
-  status?: 'succeeded' | 'failed' | string
-  // As the gateway sees it: from the end of the response that asked for the
-  // call to the start of the next request that carried its result, shared by
-  // the calls of one response.
+  status?: 'succeeded' | 'failed' | 'denied' | string
+  // gateway: from the end of the response that asked for the call to the
+  // start of the next request that carried its result, shared by the calls
+  // of one response; plugin: as a harness plugin reported it.
+  timing_source?: 'gateway' | 'plugin' | string
   requested_at?: string
   returned_at?: string
   client_ms?: number
+  started_at?: string
+  ended_at?: string
+  // plugin: started_at is the tool's own start, absent where the harness does
+  // not know it; approval_ms is the wait from the ask to that start.
+  approval_requested_at?: string
+  approval_ms?: number
 }
 
 export interface RunCall {
