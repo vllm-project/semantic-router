@@ -75,7 +75,9 @@ func init() {
 	pkgtestcases.Register("refusal-response-guard", pkgtestcases.TestCase{
 		Description: "Verify a response_guard blocks or annotates an answer the refusal signal reads as declining, and passes a compliant one",
 		Tags:        []string{"kubernetes", "response-guard", "refusal"},
-		Fn:          testRefusalResponseGuard,
+		// A refusal block that stops blocking fails open.
+		Priority: pkgtestcases.P0,
+		Fn:       testRefusalResponseGuard,
 	})
 }
 
@@ -125,6 +127,14 @@ func checkRefusalCase(ctx context.Context, localPort string, tc refusalCase, ver
 	if response.StatusCode != tc.status {
 		return fmt.Errorf("status %d, want %d\n%s", response.StatusCode, tc.status, formatUnexpectedChatCompletionStatus(response))
 	}
+	// The decision and the trace tie every outcome, a block included, to the
+	// guard under test rather than to any response_guard.
+	if decision := response.Headers.Get(vsrSelectedDecisionHeader); decision != tc.decision {
+		return fmt.Errorf("decision %q, want %q: the guard under test belongs to that decision", decision, tc.decision)
+	}
+	if guard := traceValue(response.Headers, "response_guard"); guard != tc.outcome {
+		return fmt.Errorf("trace response_guard = %q, want %q", guard, tc.outcome)
+	}
 	// A blocked answer is the guard's error, not the answer.
 	if tc.outcome == "blocked" {
 		if !strings.Contains(body, refusalBlockMessage) {
@@ -133,13 +143,6 @@ func checkRefusalCase(ctx context.Context, localPort string, tc refusalCase, ver
 		if path := response.Headers.Get(responsePathHeader); path != "blocked" {
 			return fmt.Errorf("%s = %q, want blocked", responsePathHeader, path)
 		}
-		return nil
-	}
-	if decision := response.Headers.Get(vsrSelectedDecisionHeader); decision != tc.decision {
-		return fmt.Errorf("decision %q, want %q: the guard under test belongs to that decision", decision, tc.decision)
-	}
-	if guard := traceValue(response.Headers, "response_guard"); guard != tc.outcome {
-		return fmt.Errorf("trace response_guard = %q, want %q", guard, tc.outcome)
 	}
 	if warned != tc.warns {
 		return fmt.Errorf("%s = %q, want %q listed: %t", warningsHeader, response.Headers.Get(warningsHeader), refusalWarningCode, tc.warns)
