@@ -3,7 +3,7 @@
 import os
 from urllib.parse import parse_qs
 
-from .workload_store import EventConflict
+from .workload_store import EventConflictError
 
 CAPTURE_PATH = "/api/sr-bench/v1/capture/traces"
 PROJECT_ACTION_DEPTH = 4
@@ -23,7 +23,7 @@ def capture(handler, method):
         return
     try:
         result = store.ingest(token, handler._body())
-    except EventConflict as exc:
+    except EventConflictError as exc:
         handler._send(409, {"error": str(exc), "code": "event_conflict"})
     else:
         handler._send(200, result)
