@@ -6,7 +6,8 @@ under BF16 autocast; their norms follow ATen's row reduction for the device's
 wavefront size) and the ``fp64_accumulate`` convolution variant of
 ``triton_fp64_conv``. The gated-delta prep reproduces causal-conv1d's ROCm
 build, so it is registered only where the convolution and the chunked gated
-delta rule come from causal-conv1d and FLA, as in the released runtime.
+delta rule come from causal-conv1d and FLA, as in the released runtime, and
+only on gfx942, whose build it was checked against.
 """
 
 from __future__ import annotations
@@ -29,6 +30,10 @@ FUSED = (
 FUSED_GATED_DELTA = ("gdn_prep",)
 # Architectures whose eager ops the fused kernels were checked against bit for bit.
 FUSED_ARCHS = ("gfx942", "gfx1201")
+# Architectures whose causal-conv1d build the fused gated-delta prep was checked
+# against. It rounds every product and sum of the convolution; a build that fuses
+# them into FMAs, as one for gfx1201 can, computes other values.
+FUSED_GATED_DELTA_ARCHS = ("gfx942",)
 
 
 class ROCmAccelerator(GPUAccelerator):
@@ -49,7 +54,8 @@ class ROCmAccelerator(GPUAccelerator):
 
         names = list(FUSED)
         if (
-            kernels.select("causal_conv1d").source == "causal-conv1d"
+            device.arch in FUSED_GATED_DELTA_ARCHS
+            and kernels.select("causal_conv1d").source == "causal-conv1d"
             and kernels.select("chunk_gated_delta_rule").source == "fla"
         ):
             names += FUSED_GATED_DELTA

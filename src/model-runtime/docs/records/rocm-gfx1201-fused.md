@@ -37,8 +37,8 @@ summary: [`rocm-gfx1201-fused.json`](rocm-gfx1201-fused.json).
 
 The GPU tests are `tests/test_gpu_fast_path.py`, `test_gpu_encoder_kernels.py`,
 `test_gpu_state_once.py` and `test_gpu_quantized.py`. The skips are the same
-on both: the fused gated-delta prep with the default convolution
-(causal-conv1d, 9), FP8 matrix units (7), NVFP4 (27), gfx942 only (1), CUDA
+on both: the fused gated-delta prep with the default convolution (9, gfx942
+only, see below), FP8 matrix units (7), NVFP4 (27), gfx942 only (1), CUDA
 only (2).
 
 Linux answers equal Windows answers on the path without FLA; with FLA they
@@ -79,6 +79,28 @@ region's own call (39,936 rows, NB 1), and its row sums another order. On
 Windows the autotuner happened to pick the same configuration for both.
 `regions` now normalizes the query and key per region, as the region's own
 call does; the test passes on both systems, and nothing else changes.
+
+## The default convolution's gated-delta prep stays on gfx942
+
+The fused `gdn_prep` reproduces causal-conv1d's ROCm build, which rounds every
+product and every sum of the convolution. causal-conv1d 1.7.0 was built on
+Linux for gfx1201 with the nightly's ROCm SDK (`rocm-sdk-devel`
+10.3.0a20261201, HIP 7.18, AMD clang 24; its `setup.py` needs `-std=c++20`
+for PyTorch 2.16):
+
+| causal-conv1d build | Convolution, lengths 1-32 to 257, both layouts | GPU tests with the prep enabled |
+| --- | --- | --- |
+| default flags | fused multiply-adds (equal to an FMA reference from length 16 on) | 55 passed, 5 failed, 37 skipped |
+| `-ffp-contract=off` | every product and sum rounded | 60 passed, 37 skipped |
+
+The 5 failures are the fast-path and graph tests of the Qwen3.5 layers, the
+fused prep against the eager convolution. With a build that rounds as the
+released image's does, the prep is bit-exact on gfx1201 too, but a
+default-flag build fuses, and whether the image's ROCm 7.2.3 compiler would
+fuse for gfx1201 is not measured. The prep is therefore registered only on
+`rocm.FUSED_GATED_DELTA_ARCHS = ("gfx942",)`. With either build installed,
+gfx1201 then runs 51 passed and 46 skipped, the prep's 9 tests among the
+skips; Decision 3.0's FP64 convolution variant keeps its own prep.
 
 ## Reproduce
 

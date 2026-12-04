@@ -112,5 +112,35 @@
   "nvfp4": 27,
   "gfx942_only": 1,
   "cuda_only": 2
+ },
+ "default_conv_gated_delta_prep": {
+  "causal_conv1d": "1.7.0 built on Linux for gfx1201 with rocm-sdk-devel 10.3.0a20261201 (HIP 7.18, AMD clang 24), -std=c++20",
+  "builds": {
+   "default_flags": {
+    "convolution": "fused multiply-adds",
+    "gpu_tests_with_prep": {
+     "passed": 55,
+     "failed": 5,
+     "skipped": 37
+    }
+   },
+   "ffp_contract_off": {
+    "convolution": "every product and sum rounded",
+    "gpu_tests_with_prep": {
+     "passed": 60,
+     "failed": 0,
+     "skipped": 37
+    }
+   }
+  },
+  "registered_on": [
+   "gfx942"
+  ],
+  "gfx1201_gpu_tests_after_gating": {
+   "passed": 51,
+   "failed": 0,
+   "skipped": 46,
+   "with_either_build": true
+  }
  }
 }

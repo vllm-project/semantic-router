@@ -104,7 +104,9 @@ def build(layout: str, accelerator, device, *, fused: bool, variants: bool):
     backbone.kernels = kernels
     if fused:
         if not kernels.has("gdn_prep"):
-            pytest.skip("the fused gated-delta prep needs causal-conv1d and FLA")
+            pytest.skip(
+                "the fused gated-delta prep needs causal-conv1d and FLA on gfx942"
+            )
         assert fast.fused_unavailable(backbone, kernels) is None
         fast.install_fused(backbone)
     return backbone

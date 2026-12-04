@@ -51,9 +51,9 @@ def _device():
 
 
 def _skip_without_gated_delta_prep(kernels):
-    """The fused gated-delta prep of the default convolution runs on causal-conv1d and FLA."""
+    """The default convolution's fused gated-delta prep: causal-conv1d and FLA, on gfx942."""
     if not kernels.has("gdn_prep"):
-        pytest.skip("the fused gated-delta prep needs causal-conv1d and FLA")
+        pytest.skip("the fused gated-delta prep needs causal-conv1d and FLA on gfx942")
 
 
 def qwen3(layers: int) -> dict:
