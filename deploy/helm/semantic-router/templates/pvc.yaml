@@ -19,6 +19,12 @@ spec:
   {{- else }}
   storageClassName: {{ .Values.persistence.storageClassName }}
   {{- end }}
+  {{- else if .Release.IsUpgrade }}
+  {{- /* An existing PVC's storage class is immutable. */}}
+  {{- $current := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) (include "semantic-router.pvcName" .) }}
+  {{- if and $current (hasKey $current.spec "storageClassName") }}
+  storageClassName: {{ $current.spec.storageClassName | quote }}
+  {{- end }}
   {{- end }}
   resources:
     requests:
