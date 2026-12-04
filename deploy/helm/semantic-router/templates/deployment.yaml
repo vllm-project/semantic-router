@@ -47,6 +47,9 @@
 {{- if regexMatch "^--?(gateway|listener-address)(=|$)" (toString .) -}}
 {{- fail (printf "args must not set %s: set gateway.mode instead, from which the chart derives the Router's ports, probes and Service" (toString .)) -}}
 {{- end -}}
+{{- if regexMatch "^--?port(=|$)" (toString .) -}}
+{{- fail (printf "args must not set %s: set service.grpc.targetPort instead, from which the chart derives the Router's ext_proc port, probes and Service" (toString .)) -}}
+{{- end -}}
 {{- if and $dashboardManagement (regexMatch "^--?(enable-api|api-port|api-bind|management-remote-exposure|management-auth-mode)(=|$)" (toString .)) -}}
 {{- fail (printf "args must not set %s when dashboard.managementApi.enabled is true: set the management API in config and service.api.targetPort" (toString .)) -}}
 {{- end -}}
@@ -118,6 +121,11 @@ spec:
           # Every listener binds all of the pod's addresses; the Service decides
           # who reaches it.
           - -listener-address=0.0.0.0
+          {{- else }}
+          # The entrypoint forwards leading flags to the Router verbatim and the
+          # Router defaults its ext_proc listener to 50051: bind the port the
+          # container port, probes and Services were templated with.
+          - -port={{ .Values.service.grpc.targetPort }}
           {{- end }}
           {{- with .Values.args }}
           {{- toYaml . | nindent 10 }}

@@ -86,7 +86,8 @@ service:
   grpc:
     # -- gRPC port number
     port: 50051
-    # -- gRPC target port
+    # -- gRPC target port; also passed to the Router as -port so the listener
+    # stays in sync with the Service, container port and probes
     targetPort: 50051
     # -- gRPC protocol
     protocol: TCP
