@@ -268,7 +268,7 @@ persistence:
   enabled: true
   # -- Storage class name. Leave empty for the cluster default; use "-" to render storageClassName: "".
   storageClassName: "standard"
-  # -- Access mode
+  # -- Model PVC access mode. Set to auto to detect the mode of an existing claim. For chart-created claims, auto uses ReadWriteOnce.
   accessMode: ReadWriteOnce
   # -- Storage size of the model volume. The runtime downloads the router's models here on first start; Vela Omni Mini alone takes 4.3 GB.
   size: 10Gi
