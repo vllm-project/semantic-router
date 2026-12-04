@@ -73,10 +73,13 @@ type RemainingTurnPriorOverride struct {
 // MultiFactorSelectionConfig configures the multi_factor selector, which
 // compares quality/latency/cost/load with a weighted or ordered objective.
 type MultiFactorSelectionConfig struct {
-	Objective *MultiFactorObjectiveConfig `yaml:"objective,omitempty"`
-	Weights   *MultiFactorWeightsConfig   `yaml:"weights,omitempty"`
-	SLO       *MultiFactorSLOConfig       `yaml:"slo,omitempty"`
-	Quality   *QualityEvidenceConfig      `yaml:"quality,omitempty"`
+	// RuntimeMetrics supplies fleet-wide load and availability. Omission keeps
+	// the in-process signal sources. Quality and pricing keep their own evidence.
+	RuntimeMetrics *RuntimeMetricsConfig       `yaml:"runtime_metrics,omitempty"`
+	Objective      *MultiFactorObjectiveConfig `yaml:"objective,omitempty"`
+	Weights        *MultiFactorWeightsConfig   `yaml:"weights,omitempty"`
+	SLO            *MultiFactorSLOConfig       `yaml:"slo,omitempty"`
+	Quality        *QualityEvidenceConfig      `yaml:"quality,omitempty"`
 	// Estimates asks, per request, how likely each candidate is to answer
 	// correctly and how long its answer will be. Omitted, nothing is asked.
 	Estimates *MultiFactorEstimatesConfig `yaml:"estimates,omitempty"`
@@ -94,6 +97,21 @@ type MultiFactorSelectionConfig struct {
 	// OnNoCandidates controls behavior when SLO filtering removes every
 	// candidate. Valid values: "cheapest" (default), "first", "fail".
 	OnNoCandidates string `yaml:"on_no_candidates,omitempty"`
+}
+
+// RuntimeMetricsConfig identifies one backend observation adapter. Credentials
+// are read from an environment variable, never serialized in configuration.
+type RuntimeMetricsConfig struct {
+	// ModelIDs maps configured aliases to exact IDs served by this source.
+	ModelIDs       map[string]string `yaml:"model_ids,omitempty"`
+	Type           string            `yaml:"type" jsonschema:"enum=vllm_router"`
+	Endpoint       string            `yaml:"endpoint"`
+	BearerTokenEnv string            `yaml:"bearer_token_env,omitempty"`
+	TimeoutMillis  int               `yaml:"timeout_millis,omitempty" jsonschema:"minimum=1,maximum=60000"`
+	RefreshMillis  int               `yaml:"refresh_millis,omitempty" jsonschema:"minimum=1,maximum=60000"`
+	// OnError defaults to fail. local explicitly permits in-process fallback
+	// when a fleet observation is unavailable; unhealthy models never fall back.
+	OnError string `yaml:"on_error,omitempty" jsonschema:"enum=fail,enum=local"`
 }
 
 // QualityEvidenceConfig selects the versioned catalog index used as the

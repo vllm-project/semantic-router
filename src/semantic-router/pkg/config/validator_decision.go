@@ -651,6 +651,9 @@ func validateDecisionMultiFactorAlgorithm(decisionName string, cfg *MultiFactorS
 		return fmt.Errorf("decision '%s': algorithm.type=multi_factor requires algorithm.multi_factor configuration", decisionName)
 	}
 	path := fmt.Sprintf("decision '%s', algorithm.multi_factor", decisionName)
+	if err := validateRuntimeMetrics(cfg.RuntimeMetrics, path+".runtime_metrics"); err != nil {
+		return err
+	}
 	if cfg.ExpectedOutputTokens != nil && *cfg.ExpectedOutputTokens <= 0 {
 		return fmt.Errorf("%s.expected_output_tokens must be positive", path)
 	}

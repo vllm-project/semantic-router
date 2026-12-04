@@ -29,6 +29,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
@@ -36,17 +37,20 @@ import (
 // quality / latency / cost / load signals with either a weighted or ordered
 // objective. Optional hard ceilings prune candidates before optimization.
 type MultiFactorConfig struct {
-	ExpectedOutputTokens *int
-	Objective            MultiFactorObjective
-	Weights              MultiFactorWeights
-	SLO                  MultiFactorSLO
-	QualityIndex         string
-	QualityOnMissing     string
-	QualityMinCoverage   float64
-	QualityMinScore      *float64
-	LatencyPercentile    int
-	LatencyMetric        string
-	OnNoCandidates       string
+	RuntimeMetrics        runtimemetrics.Source
+	RuntimeMetricsOnError string
+	RuntimeModelIDs       map[string]string
+	ExpectedOutputTokens  *int
+	Objective             MultiFactorObjective
+	Weights               MultiFactorWeights
+	SLO                   MultiFactorSLO
+	QualityIndex          string
+	QualityOnMissing      string
+	QualityMinCoverage    float64
+	QualityMinScore       *float64
+	LatencyPercentile     int
+	LatencyMetric         string
+	OnNoCandidates        string
 	// Estimates, when set, asks for per-request candidate estimates: in
 	// observe mode they are recorded, in apply mode the objective reads them.
 	Estimates *MultiFactorEstimates
@@ -125,6 +129,7 @@ type MultiFactorSelector struct {
 
 	// Injectable for tests; production points at the real package globals.
 	getInflight func(model string) int
+	getLoad     func(model string) float64
 	getTPOT     func(model string, percentile int) (float64, bool)
 	getTTFT     func(model string, percentile int) (float64, bool)
 }
@@ -179,6 +184,12 @@ func (s *MultiFactorSelector) InitializeFromConfig(modelConfig map[string]config
 // objective would choose with them are recorded in the trace. In apply mode
 // it asks first, and the objective chooses with them.
 func (s *MultiFactorSelector) Select(ctx context.Context, selCtx *SelectionContext) (*SelectionResult, error) {
+	if err := ValidateSelectionContext(selCtx); err != nil {
+		return nil, err
+	}
+	if s.config.RuntimeMetrics != nil {
+		return s.selectWithRuntimeMetrics(ctx, selCtx)
+	}
 	if len(selCtx.CandidateDemands) > 0 && s.config.ExpectedOutputTokens == nil {
 		return nil, fmt.Errorf("automatic output requires multi_factor.expected_output_tokens as a cost forecast")
 	}
@@ -358,6 +369,9 @@ func (s *MultiFactorSelector) gatherSignals(candidates []config.ModelRef, selCtx
 			sig.latencyMetric = metric
 		}
 		sig.load = float64(s.getInflight(c.Model))
+		if s.getLoad != nil {
+			sig.load = s.getLoad(c.Model)
+		}
 		out = append(out, sig)
 	}
 	return out
@@ -459,6 +473,10 @@ func (s *MultiFactorSelector) latencyMeasurement(model string) (float64, bool, s
 func (s *MultiFactorSelector) CandidateEligible(selCtx *SelectionContext, candidate config.ModelRef) bool {
 	if selCtx == nil {
 		return false
+	}
+	if s.config.RuntimeMetrics != nil {
+		view, input, _, err := s.runtimeMetricsView(context.Background(), selCtx)
+		return err == nil && view.CandidateEligible(input, candidate)
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()

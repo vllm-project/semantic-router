@@ -1984,6 +1984,9 @@ recipes:
           type: multi_factor
           multi_factor:
             expected_output_tokens: 4096
+            # Optional fleet adapter; null keeps the process-local signals.
+            # See tutorials/algorithm/selection/multi-factor for vllm_router.
+            runtime_metrics: null
             objective:
               strategy: weighted
             quality:

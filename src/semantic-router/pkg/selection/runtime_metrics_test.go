@@ -1,0 +1,149 @@
+package selection
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
+)
+
+type metricsSourceFunc func(context.Context) (runtimemetrics.Snapshot, error)
+
+func (f metricsSourceFunc) Snapshot(ctx context.Context) (runtimemetrics.Snapshot, error) {
+	return f(ctx)
+}
+
+func runtimeSelector(models map[string]runtimemetrics.Model) *MultiFactorSelector {
+	cfg := DefaultMultiFactorConfig()
+	cfg.Weights = MultiFactorWeights{Load: 1}
+	cfg.RuntimeMetrics = metricsSourceFunc(func(context.Context) (runtimemetrics.Snapshot, error) {
+		return runtimemetrics.Snapshot{ObservedAt: time.Now(), Models: models}, nil
+	})
+	return NewMultiFactorSelector(cfg)
+}
+
+func TestRuntimeMetricsAdapterChangesSelectionThroughHTTP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"workers":[{"url":"a1","model_id":"a","worker_type":"regular","is_healthy":true,"load":12},{"url":"b1","model_id":"b","worker_type":"regular","is_healthy":true,"load":0}]}`)
+	}))
+	defer server.Close()
+	cfg := DefaultMultiFactorConfig()
+	cfg.Weights = MultiFactorWeights{Load: 1}
+	baseline := buildMFSelector(cfg, nil, func(m string) int {
+		if m == "b" {
+			return 1
+		}
+		return 0
+	}, nil, nil)
+	input := &SelectionContext{CandidateModels: candidates("a", "b")}
+	before, err := baseline.Select(t.Context(), input)
+	if err != nil || before.SelectedModel != "a" {
+		t.Fatalf("invalid baseline: %+v %v", before, err)
+	}
+	var registry runtimemetrics.Registry
+	cfg.RuntimeMetrics = registry.Source(runtimemetrics.Options{Type: "vllm_router", Endpoint: server.URL})
+	adapted := NewMultiFactorSelector(cfg)
+	after, err := adapted.Select(t.Context(), input)
+	if err != nil || after.SelectedModel != "b" || !strings.Contains(after.Reasoning, "runtime_metrics=external") {
+		t.Fatalf("adaptation did not use fleet load: %+v %v", after, err)
+	}
+}
+
+func TestRuntimeMetricsNormalizesReplicaLoadButSLOUsesTotal(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"a": {HealthyReplicas: 2, Inflight: 6, Load: 3}, "b": {HealthyReplicas: 1, Inflight: 4, Load: 4},
+	})
+	input := &SelectionContext{CandidateModels: candidates("a", "b")}
+	result, err := s.Select(t.Context(), input)
+	if err != nil || result.SelectedModel != "a" {
+		t.Fatalf("replicas not normalized: %+v %v", result, err)
+	}
+	s.config.SLO.MaxInflight = 5
+	result, err = s.Select(t.Context(), input)
+	if err != nil || result.SelectedModel != "b" {
+		t.Fatalf("inflight ceiling did not use fleet total: %+v %v", result, err)
+	}
+}
+
+func TestRuntimeMetricsMapsAliasesWithoutChangingCandidateIdentity(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{"served": {HealthyReplicas: 2, Inflight: 4, Load: 2}})
+	s.config.RuntimeModelIDs = map[string]string{"alias": "served"}
+	input := &SelectionContext{CandidateModels: candidates("alias", "absent")}
+	input.CandidateModels[0].ReasoningEffort = "low"
+	result, err := s.Select(t.Context(), input)
+	if err != nil || result.SelectedCandidate == nil || *result.SelectedCandidate != input.CandidateModels[0] {
+		t.Fatalf("alias lost exact configured candidate: %+v %v", result, err)
+	}
+}
+
+func TestRuntimeMetricsNeverResurrectsUnavailableCandidates(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{"a": {}, "b": {HealthyReplicas: 1}})
+	input := &SelectionContext{CandidateModels: candidates("a", "b", "unregistered")}
+	result, err := s.Select(t.Context(), input)
+	if err != nil || result.SelectedModel != "b" || len(result.EligibleModels) != 1 {
+		t.Fatalf("unavailable escaped filter: %+v %v", result, err)
+	}
+	if s.CandidateEligible(input, input.CandidateModels[0]) || s.CandidateEligible(input, input.CandidateModels[2]) {
+		t.Fatal("later adaptation resurrected unavailable model")
+	}
+	for _, policy := range []string{"first", "cheapest", "fail"} {
+		s.config.OnNoCandidates = policy
+		_, err = s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("a")})
+		if !errors.Is(err, ErrNoEligibleCandidates) {
+			t.Fatalf("%s restored unhealthy model: %v", policy, err)
+		}
+	}
+}
+
+func TestRuntimeMetricsFailureIsExplicitAndDoesNotSwallowCancellation(t *testing.T) {
+	s := runtimeSelector(nil)
+	s.config.RuntimeMetrics = metricsSourceFunc(func(context.Context) (runtimemetrics.Snapshot, error) {
+		return runtimemetrics.Snapshot{}, fmt.Errorf("offline")
+	})
+	input := &SelectionContext{CandidateModels: candidates("a")}
+	if _, err := s.Select(t.Context(), input); err == nil {
+		t.Fatal("default must fail on unknown fleet")
+	}
+	s.config.RuntimeMetricsOnError = "local"
+	result, err := s.Select(t.Context(), input)
+	if err != nil || !strings.Contains(result.Reasoning, "runtime_metrics=local:unavailable") {
+		t.Fatalf("fallback not explicit: %+v %v", result, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.Select(ctx, input); err == nil {
+		t.Fatal("canceled request used local fallback")
+	}
+}
+
+func TestRuntimeMetricsPreservesQualityAndConcurrentSelectorState(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{"cheap": {HealthyReplicas: 2}, "quality": {HealthyReplicas: 1, Inflight: 5, Load: 5}})
+	floor := 70.0
+	s.config.QualityMinScore = &floor
+	s.config.OnNoCandidates = "fail"
+	s.InitializeFromConfig(map[string]config.ModelParams{"cheap": modelParamsWithTestQuality(.5), "quality": modelParamsWithTestQuality(.9)})
+	input := &SelectionContext{CandidateModels: candidates("cheap", "quality")}
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result, err := s.Select(t.Context(), input)
+			if err != nil || result.SelectedModel != "quality" {
+				t.Errorf("load overrode quality floor: %+v %v", result, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if len(input.CandidateModels) != 2 || s.getLoad != nil {
+		t.Fatal("request view mutated shared selector or input")
+	}
+}
