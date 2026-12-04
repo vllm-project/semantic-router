@@ -545,16 +545,31 @@ func TestThePaceQuestionMovesTheEffort(t *testing.T) {
 // quotedCue is a phrase a question's option quotes as an example of itself.
 var quotedCue = regexp.MustCompile(`"([^"]+)"`)
 
+// mentions reports whether instruction, in lower case, contains cue, where
+// an ellipsis in the cue stands for any text.
+func mentions(instruction, cue string) bool {
+	for _, part := range strings.Split(strings.ToLower(cue), "...") {
+		at := strings.Index(instruction, part)
+		if at < 0 {
+			return false
+		}
+		instruction = instruction[at+len(part):]
+	}
+	return true
+}
+
 // cueReader is a decision model that knows only what the pace question it
 // is sent says: it answers the option whose quoted cues the current
-// instruction contains, normal when none does, and fails an instruction
-// that two options claim. It answers the role question start on a
+// instruction mentions, normal when none does, and fails an instruction
+// that two options claim. It records the option that claimed each
+// instruction, "" for none. It answers the role question start on a
 // session's first instruction and keep after it.
 type cueReader struct {
 	t      *testing.T
 	mu     sync.Mutex
 	calls  int
 	paces  []string
+	claims []string
 	sawCue bool
 }
 
@@ -582,53 +597,58 @@ func (c *cueReader) Decide(_ context.Context, _ string, request modelservice.Req
 		for _, option := range question.Choices {
 			for _, cue := range quotedCue.FindAllStringSubmatch(option.Description, -1) {
 				c.sawCue = true
-				if strings.Contains(instruction, strings.ToLower(cue[1])) {
+				if mentions(instruction, cue[1]) {
 					claimed = append(claimed, option.Key)
 					break
 				}
 			}
 		}
-		pace := "normal"
+		pace, claim := "normal", ""
 		switch {
 		case len(claimed) == 1:
-			pace = claimed[0]
+			pace, claim = claimed[0], claimed[0]
 		case len(claimed) > 1:
 			c.t.Errorf("the pace options %v all claim %q", claimed, instruction)
 		}
 		c.paces = append(c.paces, pace)
+		c.claims = append(c.claims, claim)
 		answers[question.ID] = modelservice.Answer{Type: "choice", Choice: pace, Probabilities: map[string]float64{pace: 1}}
 	}
 	return modelservice.Response{Answers: answers}, nil
 }
 
-// The canonical pace rule counts only an explicit ask for speed or depth: a
+// The canonical pace rule counts only an explicit ask for speed or depth:
+// "quicker", "just the answer", "skip the explanation", "faster" and
+// "hurry" move one step down and "think harder" one step up. A
 // continuation that limits the answer's length or format (a word count,
-// "shorter", a Slack version, bullet points) stays normal and keeps the
-// step, while "quicker", "just the answer", "skip the explanation",
-// "faster" and "hurry" move one step down and "think harder" one step up.
-// The decision model here knows only the cues the rule's options quote, as
-// the Router sends them.
+// "shorter", a Slack version, bullet points) and a quick question on
+// another topic ("Unrelated quick question while I have you: ...? One
+// sentence.") are normal, by an example the normal option quotes, and keep
+// the step. The decision model here knows only the cues the rule's options
+// quote, as the Router sends them.
 func TestThePaceRuleCountsOnlyAnExplicitAskForSpeedOrDepth(t *testing.T) {
 	router, _ := agentSessionRouter(t, paceMovesConfig(t))
 	decider := &cueReader{t: t}
 	router.Classifier.SetDecisionDecider(decider)
 	session := &ladderSession{t: t, router: router}
 	for index, step := range []struct {
-		instruction, pace string
-		want              effortStep
+		instruction, pace, claimedBy string
+		want                         effortStep
 	}{
-		{"Plan the cache migration.", "normal", effortStep{"sonnet", "medium", headers.LadderMoveFresh, 0}},
-		{"Good. Now give me the Slack version: at most 120 words, keeping every fact.", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
-		{"Make it shorter, as bullet points.", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
-		{"Now the same summary as three bullet points for the release notes.", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
-		{"Think harder about the eviction edge cases.", "deeper", effortStep{"sonnet", "high", headers.LadderMoveEffortUp, 0}},
-		{"Quicker please, just the answer.", "faster", effortStep{"sonnet", "medium", headers.LadderMoveEffortDown, 0}},
-		{"Skip the explanation and give me the command.", "faster", effortStep{"haiku", "medium", headers.LadderMoveModelDown, 1}},
-		{"Hurry, we ship in ten minutes.", "faster", effortStep{"haiku", "low", headers.LadderMoveEffortDown, 1}},
-		{"Faster, please.", "faster", effortStep{"haiku", "low", headers.LadderMoveEnd, 1}},
+		{"Plan the cache migration.", "normal", "", effortStep{"sonnet", "medium", headers.LadderMoveFresh, 0}},
+		{"Good. Now give me the Slack version: at most 120 words, keeping every fact.", "normal", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
+		{"Make it shorter, as bullet points.", "normal", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
+		{"Now the same summary as three bullet points for the release notes.", "normal", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
+		{"Unrelated quick question while I have you: what does HTTP 425 mean? One sentence.", "normal", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
+		{"Think harder about the eviction edge cases.", "deeper", "deeper", effortStep{"sonnet", "high", headers.LadderMoveEffortUp, 0}},
+		{"Quicker please, just the answer.", "faster", "faster", effortStep{"sonnet", "medium", headers.LadderMoveEffortDown, 0}},
+		{"Skip the explanation and give me the command.", "faster", "faster", effortStep{"haiku", "medium", headers.LadderMoveModelDown, 1}},
+		{"Hurry, we ship in ten minutes.", "faster", "faster", effortStep{"haiku", "low", headers.LadderMoveEffortDown, 1}},
+		{"Faster, please.", "faster", "faster", effortStep{"haiku", "low", headers.LadderMoveEnd, 1}},
 	} {
 		got := stepOf(t, router, session.instruct(step.instruction))
 		require.Equal(t, step.pace, decider.paces[len(decider.paces)-1], "%q", step.instruction)
+		require.Equal(t, step.claimedBy, decider.claims[len(decider.claims)-1], "the option that claims %q", step.instruction)
 		require.Equal(t, step.want.String(), got.String(), "instruction %d: %q", index+1, step.instruction)
 		require.Equal(t, index+1, decider.calls, "one decision call per instruction")
 	}

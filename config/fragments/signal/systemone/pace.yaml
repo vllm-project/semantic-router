@@ -7,7 +7,8 @@ recipes:
         # the same call. Decisions name a label: faster for a move down the
         # (model, effort) ladder, deeper for a move up. Only an explicit ask
         # for speed or depth counts: a limit on the answer's length or format
-        # is normal. The options quote their cues.
+        # is normal, and a quick question on another topic is a new task. The
+        # options quote their cues.
         - name: pace
           description: Whether the instruction explicitly asks for speed or less depth (faster), for more careful reasoning (deeper), or for neither (normal); a limit on the length or format of the answer is normal.
           question:
@@ -15,9 +16,9 @@ recipes:
             instructions: Does the current instruction explicitly ask the assistant for speed or less depth (faster), for more careful reasoning (deeper), or for neither (normal)? A limit on the length or format of the answer, such as a word count, a shorter answer, a Slack version or bullet points, asks for neither. Read the previous instruction and answer, when there are any, only to understand the current instruction.
             choices:
               - key: faster
-                description: 'an explicit ask for speed or less depth, such as "quicker", "faster", "hurry", "just the answer" or "skip the explanation"; a limit on the length or format of the answer is not faster'
+                description: 'an explicit ask for speed or less depth, such as "quicker", "faster", "hurry", "just the answer" or "skip the explanation"; a limit on the length or format of the answer is not faster, and a quick or short question on another topic is a new task, not faster'
               - key: normal
-                description: 'no ask for speed or depth: a new task, a continuation, a clarification, feedback on the answer, or a limit on the length or format of the answer, such as "at most 120 words", "shorter", "Slack version" or "bullet points"; for example "Good. Now give me the Slack version: at most 120 words, keeping every fact" and "Make it shorter, as bullet points" are normal'
+                description: 'no ask for speed or depth: a new task, a continuation, a clarification, feedback on the answer, or a limit on the length or format of the answer, such as "at most 120 words", "shorter", "Slack version" or "bullet points"; for example "Good. Now give me the Slack version: at most 120 words, keeping every fact" and "Make it shorter, as bullet points" are normal, and so is a quick side question on another topic, such as "Unrelated quick question while I have you: ...? One sentence."'
               - key: deeper
                 description: 'an explicit ask for more careful or thorough reasoning on the same task, such as "think harder", "take your time", "be more careful" or "double-check your reasoning"; asking for a longer or more detailed answer is not deeper'
           input: {history_turns: 1, render: text, max_state_bytes: 8000}

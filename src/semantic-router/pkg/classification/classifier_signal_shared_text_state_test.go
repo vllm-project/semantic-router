@@ -255,9 +255,11 @@ func TestThePaceQuestionSharesTheInstructionCall(t *testing.T) {
 
 // assertThePaceQuestionSaysWhatIsFaster checks the pace question the decision
 // model receives: faster is an explicit ask for speed or less depth, quoted
-// as its cues, and a limit on the answer's length or format is normal, with
-// a word count, "shorter", a Slack version, bullet points and two whole
-// counter-examples quoted there and not under faster.
+// as its cues, and says a quick question on another topic is a new task. A
+// limit on the answer's length or format is normal, with a word count,
+// "shorter", a Slack version, bullet points and two whole counter-examples
+// quoted there and not under faster, and so is a quick side question, with
+// its example quoted there.
 func assertThePaceQuestionSaysWhatIsFaster(t *testing.T, raw json.RawMessage) {
 	t.Helper()
 	var pace struct {
@@ -272,6 +274,7 @@ func assertThePaceQuestionSaysWhatIsFaster(t *testing.T, raw json.RawMessage) {
 		"normal": {
 			`"at most 120 words"`, `"shorter"`, `"Slack version"`, `"bullet points"`,
 			`"Good. Now give me the Slack version: at most 120 words, keeping every fact"`, `"Make it shorter, as bullet points"`,
+			`"Unrelated quick question while I have you: ...? One sentence."`,
 		},
 		"deeper": {`"think harder"`},
 	} {
@@ -285,6 +288,9 @@ func assertThePaceQuestionSaysWhatIsFaster(t *testing.T, raw json.RawMessage) {
 		if strings.Contains(pace.Criteria["faster"], limit) {
 			t.Errorf("the faster option names the length or format limit %q: %q", limit, pace.Criteria["faster"])
 		}
+	}
+	if !strings.Contains(pace.Criteria["faster"], "a quick or short question on another topic is a new task, not faster") {
+		t.Errorf("the faster option does not say a quick question on another topic is a new task: %q", pace.Criteria["faster"])
 	}
 	if !strings.Contains(pace.Instructions, "A limit on the length or format of the answer") {
 		t.Errorf("the instructions do not say a length or format limit is neither: %q", pace.Instructions)
