@@ -1,4 +1,5 @@
 import os
+import sys
 
 import pytest
 from vllm_srun import cli
@@ -354,6 +355,12 @@ def test_conflicting_model_arguments_are_refused(argv):
         config_from_args(build_parser().parse_args(argv))
 
 
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows has no passwd database"
+)
+
+
+@posix_only
 def test_a_uid_without_a_passwd_entry_gets_a_user_home_and_compile_cache(
     monkeypatch, tmp_path
 ):
@@ -371,12 +378,23 @@ def test_a_uid_without_a_passwd_entry_gets_a_user_home_and_compile_cache(
     assert os.environ["TORCHINDUCTOR_CACHE_DIR"] == str(tmp_path / "torchinductor")
 
 
+@posix_only
 def test_a_known_uid_keeps_its_environment(monkeypatch):
     monkeypatch.setattr(cli.pwd, "getpwuid", lambda uid: object())
     monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
     monkeypatch.setenv("HOME", "/")
     cli.default_identity()
     assert os.environ["HOME"] == "/" and "TORCHINDUCTOR_CACHE_DIR" not in os.environ
+
+
+def test_windows_keeps_its_environment(monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.delenv("USER", raising=False)
+    monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
+    monkeypatch.setenv("HOME", "/")
+    cli.default_identity()
+    assert "USER" not in os.environ and "TORCHINDUCTOR_CACHE_DIR" not in os.environ
+    assert os.environ["HOME"] == "/"
 
 
 def clear_allocator_settings(monkeypatch):
