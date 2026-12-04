@@ -21,7 +21,9 @@ import (
 	"errors"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -30,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 )
@@ -232,5 +235,75 @@ func TestReconcileHPACreatesOwnedHPAAfterForeignNameIsFree(t *testing.T) {
 	}
 	if got.Spec.ScaleTargetRef.Name != sr.Name {
 		t.Errorf("created HPA scaleTargetRef.name = %q, want %q", got.Spec.ScaleTargetRef.Name, sr.Name)
+	}
+}
+
+// A foreign HPA must not short-circuit the rest of the reconcile: through
+// Reconcile the Ingress is still created, the Router status still reflects the
+// ready Deployment, and a timed retry is scheduled (the Owns() watch will not
+// enqueue on the foreign object's deletion).
+func TestReconcileContinuesPastForeignHPAAndSchedulesRetry(t *testing.T) {
+	s := runtime.NewScheme()
+	if err := scheme.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := vllmv1alpha1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+
+	sr := hpaOwnershipSR(true)
+	sr.Spec.Ingress = vllmv1alpha1.IngressSpec{
+		Enabled: ptr.To(true),
+		Hosts: []vllmv1alpha1.IngressHost{{
+			Host: "example.com",
+			Paths: []vllmv1alpha1.IngressPath{{
+				Path:     "/",
+				PathType: string(networkingv1.PathTypePrefix),
+			}},
+		}},
+	}
+	foreign := hpaOwnershipForeign()
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
+		Status:     appsv1.DeploymentStatus{Replicas: 2, ReadyReplicas: 2},
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).
+		WithObjects(sr, foreign, deployment).
+		WithStatusSubresource(sr, deployment).
+		Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	result, err := r.Reconcile(context.Background(), reconcile.Request{
+		NamespacedName: types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace},
+	})
+	if err != nil {
+		t.Fatalf("Reconcile() failed: %v", err)
+	}
+	if result.RequeueAfter != foreignHPARetryDelay {
+		t.Fatalf("RequeueAfter = %v, want %v", result.RequeueAfter, foreignHPARetryDelay)
+	}
+
+	// The Ingress is created even though the HPA name is occupied.
+	ing := &networkingv1.Ingress{}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, ing); err != nil {
+		t.Fatalf("Ingress was not reconciled past the foreign HPA: %v", err)
+	}
+
+	// The foreign HPA is left untouched.
+	gotHPA := &autoscalingv2.HorizontalPodAutoscaler{}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, gotHPA); err != nil {
+		t.Fatalf("foreign HPA was removed: %v", err)
+	}
+	if gotHPA.UID != foreign.UID || gotHPA.Spec.ScaleTargetRef.Name != "other-app" {
+		t.Fatalf("foreign HPA was modified: %+v", gotHPA)
+	}
+
+	// Status is updated from the Deployment that is already ready.
+	gotSR := &vllmv1alpha1.SemanticRouter{}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, gotSR); err != nil {
+		t.Fatal(err)
+	}
+	if gotSR.Status.ReadyReplicas != 2 || gotSR.Status.Phase != "Running" {
+		t.Fatalf("Router status = phase %q, %d ready replicas; want Running, 2", gotSR.Status.Phase, gotSR.Status.ReadyReplicas)
 	}
 }

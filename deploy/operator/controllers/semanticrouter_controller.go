@@ -85,7 +85,8 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 	baseSR := semanticrouter.DeepCopy()
 
-	if err := r.reconcileOwnedResources(ctx, semanticrouter, logger); err != nil {
+	retryAfter, err := r.reconcileOwnedResources(ctx, semanticrouter, logger)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -93,7 +94,7 @@ func (r *SemanticRouterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		logger.Error(err, "Failed to update SemanticRouter status, will retry on next reconcile")
 	}
 
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: retryAfter}, nil
 }
 
 // SetupWithManager sets up the controller with the Manager.
