@@ -15,9 +15,12 @@ from .workload_schema import MIGRATIONS
 
 MAX_RETENTION_DAYS = 365
 WORKLOAD_RETRY_SECONDS = 5
+MAX_INGEST_TOKEN_LENGTH = 128
+MAX_TRACE_PAGE_SIZE = 100
+MAX_TRACE_SEARCH_LENGTH = 128
 
 
-class EventConflict(ValueError):
+class EventConflictError(ValueError):
     """An event ID is already bound to different captured content."""
 
 
@@ -172,7 +175,7 @@ class WorkloadStore:
         if (
             not isinstance(token, str)
             or not token.startswith("srw_")
-            or len(token) > 128
+            or len(token) > MAX_INGEST_TOKEN_LENGTH
         ):
             raise PermissionError("A project ingest token is required")
         with self.connection() as db:
@@ -206,7 +209,7 @@ class WorkloadStore:
                         (project["id"], event["event_id"]),
                     ).fetchone()
                     if existing["sha256"] != item["sha256"]:
-                        raise EventConflict(
+                        raise EventConflictError(
                             "event_id already exists with different content; batch rolled back"
                         )
         return {
@@ -263,9 +266,11 @@ class WorkloadStore:
     def traces(
         self, owner, project_id, before=None, limit=50, replayable=False, search=""
     ):
-        if not 1 <= limit <= 100 or before is not None and before <= 0:
-            raise ValueError("limit must be 1–100; before must be a positive cursor")
-        if len(search) > 128:
+        if not 1 <= limit <= MAX_TRACE_PAGE_SIZE or (
+            before is not None and before <= 0
+        ):
+            raise ValueError("limit must be 1-100; before must be a positive cursor")
+        if len(search) > MAX_TRACE_SEARCH_LENGTH:
             raise ValueError("Trace search must be at most 128 characters")
         with self.connection() as db:
             self._project(db, project_id, owner)
