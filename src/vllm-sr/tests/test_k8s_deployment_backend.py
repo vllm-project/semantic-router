@@ -505,8 +505,11 @@ class TestK8sBackend:
         backend.release_name = "sr"
         monkeypatch.setattr(
             backend,
-            "_resolve_config_map_name",
-            lambda _values: "sr-semantic-router-config",
+            "_resolve_config_map_settings",
+            lambda values: (
+                "sr-semantic-router-config",
+                str((values.get("configMap") or {}).get("applyValuesRevision") or ""),
+            ),
         )
         backend.profile = None
 

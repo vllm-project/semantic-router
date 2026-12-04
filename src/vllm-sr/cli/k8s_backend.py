@@ -221,8 +221,8 @@ class K8sBackend:
         # read the release, so none of them needs one.
         self.chart_dir = chart_dir
 
-    def _resolve_config_map_name(self, values: dict[str, Any]) -> str:
-        """Resolve the ConfigMap name using only the chart's naming helpers."""
+    def _resolve_config_map_settings(self, values: dict[str, Any]) -> tuple[str, str]:
+        """Resolve the ConfigMap name and effective revision through Helm."""
         chart_dir = self._resolve_chart_dir()
 
         try:
@@ -271,10 +271,13 @@ class K8sBackend:
                     encoding="utf-8",
                 ) as template_file:
                     template_file.write(
+                        "{{- $configMap := .Values.configMap | default dict }}\n"
                         "apiVersion: v1\n"
                         "kind: ConfigMap\n"
                         "metadata:\n"
                         '  name: {{ include "semantic-router.configMapName" . }}\n'
+                        "data:\n"
+                        '  resolved-config-revision: {{ get $configMap "applyValuesRevision" | default "" | quote }}\n'
                     )
 
                 with temporary_helm_values_file(values) as values_path:
@@ -330,7 +333,17 @@ class K8sBackend:
                 "Helm naming template returned no ConfigMap metadata.name"
             )
 
-        return name
+        revision = (resources[0].get("data") or {}).get("resolved-config-revision", "")
+        if not isinstance(revision, str):
+            raise RuntimeError(
+                "Helm naming template returned an invalid ConfigMap revision"
+            )
+
+        return name, revision
+
+    def _resolve_config_map_name(self, values: dict[str, Any]) -> str:
+        """Resolve only the ConfigMap name for existing callers."""
+        return self._resolve_config_map_settings(values)[0]
 
     def _validate_preserved_config_credentials(
         self,
@@ -339,10 +352,7 @@ class K8sBackend:
         replacement_secret_plan: EnvSecretPlan | None,
     ) -> None:
         """Reject upgrades that remove credentials still required by a preserved ConfigMap."""
-        config_map_values = values.get("configMap") or {}
-        requested_revision = str(config_map_values.get("applyValuesRevision") or "")
-
-        config_map_name = self._resolve_config_map_name(values)
+        config_map_name, requested_revision = self._resolve_config_map_settings(values)
 
         result = self._run(
             [

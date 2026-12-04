@@ -120,10 +120,15 @@ def credential_validation_backend(monkeypatch):
     backend.context = None
     backend.release_name = "test-release"
 
+    def resolve_config_map_settings(values):
+        config_map_values = values.get("configMap") or {}
+        revision = str(config_map_values.get("applyValuesRevision") or "revision-1")
+        return "test-release-semantic-router-config", revision
+
     monkeypatch.setattr(
         backend,
-        "_resolve_config_map_name",
-        lambda _values: "test-release-semantic-router-config",
+        "_resolve_config_map_settings",
+        resolve_config_map_settings,
     )
 
     live_config_map = {
