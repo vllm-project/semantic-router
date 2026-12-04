@@ -162,11 +162,12 @@ def place(
         for info in devices:
             # The dtypes a device holds the weights in follow its torch device, as
             # the runtime resolves --dtype and the engines read the policy.
-            gpu = accelerator.torch_device(info).type != "cpu"
+            device_type = accelerator.torch_device(info).type
+            gpu = device_type != "cpu"
             held = dtypes.on_host(spec, dtype, accelerator, info) if cpu_bf16 else spec
             running = dtypes.apply(held, dtype, gpu)
             needed = estimate_bytes(
-                running, parameters, name, bf16_parameters if gpu else 0
+                running, parameters, device_type, bf16_parameters if gpu else 0
             )
             if budget is not None and needed > budget:
                 reasons.append(
@@ -183,11 +184,7 @@ def place(
             if gpu and not info.bf16 and running.dtype.needs_gpu_bf16:
                 reasons.append(f"{info.label}: no BF16 support")
                 continue
-            if (
-                name != "cpu"
-                and info.free_memory is not None
-                and info.free_memory < needed
-            ):
+            if gpu and info.free_memory is not None and info.free_memory < needed:
                 reasons.append(
                     f"{info.label}: {spec.name} needs about {needed / GIB:.1f} GiB, "
                     f"{info.free_memory / GIB:.1f} GiB free"
