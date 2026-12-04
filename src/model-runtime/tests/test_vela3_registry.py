@@ -7,7 +7,6 @@ import re
 from pathlib import Path
 
 import pytest
-from vllm_srun.errors import PackageError
 from vllm_srun.families.vela3.family import Vela3Family
 from vllm_srun.families.vela3.package import (
     RENDER31_SHA256,
@@ -16,11 +15,18 @@ from vllm_srun.families.vela3.package import (
     member_of,
     member_of_vision,
 )
+from vllm_srun.families.vela3.vision_model import (
+    GOLDEN_IMAGE_QUESTIONS,
+    GOLDEN_QUESTIONS,
+)
 from vllm_srun.plugins.base import PackageRef
+from vllm_srun.plugins.decisions import well_formed
 from vllm_srun.registry import builtin
 from vllm_srun.registry.artifacts import sha256_json
 from vllm_srun.testing.vela3 import write_encoder_package
 from vllm_srun.testing.vela3v import write_vision_package
+
+from .conftest import needs_lanczos
 
 MODELS = builtin.all_models("vela3")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -72,11 +78,14 @@ def test_the_table_pins_every_member() -> None:
         assert builtin.by_identity(model.model_sha256) is model
 
 
-def test_the_text_entries_keep_their_golden_answers_and_the_vision_has_none() -> None:
+def test_every_entry_has_its_recorded_golden_answers() -> None:
     fast, fast31, vision = MODELS
     assert fast.golden_answers, "vela3-fast must keep its recorded references"
     assert fast31.golden_answers, "vela3.1-fast must keep its recorded references"
-    assert vision.golden_answers == {}
+    # The CPU reference answers the text request and the inline-image request.
+    answers = vision.golden_answers["cpu"]
+    assert set(answers) == {*GOLDEN_QUESTIONS, *GOLDEN_IMAGE_QUESTIONS}
+    assert all(well_formed(answer) for answer in answers.values())
 
 
 def test_the_vela31_fast_pin_carries_the_released_renderer() -> None:
@@ -121,13 +130,18 @@ f8d159468b49ee268c29d29c99ec488226ef7524fd967caa34d8d71f333f71f2  vela3v_config.
     assert published == VISION.files
 
 
-def test_the_vision_package_is_detected_and_refused_at_serving(tmp_path) -> None:
+def test_the_vision_package_is_detected(tmp_path) -> None:
     root = write_vision_package(tmp_path / "vision")
     assert member_of_vision(root) == VELA3V_ENCODER
+    assert Vela3Family().detect(PackageRef(root))
+
+
+@needs_lanczos
+def test_the_vision_package_is_served_with_its_tower(tmp_path) -> None:
     family = Vela3Family()
-    assert family.detect(PackageRef(root))
-    with pytest.raises(PackageError, match="image serving path is not implemented"):
-        family.verify(PackageRef(root))
+    verified = family.verify(PackageRef(write_vision_package(tmp_path / "vision")))
+    assert verified.family == "vela3" and "vision" in verified.details
+    assert family.describe(verified).towers["vision"].model_type == "ultravbert_vision"
 
 
 def test_a_text_package_is_never_detected_as_vision(package, tmp_path) -> None:
@@ -137,6 +151,8 @@ def test_a_text_package_is_never_detected_as_vision(package, tmp_path) -> None:
     assert family.detect(PackageRef(package))
     verified = family.verify(PackageRef(package))
     assert verified.family == "vela3"
+    assert "package" in verified.details and "vision" not in verified.details
+    assert family.describe(verified).towers == {}
 
 
 def test_vision_detection_rejects_garbage(tmp_path) -> None:
