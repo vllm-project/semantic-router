@@ -3,7 +3,12 @@ import os
 import pytest
 from vllm_srun import cli
 from vllm_srun.cli import build_parser, config_from_args, main
-from vllm_srun.config import EngineArgs, OptionError, ServeConfig
+from vllm_srun.config import (
+    EngineArgs,
+    ModelConfig,
+    OptionError,
+    ServeConfig,
+)
 from vllm_srun.plugins import registry
 
 
@@ -309,6 +314,50 @@ def test_a_models_file_lists_each_model(tmp_path):
     kai, pii = (model.engine_args(config.engine_args) for model in config.models)
     assert (kai.max_num_seqs, kai.batch_window_ms, kai.dtype) == (None, 1.0, "auto")
     assert (pii.max_num_seqs, pii.batch_window_ms, pii.dtype) == (1, 1.0, "float32")
+
+
+def test_models_file_entries_take_the_placement_flags_they_leave_out(tmp_path):
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        "models:\n"
+        "  - {model: /models/bare, name: bare}\n"
+        "  - {model: /models/own, name: own, device: cpu, engine: native,"
+        " family: decision2}\n"
+        "  - {model: /models/half, name: half, engine: native}\n"
+        "  - {model: /models/null, name: null-fields, device: null, engine: null,"
+        " family: null}\n"
+    )
+    argv = ["serve", "--models", str(path), "--device", "cuda:0"]
+    argv += ["--engine", "onnxruntime", "--family", "task_heads"]
+    bare, own, half, null = config_from_args(build_parser().parse_args(argv)).models
+    placement = lambda model: (model.device, model.engine, model.family)  # noqa: E731
+    assert placement(bare) == ("cuda:0", "onnxruntime", "task_heads")
+    assert placement(own) == ("cpu", "native", "decision2")
+    assert placement(half) == ("cuda:0", "native", "task_heads")
+    assert placement(null) == placement(bare)
+
+
+def test_models_file_without_placement_flags_keeps_the_model_defaults(tmp_path):
+    """The flags' defaults are the model's, so passing them through changes nothing."""
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        "models:\n  - {model: /models/bare}\n"
+        "  - {model: /models/null, device: null, engine: null}\n"
+    )
+    args = build_parser().parse_args(["serve", "--models", str(path)])
+    bare, null = config_from_args(args).models
+    assert (null.device, null.engine) == (bare.device, bare.engine)
+    default = ModelConfig(model="/models/bare")
+    assert (bare.device, bare.engine, bare.family) == (
+        default.device,
+        default.engine,
+        default.family,
+    )
+    assert (args.device, args.engine, args.family) == (
+        default.device,
+        default.engine,
+        default.family,
+    )
 
 
 @pytest.mark.parametrize(

@@ -316,7 +316,15 @@ def _models(
                 "--revision and --served-model-name apply to one MODEL argument"
             )
         try:
-            return load_models_file(args.models_file, engine_args)
+            return load_models_file(
+                args.models_file,
+                engine_args,
+                placement={
+                    "device": args.device,
+                    "engine": args.engine,
+                    "family": args.family,
+                },
+            )
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
     if not positional:

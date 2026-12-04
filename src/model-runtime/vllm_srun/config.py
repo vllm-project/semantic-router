@@ -300,12 +300,17 @@ def split_revision(value: str) -> tuple[str, str | None]:
 
 
 def load_models_file(
-    path: str | Path, defaults: EngineArgs | None = None
+    path: str | Path,
+    defaults: EngineArgs | None = None,
+    placement: Mapping[str, Any] | None = None,
 ) -> tuple[ModelConfig, ...]:
     """Read a ``--models`` file: ``models: [{model, revision, name, device, ...}]``.
 
     Each entry's engine arguments are checked against ``defaults`` (the
-    process's), which fill the ones it leaves out.
+    process's), which fill the ones it leaves out. ``placement`` (the
+    process's ``device``, ``engine`` and ``family``) likewise fills the
+    placement fields an entry leaves out; a field the entry sets wins.
+    A field set to null counts as left out.
     """
     import yaml
 
@@ -332,7 +337,14 @@ def load_models_file(
         if not isinstance(options, Mapping):
             raise ValueError(f"{path}: models[{index}].options must be a mapping")
         config = ModelConfig(
-            **{key: value for key, value in entry.items() if key != "options"},
+            **{
+                **(placement or {}),
+                **{
+                    key: value
+                    for key, value in entry.items()
+                    if key != "options" and value is not None
+                },
+            },
             options=dict(options),
         )
         try:
