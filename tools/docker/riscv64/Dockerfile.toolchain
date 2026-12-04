@@ -23,7 +23,7 @@ RUN python3 /opt/sdk-inputs/fetch-toolchains.py --output /tmp/sdk-archives && \
     cd /tmp/sdk-archives && \
     tar -xzf go1.25.14.linux-riscv64.tar.gz -C /usr/local && \
     for component in rustc cargo rust-std; do \
-      package="$component-1.90.0-riscv64gc-unknown-linux-gnu"; \
+      package="$component-1.94.1-riscv64gc-unknown-linux-gnu"; \
       tar -xJf "$package.tar.xz"; \
       bash "$package/install.sh" --prefix=/opt/rust --disable-ldconfig; \
     done && rm -rf /tmp/sdk-archives

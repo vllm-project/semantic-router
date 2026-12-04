@@ -17,7 +17,7 @@ unchanged.
 - Sufficient disk space and compilation time. New SDKs default to two Go/Cargo
   workers; `--jobs N` changes this according to the machine's available memory.
 
-The Debian RISC-V manifest is pinned by digest. Go 1.25.14 and Rust 1.90.0 release
+The Debian RISC-V manifest is pinned by digest. Go 1.25.14 and Rust 1.94.1 release
 archives are pinned by URL and SHA256 in `toolchains.json`. GLIDE source and its
 Rust dependency lock are documented in [valkey-glide](valkey-glide/README.md).
 Debian package repositories remain live; this is a reproducible procedure,
