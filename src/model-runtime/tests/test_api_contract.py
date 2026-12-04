@@ -101,6 +101,8 @@ def test_the_card_reports_the_configured_engine_arguments(qwen3_package):
             "dtype": "auto",
             "enable_shared_context": False,
             "max_model_len": None,
+            "encoder_enable_compile": False,
+            "encoder_enable_autocast": False,
         }
         body = {
             "state": STATE,
@@ -307,7 +309,16 @@ def decision_runtimes(tmp_path_factory, qwen3_runtime):
     started = {"decision2": qwen3_runtime}
     for name, package in packages.items():
         runtime = Runtime(
-            ServeConfig(models=(ModelConfig(model=str(package), device="cpu"),))
+            ServeConfig(
+                models=(
+                    ModelConfig(
+                        model=str(package),
+                        device="cpu",
+                        encoder_enable_compile=False,
+                        encoder_enable_autocast=False,
+                    ),
+                )
+            )
         )
         runtime.start(background=False)
         started[name] = runtime
@@ -536,6 +547,8 @@ def test_models_health_metrics_and_openapi(client):
         "dtype": "auto",
         "enable_shared_context": True,
         "max_model_len": None,
+        "encoder_enable_compile": False,
+        "encoder_enable_autocast": False,
     }
     assert card["numerics"] == "approximate" and "profile" not in card
     assert card["limits"]["max_options"] == 255 and card["limits"]["max_levels"] == 10

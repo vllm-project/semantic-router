@@ -137,6 +137,31 @@ func TestEngineArgumentsCompileOnModelRuntimeDeployments(t *testing.T) {
 	}
 }
 
+func TestEncoderOptionsCanonicalRoundTripAndValidation(t *testing.T) {
+	disabled := false
+	d := ModelDeployment{Provider: ModelRuntimeProvider, Artifact: "models/encoder", Device: "cpu", EncoderEnableCompile: &disabled, EncoderEnableAutocast: &disabled}
+	if err := d.validateEngineArgs(); err != nil || !d.HasEngineArgs() {
+		t.Fatalf("CPU encoder optimizations rejected: %v", err)
+	}
+	data, err := yaml.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actual ModelDeployment
+	if err := yaml.UnmarshalStrict(data, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(d, actual) {
+		t.Fatalf("lost explicit false: %s", data)
+	}
+	for _, dtype := range []string{"auto", "float32", "bfloat16", "float16"} {
+		d.Dtype = dtype
+		if err := d.validateEngineArgs(); err != nil {
+			t.Fatalf("dtype must be preserved for worker resolution: %v", err)
+		}
+	}
+}
+
 func TestNamedDeploymentAdmissionAndCanonicalRoundTrip(t *testing.T) {
 	cfg := testDeploymentConfig()
 	deployment := cfg.ModelDeployments["other-encoder"]

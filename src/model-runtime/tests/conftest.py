@@ -9,6 +9,41 @@ from vllm_srun.runtime import Runtime
 from vllm_srun.testing.fixtures import write_package
 
 
+@pytest.fixture
+def dynamo_capture(monkeypatch):
+    """Capture real Dynamo graphs without Inductor codegen, isolated per test."""
+    from types import SimpleNamespace
+
+    import torch
+    from torch._dynamo import config, reset
+
+    compiler = torch.compile
+    captured = SimpleNamespace(graphs=[], entries=[], specialize_float=[])
+
+    def backend(graph, inputs):
+        captured.graphs.append(graph)
+        captured.specialize_float.append(config.specialize_float)
+        return graph.forward
+
+    def compile(fn, **options):
+        captured.entries.append(fn.__func__.__code__)
+        assert options["backend"] == "inductor"
+        assert options["fullgraph"] is True and options["dynamic"] is True
+        return compiler(
+            fn,
+            backend=backend,
+            fullgraph=options["fullgraph"],
+            dynamic=options["dynamic"],
+        )
+
+    reset()
+    monkeypatch.setattr(torch, "compile", compile)
+    try:
+        yield captured
+    finally:
+        reset()
+
+
 @pytest.fixture(scope="session")
 def fixture_root(tmp_path_factory) -> Path:
     return tmp_path_factory.mktemp("packages")

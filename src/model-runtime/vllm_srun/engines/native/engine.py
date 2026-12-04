@@ -33,11 +33,14 @@ from ...plugins.base import (
     TreeBatch,
     TreeOutput,
 )
+from ...plugins.execution import is_reference
 from ...scheduler.planner import padded
 from . import fast, models, quantized
 from . import threads as adaptive_threads
 from .adapters import load_adapter_network
+from .compiled import CompiledEncoders, unavailable_reason
 from .encoder import EncoderGraphs, graph_module
+from .encoder_support import incompatibility_reason
 from .models import branch as branch_module
 from .models.branch import (
     CAUSAL,
@@ -161,6 +164,38 @@ class NativeEngineModel(EngineModel):
         self.device = accelerator.torch_device(device_info)
         self.spec = spec
         self.options = options
+        encoder_compile = options.encoder_compile
+        encoder_bf16_autocast = options.encoder_bf16_autocast
+        for name, enabled in (
+            ("encoder_compile", encoder_compile),
+            ("encoder_bf16_autocast", encoder_bf16_autocast),
+        ):
+            if not isinstance(enabled, bool):
+                raise ValueError(f"{name} must be a boolean")
+            if enabled:
+                reason = incompatibility_reason(
+                    spec, self.device.type, reduced_kind=reduced_kind
+                )
+                if reason is not None:
+                    raise ValueError(f"{name} {reason}")
+        if encoder_compile:
+            reason = unavailable_reason()
+            if reason is not None:
+                raise ValueError(
+                    f"encoder_compile requires torch compiler features: {reason}"
+                )
+        if encoder_bf16_autocast:
+            if not device_info.bf16:
+                raise ValueError("encoder_bf16_autocast requires native CPU BF16")
+            if (spec.dtype.cpu_weights or "float32") != "float32":
+                raise ValueError("encoder_bf16_autocast requires FP32 encoder weights")
+        self.encoder_bf16_autocast = encoder_bf16_autocast
+        self._encoder_traffic_started = False
+        self.compiled_encoder = (
+            CompiledEncoders("bfloat16" if encoder_bf16_autocast else None)
+            if encoder_compile
+            else None
+        )
         # Gated adapters wrap the placed backbone's Linears before any view or layout copies them.
         self.gate = Gate()
         self.lm_head = language_model_head(backbone, spec)
@@ -360,6 +395,15 @@ class NativeEngineModel(EngineModel):
             out["branch_graphs"] = self.branch_graphs.receipt()
         if self.encoder_graphs:
             out["encoder_graphs"] = graph_receipt(self.encoder_graphs)
+        if self.encoder_bf16_autocast:
+            out["encoder_bf16_autocast"] = {
+                "dtype": "bfloat16",
+                "started": self._encoder_traffic_started,
+                "scope": "encoder",
+                "reference": "original",
+            }
+        if self.compiled_encoder is not None:
+            out["encoder_compile"] = self.compiled_encoder.receipt()
         if self.reduced:
             out["reduced"] = {
                 "kind": self.reduced_kind,
@@ -395,6 +439,16 @@ class NativeEngineModel(EngineModel):
             return torch.autocast("cpu", dtype=dtype)
         return self.accelerator.autocast(self.device_info, "bfloat16")
 
+    def encoder_context(self) -> AbstractContextManager[Any]:
+        """CPU encoder precision, entered on the execution thread, never for references."""
+        if (
+            not self.encoder_bf16_autocast
+            or not self._encoder_traffic_started
+            or is_reference()
+        ):
+            return self.autocast()
+        return torch.autocast("cpu", dtype=torch.bfloat16)
+
     supports_shared_context = True
 
     @property
@@ -403,10 +457,14 @@ class NativeEngineModel(EngineModel):
 
     @property
     def approximate_kernels(self) -> bool:
-        return any(
-            not self.kernels.select(name).exact
-            for name in self.kernels.available
-            if self.kernels.has(name)
+        return (
+            self.encoder_bf16_autocast
+            or self.compiled_encoder is not None
+            or any(
+                not self.kernels.select(name).exact
+                for name in self.kernels.available
+                if self.kernels.has(name)
+            )
         )
 
     def _run_tree(
@@ -519,10 +577,16 @@ class NativeEngineModel(EngineModel):
             prefix_ids.numel() + block_ids.numel(),
         ).clone()
 
+    def encoder_compilation(self) -> dict[str, Any] | None:
+        return self.compiled_encoder.receipt() if self.compiled_encoder else None
+
     def begin_traffic(self) -> None:
-        """Start thread exploration; called once the startup golden check has passed."""
+        """Activate traffic-only execution options after the startup golden check."""
         if self.threads_resolver is not None:
             self.threads_resolver.start()
+        if self.compiled_encoder is not None:
+            self.compiled_encoder.started = True
+        self._encoder_traffic_started = True
 
     @staticmethod
     def _bit_equal(a: Any, b: Any) -> bool:
@@ -1159,7 +1223,7 @@ class NativeEngineModel(EngineModel):
         graphs = (self.reduced_graphs if reduced else self.encoder_graphs).get(
             batch.branch
         )
-        context = self.reduced_autocast if reduced else self.autocast
+        context = self.reduced_autocast if reduced else self.encoder_context
         exits = tuple(batch.layers) or (backbone.num_layers,)
         if batch.lengths is not None:
             if sum(batch.lengths) != batch.input_ids.numel():
@@ -1192,7 +1256,19 @@ class NativeEngineModel(EngineModel):
                     return EncoderOutput(hidden=replayed)
             layout = backbone.padded(batch.attention_mask, rows, width, self.device)
         with torch.inference_mode(), context():
-            hidden = backbone.encode(input_ids, layout, exits, batch.normalize_exits)
+            if self.compiled_encoder is not None:
+                hidden = self.compiled_encoder.encode(
+                    backbone,
+                    batch.branch,
+                    input_ids,
+                    layout,
+                    exits,
+                    batch.normalize_exits,
+                )
+            else:
+                hidden = backbone.encode(
+                    input_ids, layout, exits, batch.normalize_exits
+                )
         return EncoderOutput(hidden=hidden)
 
     def _encode_tower(self, batch: EncoderBatch) -> EncoderOutput:
@@ -1333,6 +1409,8 @@ class NativeEngineModel(EngineModel):
         return module
 
     def close(self) -> None:
+        if self.compiled_encoder is not None:
+            self.compiled_encoder.close()
         self.backbone = None  # type: ignore[assignment]  # close() releases the backbone; a closed model runs nothing
         self.lm_head = None
         self.branches = {}

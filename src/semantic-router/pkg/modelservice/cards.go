@@ -64,11 +64,13 @@ func (c ModelCard) ReportsInputCoverage() bool {
 // EngineArgs are the engine arguments a served model's card reports: how it
 // batches requests and the precision it computes in.
 type EngineArgs struct {
-	MaxNumSeqs          int
-	MaxNumBatchedTokens int
-	BatchWindowMS       float64
-	Dtype               string
-	EnableSharedContext bool
+	MaxNumSeqs            int
+	MaxNumBatchedTokens   int
+	BatchWindowMS         float64
+	Dtype                 string
+	EnableSharedContext   bool
+	EncoderEnableCompile  *bool
+	EncoderEnableAutocast *bool
 }
 
 // HeadCard is one classify head: its kind (sequence, scores or token), label
@@ -188,6 +190,7 @@ func decodeCard(card api.ModelCard) ModelCard {
 		decoded.EngineArgs = EngineArgs{
 			MaxNumSeqs: args.MaxNumSeqs, MaxNumBatchedTokens: args.MaxNumBatchedTokens, BatchWindowMS: args.BatchWindowMs,
 			Dtype: string(args.Dtype), EnableSharedContext: args.EnableSharedContext,
+			EncoderEnableCompile: args.EncoderEnableCompile, EncoderEnableAutocast: args.EncoderEnableAutocast,
 		}
 	}
 	if card.Limits != nil {
