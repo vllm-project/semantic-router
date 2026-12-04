@@ -430,6 +430,22 @@ def test_body_that_is_not_json(client):
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize("path", ["/v1/decisions", "/v1/bundle"])
+def test_a_body_nested_too_deeply_is_an_invalid_request(client, path):
+    # Python 3.14 still parses 20,000 levels; no supported version parses these.
+    depth = 100_000
+    response = client.post(
+        path,
+        content=b"[" * depth + b"]" * depth,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 400
+    check("ErrorResponse", response.json())
+    error = response.json()["error"]
+    assert error["code"] == "invalid_request"
+    assert error["message"] == "the request body is nested too deeply"
+
+
 @pytest.mark.parametrize(
     "field,old,surrogate",
     [
@@ -678,3 +694,22 @@ def test_a_client_that_disconnects_cancels_its_call(path):
     assert cancelled == [path]
     assert sent[0]["status"] == 499
     runtime.metrics.requests.labels.assert_called_with(endpoint=path, status="499")
+
+
+@pytest.mark.parametrize("path", ["/v1/classify", "/v1/bundle"])
+def test_an_exception_that_leaves_a_handler_is_counted_as_a_500(path):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    async def work(*args):
+        raise RuntimeError("the forward broke")
+
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(max_request_bytes=1024),
+        metrics=MagicMock(),
+        call=work,
+        bundle=work,
+    )
+    app = TestClient(create_app(runtime), raise_server_exceptions=False)
+    assert app.post(path, json={}).status_code == 500
+    runtime.metrics.requests.labels.assert_called_once_with(endpoint=path, status="500")
