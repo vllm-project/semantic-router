@@ -5,9 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import math
 import os
-import pwd
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -20,6 +18,7 @@ from .config import (
     DTYPES,
     EngineArgs,
     ModelConfig,
+    OptionError,
     ServeConfig,
     load_models_file,
     spin_count,
@@ -27,6 +26,9 @@ from .config import (
 )
 from .plugins import registry
 from .registry import builtin
+
+if sys.platform != "win32":
+    import pwd
 
 log = logging.getLogger("vllm_srun")
 SERVE_DEFAULTS = ServeConfig()
@@ -40,6 +42,8 @@ REMOVED_FLAGS = {
     ),
     "--max-batch-tokens": "it is --max-num-batched-tokens",
 }
+# ServeConfig fields set by a flag that is not the field's name with dashes.
+SERVE_FLAGS = {"memory_budget_gib": "--memory-budget"}
 
 
 class RemovedFlag(argparse.Action):
@@ -345,40 +349,37 @@ def _models(
 def config_from_args(args: argparse.Namespace) -> ServeConfig:
     engine_args = _engine_args(args)
     models = _models(args, engine_args)
-    if args.media_workers is not None and args.media_workers < 0:
-        raise SystemExit("--media-workers must be a non-negative integer")
-    for flag in ("forward_timeout_seconds", "shutdown_grace_seconds"):
-        value = getattr(args, flag)
-        if not math.isfinite(value) or value < 0:
-            raise SystemExit(
-                f"--{flag.replace('_', '-')} must be a non-negative number of seconds"
-            )
-    return ServeConfig(
-        models=models,
-        host=args.host,
-        port=args.port,
-        uds=args.uds,
-        max_bundle_tasks=args.max_bundle_tasks,
-        load_attempts=args.load_attempts,
-        load_retry_seconds=args.load_retry_seconds,
-        result_cache_entries=args.result_cache_entries,
-        threads=args.threads,
-        memory_budget_gib=args.memory_budget,
-        max_queue=args.max_queue,
-        max_queued_tokens=args.max_queued_tokens,
-        engine_args=engine_args,
-        max_request_bytes=args.max_request_bytes,
-        systemone_schema=args.systemone_schema,
-        cache_dir=args.cache_dir,
-        offline=args.offline,
-        base_path=args.base_path,
-        accept_licences=tuple(args.accept_licence),
-        log_level=args.log_level,
-        autotune_cache=args.autotune_cache,
-        media_workers=args.media_workers,
-        forward_timeout_seconds=args.forward_timeout_seconds,
-        shutdown_grace_seconds=args.shutdown_grace_seconds,
-    )
+    try:
+        return ServeConfig(
+            models=models,
+            host=args.host,
+            port=args.port,
+            uds=args.uds,
+            max_bundle_tasks=args.max_bundle_tasks,
+            load_attempts=args.load_attempts,
+            load_retry_seconds=args.load_retry_seconds,
+            result_cache_entries=args.result_cache_entries,
+            threads=args.threads,
+            memory_budget_gib=args.memory_budget,
+            max_queue=args.max_queue,
+            max_queued_tokens=args.max_queued_tokens,
+            engine_args=engine_args,
+            max_request_bytes=args.max_request_bytes,
+            systemone_schema=args.systemone_schema,
+            cache_dir=args.cache_dir,
+            offline=args.offline,
+            base_path=args.base_path,
+            accept_licences=tuple(args.accept_licence),
+            log_level=args.log_level,
+            autotune_cache=args.autotune_cache,
+            media_workers=args.media_workers,
+            forward_timeout_seconds=args.forward_timeout_seconds,
+            shutdown_grace_seconds=args.shutdown_grace_seconds,
+        )
+    except OptionError as exc:
+        # ServeConfig names the field it refuses; the operator set a flag.
+        flag = SERVE_FLAGS.get(exc.field, f"--{exc.field.replace('_', '-')}")
+        raise SystemExit(f"{flag} {exc.requirement}") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -424,8 +425,11 @@ def default_identity() -> None:
 
     PyTorch's compile caches name the user (``getpass.getuser``) and live under
     ``HOME``; without a passwd entry, ``USER`` or a writable ``HOME`` the first
-    model load fails. Set variables are kept.
+    model load fails. Set variables are kept. Windows has no passwd database;
+    ``getpass.getuser`` reads ``USERNAME`` there, so nothing is set.
     """
+    if sys.platform == "win32":
+        return
     try:
         pwd.getpwuid(os.getuid())
         return

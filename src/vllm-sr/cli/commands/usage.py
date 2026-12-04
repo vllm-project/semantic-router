@@ -119,7 +119,15 @@ def _summary(client: RouterManagementClient, start: datetime) -> dict:
             "total": len(records),
             **{state: states.count(state) for state in LIFECYCLE},
         },
-        "sessions": len({r["session_id"] for r in records if r.get("session_id")}),
+        # as Runs counts them: a session of only side requests, such as a title
+        # or a quota check, is no run
+        "sessions": len(
+            {
+                r["session_id"]
+                for r in records
+                if r.get("session_id") and not r.get("request_kind")
+            }
+        ),
         "cost": summary.get("by_currency") or [],
         "prompt_cache": (aggregate.get("provider_cache") or {}).get("by_currency")
         or [],
@@ -138,18 +146,31 @@ def _older_router(client: RouterManagementClient, why: str) -> click.ClickExcept
 
 def _top(records: list[dict], key: str) -> list[dict]:
     """The TOP names under key with the most requests, each with its requests'
-    priced costs by currency and how many have none."""
+    priced costs by currency, how many have none, and how many were refused
+    before any model answered or reached no provider, which cost nothing."""
     rows: dict[str, dict] = {}
     for record in records:
         if not record.get(key):
             continue
         row = rows.setdefault(
             record[key],
-            {"name": record[key], "requests": 0, "spend": {}, "unpriced": 0},
+            {
+                "name": record[key],
+                "requests": 0,
+                "spend": {},
+                "unpriced": 0,
+                "refused": 0,
+                "unanswered": 0,
+            },
         )
         row["requests"] += 1
         costs = _costs(record)
-        row["unpriced"] += costs == {}
+        # who answered, as the Router reads it for its aggregate
+        refused = record.get("disposition") == "refused"
+        unanswered = record.get("disposition") == "unanswered"
+        row["refused"] += refused
+        row["unanswered"] += unanswered
+        row["unpriced"] += costs == {} and not refused and not unanswered
         for currency, amount in costs.items():
             row["spend"][currency] = row["spend"].get(currency, 0) + amount
     ranked = sorted(rows.values(), key=lambda row: (-row["requests"], row["name"]))
@@ -236,9 +257,13 @@ def _show(summary: dict) -> None:
 
 
 def _row_text(row: dict) -> str:
-    priced = [_money(amount, currency) for currency, amount in row["spend"].items()]
-    if not priced:
-        return f"{_requests(row['requests'])}, no price"
-    if row["unpriced"]:
-        priced.append(f"{row['unpriced']} with no price")
-    return f"{_requests(row['requests'])}, " + ", ".join(priced)
+    parts = [_money(amount, currency) for currency, amount in row["spend"].items()]
+    if row["unpriced"] == row["requests"]:
+        parts.append("no price")
+    elif row["unpriced"]:
+        parts.append(f"{row['unpriced']} with no price")
+    if row["refused"]:
+        parts.append(f"{row['refused']} refused before any model answered")
+    if row["unanswered"]:
+        parts.append(f"{row['unanswered']} no provider answered")
+    return ", ".join([_requests(row["requests"]), *parts])

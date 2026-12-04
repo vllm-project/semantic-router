@@ -267,10 +267,6 @@ def _execute_serve(
     resolved_gateway = resolve_gateway(gateway)
     if startup_timeout is not None:
         validate_startup_timeout(startup_timeout)
-        if resolved_target != TARGET_DOCKER:
-            raise ValueError(
-                "--startup-timeout is supported only for local Docker deployments"
-            )
     apply_container_runtime_override(runtime)
     platform = resolve_execution_platform(
         platform, target=resolved_target, context=context
@@ -408,7 +404,13 @@ def _execute_serve(
 @click.option(
     "--image",
     default=None,
-    help=f"Docker image to use (default: {VLLM_SR_CONTAINER_IMAGE_DEFAULT})",
+    # The default tag follows the installed release, so the help names the
+    # rule rather than the tag and the generated reference stays put.
+    help=(
+        "Docker image to use (default: "
+        f"{VLLM_SR_CONTAINER_IMAGE_DEFAULT.rsplit(':', 1)[0]} at this release's "
+        "tag, or latest from a source checkout)"
+    ),
 )
 @click.option(
     "--router-image",
@@ -455,8 +457,8 @@ def _execute_serve(
     default=None,
     metavar="SECONDS",
     help=(
-        "Local Docker startup readiness budget in seconds, including model loading "
-        f"and compilation (default: {HEALTH_CHECK_TIMEOUT})."
+        "Startup readiness budget in seconds, including model loading and "
+        f"compilation (default: {HEALTH_CHECK_TIMEOUT} for Docker, 3600 for Kubernetes)."
     ),
 )
 @click.option(
