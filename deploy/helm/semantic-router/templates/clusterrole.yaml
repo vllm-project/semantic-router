@@ -2,7 +2,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "semantic-router.fullname" . }}
+  name: {{ include "semantic-router.clusterRBACName" . }}
   labels:
     {{- include "semantic-router.labels" . | nindent 4 }}
 rules:

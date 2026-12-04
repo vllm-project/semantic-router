@@ -182,6 +182,7 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_grafana_live.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_fetch_dependencies.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_production_images.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_cluster_rbac.py -v
 	@echo "$(GREEN)[SUCCESS]$(NC) Helm CI validation completed successfully"
 
 helm-safety-validate: ## Validate Helm schema and local-state safety guards
