@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 from http import HTTPStatus
@@ -14,6 +15,7 @@ import pytest
 from cli.sr_bench.adapters import BenchmarkAdapter
 from cli.sr_bench.contracts import plan
 from cli.sr_bench.engine import Engine
+from cli.sr_bench.fault_contract import validate_fault_schedule_entry
 from cli.sr_bench.report import _comparison_protocol, fault_summary, make_report
 from cli.sr_bench.store import TERMINAL, Store
 from cli.sr_bench.transport import (
@@ -1112,6 +1114,82 @@ def test_fault_summary_does_not_guess_an_unobserved_model() -> None:
 
 
 @pytest.mark.parametrize(
+    ("entry", "expected_delay"),
+    [
+        ({"call_index": 0, "delay": 0}, 0.0),
+        ({"call_index": 0, "delay": 0.5}, 0.5),
+        ({"call_index": 0, "delay_s": 0.25}, 0.25),
+        ({"call_index": 0, "delay_ms": 0}, 0.0),
+        ({"call_index": 0, "delay_ms": 250}, 0.25),
+    ],
+    ids=["delay-zero", "delay-float", "delay-s", "delay-ms-zero", "delay-ms-positive"],
+)
+def test_fault_schedule_accepts_finite_non_negative_delays(
+    simple_fault_manifest: dict[str, Any],
+    entry: dict[str, Any],
+    expected_delay: float,
+) -> None:
+    planned = plan({**simple_fault_manifest, "fault_schedules": {"question": [entry]}})
+    assert planned["fault_schedules"] == {
+        "question": [{"call_index": 0, "delay": expected_delay}]
+    }
+
+
+@pytest.mark.parametrize(
+    "bad_entry",
+    [
+        {"call_index": 0, "delay": -1},
+        {"call_index": 0, "delay": -0.001},
+        {"call_index": 0, "delay": math.nan},
+        {"call_index": 0, "delay": math.inf},
+        {"call_index": 0, "delay": -math.inf},
+        {"call_index": 0, "delay": False, "status": 503},
+        {"call_index": 0, "delay": "0.5"},
+        {"call_index": 0, "delay": 10**400},
+        {"call_index": 0, "delay_s": -1},
+        {"call_index": 0, "delay_s": math.nan},
+        {"call_index": 0, "delay_s": math.inf},
+        {"call_index": 0, "delay_ms": -1},
+        {"call_index": 0, "delay_ms": -0.5},
+        {"call_index": 0, "delay_ms": math.nan},
+        {"call_index": 0, "delay_ms": math.inf},
+        {"call_index": 0, "delay_ms": -math.inf},
+        {"call_index": 0, "delay_ms": True},
+        {"call_index": 0, "delay_ms": "100"},
+        {"call_index": 0, "delay_ms": 10**400},
+    ],
+    ids=[
+        "delay-neg-int",
+        "delay-neg-float",
+        "delay-nan",
+        "delay-pos-inf",
+        "delay-neg-inf",
+        "delay-bool-false",
+        "delay-str",
+        "delay-overflow",
+        "delay-s-neg",
+        "delay-s-nan",
+        "delay-s-inf",
+        "delay-ms-neg-int",
+        "delay-ms-neg-float",
+        "delay-ms-nan",
+        "delay-ms-pos-inf",
+        "delay-ms-neg-inf",
+        "delay-ms-bool-true",
+        "delay-ms-str",
+        "delay-ms-overflow",
+    ],
+)
+def test_fault_schedule_rejects_invalid_delays(
+    simple_fault_manifest: dict[str, Any], bad_entry: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match="finite non-negative number"):
+        validate_fault_schedule_entry(bad_entry, "task question fault_schedule")
+    with pytest.raises(ValueError, match="finite non-negative number"):
+        plan({**simple_fault_manifest, "fault_schedules": {"question": [bad_entry]}})
+
+
+@pytest.mark.parametrize(
     "raw",
     [
         None,
@@ -1119,6 +1197,8 @@ def test_fault_summary_does_not_guess_an_unobserved_model() -> None:
         '{"call_index":true,"status":503}',
         '{"call_index":0,"status":503,"provider_model":{}}',
         '{"call_index":0,"delay":Infinity}',
+        '{"call_index":0,"delay":NaN}',
+        '{"call_index":0,"delay":-1}',
         '{"call_index":0,"status":503,"secret":"unexpected"}',
     ],
 )

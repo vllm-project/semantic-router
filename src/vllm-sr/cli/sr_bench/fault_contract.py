@@ -5,9 +5,35 @@ from typing import Any
 
 _MIN_HTTP_STATUS = 100
 _MAX_HTTP_STATUS = 599
+_DELAY_FIELDS: tuple[tuple[str, float], ...] = (
+    ("delay", 1.0),
+    ("delay_s", 1.0),
+    ("delay_ms", 1000.0),
+)
 _RECEIPT_FIELDS: frozenset[str] = frozenset(
     {"call_index", "status", "delay", "stream_cut_short", "provider_model"}
 )
+
+
+def _validate_delay_seconds(entry: dict[str, Any], label: str) -> float | None:
+    delay: float | None = None
+    for field, scale in _DELAY_FIELDS:
+        raw = entry.get(field)
+        if raw is None:
+            continue
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise ValueError(f"{label} delay must be a finite non-negative number")
+        try:
+            converted = float(raw) / scale
+        except OverflowError as exc:
+            raise ValueError(
+                f"{label} delay must be a finite non-negative number"
+            ) from exc
+        if not math.isfinite(converted) or converted < 0:
+            raise ValueError(f"{label} delay must be a finite non-negative number")
+        if delay is None:
+            delay = 0.0 if converted == 0 else converted
+    return delay
 
 
 def validate_fault_schedule_entry(entry: Any, label: str) -> dict[str, Any]:
@@ -27,13 +53,7 @@ def validate_fault_schedule_entry(entry: Any, label: str) -> dict[str, Any]:
         or not (_MIN_HTTP_STATUS <= status <= _MAX_HTTP_STATUS)
     ):
         raise ValueError(f"{label} status must be a valid HTTP status code integer")
-    delay = entry.get("delay") or entry.get("delay_s")
-    if delay is None and "delay_ms" in entry:
-        delay = float(entry["delay_ms"]) / 1000.0
-    elif delay is not None:
-        if isinstance(delay, bool) or not isinstance(delay, (int, float)) or delay < 0:
-            raise ValueError(f"{label} delay must be a non-negative number")
-        delay = float(delay)
+    delay = _validate_delay_seconds(entry, label)
     stream_cut_short = (
         entry.get("stream_cut_short")
         or entry.get("cut_short")
@@ -72,8 +92,6 @@ def validate_fault_receipt(receipt: Any) -> dict[str, Any]:
     normalized = validate_fault_schedule_entry(
         entry=receipt, label="Provider fault receipt"
     )
-    if "delay" in normalized and not math.isfinite(normalized["delay"]):
-        raise ValueError("Provider fault receipt delay must be finite")
     if "provider_model" in receipt:
         model = receipt["provider_model"]
         if not isinstance(model, str) or not model.strip():
