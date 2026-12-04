@@ -1,0 +1,47 @@
+name: Stale Base
+
+# Run by a Merger before a bypass merge. The merge queue already tests a PR on
+# current main; a bypass merge does not, so this reports whether main changed
+# files the PR touches after its PR Gate run started. It is not a required
+# check and is not part of the queue conditions.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to check
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the PR base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: stale-base-${{ inputs.pr }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: write
+    steps:
+      # Only trusted main code runs here. The PR's own files are read through
+      # the API and never checked out.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compare the PR's files with main commits made after PR Gate started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+        run: >-
+          python3 tools/ci/stale_base.py
+          --repo "$GITHUB_REPOSITORY"
+          --pr "$PR_NUMBER"
+          --publish
+          --summary "$GITHUB_STEP_SUMMARY"
