@@ -38,7 +38,7 @@ type postgresReviewColumns struct {
 
 func (columns postgresReviewColumns) assign(record *Record) error {
 	if columns.requestKind.Valid {
-		record.RequestKind = columns.requestKind.String
+		record.RequestKind = RequestKind(columns.requestKind.String)
 	}
 	if err := unmarshalReplayOptionalJSON(columns.reviewJSON, &record.Review); err != nil {
 		return fmt.Errorf("failed to unmarshal review: %w", err)
