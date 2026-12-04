@@ -154,6 +154,19 @@ class PerformanceWorkflowTests(unittest.TestCase):
         self.assertIn("reports/model-baseline-progress/", progress["with"]["path"])
         current = self.by_id["bench"]["env"]["PERF_PROGRESS_DIR"]
         self.assertIn("reports/current-progress", current)
+        current_upload = next(
+            step
+            for step in self.steps
+            if step.get("with", {})
+            .get("name", "")
+            .startswith("performance-current-progress-")
+        )
+        self.assertEqual(current_upload["if"], "always() && !cancelled()")
+        self.assertEqual(current_upload["with"]["if-no-files-found"], "warn")
+        self.assertIn("reports/current-progress/", current_upload["with"]["path"])
+        self.assertEqual(
+            self.steps.index(current_upload), self.steps.index(self.by_id["bench"]) + 1
+        )
         final = next(
             step
             for step in self.steps

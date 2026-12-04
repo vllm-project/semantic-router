@@ -89,8 +89,9 @@ CI writes a heartbeat when each model and component group starts, appends its
 output as it arrives, and records a checkpoint when the group finishes. While
 the group runs it samples available memory, load, and the kernel `oom_kill`
 counter. The base-side artifacts upload before the current-side benchmarks
-start, so a later runner disconnect still leaves the completed groups. They are
-diagnostic only: the performance gate still requires the complete benchmark
+start, and the current-side progress uploads as soon as its component suite
+finishes, so a later runner disconnect still leaves the completed groups. They
+are diagnostic only: the performance gate still requires the complete benchmark
 results and comparison.
 
 ```bash
