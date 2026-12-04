@@ -238,34 +238,14 @@ func TestUpdateStatusReportsProgressDeadlineWithoutAllReplicasReady(t *testing.T
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := runtime.NewScheme()
-			_ = scheme.AddToScheme(s)
-			_ = vllmv1alpha1.AddToScheme(s)
-			key := types.NamespacedName{Name: "test", Namespace: "default"}
-
-			sr := &vllmv1alpha1.SemanticRouter{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"}}
-			deployment := &appsv1.Deployment{
+			got := statusForDeployment(t, &appsv1.Deployment{
 				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 				Spec:       appsv1.DeploymentSpec{Replicas: &tt.replicas},
 				Status: appsv1.DeploymentStatus{
 					Replicas: tt.replicas, ReadyReplicas: tt.ready, UpdatedReplicas: tt.replicas, AvailableReplicas: tt.ready,
 					Conditions: []appsv1.DeploymentCondition{deadline},
 				},
-			}
-			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment).WithStatusSubresource(sr, deployment).Build()
-			r := &SemanticRouterReconciler{Client: cl, Scheme: s}
-
-			current := &vllmv1alpha1.SemanticRouter{}
-			if err := cl.Get(context.Background(), key, current); err != nil {
-				t.Fatalf("get SemanticRouter: %v", err)
-			}
-			if err := r.updateStatus(context.Background(), current, current.DeepCopy()); err != nil {
-				t.Fatalf("updateStatus: %v", err)
-			}
-			got := &vllmv1alpha1.SemanticRouter{}
-			if err := cl.Get(context.Background(), key, got); err != nil {
-				t.Fatalf("get SemanticRouter: %v", err)
-			}
+			})
 
 			if got.Status.Phase != tt.wantPhase {
 				t.Errorf("phase=%q, want %q", got.Status.Phase, tt.wantPhase)
@@ -301,13 +281,7 @@ func TestUpdateStatusIgnoresDeadlineOfUnobservedSpec(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := runtime.NewScheme()
-			_ = scheme.AddToScheme(s)
-			_ = vllmv1alpha1.AddToScheme(s)
-			key := types.NamespacedName{Name: "test", Namespace: "default"}
-
-			sr := &vllmv1alpha1.SemanticRouter{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"}}
-			deployment := &appsv1.Deployment{
+			got := statusForDeployment(t, &appsv1.Deployment{
 				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", Generation: 3},
 				Spec:       appsv1.DeploymentSpec{Replicas: &tt.replicas},
 				Status: appsv1.DeploymentStatus{
@@ -320,21 +294,7 @@ func TestUpdateStatusIgnoresDeadlineOfUnobservedSpec(t *testing.T) {
 						Message: `ReplicaSet "test-1" has timed out progressing.`,
 					}},
 				},
-			}
-			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment).WithStatusSubresource(sr, deployment).Build()
-			r := &SemanticRouterReconciler{Client: cl, Scheme: s}
-
-			current := &vllmv1alpha1.SemanticRouter{}
-			if err := cl.Get(context.Background(), key, current); err != nil {
-				t.Fatalf("get SemanticRouter: %v", err)
-			}
-			if err := r.updateStatus(context.Background(), current, current.DeepCopy()); err != nil {
-				t.Fatalf("updateStatus: %v", err)
-			}
-			got := &vllmv1alpha1.SemanticRouter{}
-			if err := cl.Get(context.Background(), key, got); err != nil {
-				t.Fatalf("get SemanticRouter: %v", err)
-			}
+			})
 
 			progressing := meta.FindStatusCondition(got.Status.Conditions, typeProgressingSemanticRouter)
 			if tt.wantProgressing == nil {
@@ -350,4 +310,31 @@ func TestUpdateStatusIgnoresDeadlineOfUnobservedSpec(t *testing.T) {
 			}
 		})
 	}
+}
+
+// statusForDeployment runs updateStatus for a SemanticRouter that owns the
+// given Deployment and returns the stored result.
+func statusForDeployment(t *testing.T, deployment *appsv1.Deployment) *vllmv1alpha1.SemanticRouter {
+	t.Helper()
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+	key := types.NamespacedName{Name: deployment.Name, Namespace: deployment.Namespace}
+
+	sr := &vllmv1alpha1.SemanticRouter{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment).WithStatusSubresource(sr, deployment).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	current := &vllmv1alpha1.SemanticRouter{}
+	if err := cl.Get(context.Background(), key, current); err != nil {
+		t.Fatalf("get SemanticRouter: %v", err)
+	}
+	if err := r.updateStatus(context.Background(), current, current.DeepCopy()); err != nil {
+		t.Fatalf("updateStatus: %v", err)
+	}
+	got := &vllmv1alpha1.SemanticRouter{}
+	if err := cl.Get(context.Background(), key, got); err != nil {
+		t.Fatalf("get SemanticRouter: %v", err)
+	}
+	return got
 }
