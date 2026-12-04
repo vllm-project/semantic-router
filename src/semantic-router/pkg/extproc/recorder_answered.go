@@ -37,12 +37,17 @@ func (r *OpenAIRouter) routerReplayInProgress(ctx *RequestContext) bool {
 // client got, under the status the record holds: for a stream, the 200 it
 // began with before an error event took the place of the answer.
 func (r *OpenAIRouter) failStreamedRouterReplay(ctx *RequestContext, body []byte, reason string) {
+	r.finishNativeFallbackResponse(ctx, reason)
 	if !r.routerReplayInProgress(ctx) {
 		return
 	}
 	r.attachRouterReplayResponse(ctx, body, false)
 	r.finalizeRouterReplay(ctx, routerreplay.LifecycleFailed, reason)
 }
+
+// replayTerminalRejected ends the record of a request the Router refused
+// itself.
+const replayTerminalRejected = "request_rejected"
 
 // requestAnswerReason names why the Router answered a request itself with
 // status: a refusal, or a failure of its own for a 5xx. A guard overload is a
@@ -51,7 +56,7 @@ func requestAnswerReason(ctx *RequestContext, status int) string {
 	if status >= http.StatusInternalServerError && (ctx == nil || !ctx.guardOverloadAnswered) {
 		return "request_processing_failed"
 	}
-	return "request_rejected"
+	return replayTerminalRejected
 }
 
 // endStreamRouterReplay ends the record of a stream whose answer the Router

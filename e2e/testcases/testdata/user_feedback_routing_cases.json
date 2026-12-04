@@ -1,0 +1,48 @@
+[
+  {
+    "name": "Correction of the previous answer",
+    "description": "wrong_answer matches when the System One fixture answers WRONG_ANSWER for a turn that follows an assistant answer",
+    "messages": [
+      {"role": "user", "content": "How do I list hidden files in a directory on Linux?"},
+      {"role": "assistant", "content": "Run ls -l in the directory."},
+      {"role": "user", "content": "That didn't work, it still doesn't show the hidden files. __SYSTEMONE_CHOICE__ WRONG_ANSWER"}
+    ],
+    "expected_decision": "wrong_answer_escalation",
+    "expected_matched_signal": "wrong_answer",
+    "should_match": true
+  },
+  {
+    "name": "Request for clarification of the previous answer",
+    "description": "need_clarification matches a second feedback label, so the rule's labels pick the decision",
+    "messages": [
+      {"role": "user", "content": "What does the -a flag do for ls?"},
+      {"role": "assistant", "content": "It includes entries whose names begin with a dot."},
+      {"role": "user", "content": "I don't follow, can you explain that in more detail? __SYSTEMONE_CHOICE__ NEED_CLARIFICATION"}
+    ],
+    "expected_decision": "clarification_followup",
+    "expected_matched_signal": "need_clarification",
+    "should_match": true
+  },
+  {
+    "name": "Follow-up that gives no correction",
+    "description": "With no marker the fixture answers SAT, which no rule lists, so neither feedback rule matches and the request falls back to default-route",
+    "messages": [
+      {"role": "user", "content": "How do I list hidden files in a directory on Linux?"},
+      {"role": "assistant", "content": "Run ls -a in the directory."},
+      {"role": "user", "content": "Thanks, and how do I sort them by size?"}
+    ],
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  },
+  {
+    "name": "First turn carries no feedback",
+    "description": "The feedback question is asked only for a user turn that follows an assistant answer, so the marker on a first turn matches nothing and the request falls back to default-route",
+    "messages": [
+      {"role": "user", "content": "That answer was wrong, please try again. __SYSTEMONE_CHOICE__ WRONG_ANSWER"}
+    ],
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  }
+]

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/extproc"
@@ -22,6 +24,53 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
+
+func TestStandaloneEntrypointsOnlyWithoutClientKeys(t *testing.T) {
+	arrived, release := make(chan struct{}, 8), make(chan struct{})
+	close(release)
+	backend := heldBackend(arrived, release)
+	t.Cleanup(backend.Close)
+	url, _, _ := startDrainTestGateway(t, backend.URL, `    decisions:
+      - name: answer
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: m}]
+entrypoints:
+  - model_names: [company/public]
+    recipe: default
+global:
+  router:
+    entrypoints_only: true
+    skip_processing: {enabled: true}
+`)
+	for _, tc := range []struct {
+		model  string
+		skip   bool
+		status int
+	}{
+		{"m", false, http.StatusForbidden},
+		{"m", true, http.StatusForbidden},
+		{"vllm-sr/auto", false, http.StatusForbidden},
+		{"company/public", false, http.StatusOK},
+	} {
+		body := `{"model":"` + tc.model + `","messages":[{"role":"user","content":"hi"}]}`
+		req, err := http.NewRequest(http.MethodPost, url+"/v1/chat/completions", strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		if tc.skip {
+			req.Header.Set("x-vsr-skip-processing", "true")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		out, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, err)
+		require.Equal(t, tc.status, resp.StatusCode, "%s: %s", tc.model, out)
+		if tc.status == http.StatusForbidden {
+			require.Empty(t, arrived, "a refused request reached the backend")
+		}
+	}
+	require.Len(t, arrived, 1, "only the public entrypoint should reach the backend")
+}
 
 // A standalone listener serves an entrypoint with client keys only to a
 // request that presents one of them, and no refused request reaches a
@@ -62,6 +111,8 @@ entrypoints:
   - model_names: [company/public]
     recipe: default
 global:
+  services:
+    response_api: {enabled: true, store_backend: memory}
   router:
     skip_processing: {enabled: true}
 `)
@@ -96,10 +147,9 @@ global:
 	front := httptest.NewServer(handler)
 	defer front.Close()
 
-	send := func(model string, header map[string]string) (int, string, http.Header) {
+	request := func(method, path, body string, header map[string]string) (int, string, http.Header) {
 		t.Helper()
-		body := `{"model":"` + model + `","messages":[{"role":"user","content":"hi"}]}`
-		req, err := http.NewRequest(http.MethodPost, front.URL+"/v1/chat/completions", strings.NewReader(body))
+		req, err := http.NewRequest(method, front.URL+path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,6 +164,10 @@ global:
 		defer resp.Body.Close()
 		out, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(out), resp.Header
+	}
+
+	send := func(model string, header map[string]string) (int, string, http.Header) {
+		return request(http.MethodPost, "/v1/chat/completions", `{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`, header)
 	}
 
 	for _, attempt := range []struct {
@@ -149,4 +203,22 @@ global:
 	if got := calls(); len(got) != 2 || got[0] != "" || got[1] != "" {
 		t.Fatalf("the backend received Authorization %q, want two calls without the client's", got)
 	}
+
+	t.Run("stored response", func(t *testing.T) {
+		key := map[string]string{"Authorization": "Bearer fast-1"}
+		status, body, _ := request(http.MethodPost, "/v1/responses", `{"model":"company/fast","input":"hello"}`, key)
+		require.Equal(t, http.StatusOK, status, body)
+		var created struct{ ID string }
+		require.NoError(t, json.Unmarshal([]byte(body), &created))
+		require.NotEmpty(t, created.ID)
+		path := "/v1/responses/" + created.ID
+		status, _, _ = request(http.MethodDelete, path, "", nil)
+		require.Equal(t, http.StatusUnauthorized, status)
+		status, _, _ = request(http.MethodGet, path+"/input_items", "", key)
+		require.Equal(t, http.StatusOK, status)
+		status, body, _ = request(http.MethodPost, "/v1/responses",
+			`{"model":"company/public","input":"again","store":false,"previous_response_id":"`+created.ID+`"}`, key)
+		require.Equal(t, http.StatusUnauthorized, status, body)
+		require.Len(t, calls(), 3, "only creation should call the backend")
+	})
 }

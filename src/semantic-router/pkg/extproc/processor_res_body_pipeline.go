@@ -136,6 +136,11 @@ func (r *OpenAIRouter) finalizeResponsePolicy(
 	clientBody []byte,
 ) (*ext_proc.ProcessingResponse, []byte, []*core.HeaderValueOption) {
 	plan := r.prepareResponsePolicy(ctx, semanticResponse, clientBody)
+	if plan.blocked == nil {
+		r.finishNativeFallbackResponse(ctx, "")
+	} else {
+		r.finishNativeFallbackResponse(ctx, "policy_blocked")
+	}
 	plan.commit()
 	return plan.blocked, plan.finalBody, plan.headerOptions()
 }
@@ -240,7 +245,7 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 	originalBody []byte,
 ) (*ext_proc.ProcessingResponse, []byte) {
 	response := buildResponseBodyContinueResponse(nil, nil)
-	changed := r.applyResponseGuardNotes(ctx.ResponseGuard, semanticResponse)
+	changed, noteCodes := ctx.ResponseGuard.prependNotes(semanticResponse)
 	addResponseStageTrace(ctx, response)
 	if !changed {
 		return response, originalBody
@@ -260,6 +265,7 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 		ctx.ProtocolDiagnostics, 0, diagnosticsBeforeEncode,
 	)
 	setResponseBodyMutation(response, encoded)
+	ctx.ResponseGuard.bodyNoteCodes = noteCodes
 	return response, encoded
 }
 

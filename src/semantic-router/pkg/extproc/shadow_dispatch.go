@@ -59,6 +59,10 @@ const (
 	shadowReasonRedirectRejected     = "redirect_rejected"
 	shadowReasonResponseTooLarge     = "response_too_large"
 	shadowReasonMalformedResponse    = "malformed_response"
+	shadowReasonBudgetExhausted      = "budget_exhausted"
+	shadowReasonTokenExhausted       = "budget_tokens_exhausted" //nolint:gosec // outcome reason code
+	shadowReasonBudgetUnpriced       = "budget_unpriced"
+	shadowReasonBudgetUnbounded      = "budget_unbounded_output"
 
 	// shadowReasonBackendLacksCapability shares the plugin gate's typed reason.
 	shadowReasonBackendLacksCapability = string(pluginruntime.SkipBackendLacksCapability)
@@ -104,6 +108,8 @@ type shadowRequestEncoder func(request llmprotocol.Request, target *shadowTarget
 // worker never reads mutable request state after the primary path moves on.
 type shadowJob struct {
 	cfg             config.RouterReplayShadowConfig
+	prepared        *preparedShadowCall
+	spend           *shadowSpend
 	model           string
 	context         context.Context
 	responseLimit   int
@@ -220,12 +226,12 @@ func (r *OpenAIRouter) dispatchShadowIfConfigured(ctx *RequestContext, dispatch 
 	if replay == nil || !replay.Enabled || replay.Shadow == nil {
 		return
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		engine = nil
 	}
 	cfg := replay.Shadow.WithDefaults()
-	cfg.Capture.Enabled = cfg.Capture.Enabled && replayResponseContentAllowed(ctx)
+	cfg.Capture.Enabled = cfg.Capture.Enabled && replayResponseContentAllowed(ctx) && replay.CapturesResponseText()
 	r.ShadowDispatcher.submit(ctx, dispatch, cfg, shadowSubmitDeps{
 		routerConfig:         r.Config,
 		engine:               engine,
@@ -267,6 +273,11 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 	envelope := ctx.ProtocolEnvelope
 	sourceFormat, requestID := ctx.SourceFormat, ctx.RequestID
 	return func(request llmprotocol.Request, target *shadowTarget) ([]byte, error) {
+		// A stored response would keep the prompt at the provider.
+		request.Store, request.AutoStore = nil, nil
+		if target.format == llmprotocol.OpenAIResponsesV1 {
+			request.Store = llmprotocol.Bool(false)
+		}
 		request.Model = target.upstreamModel
 		request.Stream = false
 		request.StreamOptions = llmprotocol.StreamOptions{}
@@ -276,7 +287,7 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 		if decisionName != "" && target.format != llmprotocol.OpenAIChatV1 {
 			r.applySemanticReasoningMode(&request, target.logicalModel, target.format, useReasoning, decision)
 		}
-		projected, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(request, target.logicalModel, target.format, target)
+		projected, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, request, target.logicalModel, target.format, target)
 		if err != nil {
 			return nil, err
 		}
@@ -296,7 +307,14 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 				return nil, err
 			}
 		}
-		return adaptOllamaOutputLimit(body, target.format, target.profile)
+		body, err = r.adaptChatReasoningBudget(body, &providerDispatch{
+			logicalModel: target.logicalModel, backendModel: target.logicalModel,
+			profile: target.profile, targetFormat: target.format,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return adaptMaxTokensOutputLimit(body, target.format, target.profile)
 	}
 }
 
@@ -523,6 +541,12 @@ func (d *shadowDispatcher) enqueueGroup(key string, jobs []*shadowJob, cancel co
 			}
 		}
 		defer func() { <-lane.groups }()
+		budget := first.cfg.Budget
+		if budget.MaxEstimatedCost != nil || budget.MaxEstimatedTokens != nil {
+			if jobs = d.admitShadowGroup(jobs, budget); len(jobs) == 0 {
+				return
+			}
+		}
 		var workers sync.WaitGroup
 		for _, job := range jobs {
 			workers.Add(1)
@@ -572,7 +596,11 @@ func (d *shadowDispatcher) execute(job *shadowJob) {
 	}
 	metrics.ShadowDispatchInflight.WithLabelValues(job.decision).Inc()
 	defer metrics.ShadowDispatchInflight.WithLabelValues(job.decision).Dec()
-	d.record(job, d.call(job.context, job))
+	result := d.call(job.context, job)
+	if job.spend != nil {
+		job.spend.account(result)
+	}
+	d.record(job, result)
 }
 
 // record persists the observation. Metrics always fire; the replay outcome
@@ -656,6 +684,12 @@ func shadowOutcomeMetadata(job *shadowJob, result shadowResult, latency time.Dur
 	if result.err != "" {
 		metadata["error"] = result.err
 	}
+	if spend := job.spend; spend != nil {
+		metadata["budget_estimated_cost"] = strconv.FormatFloat(spend.estimate, 'f', -1, 64)
+		metadata["budget_accounted_cost"] = strconv.FormatFloat(spend.accounted, 'f', -1, 64)
+		metadata["budget_cost_source"] = spend.costSource
+		metadata["budget_currency"] = spend.currency
+	}
 	if result.verdict != shadowVerdictCompleted {
 		return metadata
 	}
@@ -668,7 +702,10 @@ func shadowOutcomeMetadata(job *shadowJob, result shadowResult, latency time.Dur
 		metadata["output_tokens"] = strconv.FormatInt(result.outputTokens, 10)
 	}
 	metadata["usage_known"] = strconv.FormatBool(result.inputKnown && result.outputKnown)
-	if result.inputKnown && result.outputKnown && job.routerConfig != nil {
+	if spend := job.spend; spend != nil && spend.costSource == "usage" {
+		metadata["estimated_cost"] = metadata["budget_accounted_cost"]
+		metadata["cost_currency"] = spend.currency
+	} else if result.inputKnown && result.outputKnown && job.routerConfig != nil {
 		prompt, completion, currency, known := job.routerConfig.GetModelPricing(job.model)
 		if known {
 			metadata["estimated_cost"] = strconv.FormatFloat((float64(result.inputTokens)*prompt+float64(result.outputTokens)*completion)/1e6, 'g', -1, 64)

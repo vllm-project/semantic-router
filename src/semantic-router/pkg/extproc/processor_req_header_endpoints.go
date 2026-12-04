@@ -34,6 +34,7 @@ func (r *OpenAIRouter) handleResponseAPIRequestHeaders(
 	path string,
 	ctx *RequestContext,
 ) (*ext_proc.ProcessingResponse, error) {
+	path = normalizeRequestPath(path)
 	if !strings.HasPrefix(path, "/v1/responses") && !isAzureResponsesCollection(path) {
 		return nil, nil
 	}
@@ -68,20 +69,14 @@ func (r *OpenAIRouter) handleResponseAPIGet(
 ) (*ext_proc.ProcessingResponse, error) {
 	if responseID := extractResponseIDFromInputItemsPath(path); responseID != "" {
 		logResponseAPIOperation(ctx, "GET", path, "get_input_items", responseID)
-		if r.ResponseAPIFilter == nil {
-			return responseObjectNotFound(responseID), nil
-		}
-		return r.ResponseAPIFilter.HandleGetInputItems(ctx.TraceContext, responseID)
+		return r.getStoredInputItems(ctx, responseID)
 	}
 	responseID := extractResponseIDFromPath(path)
 	if responseID == "" {
 		return nil, nil
 	}
 	logResponseAPIOperation(ctx, "GET", path, "get_response", responseID)
-	if r.ResponseAPIFilter == nil {
-		return responseObjectNotFound(responseID), nil
-	}
-	return r.ResponseAPIFilter.HandleGetResponse(ctx.TraceContext, responseID)
+	return r.getStoredResponse(ctx, responseID)
 }
 
 func (r *OpenAIRouter) handleResponseAPIDelete(
@@ -93,10 +88,7 @@ func (r *OpenAIRouter) handleResponseAPIDelete(
 		return nil, nil
 	}
 	logResponseAPIOperation(ctx, "DELETE", path, "delete_response", responseID)
-	if r.ResponseAPIFilter == nil {
-		return responseObjectNotFound(responseID), nil
-	}
-	return r.ResponseAPIFilter.HandleDeleteResponse(ctx.TraceContext, responseID)
+	return r.deleteStoredResponse(ctx, responseID)
 }
 
 func logResponseAPIOperation(
@@ -166,6 +158,8 @@ func detectSourceFormat(path string, ctx *RequestContext) {
 		ctx.SourceFormat = llmprotocol.OpenAIResponsesV1
 	case normalizeRequestPath(path) == imagesGenerationsPath:
 		ctx.SourceFormat = llmprotocol.OpenAIImagesV1
+	case normalizeRequestPath(path) == audioSpeechPath:
+		ctx.SourceFormat = llmprotocol.OpenAISpeechV1
 	default:
 		ctx.SourceFormat = llmprotocol.OpenAIChatV1
 	}

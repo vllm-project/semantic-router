@@ -91,6 +91,13 @@ func (r *OpenAIRouter) handleHeldStreamBody(body []byte, endOfStream bool, ctx *
 	buffers := semanticStreamBuffers{}
 	body, endOfStream = r.bridgeBufferedBody(&buffers, body, endOfStream, ctx)
 	buffers.push(body, ctx)
+	if endOfStream && buffers.unread(ctx) {
+		r.recordUnreadStream(ctx, responseGuardIncomplete)
+		return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid response")
+	}
+	// A held stream is still the model's answer arriving: it records TTFT here
+	// too, before the release decides what the client sees.
+	recordStreamingTTFT(ctx)
 	if endOfStream {
 		buffers.finalize(ctx)
 	}
@@ -141,6 +148,7 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 		metrics.RecordResponseGuardBuffered(requestDecisionStateKey(ctx), hold.outcome)
 	}
 	if plan.blocked != nil {
+		r.finishNativeFallbackResponse(ctx, "policy_blocked")
 		plan.commit()
 		return r.refuseHeldStream(ctx, plan.refusal, "request_rejected")
 	}
@@ -149,11 +157,15 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	if !bytes.Equal(plan.finalBody, answer) {
 		if noted := r.encodeNotedStream(ctx); noted != nil {
 			frames, delivered = noted, plan.finalBody
+		} else {
+			// The warning travels in the headers with the original frames.
+			ctx.ResponseGuard.bodyNoteCodes = nil
 		}
 	}
 	if delivered != nil {
 		r.updateResponseCache(ctx, delivered)
 	}
+	r.finishNativeFallbackResponse(ctx, "")
 	plan.commit()
 	response := heldStreamPart(frames)
 	if options := plan.headerOptions(); len(options) > 0 {
@@ -274,7 +286,7 @@ func (r *OpenAIRouter) encodeStreamRefusal(ctx *RequestContext, protocolError *l
 // encodeClientStream renders a whole neutral response as a stream of the
 // client's protocol.
 func (r *OpenAIRouter) encodeClientStream(ctx *RequestContext, response llmprotocol.Response) ([]byte, error) {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
