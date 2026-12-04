@@ -168,6 +168,11 @@ class TestK8sBackend:
         monkeypatch.setattr(backend, "_log_k8s_summary", lambda *_a: None)
 
         captured_cmds: list[list[str]] = []
+        monkeypatch.setattr(
+            backend,
+            "_validate_preserved_config_credentials",
+            lambda **_kwargs: None,
+        )
         monkeypatch.setattr(backend, "_run", captured_cmds.append)
 
         backend.deploy(config_file=str(config), startup_timeout=startup_timeout)

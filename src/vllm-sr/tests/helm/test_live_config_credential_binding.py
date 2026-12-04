@@ -145,6 +145,135 @@ def test_backend_resolves_configmap_name_from_chart(
     assert backend._resolve_config_map_name(values) == expected_name
 
 
+def test_upgrade_preserves_live_http_listener_when_candidate_adds_tls(
+    tmp_path,
+    fake_kubernetes_api,
+    dependency_free_chart,
+):
+    helm = shutil.which("helm")
+    if helm is None:
+        pytest.skip("Helm is required for this regression test")
+
+    port, configmap = fake_kubernetes_api
+
+    # The currently deployed ConfigMap contains an HTTP listener.
+    live_config = {
+        "version": "v0.5",
+        "listeners": [
+            {
+                "name": "http-8899",
+                "address": "0.0.0.0",
+                "port": 8899,
+            }
+        ],
+    }
+
+    configmap["data"]["config.yaml"] = yaml.safe_dump(
+        live_config,
+        sort_keys=False,
+    )
+
+    # The candidate upgrade configuration introduces a TLS listener.
+    candidate_config = {
+        "version": "v0.5",
+        "listeners": [
+            {
+                "name": "https-9443",
+                "address": "0.0.0.0",
+                "port": 9443,
+                "tls": {
+                    "cert_file": "certs/tls.crt",
+                    "key_file": "certs/tls.key",
+                },
+            }
+        ],
+    }
+
+    values = {
+        "configMap": {
+            "applyValuesRevision": "revision-1",
+        },
+        "configOverride": candidate_config,
+        "gateway": {
+            "mode": "standalone",
+        },
+    }
+
+    # The offline preflight must resolve the name without rendering
+    # the full chart or triggering candidate TLS validation.
+    backend = K8sBackend(
+        namespace=NAMESPACE,
+        release_name=RELEASE,
+        chart_dir=str(dependency_free_chart),
+    )
+
+    assert backend._resolve_config_map_name(values) == CONFIGMAP_NAME
+
+    values_file = tmp_path / "upgrade-values.yaml"
+    values_file.write_text(
+        yaml.safe_dump(values, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    # Simulate a real Helm server-side upgrade with the existing
+    # ConfigMap available through the fake Kubernetes API.
+    result = subprocess.run(
+        [
+            helm,
+            "template",
+            RELEASE,
+            str(dependency_free_chart),
+            "--namespace",
+            NAMESPACE,
+            "--is-upgrade",
+            "--dry-run=server",
+            "--kube-apiserver",
+            f"http://127.0.0.1:{port}",
+            "--kube-insecure-skip-tls-verify",
+            "-f",
+            str(values_file),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+    resources = [
+        resource
+        for resource in yaml.safe_load_all(result.stdout)
+        if isinstance(resource, dict)
+    ]
+
+    rendered_configmap = next(
+        resource
+        for resource in resources
+        if resource.get("kind") == "ConfigMap"
+        and resource.get("metadata", {}).get("name") == CONFIGMAP_NAME
+    )
+
+    preserved_config = yaml.safe_load(rendered_configmap["data"]["config.yaml"])
+
+    # Helm must preserve the live HTTP configuration, not apply the
+    # candidate TLS configuration.
+    assert preserved_config["listeners"] == live_config["listeners"]
+
+    rendered_deployment = next(
+        resource for resource in resources if resource.get("kind") == "Deployment"
+    )
+
+    router_container = rendered_deployment["spec"]["template"]["spec"]["containers"][0]
+
+    rendered_ports = {
+        (item["containerPort"], item["name"]) for item in router_container["ports"]
+    }
+
+    assert (8899, "http-8899") in rendered_ports
+    assert (9443, "https-9443") not in rendered_ports
+
+
 @pytest.mark.parametrize(
     ("existing_env_name", "new_env_name", "old_value", "new_value"),
     [

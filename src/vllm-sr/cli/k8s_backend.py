@@ -222,58 +222,105 @@ class K8sBackend:
         self.chart_dir = chart_dir
 
     def _resolve_config_map_name(self, values: dict[str, Any]) -> str:
-        """Resolve the Router ConfigMap name using the chart's Helm templates."""
-        with temporary_helm_values_file(values) as values_path:
-            try:
-                result = self._run(
-                    [
-                        *self._helm_base_cmd(),
-                        "template",
-                        self.release_name,
-                        self._resolve_chart_dir(),
-                        "--namespace",
-                        self.namespace,
-                        "--is-upgrade",
-                        "--dry-run=client",
-                        "--show-only",
-                        "templates/configmap.yaml",
-                        "-f",
-                        values_path,
-                    ],
-                    capture_output=True,
-                )
-            except subprocess.CalledProcessError as exc:
-                detail = (exc.stderr or "").strip() or f"exit code {exc.returncode}"
-                raise RuntimeError(
-                    "Cannot validate preserved Router ConfigMap credentials: "
-                    f"failed to render the Helm ConfigMap: {detail}"
-                ) from exc
+        """Resolve the ConfigMap name using only the chart's naming helpers."""
+        chart_dir = self._resolve_chart_dir()
 
         try:
-            configmaps = [
+            chart_metadata_path = os.path.join(chart_dir, "Chart.yaml")
+            with open(chart_metadata_path, encoding="utf-8") as chart_file:
+                chart_metadata = yaml.safe_load(chart_file)
+
+            if not isinstance(chart_metadata, dict):
+                raise ValueError("Chart.yaml must contain a mapping")
+
+            # The isolated chart doesn't need the production subcharts.
+            chart_metadata.pop("dependencies", None)
+
+            with tempfile.TemporaryDirectory(
+                prefix="vllm-sr-name-chart-"
+            ) as helper_chart_dir:
+                templates_dir = os.path.join(helper_chart_dir, "templates")
+                os.makedirs(templates_dir)
+
+                with open(
+                    os.path.join(helper_chart_dir, "Chart.yaml"),
+                    "w",
+                    encoding="utf-8",
+                ) as chart_file:
+                    yaml.safe_dump(
+                        chart_metadata,
+                        chart_file,
+                        sort_keys=False,
+                    )
+
+                shutil.copyfile(
+                    os.path.join(chart_dir, "templates", "_helpers.tpl"),
+                    os.path.join(templates_dir, "_helpers.tpl"),
+                )
+
+                with open(
+                    os.path.join(templates_dir, "configmap-name.yaml"),
+                    "w",
+                    encoding="utf-8",
+                ) as template_file:
+                    template_file.write(
+                        "apiVersion: v1\n"
+                        "kind: ConfigMap\n"
+                        "metadata:\n"
+                        '  name: {{ include "semantic-router.configMapName" . }}\n'
+                    )
+
+                with temporary_helm_values_file(values) as values_path:
+                    try:
+                        result = self._run(
+                            [
+                                *self._helm_base_cmd(),
+                                "template",
+                                self.release_name,
+                                helper_chart_dir,
+                                "--namespace",
+                                self.namespace,
+                                "--show-only",
+                                "templates/configmap-name.yaml",
+                                "-f",
+                                values_path,
+                            ],
+                            capture_output=True,
+                        )
+                    except subprocess.CalledProcessError as exc:
+                        detail = (exc.stderr or "").strip() or (
+                            f"exit code {exc.returncode}"
+                        )
+                        raise RuntimeError(
+                            "Cannot resolve the Router ConfigMap name "
+                            f"using Helm: {detail}"
+                        ) from exc
+
+        except (OSError, yaml.YAMLError, TypeError, ValueError) as exc:
+            raise RuntimeError(
+                "Cannot prepare the isolated Helm naming chart: " f"{exc}"
+            ) from exc
+
+        try:
+            resources = [
                 resource
                 for resource in yaml.safe_load_all(result.stdout)
                 if isinstance(resource, dict) and resource.get("kind") == "ConfigMap"
             ]
         except yaml.YAMLError as exc:
-            raise RuntimeError(
-                "Cannot validate preserved Router ConfigMap credentials: "
-                "failed to parse the Helm-rendered ConfigMap"
-            ) from exc
+            raise RuntimeError("Cannot parse the Helm-rendered ConfigMap name") from exc
 
-        if len(configmaps) != 1:
+        if len(resources) != 1:
             raise RuntimeError(
-                "Cannot validate preserved Router ConfigMap credentials: "
-                f"expected one rendered ConfigMap, found {len(configmaps)}"
+                "Expected exactly one ConfigMap from the Helm naming template, "
+                f"found {len(resources)}"
             )
 
-        metadata = configmaps[0].get("metadata") or {}
-        name = metadata.get("name")
+        name = (resources[0].get("metadata") or {}).get("name")
 
         if not isinstance(name, str) or not name:
             raise RuntimeError(
-                "Cannot validate preserved Router ConfigMap credentials: "
-                "Helm-rendered ConfigMap has no metadata.name"
+                "Helm naming template returned no ConfigMap metadata.name"
             )
 
         return name
