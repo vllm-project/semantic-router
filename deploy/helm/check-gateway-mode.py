@@ -16,6 +16,7 @@ RELEASE = "gw"
 ROUTER = f"{RELEASE}-semantic-router"
 LISTENER_PORT = 8899
 API_PORT = 8080
+CUSTOM_GRPC_PORT = 50061
 CLI_LISTENER = {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
 
 
@@ -144,69 +145,77 @@ def check_extproc_target_port(chart: str) -> None:
     # The Router binds ext_proc on -port, so a new target port must reach its
     # command line along with the Services, container port and probes.
     documents = render(
-        chart, {"service": {"grpc": {"targetPort": 50061}}}, "gateway.mode=extproc"
+        chart,
+        {"service": {"grpc": {"targetPort": CUSTOM_GRPC_PORT}}},
+        "gateway.mode=extproc",
     )
     container = router_container(documents)
     assert container["args"] == [
         "-gateway=extproc",
-        "-port=50061",
+        f"-port={CUSTOM_GRPC_PORT}",
         "--secure=false",
     ], container["args"]
     ports = {p["name"]: p["containerPort"] for p in container["ports"]}
-    assert ports["grpc"] == 50061, ports
+    assert ports["grpc"] == CUSTOM_GRPC_PORT, ports
     assert probe_targets(container) == {
-        "startupProbe": {"grpc": {"port": 50061}},
-        "livenessProbe": {"tcpSocket": {"port": 50061}},
-        "readinessProbe": {"grpc": {"port": 50061}},
+        "startupProbe": {"grpc": {"port": CUSTOM_GRPC_PORT}},
+        "livenessProbe": {"tcpSocket": {"port": CUSTOM_GRPC_PORT}},
+        "readinessProbe": {"grpc": {"port": CUSTOM_GRPC_PORT}},
     }, probe_targets(container)
-    assert service_ports(documents)["grpc"] == (50051, 50061)
-    assert service_ports(documents, f"{ROUTER}-headless") == {"grpc": (50051, 50061)}
+    assert service_ports(documents)["grpc"] == (50051, CUSTOM_GRPC_PORT)
+    assert service_ports(documents, f"{ROUTER}-headless") == {
+        "grpc": (50051, CUSTOM_GRPC_PORT)
+    }
 
     # Remapping only the Service port leaves the Router and probes on 50051.
     documents = render(
-        chart, {"service": {"grpc": {"port": 50061}}}, "gateway.mode=extproc"
+        chart, {"service": {"grpc": {"port": CUSTOM_GRPC_PORT}}}, "gateway.mode=extproc"
     )
     container = router_container(documents)
     assert "-port=50051" in container["args"], container["args"]
     assert probe_targets(container)["readinessProbe"] == {"grpc": {"port": 50051}}
-    assert service_ports(documents)["grpc"] == (50061, 50051)
+    assert service_ports(documents)["grpc"] == (CUSTOM_GRPC_PORT, 50051)
 
     # A Router -port in args that disagrees with the target port fails the
     # render, while one that matches it keeps rendering.
-    for arg in ("-port=50061", "--port=50061", "-port"):
+    for arg in (f"-port={CUSTOM_GRPC_PORT}", f"--port={CUSTOM_GRPC_PORT}", "-port"):
         render_fails(
             chart,
             {"args": ["--secure=false", arg]},
             "must match service.grpc.targetPort (50051)",
             "gateway.mode=extproc",
         )
-    for arg in ("-port=50061", "--port=50061"):
+    for arg in (f"-port={CUSTOM_GRPC_PORT}", f"--port={CUSTOM_GRPC_PORT}"):
         container = router_container(
             render(
                 chart,
                 {
                     "args": ["--secure=false", arg],
-                    "service": {"grpc": {"targetPort": 50061}},
+                    "service": {"grpc": {"targetPort": CUSTOM_GRPC_PORT}},
                 },
                 "gateway.mode=extproc",
             )
         )
-        assert container["args"][:2] == ["-gateway=extproc", "-port=50061"], container[
-            "args"
-        ]
+        assert container["args"][:2] == [
+            "-gateway=extproc",
+            f"-port={CUSTOM_GRPC_PORT}",
+        ], container["args"]
 
     # A TLS ext_proc listener is probed over TCP on the same target port.
     container = router_container(
         render(
             chart,
-            {"args": ["--secure=true"], "service": {"grpc": {"targetPort": 50061}}},
+            {
+                "args": ["--secure=true"],
+                "service": {"grpc": {"targetPort": CUSTOM_GRPC_PORT}},
+            },
             "gateway.mode=extproc",
         )
     )
     assert probe_targets(container) == {
-        "startupProbe": {"tcpSocket": {"port": 50061}},
-        "livenessProbe": {"tcpSocket": {"port": 50061}},
-        "readinessProbe": {"tcpSocket": {"port": 50061}},
+        "startupProbe": {"tcpSocket": {"port": CUSTOM_GRPC_PORT}},
+        "livenessProbe": {"tcpSocket": {"port": CUSTOM_GRPC_PORT}},
+        "readinessProbe": {"tcpSocket": {"port": CUSTOM_GRPC_PORT}},
     }, probe_targets(container)
 
     # A standalone Router serves its listeners: it gets no ext_proc port, and
