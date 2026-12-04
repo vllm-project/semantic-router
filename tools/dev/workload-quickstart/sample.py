@@ -3,9 +3,8 @@
 import os
 from argparse import ArgumentParser
 
-from openai import OpenAI
-
 import sr_eval
+from openai import OpenAI
 from provider import SAMPLE_QUESTIONS
 
 

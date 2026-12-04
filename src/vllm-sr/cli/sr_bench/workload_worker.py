@@ -7,10 +7,11 @@ import time
 
 from .transport import CallFailure, chat
 from .workload_contracts import digest
-from .workload_execution import DispatchStopped, WorkloadExecution
+from .workload_execution import DispatchStoppedError, WorkloadExecution
 from .workload_requests import prepare_call
 
 LOG = logging.getLogger(__name__)
+LEASE_CHECK_INTERVAL_S = 0.25
 
 
 class WorkloadWorker:
@@ -89,7 +90,7 @@ class WorkloadWorker:
                 nonlocal last_check, lease_alive
                 if self.stopping.is_set() or lost.is_set():
                     return True
-                if time.monotonic() - last_check >= 0.25:
+                if time.monotonic() - last_check >= LEASE_CHECK_INTERVAL_S:
                     lease_alive = self.execution.alive(job)
                     last_check = time.monotonic()
                 return not lease_alive
@@ -120,7 +121,7 @@ class WorkloadWorker:
             )
             if plan["scorer"] != "diagnostic" and result["quality"] is None:
                 status = "failed"
-        except (DispatchStopped, CallFailure) as exc:
+        except (DispatchStoppedError, CallFailure) as exc:
             status = "failed"
             result["error"] = str(exc)
         except Exception as exc:
@@ -137,7 +138,7 @@ class WorkloadWorker:
         limits = plan["limits"]
         sampling, extras, body, reservation = prepare_call(target, request, limits)
         if cancelled():
-            raise DispatchStopped("Run cancelled, stopped or lease expired")
+            raise DispatchStoppedError("Run cancelled, stopped or lease expired")
         identity = self.execution.before_call(job, role, reservation)
         try:
             value = chat(

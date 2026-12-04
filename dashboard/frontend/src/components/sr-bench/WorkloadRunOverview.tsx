@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { workloadAnalysisApi, type WorkloadOverview } from './workloadAnalysisApi'
-import WorkloadMetricTable, { dollars, duration, percent, points } from './WorkloadMetricTable'
+import WorkloadMetricTable from './WorkloadMetricTable'
+import { dollars, duration, percent, points } from './workloadMetricFormat'
 import WorkloadHumanReview from './WorkloadHumanReview'
 import css from './WorkloadWorkspace.module.css'
 

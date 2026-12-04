@@ -1,11 +1,9 @@
 """Run the workload Dashboard and SDK example against a private host Postgres."""
 
 import argparse
-from contextlib import ExitStack
 import fcntl
 import json
 import os
-from pathlib import Path
 import secrets
 import shutil
 import signal
@@ -13,6 +11,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
+from http import HTTPStatus
+from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -23,11 +24,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 FRONTEND = ROOT / "dashboard" / "frontend"
 BACKEND = ROOT / "dashboard" / "backend"
+MAX_PORT = 65535
 
 
 def port(value):
     number = int(value)
-    if not 1 <= number <= 65535:
+    if not 1 <= number <= MAX_PORT:
         raise argparse.ArgumentTypeError("Port must be between 1 and 65535")
     return number
 
@@ -100,7 +102,9 @@ def wait_for(process, check, log):
 def http_ready(url, headers=None, field=None):
     with urlopen(Request(url, headers=headers or {}), timeout=2) as response:
         return (
-            json.load(response).get(field) is True if field else response.status == 200
+            json.load(response).get(field) is True
+            if field
+            else response.status == HTTPStatus.OK
         )
 
 
@@ -187,6 +191,7 @@ def prepare_database(stack, state):
             [str(bin_dir / "pg_isready"), "-h", socket_dir, "-U", "workload"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            check=False,
             timeout=2,
         )
         return result.returncode == 0

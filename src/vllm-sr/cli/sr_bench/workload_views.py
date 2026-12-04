@@ -1,5 +1,7 @@
 """Bounded Dashboard projections for comparison review and results."""
 
+from .workload_contracts import MAX_DATASET_CASES
+
 
 def target_summary(target):
     return {key: target.get(key) for key in ("id", "kind", "model", "config_hash")} | {
@@ -46,7 +48,7 @@ def arm_summary(arm):
 
 
 def comparison_page(store, owner, project, identity, offset):
-    if not 0 <= offset < 2000:
+    if not 0 <= offset < MAX_DATASET_CASES:
         raise ValueError("Invalid comparison offset")
     with store.connection() as db:
         store._project(db, project, owner)
