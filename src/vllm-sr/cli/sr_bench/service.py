@@ -314,7 +314,9 @@ class Handler(BaseHTTPRequestHandler):
             if route[0] == "workloads":
                 # Workload projects can contain private application data, so even
                 # Dashboard admins operate on their own projects here.
-                return workload_routes.workloads(self, method, route, actor, parsed.query)
+                return workload_routes.workloads(
+                    self, method, route, actor, parsed.query
+                )
             if (
                 route in (["replay-options"], ["comparison-options"])
                 and method == "GET"
