@@ -41,7 +41,7 @@ func (r *OpenAIRouter) observeApprovalReview(ctx *RequestContext, body []byte, r
 // action repeats the request's tool arguments, so its command, directory and
 // arguments are kept as Replay keeps the request's tools: under raw capture
 // with request text captured, and never on a masking route.
-func replayApprovalReview(ctx *RequestContext) (string, *routerreplay.Review) {
+func replayApprovalReview(ctx *RequestContext) (store.RequestKind, *routerreplay.Review) {
 	if ctx == nil || ctx.ApprovalReview == nil {
 		return "", nil
 	}

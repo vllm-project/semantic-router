@@ -376,7 +376,7 @@ func (d *systemOneDeployment) sendBatch(ctx context.Context, task *bundleTask) {
 func (d *systemOneDeployment) post(ctx context.Context, body api.DecisionRequest) (int, []byte, error) {
 	started := time.Now()
 	status, data, err := d.exchangeDecisions(ctx, body)
-	reportRemoteCall(ctx, d.name, d.model, data)
+	reportRemoteCall(ctx, d.name, d.model, status, data)
 	outcome := err
 	if outcome == nil {
 		outcome = systemOneStatusError(status)
@@ -451,6 +451,9 @@ func (d *systemOneDeployment) exchange(ctx context.Context, method, path string,
 		// reported, it would also hide the deployment's next real failure.
 		if !callerCancelled(ctx, cause) {
 			d.reportFailure(remote.StatusCode, "transport", cause)
+		}
+		if remote.Retryable {
+			cause = retryableDecisionError{cause}
 		}
 		return 0, nil, cause
 	}

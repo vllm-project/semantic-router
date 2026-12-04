@@ -772,6 +772,7 @@ export default function ConfigPageDecisionSheet({
         onCancel={() => setConfirmDiscard(false)}
         onConfirm={() => {
           setConfirmDiscard(false)
+          setDraft(cloneDecision(target.draft))
           onOpenChange(false)
         }}
       />

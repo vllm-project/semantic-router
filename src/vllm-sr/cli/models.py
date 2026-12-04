@@ -223,11 +223,12 @@ class ListenerAPI(BaseModel):
     )
     prefix: Optional[str] = Field(
         default=None,
-        pattern=r"^(/[A-Za-z0-9._~-]+)+$",
+        pattern=r"^((/[A-Za-z0-9._~-]+)+)?$",
         description="A path root this API is also served under, as a gateway "
         "registers a provider's endpoints (/anthropic serves "
         "/anthropic/v1/messages as /v1/messages). The upstream request never "
-        "carries it. Omitted, the API is served at its own paths only.",
+        "carries it. Omitted or empty, as the Router reads it, the API is "
+        "served at its own paths only.",
     )
     models: Optional[List[str]] = Field(
         default=None,
@@ -403,19 +404,22 @@ class Listener(BaseModel):
             return DEFAULT_LISTENER_APIS
         return tuple(name for name in API_NAMES if name in self.apis)
 
-    def api_prefixes(self) -> dict[str, str]:
-        """The path root each served API is also mounted under, by API name."""
-        return {
-            name: entry.prefix
-            for name, entry in (self.apis or {}).items()
-            if entry.prefix
-        }
-
     def systemone_models(self) -> Optional[List[str]]:
         """The models the listener's systemone API names; None when it serves systemone for every model, or
         serves no systemone."""
         entry = (self.apis or {}).get("systemone")
         return None if entry is None else entry.models
+
+
+class KeywordInput(BaseModel):
+    """What a keyword rule reads besides the current user turn."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Also match each textual tool result in the request on its own.
+    tool_results: bool = False
+    # False leaves the current user turn out, as a pii rule's input does.
+    request: bool | None = None
 
 
 class KeywordSignal(BaseModel):
@@ -428,6 +432,10 @@ class KeywordSignal(BaseModel):
     case_sensitive: bool = False
     # Also match prior user messages; False keeps current-turn-only matching.
     include_history: bool = False
+    input: Optional[KeywordInput] = None
+    # What a rule that reads the tool results reports when one of them is
+    # not text: best_effort (the default) decides on the text read.
+    on_unscanned: Optional[Literal["best_effort", "match", "no_match"]] = None
     # At most one: an OR rule matches on how often its keywords occur, as a
     # count or as occurrences per 1,000 characters.
     count: Optional[NumericPredicate] = None
@@ -442,6 +450,27 @@ class KeywordSignal(BaseModel):
             raise ValueError(
                 f"{measure} counts the keywords an OR rule finds; "
                 f"operator {self.operator!r} matches on which keywords occur"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_input(self):
+        reads_request = self.input is None or self.input.request is not False
+        tool_results = self.input is not None and self.input.tool_results
+        if not reads_request and not tool_results and not self.include_history:
+            raise ValueError(
+                "input.request: false leaves the current user turn out, so the "
+                "rule reads input.tool_results or include_history"
+            )
+        if self.on_unscanned is not None and not tool_results:
+            raise ValueError(
+                "on_unscanned decides a tool result the Router cannot read as "
+                "text, so the rule reads input.tool_results"
+            )
+        if tool_results and (self.count is not None or self.density is not None):
+            raise ValueError(
+                "input.tool_results matches on which keywords occur in a tool "
+                "result; count and density count one text"
             )
         return self
 
@@ -1182,7 +1211,7 @@ class FastResponsePluginConfig(BaseModel):
 
     enabled: bool = True
     message: Optional[str] = None
-    # block refuses the request with HTTP 403 and the message as the error.
+    # block refuses the request with HTTP 400 and the message as the error.
     block: bool = False
 
     @model_validator(mode="after")
@@ -1411,6 +1440,8 @@ class RouterReplayPluginConfig(BaseModel):
     capture_response_body: Optional[StrictBool] = None
     capture_personal_data: Optional[StrictBool] = None
     capture_tool_results: Optional[StrictBool] = None
+    capture_session_name: Optional[StrictBool] = None
+    capture_tool_names: Optional[StrictBool] = None
     max_records: Optional[int] = Field(default=None, ge=0)
     max_body_bytes: Optional[int] = Field(default=None, ge=0)
     max_prompt_bytes: Optional[int] = Field(default=None, ge=0)
@@ -3086,6 +3117,9 @@ class Entrypoint(BaseModel):
     default: Optional[bool] = None
     review_model: Optional[str] = Field(default=None, min_length=1)
     memory_model: Optional[str] = Field(default=None, min_length=1)
+    # Replaces global.router.allow_lossy_translation for this entrypoint; an
+    # empty list accepts no loss. The Router validates the entries.
+    allow_lossy_translation: Optional[List[str]] = None
 
     @field_validator("model_names", mode="before")
     @classmethod
@@ -3167,8 +3201,9 @@ class UserConfig(BaseModel):
     @classmethod
     def validate_routing_mode(cls, value):
         router = (value or {}).get("router") or {}
-        if not isinstance(router.get("enabled", True), bool):
-            raise ValueError("global.router.enabled must be a boolean")
+        for field in ("enabled", "entrypoints_only"):
+            if field in router and not isinstance(router[field], bool):
+                raise ValueError(f"global.router.{field} must be a boolean")
         return value
 
     @property
