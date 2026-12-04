@@ -145,6 +145,8 @@ def verify(directory: Path, image: str) -> dict:
         archive
     ):
         raise ValueError("Image artifact content differs from its receipt")
+    if "reused_from" in manifest:
+        verify_rocm_provenance(directory, image, manifest)
     if image == mocker.IMAGE:
         if manifest.get("inputs_sha256") != mocker.input_fingerprint():
             raise ValueError("provider-mocker build inputs differ from this checkout")
@@ -155,6 +157,36 @@ def verify(directory: Path, image: str) -> dict:
                     "imported provider-mocker content differs from registry receipt"
                 )
     return manifest
+
+
+def verify_rocm_provenance(directory: Path, image: str, manifest: dict) -> None:
+    origin = manifest["reused_from"]
+    main_receipt = directory / "main-manifest.json"
+    if (
+        image != "vllm-sr-rocm"
+        or manifest["mode"] != "nightly"
+        or manifest["tag"] != ""
+        or origin["run_attempt"] != 1
+        or type(origin["run_id"]) is not int
+        or origin["run_id"] <= 0
+    ):
+        raise ValueError("Invalid Nightly ROCm reuse provenance")
+    if sha256(main_receipt) != origin["receipt_sha256"]:
+        raise ValueError("Original Main receipt digest differs")
+    original = json.loads(main_receipt.read_bytes())
+    if (
+        original["mode"] != "main"
+        or original["tag"] != ""
+        or "reused_from" in original
+        or {
+            **original,
+            "mode": "nightly",
+            "date": manifest["date"],
+            "reused_from": origin,
+        }
+        != manifest
+    ):
+        raise ValueError("Nightly publication does not match the original Main receipt")
 
 
 def verify_loaded_image(archive: Path, expected: dict, actual: dict) -> None:
@@ -385,6 +417,8 @@ def main() -> None:
                         [
                             "skopeo",
                             "copy",
+                            "--retry-times",
+                            "3",
                             "--all",
                             "--preserve-digests",
                             "--digestfile",
@@ -417,6 +451,8 @@ def acquire_published(directory: Path) -> None:
         [
             "skopeo",
             "copy",
+            "--retry-times",
+            "3",
             "--all",
             "--preserve-digests",
             "docker://" + record["ref"],

@@ -1,7 +1,7 @@
 package extproc
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"errors"
 
@@ -46,6 +46,9 @@ func (f *ResponseAPIFilter) Close() error {
 // ResponseObjectState is request-scoped state for optional Responses object
 // persistence. It is not part of generation or protocol translation.
 type ResponseObjectState struct {
+	// Origin is captured at ingress and retained only in the private store.
+	Origin responseapi.ResponseOrigin
+
 	// GeneratedResponseID is the Router-owned public identity for this turn.
 	// Provider response IDs remain transport metadata and never become object
 	// store keys.
@@ -78,8 +81,11 @@ type ResponseObjectState struct {
 	// retention. Later routing and plugin mutations must not alter stored input.
 	Input        []responseapi.InputItem
 	Instructions string
-	Metadata     map[string]string
-	ShouldStore  bool
+
+	// Presence distinguishes an empty top-level instruction from input items.
+	HasTopLevelInstructions bool
+	Metadata                map[string]string
+	ShouldStore             bool
 
 	// AutoStore preserves the client's memory-write opt-out after provider
 	// materialization removes Router-owned controls from the neutral request.
@@ -95,52 +101,39 @@ type ResponseObjectState struct {
 	ProviderContextApplied bool
 }
 
-// PrepareObjectState derives object identity and optional retained history from
+// prepareResponseObjectState derives object identity and optional retained history from
 // an already validated neutral request. Stateless POST generation remains
 // available without a store; an explicit previous_response_id fails closed if
 // its history cannot be retrieved.
-func (f *ResponseAPIFilter) PrepareObjectState(
-	ctx context.Context,
+func (r *OpenAIRouter) prepareResponseObjectState(
+	ctx *RequestContext,
 	request llmprotocol.Request,
 	sourceBody []byte,
 ) (*ResponseObjectState, error) {
+	// The Router keeps no Conversations objects: it could neither load a
+	// conversation's items nor add this response to it.
+	if request.ConversationID != "" {
+		protocolError := llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_conversation",
+			"conversation is not supported by the Router; continue a stored response with previous_response_id", nil)
+		protocolError.Parameter = "conversation"
+		return nil, protocolError
+	}
 	state := &ResponseObjectState{
+		Origin:              r.responseCreationOrigin(ctx, request.Model),
 		GeneratedResponseID: responseapi.GenerateResponseID(),
 		PreviousResponseID:  request.PreviousResponseID,
 		Metadata:            cloneResponseMetadata(request.Metadata),
 		ShouldStore:         request.Store == nil || *request.Store,
 	}
-	state.Input, state.Instructions = snapshotResponseObjectRequest(sourceBody, request)
+	state.Input, state.Instructions, state.HasTopLevelInstructions = snapshotResponseObjectRequest(sourceBody, request)
 	if request.AutoStore != nil {
 		autoStore := *request.AutoStore
 		state.AutoStore = &autoStore
 	}
 	if request.PreviousResponseID != "" {
-		if f == nil || !f.enabled {
-			return nil, llmprotocol.NewError(
-				llmprotocol.ErrorUpstreamUnavailable,
-				"response_history_unavailable",
-				"retained response history is unavailable",
-				nil,
-			)
-		}
-		history, err := f.store.GetConversationChain(ctx, request.PreviousResponseID)
-		if errors.Is(err, responsestore.ErrNotFound) || (err == nil && len(history) == 0) {
-			return nil, llmprotocol.NewError(
-				llmprotocol.ErrorNotFound,
-				"previous_response_not_found",
-				"previous response was not found",
-				err,
-			)
-		}
+		history, err := r.readResponseHistory(ctx, request.PreviousResponseID, state.Origin)
 		if err != nil {
-			logging.Warnf("Failed to fetch response history (error_class=%T)", err)
-			return nil, llmprotocol.NewError(
-				llmprotocol.ErrorUpstreamUnavailable,
-				"response_history_unavailable",
-				"retained response history is unavailable",
-				err,
-			)
+			return nil, err
 		}
 		state.ConversationHistory = history
 	}
@@ -151,24 +144,49 @@ func (f *ResponseAPIFilter) PrepareObjectState(
 	return state, nil
 }
 
-// HandleGetResponse handles GET /v1/responses/{id} requests.
-func (f *ResponseAPIFilter) HandleGetResponse(ctx context.Context, responseID string) (*ext_proc.ProcessingResponse, error) {
+func (r *OpenAIRouter) readResponseHistory(ctx *RequestContext, id string, destination responseapi.ResponseOrigin) ([]*responseapi.StoredResponse, error) {
+	f := r.ResponseAPIFilter
 	if f == nil || !f.enabled {
-		return responseObjectNotFound(responseID), nil
+		return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_history_unavailable", "retained response history is unavailable", nil)
 	}
+	history, err := f.store.ReadAuthorizedChain(ctx.TraceContext, id, r.authorizeResponseChain(ctx, destination))
+	var accessErr *llmprotocol.ProtocolError
+	switch {
+	case errors.As(err, &accessErr):
+		return nil, accessErr
+	case errors.Is(err, responsestore.ErrNotFound) || (err == nil && len(history) == 0):
+		return nil, llmprotocol.NewError(llmprotocol.ErrorNotFound, "previous_response_not_found", "previous response was not found", err)
+	case err != nil:
+		logging.Warnf("Failed to fetch response history (error_class=%T)", err)
+		return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_history_unavailable", "retained response history is unavailable", err)
+	default:
+		return history, nil
+	}
+}
 
-	// Get response from store
-	stored, err := f.store.GetResponse(ctx, responseID)
+// readStoredResponse authorizes the same record that supplies the public payload.
+func (r *OpenAIRouter) readStoredResponse(ctx *RequestContext, id string) (*responseapi.StoredResponse, *ext_proc.ProcessingResponse) {
+	f := r.ResponseAPIFilter
+	if f == nil || !f.enabled {
+		return nil, responseObjectNotFound(id)
+	}
+	record, err := f.store.GetResponse(ctx.TraceContext, id)
 	if err != nil {
-		if errors.Is(err, responsestore.ErrNotFound) {
-			return responseObjectNotFound(responseID), nil
-		}
-		logging.Errorf("Response API: Error getting response %s: %v", responseID, err)
-		return createResponseAPIError(500, "Error retrieving response"), nil
+		return nil, r.storedResponseError(ctx, id, err)
 	}
+	if !r.responseReader(ctx).allows(record.Origin) {
+		return nil, r.responseObjectProtocolError(ctx, responseAccessDenied())
+	}
+	return record, nil
+}
 
-	// Convert to Response API format
-	resp := f.storedToResponseAPIResponse(stored)
+// getStoredResponse handles GET /v1/responses/{id}.
+func (r *OpenAIRouter) getStoredResponse(ctx *RequestContext, responseID string) (*ext_proc.ProcessingResponse, error) {
+	stored, refused := r.readStoredResponse(ctx, responseID)
+	if refused != nil {
+		return refused, nil
+	}
+	resp := r.ResponseAPIFilter.storedToResponseAPIResponse(stored)
 
 	// Marshal response
 	body, err := json.Marshal(resp)
@@ -180,20 +198,20 @@ func (f *ResponseAPIFilter) HandleGetResponse(ctx context.Context, responseID st
 	return createImmediateJSONResponse(200, body), nil
 }
 
-// HandleDeleteResponse handles DELETE /v1/responses/{id} requests.
-func (f *ResponseAPIFilter) HandleDeleteResponse(ctx context.Context, responseID string) (*ext_proc.ProcessingResponse, error) {
+// deleteStoredResponse handles DELETE /v1/responses/{id}.
+func (r *OpenAIRouter) deleteStoredResponse(ctx *RequestContext, responseID string) (*ext_proc.ProcessingResponse, error) {
+	f := r.ResponseAPIFilter
 	if f == nil || !f.enabled {
 		return responseObjectNotFound(responseID), nil
 	}
-
-	// Delete response from store
-	err := f.store.DeleteResponse(ctx, responseID)
-	if err != nil {
-		if errors.Is(err, responsestore.ErrNotFound) {
-			return responseObjectNotFound(responseID), nil
+	err := f.store.DeleteResponseIf(ctx.TraceContext, responseID, func(origin responseapi.ResponseOrigin) error {
+		if !r.responseReader(ctx).allows(origin) {
+			return responseAccessDenied()
 		}
-		logging.Errorf("Response API: Error deleting response %s: %v", responseID, err)
-		return createResponseAPIError(500, "Error deleting response"), nil
+		return nil
+	})
+	if err != nil {
+		return r.storedResponseError(ctx, responseID, err), nil
 	}
 
 	// Return deletion confirmation
@@ -212,24 +230,25 @@ func (f *ResponseAPIFilter) HandleDeleteResponse(ctx context.Context, responseID
 	return createImmediateJSONResponse(200, body), nil
 }
 
-// HandleGetInputItems handles GET /v1/responses/{id}/input_items requests.
-func (f *ResponseAPIFilter) HandleGetInputItems(ctx context.Context, responseID string) (*ext_proc.ProcessingResponse, error) {
-	if f == nil || !f.enabled {
-		return responseObjectNotFound(responseID), nil
+func (r *OpenAIRouter) storedResponseError(ctx *RequestContext, id string, err error) *ext_proc.ProcessingResponse {
+	if errors.Is(err, responsestore.ErrNotFound) {
+		return responseObjectNotFound(id)
 	}
-
-	// Get response from store
-	stored, err := f.store.GetResponse(ctx, responseID)
-	if err != nil {
-		if errors.Is(err, responsestore.ErrNotFound) {
-			return responseObjectNotFound(responseID), nil
-		}
-		logging.Errorf("Response API: Error getting response %s: %v", responseID, err)
-		return createResponseAPIError(500, "Error retrieving response"), nil
+	var protocolError *llmprotocol.ProtocolError
+	if errors.As(err, &protocolError) {
+		return r.responseObjectProtocolError(ctx, protocolError)
 	}
+	logging.Errorf("Response API: stored response operation failed (error_class=%T)", err)
+	return createResponseAPIError(500, "Error accessing stored response")
+}
 
-	// Build input items list from stored response
-	inputItems := f.buildInputItemsList(stored)
+// getStoredInputItems handles GET /v1/responses/{id}/input_items.
+func (r *OpenAIRouter) getStoredInputItems(ctx *RequestContext, responseID string) (*ext_proc.ProcessingResponse, error) {
+	stored, refused := r.readStoredResponse(ctx, responseID)
+	if refused != nil {
+		return refused, nil
+	}
+	inputItems := r.ResponseAPIFilter.buildInputItemsList(stored)
 
 	// Create response with pagination structure
 	listResp := responseapi.InputItemsListResponse{
@@ -258,7 +277,7 @@ func responseObjectNotFound(responseID string) *ext_proc.ProcessingResponse {
 	return createResponseAPIError(404, "Response not found: "+responseID)
 }
 
-func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Request) ([]responseapi.InputItem, string) {
+func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Request) ([]responseapi.InputItem, string, bool) {
 	var wire struct {
 		Input        json.RawMessage `json:"input"`
 		Instructions json.RawMessage `json:"instructions"`
@@ -267,11 +286,11 @@ func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Reques
 		items := parseResponseAPIInputItems(wire.Input)
 		var instructions string
 		if json.Unmarshal(wire.Instructions, &instructions) == nil {
-			return items, instructions
+			return items, instructions, !bytes.Equal(bytes.TrimSpace(wire.Instructions), []byte("null"))
 		}
-		return items, responseObjectInstructionText(request.Instructions)
+		return items, responseObjectInstructionText(request.Instructions), false
 	}
-	return nil, responseObjectInstructionText(request.Instructions)
+	return nil, responseObjectInstructionText(request.Instructions), false
 }
 
 func parseResponseAPIInputItems(input json.RawMessage) []responseapi.InputItem {
@@ -364,6 +383,7 @@ func (f *ResponseAPIFilter) storedToResponseAPIResponse(stored *responseapi.Stor
 		CreatedAt:          stored.CreatedAt,
 		Model:              stored.Model,
 		Status:             stored.Status,
+		IncompleteDetails:  stored.IncompleteDetails,
 		Output:             stored.Output,
 		OutputText:         stored.OutputText,
 		PreviousResponseID: stored.PreviousResponseID,

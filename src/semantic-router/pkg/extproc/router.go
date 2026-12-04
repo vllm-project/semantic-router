@@ -13,6 +13,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/authz"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
@@ -20,12 +21,14 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/kvtransfer"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/maskingregistry"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/memory"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -33,6 +36,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemone"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/tokencount"
 	httputil "github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/http"
 )
 
@@ -42,13 +46,18 @@ type OpenAIRouter struct {
 	KVHandoff KVHandoffPlanner
 
 	nativeExecutors map[string]*systemone.Executor
+	// maskingIdentities are the opened masking identity namespaces by name.
+	maskingIdentities map[string]*maskingregistry.Identity
 	// signals is the signal runtime this router extracts signals with; a
 	// later generation can share it.
 	signals *signalRuntime
 	// decisionDecider answers decision selectors; nil uses the process-wide model runtime manager.
 	decisionDecider modelservice.Decider
 	// systemOneDecider answers decision selectors on systemone deployments.
-	systemOneDecider     modelservice.Remote
+	systemOneDecider modelservice.Remote
+	// tokenizers loads the tokenizers that count prompts for the context
+	// window check; nil uses the process-wide registry.
+	tokenizers           *tokencount.Registry
 	decisionCards        map[string]modelservice.ModelCard
 	Embeddings           *embedding.Set
 	serviceEmbeddings    *embedding.Set
@@ -89,6 +98,9 @@ type OpenAIRouter struct {
 	MemoryStatus         routerruntime.MemoryStatus
 	MemoryExtractor      *memory.MemoryExtractor
 	ProtocolCodecs       *protocolcodec.Registry
+	// toolEvents are the tool calls harness plugins report, which the run
+	// view joins to its tool calls; nil while replay records nothing.
+	toolEvents *store.ToolEventStore
 	// hopCaller, when set, sends Looper hops instead of the configuration
 	// snapshot's upstream set.
 	hopCaller graph.Caller
@@ -112,12 +124,22 @@ type OpenAIRouter struct {
 	RecipeFallbackOrchestrators map[config.RecipeName]*fallback.Orchestrator
 	fallbackCaller              fallbackTransportCaller
 
+	// replayAggregates and replayRuns keep this generation's recent answers to
+	// the replay reads that scan the whole history.
+	replayAggregates replayReadCache[routerReplayAggregateResponse]
+	replayRuns       replayReadCache[replayRunList]
+
 	routerLearningMu      sync.Mutex
 	routerLearningRuntime *routerLearningRuntime
 	generation            *routerGeneration
+	// fileClientAuth serves NewOpenAIRouter, which has no configuration snapshot.
+	fileClientAuth *clientauth.Policy
 	// configVersion is the version of the configuration snapshot this router
 	// serves, 0 when it serves without the lifecycle.
 	configVersion atomic.Uint64
+	// configTag is the operator-chosen tag (top-level tag) of the
+	// document that snapshot was compiled from, "" when it sets none.
+	configTag atomic.Value
 	// extensions holds the decoded payloads of extension plugins by their
 	// configuration, so a generation decodes each one once.
 	extensions              sync.Map

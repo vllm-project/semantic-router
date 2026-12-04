@@ -48,6 +48,7 @@ type SignalResults struct {
 	MatchedConversationRules  []string
 	MatchedMetadataRules      []string // Matched untrusted request metadata rules
 	MatchedInputModalityRules []string // Matched structural input-modality presence rules
+	MatchedAgentRules         []string // Matched agent rules: the request's agent role, harness and type
 	MatchedSystemOneRules     []string
 	MatchedProjectionRules    []string // Matched derived routing outputs from routing.projections.mappings
 	ProjectionScores          map[string]float64
@@ -72,6 +73,7 @@ type SignalResults struct {
 	SignalConfidences  map[string]float64             // Real confidence scores per signal, e.g. "embedding:ai" → 0.88
 	SignalValues       map[string]float64             // Raw signal values per signal when the evaluator exposes them, e.g. "keyword:many_questions" → 4
 	SignalErrors       map[string]string              // Signal evaluation errors keyed by "type:name"
+	SignalDeployments  map[string]string              // Deployment aliases for usable answers from failover-enabled signals, keyed by "type:name".
 	SignalSpans        map[string][]modelservice.Span // The matched spans of span rules keyed by "type:name"; set at the response stage
 	SignalErrorMatches map[string]bool
 	// ScanCoverage is how much of its input each guard rule that read it in
@@ -108,6 +110,7 @@ func (r *SignalResults) Matches() *decision.SignalMatches {
 		ConversationRules:  r.MatchedConversationRules,
 		MetadataRules:      r.MatchedMetadataRules,
 		InputModalityRules: r.MatchedInputModalityRules,
+		AgentRules:         r.MatchedAgentRules,
 		SystemOneRules:     r.MatchedSystemOneRules,
 		ProjectionRules:    r.MatchedProjectionRules,
 		SignalValues:       r.SignalValues,
@@ -134,6 +137,7 @@ type SignalMetricsCollection struct {
 	Conversation  SignalMetrics `json:"conversation"`
 	Metadata      SignalMetrics `json:"metadata"`
 	InputModality SignalMetrics `json:"input_modality"`
+	Agent         SignalMetrics `json:"agent"`
 	SystemOne     SignalMetrics `json:"systemone"`
 }
 

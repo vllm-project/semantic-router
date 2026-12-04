@@ -106,7 +106,11 @@ func (s *ClassificationService) populateEvalModelSelection(
 	decisionResult *decision.DecisionResult,
 	previewContext *PreviewContext,
 ) {
-	if response == nil || decisionResult == nil || decisionResult.Decision == nil {
+	if response == nil {
+		return
+	}
+	if decisionResult == nil || decisionResult.Decision == nil {
+		s.populateEvalFallbackSelection(response)
 		return
 	}
 	selector := s.evalModelSelectorSnapshot()
@@ -136,6 +140,31 @@ func (s *ClassificationService) populateEvalModelSelection(
 	response.SelectionReason = selection.Reason
 	response.SelectionProvenance = selection.Provenance
 	response.SelectionTrace = selection.MultiFactor
+}
+
+// populateEvalFallbackSelection reports the model the live router sends an
+// unmatched request to. Preview only accepts routing model names, and a routed
+// request that matches no decision goes to providers.defaults.model. A
+// configuration without routing decisions never reaches the decision engine:
+// the live router answers no route, so Preview selects nothing.
+func (s *ClassificationService) populateEvalFallbackSelection(response *EvalResponse) {
+	defaultModel := s.evalDefaultModelSnapshot()
+	if defaultModel == "" {
+		return
+	}
+	response.SelectedModel = defaultModel
+	response.SelectionStatus = EvalSelectionFallback
+	response.SelectionMethod = "default"
+	response.SelectionReason = "no decision matched; the router uses providers.defaults.model"
+}
+
+func (s *ClassificationService) evalDefaultModelSnapshot() string {
+	s.configMutex.RLock()
+	defer s.configMutex.RUnlock()
+	if s.config == nil || !s.config.HasRoutingDecisions() {
+		return ""
+	}
+	return s.config.DefaultModel
 }
 
 func evalDecisionCategory(matchedRules []string) string {

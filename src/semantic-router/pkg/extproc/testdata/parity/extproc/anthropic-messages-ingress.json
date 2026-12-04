@@ -18,9 +18,12 @@
             "x-user-vertex-ai-key",
             "x-vsr-bench-expected-config-hash",
             "x-vsr-bench-max-inference-calls",
+            "x-vsr-budget-remaining",
+            "x-vsr-budget-scope",
             "x-vsr-cache-control",
             "x-vsr-compression-control",
             "x-vsr-config-hash",
+            "x-vsr-config-tag",
             "x-vsr-config-version",
             "x-vsr-cost",
             "x-vsr-cost-currency",
@@ -30,9 +33,11 @@
             "x-vsr-kv-cache-id",
             "x-vsr-kv-mapper-id",
             "x-vsr-kv-source-pod",
+            "x-vsr-listener",
             "x-vsr-memory",
             "x-vsr-outcome-principal",
             "x-vsr-outcome-source",
+            "x-vsr-probe",
             "x-vsr-protection-release",
             "x-vsr-replay-id",
             "x-vsr-response-path",
@@ -71,6 +76,7 @@
           "removeHeaders": [
             "api-key",
             "api-subscription-key",
+            "chatgpt-account-id",
             "content-length",
             "ocp-apim-subscription-key",
             "x-api-key",
@@ -170,6 +176,12 @@
                 "key": "x-vsr-selected-model",
                 "rawValueText": "general-large"
               }
+            },
+            {
+              "header": {
+                "key": "x-vsr-replay-id",
+                "rawValueText": "<volatile>"
+              }
             }
           ]
         }
@@ -180,7 +192,7 @@
     "responseBody": {
       "response": {
         "bodyMutation": {
-          "bodyText": "{\"id\":\"chatcmpl-parity\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"upstream-model\",\"content\":[{\"text\":\"Hello from the upstream model.\",\"type\":\"text\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":12,\"output_tokens\":6,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"global\",\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_fetch_requests\":0,\"web_search_requests\":0},\"service_tier\":\"standard\"},\"container\":null,\"stop_details\":null}"
+          "bodyText": "{\"id\":\"msg_d5c5fc0e536a60251bdef690\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"upstream-model\",\"content\":[{\"text\":\"Hello from the upstream model.\",\"type\":\"text\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":12,\"output_tokens\":6,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"global\",\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_fetch_requests\":0,\"web_search_requests\":0},\"service_tier\":\"standard\"},\"container\":null,\"stop_details\":null}"
         },
         "headerMutation": {
           "removeHeaders": [

@@ -77,11 +77,15 @@ func TestClassificationInputMatchesLegacySignalInput(t *testing.T) {
 	}
 }
 
-func TestTypedIntentRejectsUnsupportedImageBeforePlaceholder(t *testing.T) {
-	image := "data:image/png;base64,YQ=="
-	_, err := NewPlaceholderClassificationService().ClassifyIntent(context.Background(), IntentRequest{Input: &ClassificationInput{Type: "image", ImageURL: &image}})
-	if !errors.Is(err, binding.ErrCapability) {
-		t.Fatalf("got %v", err)
+func TestTypedIntentWithValidImageAndUnavailableClassifier(t *testing.T) {
+	// A valid 1×1 PNG reaches classifier availability, not media validation.
+	image := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+	result, err := NewPlaceholderClassificationService().ClassifyIntent(context.Background(), IntentRequest{Input: &ClassificationInput{Type: "image", ImageURL: &image}})
+	if result != nil || !errors.Is(err, ErrClassifierUnavailable) {
+		t.Fatalf("got result=%+v err=%v; want CLASSIFIER_UNAVAILABLE", result, err)
+	}
+	if item := ClassificationErrorForItem(err); item.Code != "CLASSIFIER_UNAVAILABLE" {
+		t.Fatalf("got item error %+v; want CLASSIFIER_UNAVAILABLE", item)
 	}
 }
 

@@ -73,7 +73,7 @@ class RecipeConformanceTest(unittest.TestCase):
         self.assertEqual(len(mom.decisions), 23)
         self.assertEqual(mom.variants, 366)
         self.assertNotIn("classifier", mom.coverage["signals"]["by_family"])
-        self.assertEqual(len(mom.probe_shard_sizes), 16)
+        self.assertEqual(len(mom.probe_shard_sizes), 8)
         self.assertEqual(sum(mom.probe_shard_sizes), mom.variants)
         self.assertEqual(
             set(mom.algorithms),
@@ -306,6 +306,44 @@ class RecipeConformanceTest(unittest.TestCase):
         errors = recipe_coverage.static_policy_errors(coverage, policy)
 
         self.assertEqual(len(errors), 3)
+
+    def test_signal_coverage_counts_same_named_rules_in_each_recipe(self) -> None:
+        profiles = {
+            "support": {
+                "signals": {"keywords": [{"name": "urgent", "keywords": ["outage"]}]}
+            },
+            "billing": {
+                "signals": {"keywords": [{"name": "urgent", "keywords": ["refund"]}]}
+            },
+        }
+        probe = recipe_conformance.Probe(
+            decision_id="route",
+            variant_id="outage",
+            probe_id="route:outage",
+            expected_decision="route",
+            model="support-model",
+            expected_signals=(("keywords", "urgent"),),
+            query="Report an outage.",
+        )
+
+        coverage = recipe_coverage.collect_coverage(
+            profiles=profiles,
+            decisions={("support", "route"): {}, ("billing", "route"): {}},
+            entrypoints={"support-model": "support", "billing-model": "billing"},
+            probes=[probe],
+            policy={"min_signal_assertion_percent": 75},
+        )
+
+        signals = coverage["signals"]
+        self.assertEqual((signals["covered"], signals["total"]), (1, 2))
+        self.assertEqual(signals["percent"], 50)
+        self.assertEqual(signals["asserted"], ["support:keywords:urgent"])
+        self.assertEqual(signals["uncovered"], ["billing:keywords:urgent"])
+        self.assertEqual(signals["by_family"]["keywords"]["percent"], 50)
+        self.assertEqual(
+            coverage["errors"], ["signals assertion coverage 50.0% is below 75.0%"]
+        )
+        self.assertFalse(coverage["passed"])
 
     def test_sharding_is_deterministic_and_complete(self) -> None:
         inventory = recipe_conformance.discover_inventory(

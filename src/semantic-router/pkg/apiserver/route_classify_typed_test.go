@@ -224,6 +224,34 @@ func TestTypedClassificationHTTPUsesExistingImageSignalPath(t *testing.T) {
 	if recorder.Code != http.StatusOK || len(result.Results) != 3 || result.Results[0].Error != nil || result.Results[1].Error == nil || result.Results[2].Error != nil || result.Results[2].Category != "vision" || deployment.imageCalls.Load() != 5 {
 		t.Fatalf("decoder failure lost siblings: %s", recorder.Body.String())
 	}
+
+	t.Run("blank text leaves ordered siblings", func(t *testing.T) {
+		body := fmt.Sprintf(`{"inputs":[{"type":"text","text":"hello"},{"type":"text","text":" \t\n "},{"type":"image","image_url":%q}]}`, uri)
+		recorder := httptest.NewRecorder()
+		api.handleBatchClassification(recorder, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
+		var result BatchClassificationResponse
+		if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != http.StatusOK || result.TotalCount != 3 || len(result.Results) != 3 {
+			t.Fatalf("typed batch response: %d %s", recorder.Code, recorder.Body.String())
+		}
+		for i, item := range result.Results {
+			if item.Index == nil || *item.Index != i {
+				t.Fatalf("unexpected index at position %d: %+v", i, item)
+			}
+			if i == 1 {
+				if item.Error == nil || item.Error.Code != "INVALID_INPUT" || item.Category != "" {
+					t.Fatalf("blank slot should be an item error: %+v", item)
+				}
+			} else if item.Error != nil {
+				t.Fatalf("valid sibling %d failed: %+v", i, item)
+			}
+		}
+		if result.Results[2].Category != "vision" || deployment.imageCalls.Load() != 6 {
+			t.Fatalf("image sibling should be dispatched once: %s", recorder.Body.String())
+		}
+	})
 }
 
 func TestTypedClassificationOpenAPIVariants(t *testing.T) {

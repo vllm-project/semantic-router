@@ -117,6 +117,16 @@ func emptyProfile(profile config.RoutingProfile) bool {
 	return reflect.ValueOf(profile.Signals).IsZero() && reflect.ValueOf(profile.Projections).IsZero()
 }
 
+// cloneStringList copies an optional list, keeping an empty list apart from
+// an unset one.
+func cloneStringList(list *[]string) *[]string {
+	if list == nil {
+		return nil
+	}
+	clone := append([]string{}, (*list)...)
+	return &clone
+}
+
 func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}) {
 	seenModels := make(map[config.InferenceAPI]map[string]struct{})
 	var marked *EntrypointDecl
@@ -156,10 +166,14 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			seenModels[api][modelName] = struct{}{}
 		}
 		c.config.Entrypoints = append(c.config.Entrypoints, config.EntrypointMapping{
-			API:        config.InferenceAPI(entrypoint.API),
-			ModelNames: append([]string(nil), entrypoint.ModelNames...),
-			Recipe:     recipeName,
-			Default:    entrypoint.Default,
+			API:         config.InferenceAPI(entrypoint.API),
+			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
+			Recipe:      recipeName,
+			Default:     entrypoint.Default,
+			ReviewModel: entrypoint.ReviewModel,
+			MemoryModel: entrypoint.MemoryModel,
+
+			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
 		})
 	}
 	switch {
@@ -172,6 +186,9 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 		c.markTopLevelDefault()
 	default:
 		c.errors = append(c.errors, fmt.Errorf("%d recipes need exactly one ENTRYPOINT with default: true", len(c.config.Recipes)))
+	}
+	if err := c.config.ValidateDelegateModels(); err != nil {
+		c.errors = append(c.errors, err)
 	}
 }
 

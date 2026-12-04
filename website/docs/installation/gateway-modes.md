@@ -46,13 +46,23 @@ See the [release note](../release-notes/standalone-mode).
 
 ## What a standalone Router does
 
-- **Listeners:** each entry of `listeners` is served with HTTP/1.1 and HTTP/2
-  (h2c in cleartext), with its `timeout` bounding a whole call including its
-  streamed response, a stalled stream, and an idle connection, a 500 MiB request
-  body limit and at most 50,000 connections, the limits of the Envoy template.
-- **API keys:** with `api_keys` set, a client sends one of them as
-  `Authorization: Bearer <key>` or `api-key: <key>`; other requests get an
-  OpenAI-style 401. The key is removed before the request reaches a provider.
+- **Listeners:** a standalone Router needs at least one, and a config without
+  any fails `vllm-sr config validate` as it fails the start. Each entry of
+  `listeners` is served with HTTP/1.1 and HTTP/2
+  (h2c in cleartext). Its `timeout` bounds reading a request, so a client that
+  stops sending its body gets 408, and how long an idle connection stays open;
+  it does not bound a response the backend is still streaming. A request body
+  is limited to 500 MiB and a listener to 50,000 connections, the limits of the
+  Envoy template.
+- **API keys:** with `api_keys` or `api_key_files` set, a client sends one of
+  them as `Authorization: Bearer <key>` or `api-key: <key>`; other requests get
+  an OpenAI-style 401. The key is removed before the request reaches a
+  provider. An `api_keys` entry written as `"${NAME}"` reads the key from the
+  environment, and each `api_key_files` file holds one key, read at every load
+  (see
+  [Keep credentials out of configuration](security-hardening#keep-credentials-out-of-configuration)).
+  `--gateway extproc` refuses `api_key_files`: the CLI writes the keys into the
+  Envoy configuration, reading each `"${NAME}"` key from its environment.
 - **Model allow-list:** with `models` set, the listener accepts only those
   request models (see [Model allow-list](#model-allow-list)).
 - **TLS:** `tls` serves the listener over TLS 1.2 or later, with HTTP/2 or
@@ -71,6 +81,25 @@ See the [release note](../release-notes/standalone-mode).
         cert_file: certs/tls.crt
         key_file: certs/tls.key
   ```
+
+  For automatic renewal with `vllm-sr serve --target docker`, place the
+  certificate and key in dedicated directories and list their exact parent
+  directories in `VLLM_SR_LISTENER_TLS_DIRS` on the host. Use `:` to separate
+  multiple directories on Linux, macOS, and WSL. Relative directory entries
+  resolve from the source config's directory.
+
+  ```bash
+  VLLM_SR_LISTENER_TLS_DIRS=/etc/vllm-sr/certs:/etc/vllm-sr/keys \
+    vllm-sr serve --target docker --gateway standalone --config config.yaml
+  ```
+
+  The Router can read the entire contents of each mounted directory. The
+  `:z` mount option recursively relabels those directories on SELinux hosts.
+  Keep the directories in place and ensure the Router can read the renewed
+  files. Files outside the listed directories, certificate or key symlinks,
+  and files directly under a filesystem root use per-file mounts. Older Router
+  images always use per-file mounts. Restart the stack after an atomic
+  replacement of any file on a per-file mount.
 
 - **The edge's trust boundary:** two kinds of client-sent headers never reach
   routing or a backend:
@@ -93,6 +122,10 @@ See the [release note](../release-notes/standalone-mode).
   address, port, timeout or `tls` paths, or a new or removed listener, is
   rejected as `restart_required` until the Router restarts; API keys, `apis`
   with their model allow-lists, and identity trust reload in place.
+- **Shutdown:** on SIGTERM, `GET /ready` answers 503, the listeners stop
+  accepting connections, and every HTTP/2 connection, h2c included, gets a
+  GOAWAY. The requests in flight have `global.router.drain_timeout_seconds`
+  (25 by default) to finish; see [Draining on shutdown](#draining-on-shutdown).
 
 ### Model allow-list
 
@@ -119,10 +152,12 @@ listeners:
   aliases are not expanded: list every name clients may send. Empty or absent,
   the listener accepts every model.
 - The check runs after the API key check and before any signal, cache or
-  decision, on the model the Router parsed for routing. Any other model,
-  including a provider model that would otherwise pass through, gets
-  `403` with `{"error": {"code": "model_not_allowed", ...}}` in the client's
-  protocol. A request without a model gets `400 model_required`.
+  decision, on the model the Router parsed for routing. Any other model the
+  Router serves, including a provider model that would otherwise pass
+  through, gets `403` with `{"error": {"code": "model_not_allowed", ...}}` in
+  the client's protocol. A model it serves on no listener gets `404`
+  `model_not_found`, as OpenAI SDKs expect. A request without a model gets
+  `400 model_required`.
 - `GET /v1/models` on the listener lists only the allowed names the catalog
   has.
 - The model calls a decision makes in process (Looper and request-graph hops)
@@ -173,7 +208,66 @@ listeners:
 
 Memory and router replay record the user of each request. Without a trusting
 listener they still load and treat every request as anonymous, and the Router
-logs one warning at startup that names them.
+logs one warning at startup that names them. Replay is named only where a
+`router_replay` plugin turns it on, not for the routing record a configuration
+without one keeps by default.
+
+### Draining on shutdown
+
+When Kubernetes deletes a pod, it runs the container's `preStop` hook, if any,
+then sends the Router SIGTERM, and kills it `terminationGracePeriodSeconds`
+after the deletion began. The Router uses that time in three parts:
+
+1. **`preStop`:** the Router still serves while load balancers and the
+   Service's endpoints take the pod out of rotation.
+2. **The drain:** `GET /ready` answers 503, the listeners close, and the
+   requests in flight on every protocol (HTTP/1.1, HTTP/2 over TLS and h2c)
+   have `global.router.drain_timeout_seconds` to finish: 25 when it is unset,
+   and none for `0`, which leaves the requests in flight only the 5 s below.
+   The drain ends as soon as the last of them does.
+3. **5 s** for the Router's own resources to retire.
+
+Give the pod a grace period of at least preStop + drain + 5 s, with some
+margin: when it runs out, Kubernetes kills the Router whatever it is doing.
+The defaults, no preStop, a 25 s drain and Kubernetes' 30 s, fit with no
+margin. For requests that run longer, such as long generations or agent
+sessions, raise the drain and the grace period together. With requests of up
+to about 100 s, for example:
+
+```yaml
+global:
+  router:
+    drain_timeout_seconds: 120
+```
+
+and, in the Helm chart's values:
+
+```yaml
+# 10 s preStop + 120 s drain + 5 s, and 15 s of margin
+terminationGracePeriodSeconds: 150
+lifecycle:
+  preStop:
+    exec:
+      command: ["sleep", "10"]
+```
+
+- A drain that ends with requests still in flight logs
+  `standalone_drain_incomplete` with how many (`in_flight`); they are cut when
+  the Router exits. A drain whose requests all finished logs
+  `standalone_drain_completed` with its duration.
+- Trace spans still queued after the drain get at most 2 s to reach the
+  tracing collector. Spans it has not taken by then, as when nothing answers
+  at `global.services.observability.tracing.exporter.endpoint`, are dropped
+  with a `tracing_flush_abandoned` warning, so an unreachable collector does
+  not hold a stopping Router.
+- Only standalone mode honors `drain_timeout_seconds`: behind Envoy, Envoy
+  drains the client connections, and a config that sets it fails to load with
+  `--gateway extproc`.
+- The operator sets neither a grace period nor a `preStop` hook, so its pods
+  get Kubernetes' 30 s, which fits the default drain; it does not expose
+  `drain_timeout_seconds` yet.
+- `vllm-sr serve` stops its Router container with `docker stop --time 40`,
+  which fits a drain of up to 35 s.
 
 ### What needs `extproc`
 
@@ -203,6 +297,45 @@ Token-bucket rate limiting, mTLS, JWT or OIDC, and advanced route matching are
 planned for standalone mode. Until then they need Envoy.
 :::
 
+### Listener APIs behind Envoy
+
+In both modes, a listener's `apis` decide which request paths it serves, and the
+Router matches them against the path the client sent. With `--gateway extproc`,
+it does so when it reads the request headers, before it sets the provider's
+path. A Messages client is served by a Chat Completions model, and a path the
+listener does not serve answers `404` with the same `detail` as in standalone
+mode. An API's `models` allow-list is still served in standalone mode only; see
+[Model allow-list](#model-allow-list).
+
+The Router learns the listener from the `x-vsr-listener` request header. The
+Envoy listener the CLI generates sets it to the listener's `name` ahead of
+ext_proc, replacing any value a client sends, and removes it before the request
+goes upstream. An Envoy you configure yourself gets the listener's `apis` only
+when a filter ahead of ext_proc sets the header the same way:
+
+```yaml
+- name: name-listener
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+    mutations:
+      request_mutations:
+      - append:
+          header:
+            key: x-vsr-listener
+            value: claude   # the listener's name in the Router's config
+          append_action: OVERWRITE_IF_EXISTS_OR_ADD
+```
+
+Without it, the Router applies no listener's `apis`, and a client can name a
+listener itself. A name the Router's configuration does not have answers
+`503`. Standalone mode ignores the header.
+
+The header name is reserved. Configuration rejects `x-vsr-listener` as an
+identity header (`global.services.authz.identity.user_id_header` or
+`user_groups_header`) and as the delegated credential `header`: the generated
+listener removes a client's copy of those headers, which would remove the
+listener's name too.
+
 ## Targets and platforms
 
 `--platform auto` detects the execution backend on the selected target.
@@ -211,6 +344,10 @@ or `vllm-sr-cuda`, respectively.
 
 - **docker:** `rocm` passes the ROCm devices through, and `cuda` the NVIDIA GPUs.
   Use `--device-ids` to select host GPUs for the default model deployment.
+  `auto` picks `rocm` only for an AMD GPU the `vllm-sr-rocm` image has code
+  for (gfx90a, gfx942, gfx950 and gfx1151). Any other AMD GPU, such as the
+  Radeon graphics of most Ryzen laptops, stays on `cpu` unless you pass
+  `--platform rocm`.
 - **kubernetes:** the generated Helm values set `gateway.mode`, the image
   repository for the platform, and GPU resources (`amd.com/gpu` or
   `nvidia.com/gpu`) for the configured placements. The cluster needs the matching

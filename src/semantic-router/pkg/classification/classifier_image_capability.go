@@ -21,7 +21,8 @@ func (c *Classifier) ValidateImageClassification() error {
 			continue
 		}
 		found = true
-		name, deployment := c.systemOneRuleDeployment(rule)
+		name := c.Config.SystemOneRuleDeployment(rule)
+		deployment := c.Config.ModelDeployments[name]
 		if !deployment.IsModelRuntime() {
 			return fmt.Errorf("%w: image classification requires a local model-runtime deployment", binding.ErrCapability)
 		}

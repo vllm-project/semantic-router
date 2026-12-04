@@ -18,9 +18,12 @@
             "x-user-vertex-ai-key",
             "x-vsr-bench-expected-config-hash",
             "x-vsr-bench-max-inference-calls",
+            "x-vsr-budget-remaining",
+            "x-vsr-budget-scope",
             "x-vsr-cache-control",
             "x-vsr-compression-control",
             "x-vsr-config-hash",
+            "x-vsr-config-tag",
             "x-vsr-config-version",
             "x-vsr-cost",
             "x-vsr-cost-currency",
@@ -30,9 +33,11 @@
             "x-vsr-kv-cache-id",
             "x-vsr-kv-mapper-id",
             "x-vsr-kv-source-pod",
+            "x-vsr-listener",
             "x-vsr-memory",
             "x-vsr-outcome-principal",
             "x-vsr-outcome-source",
+            "x-vsr-probe",
             "x-vsr-protection-release",
             "x-vsr-replay-id",
             "x-vsr-response-path",
@@ -72,6 +77,7 @@
             "api-key",
             "api-subscription-key",
             "authorization",
+            "chatgpt-account-id",
             "content-length",
             "ocp-apim-subscription-key",
             "x-api-key",
@@ -137,6 +143,12 @@
               "header": {
                 "key": "x-vsr-selected-model",
                 "rawValueText": "general-small"
+              }
+            },
+            {
+              "header": {
+                "key": "x-vsr-replay-id",
+                "rawValueText": "<volatile>"
               }
             }
           ]

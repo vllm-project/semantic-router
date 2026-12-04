@@ -31,9 +31,15 @@ type ProgramJSON struct {
 
 // EntrypointDeclJSON is the JSON form of a request-facing recipe binding.
 type EntrypointDeclJSON struct {
-	ModelNames []string `json:"modelNames"`
-	Recipe     string   `json:"recipe"`
-	Pos        Position `json:"pos"`
+	ReviewModel string   `json:"reviewModel,omitempty"`
+	MemoryModel string   `json:"memoryModel,omitempty"`
+	ModelNames  []string `json:"modelNames"`
+	Recipe      string   `json:"recipe"`
+	Pos         Position `json:"pos"`
+
+	// AllowLossyTranslation is absent when the entrypoint takes the global
+	// accepted losses.
+	AllowLossyTranslation *[]string `json:"allowLossyTranslation,omitempty"`
 }
 
 // RecipeDeclJSON is the JSON form of one isolated recipe program.
@@ -256,9 +262,13 @@ func ProgramToJSON(prog *Program) *ProgramJSON {
 	}
 	for _, entrypoint := range prog.Entrypoints {
 		result.Entrypoints = append(result.Entrypoints, &EntrypointDeclJSON{
-			ModelNames: append([]string(nil), entrypoint.ModelNames...),
-			Recipe:     entrypoint.Recipe,
-			Pos:        entrypoint.Pos,
+			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
+			Recipe:      entrypoint.Recipe,
+			ReviewModel: entrypoint.ReviewModel,
+			MemoryModel: entrypoint.MemoryModel,
+			Pos:         entrypoint.Pos,
+
+			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
 		})
 	}
 	for _, recipe := range prog.Recipes {
