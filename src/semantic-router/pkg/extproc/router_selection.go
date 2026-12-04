@@ -92,8 +92,9 @@ func buildMultiFactorSelectionConfig(decisionCfg *config.MultiFactorSelectionCon
 	}
 	if decisionCfg.Objective != nil {
 		result.Objective = selection.MultiFactorObjective{
-			Strategy:   decisionCfg.Objective.Strategy,
-			Priorities: make([]selection.MultiFactorPriority, 0, len(decisionCfg.Objective.Priorities)),
+			Strategy:        decisionCfg.Objective.Strategy,
+			Priorities:      make([]selection.MultiFactorPriority, 0, len(decisionCfg.Objective.Priorities)),
+			ValuePerSuccess: decisionCfg.Objective.ValuePerSuccess,
 		}
 		for _, priority := range decisionCfg.Objective.Priorities {
 			result.Objective.Priorities = append(result.Objective.Priorities, selection.MultiFactorPriority{
@@ -103,10 +104,11 @@ func buildMultiFactorSelectionConfig(decisionCfg *config.MultiFactorSelectionCon
 	}
 	if decisionCfg.SLO != nil {
 		result.SLO = selection.MultiFactorSLO{
-			MaxTPOTMs:    decisionCfg.SLO.MaxTPOTMs,
-			MaxTTFTMs:    decisionCfg.SLO.MaxTTFTMs,
-			MaxCostPer1M: decisionCfg.SLO.MaxCostPer1M,
-			MaxInflight:  decisionCfg.SLO.MaxInflight,
+			MaxTPOTMs:        decisionCfg.SLO.MaxTPOTMs,
+			MaxTTFTMs:        decisionCfg.SLO.MaxTTFTMs,
+			MaxCostPer1M:     decisionCfg.SLO.MaxCostPer1M,
+			MaxInflight:      decisionCfg.SLO.MaxInflight,
+			MaxEstimatedCost: decisionCfg.SLO.MaxEstimatedCost,
 		}
 	}
 	if decisionCfg.Quality != nil {

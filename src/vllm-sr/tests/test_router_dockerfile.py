@@ -4,6 +4,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from cli.execution_platform import ROCM_IMAGE_GPU_ARCHS
+
 try:
     import tomllib
 except ImportError:  #  Python 3.10: tomllib was added in 3.11
@@ -332,6 +334,8 @@ def test_rocm_image_keeps_the_gemm_kernels_of_every_gpu_it_serves() -> None:
     conv = re.search(r"^ARG CAUSAL_CONV1D_ARCHS=(\S+)$", dockerfile, re.M)
     assert archs and conv
     assert set(archs.group(1).split(",")) == set(conv.group(1).split(","))
+    # --platform auto picks this image only for a GPU it serves.
+    assert set(ROCM_IMAGE_GPU_ARCHS) == set(archs.group(1).split(","))
     for kept in ("lib/rocblas/library", "lib/hipblaslt/library", "share/miopen/db"):
         assert kept in slim
     assert "find lib -xtype l -delete" in slim
