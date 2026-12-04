@@ -7,6 +7,7 @@ import subprocess
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -73,22 +74,23 @@ def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterato
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
             if path in discovery:
-                status, body = 200, discovery[path]
+                status, body = HTTPStatus.OK, discovery[path]
             elif path == claim_path and access_mode:
-                status, body = 200, {
+                status, body = HTTPStatus.OK, {
                     "apiVersion": "v1",
                     "kind": "PersistentVolumeClaim",
                     "metadata": {"name": EXTERNAL_CLAIM, "namespace": "default"},
                     "spec": {"accessModes": [access_mode]},
                 }
             else:
-                status = 403 if path == claim_path else 404
+                forbidden = path == claim_path
+                status = HTTPStatus.FORBIDDEN if forbidden else HTTPStatus.NOT_FOUND
                 body = {
                     "apiVersion": "v1",
                     "kind": "Status",
                     "status": "Failure",
-                    "reason": "Forbidden" if status == 403 else "NotFound",
-                    "message": FORBIDDEN if status == 403 else "Not found",
+                    "reason": "Forbidden" if forbidden else "NotFound",
+                    "message": FORBIDDEN if forbidden else "Not found",
                     "code": status,
                 }
             self.send_response(status)
@@ -184,9 +186,10 @@ class ModelClaimRolloutTest(unittest.TestCase):
     def test_existing_claim_upgrade_works_without_permission_to_read_the_claim(
         self,
     ) -> None:
-        with TemporaryDirectory() as directory, claim_kubeconfig(
-            Path(directory)
-        ) as config:
+        with (
+            TemporaryDirectory() as directory,
+            claim_kubeconfig(Path(directory)) as config,
+        ):
             args = ("--dry-run=server", "--kubeconfig", str(config))
             for mode, strategy in (
                 (None, None),
@@ -215,13 +218,16 @@ class ModelClaimRolloutTest(unittest.TestCase):
                 (EXCLUSIVE, {"type": "Recreate", "rollingUpdate": None}),
                 ("ReadWriteOnce", None),
             ):
-                with self.subTest(mode=mode), claim_kubeconfig(
-                    Path(directory), mode
-                ) as config:
+                with (
+                    self.subTest(mode=mode),
+                    claim_kubeconfig(Path(directory), mode) as config,
+                ):
                     args = ("--dry-run=server", "--kubeconfig", str(config))
                     self.assertEqual(
                         render_spec(values, *args).get("strategy"), expected
                     )
-            with claim_kubeconfig(Path(directory)) as config:
-                with self.assertRaisesRegex(AssertionError, FORBIDDEN):
-                    render_spec(values, "--dry-run=server", "--kubeconfig", str(config))
+            with (
+                claim_kubeconfig(Path(directory)) as config,
+                self.assertRaisesRegex(AssertionError, FORBIDDEN),
+            ):
+                render_spec(values, "--dry-run=server", "--kubeconfig", str(config))
