@@ -25,6 +25,12 @@ pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
 NOUL = {"type": "noul", "instructions": "Is it urgent?"}
 # No criteria: the family's own reader fails it.
 MALFORMED = {"type": "choice"}
+# Fixtures whose card declares Box and track: the base never fails those questions on them.
+ANSWERS_BOX_AND_TRACK = {
+    ("decision3", "turbo"),
+    ("decision3", "ultra"),
+    ("vela3_d3", "turbo"),
+}
 
 
 def decision_fixtures() -> list:
@@ -39,7 +45,11 @@ def decision_fixtures() -> list:
             params.append(pytest.param((name, None), id=name, marks=skip))
             continue
         variants = importlib.import_module(family.fixture_writer).VARIANTS
-        params += [pytest.param((name, v), id=f"{name}-{v}") for v in variants]
+        params += [
+            pytest.param((name, v), id=f"{name}-{v}")
+            for v in variants
+            if (name, v) not in ANSWERS_BOX_AND_TRACK
+        ]
     return params
 
 
@@ -62,8 +72,7 @@ def unanswered(runtime) -> list[str]:
     """The Box and track question types the served model does not answer."""
     info = runtime.lookup(None).model.info
     kinds = [kind for kind in ("box", "track") if kind not in info.question_types]
-    if not kinds:
-        pytest.skip(f"{info.id} answers box and track questions")
+    assert kinds, f"{info.id} answers box and track: add it to ANSWERS_BOX_AND_TRACK"
     return kinds
 
 
