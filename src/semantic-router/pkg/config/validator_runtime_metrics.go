@@ -13,6 +13,27 @@ func validateRuntimeMetrics(cfg *RuntimeMetricsConfig, path string) error {
 	if cfg == nil {
 		return nil
 	}
+	if len(cfg.SchedulingEndpoints) > 16 {
+		return fmt.Errorf("%s: at most 16 scheduling endpoints", path)
+	}
+	timeout, refresh := cfg.TimeoutMillis, cfg.RefreshMillis
+	if timeout == 0 {
+		timeout = 250
+	}
+	if refresh == 0 {
+		refresh = 1000
+	}
+	if len(cfg.SchedulingEndpoints) > 0 && refresh < 2*timeout {
+		return fmt.Errorf("%s: scheduling observations require refresh_millis >= 2 * timeout_millis", path)
+	}
+	seen := map[string]bool{}
+	for model, endpoint := range cfg.SchedulingEndpoints {
+		u, err := url.Parse(endpoint)
+		if strings.TrimSpace(model) == "" || model != strings.TrimSpace(model) || err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || seen[strings.TrimRight(endpoint, "/")] {
+			return fmt.Errorf("%s.scheduling_endpoints must identify distinct HTTP(S) owners for explicit model IDs", path)
+		}
+		seen[strings.TrimRight(endpoint, "/")] = true
+	}
 	for alias, id := range cfg.ModelIDs {
 		if strings.TrimSpace(alias) == "" || alias != strings.TrimSpace(alias) || strings.TrimSpace(id) == "" || id != strings.TrimSpace(id) {
 			return fmt.Errorf("%s.model_ids must map nonempty aliases to exact served model IDs", path)

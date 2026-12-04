@@ -6789,6 +6789,12 @@
     },
     "RuntimeMetricsConfig": {
       "properties": {
+        "scheduling_endpoints": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
         "model_ids": {
           "additionalProperties": {
             "type": "string"

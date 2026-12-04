@@ -16,6 +16,7 @@ def test_runtime_metrics_round_trip_and_secret_discovery(tmp_path):
         "bearer_token_env": "FLEET_METRICS_TOKEN",
         "on_error": "fail",
         "refresh_millis": 1000,
+        "scheduling_endpoints": {"economy": "http://localhost:8100"},
     }
     config = MultiFactorSelectionConfig(runtime_metrics=metrics)
     assert config.model_dump(exclude_none=True)["runtime_metrics"] == metrics

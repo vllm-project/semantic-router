@@ -26,3 +26,28 @@ func TestRuntimeMetricsConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestSchedulingOwnersAreExplicitAndBounded(t *testing.T) {
+	base := RuntimeMetricsConfig{Type: "vllm_router", Endpoint: "http://router", SchedulingEndpoints: map[string]string{"m": "http://owner"}}
+	if err := validateRuntimeMetrics(&base, "metrics"); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*RuntimeMetricsConfig){
+		"ttl": func(c *RuntimeMetricsConfig) { c.RefreshMillis = 100 },
+		"auth": func(c *RuntimeMetricsConfig) {
+			c.SchedulingEndpoints = map[string]string{"m": "http://secret:password@owner"}
+		},
+		"ambiguous": func(c *RuntimeMetricsConfig) {
+			c.SchedulingEndpoints = map[string]string{"a": "http://owner/", "b": "http://owner"}
+		},
+		"empty": func(c *RuntimeMetricsConfig) { c.SchedulingEndpoints = map[string]string{"": "http://owner"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := base
+			change(&c)
+			if validateRuntimeMetrics(&c, "metrics") == nil {
+				t.Fatal("invalid scheduler source accepted")
+			}
+		})
+	}
+}

@@ -14,30 +14,31 @@ import (
 
 const maxWorkersBytes = 4 << 20
 
-// VLLMRouter is an adapter for vllm-router's GET /workers contract. It does
+// VLLMRouter adapts /workers and optional /scheduling/diagnostics contracts. It does
 // not contact workers, forward prompts, or select a replica. Latency and
 // currency prices are intentionally absent: /workers does not provide them.
 type VLLMRouter struct {
-	URL      string
-	TokenEnv string
-	Client   *http.Client
+	URL                 string
+	TokenEnv            string
+	Client              *http.Client
+	SchedulingEndpoints map[string]string
 }
 
-func (s *VLLMRouter) Snapshot(ctx context.Context) (Snapshot, error) {
-	u, err := url.Parse(s.URL)
+func (s *VLLMRouter) readJSON(ctx context.Context, endpoint, path string) ([]byte, time.Time, error) {
+	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return Snapshot{}, fmt.Errorf("invalid vllm-router base URL")
+		return nil, time.Time{}, fmt.Errorf("invalid vllm-router base URL")
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/workers"
+	u.Path = strings.TrimRight(u.Path, "/") + path
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("create vllm-router metrics request")
+		return nil, time.Time{}, fmt.Errorf("create vllm-router metrics request")
 	}
 	if s.TokenEnv != "" {
 		token := os.Getenv(s.TokenEnv)
 		if token == "" {
-			return Snapshot{}, fmt.Errorf("vllm-router metrics token environment variable is unset")
+			return nil, time.Time{}, fmt.Errorf("vllm-router metrics token environment variable is unset")
 		}
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -50,20 +51,20 @@ func (s *VLLMRouter) Snapshot(ctx context.Context) (Snapshot, error) {
 	response, err := client.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
-			return Snapshot{}, ctx.Err()
+			return nil, time.Time{}, ctx.Err()
 		}
 		// Do not expose URLs, credentials, or upstream error bodies.
-		return Snapshot{}, fmt.Errorf("vllm-router metrics request failed")
+		return nil, time.Time{}, fmt.Errorf("vllm-router metrics request failed")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return Snapshot{}, fmt.Errorf("vllm-router metrics status %d", response.StatusCode)
+		return nil, time.Time{}, endpointStatusError(response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxWorkersBytes+1))
 	if err != nil || len(body) > maxWorkersBytes {
-		return Snapshot{}, fmt.Errorf("vllm-router metrics response unreadable or too large")
+		return nil, time.Time{}, fmt.Errorf("vllm-router metrics response unreadable or too large")
 	}
-	return decodeWorkers(body, observed)
+	return body, observed, nil
 }
 
 func decodeWorkers(body []byte, observed time.Time) (Snapshot, error) {

@@ -10,7 +10,8 @@ import (
 func (r *OpenAIRouter) runtimeMetricsSource(cfg config.RuntimeMetricsConfig) runtimemetrics.Source {
 	return r.runtimeMetrics.Source(runtimemetrics.Options{
 		Type: cfg.Type, Endpoint: cfg.Endpoint, TokenEnv: cfg.BearerTokenEnv,
-		Timeout: time.Duration(cfg.TimeoutMillis) * time.Millisecond,
-		Refresh: time.Duration(cfg.RefreshMillis) * time.Millisecond,
+		SchedulingEndpoints: cfg.SchedulingEndpoints,
+		Timeout:             time.Duration(cfg.TimeoutMillis) * time.Millisecond,
+		Refresh:             time.Duration(cfg.RefreshMillis) * time.Millisecond,
 	})
 }

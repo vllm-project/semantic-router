@@ -102,6 +102,8 @@ type MultiFactorSelectionConfig struct {
 // RuntimeMetricsConfig identifies one backend observation adapter. Credentials
 // are read from an environment variable, never serialized in configuration.
 type RuntimeMetricsConfig struct {
+	// Optional, explicitly model-scoped Program scheduler owners for analysis.
+	SchedulingEndpoints map[string]string `yaml:"scheduling_endpoints,omitempty"`
 	// ModelIDs maps configured aliases to exact IDs served by this source.
 	ModelIDs       map[string]string `yaml:"model_ids,omitempty"`
 	Type           string            `yaml:"type" jsonschema:"enum=vllm_router"`

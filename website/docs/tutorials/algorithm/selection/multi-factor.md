@@ -138,6 +138,44 @@ Selection reasoning records `runtime_metrics=external` or
 `runtime_metrics=local:unavailable`. Omit `runtime_metrics` for the original
 behavior. Timeouts and refresh intervals default to 250 ms and 1000 ms.
 
+Optional model-scoped scheduler owners provide **analysis evidence**:
+
+```yaml
+runtime_metrics:
+  type: vllm_router
+  endpoint: http://router-gateway:8000
+  timeout_millis: 250
+  refresh_millis: 1000
+  scheduling_endpoints:
+    Qwen2.5-7B-Instruct: http://economy-scheduler:8100
+    Qwen2.5-32B-Instruct: http://reasoning-scheduler:8200
+```
+
+Each owner must own Program scheduling for its declared served model pool.
+Owners are not inferred from worker URLs or arbitrary rank names. A multi-model
+IGW can serve `/workers` while `/scheduling/diagnostics` returns 404; that means
+`unsupported` for this capability, not zero KV pressure. Up to 16 distinct
+owners are allowed, with a refresh interval at least twice the HTTP timeout.
+Independent endpoints are fetched concurrently with the existing credential,
+redirect and response-size limits. Optional scheduler failures do not discard
+valid worker observations.
+
+The normalized snapshot retains per-rank KV usage, token capacity/estimated
+headroom and accounting source, backend and router queues, acting/reasoning
+states, cache reuse/context-growth windows, timing/throughput windows, and
+existing Program forecasts. Backend observation age/freshness, window support
+and completeness, and forecast support/maturity remain attached. Missing
+measurements stay absent. DP rank capacities are not summed as replicas;
+window means are not TTFT/TPOT percentiles; existing Programs' forecasts are
+not forecasts for a new request. Program/session/request identities are omitted
+from these analysis projections.
+
+These richer observations are currently **analysis-only**, accessible through
+`bench/runtime_metrics`'s collector. The SR selector still consumes health and
+load. A richer decision policy needs explicit scope, freshness and
+request-applicability gates and a separate controlled experiment. Collecting
+more fields alone does not establish a performance improvement.
+
 The selector depends on the `runtimemetrics.Source` interface and its normalized
 snapshot. Backend JSON decoding, authentication and caching live outside the
 selection package, allowing additional adapters without changing the scoring

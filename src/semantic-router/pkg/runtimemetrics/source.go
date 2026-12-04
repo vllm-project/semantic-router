@@ -24,6 +24,7 @@ type Model struct {
 type Snapshot struct {
 	ObservedAt time.Time
 	Models     map[string]Model
+	Scheduling map[string]Scheduling
 }
 
 type Source interface {
