@@ -151,6 +151,10 @@ Feature controls:
 | `DASHBOARD_RUNTIME_CONFIG_WRITABLE` | Allow mutation of the mounted runtime config surface. |
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |
+| `DASHBOARD_ALLOWED_ORIGINS` | Comma-separated browser origins permitted for cookie-authenticated writes; default empty (own request origin only). See [Authentication and write safety](#authentication-and-write-safety). |
+| `DASHBOARD_JWT_EXPIRY_HOURS` | Session JWT lifetime in hours; default `12`. |
+| `DASHBOARD_PLATFORM` | Platform branding, e.g. `rocm` for AMD GPU deployments; default empty. |
+| `DASHBOARD_STATUS_DB_PATH` | SQLite path for durable hourly service history. Empty selects `status.sqlite` beside `DASHBOARD_AUTH_DB_PATH`, which is `./data/status.sqlite` with the default auth path. |
 | `SR_BENCH_URL` | Server-owned sr-bench service origin; default `http://127.0.0.1:8090`. |
 | `SR_BENCH_TOKEN_ENV` | Environment variable containing the service token; default `SR_BENCH_TOKEN`. The browser never receives this token. |
 | `MCP_ENABLED` | Enable MCP server and tool management. |

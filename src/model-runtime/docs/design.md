@@ -1114,6 +1114,18 @@ the spans whose probability reaches its own, each whole (words decoded at the
 higher threshold would split an entity at its weaker words); a lower
 `threshold` decodes at itself. The picos read thresholds the same way.
 
+vela3-fast-vision (`vela3v_config.json` format `vela3v-encoder/1`) holds one
+UltraVBERT network per task; the family reads the decision task alone and
+refuses to serve it until the image serving path lands. `vision_package.py`
+verifies that task's backbone and rank-0 head by their safetensors headers
+against the layout `config.json` implies, with the processor and tokenizer
+files; the package's other networks and its Python are never read.
+`vision_images.py` reproduces the package's Idefics3 processor at the decision
+edge with PyTorch's Lanczos resize (2.12 or newer), as torchvision runs it, and
+`vision_render.py` builds each question's sequence without truncation. Both
+match the package's own preprocessing bit for bit
+([record](records/vela3v-preprocessing.md)).
+
 ### 8.8 Vela 3.0 d3 sizes (`vela3_d3`)
 
 vela3-lite, -mini, -flash and -turbo (`vela3_config.json` format `vela3/3`)

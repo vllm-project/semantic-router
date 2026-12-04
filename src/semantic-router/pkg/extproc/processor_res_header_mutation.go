@@ -71,6 +71,7 @@ func (builder *responseHeaderMutationBuilder) addConfigVersion(ctx *RequestConte
 	if ctx.ConfigVersion > 0 {
 		builder.addString(headers.VSRConfigVersion, strconv.FormatUint(ctx.ConfigVersion, 10))
 	}
+	builder.addString(headers.VSRConfigTag, ctx.ConfigTag)
 }
 
 // addPublicRoutingHeaders adds the routing facts of the public set: the

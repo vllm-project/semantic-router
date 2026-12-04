@@ -90,6 +90,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	logSignalEvaluationResults(ctx, signalLatency, signals)
 	logSignalPhaseTiming(ctx, signalLatency, signals)
 	observeSignalEvidence(ctx, signalSpan)
+	observeSignalDeployments(signalSpan, ctx.VSRSignalDeployments)
 	observeProjectionResults(ctx, signalSpan)
 	tracing.EndSignalSpan(signalSpan, collectMatchedSignalRules(signals), 0, signalLatency, false)
 	return signals, nil
@@ -447,6 +448,8 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		if demand.MaxOutputTokens != nil {
 			selCtx.ExpectedOutputTokens = int(*demand.MaxOutputTokens)
 		}
+	} else {
+		selCtx.ExpectedOutputTokens = decisionOutputBudget(ctx.SemanticRequest, result.Decision)
 	}
 	selCtx.CandidateDemands = ctx.AutomaticCandidateDemands
 	selectedModelRef, usedMethod, err := r.selectModelFromCandidates(
@@ -483,9 +486,6 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	logging.ComponentDebugEvent("extproc", "decision_model_selected", selectionFields)
 	ctx.VSRSelectedModel = selectedModel
 	ctx.VSRSelectionMethod = usedMethod
-	if orch := r.fallbackOrchestratorForContext(ctx); orch != nil && orch.Policy().Enabled {
-		ctx.FallbackRecord = orch.NewExecutionRecord(ctx.RequestID, decisionName, selectedModel)
-	}
 	reasoning = applyReasoningModeFromSelectedModel(selectedModelRef, decisionName, evaluationConfidence, ctx)
 	if reasoning.UseReasoning {
 		if reason := r.unstatedReasoningOffReason(ctx, selectedModelRef.Model); reason != "" {
