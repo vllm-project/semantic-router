@@ -359,3 +359,11 @@ atomic deployment-tooling override instead of Helm's recursive map coalescing.
 {{- end -}}
 {{- toYaml $config -}}
 {{- end }}
+
+{{/*
+Registry prefix from global.imageRegistry, applied to every image the chart runs.
+*/}}
+{{- define "semantic-router.imagePrefix" -}}
+{{- $registry := trimSuffix "/" (default "" .Values.global.imageRegistry) -}}
+{{- if $registry }}{{ printf "%s/" $registry }}{{ end -}}
+{{- end }}
