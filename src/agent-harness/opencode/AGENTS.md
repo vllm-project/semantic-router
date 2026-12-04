@@ -13,8 +13,9 @@
 - When the Claude Code plugin changes how it reads a listener's profile or
   rules (`lib/profile.ts`, `lib/rules.ts`), port the change to `listener.ts`.
   When it bumps the runtime pin (`COMMIT` in `skills/setup/scripts/local.py`),
-  bump the same commit in `skills/vsr-setup/SKILL.md`: both plugins install
-  one shared runtime. When it changes the calibrate fit (`skills/calibrate/scripts`),
-  port it to `calibration.ts` and regenerate `test/fixtures/calibration-golden.json`
-  from its scripts. Test the packed artifact with
+  set the same commit as `COMMIT` in `skills/vsr-setup/scripts/detect.py` and
+  add the old one to `OLDER`: both plugins install one shared runtime, and
+  `test_pin.py` fails until the two match. When it changes the calibrate fit
+  (`skills/calibrate/scripts`), port it to `calibration.ts` and regenerate
+  `test/fixtures/calibration-golden.json` from its scripts. Test the packed artifact with
   the pinned OpenCode release whenever registration or package exports change.
