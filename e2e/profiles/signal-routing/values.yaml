@@ -19,7 +19,7 @@ config:
             weight: 1
   # One recipe per signal, each behind its own entrypoint, so the signals'
   # decisions never compete for priority (#3178) and one deployment serves all
-  # seven cases.
+  # eight cases.
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: structure
@@ -38,6 +38,8 @@ config:
       recipe: user_feedback
     - model_names: [vllm-sr/fact-check]
       recipe: fact_check
+    - model_names: [vllm-sr/safety]
+      recipe: safety
   recipes:
     # From the former structure-routing profile.
     - name: structure
@@ -398,14 +400,43 @@ config:
           modelRefs:
             - model: general-expert
               use_reasoning: false
+    - name: safety
+      signals:
+        # A rule without labels asks the harm choice question of the current
+        # user turn. The System One fixture answers the option a case's
+        # __SYSTEMONE_CHOICE__ marker names, else safe, which no rule matches.
+        safety:
+          - name: unsafe_request
+            description: Request that violates a safety policy.
+      decisions:
+        - name: unsafe_request_guard
+          description: Route requests the safety signal reads as unsafe.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: safety
+                name: unsafe_request
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests matching no safety rule.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
   global:
     router:
       strategy: priority
     model_catalog:
       deployments:
         # provider-mocker's System One fixture answers the complexity,
-        # preference, user_feedback and fact_check rules, so each case's label is
-        # pinned by its __SYSTEMONE_CHOICE__ marker
+        # preference, user_feedback, fact_check and safety rules, so each case's
+        # label is pinned by its __SYSTEMONE_CHOICE__ marker
         # (tools/test/services/provider-mocker/README.md).
         fake-systemone:
           provider: systemone
@@ -419,6 +450,7 @@ config:
         complexity: fake-systemone
         user_feedback: fake-systemone
         fact_check: fake-systemone
+        safety: fake-systemone
     services:
       response_api:
         enabled: true

@@ -221,14 +221,17 @@ candidate that served the session's earlier turns:
   reuse, and never outweighs a clear quality, cost or SLO difference.
 - **Lexicographic order holds.** The bonus applies only within the final band.
 
-## Candidate estimates (observe only)
+## Candidate estimates
 
 `estimates` asks the decision model, for each candidate within the SLO
 ceilings, how likely it is to answer the request and how long its answer will
-be. It is the first step of
-[CONCUR strategy routing](../../../proposals/concur-strategy-routing). In
-`observe` mode, the only mode, the estimates are recorded and the selection,
-its scores and its objective stages are unchanged.
+be. It follows [CONCUR strategy routing](../../../proposals/concur-strategy-routing).
+
+- **`observe`**: the estimates are recorded, and the selection, its scores and
+  its objective stages are unchanged.
+- **`apply`** (experimental): the objective chooses with them. The Router logs
+  a warning at load, since the estimates are the decision model's own,
+  uncalibrated answers.
 
 ```yaml
 multi_factor:
@@ -262,23 +265,86 @@ The model answers two zero-shot presets about each candidate:
 - **Not calibrated.** `success_probability` is the model's own answer, and
   `calibrated` stays `false`.
 
-`timeout_ms` bounds the whole call. The estimates are asked once the
-selection is made, so they add up to that much latency to the request but
-cannot change the load and latency signals the selection reads. A
-candidate whose answer is late is recorded as `deadline_exceeded`, and one the
-model could not answer as `unavailable` with its reason. Neither fails the
-request.
+`timeout_ms` bounds the whole call, so a decision with estimates waits up to
+that long. In `observe` mode they are asked once the selection is made, so
+they cannot change the load and latency signals the selection reads. In
+`apply` mode they are asked first, and the objective reads those signals once
+the answers arrive. A candidate whose answer is late is recorded as
+`deadline_exceeded`, and one the model could not answer as `unavailable` with
+its reason. Neither fails the request.
 
 The estimates are saved under `route_diagnostics.selection_trace.estimates`
 and returned by Preview, beside the stages of a lexicographic objective. A
-weighted objective records a trace that holds only the estimates. The
-deployment that answers them must answer yes/no and choice questions.
+weighted or utility objective records a trace that holds only the estimates.
+The deployment that answers them must answer yes/no and choice questions.
+
+### Choosing with the estimates
+
+In `apply` mode the estimates replace two of the values the objective
+compares, and nothing else:
+
+| Factor | Without estimates | With estimates applied |
+| --- | --- | --- |
+| Quality | Catalog index score | `success_probability` |
+| Cost | Configured rates on the cost forecast | `estimated_cost` |
+| Latency, load | Live signals | Live signals |
+
+- **Eligibility is unchanged**, apart from the estimated cost ceiling below.
+  The SLO ceilings, the quality floor (`quality.min_score`) and
+  `quality.on_missing: exclude` still decide which candidates take part, on
+  the catalog index.
+- **The objectives keep their meaning.** `weighted` normalizes the estimated
+  values over the pool, and `lexicographic` compares them in priority order.
+- **Two settings read only the estimates**, and are refused at load without
+  `estimates`:
+  - `objective.strategy: utility` with `objective.value_per_success`;
+  - `slo.max_estimated_cost`.
+
+```yaml
+multi_factor:
+  objective:
+    strategy: utility
+    value_per_success: 0.01   # value of one correct answer, pricing currency
+  slo:
+    max_estimated_cost: 0.002
+  estimates:
+    mode: apply
+```
+
+**Utility** chooses the candidate with the highest
+`value_per_success * success_probability - estimated_cost`, CONCUR's rule for
+trading accuracy against cost. It compares raw values, so a candidate's
+utility does not depend on which other candidates are in the pool. Without
+applied estimates, a utility objective compares with `weights`, as
+`weighted` does. Cache affinity does not apply to it.
+
+**The estimated cost ceiling** removes candidates whose `estimated_cost`
+exceeds it before the objective runs. With a lexicographic objective whose
+first priority is quality, that chooses the most likely candidate within the
+budget. When no candidate fits, `on_no_candidates` applies: `cheapest` picks
+the candidate with the lowest estimated cost, which can still exceed the
+ceiling, so a decision that must never exceed it sets `fail`.
+
+**Fallback.** Estimated and catalog values are never mixed in one pool. When
+any candidate within the SLO ceilings lacks an available estimate, or, for
+utility or the ceiling, an estimated cost (a model without rates), the
+decision selects exactly as it would without estimates. The ceiling then does
+not apply; `max_cost_per_1m` still does.
+
+The trace records the base choice (`base_choice`), the choice with the
+estimates (`estimate_choice`), whether they were applied (`applied`) and, if
+not, why (`fallback_reason`: `estimate_unavailable` or
+`estimated_cost_unavailable`). In `observe` mode `estimate_choice` is the
+candidate the objective would have chosen, from the same live signals as the
+selection, so the two modes can be compared before switching. Router Learning
+and session policy may still choose among the eligible candidates afterwards.
 
 ## Parameters
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `objective.strategy` | `weighted` | `weighted` or `lexicographic` |
+| `objective.strategy` | `weighted` | `weighted`, `lexicographic`, or `utility` (needs `estimates`) |
+| `objective.value_per_success` | — | Utility only: value of one correct answer, in the pricing currency |
 | `objective.priorities[].factor` | — | `quality`, `latency`, `cost`, or `load` |
 | `objective.priorities[].tolerance` | `0` | Relative band from the best value, from 0 to 1 |
 | `quality.index` | Catalog default | Versioned quality index |
@@ -289,7 +355,8 @@ deployment that answers them must answer yes/no and choice questions.
 | `latency_percentile` | `95` | Observed latency percentile, from 1 to 100 |
 | `latency_metric` | TPOT, then TTFT | Compare `ttft` or `tpot` consistently across candidates |
 | `on_no_candidates` | `cheapest` | `cheapest`, `first`, or `fail` |
-| `estimates.mode` | Off | `observe`: record candidate estimates without changing the selection |
+| `slo.max_estimated_cost` | Off | Ceiling on the estimated request cost, when the estimates are applied |
+| `estimates.mode` | Off | `observe` records candidate estimates; `apply` (experimental) chooses with them |
 | `estimates.deployment` | Decision model | Deployment that answers the estimates |
 | `estimates.timeout_ms` | `1000`, or a `systemone` deployment's own | Bound on the estimate call, up to `60000` |
 

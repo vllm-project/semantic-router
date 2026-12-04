@@ -4,7 +4,7 @@ import "context"
 
 // RequestKindCodexApprovalReview marks a request Codex sent to judge one
 // planned agent action for its "Approve for me" approvals.
-const RequestKindCodexApprovalReview = "codex_approval_review"
+const RequestKindCodexApprovalReview RequestKind = "codex_approval_review"
 
 // ReviewSchemaVersion is the version of the Review shape written now.
 const ReviewSchemaVersion = 1

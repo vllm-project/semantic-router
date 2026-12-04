@@ -62,14 +62,18 @@ function candidateDetails(candidate: SelectionCandidateRef) {
     .join(' · ')
 }
 
-function metricLabel(stage: SelectionObjectiveStage, row?: SelectionCandidateValue) {
+function metricLabel(
+  stage: SelectionObjectiveStage,
+  estimated: boolean,
+  row?: SelectionCandidateValue,
+) {
   const metric = row ? row.metric : stage.metric
   if (metric) return metrics[metric] ?? metric
   switch (stage.factor) {
     case 'quality':
-      return 'Quality score'
+      return estimated ? 'Estimated success probability' : 'Quality score'
     case 'cost':
-      return 'Request cost forecast (USD)'
+      return estimated ? 'Estimated request cost (USD)' : 'Request cost forecast (USD)'
     case 'load':
       return 'Active requests'
     default:
@@ -110,7 +114,50 @@ function estimateStatus(estimate: SelectionCandidateEstimate) {
   return estimate.reason ? `${status} · ${estimate.reason}` : status
 }
 
-/** Candidate estimates in observe mode: recorded beside the selection. */
+const fallbackReasons: Record<
+  NonNullable<SelectionCandidateEstimates['fallback_reason']>,
+  string
+> = {
+  estimate_unavailable: 'a candidate has no estimate',
+  estimated_cost_unavailable: 'a candidate has no estimated cost',
+}
+
+function estimatesUse(estimates: SelectionCandidateEstimates) {
+  if (estimates.mode !== 'apply') {
+    return {
+      pill: 'Observe only',
+      text: 'They are recorded only and did not change the selection.',
+    }
+  }
+  if (estimates.applied) {
+    return {
+      pill: 'Applied',
+      text: 'The objective chose with them: estimated success probability as quality and estimated request cost as cost.',
+    }
+  }
+  const reason = estimates.fallback_reason
+    ? (fallbackReasons[estimates.fallback_reason] ?? estimates.fallback_reason)
+    : 'they were incomplete'
+  return {
+    pill: 'Not applied',
+    text: `They were not applied because ${reason}, so the candidate was chosen as without estimates.`,
+  }
+}
+
+function Choice({ candidate }: { candidate?: SelectionCandidateRef }) {
+  if (!candidate) return <>None</>
+  return (
+    <>
+      <ModelName name={candidate.Model} />
+      {candidateDetails(candidate) ? <small>{candidateDetails(candidate)}</small> : null}
+    </>
+  )
+}
+
+/**
+ * Candidate estimates: recorded beside the selection in observe mode, its
+ * inputs in apply mode, with the choices made without and with them.
+ */
 function CandidateEstimates({ estimates }: { estimates: SelectionCandidateEstimates }) {
   const deployments = Array.from(
     new Set(estimates.candidates.map((estimate) => estimate.deployment).filter(Boolean)),
@@ -118,18 +165,39 @@ function CandidateEstimates({ estimates }: { estimates: SelectionCandidateEstima
   const uncalibrated = estimates.candidates.some(
     (estimate) => estimate.status === 'available' && !estimate.calibrated,
   )
+  const use = estimatesUse(estimates)
+  const choices = estimates.base_choice !== undefined || estimates.estimate_choice !== undefined
   return (
     <section className={CARD} aria-label="Candidate estimates">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-[13px] font-semibold">Candidate estimates</h3>
-        <span className={PILL}>Observe only</span>
+        <span className={PILL}>{use.pill}</span>
       </div>
       <p className="text-xs text-muted-foreground">
-        The decision model&apos;s estimate for each eligible candidate. They are recorded only and
-        did not change the selection.
+        The decision model&apos;s estimate for each eligible candidate. {use.text}
         {uncalibrated ? ' Success probabilities are not calibrated.' : ''}
       </p>
       {deployments.length ? <p className={MUTED}>Estimated by {deployments.join(', ')}</p> : null}
+      {choices ? (
+        <dl className={METRICS}>
+          <div>
+            <dt>Chosen without estimates</dt>
+            <dd>
+              <Choice candidate={estimates.base_choice} />
+            </dd>
+          </div>
+          <div>
+            <dt>
+              {estimates.mode === 'apply'
+                ? 'Chosen with estimates'
+                : 'Would be chosen with estimates'}
+            </dt>
+            <dd>
+              <Choice candidate={estimates.estimate_choice} />
+            </dd>
+          </div>
+        </dl>
+      ) : null}
       <div className={TABLE_WRAP}>
         <table className={TABLE} aria-label="Candidate estimates by candidate">
           <thead>
@@ -180,6 +248,8 @@ export default function InsightsSelectionTrace({
 }) {
   const stages = trace.stages ?? []
   const survivors = trace.final_survivors ?? []
+  // With the estimates applied, the stages compared estimated values.
+  const estimated = trace.estimates?.applied === true
   // A weighted objective records no stages or survivors, only estimates.
   const objective = trace.stages !== undefined || trace.final_survivors !== undefined
   return (
@@ -250,7 +320,7 @@ export default function InsightsSelectionTrace({
                   <dl className={METRICS}>
                     <div>
                       <dt>Metric</dt>
-                      <dd>{metricLabel(stage)}</dd>
+                      <dd>{metricLabel(stage, estimated)}</dd>
                     </div>
                     <div>
                       <dt>Relative tolerance</dt>
@@ -265,7 +335,9 @@ export default function InsightsSelectionTrace({
                   </dl>
                   {stage.factor === 'cost' ? (
                     <p className={MUTED}>
-                      Configured-rate forecast, not a provider invoice or output-token limit.
+                      {estimated
+                        ? 'Expected output length at configured rates, not a provider invoice.'
+                        : 'Configured-rate forecast, not a provider invoice or output-token limit.'}
                     </p>
                   ) : null}
                   <div className={TABLE_WRAP}>
@@ -288,7 +360,7 @@ export default function InsightsSelectionTrace({
                               ) : null}
                             </th>
                             <td>{candidateValue(row, stage.factor)}</td>
-                            <td>{metricLabel(stage, row)}</td>
+                            <td>{metricLabel(stage, estimated, row)}</td>
                             <td>{outcome(row, stage)}</td>
                           </tr>
                         ))}
