@@ -2,11 +2,12 @@
 
 import atexit
 import os
+from types import SimpleNamespace
 
 from .capture import Capture, wrap
 from .exporter import Exporter
 
-_capture = None
+_state = SimpleNamespace(capture=None)
 
 
 def init(
@@ -26,15 +27,12 @@ def init(
     Content capture is opt-in. A redactor receives a detached JSON event and must
     return the sanitized event; failures drop capture without affecting inference.
     """
-    global _capture
-    if _capture is not None:
+    if _state.capture is not None:
         raise RuntimeError(
             "sr_eval is already initialized; close() before reinitializing"
         )
-    if (
-        type(capture_content) is not bool
-        or redactor is not None
-        and not callable(redactor)
+    if type(capture_content) is not bool or (
+        redactor is not None and not callable(redactor)
     ):
         raise ValueError("capture_content must be boolean; redactor must be callable")
     if type(sample_rate) not in (int, float) or not 0 <= sample_rate <= 1:
@@ -46,29 +44,30 @@ def init(
         batch_size=batch_size,
         timeout=timeout,
     )
-    _capture = Capture(exporter, capture_content, redactor, tags, sample_rate)
+    _state.capture = Capture(exporter, capture_content, redactor, tags, sample_rate)
     return exporter
 
 
 def wrap_openai(client):
     """Wrap sync/async client.chat.completions.create, including streamed responses."""
-    if _capture is None:
+    if _state.capture is None:
         raise RuntimeError("Call sr_eval.init() before wrap_openai()")
-    return wrap(client, _capture)
+    return wrap(client, _state.capture)
 
 
 def status():
-    return _capture.exporter.status() if _capture else {"initialized": False}
+    return (
+        _state.capture.exporter.status() if _state.capture else {"initialized": False}
+    )
 
 
 def flush(timeout=10):
     """Wait for pending attempts, returning False when timeout expires."""
-    return _capture.exporter.flush(timeout) if _capture else True
+    return _state.capture.exporter.flush(timeout) if _state.capture else True
 
 
 def close(timeout=10):
-    global _capture
-    capture, _capture = _capture, None
+    capture, _state.capture = _state.capture, None
     return capture.exporter.close(timeout) if capture else True
 
 
