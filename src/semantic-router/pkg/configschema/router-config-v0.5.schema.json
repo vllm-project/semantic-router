@@ -4700,7 +4700,8 @@
         "mode": {
           "type": "string",
           "enum": [
-            "observe"
+            "observe",
+            "apply"
           ]
         },
         "deployment": {
@@ -4726,6 +4727,9 @@
             "$ref": "#/$defs/MultiFactorPriorityConfig"
           },
           "type": "array"
+        },
+        "value_per_success": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -4756,6 +4760,9 @@
         },
         "max_inflight": {
           "type": "integer"
+        },
+        "max_estimated_cost": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -5295,6 +5302,7 @@
         "type": {
           "type": "string",
           "enum": [
+            "image_features",
             "keyword",
             "domain",
             "fact_check",
@@ -8512,6 +8520,7 @@
       }
     ],
     "projection_input_types": [
+      "image_features",
       "keyword",
       "domain",
       "fact_check",
