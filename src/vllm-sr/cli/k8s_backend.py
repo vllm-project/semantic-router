@@ -42,6 +42,7 @@ from cli.k8s_env_secret import (
 )
 from cli.logo import print_vllm_logo
 from cli.recipe_topology_contract import MANAGEMENT_CREDENTIAL_ENV
+from cli.runtime_lifecycle import validate_startup_timeout
 from cli.terminal import echo, fields, heading, success
 from cli.utils import get_logger
 
@@ -444,10 +445,14 @@ class K8sBackend:
         readonly: bool = False,
         gateway: str | None = None,
         platform: str | None = None,
+        startup_timeout: int | None = None,
         **kwargs: Any,
     ) -> None:
         self._require_tool("helm")
         self._require_tool("kubectl")
+        if startup_timeout is not None:
+            validate_startup_timeout(startup_timeout)
+        helm_timeout_seconds = startup_timeout if startup_timeout is not None else 3600
 
         print_vllm_logo()
         log.info("Deploying vLLM Semantic Router to Kubernetes")
@@ -497,6 +502,7 @@ class K8sBackend:
                 secret_plan=secret_plan,
                 secret_name=secret_name,
                 client_port=client_service_port(values),
+                timeout_seconds=helm_timeout_seconds,
             )
 
     def _deploy_helm_values(
@@ -506,6 +512,7 @@ class K8sBackend:
         secret_plan: EnvSecretPlan | None,
         secret_name: str | None,
         client_port: int,
+        timeout_seconds: int = 3600,
     ) -> None:
         """Commit one prepared values file and its credential revision."""
 
@@ -524,7 +531,7 @@ class K8sBackend:
             "--cleanup-on-fail",
             "--wait",
             "--timeout",
-            "10m",
+            f"{timeout_seconds}s",
         ]
 
         log.info("Running helm upgrade --install ...")

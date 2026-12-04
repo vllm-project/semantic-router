@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
 // MultiFactorConfig configures the multi_factor selector that compares raw
@@ -45,14 +47,20 @@ type MultiFactorConfig struct {
 	LatencyPercentile    int
 	LatencyMetric        string
 	OnNoCandidates       string
-	// Estimates, when set, records per-request candidate estimates.
+	// Estimates, when set, asks for per-request candidate estimates: in
+	// observe mode they are recorded, in apply mode the objective reads them.
 	Estimates *MultiFactorEstimates
 }
 
-// MultiFactorObjective selects weighted or ordered lexicographic comparison.
+// MultiFactorObjective selects weighted, ordered lexicographic, or utility
+// comparison. Utility reads the candidate estimates; without them it compares
+// with Weights, as weighted does.
 type MultiFactorObjective struct {
 	Strategy   string
 	Priorities []MultiFactorPriority
+	// ValuePerSuccess is the utility objective's value of one correct answer,
+	// in the candidates' pricing currency.
+	ValuePerSuccess float64
 }
 
 // MultiFactorPriority retains candidates within a relative Tolerance of the
@@ -80,6 +88,9 @@ type MultiFactorSLO struct {
 	MaxTTFTMs    float64
 	MaxCostPer1M float64
 	MaxInflight  int
+	// MaxEstimatedCost caps a candidate's estimated request cost. It holds
+	// only when the candidate estimates choose the selection.
+	MaxEstimatedCost float64
 }
 
 // Defaults captured for documentation + tests.
@@ -162,9 +173,11 @@ func (s *MultiFactorSelector) InitializeFromConfig(modelConfig map[string]config
 
 // Select applies hard eligibility filters, then the configured objective.
 // With candidate estimates on, it asks for the estimates of the candidates
-// within the SLO ceilings only after the selection is made, and records them
-// in the trace. In observe mode the selection, including the live load and
-// latency it reads, is the one made without estimates.
+// within the SLO ceilings. In observe mode it asks once the selection is
+// made, so the selection, including the live load and latency it reads, is
+// the one made without estimates; the estimates and the candidate the
+// objective would choose with them are recorded in the trace. In apply mode
+// it asks first, and the objective chooses with them.
 func (s *MultiFactorSelector) Select(ctx context.Context, selCtx *SelectionContext) (*SelectionResult, error) {
 	if len(selCtx.CandidateDemands) > 0 && s.config.ExpectedOutputTokens == nil {
 		return nil, fmt.Errorf("automatic output requires multi_factor.expected_output_tokens as a cost forecast")
@@ -177,31 +190,69 @@ func (s *MultiFactorSelector) Select(ctx context.Context, selCtx *SelectionConte
 	defer s.mu.RUnlock()
 
 	eligible, dropped := s.applySLOFilter(selCtx.CandidateModels, selCtx)
-	result, err := s.selectWithinSLO(selCtx, eligible, dropped)
-	if err != nil || len(eligible) == 0 {
-		return result, err
-	}
-	return resultWithEstimates(result, s.estimateCandidates(ctx, selCtx, eligible)), nil
-}
-
-// selectWithinSLO chooses among the candidates within the SLO ceilings:
-// quality floor and evidence policy, then the objective, or the
-// no-candidate policy when no candidate remains.
-func (s *MultiFactorSelector) selectWithinSLO(selCtx *SelectionContext, kept, dropped []config.ModelRef) (*SelectionResult, error) {
-	if len(kept) == 0 {
+	if len(eligible) == 0 {
 		return s.applyNoCandidatePolicy(selCtx, "slo", len(dropped))
 	}
-	signals := s.gatherSignals(kept, selCtx)
+	var result *SelectionResult
+	var err error
+	if s.config.Estimates.applies() {
+		result, err = s.selectApplyingEstimates(ctx, selCtx, eligible, dropped)
+	} else {
+		signals := s.gatherSignals(eligible, selCtx)
+		snapshot := slices.Clone(signals)
+		result, err = s.selectWithinSLO(selCtx, eligible, dropped, signals, nil)
+		if err == nil {
+			result = resultWithEstimates(result, s.observeEstimates(ctx, selCtx, eligible, dropped, snapshot, result))
+		}
+	}
+	if err == nil && result.CandidateScores != nil {
+		logging.Infof("[MultiFactor] candidates=%d -> %s (score=%.4f confidence=%.2f, dropped_by_slo=%d)",
+			len(selCtx.CandidateModels), result.SelectedModel, result.Score, result.Confidence, len(dropped))
+	}
+	return result, err
+}
+
+// selectWithinSLO chooses among the candidates within the SLO ceilings, from
+// their signals: quality floor and evidence policy, then the objective, or
+// the no-candidate policy when no candidate remains. With estimates, which
+// must cover every candidate, it first removes the candidates over the
+// estimated cost ceiling, and the objective compares estimated quality and
+// cost; the no-candidate policy's cheapest candidate is then the one with the
+// lowest estimated cost.
+func (s *MultiFactorSelector) selectWithinSLO(
+	selCtx *SelectionContext,
+	kept, dropped []config.ModelRef,
+	signals []signalSet,
+	estimates *selectiontrace.CandidateEstimates,
+) (*SelectionResult, error) {
+	noCandidates := s.applyNoCandidatePolicy
+	var estimated map[CandidateID]selectiontrace.CandidateEstimate
+	estimatedCostExcluded := 0
+	if estimates != nil {
+		estimated = estimatesByCandidate(estimates)
+		eligible := kept
+		noCandidates = func(requestCtx *SelectionContext, cause string, excluded int) (*SelectionResult, error) {
+			return s.applyEstimatedNoCandidatePolicy(requestCtx, eligible, estimated, cause, excluded)
+		}
+		kept, signals, estimatedCostExcluded = s.applyEstimatedCostCeiling(kept, signals, estimated)
+		if len(kept) == 0 {
+			return noCandidates(selCtx, "estimated_cost", estimatedCostExcluded)
+		}
+	}
 	kept, signals, qualityFloorExcluded := s.applyQualityFloor(kept, signals)
 	if len(kept) == 0 {
-		return s.applyNoCandidatePolicy(selCtx, "quality_floor", qualityFloorExcluded)
+		return noCandidates(selCtx, "quality_floor", qualityFloorExcluded)
 	}
 	kept, signals, qualityExcluded, qualityDisabled := s.applyQualityEvidencePolicy(kept, signals)
 	if len(kept) == 0 {
-		return s.applyNoCandidatePolicy(selCtx, "quality_evidence", qualityExcluded)
+		return noCandidates(selCtx, "quality_evidence", qualityExcluded)
+	}
+	applied := estimated != nil
+	if applied {
+		applyEstimatedSignals(signals, estimated)
 	}
 	mins, maxs := signalExtrema(signals)
-	bestIdx, allScores, bestScore, secondBest, survivors, trace := s.chooseCandidate(signals, mins, maxs, selCtx.CacheAffinityCtx)
+	bestIdx, allScores, bestScore, secondBest, survivors, trace := s.chooseCandidate(signals, mins, maxs, selCtx.CacheAffinityCtx, applied)
 
 	chosen := kept[bestIdx]
 	confidence := 0.5
@@ -221,19 +272,19 @@ func (s *MultiFactorSelector) selectWithinSLO(selCtx *SelectionContext, kept, dr
 	}
 	reasoning := fmt.Sprintf(
 		"multi_factor: objective=%s weights{q=%.2f l=%.2f c=%.2f L=%.2f} quality_index=%q quality_missing=%s quality_min_coverage=%.2f quality_disabled=%t latency_metric=%q latency_p%d, kept=%d, dropped=%d, quality_floor_excluded=%d, quality_excluded=%d; %s",
-		multiFactorObjectiveDescription(s.config.Objective),
+		s.objectiveDescription(applied),
 		s.config.Weights.Quality, s.config.Weights.Latency,
 		s.config.Weights.Cost, s.config.Weights.Load,
 		s.config.QualityIndex, s.config.QualityOnMissing, s.config.QualityMinCoverage, qualityDisabled,
 		s.config.LatencyMetric, s.config.LatencyPercentile, len(kept), len(dropped), qualityFloorExcluded, qualityExcluded,
 		evidenceDiagnostic(selectedEvidence),
 	)
-
-	logging.Infof("[MultiFactor] candidates=%d -> %s (score=%.4f confidence=%.2f, dropped_by_slo=%d)",
-		len(selCtx.CandidateModels), chosen.Model, bestScore, confidence, len(dropped))
+	if applied {
+		reasoning += fmt.Sprintf("; estimates applied, estimated_cost_excluded=%d", estimatedCostExcluded)
+	}
 
 	return &SelectionResult{
-		EligibleModels:    s.eligibleModels(kept, survivors),
+		EligibleModels:    s.eligibleModels(kept, survivors, applied),
 		SelectedModel:     chosen.Model,
 		SelectedCandidate: &chosen,
 		LoRAName:          chosen.LoRAName,
@@ -251,7 +302,8 @@ func (s *MultiFactorSelector) selectWithinSLO(selCtx *SelectionContext, kept, dr
 // Weighted soft ranking does not restrict configured tier/global learning.
 // Hard filters and lexicographic priority bands do: downstream choices must
 // remain within the exact survivors, including when all factors are unavailable.
-func (s *MultiFactorSelector) eligibleModels(kept []config.ModelRef, survivors []int) []config.ModelRef {
+// The estimated cost ceiling is a hard filter when the estimates are applied.
+func (s *MultiFactorSelector) eligibleModels(kept []config.ModelRef, survivors []int, applied bool) []config.ModelRef {
 	if survivors != nil {
 		eligible := make([]config.ModelRef, 0, len(survivors))
 		for _, index := range survivors {
@@ -259,7 +311,11 @@ func (s *MultiFactorSelector) eligibleModels(kept []config.ModelRef, survivors [
 		}
 		return eligible
 	}
-	if s.config.SLO == (MultiFactorSLO{}) && s.config.QualityMinScore == nil &&
+	slo := s.config.SLO
+	if !applied {
+		slo.MaxEstimatedCost = 0
+	}
+	if slo == (MultiFactorSLO{}) && s.config.QualityMinScore == nil &&
 		(!s.qualityRelevant() || s.config.QualityOnMissing != config.QualityEvidenceOnMissingExclude) {
 		return nil
 	}
@@ -362,6 +418,8 @@ func (s *MultiFactorSelector) applyQualityEvidencePolicy(
 	return candidates, signals, 0, true
 }
 
+// qualityRelevant reports whether the objective without estimates reads
+// quality; a utility objective then compares with Weights.
 func (s *MultiFactorSelector) qualityRelevant() bool {
 	if s.config.Objective.Strategy != config.MultiFactorObjectiveLexicographic {
 		return s.config.Weights.Quality > 0

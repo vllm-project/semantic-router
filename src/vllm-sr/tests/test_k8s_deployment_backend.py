@@ -135,6 +135,62 @@ class TestK8sBackend:
 
         assert cluster_mutation.call_count == 0
 
+    @pytest.mark.parametrize(
+        ("startup_timeout", "expected_helm_timeout"),
+        [(None, "3600s"), (7200, "7200s")],
+    )
+    def test_deploy_passes_helm_timeout(
+        self, monkeypatch, tmp_path, startup_timeout, expected_helm_timeout
+    ):
+        config = tmp_path / "config.yaml"
+        config.write_text("version: v0.5\n", encoding="utf-8")
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.chart_dir = str(tmp_path)
+        backend.release_name = "sr"
+        backend.profile = None
+
+        monkeypatch.setattr(backend, "_require_tool", lambda _name: None)
+        monkeypatch.setattr("cli.k8s_backend.print_vllm_logo", lambda: None)
+        monkeypatch.setattr("cli.k8s_backend.load_profile_values", lambda *_a: None)
+        monkeypatch.setattr(
+            "cli.k8s_backend.translate_config_to_helm_values", lambda *_a, **_kw: {}
+        )
+        monkeypatch.setattr(backend, "_ensure_namespace", lambda: None)
+        monkeypatch.setattr(backend, "_current_release_env_secret_refs", set)
+        monkeypatch.setattr(backend, "_list_managed_env_secrets", lambda: [])
+        monkeypatch.setattr(backend, "_verify_committed_env_secret", lambda *_a: None)
+        monkeypatch.setattr(
+            backend, "_cleanup_obsolete_env_secrets", lambda **_kw: None
+        )
+        monkeypatch.setattr(backend, "_wait_for_pods", lambda *_a: None)
+        monkeypatch.setattr(backend, "_log_k8s_summary", lambda *_a: None)
+
+        captured_cmds: list[list[str]] = []
+        monkeypatch.setattr(backend, "_run", captured_cmds.append)
+
+        backend.deploy(config_file=str(config), startup_timeout=startup_timeout)
+
+        assert len(captured_cmds) == 1
+        cmd = captured_cmds[0]
+        timeout_idx = cmd.index("--timeout")
+        assert cmd[timeout_idx + 1] == expected_helm_timeout
+
+    def test_deploy_rejects_invalid_startup_timeout(self, monkeypatch, tmp_path):
+        config = tmp_path / "config.yaml"
+        config.write_text("version: v0.5\n", encoding="utf-8")
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.chart_dir = str(tmp_path)
+        backend.release_name = "sr"
+        backend.profile = None
+
+        monkeypatch.setattr(backend, "_require_tool", lambda _name: None)
+        with pytest.raises(ValueError, match="startup timeout"):
+            backend.deploy(config_file=str(config), startup_timeout=0)
+
     @pytest.mark.parametrize("env_field", ["env", "extraEnv"])
     def test_sensitive_profile_env_fails_before_cluster_mutation(
         self, monkeypatch, tmp_path, env_field
