@@ -253,6 +253,13 @@ class K8sBackend:
                         sort_keys=False,
                     )
 
+                chart_values_path = os.path.join(chart_dir, "values.yaml")
+                if os.path.isfile(chart_values_path):
+                    shutil.copyfile(
+                        chart_values_path,
+                        os.path.join(helper_chart_dir, "values.yaml"),
+                    )
+
                 shutil.copyfile(
                     os.path.join(chart_dir, "templates", "_helpers.tpl"),
                     os.path.join(templates_dir, "_helpers.tpl"),

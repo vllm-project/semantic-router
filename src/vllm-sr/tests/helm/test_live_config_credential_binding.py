@@ -145,6 +145,79 @@ def test_backend_resolves_configmap_name_from_chart(
     assert backend._resolve_config_map_name(values) == expected_name
 
 
+def test_backend_resolves_configmap_name_from_chart_default_values(
+    dependency_free_chart,
+):
+    chart_values_path = dependency_free_chart / "values.yaml"
+    chart_values = yaml.safe_load(chart_values_path.read_text(encoding="utf-8"))
+
+    assert isinstance(chart_values, dict)
+    chart_values["fullnameOverride"] = "custom-router"
+
+    chart_values_path.write_text(
+        yaml.safe_dump(chart_values, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    backend = K8sBackend(
+        namespace=NAMESPACE,
+        release_name=RELEASE,
+        chart_dir=str(dependency_free_chart),
+    )
+
+    # The override comes from the chart's defaults, not CLI values.
+    assert backend._resolve_config_map_name({}) == "custom-router-config"
+
+
+def test_backend_resolves_configmap_name_from_chart_default_name_override(
+    dependency_free_chart,
+):
+    chart_values_path = dependency_free_chart / "values.yaml"
+    chart_values = yaml.safe_load(chart_values_path.read_text(encoding="utf-8"))
+
+    assert isinstance(chart_values, dict)
+    chart_values["nameOverride"] = "router"
+
+    chart_values_path.write_text(
+        yaml.safe_dump(chart_values, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    backend = K8sBackend(
+        namespace=NAMESPACE,
+        release_name="test-release",
+        chart_dir=str(dependency_free_chart),
+    )
+
+    assert backend._resolve_config_map_name({}) == "test-release-router-config"
+
+
+def test_backend_values_override_chart_default_fullname_override(
+    dependency_free_chart,
+):
+    chart_values_path = dependency_free_chart / "values.yaml"
+    chart_values = yaml.safe_load(chart_values_path.read_text(encoding="utf-8"))
+
+    assert isinstance(chart_values, dict)
+    chart_values["fullnameOverride"] = "chart-default"
+
+    chart_values_path.write_text(
+        yaml.safe_dump(chart_values, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    backend = K8sBackend(
+        namespace=NAMESPACE,
+        release_name=RELEASE,
+        chart_dir=str(dependency_free_chart),
+    )
+
+    assert (
+        backend._resolve_config_map_name({"fullnameOverride": "cli-override"})
+        == "cli-override-config"
+    )
+
+
 def test_upgrade_preserves_live_http_listener_when_candidate_adds_tls(
     tmp_path,
     fake_kubernetes_api,
