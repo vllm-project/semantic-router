@@ -88,7 +88,7 @@ func (h *hostRuntime) control(ctx context.Context, plan *processPlan, method, le
 	}
 	request.Header.Set("Authorization", "Bearer "+h.token)
 	request.Header.Set("Content-Type", "application/json")
-	_, client, err := newHTTPClient(h.endpoint)
+	_, client, err := newHTTPClient(h.endpoint, nil)
 	if err != nil {
 		return err
 	}
@@ -125,7 +125,7 @@ func (h *hostRuntime) start(plan *processPlan) (*group, error) {
 	}
 	key := strings.TrimPrefix(plan.key, "managed\x00")
 	endpoint := h.endpoint + "/processes/" + key
-	base, httpClient, err := newHTTPClient(endpoint)
+	base, httpClient, err := newHTTPClient(endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
