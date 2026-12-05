@@ -16,6 +16,7 @@ import {
   formatProviderCheckedAt,
   formatUptime,
   historyUptime,
+  observedHours,
   orderedServiceNames,
 } from './statusPageSupport'
 
@@ -116,6 +117,21 @@ describe('status page support', () => {
     })
     expect(deploymentUptime(value)).toBe(75)
     expect(deploymentUptime(status())).toBeNull()
+  })
+
+  it('counts the hours observed, not the retention window', () => {
+    const value = status({
+      history: {
+        windowHours: 90,
+        through: '2026-08-24T02:00:00Z',
+        services: [
+          history('Router', ['unknown', 'unknown', 'operational']),
+          history('Gateway', ['unknown', 'unknown', 'unknown']),
+        ],
+      },
+    })
+    expect(observedHours(value)).toBe(1)
+    expect(observedHours(status())).toBe(0)
   })
 
   it('formats deployment facts for display', () => {
