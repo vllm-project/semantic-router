@@ -18,11 +18,13 @@ from torch import nn
 from vllm_srun import media
 from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.api.app import create_app
+from vllm_srun.cli import main
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.errors import PackageError
 from vllm_srun.families.vela3 import vision_images, vision_model
 from vllm_srun.families.vela3.family import Vela3Family
+from vllm_srun.families.vela3.package import VELA3V_CONFIG_FILE
 from vllm_srun.plugins.base import (
     DEADLINE,
     DeviceInfo,
@@ -209,6 +211,19 @@ def test_the_package_verifies_describes_and_loads(runtime, client, package) -> N
     assert card["parameters"] == details.parameters
     assert "usage" not in card
     assert set(card["limits"]) <= set(schema("ModelLimits")["properties"])
+
+
+def test_the_fixture_command_writes_this_package(package, tmp_path) -> None:
+    # The router image writes the served-path E2E's package with this command.
+    output = tmp_path / "vision"
+    assert (
+        main(["fixture", str(output), "--family", "vela3", "--variant", "vision"]) == 0
+    )
+    assert Vela3Family().detect(PackageRef(output))
+    assert (output / "SHA256SUMS").read_text() == (package / "SHA256SUMS").read_text()
+    # The family's default fixture stays the vela3-fast text encoder.
+    assert main(["fixture", str(tmp_path / "text"), "--family", "vela3"]) == 0
+    assert not (tmp_path / "text" / VELA3V_CONFIG_FILE).exists()
 
 
 def test_the_engine_count_plus_the_head_must_be_the_header_sum_and_the_pin(
