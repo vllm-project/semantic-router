@@ -11,17 +11,15 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from cli import apple_runtime, container_start_paths
+from cli import apple_runtime, container_start, container_start_paths
 from cli import apple_runtime_environment as environment
 from cli.apple_runtime_environment import validate_apple_host
 from cli.apple_runtime_server import BridgeServer, Processes
 from cli.commands import runtime as runtime_commands
 from cli.container_backend import ContainerBackend
-from cli.container_gpu_isolation import router_runtime_env
-from cli.container_run_command import append_env_vars
-from cli.container_start import _sensitive_runtime_env_names
 from cli.main import main
 from cli.runtime_stack import resolve_runtime_stack
+from cli.sr_bench_runtime import BenchRuntime
 from click.testing import CliRunner
 
 
@@ -56,16 +54,70 @@ def test_apple_rejects_kubernetes_before_host_detection():
         validate_apple_host("k8s", "docker")
 
 
-def test_private_host_credential_is_inherited_without_docker_argv_leak(monkeypatch):
+def test_private_host_credential_is_inherited_only_by_router(monkeypatch, tmp_path):
+    token = "private-supervisor-token"
     monkeypatch.setenv(apple_runtime.ENDPOINT_ENV, "http://host.docker.internal:8000")
-    monkeypatch.setenv(apple_runtime.TOKEN_ENV, "private-supervisor-token")
-    common = {"VLLM_SR_PLATFORM": "apple"}
-    router = router_runtime_env(common, "apple")
-    command = []
-    append_env_vars(command, router, _sensitive_runtime_env_names(common, {}))
-    assert apple_runtime.TOKEN_ENV in command
-    assert "private-supervisor-token" not in " ".join(command)
-    assert apple_runtime.TOKEN_ENV not in common
+    monkeypatch.setenv(apple_runtime.TOKEN_ENV, token)
+    monkeypatch.setenv("VLLM_SR_HOST_GATEWAY_IP", "192.0.2.1")
+    monkeypatch.setattr(container_start, "parse_user_config", lambda *_, **__: None)
+    monkeypatch.setattr(container_start, "_backend_tls_mounts", lambda _: [])
+    monkeypatch.setattr(
+        container_start,
+        "_managed_management_listener",
+        lambda *_: {"port": 8080, "host_port": 8080},
+    )
+    paths = {
+        name: str(tmp_path / name)
+        for name in (
+            "effective_config_path",
+            "source_config_path",
+            "vllm_sr_dir",
+            "log_spool_logs_root",
+            "models_dir",
+            "dashboard_data_dir",
+            "instance_socket_dir",
+            "log_spool_root",
+            "envoy_config_path",
+        )
+    }
+    paths.update(
+        log_spool_router_mount=f"{tmp_path}/router.log:/var/log/router.log:z",
+        log_spool_dashboard_mount=f"{tmp_path}/dashboard.log:/var/log/dashboard.log:z",
+        log_spool_envoy_mount=f"{tmp_path}/envoy.log:/var/log/envoy.log:z",
+        log_spool_gid="1000",
+        recipe_store_gid="1000",
+        runtime_container_config="/app/.vllm-sr/runtime-config.yaml",
+        container_recipe_store_dir="/app/.vllm-sr/recipes",
+    )
+    common_env = {"VLLM_SR_PLATFORM": "apple", apple_runtime.TOKEN_ENV: token}
+    assert apple_runtime.TOKEN_ENV not in container_start._sensitive_runtime_env_names(
+        common_env, paths
+    )
+    specs = container_start._runtime_container_specs(
+        runtime="docker",
+        image_by_service={
+            "router": "router",
+            "envoy": "envoy",
+            "dashboard": "dashboard",
+        },
+        nofile_limit=4096,
+        runtime_network_name="test-network",
+        normalized_platform="apple",
+        common_env=common_env,
+        listeners=[],
+        minimal=False,
+        runtime_paths=paths,
+        stack_layout=resolve_runtime_stack(stack_name="apple-token-test"),
+        bench_runtime=BenchRuntime("http://bench:8090", "SR_BENCH_TOKEN", {}, tmp_path),
+    )
+    commands = {service: commands[0] for service, _, commands in specs}
+    assert commands.keys() == {"router", "dashboard", "envoy", "sr-bench"}
+    router = commands.pop("router")
+    assert router[router.index(apple_runtime.TOKEN_ENV) - 1] == "-e"
+    assert all(
+        apple_runtime.TOKEN_ENV not in arg for cmd in commands.values() for arg in cmd
+    )
+    assert all(token not in arg for cmd in (router, *commands.values()) for arg in cmd)
 
 
 def test_docker_context_overrides_docker_host_for_apple_preflight(monkeypatch):

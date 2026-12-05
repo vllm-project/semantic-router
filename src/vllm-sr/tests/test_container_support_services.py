@@ -10,6 +10,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from cli import container_support_services  # noqa: E402
+from cli.apple_runtime import TOKEN_ENV  # noqa: E402
 from cli.container_observability import render_observability_template  # noqa: E402
 from cli.runtime_stack import resolve_runtime_stack  # noqa: E402
 
@@ -159,6 +160,8 @@ def test_support_service_images_never_float():
 def test_observability_ports_are_private_unless_explicitly_exposed(
     tmp_path, monkeypatch, host_bind, rendered_host
 ):
+    host_token = "private-supervisor-token"
+    monkeypatch.setenv(TOKEN_ENV, host_token)
     if host_bind is None:
         monkeypatch.delenv("VLLM_SR_OBSERVABILITY_HOST_BIND", raising=False)
     else:
@@ -196,6 +199,11 @@ def test_observability_ports_are_private_unless_explicitly_exposed(
         f"{rendered_host}:{layout.prometheus_port}:9090",
         f"{rendered_host}:{layout.grafana_port}:3000",
     ]
+    assert all(
+        TOKEN_ENV not in argument and host_token not in argument
+        for command in commands
+        for argument in command
+    )
 
 
 def test_observability_port_rejects_ambiguous_host_binding(monkeypatch):
