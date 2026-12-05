@@ -258,6 +258,25 @@ func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrat
 	return snapshot, true
 }
 
+// newerSharedRouterSessionSnapshot is the shared store's snapshot of the
+// session when another Router recorded a turn after this one last did, so a
+// session whose requests reach several Routers holds the step its last turn
+// was served with. With mutate it replaces this Router's entry.
+func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time, mutate bool) (RouterSessionSnapshot, bool) {
+	shared, ok := loadSharedRouterSessionSnapshotMode(local.SessionID, now, false)
+	if !ok || (shared.TurnCount <= local.TurnCount && !shared.LastSeen.After(local.LastSeen)) {
+		return RouterSessionSnapshot{}, false
+	}
+	if mutate {
+		s := globalRouterSessionMemory
+		s.mu.Lock()
+		delete(s.sessions, shared.SessionID)
+		s.mu.Unlock()
+		hydrateRouterSessionSnapshot(shared)
+	}
+	return shared, true
+}
+
 func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 	s := globalRouterSessionMemory
 	s.mu.Lock()
