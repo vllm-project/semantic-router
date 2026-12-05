@@ -103,14 +103,12 @@ func (r *SemanticRouterReconciler) generateService(sr *vllmv1alpha1.SemanticRout
 		if metricsPort == 0 {
 			metricsPort = DefaultMetricsPort
 		}
-		metricsTargetPort := sr.Spec.Service.Metrics.TargetPort
-		if metricsTargetPort == 0 {
-			metricsTargetPort = DefaultMetricsPort
-		}
+		// The target is the port the Router's metrics listener actually binds,
+		// so the Service cannot point past it (#7822).
 		ports = append(ports, corev1.ServicePort{
 			Name:       "metrics",
 			Port:       metricsPort,
-			TargetPort: intstr.FromInt(int(metricsTargetPort)),
+			TargetPort: intstr.FromInt32(effectiveMetricsPort(sr)),
 			Protocol:   corev1.ProtocolTCP,
 		})
 	}
