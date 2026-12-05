@@ -44,6 +44,16 @@ class ModelPagesTests(unittest.TestCase):
     def test_committed_pages_are_current(self):
         self.assertEqual(pages.main(["--check"]), 0)
 
+    def test_table_links_include_markdown_extension(self):
+        models = pages.load_models()
+        by_dir: dict[str, list] = {}
+        for model in models:
+            by_dir.setdefault(model.family_dir, []).append(model)
+        first = models[0]
+        expected_link = f"[{first.name}](model-runtime/supported-models/{first.family_dir}/{first.page}.md)"
+        self.assertIn(expected_link, pages.table(by_dir[first.family_dir], "en"))
+        self.assertIn(expected_link, pages.family_tables(by_dir, "en"))
+
     def test_every_catalog_model_has_a_page_with_its_pin(self):
         catalog = json.loads(pages.CATALOG.read_text())["models"]
         models = {model.repo: model for model in pages.load_models()}

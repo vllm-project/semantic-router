@@ -379,7 +379,7 @@ def render(reference: dict) -> str:
         "## Request headers",
         "",
         "Clients send these to steer or identify a request. See "
-        "[Session identification](./session-identification) for how the "
+        "[Session identification](api/session-identification.md) for how the "
         "Router picks the session a request belongs to.",
         "",
         *table(
@@ -410,7 +410,7 @@ def render(reference: dict) -> str:
         "",
         "These name an authenticated caller. A listener that doesn't trust "
         "identity headers drops the ones a client sends (see "
-        "[Gateway modes](../installation/gateway-modes#identity-headers)), and "
+        "[Gateway modes](installation/gateway-modes.md#identity-headers)), and "
         "no identity header reaches a model provider.",
         "",
         *table(

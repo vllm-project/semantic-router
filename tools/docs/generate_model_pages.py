@@ -819,7 +819,7 @@ def render_page(model: Model) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def table(models: list[Model], locale: str, prefix: str) -> str:
+def table(models: list[Model], locale: str) -> str:
     headers = TABLE_HEADERS[locale]
     rows = [
         "| " + " | ".join(headers) + " |",
@@ -827,11 +827,15 @@ def table(models: list[Model], locale: str, prefix: str) -> str:
     ]
     for model in sorted(models, key=lambda m: (m.family_dir, m.position)):
         spans = ", ".join(model.span_heads) if "span" in model.question_types else "—"
+        # Docs-root links resolve in every locale, including zh-Hans overviews linking English-only model pages.
+        model_link = (
+            f"model-runtime/supported-models/{model.family_dir}/{model.page}.md"
+        )
         rows.append(
             "| "
             + " | ".join(
                 [
-                    f"[{model.name}]({prefix}{model.page})",
+                    f"[{model.name}]({model_link})",
                     billions(model.parameters),
                     ", ".join(model.question_types),
                     spans,
@@ -866,7 +870,7 @@ def outputs(models: list[Model]) -> dict[Path, str]:
         for directory, group in by_dir.items():
             page = root / directory / "overview.md"
             if page.is_file():
-                files[page] = splice(page, table(group, locale, "./"))
+                files[page] = splice(page, table(group, locale))
     return files
 
 
@@ -875,9 +879,7 @@ def family_tables(by_dir: dict[str, list[Model]], locale: str) -> str:
     parts = []
     for directory in order:
         label = by_dir[directory][0].family_label
-        parts.append(
-            f"### {label}\n\n" + table(by_dir[directory], locale, f"./{directory}/")
-        )
+        parts.append(f"### {label}\n\n" + table(by_dir[directory], locale))
     return "\n\n".join(parts)
 
 

@@ -34,7 +34,7 @@ translation:
 
 宁可用一个真实例子，也不要堆几个几乎重复的例子。不要把本地终端记录、一次性测试输出、未限定条件的基准数字或实现记分卡贴进长期用户文档。
 
-标题用句式大小写，代码块标明语言，其他文档页用相对链接。网站图片放在 `website/static/img/`。
+标题用句式大小写，代码块标明语言，其他文档页使用带 `.md`/`.mdx` 扩展名的路径（例如 `./router.md`；跨本地化与英文回退页面链接时使用基于文档根目录的路径，例如 `api/headers.md`）。网站图片放在 `website/static/img/`。
 
 ## 预览和校验
 
@@ -68,7 +68,7 @@ make check BASE_REF=origin/main
 | 参考 | 权威源 | 重新生成 | 检查 |
 | --- | --- | --- | --- |
 | Model Hub 与内置 catalog | `config/catalog/` 和内置 recipe bundles | `make model-catalog-generate` | `make model-catalog-generated-check` |
-| [CLI 命令](../api/cli) | `src/vllm-sr/cli/` 中注册的 Click 命令 | `make docs-cli` | `make docs-cli-check` |
+| [CLI 命令](api/cli.md) | `src/vllm-sr/cli/` 中注册的 Click 命令 | `make docs-cli` | `make docs-cli-check` |
 | 配置目录 | `config/fragments/` 与能力指南的 **Overview** | `make docs-config` | `make docs-config-check` |
 | OpenAPI 与端点索引 | Go API 路由目录与配置 schema | `make api-docs-generate` | `make api-docs-check` |
 | Operator 字段参考 | Operator Go API 类型及注释 | `make docs-crd` | `make docs-crd-check` |
@@ -93,6 +93,6 @@ make check BASE_REF=origin/main
 website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/
 ```
 
-译文路径要和英文源路径对齐。若同一 pull request 无法更新译文，就删掉当前版 override，让 Docusaurus 提供当前英文页。历史 `version-v*` 译文保持不动。`make docs-check-translations` 把这种回退当作覆盖信息，但仍会因过期或无效 override 失败。
+译文路径要和英文源路径对齐。若同一 pull request 无法更新译文，就删掉当前版 override，让 Docusaurus 提供当前英文页。新增或删除译文 override 后，请运行 `node website/scripts/check-doc-links.mjs --fix`（或 `make docs-links-check`）以更新跨语言文档链接。历史 `version-v*` 译文保持不动。`make docs-check-translations` 把这种回退当作覆盖信息，但仍会因过期或无效 override 失败。
 
 新增语言时，把它加到 `website/docusaurus.config.ts`，用 `npm run write-translations -- --locale <locale>` 生成语言目录，并校验该语言构建。
