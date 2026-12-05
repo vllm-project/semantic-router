@@ -144,6 +144,23 @@ Run `make help` for supported variables such as release, namespace, context,
 and values-file overrides. The chart's `NOTES.txt` prints endpoints for the
 rendered release.
 
+### Upgrade a Router using an exclusive model PVC
+
+A Router mounting a `ReadWriteOncePod` model PVC uses the `Recreate` Deployment
+strategy. Keep the Router at one replica and cap any autoscaler at one. The Router
+is unavailable from the time the old Pod exits until the replacement is ready.
+Other model PVC access modes use Kubernetes' default rolling update.
+
+For an existing `ReadWriteOncePod` claim, set `persistence.accessMode` to
+`ReadWriteOncePod` to select `Recreate` without reading the PVC. An upgrade
+that only sets `persistence.existingClaim` keeps the default rolling update
+and works with a Helm identity that cannot read the claim.
+
+Set `persistence.accessMode: auto` to opt in to detection. Cluster-backed
+renders then read the PVC in the Router's namespace and require permission to
+get it. For offline rendering, set the actual access mode. A chart-created model
+PVC defaults to `ReadWriteOnce`, including when the mode is set to `auto`.
+
 ## Validate chart changes
 
 ```bash

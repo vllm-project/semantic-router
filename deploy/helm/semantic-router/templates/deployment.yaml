@@ -83,6 +83,22 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  {{- if and .Values.persistence.enabled (not $customModelsMount) }}
+  {{- $modelAccessMode := default "" .Values.persistence.accessMode }}
+  {{- $modelClaimIsExclusive := eq $modelAccessMode "ReadWriteOncePod" }}
+  {{- if and .Values.persistence.existingClaim (eq $modelAccessMode "auto") }}
+  {{- $claim := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) .Values.persistence.existingClaim }}
+  {{- if $claim }}
+  {{- $modelClaimIsExclusive = has "ReadWriteOncePod" $claim.spec.accessModes }}
+  {{- end }}
+  {{- end }}
+  {{- if $modelClaimIsExclusive }}
+  strategy:
+    type: Recreate
+    {{- /* Remove server-defaulted rolling parameters from existing Deployments. */}}
+    rollingUpdate: null
+  {{- end }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "semantic-router.selectorLabels" . | nindent 6 }}
@@ -102,8 +118,6 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- $registry := trimSuffix "/" (default "" .Values.global.imageRegistry) }}
-      {{- $prefix := ternary "" (printf "%s/" $registry) (eq $registry "") }}
       serviceAccountName: {{ include "semantic-router.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
@@ -119,7 +133,7 @@ spec:
       # secret automatically if HF_TOKEN is available in the test environment.
       containers:
       - name: {{ .Chart.Name }}
-        image: "{{ $prefix }}{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        image: "{{ include "semantic-router.imagePrefix" . }}{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
           - -gateway={{ include "semantic-router.gatewayMode" . }}

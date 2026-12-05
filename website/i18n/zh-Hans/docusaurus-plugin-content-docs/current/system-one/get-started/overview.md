@@ -17,11 +17,11 @@ System One 是 Router 判断请求的方式。**决策模型**读取请求，并
 
 ```json title="POST /v1/systemone"
 {
-  "state": {"request": "Prove that the square root of 2 is irrational."},
+  "state": "Prove that the square root of 2 is irrational.",
   "questions": {
     "math": {"type": "noul", "instructions": "Is this a mathematics request?"},
     "difficulty": {"type": "score", "instructions": "How hard is this request?",
-                   "levels": ["Easy", "Medium", "Hard"]}
+                   "criteria": ["Easy", "Medium", "Hard"]}
   }
 }
 ```

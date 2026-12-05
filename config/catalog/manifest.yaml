@@ -71,9 +71,10 @@ inventory:
           - deepseek/deepseek-r1
       - publisher: Google
         representative_models:
-          - google/gemini-3.8-flash
-          - google/gemini-3.7-flash
-          - google/gemini-3.6-flash
+          - google/gemini-4-argon
+          - google/gemini-4-carbon
+          - google/gemini-4-hydrogen
+          - google/gemini-4-neon
       - publisher: IBM / Granite
         representative_models:
           - ibm/granite-4.2-30b
@@ -108,9 +109,9 @@ inventory:
           - minimax/minimax-m2.7
       - publisher: Mistral AI
         representative_models:
+          - mistral/mistral-large-4
           - mistral/mistral-small-4
           - mistral/mistral-medium-3.5
-          - mistral/mistral-large-3
       - publisher: Moonshot / Kimi
         representative_models:
           - moonshot/kimi-k3.1-pro
@@ -127,6 +128,10 @@ inventory:
           - openai/gpt-6.2-astra
           - openai/gpt-6.2-sol
           - openai/gpt-6.1-terra
+      - publisher: Reflection
+        min_representatives: 1
+        representative_models:
+          - reflection/beam-1.0
       - publisher: StepFun
         representative_models:
           - stepfun/step-3.7-flash

@@ -308,6 +308,8 @@ func TestPublicNativeRuntimeRejectionsKeepTheirCodeAndReason(t *testing.T) {
 		{400, rejection("invalid_request", "image_too_large", 8_000_000), 400, "invalid_request", "image exceeds 8 MB"},
 		{400, rejection("invalid_request", "image_too_large", 1_500_000_001), 400, "invalid_request", "image exceeds 1,500,000,001 bytes"},
 		{400, rejection("invalid_request", "image_unsupported", 0), 400, "invalid_request", "model does not read images"},
+		{400, rejection("invalid_request", "image_count", 3), 400, "invalid_request", "more than 3 images"},
+		{400, rejection("invalid_request", "image_count", 0), 400, "invalid_request", "invalid request"},
 		{400, rejection("invalid_request", "video_too_long", 0), 400, "invalid_request", "invalid request"},
 		{400, rejection("invalid_request", "", 0), 400, "invalid_request", "invalid request"},
 		{400, rejection("invalid_request", "/private/reason", 0), 400, "invalid_request", "invalid request"},

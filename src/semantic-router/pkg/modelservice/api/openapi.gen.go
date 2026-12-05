@@ -109,6 +109,7 @@ const (
 	EncodingMalformed         ErrorBodyReason = "encoding_malformed"
 	EncodingUnsupported       ErrorBodyReason = "encoding_unsupported"
 	ImageAspectRatio          ErrorBodyReason = "image_aspect_ratio"
+	ImageCount                ErrorBodyReason = "image_count"
 	ImageFormat               ErrorBodyReason = "image_format"
 	ImageMalformed            ErrorBodyReason = "image_malformed"
 	ImagePixels               ErrorBodyReason = "image_pixels"
@@ -551,7 +552,8 @@ type DecisionAssets map[string]Asset
 // JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 // `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 // pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-// invalid_request, as it does a malformed image.
+// invalid_request, as it does a malformed image. A model with `limits.max_images` reads at most that many,
+// the state's assets included; more fail the request with invalid_request, reason `image_count`.
 type DecisionImages = []string
 
 // DecisionMultipart A request as multipart/form-data, as the System One SDKs send one with images: the first part is named
@@ -595,7 +597,8 @@ type DecisionRequest struct {
 	// JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 	// `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 	// pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-	// invalid_request, as it does a malformed image.
+	// invalid_request, as it does a malformed image. A model with `limits.max_images` reads at most that many,
+	// the state's assets included; more fail the request with invalid_request, reason `image_count`.
 	Images *DecisionImages `json:"images,omitempty"`
 
 	// Model Served model ID. Optional while a runtime serves one model.
@@ -675,7 +678,8 @@ type DecisionState struct {
 	// JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 	// `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 	// pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-	// invalid_request, as it does a malformed image.
+	// invalid_request, as it does a malformed image. A model with `limits.max_images` reads at most that many,
+	// the state's assets included; more fail the request with invalid_request, reason `image_count`.
 	Images *DecisionImages `json:"images,omitempty"`
 
 	// Questions Named questions about this state; answers keep this order.
@@ -862,8 +866,8 @@ type ErrorBody struct {
 	Code ErrorBodyCode `json:"code"`
 
 	// Limit The limit `reason` names when one was broken: bytes for `*_too_large`, pixels for `*_pixels`, seconds
-	// for `video_too_long`, input tokens for `video_tokens` and the longer side over the shorter for
-	// `*_aspect_ratio`.
+	// for `video_too_long`, input tokens for `video_tokens`, the longer side over the shorter for
+	// `*_aspect_ratio` and images for `image_count`.
 	Limit   *int   `json:"limit,omitempty"`
 	Message string `json:"message"`
 
@@ -1108,6 +1112,10 @@ type ModelLimits struct {
 
 	// ImageSourceMaxPixels Models that read images; the most pixels one supplied image may have.
 	ImageSourceMaxPixels *int `json:"image_source_max_pixels,omitempty"`
+
+	// MaxImages Models that read images; the most images one decisions request may carry, the state's assets included.
+	// More fail the request with `image_count`. Absent when only the token limits bound the count.
+	MaxImages *int `json:"max_images,omitempty"`
 
 	// MaxInputTokens The most tokens of one question (the state and that question), with long context where the model has `validated_input_tokens`.
 	MaxInputTokens *int `json:"max_input_tokens,omitempty"`
