@@ -120,7 +120,7 @@ curl --fail http://127.0.0.1:8000/v1/chat/completions \
   -d '{
     "model": "qwen/qwen3.5-rocm",
     "messages": [{"role": "user", "content": "Reply with: ready"}],
-    "max_tokens": 16
+    "max_tokens": 256
   }'
 ```
 
@@ -134,7 +134,7 @@ install only the CLI, without starting the stack:
 
 ```bash
 curl -fsSL https://vllm-sr.ai/install.sh | \
-  bash -s -- --mode cli --runtime skip --no-launch
+  bash -s -- --channel dev --mode cli --runtime skip --no-launch
 ```
 
 For a simple one-model deployment, start the stack. Use `--platform cpu` to
