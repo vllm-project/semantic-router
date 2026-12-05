@@ -77,7 +77,7 @@ spec:
         {{- include "semantic-router.dashboardManagementEnv" . | nindent 8 }}
         {{- end }}
         - name: TARGET_ROUTER_METRICS_URL
-          value: "http://{{ include "semantic-router.fullname" . }}-metrics:{{ .Values.service.metrics.port }}/metrics"
+          value: "http://{{ include "semantic-router.serviceName" (dict "root" . "suffix" "metrics") }}:{{ .Values.service.metrics.port }}/metrics"
         - name: VLLM_SR_GATEWAY
           value: {{ include "semantic-router.gatewayMode" . | quote }}
         {{- if eq (include "semantic-router.gatewayMode" .) "standalone" }}
