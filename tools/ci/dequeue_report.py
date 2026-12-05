@@ -3,8 +3,8 @@
 
 Mergify edits its queue comment in place when a pull request leaves the queue.
 The comment carries a payload with the state, the reason code, and the time it
-left. When the reason is one where a manual merge is the way out, post one
-comment with the reason, the Stale Base result, and the next step.
+left. For a reason this script reports, post one comment with a link to Mergify's
+own explanation, the Stale Base result, and the next step.
 
 The comment body is trusted only when the Mergify bot account wrote it. The
 event is always logged; nothing is written unless --post is given.
@@ -31,28 +31,34 @@ PAYLOAD = re.compile(
 DEQUEUED = "dequeued"
 MARKER = "<!-- stale-base-dequeue:{left_at} -->"
 MAX_LISTED_COMMITS = 5
-# Reason codes where a requeue runs into the same refusal, so a Merger merges
-# the pull request manually. PULL_REQUEST_UPDATED (the Author pushed) is left out.
-REPORTABLE = {
-    "INCOMPATIBILITY_WITH_BRANCH_PROTECTIONS": (
-        "GitHub did not accept the PR Gate result for the final merge (#5661). "
-        "Requeueing the pull request as it is runs into the same refusal, so a "
-        "Merger would merge it manually."
-    ),
-}
+# Reason codes this script reports. PULL_REQUEST_UPDATED (the Author pushed) is
+# left out. A code alone does not say what went wrong, so the comment links to
+# Mergify's own explanation and names #5661 only when that explanation says the
+# required PR Gate check was not received.
+REPORTABLE = {"INCOMPATIBILITY_WITH_BRANCH_PROTECTIONS"}
+GATE_NOT_RECEIVED = re.compile(
+    r"required status check `PR Gate` has not been received", re.I
+)
+MERGIFY_LINK_PREFIX = "https://github.com/"
 NEXT_STEP = {
     stale_base.STALE: (
         "Update the branch so PR Gate reruns, or post Local evidence for the "
-        "pull request merged onto current `main`, before a manual merge."
+        "pull request merged onto current `main`, before merging it."
     ),
-    stale_base.FRESH: (
-        "A Merger can merge it manually once the other merge conditions hold."
+    stale_base.PENDING: (
+        "Run Stale Base again once a passing PR Gate exists for the head commit."
     ),
-    stale_base.PENDING: "Wait for PR Gate to start on the head commit, then run Stale Base.",
 }
+FRESH_CONFIRMED = "A Merger can merge it manually once the other merge conditions hold."
+FRESH_UNCONFIRMED = "Read Mergify's reason before choosing how to merge it."
 GH_TIMEOUT_SECONDS = 60
 # A failed read must not stop the report; the comment says the result is missing.
-API_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, KeyError, ValueError)
+API_ERRORS = (
+    subprocess.CalledProcessError,
+    subprocess.TimeoutExpired,
+    KeyError,
+    ValueError,
+)
 
 
 def parse_payload(body: str) -> dict[str, Any] | None:
@@ -88,13 +94,32 @@ def decide(event: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     return "report", payload
 
 
+def gate_not_received(comment_body: str) -> bool:
+    """Whether Mergify's own explanation confirms the PR Gate check was missing."""
+    return bool(GATE_NOT_RECEIVED.search(comment_body or ""))
+
+
 def build_comment(
-    code: str, left_at: str, verdict: stale_base.Verdict | None
+    code: str,
+    left_at: str,
+    verdict: stale_base.Verdict | None,
+    mergify_url: str | None = None,
+    gate_missing: bool = False,
 ) -> str:
-    lines = [
-        f"This pull request left the merge queue (`{code}`). {REPORTABLE[code]}",
-        "",
-    ]
+    lines = [f"This pull request left the merge queue (`{code}`)."]
+    if mergify_url and mergify_url.startswith(MERGIFY_LINK_PREFIX):
+        lines.append(f"Mergify's explanation: {mergify_url}")
+    if gate_missing:
+        lines.append(
+            "Mergify's explanation says GitHub did not receive the required "
+            "`PR Gate` check for the final merge (#5661), and requeueing as it is "
+            "runs into the same refusal."
+        )
+    else:
+        lines.append(
+            "The code alone does not say whether a manual merge is the way out."
+        )
+    lines.append("")
     if verdict is None:
         lines.append(
             "Stale Base could not be computed here. Run the `Stale Base` workflow "
@@ -107,7 +132,11 @@ def build_comment(
             lines += [f"  - `{unit}`" for unit in overlap.units]
         if len(verdict.overlaps) > MAX_LISTED_COMMITS:
             lines.append(f"- and {len(verdict.overlaps) - MAX_LISTED_COMMITS} more")
-        lines += ["", NEXT_STEP[verdict.state]]
+        if verdict.state == stale_base.FRESH:
+            step = FRESH_CONFIRMED if gate_missing else FRESH_UNCONFIRMED
+        else:
+            step = NEXT_STEP[verdict.state]
+        lines += ["", step]
     lines += ["", MARKER.format(left_at=left_at)]
     return "\n".join(lines) + "\n"
 
@@ -132,8 +161,15 @@ def already_reported(comments: list[dict[str, Any]], left_at: str) -> bool:
 
 def post_comment(repo: str, number: int, body: str) -> None:
     subprocess.run(
-        ["gh", "api", f"repos/{repo}/issues/{number}/comments", "--method", "POST",
-         "--input", "-"],
+        [
+            "gh",
+            "api",
+            f"repos/{repo}/issues/{number}/comments",
+            "--method",
+            "POST",
+            "--input",
+            "-",
+        ],
         input=json.dumps({"body": body}),
         text=True,
         capture_output=True,
@@ -146,7 +182,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event", required=True, type=Path)
     parser.add_argument("--repo", required=True)
-    parser.add_argument("--post", action="store_true", help="write the comment and status")
+    parser.add_argument(
+        "--post", action="store_true", help="write the comment and status"
+    )
     args = parser.parse_args(argv)
 
     event = json.loads(args.event.read_text(encoding="utf-8"))
@@ -172,7 +210,9 @@ def main(argv: list[str] | None = None) -> int:
 
     number = event["issue"]["number"]
     left_at = payload["left_at"]
-    existing = stale_base.gh_pages(f"repos/{args.repo}/issues/{number}/comments?per_page=100")
+    existing = stale_base.gh_pages(
+        f"repos/{args.repo}/issues/{number}/comments?per_page=100"
+    )
     if already_reported(existing, left_at):
         print("already reported for this left_at; nothing written")
         return 0
@@ -185,11 +225,19 @@ def main(argv: list[str] | None = None) -> int:
         try:
             stale_base.publish_status(args.repo, head, verdict)
         except API_ERRORS as error:
-            print(f"Stale Base status not posted: {type(error).__name__}", file=sys.stderr)
+            print(
+                f"Stale Base status not posted: {type(error).__name__}", file=sys.stderr
+            )
     post_comment(
         args.repo,
         number,
-        build_comment(payload["dequeue_reason"]["code"], left_at, verdict),
+        build_comment(
+            payload["dequeue_reason"]["code"],
+            left_at,
+            verdict,
+            mergify_url=comment.get("html_url"),
+            gate_missing=gate_not_received(comment.get("body", "")),
+        ),
     )
     print("comment posted")
     return 0

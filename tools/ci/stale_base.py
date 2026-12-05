@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Report whether main moved under a pull request's PR Gate run.
 
-The PR Gate run tests the PR merged onto main as of the pull_request event that
-created the run. A re-run keeps that merge, so the time that counts is the
-run's creation, not the start of its latest attempt. A main commit that lands
-after that and touches the PR's files or Go packages was never tested together
-with the PR. The merge queue covers this by testing on a draft pull request
-built on current main; a manual merge does not.
+The PR Gate that passed for the head commit tested the PR merged onto one main
+commit, recorded as base_sha in that run's ci-plan artifact. A main commit that
+lands after that base and touches the PR's files or Go packages was never tested
+together with the PR. The merge queue covers this by testing on a draft pull
+request built on current main; a manual merge does not.
+
+The base comes from the passing Gate itself. A newer run that is queued, failed,
+skipped, or re-run for another event says nothing about what the passing Gate
+tested. When the passing Gate or its base cannot be found, the result is
+PENDING rather than a guess.
 
 A Go file overlaps by package (its directory); any other file overlaps by path.
 When the API lists fewer files than a commit or the PR changed, the comparison
@@ -18,12 +22,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-PR_RUN_NAME = "Pull Request"
+GATE_CHECK = "PR Gate"
+# The Gate check's external_id is semantic-router-ci:<pr>:<run id>:<attempt>.
+GATE_EXTERNAL_ID = re.compile(r"semantic-router-ci:(\d+):(\d+):(\d+)")
+PLAN_ARTIFACT = "ci-plan"
+SHA = re.compile(r"[0-9a-f]{40}")
 STATUS_CONTEXT = "Stale Base"
 GH_TIMEOUT_SECONDS = 60
 STATUS_DESCRIPTION_LIMIT = 140
@@ -34,6 +44,9 @@ FRESH = "FRESH"
 STALE = "STALE"
 PENDING = "PENDING"
 STATE_TO_STATUS = {FRESH: "success", STALE: "failure", PENDING: "pending"}
+NO_GATE = "no passing PR Gate on the head commit"
+NO_PLAN = "the passing Gate's plan is not available"
+NO_BASE = "the Gate's base is not an ancestor of the target branch"
 
 
 @dataclass(frozen=True)
@@ -55,17 +68,20 @@ class Overlap:
 class Verdict:
     state: str
     overlaps: tuple[Overlap, ...] = ()
-    tested_at: str | None = None
+    base_sha: str | None = None
+    reason: str = ""  # why a PENDING result could not be decided
 
     def description(self) -> str:
         if self.state == FRESH:
-            return "No main commit since PR Gate's merge was made touches this PR's files"
+            return "No main commit after the Gate's base touches this PR's files"
         if self.state == PENDING:
-            return "No PR Gate run on the head commit yet"
+            return f"Cannot verify the main the Gate tested: {self.reason}"[
+                :STATUS_DESCRIPTION_LIMIT
+            ]
         units = {unit for overlap in self.overlaps for unit in overlap.units}
         text = (
-            f"main changed {len(units)} path(s) this PR touches after PR Gate's "
-            "merge was made; update the branch"
+            f"main changed {len(units)} path(s) this PR touches after the "
+            "Gate's base; update the branch"
         )
         return text[:STATUS_DESCRIPTION_LIMIT]
 
@@ -80,13 +96,13 @@ def unit_of(path: str) -> str:
 def evaluate(
     pr_number: int,
     pr_files: list[str],
-    tested_at: str | None,
+    base_sha: str | None,
     main_commits: list[MainCommit],
     pr_files_truncated: bool = False,
 ) -> Verdict:
-    """Compare the PR's units with every main commit made after the Gate's merge."""
-    if not tested_at:
-        return Verdict(PENDING)
+    """Compare the PR's units with every main commit made after the Gate's base."""
+    if not base_sha:
+        return Verdict(PENDING, reason=NO_GATE)
     pr_units = {unit_of(path) for path in pr_files}
     overlaps = []
     for commit in main_commits:
@@ -99,15 +115,15 @@ def evaluate(
         if hit:
             overlaps.append(Overlap(commit.sha, commit.subject, tuple(hit)))
     state = STALE if overlaps else FRESH
-    return Verdict(state, tuple(overlaps), tested_at)
+    return Verdict(state, tuple(overlaps), base_sha)
 
 
 def summary_markdown(pr_number: int, head: str, verdict: Verdict) -> str:
     lines = [f"### Stale Base: {verdict.state}", ""]
     lines.append(f"Pull request #{pr_number}, head `{head[:9]}`.")
-    if verdict.tested_at:
+    if verdict.base_sha:
         lines.append(
-            f"PR Gate tested the PR merged onto main as of {verdict.tested_at}."
+            f"PR Gate tested the PR merged onto main at `{verdict.base_sha[:9]}`."
         )
     if verdict.state == STALE:
         lines += ["", "main changed these paths after that:", ""]
@@ -120,7 +136,11 @@ def summary_markdown(pr_number: int, head: str, verdict: Verdict) -> str:
             "evidence for the PR merged onto current main.",
         ]
     elif verdict.state == PENDING:
-        lines += ["", "Run this check again once PR Gate has started."]
+        lines += [
+            "",
+            f"Cannot verify the main the Gate tested: {verdict.reason}. Run this "
+            "check again once a passing PR Gate exists for the head commit.",
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -138,8 +158,8 @@ def gh_json(endpoint: str, *args: str):
 def gh_pages(endpoint: str) -> list:
     """Collect every page of an endpoint into one list.
 
-    A list endpoint contributes its items; an object endpoint (a commit, whose
-    files are paginated) contributes one object per page.
+    A list endpoint contributes its items; an object endpoint (a commit or a
+    comparison, whose lists are paginated) contributes one object per page.
     """
     result = subprocess.run(
         ["gh", "api", "--paginate", "--slurp", endpoint],
@@ -154,19 +174,72 @@ def gh_pages(endpoint: str) -> list:
     return items
 
 
-def tested_at(runs: list[dict]) -> str | None:
-    """Return when the Gate's test merge was made for the head commit.
+def passing_gate_run(checks: list[dict], pr_number: int) -> int | None:
+    """Return the run id of the latest passing PR Gate for this pull request.
 
-    A run's created_at is when its pull_request event made the merge it checks
-    out. A re-run keeps that merge and created_at; only run_started_at moves.
-    A cancelled run was superseded and reported nothing.
+    Only a successful Gate check says a revision qualified, and its external_id
+    names the run that produced it. A newer failed, neutral, or pending Gate
+    check does not replace an earlier pass.
     """
-    created = [
-        run["created_at"]
-        for run in runs
-        if run["name"] == PR_RUN_NAME and run.get("conclusion") != "cancelled"
-    ]
-    return max(created) if created else None
+    best: tuple[str, int] | None = None
+    for check in checks:
+        if check.get("name") != GATE_CHECK or check.get("conclusion") != "success":
+            continue
+        match = GATE_EXTERNAL_ID.fullmatch(check.get("external_id") or "")
+        if not match or int(match[1]) != pr_number:
+            continue
+        candidate = (check.get("completed_at") or "", int(match[2]))
+        if best is None or candidate > best:
+            best = candidate
+    return best[1] if best else None
+
+
+def read_plan(repo: str, run_id: int) -> dict | None:
+    """Download the run's ci-plan artifact, or return None when it is gone."""
+    with tempfile.TemporaryDirectory() as tmp:
+        result = subprocess.run(
+            [
+                "gh",
+                "run",
+                "download",
+                str(run_id),
+                "--repo",
+                repo,
+                "-n",
+                PLAN_ARTIFACT,
+                "-D",
+                tmp,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if result.returncode != 0:
+            return None
+        try:
+            plan = json.loads((Path(tmp) / "plan.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+    return plan if isinstance(plan, dict) else None
+
+
+def gate_base(plan: dict | None) -> str | None:
+    """Return the main commit the Gate's test merge was based on."""
+    base = (plan or {}).get("base_sha")
+    return base if isinstance(base, str) and SHA.fullmatch(base) else None
+
+
+def commits_after(repo: str, base_sha: str, target: str) -> list[dict] | None:
+    """List the target-branch commits after base_sha, or None if it cannot be done.
+
+    Only an ahead or identical comparison means base_sha is an ancestor of the
+    target. Any other status says nothing reliable about what is untested.
+    """
+    pages = gh_pages(f"repos/{repo}/compare/{base_sha}...{target}?per_page=100")
+    if not pages or pages[0].get("status") not in {"ahead", "identical"}:
+        return None
+    return [commit for page in pages for commit in page.get("commits", [])]
 
 
 def fetch_commit(repo: str, item: dict) -> MainCommit:
@@ -180,30 +253,43 @@ def fetch_commit(repo: str, item: dict) -> MainCommit:
     )
 
 
-def fetch_pr_files(repo: str, pr_number: int) -> tuple[list[str], bool]:
+def fetch_pr_files(repo: str, pr_number: int, changed: int) -> tuple[list[str], bool]:
+    """Return the PR's file names and whether the list is incomplete.
+
+    changed is the file count the pull request itself reports; fewer listed
+    files than that, or a list at the API cap, means some files are missing.
+    """
     listed = gh_pages(f"repos/{repo}/pulls/{pr_number}/files?per_page=100")
     names: list[str] = []
     for item in listed:
         names.append(item["filename"])
         if item.get("previous_filename"):
             names.append(item["previous_filename"])  # a rename leaves that path
-    return names, len(listed) >= API_FILE_CAP
+    return names, len(listed) < changed or len(listed) >= API_FILE_CAP
 
 
 def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
     pull = gh_json(f"repos/{repo}/pulls/{pr_number}")
     head = pull["head"]["sha"]
-    base = pull["base"]["ref"]
-    runs = gh_json(
-        f"repos/{repo}/actions/runs?head_sha={head}&event=pull_request&per_page=50"
-    )["workflow_runs"]
-    since = tested_at(runs)
-    if not since:
-        return head, Verdict(PENDING)
-    pr_files, pr_truncated = fetch_pr_files(repo, pr_number)
-    listed = gh_pages(f"repos/{repo}/commits?sha={base}&since={since}&per_page=100")
+    checks = gh_json(
+        f"repos/{repo}/commits/{head}/check-runs"
+        "?check_name=PR%20Gate&filter=all&per_page=100"
+    )["check_runs"]
+    run_id = passing_gate_run(checks, pr_number)
+    if run_id is None:
+        return head, Verdict(PENDING, reason=NO_GATE)
+    base = gate_base(read_plan(repo, run_id))
+    if base is None:
+        return head, Verdict(PENDING, reason=NO_PLAN)
+    try:
+        listed = commits_after(repo, base, pull["base"]["ref"])
+    except subprocess.CalledProcessError:
+        listed = None
+    if listed is None:
+        return head, Verdict(PENDING, reason=NO_BASE)
+    pr_files, pr_truncated = fetch_pr_files(repo, pr_number, pull["changed_files"])
     commits = [fetch_commit(repo, item) for item in listed]
-    return head, evaluate(pr_number, pr_files, since, commits, pr_truncated)
+    return head, evaluate(pr_number, pr_files, base, commits, pr_truncated)
 
 
 def publish_status(repo: str, head: str, verdict: Verdict) -> None:
@@ -217,7 +303,15 @@ def publish_status(repo: str, head: str, verdict: Verdict) -> None:
     if run_id:
         payload["target_url"] = f"{server}/{repo}/actions/runs/{run_id}"
     subprocess.run(
-        ["gh", "api", f"repos/{repo}/statuses/{head}", "--method", "POST", "--input", "-"],
+        [
+            "gh",
+            "api",
+            f"repos/{repo}/statuses/{head}",
+            "--method",
+            "POST",
+            "--input",
+            "-",
+        ],
         input=json.dumps(payload),
         text=True,
         capture_output=True,

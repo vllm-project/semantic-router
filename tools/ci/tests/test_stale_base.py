@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,12 +16,30 @@ sys.path.insert(0, str(ROOT / "tools/ci"))
 import stale_base  # noqa: E402
 from stale_base import FRESH, PENDING, STALE, MainCommit  # noqa: E402
 
-STARTED = "2026-12-03T19:37:14Z"
+BASE = "c" * 40
+HEAD = "h" * 40
 PR = 7723
 
 
 def commit(sha: str, subject: str, *files: str) -> MainCommit:
     return MainCommit(sha, subject, tuple(files))
+
+
+def check(
+    conclusion="success",
+    run=111,
+    attempt=1,
+    completed="2026-12-03T20:15:37Z",
+    pr=PR,
+    name="PR Gate",
+    external_id=None,
+) -> dict:
+    return {
+        "name": name,
+        "conclusion": conclusion,
+        "external_id": external_id or f"semantic-router-ci:{pr}:{run}:{attempt}",
+        "completed_at": completed,
+    }
 
 
 class UnitOfTests(unittest.TestCase):
@@ -36,46 +57,47 @@ class UnitOfTests(unittest.TestCase):
 
 
 class EvaluateTests(unittest.TestCase):
-    def test_no_gate_run_is_pending(self) -> None:
-        verdict = stale_base.evaluate(PR, ["a/b.go"], None, [commit("1", "x", "a/b.go")])
+    def test_no_gate_base_is_pending(self) -> None:
+        verdict = stale_base.evaluate(
+            PR, ["a/b.go"], None, [commit("1", "x", "a/b.go")]
+        )
         self.assertEqual(verdict.state, PENDING)
 
     def test_main_commit_in_other_paths_is_fresh(self) -> None:
         verdict = stale_base.evaluate(
-            PR, ["a/b.go"], STARTED, [commit("1", "docs", "website/x.md")]
+            PR, ["a/b.go"], BASE, [commit("1", "docs", "website/x.md")]
         )
         self.assertEqual(verdict.state, FRESH)
+        self.assertEqual(verdict.base_sha, BASE)
 
     def test_no_main_commit_is_fresh(self) -> None:
-        self.assertEqual(
-            stale_base.evaluate(PR, ["a/b.go"], STARTED, []).state, FRESH
-        )
+        self.assertEqual(stale_base.evaluate(PR, ["a/b.go"], BASE, []).state, FRESH)
 
     def test_sibling_go_file_in_the_same_package_is_stale(self) -> None:
         verdict = stale_base.evaluate(
-            PR, ["pkg/extproc/a.go"], STARTED, [commit("1", "fix", "pkg/extproc/b.go")]
+            PR, ["pkg/extproc/a.go"], BASE, [commit("1", "fix", "pkg/extproc/b.go")]
         )
         self.assertEqual(verdict.state, STALE)
         self.assertEqual(verdict.overlaps[0].units, ("pkg/extproc/",))
 
     def test_same_non_go_path_is_stale_but_a_sibling_is_not(self) -> None:
         same = stale_base.evaluate(
-            PR, ["config/x.yaml"], STARTED, [commit("1", "c", "config/x.yaml")]
+            PR, ["config/x.yaml"], BASE, [commit("1", "c", "config/x.yaml")]
         )
         sibling = stale_base.evaluate(
-            PR, ["config/x.yaml"], STARTED, [commit("1", "c", "config/y.yaml")]
+            PR, ["config/x.yaml"], BASE, [commit("1", "c", "config/y.yaml")]
         )
         self.assertEqual((same.state, sibling.state), (STALE, FRESH))
 
     def test_the_prs_own_squash_commit_is_ignored(self) -> None:
         verdict = stale_base.evaluate(
-            PR, ["a/b.go"], STARTED, [commit("1", f"[Feature] this PR (#{PR})", "a/b.go")]
+            PR, ["a/b.go"], BASE, [commit("1", f"[Feature] this PR (#{PR})", "a/b.go")]
         )
         self.assertEqual(verdict.state, FRESH)
 
     def test_another_pr_number_is_not_ignored(self) -> None:
         verdict = stale_base.evaluate(
-            PR, ["a/b.go"], STARTED, [commit("1", "other (#77230)", "a/b.go")]
+            PR, ["a/b.go"], BASE, [commit("1", "other (#77230)", "a/b.go")]
         )
         self.assertEqual(verdict.state, STALE)
 
@@ -83,55 +105,203 @@ class EvaluateTests(unittest.TestCase):
         verdict = stale_base.evaluate(
             PR,
             ["a/b.go", "c/d.go"],
-            STARTED,
-            [commit("1", "one", "a/z.go"), commit("2", "two", "c/d.go"), commit("3", "no", "q.md")],
+            BASE,
+            [
+                commit("1", "one", "a/z.go"),
+                commit("2", "two", "c/d.go"),
+                commit("3", "no", "q.md"),
+            ],
         )
         self.assertEqual([o.sha for o in verdict.overlaps], ["1", "2"])
 
 
-def run(created: str, started: str, name: str = "Pull Request", conclusion="success") -> dict:
-    return {
-        "name": name,
-        "created_at": created,
-        "run_started_at": started,
-        "conclusion": conclusion,
-    }
+class PassingGateTests(unittest.TestCase):
+    """Only the Gate that passed says what main it tested."""
 
+    def test_the_passing_gate_names_its_run(self) -> None:
+        self.assertEqual(stale_base.passing_gate_run([check(run=41)], PR), 41)
 
-class TestedAtTests(unittest.TestCase):
-    """The Gate tests the merge its event made; a re-run keeps that merge."""
-
-    def test_a_rerun_counts_from_the_original_event_not_the_rerun(self) -> None:
-        rerun = run("2026-12-02T14:35:00Z", "2026-12-03T19:37:14Z")
-        self.assertEqual(stale_base.tested_at([rerun]), "2026-12-02T14:35:00Z")
-
-    def test_the_latest_event_wins(self) -> None:
-        runs = [
-            run("2026-12-01T10:00:00Z", "2026-12-01T10:00:05Z"),
-            run("2026-12-02T10:00:00Z", "2026-12-02T10:00:05Z"),
+    def test_a_newer_failed_gate_does_not_hide_the_earlier_pass(self) -> None:
+        checks = [
+            check(run=41, completed="2026-12-03T20:15:37Z"),
+            check("failure", run=42, completed="2026-12-04T09:00:00Z"),
         ]
-        self.assertEqual(stale_base.tested_at(runs), "2026-12-02T10:00:00Z")
+        self.assertEqual(stale_base.passing_gate_run(checks, PR), 41)
 
-    def test_a_cancelled_run_is_superseded_and_ignored(self) -> None:
-        runs = [
-            run("2026-12-01T10:00:00Z", "2026-12-01T10:00:05Z"),
-            run("2026-12-02T10:00:00Z", "2026-12-02T10:00:05Z", conclusion="cancelled"),
+    def test_a_newer_neutral_or_pending_gate_does_not_hide_the_pass(self) -> None:
+        checks = [
+            check(run=41, completed="2026-12-03T20:15:37Z"),
+            check("neutral", run=42, completed="2026-12-04T09:00:00Z"),
+            check(None, run=43, completed=""),
         ]
-        self.assertEqual(stale_base.tested_at(runs), "2026-12-01T10:00:00Z")
+        self.assertEqual(stale_base.passing_gate_run(checks, PR), 41)
 
-    def test_a_running_run_counts(self) -> None:
-        running = run("2026-12-02T10:00:00Z", "2026-12-02T10:00:05Z", conclusion=None)
-        self.assertEqual(stale_base.tested_at([running]), "2026-12-02T10:00:00Z")
+    def test_the_latest_pass_wins(self) -> None:
+        checks = [
+            check(run=41, completed="2026-12-03T20:15:37Z"),
+            check(run=42, completed="2026-12-04T09:00:00Z"),
+        ]
+        self.assertEqual(stale_base.passing_gate_run(checks, PR), 42)
 
-    def test_other_workflows_and_no_runs_give_no_time(self) -> None:
-        other = run("2026-12-02T10:00:00Z", "2026-12-02T10:00:05Z", name="Community")
-        self.assertIsNone(stale_base.tested_at([other]))
-        self.assertIsNone(stale_base.tested_at([]))
+    def test_another_pull_request_or_check_name_does_not_count(self) -> None:
+        checks = [check(pr=1), check(name="CI / Gate"), check(external_id="other:1")]
+        self.assertIsNone(stale_base.passing_gate_run(checks, PR))
 
-    def test_main_commits_between_the_event_and_the_rerun_are_not_tested(self) -> None:
-        tested = stale_base.tested_at([run("2026-12-02T14:35:00Z", "2026-12-03T19:37:14Z")])
-        verdict = stale_base.evaluate(
-            PR, ["a/b.go"], tested, [commit("1", "landed between", "a/c.go")]
+    def test_no_passing_gate_gives_none(self) -> None:
+        self.assertIsNone(stale_base.passing_gate_run([], PR))
+        self.assertIsNone(stale_base.passing_gate_run([check("failure")], PR))
+
+
+class GatePlanTests(unittest.TestCase):
+    def test_a_full_sha_base_is_used(self) -> None:
+        self.assertEqual(stale_base.gate_base({"base_sha": BASE}), BASE)
+
+    def test_a_missing_short_or_wrong_type_base_is_not_used(self) -> None:
+        for plan in (
+            None,
+            {},
+            {"base_sha": ""},
+            {"base_sha": "abc123"},
+            {"base_sha": 7},
+        ):
+            self.assertIsNone(stale_base.gate_base(plan), plan)
+
+    def run_download(self, plan_text: str | None, returncode: int = 0):
+        def fake(cmd, **kwargs):
+            if plan_text is not None:
+                (Path(cmd[cmd.index("-D") + 1]) / "plan.json").write_text(plan_text)
+            return subprocess.CompletedProcess(cmd, returncode, "", "")
+
+        with mock.patch.object(stale_base.subprocess, "run", side_effect=fake):
+            return stale_base.read_plan("o/r", 41)
+
+    def test_the_plan_artifact_is_read(self) -> None:
+        self.assertEqual(
+            self.run_download(json.dumps({"base_sha": BASE})), {"base_sha": BASE}
+        )
+
+    def test_an_expired_artifact_gives_none(self) -> None:
+        self.assertIsNone(self.run_download(None, returncode=1))
+
+    def test_a_broken_or_wrong_shaped_plan_gives_none(self) -> None:
+        self.assertIsNone(self.run_download("{not json"))
+        self.assertIsNone(self.run_download("[1, 2]"))
+
+
+class CommitsAfterTests(unittest.TestCase):
+    def commits_after(self, pages: list):
+        with mock.patch.object(stale_base, "gh_pages", return_value=pages):
+            return stale_base.commits_after("o/r", BASE, "main")
+
+    def test_an_ahead_comparison_lists_every_page(self) -> None:
+        pages = [
+            {"status": "ahead", "commits": [{"sha": "1"}, {"sha": "2"}]},
+            {"status": "ahead", "commits": [{"sha": "3"}]},
+        ]
+        self.assertEqual([c["sha"] for c in self.commits_after(pages)], ["1", "2", "3"])
+
+    def test_an_identical_comparison_has_no_commits(self) -> None:
+        self.assertEqual(
+            self.commits_after([{"status": "identical", "commits": []}]), []
+        )
+
+    def test_a_base_that_is_not_an_ancestor_cannot_be_decided(self) -> None:
+        for status in ("diverged", "behind"):
+            self.assertIsNone(self.commits_after([{"status": status, "commits": []}]))
+        self.assertIsNone(self.commits_after([]))
+
+
+class CollectTests(unittest.TestCase):
+    """The base comes from the passing Gate, however many newer runs there are."""
+
+    PULL = {"head": {"sha": HEAD}, "base": {"ref": "main"}, "changed_files": 1}
+
+    def collect(
+        self,
+        checks,
+        plan=None,
+        listed=None,
+        commit_files=(),
+        pr_files=(["a/b.go"], False),
+        compare_error=False,
+    ):
+        def gh_json(endpoint, *args):
+            return self.PULL if "/pulls/" in endpoint else {"check_runs": checks}
+
+        read_plan = mock.Mock(return_value=plan)
+        compare = mock.Mock(
+            side_effect=(
+                subprocess.CalledProcessError(1, "gh") if compare_error else None
+            ),
+            return_value=listed,
+        )
+        with (
+            mock.patch.object(stale_base, "gh_json", side_effect=gh_json),
+            mock.patch.object(stale_base, "read_plan", read_plan),
+            mock.patch.object(stale_base, "commits_after", compare),
+            mock.patch.object(stale_base, "fetch_pr_files", return_value=pr_files),
+            mock.patch.object(
+                stale_base,
+                "fetch_commit",
+                side_effect=lambda repo, item: MainCommit(
+                    item["sha"], "subject", tuple(commit_files)
+                ),
+            ),
+        ):
+            head, verdict = stale_base.collect("o/r", PR)
+        return head, verdict, read_plan, compare
+
+    def test_no_passing_gate_is_pending_without_reading_a_plan(self) -> None:
+        _, verdict, read_plan, _ = self.collect([check("failure")])
+        self.assertEqual((verdict.state, verdict.reason), (PENDING, stale_base.NO_GATE))
+        read_plan.assert_not_called()
+
+    def test_an_unavailable_plan_is_pending(self) -> None:
+        _, verdict, _, _ = self.collect([check()], plan=None)
+        self.assertEqual((verdict.state, verdict.reason), (PENDING, stale_base.NO_PLAN))
+
+    def test_a_plan_without_a_usable_base_is_pending(self) -> None:
+        _, verdict, _, _ = self.collect([check()], plan={"base_sha": "short"})
+        self.assertEqual((verdict.state, verdict.reason), (PENDING, stale_base.NO_PLAN))
+
+    def test_a_base_that_cannot_be_compared_is_pending(self) -> None:
+        for kwargs in ({"listed": None}, {"compare_error": True}):
+            _, verdict, _, _ = self.collect(
+                [check()], plan={"base_sha": BASE}, **kwargs
+            )
+            self.assertEqual(
+                (verdict.state, verdict.reason), (PENDING, stale_base.NO_BASE), kwargs
+            )
+
+    def test_a_newer_failed_run_does_not_change_the_base(self) -> None:
+        checks = [
+            check(run=41, completed="2026-12-03T20:15:37Z"),
+            check("failure", run=42, completed="2026-12-04T09:00:00Z"),
+        ]
+        _, verdict, read_plan, compare = self.collect(
+            checks, plan={"base_sha": BASE}, listed=[]
+        )
+        read_plan.assert_called_once_with("o/r", 41)
+        compare.assert_called_once_with("o/r", BASE, "main")
+        self.assertEqual((verdict.state, verdict.base_sha), (FRESH, BASE))
+
+    def test_a_main_commit_after_the_base_that_overlaps_is_stale(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            commit_files=["a/c.go"],
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(verdict.overlaps[0].units, ("a/",))
+
+    def test_an_incomplete_pr_file_list_overlaps_every_commit(self) -> None:
+        _, verdict, _, _ = self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            commit_files=["w/x.md"],
+            pr_files=(["a/b.go"], True),
         )
         self.assertEqual(verdict.state, STALE)
 
@@ -141,23 +311,29 @@ class TruncationTests(unittest.TestCase):
 
     def test_a_commit_with_more_files_than_the_api_lists_is_an_overlap(self) -> None:
         big = stale_base.MainCommit("1", "sweep", ("x/y.md",), truncated=True)
-        verdict = stale_base.evaluate(PR, ["a/b.go"], STARTED, [big])
+        verdict = stale_base.evaluate(PR, ["a/b.go"], BASE, [big])
         self.assertEqual(verdict.state, STALE)
         self.assertEqual(verdict.overlaps[0].units, (stale_base.TOO_MANY_FILES,))
 
-    def test_a_pr_with_more_files_than_the_api_lists_overlaps_every_commit(self) -> None:
+    def test_a_pr_with_more_files_than_the_api_lists_overlaps_every_commit(
+        self,
+    ) -> None:
         verdict = stale_base.evaluate(
-            PR, ["a/b.go"], STARTED, [commit("1", "docs", "w/x.md")], pr_files_truncated=True
+            PR,
+            ["a/b.go"],
+            BASE,
+            [commit("1", "docs", "w/x.md")],
+            pr_files_truncated=True,
         )
         self.assertEqual(verdict.state, STALE)
 
     def test_a_truncated_pr_with_no_main_commit_is_still_fresh(self) -> None:
-        verdict = stale_base.evaluate(PR, ["a/b.go"], STARTED, [], pr_files_truncated=True)
+        verdict = stale_base.evaluate(PR, ["a/b.go"], BASE, [], pr_files_truncated=True)
         self.assertEqual(verdict.state, FRESH)
 
     def test_the_prs_own_truncated_squash_commit_is_ignored(self) -> None:
         own = stale_base.MainCommit("1", f"this PR (#{PR})", (), truncated=True)
-        self.assertEqual(stale_base.evaluate(PR, ["a/b.go"], STARTED, [own]).state, FRESH)
+        self.assertEqual(stale_base.evaluate(PR, ["a/b.go"], BASE, [own]).state, FRESH)
 
 
 class FetchTests(unittest.TestCase):
@@ -174,58 +350,84 @@ class FetchTests(unittest.TestCase):
         self.assertFalse(fetched.truncated)
 
     def test_a_commit_at_the_api_cap_is_marked_truncated(self) -> None:
-        page = {"files": [{"filename": f"f{i}"} for i in range(stale_base.API_FILE_CAP)]}
+        page = {
+            "files": [{"filename": f"f{i}"} for i in range(stale_base.API_FILE_CAP)]
+        }
         item = {"sha": "s1", "commit": {"message": "big"}}
         with mock.patch.object(stale_base, "gh_pages", return_value=[page]):
             self.assertTrue(stale_base.fetch_commit("o/r", item).truncated)
 
-    def test_a_rename_counts_the_path_it_left(self) -> None:
-        listed = [{"filename": "new/a.md", "previous_filename": "old/a.md"}, {"filename": "b.md"}]
+    def fetch_pr(self, listed: list, changed: int):
         with mock.patch.object(stale_base, "gh_pages", return_value=listed):
-            names, truncated = stale_base.fetch_pr_files("o/r", PR)
+            return stale_base.fetch_pr_files("o/r", PR, changed)
+
+    def test_a_rename_counts_the_path_it_left(self) -> None:
+        listed = [
+            {"filename": "new/a.md", "previous_filename": "old/a.md"},
+            {"filename": "b.md"},
+        ]
+        names, truncated = self.fetch_pr(listed, 2)
         self.assertEqual(names, ["new/a.md", "old/a.md", "b.md"])
         self.assertFalse(truncated)
 
+    def test_fewer_listed_files_than_the_pr_changed_is_incomplete(self) -> None:
+        listed = [{"filename": "a.md"}, {"filename": "b.md"}]
+        self.assertTrue(self.fetch_pr(listed, 3)[1])
+        self.assertFalse(self.fetch_pr(listed, 2)[1])
+
     def test_a_pr_at_the_api_cap_is_marked_truncated(self) -> None:
         listed = [{"filename": f"f{i}"} for i in range(stale_base.API_FILE_CAP)]
-        with mock.patch.object(stale_base, "gh_pages", return_value=listed):
-            self.assertTrue(stale_base.fetch_pr_files("o/r", PR)[1])
+        self.assertTrue(self.fetch_pr(listed, stale_base.API_FILE_CAP)[1])
 
 
 class ReportTests(unittest.TestCase):
     def stale(self) -> stale_base.Verdict:
         return stale_base.evaluate(
-            PR, ["a/b.go"], STARTED, [commit("abcdef0123", "fix extproc (#1)", "a/c.go")]
+            PR,
+            ["pkg/extproc/a.go"],
+            BASE,
+            [
+                stale_base.MainCommit(
+                    "abcdef0123", "fix extproc (#1)", ("pkg/extproc/b.go",)
+                )
+            ],
         )
 
     def test_status_description_fits_the_github_limit(self) -> None:
-        verdict = stale_base.evaluate(
+        many = stale_base.evaluate(
             PR,
             [f"d{i}/f.md" for i in range(500)],
-            STARTED,
+            BASE,
             [commit("1", "big", *(f"d{i}/f.md" for i in range(500)))],
         )
-        self.assertLessEqual(
-            len(verdict.description()), stale_base.STATUS_DESCRIPTION_LIMIT
-        )
+        pending = stale_base.Verdict(PENDING, reason="x" * 400)
+        for verdict in (many, pending):
+            self.assertLessEqual(
+                len(verdict.description()), stale_base.STATUS_DESCRIPTION_LIMIT
+            )
 
     def test_every_state_maps_to_a_commit_status_state(self) -> None:
-        self.assertEqual(
-            set(stale_base.STATE_TO_STATUS), {FRESH, STALE, PENDING}
-        )
+        self.assertEqual(set(stale_base.STATE_TO_STATUS), {FRESH, STALE, PENDING})
         self.assertEqual(stale_base.STATE_TO_STATUS[STALE], "failure")
 
-    def test_stale_summary_names_the_commit_path_and_the_way_out(self) -> None:
+    def test_stale_summary_names_the_base_commit_path_and_the_way_out(self) -> None:
         text = stale_base.summary_markdown(PR, "f" * 40, self.stale())
+        self.assertIn(f"`{BASE[:9]}`", text)
         self.assertIn("`abcdef012` fix extproc (#1)", text)
-        self.assertIn("`a/`", text)
+        self.assertIn("`pkg/extproc/`", text)
         self.assertIn("Local evidence", text)
 
     def test_fresh_summary_has_no_commit_list(self) -> None:
-        verdict = stale_base.evaluate(PR, ["a/b.go"], STARTED, [])
+        verdict = stale_base.evaluate(PR, ["a/b.go"], BASE, [])
         text = stale_base.summary_markdown(PR, "f" * 40, verdict)
         self.assertIn("FRESH", text)
         self.assertNotIn("main changed these paths", text)
+
+    def test_pending_summary_says_why_it_cannot_decide(self) -> None:
+        verdict = stale_base.Verdict(PENDING, reason=stale_base.NO_PLAN)
+        text = stale_base.summary_markdown(PR, "f" * 40, verdict)
+        self.assertIn("PENDING", text)
+        self.assertIn(stale_base.NO_PLAN, text)
 
 
 if __name__ == "__main__":

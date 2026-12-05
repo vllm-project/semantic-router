@@ -114,9 +114,9 @@ class DecideTests(unittest.TestCase):
 
     def test_a_broken_payload_is_ignored(self) -> None:
         odd = copy.deepcopy(event())
-        odd["comment"]["body"] = (
-            "-*- Mergify Payload -*-\n{not json}\n-*- Mergify Payload End -*-"
-        )
+        odd["comment"][
+            "body"
+        ] = "-*- Mergify Payload -*-\n{not json}\n-*- Mergify Payload End -*-"
         self.assertEqual(dequeue_report.decide(odd)[0], "no Mergify payload")
 
 
@@ -126,7 +126,11 @@ class CommentTests(unittest.TestCase):
             7723,
             ["pkg/extproc/a.go"],
             "2026-12-03T19:37:14Z",
-            [stale_base.MainCommit("abcdef0123", "fix extproc (#1)", ("pkg/extproc/b.go",))],
+            [
+                stale_base.MainCommit(
+                    "abcdef0123", "fix extproc (#1)", ("pkg/extproc/b.go",)
+                )
+            ],
         )
 
     def test_stale_comment_gives_reason_result_and_next_step(self) -> None:
@@ -136,11 +140,48 @@ class CommentTests(unittest.TestCase):
         self.assertIn("`abcdef012` fix extproc (#1)", text)
         self.assertIn("Local evidence", text)
 
-    def test_fresh_comment_says_a_manual_merge_can_go_ahead(self) -> None:
-        fresh = stale_base.evaluate(7723, ["a/b.go"], "2026-12-03T19:37:14Z", [])
-        text = dequeue_report.build_comment(CODE, LEFT_AT, fresh)
-        self.assertIn("**FRESH**", text)
-        self.assertIn("merge it manually", text)
+    def fresh(self) -> stale_base.Verdict:
+        return stale_base.evaluate(7723, ["a/b.go"], "c" * 40, [])
+
+    def test_fresh_comment_recommends_a_manual_merge_only_when_the_gate_was_missing(
+        self,
+    ) -> None:
+        confirmed = dequeue_report.build_comment(
+            CODE, LEFT_AT, self.fresh(), gate_missing=True
+        )
+        self.assertIn("**FRESH**", confirmed)
+        self.assertIn("merge it manually", confirmed)
+        generic = dequeue_report.build_comment(CODE, LEFT_AT, self.fresh())
+        self.assertNotIn("merge it manually", generic)
+        self.assertIn("Read Mergify's reason", generic)
+
+    def test_5661_is_named_only_when_mergify_confirms_the_missing_gate(self) -> None:
+        confirmed = dequeue_report.build_comment(CODE, LEFT_AT, None, gate_missing=True)
+        generic = dequeue_report.build_comment(CODE, LEFT_AT, None)
+        self.assertIn("#5661", confirmed)
+        self.assertNotIn("#5661", generic)
+        self.assertIn("does not say whether a manual merge", generic)
+
+    def test_the_comment_links_to_mergifys_own_explanation(self) -> None:
+        url = "https://github.com/o/r/pull/7723#issuecomment-1"
+        text = dequeue_report.build_comment(CODE, LEFT_AT, None, mergify_url=url)
+        self.assertIn(f"Mergify's explanation: {url}", text)
+
+    def test_a_link_off_github_is_not_posted(self) -> None:
+        text = dequeue_report.build_comment(
+            CODE, LEFT_AT, None, mergify_url="https://example.com/x"
+        )
+        self.assertNotIn("example.com", text)
+        self.assertNotIn("Mergify's explanation", text)
+
+    def test_the_missing_gate_is_confirmed_from_mergifys_details(self) -> None:
+        detail = (
+            "> GitHub refuses to merge because the required status check `PR Gate` "
+            "has not been received, yet GitHub's own list of checks holds no run"
+        )
+        self.assertTrue(dequeue_report.gate_not_received(detail))
+        self.assertFalse(dequeue_report.gate_not_received(body()))
+        self.assertFalse(dequeue_report.gate_not_received(""))
 
     def test_unavailable_result_points_to_the_manual_workflow(self) -> None:
         text = dequeue_report.build_comment(CODE, LEFT_AT, None)
@@ -151,7 +192,10 @@ class CommentTests(unittest.TestCase):
             1,
             ["a/b.go"],
             "t",
-            [stale_base.MainCommit(f"{i:040d}", f"c{i}", ("a/c.go",)) for i in range(9)],
+            [
+                stale_base.MainCommit(f"{i:040d}", f"c{i}", ("a/c.go",))
+                for i in range(9)
+            ],
         )
         text = dequeue_report.build_comment(CODE, LEFT_AT, many)
         self.assertIn("and 4 more", text)
@@ -189,7 +233,11 @@ class MainTests(unittest.TestCase):
                 mock.patch.object(stale_base, "gh_pages", return_value=list(existing)),
                 mock.patch.object(stale_base, "collect", collect),
                 mock.patch.object(stale_base, "publish_status", publish or mock.Mock()),
-                mock.patch.object(dequeue_report, "post_comment", side_effect=lambda *a: posted.append(a)),
+                mock.patch.object(
+                    dequeue_report,
+                    "post_comment",
+                    side_effect=lambda *a: posted.append(a),
+                ),
                 mock.patch("sys.stdout", out),
                 mock.patch("sys.stderr", StringIO()),
             ):
@@ -206,6 +254,27 @@ class MainTests(unittest.TestCase):
         _, posted = self.run_main(event(), "--post")
         self.assertEqual(len(posted), 1)
         self.assertEqual(posted[0][1], 7723)
+
+    def test_the_posted_comment_links_mergify_and_names_5661_only_with_the_detail(
+        self,
+    ) -> None:
+        url = "https://github.com/o/r/pull/7723#issuecomment-7390974447"
+        detail = (
+            "\n> GitHub refuses to merge because the required status check `PR Gate` "
+            "has not been received\n"
+        )
+        confirmed = event()
+        confirmed["comment"] = {**confirmed["comment"], "html_url": url}
+        confirmed["comment"]["body"] += detail
+        generic = event()
+        generic["comment"] = {**generic["comment"], "html_url": url}
+
+        _, with_detail = self.run_main(confirmed, "--post")
+        _, without = self.run_main(generic, "--post")
+        self.assertIn(url, with_detail[0][2])
+        self.assertIn("#5661", with_detail[0][2])
+        self.assertIn(url, without[0][2])
+        self.assertNotIn("#5661", without[0][2])
 
     def test_with_post_a_repeated_edit_writes_nothing(self) -> None:
         marker = dequeue_report.MARKER.format(left_at=LEFT_AT)
@@ -230,7 +299,9 @@ class MainTests(unittest.TestCase):
             self.assertIn("could not be computed", posted[0][2])
 
     def test_a_failed_status_post_does_not_hide_the_computed_result(self) -> None:
-        stale = stale_base.Verdict(stale_base.STALE, (stale_base.Overlap("a" * 40, "s", ("p/",)),))
+        stale = stale_base.Verdict(
+            stale_base.STALE, (stale_base.Overlap("a" * 40, "s", ("p/",)),)
+        )
         _, posted = self.run_main(
             event(),
             "--post",
