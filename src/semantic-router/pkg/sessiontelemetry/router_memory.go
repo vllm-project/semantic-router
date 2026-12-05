@@ -374,6 +374,9 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		LastCacheReceipt:                cloneCacheReceipt(st.lastCacheReceipt),
 	}
 	s.mu.Unlock()
+	if shared, ok := newerSharedRouterSessionSnapshot(snapshot, now, mutate); ok {
+		return shared, true
+	}
 	return snapshot, true
 }
 
