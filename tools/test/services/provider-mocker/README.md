@@ -27,6 +27,8 @@ working directory, add this directory to `PYTHONPATH`, or install this package.
 | `GET /v1/models` | Configured model metadata |
 | `POST /v1/systemone` | System One decisions for the Router's `systemone` deployments |
 | `GET /v1/systemone/models` | The one System One model it lists, `e2e/fake-systemone` |
+| `POST /v1/systemone/text` | The same model behind a gateway that takes text states only |
+| `GET /v1/systemone/text/models` | The same listing |
 | `POST /v1/embeddings` | Deterministic embeddings for the Router's `openai_embeddings` deployments |
 | `GET /debug/last-request` | Last native request per test session |
 
@@ -94,6 +96,9 @@ signals into, for a `systemone` deployment with
 It takes a standard request (`state` and `questions`) or a batch (`states`
 alone, answered entry by entry under the same names) and, like the model
 runtime, refuses a body that mixes the two with `invalid_request`.
+`/v1/systemone/text` answers the same way for a deployment whose gateway takes
+text states only, and refuses a request with a state that is not a string
+with `invalid_request`.
 It runs no model and reads all of every text; markers in the text a question
 reads pin its answer:
 
