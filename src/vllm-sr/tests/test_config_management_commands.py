@@ -139,8 +139,19 @@ def test_plan_prints_the_plan_without_changing_the_router(
     assert client.apply_calls == []
 
 
-def test_plan_names_apply_when_a_restart_is_required(
-    monkeypatch: pytest.MonkeyPatch, config_file: Path
+@pytest.mark.parametrize(
+    ("args", "hint"),
+    [
+        (["plan"], "`vllm-sr config apply`"),
+        (["plan", "--mode", "merge"], "--mode replace --config <full-config>"),
+        (["apply", "--mode", "merge"], "--mode replace --config <full-config>"),
+    ],
+)
+def test_restart_required_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+    config_file: Path,
+    args: list[str],
+    hint: str,
 ) -> None:
     def refuse() -> None:
         raise RouterManagementError(
@@ -151,12 +162,12 @@ def test_plan_names_apply_when_a_restart_is_required(
         )
 
     result = _run(
-        monkeypatch, FakeClient(plan=refuse), "plan", "--config", str(config_file)
+        monkeypatch, FakeClient(plan=refuse), *args, "--config", str(config_file)
     )
 
     assert result.exit_code == 1
-    assert "Restart required" in result.stderr
-    assert "vllm-sr config apply" in result.stderr
+    assert "Restart required: listeners changed" in result.stderr
+    assert hint in result.stderr
 
 
 def test_rollback_submits_the_version_with_the_etag_it_just_read(
