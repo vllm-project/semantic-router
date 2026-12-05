@@ -29,7 +29,7 @@ interface Props {
   onCreated?: (invitation: DashboardInvitation) => void
 }
 
-const ROLE_ORDER: DashboardRole[] = ['read', 'write', 'admin']
+const ROLE_ORDER: DashboardRole[] = ['viewer', 'read', 'write', 'admin']
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** The header of a dialog that hands over a new link: a check beside its title. */
