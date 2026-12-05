@@ -27,10 +27,10 @@ func (d *decompiler) decompileKeywordSignals() {
 			d.write("  fuzzy_threshold: %d\n", kw.FuzzyThreshold)
 		}
 		if kw.BM25Threshold != 0 {
-			d.write("  bm25_threshold: %v\n", kw.BM25Threshold)
+			d.write("  bm25_threshold: %s\n", formatDSLFloat32(kw.BM25Threshold))
 		}
 		if kw.NgramThreshold != 0 {
-			d.write("  ngram_threshold: %v\n", kw.NgramThreshold)
+			d.write("  ngram_threshold: %s\n", formatDSLFloat32(kw.NgramThreshold))
 		}
 		if kw.NgramArity != 0 {
 			d.write("  ngram_arity: %d\n", kw.NgramArity)
@@ -61,7 +61,7 @@ func (d *decompiler) decompileLanguageSignals() {
 			d.write("  description: %q\n", lang.Description)
 		}
 		if lang.Threshold != 0 {
-			d.write("  threshold: %g\n", lang.Threshold)
+			d.write("  threshold: %s\n", formatDSLFloat32(lang.Threshold))
 		}
 		d.write("}\n\n")
 	}
@@ -315,7 +315,7 @@ func (d *decompiler) decompileProjectionPartition(partition config.ProjectionPar
 		d.write("  semantics: %q\n", partition.Semantics)
 	}
 	if partition.Temperature != 0 {
-		d.write("  temperature: %v\n", partition.Temperature)
+		d.write("  temperature: %s\n", formatDSLFloat(partition.Temperature))
 	}
 	if len(partition.Members) > 0 {
 		d.write("  members: %s\n", formatStringArray(partition.Members))
