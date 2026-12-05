@@ -27,6 +27,7 @@ from cli.sr_bench.contracts import (
     digest,
     load_document,
     plan,
+    plan_digest,
     planned_cells,
 )
 from cli.sr_bench.service import DEFAULT_STORE, DEFAULT_URL, serve
@@ -357,14 +358,16 @@ def plan_command(manifest, destination):
 
 def _run(client, manifest, detach, idempotency_key, preview=False):
     document = load_document(manifest)
-    # A frozen plan repeats every dataset case. While they are still the
-    # reviewed cases, send only the hash-bound dataset reference so the request
-    # fits the body limit; edited cases still reach the service and fail there.
+    # A frozen plan repeats every dataset case. While the file is still the
+    # reviewed plan, send only the hash-bound dataset reference so the request
+    # fits the body limit; edited plans still reach the service and fail there.
     if (
         isinstance(document, dict)
         and "dataset" in document
         and "case_sha256" in document
+        and "plan_sha256" in document
         and digest(document.get("cases")) == document["case_sha256"]
+        and plan_digest(document) == document["plan_sha256"]
     ):
         document = compact_manifest(document)
     if preview:

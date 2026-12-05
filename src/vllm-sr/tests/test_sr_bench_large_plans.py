@@ -279,6 +279,32 @@ def test_cli_run_rejects_edited_cases_in_frozen_plan(tmp_path, monkeypatch, api)
     assert server.store.list() == []
 
 
+def test_cli_run_rejects_edited_cases_with_stale_plan_hash(tmp_path, monkeypatch, api):
+    frozen = plan(_document(tmp_path))
+    frozen["cases"][0]["answer"] = "B"
+    frozen["case_sha256"] = digest(frozen["cases"])
+    frozen_path = tmp_path / "frozen.json"
+    frozen_path.write_text(json.dumps(frozen))
+    server, base, _ = api
+    monkeypatch.setenv("SR_BENCH_TOKEN", "fixture-token")
+    command = CliRunner().invoke(
+        benchmark,
+        [
+            "--url",
+            base.removesuffix(PREFIX),
+            "--no-autostart",
+            "run",
+            "--manifest",
+            str(frozen_path),
+            "--detach",
+            "--idempotency-key",
+            "stale-plan-hash",
+        ],
+    )
+    assert command.exit_code == 1
+    assert server.store.list() == []
+
+
 @pytest.mark.parametrize("bad_inline", [None, [], [{"id": "wrong"}]])
 def test_inline_cases_do_not_bypass_dataset_verification(tmp_path, bad_inline):
     document = _document(tmp_path)
