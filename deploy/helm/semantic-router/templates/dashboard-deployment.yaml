@@ -49,7 +49,7 @@ spec:
       {{- end }}
       containers:
       - name: dashboard
-        image: "{{ .Values.dashboard.image.repository }}:{{ default .Chart.AppVersion .Values.dashboard.image.tag }}"
+        image: "{{ include "semantic-router.imagePrefix" . }}{{ .Values.dashboard.image.repository }}:{{ default .Chart.AppVersion .Values.dashboard.image.tag }}"
         imagePullPolicy: {{ .Values.dashboard.image.pullPolicy }}
         securityContext:
           {{- toYaml .Values.dashboard.securityContext | nindent 10 }}
@@ -77,7 +77,7 @@ spec:
         {{- include "semantic-router.dashboardManagementEnv" . | nindent 8 }}
         {{- end }}
         - name: TARGET_ROUTER_METRICS_URL
-          value: "http://{{ include "semantic-router.fullname" . }}-metrics:{{ .Values.service.metrics.port }}/metrics"
+          value: "http://{{ include "semantic-router.serviceName" (dict "root" . "suffix" "metrics") }}:{{ .Values.service.metrics.port }}/metrics"
         - name: VLLM_SR_GATEWAY
           value: {{ include "semantic-router.gatewayMode" . | quote }}
         {{- if eq (include "semantic-router.gatewayMode" .) "standalone" }}
