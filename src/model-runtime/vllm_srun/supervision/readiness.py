@@ -196,6 +196,7 @@ def golden_check(
     and ``GPU_TOLERANCE`` on GPUs. Never try another reference after a mismatch.
     Both runs are validated against the reference; on classes other than NPU,
     the second equals the first bitwise so checking once avoids double counts.
+    MPS requires a per-model ``tolerances.mps`` alongside its recorded reference.
     """
     result = GoldenResult(status="unverified")
     keys = (reference_key,) if isinstance(reference_key, str) else reference_key or ()
@@ -228,13 +229,28 @@ def golden_check(
             qualified(device_class, dtype),
         )
         reference = expected.get(selected)
+        model_tolerance = tolerance
+        if device_class == "mps" and reference:
+            recorded = (golden.get("tolerances") or {}).get("mps")
+            if (
+                isinstance(recorded, bool)
+                or not isinstance(recorded, (int, float))
+                or not math.isfinite(recorded)
+                or recorded < 0
+            ):
+                return GoldenResult(
+                    status="failed",
+                    reference=selected,
+                    detail="MPS reference requires a recorded per-model tolerance",
+                )
+            model_tolerance = float(recorded)
         # The npu class's two runs drift independently, so both are checked
         # against the reference; on the other classes the second run equals
         # the first bitwise and checking it again would only double the
         # counts.
         runs = (first, second) if device_class == "npu" else (first,)
         for values in runs:
-            counts = compare(surface, values, reference or {}, tolerance)
+            counts = compare(surface, values, reference or {}, model_tolerance)
             if counts is None:
                 return GoldenResult(
                     status="failed", detail="golden answers are malformed"
