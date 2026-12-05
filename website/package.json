@@ -7,6 +7,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "generated:check": "node scripts/check-generated.mjs",
+    "links:check": "node scripts/check-doc-links.mjs",
     "config:generate": "node scripts/generate-configuration-catalog.mjs",
     "config:check": "node scripts/generate-configuration-catalog.mjs --check",
     "contributors:rank": "node scripts/generate-contributor-rank.mjs",
@@ -26,7 +27,7 @@
     "write-heading-ids": "docusaurus write-heading-ids",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "npm run generated:check && node --test scripts/lib/*.test.mjs"
+    "test": "npm run generated:check && npm run links:check && node --test scripts/lib/*.test.mjs"
   },
   "keywords": [
     "llm",
