@@ -165,14 +165,14 @@ func directRoutingAccess(ctx context.Context, status *SystemStatus, routerReady 
 	switch {
 	case strings.TrimSpace(routing.URL) != "":
 		reachable = routingURLReachable(ctx, routing.URL)
-		probe := strings.TrimRight(routing.URL, "/") + "/v1/models"
+		target := strings.TrimRight(routing.URL, "/")
 		switch {
 		case !reachable:
-			message = fmt.Sprintf("No answer at %s (%s)", probe, routing.Source)
+			message = fmt.Sprintf("Can't reach the Router at %s (from %s)", target, routing.Source)
 		case !routerReady:
-			message = fmt.Sprintf("%s answers, but the Router is not ready (%s)", probe, routing.Source)
+			message = fmt.Sprintf("The Router at %s answers but is not ready yet (from %s)", target, routing.Source)
 		default:
-			message = fmt.Sprintf("Ready at %s (%s)", probe, routing.Source)
+			message = fmt.Sprintf("Ready at %s (from %s)", target, routing.Source)
 		}
 	case !envoyRunning && strings.TrimSpace(envoyURL) == "":
 		return buildServiceStatus("Routing access", "not_configured", false,

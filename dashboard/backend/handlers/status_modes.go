@@ -16,14 +16,20 @@ func detectSystemStatus(ctx context.Context, routerAPIURL, envoyURL, configDir s
 		return collectInContainerStatus(ctx, runtimePath, stack, routerAPIURL, envoyURL, credentialProvider...)
 	}
 
-	return collectHostStatus(ctx, runtimePath, routerAPIURL, envoyURL, statusRoutingTarget(stack), credentialProvider...)
+	return collectHostStatus(ctx, runtimePath, routerAPIURL, envoyURL, statusRoutingTarget(stack, envoyURL), credentialProvider...)
 }
 
 // statusRoutingTarget is where Status checks routing access: TARGET_ROUTING_URL
-// when it is set, else the first listener the Router config declares.
-func statusRoutingTarget(stack StackState) routingTarget {
+// when it is set, else TARGET_ENVOY_URL, an address the operator named, else
+// the first listener the Router config declares. The listener's address means
+// something only when the Dashboard shares the Router's host: in Kubernetes,
+// for one, the Dashboard's loopback is its own pod's.
+func statusRoutingTarget(stack StackState, envoyURL string) routingTarget {
 	if url := strings.TrimSpace(stack.RoutingURL); url != "" {
 		return routingTarget{URL: url, Source: "TARGET_ROUTING_URL"}
+	}
+	if url := strings.TrimSpace(envoyURL); url != "" {
+		return routingTarget{URL: url, Source: "TARGET_ENVOY_URL"}
 	}
 	if strings.TrimSpace(stack.ConfigPath) == "" {
 		return routingTarget{}
