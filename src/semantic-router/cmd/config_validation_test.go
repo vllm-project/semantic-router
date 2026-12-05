@@ -501,8 +501,10 @@ func TestValidateConfigRefusesUnknownRateLimitUnit(t *testing.T) {
               requests_per_unit: 1000
               unit: ` + unit + "\n"
 	}
-	if status, report := runValidation(t, withUnit("hour")); status != 0 || !report.Valid {
-		t.Fatalf("status %d, report %+v: unit hour must validate", status, report)
+	for _, unit := range []string{"hour", "${RATE_LIMIT_UNIT:-hour}"} {
+		if status, report := runValidation(t, withUnit(unit)); status != 0 || !report.Valid {
+			t.Fatalf("status %d, report %+v: unit %s must validate", status, report, unit)
+		}
 	}
 	status, report := runValidation(t, withUnit("hours"))
 	if status != 1 || report.Valid || !strings.Contains(report.Error, `unknown unit "hours"`) {

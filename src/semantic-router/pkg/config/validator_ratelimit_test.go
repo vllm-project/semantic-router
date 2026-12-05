@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-func parseRateLimitUnitDoc(unit string) (*RouterConfig, error) {
-	doc := drainTimeoutDoc + `global:
+func rateLimitUnitDoc(unit string) string {
+	return drainTimeoutDoc + `global:
   services:
     ratelimit:
       providers:
@@ -17,7 +17,10 @@ func parseRateLimitUnitDoc(unit string) (*RouterConfig, error) {
                 user: demo-user
               requests_per_unit: 1000
               unit: ` + unit + "\n"
-	return ParseYAMLBytes([]byte(doc))
+}
+
+func parseRateLimitUnitDoc(unit string) (*RouterConfig, error) {
+	return ParseYAMLBytes([]byte(rateLimitUnitDoc(unit)))
 }
 
 func TestRateLimitUnitAcceptsKnownUnits(t *testing.T) {
@@ -41,5 +44,21 @@ func TestRateLimitUnitRefusesUnknownUnits(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("unit %q: error %q does not contain %q", unit, err, want)
 		}
+	}
+}
+
+// Validation without expansion leaves a unit that holds an environment
+// reference to startup, which checks the value the reference resolves to.
+func TestRateLimitUnitDefersEnvironmentReferences(t *testing.T) {
+	const unit = "${RATE_LIMIT_UNIT:-hour}"
+	if _, err := ParseYAMLBytesWithoutEnvExpansion([]byte(rateLimitUnitDoc(unit))); err != nil {
+		t.Fatalf("unexpanded %s: %v", unit, err)
+	}
+	if _, err := parseRateLimitUnitDoc(unit); err != nil {
+		t.Fatalf("%s with RATE_LIMIT_UNIT unset: %v", unit, err)
+	}
+	t.Setenv("RATE_LIMIT_UNIT", "hours")
+	if _, err := parseRateLimitUnitDoc(unit); err == nil || !strings.Contains(err.Error(), `unknown unit "hours"`) {
+		t.Fatalf("%s with RATE_LIMIT_UNIT=hours: error %v, want the resolved unit refused", unit, err)
 	}
 }
