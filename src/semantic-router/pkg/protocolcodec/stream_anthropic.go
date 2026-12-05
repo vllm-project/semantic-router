@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -20,6 +21,7 @@ type anthropicStreamEncoder struct {
 	blockStarted   map[streamContentKey]bool
 	blockStopped   map[streamContentKey]bool
 	blockSigned    map[streamContentKey]bool
+	blockRedacted  map[streamContentKey]bool
 	itemBlockKeys  map[int][]streamContentKey
 	activeBlock    streamContentKey
 	hasActiveBlock bool
@@ -38,6 +40,7 @@ func (AnthropicMessagesCodec) NewEncoder(context llmprotocol.StreamContext, poli
 		blockStarted:  make(map[streamContentKey]bool),
 		blockStopped:  make(map[streamContentKey]bool),
 		blockSigned:   make(map[streamContentKey]bool),
+		blockRedacted: make(map[streamContentKey]bool),
 		itemBlockKeys: make(map[int][]streamContentKey),
 	}
 }
@@ -109,11 +112,11 @@ func (decoder *anthropicStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		return nil, nil, err
 	}
 	frames, err := decoder.framer.Push(chunk)
-	if err != nil {
-		return nil, nil, err
-	}
 	var events []llmprotocol.Event
 	var diagnostics llmprotocol.Diagnostics
+	// The framer hands back the frames it accepted before the read hit the
+	// frame limit; decode them and deliver them with the error, like a split
+	// read would.
 	for _, frame := range frames {
 		decoded, frameDiagnostics, decodeErr := decoder.pushFrame(frame)
 		events = append(events, decoded...)
@@ -121,6 +124,9 @@ func (decoder *anthropicStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		if decodeErr != nil {
 			return events, diagnostics, decodeErr
 		}
+	}
+	if err != nil {
+		return events, diagnostics, err
 	}
 	return events, diagnostics, nil
 }
@@ -343,6 +349,7 @@ func decodeAnthropicStreamError(wire anthropicEventWire) llmprotocol.Event {
 	if wire.Error != nil {
 		protocolError.Category = decodeProviderErrorCategory(wire.Error.Type)
 		protocolError.Code, protocolError.Message = wire.Error.Type, wire.Error.Message
+		protocolError.ProviderFramed = true
 	}
 	return llmprotocol.Event{
 		Type: llmprotocol.EventResponseFailed, Error: protocolError,
@@ -386,6 +393,13 @@ func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, er
 			Kind: llmprotocol.ContentReasoning, Signature: wire.ContentBlock.Signature,
 			Reasoning: llmprotocol.ReasoningScopeText,
 		}
+	case "redacted_thinking":
+		// The block carries only opaque data. Signature is the field the
+		// capability gate already treats as untranslatable.
+		event.Content = &llmprotocol.Content{
+			Kind: llmprotocol.ContentReasoning, Signature: wire.ContentBlock.Data,
+			Reasoning: llmprotocol.ReasoningScopeRedacted,
+		}
 	case "text":
 		citations, err := anthropicTextCitations("text", wire.ContentBlock.Citations)
 		if bytes.Equal(bytes.TrimSpace(wire.ContentBlock.Citations), []byte("[]")) {
@@ -394,7 +408,7 @@ func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, er
 		event.Content = &llmprotocol.Content{Kind: llmprotocol.ContentText, Raw: citations}
 		return event, err
 	default:
-		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic stream content block is unsupported", nil)
+		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic stream content block "+strconv.Quote(wire.ContentBlock.Type)+" is unsupported", nil)
 	}
 	return event, nil
 }
@@ -426,7 +440,7 @@ func decodeAnthropicContentDelta(wire anthropicEventWire) (llmprotocol.Event, er
 		citations := append(append([]byte("["), wire.Delta.Citation...), ']')
 		event.Type, event.Content = llmprotocol.EventOutputTextDelta, &llmprotocol.Content{Kind: llmprotocol.ContentText, Raw: citations}
 	default:
-		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unknown_stream_delta", "Anthropic stream delta is unsupported", nil)
+		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unknown_stream_delta", "Anthropic stream delta "+strconv.Quote(wire.Delta.Type)+" is unsupported", nil)
 	}
 	return event, nil
 }
@@ -611,6 +625,14 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicReasoningDelta(
 	if err != nil {
 		return nil, nil, err
 	}
+	if encoder.blockRedacted[key] {
+		// Redacted blocks carry their opaque data only in the start frame. An
+		// attempt to stream text or a signature into one has no safe rendering.
+		if event.Delta != "" || event.Content != nil && event.Content.Signature != "" {
+			return nil, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "redacted reasoning cannot carry a delta", nil)
+		}
+		return frames, nil, nil
+	}
 	blockIndex := encoder.blockIndexes[key]
 	frames, err = appendAnthropicReasoningText(frames, blockIndex, event.Delta)
 	if err != nil {
@@ -786,6 +808,13 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicItemStart(
 		block.Type, block.Name, block.Input = "tool_use", event.ToolCall.Name, json.RawMessage(`{}`)
 		block.ID = anthropicReplyID(encoder.context.Source, anthropicToolUseIDPrefix, event.ToolCall.ID)
 	case llmprotocol.ContentReasoning:
+		if event.Content != nil && event.Content.Reasoning == llmprotocol.ReasoningScopeRedacted {
+			// Opaque redacted state is carried whole in the start frame; there
+			// is no text or signature delta to follow it.
+			block.Type, block.Data = "redacted_thinking", event.Content.Signature
+			encoder.blockRedacted[key] = true
+			break
+		}
 		signature := ""
 		if event.Content != nil {
 			signature = event.Content.Signature
@@ -858,8 +887,9 @@ func (encoder *anthropicStreamEncoder) stopAnthropicBlock(key streamContentKey) 
 	}
 	var frames [][]byte
 	// A thinking block ends with its signature, empty when the backend gave
-	// none.
-	if encoder.blocks[key] == llmprotocol.ContentReasoning && !encoder.blockSigned[key] {
+	// none. A redacted block already carried its data in the start frame, so
+	// there is no signature delta to append.
+	if encoder.blocks[key] == llmprotocol.ContentReasoning && !encoder.blockSigned[key] && !encoder.blockRedacted[key] {
 		delta := anthropicEventWire{
 			Type: "content_block_delta", Index: anthropicIndex(encoder.blockIndexes[key]),
 			Delta: &anthropicDeltaWire{Type: "signature_delta"},

@@ -509,7 +509,7 @@ func TestLiveStreamAnswerTheGuardCouldNotReadIsNotKept(t *testing.T) {
 	streamingClient(ctx, llmprotocol.OpenAIResponsesV1)
 	store := true
 	ctx.SemanticRequest.Store = &store
-	state, err := router.ResponseAPIFilter.PrepareObjectState(t.Context(), *ctx.SemanticRequest, nil)
+	state, err := router.prepareResponseObjectState(ctx, *ctx.SemanticRequest, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

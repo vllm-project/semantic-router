@@ -37,6 +37,7 @@ type signalConversationHistory struct {
 	inputModality             classification.InputModalityFacts
 	lastAssistantToolNames    []string
 	lastAssistantToolArgs     []string
+	currentUserImages         []string
 	turns                     []classification.ConversationTurn
 	images                    []string
 	userVideos                []string
@@ -82,6 +83,7 @@ func signalConversationHistoryFromSnapshot(result *requestSignalSnapshot) signal
 		lastAssistantToolArgs:     append([]string(nil), result.LastAssistantToolArgs...),
 		turns:                     result.PriorTurns(),
 		images:                    append([]string(nil), result.Images...),
+		currentUserImages:         result.CurrentUserImages,
 		userVideos:                append([]string(nil), result.UserVideos...),
 		lastMessageRole:           result.LastMessageRole,
 		lastMessageToolResult:     result.LastMessageToolResult,

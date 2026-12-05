@@ -83,9 +83,36 @@ recipes:
 | `invalid_tool_call` | — | Counts tool calls in the last assistant message whose arguments miss a required property of the named tool's schema, or are not a JSON object at all. |
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
 | `last_tool_call` | — | Counts the tool calls of the latest assistant turn, the latest run of consecutive assistant messages: every call, the calls named in `tools`, or the calls that match an entry of `calls`. With `match: no_match` it counts the calls that match no entry. |
+| `turn_index` | — | Zero-based user turn index within the session. Tool continuations (tool results, including tool-result text the client sent as user content) are grouped with the user message that started them, matching the router-replay turn semantics. Resolves to 0 when no user history is visible. |
+| `session_history_tokens` | — | Estimated token size of the conversation history the request carries, excluding the current user message. Resolves to 0 when no history is visible. |
 
 To route on images in the request, use an [`input_modality`](./input-modality)
 rule with `modality: image`.
+
+### Session-position example
+
+`turn_index` enables position-aware policies, such as only allowing a cheaper
+lane once a session has progressed past its early exploration turns:
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      conversation:
+        - name: late_session
+          description: Third or later user turn of the session.
+          feature:
+            type: count
+            source:
+              type: turn_index
+          predicate:
+            gte: 2
+```
+
+`turn_index` counts user turns, not tool steps: a tool result the client sends
+as user content is grouped with the turn that started it, so a single-prompt
+coding-agent session keeps `turn_index: 0` for its whole tool loop. Gate agent
+loops on `assistant_tool_cycle` or `session_history_tokens` instead.
 
 ## Routing on What the Agent Just Did
 

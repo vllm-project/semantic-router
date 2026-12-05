@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -129,12 +130,25 @@ func numericPredicateToMap(predicate *config.NumericPredicate) map[string]interf
 	return values
 }
 
+// formatDSLFloat writes a float in plain decimal notation. The DSL lexer reads
+// only digits with an optional fraction, so %g's exponent form (1e-05) would
+// decompile into DSL that Parse rejects.
+func formatDSLFloat(value float64) string {
+	return strconv.FormatFloat(value, 'f', -1, 64)
+}
+
+// formatDSLFloat32 is formatDSLFloat for a float32 field, at its own precision,
+// so 0.00001 stays 0.00001 rather than its float64 widening.
+func formatDSLFloat32(value float32) string {
+	return strconv.FormatFloat(float64(value), 'f', -1, 32)
+}
+
 func formatProjectionScoreInputs(inputs []config.ProjectionScoreInput) string {
 	parts := make([]string, 0, len(inputs))
 	for _, input := range inputs {
 		fields := []string{
 			fmt.Sprintf("type: %q", input.Type),
-			fmt.Sprintf("weight: %g", input.Weight),
+			"weight: " + formatDSLFloat(input.Weight),
 		}
 		if input.Name != "" {
 			fields = append(fields, fmt.Sprintf("name: %q", input.Name))
@@ -143,10 +157,10 @@ func formatProjectionScoreInputs(inputs []config.ProjectionScoreInput) string {
 			fields = append(fields, fmt.Sprintf("value_source: %q", input.ValueSource))
 		}
 		if input.Match != nil {
-			fields = append(fields, fmt.Sprintf("match: %g", *input.Match))
+			fields = append(fields, "match: "+formatDSLFloat(*input.Match))
 		}
 		if input.Miss != 0 {
-			fields = append(fields, fmt.Sprintf("miss: %g", input.Miss))
+			fields = append(fields, "miss: "+formatDSLFloat(input.Miss))
 		}
 		parts = append(parts, "{ "+strings.Join(fields, ", ")+" }")
 	}
@@ -162,7 +176,7 @@ func formatProjectionMappingCalibration(calibration *config.ProjectionMappingCal
 		fields = append(fields, fmt.Sprintf("method: %q", calibration.Method))
 	}
 	if calibration.Slope != 0 {
-		fields = append(fields, fmt.Sprintf("slope: %g", calibration.Slope))
+		fields = append(fields, "slope: "+formatDSLFloat(calibration.Slope))
 	}
 	return "{ " + strings.Join(fields, ", ") + " }"
 }
@@ -172,16 +186,16 @@ func formatProjectionMappingOutputs(outputs []config.ProjectionMappingOutput) st
 	for _, output := range outputs {
 		fields := []string{fmt.Sprintf("name: %q", output.Name)}
 		if output.GT != nil {
-			fields = append(fields, fmt.Sprintf("gt: %g", *output.GT))
+			fields = append(fields, "gt: "+formatDSLFloat(*output.GT))
 		}
 		if output.GTE != nil {
-			fields = append(fields, fmt.Sprintf("gte: %g", *output.GTE))
+			fields = append(fields, "gte: "+formatDSLFloat(*output.GTE))
 		}
 		if output.LT != nil {
-			fields = append(fields, fmt.Sprintf("lt: %g", *output.LT))
+			fields = append(fields, "lt: "+formatDSLFloat(*output.LT))
 		}
 		if output.LTE != nil {
-			fields = append(fields, fmt.Sprintf("lte: %g", *output.LTE))
+			fields = append(fields, "lte: "+formatDSLFloat(*output.LTE))
 		}
 		parts = append(parts, "{ "+strings.Join(fields, ", ")+" }")
 	}

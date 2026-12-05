@@ -196,6 +196,9 @@ export const X_VSR_COMPRESSION_CONTROL = 'x-vsr-compression-control'
 /** SHA-256 of the active runtime document, on routing previews and `GET /api/v1/config`. Surface: public. */
 export const X_VSR_CONFIG_HASH = 'x-vsr-config-hash'
 
+/** Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none. Surface: public. */
+export const X_VSR_CONFIG_TAG = 'x-vsr-config-tag'
+
 /** Version of the configuration snapshot that served the request. Surface: public. */
 export const X_VSR_CONFIG_VERSION = 'x-vsr-config-version'
 
@@ -223,6 +226,9 @@ export const X_VSR_KV_MAPPER_ID = 'x-vsr-kv-mapper-id'
 /** Address of the pod that holds the source model's KV cache. Surface: internal. */
 export const X_VSR_KV_SOURCE_POD = 'x-vsr-kv-source-pod'
 
+/** Listener an Envoy gateway received the request on; the generated Envoy listener sets it ahead of ext_proc, replacing a client's value, and the Router applies that listener's `apis`. The standalone gateway ignores it. Surface: internal. */
+export const X_VSR_LISTENER = 'x-vsr-listener'
+
 /** `off` keeps Router-managed memory out of the request. Surface: control. */
 export const X_VSR_MEMORY = 'x-vsr-memory'
 
@@ -231,6 +237,9 @@ export const X_VSR_OUTCOME_PRINCIPAL = 'x-vsr-outcome-principal'
 
 /** Outcome provenance a trusted control plane attests to the management API. Surface: internal. */
 export const X_VSR_OUTCOME_SOURCE = 'x-vsr-outcome-source'
+
+/** Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list. Surface: control. */
+export const X_VSR_PROBE = 'x-vsr-probe'
 
 /** Any non-empty value asks router-learning protection for a fresh decision on the request's protection key; `global.router.learning.protection.release.header` can rename it. Surface: control. */
 export const X_VSR_PROTECTION_RELEASE = 'x-vsr-protection-release'

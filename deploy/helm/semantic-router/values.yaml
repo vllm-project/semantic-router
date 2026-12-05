@@ -164,6 +164,8 @@ safetyGuards:
   # request-time local state. Disable only when accepting replica-local learning
   # divergence or when routing traffic with sticky sessions.
   rejectMultiReplicaLocalLearningState: true
+  # -- Require versioned Router and Dashboard image tags. Enabled by make helm-prod.
+  requirePinnedImages: false
 
 observability:
   alerts:
@@ -266,7 +268,7 @@ persistence:
   enabled: true
   # -- Storage class name. Leave empty for the cluster default; use "-" to render storageClassName: "".
   storageClassName: "standard"
-  # -- Access mode
+  # -- Model PVC access mode. Set to auto to detect the mode of an existing claim. For chart-created claims, auto uses ReadWriteOnce.
   accessMode: ReadWriteOnce
   # -- Storage size of the model volume. The runtime downloads the router's models here on first start; Vela Omni Mini alone takes 4.3 GB.
   size: 10Gi
@@ -567,6 +569,13 @@ extraEnv: []
 dashboard:
   # -- Enable the vLLM-SR dashboard
   enabled: false
+  managementApi:
+    # -- Configure authenticated management access for the Dashboard. Disable when supplying your own listener and credential.
+    enabled: true
+    # -- Existing Secret holding a 64-character lowercase hex management token. Empty lets Helm generate a release-scoped Secret.
+    existingSecret: ""
+    # -- Key holding the Dashboard management token.
+    existingSecretKey: token
   # -- Dashboard replica count. Must stay 1 until the dashboard auth/session store
   # supports a shared multi-replica backend.
   replicaCount: 1
@@ -665,7 +674,8 @@ dashboard:
     enabled: false
     # -- Annotations to add to the HTTPRoute
     annotations: {}
-    # -- Hostname the HTTPRoute will accept traffic for
+    # -- Hostname the HTTPRoute will accept traffic for. Set to "" to omit
+    # `spec.hostnames` and accept every hostname of the parent Gateway listener.
     hostname: semantic-router-dashboard.local
     # -- Reference to the parent Gateway
     parentRef:

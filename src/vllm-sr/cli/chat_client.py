@@ -21,8 +21,8 @@ def normalize_base_url(url: str) -> str:
     return url.rstrip("/")
 
 
-def resolve_listener_host_port(config_path: str) -> tuple[str, int]:
-    """Resolve host port for the first HTTP listener (Docker / local Envoy mapping)."""
+def _first_listener(config_path: str) -> dict[str, Any]:
+    """The config's first listener, the one a local URL is derived from."""
     path = Path(config_path)
     if not path.is_file():
         raise FileNotFoundError(
@@ -38,7 +38,11 @@ def resolve_listener_host_port(config_path: str) -> tuple[str, int]:
     first = listeners[0]
     if not isinstance(first, dict):
         raise ValueError("First listener entry must be a mapping.")
-    raw_port = first.get("port")
+    return first
+
+
+def _listener_host_port(listener: dict[str, Any]) -> tuple[str, int]:
+    raw_port = listener.get("port")
     if not isinstance(raw_port, int):
         raise ValueError(
             "First listener must declare an integer 'port' to derive the public URL."
@@ -46,6 +50,11 @@ def resolve_listener_host_port(config_path: str) -> tuple[str, int]:
     stack_layout = resolve_runtime_stack()
     host_port = raw_port + stack_layout.port_offset
     return "localhost", host_port
+
+
+def resolve_listener_host_port(config_path: str) -> tuple[str, int]:
+    """Resolve host port for the first listener (Docker / local Envoy mapping)."""
+    return _listener_host_port(_first_listener(config_path))
 
 
 def resolve_chat_base_url(
@@ -64,8 +73,11 @@ def resolve_chat_base_url(
             "Non-Docker targets are not yet supported by `vllm-sr request chat`. "
             "Use `curl` or another HTTP client to reach the routed endpoint."
         )
-    host, port = resolve_listener_host_port(config_path)
-    return normalize_base_url(f"http://{host}:{port}")
+    listener = _first_listener(config_path)
+    host, port = _listener_host_port(listener)
+    # A listener with tls serves only TLS; plain HTTP to it is answered 400.
+    scheme = "https" if listener.get("tls") else "http"
+    return normalize_base_url(f"{scheme}://{host}:{port}")
 
 
 def build_chat_payload(

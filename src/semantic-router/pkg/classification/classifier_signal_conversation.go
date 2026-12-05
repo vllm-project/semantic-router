@@ -34,6 +34,14 @@ type ConversationFacts struct {
 	LastAssistantToolNames    []string
 	LastAssistantToolArgs     []string // raw arguments, aligned with LastAssistantToolNames
 	LastUserAfterToolResult   bool
+	// TurnIndex is the zero-based user turn index within the session: tool
+	// continuations are grouped with the user message that started them,
+	// matching the router-replay TurnIndex semantics. It stays 0 when no user
+	// history is visible to the router.
+	TurnIndex int
+	// HistoryTokens estimates the token size of the conversation history the
+	// request carries, excluding the current user message.
+	HistoryTokens int
 	// FailedToolResults is ToolFailureCount.Failed for the request.
 	FailedToolResults int
 	// InvalidToolCalls counts tool calls in the last assistant message whose
@@ -253,6 +261,10 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return conversationBoolCount(facts.LastMessageFlowToolResult)
 	case "last_tool_call":
 		return countLastToolCalls(feature.Source, facts.LastAssistantToolNames, facts.LastAssistantToolArgs)
+	case "turn_index":
+		return facts.TurnIndex
+	case "session_history_tokens":
+		return facts.HistoryTokens
 	case "failed_tool_result":
 		return facts.FailedToolResults
 	case "invalid_tool_call":
