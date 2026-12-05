@@ -225,6 +225,27 @@ def test_a_cpu_platform_keeps_a_profile_or_flag_image_of_its_own(tmp_path):
     )
     assert mirrored["image"]["repository"] == "registry.example/vllm-sr"
 
+    for gpu_build in ("vllm-sr-cuda", "vllm-sr-rocm"):
+        mirrored_gpu = translate_config_to_helm_values(
+            str(config),
+            platform="cpu",
+            profile_values={
+                **CUDA_PROFILE,
+                "image": {"repository": f"registry.example/mirror/{gpu_build}"},
+            },
+        )
+        assert mirrored_gpu["image"]["repository"] == "registry.example/mirror/vllm-sr"
+        assert "nvidia.com/gpu" not in mirrored_gpu["resources"]["limits"]
+        assert "nvidia.com/gpu" not in mirrored_gpu["resources"]["requests"]
+
+    # A repository that only resembles a GPU build is left alone.
+    lookalike = translate_config_to_helm_values(
+        str(config),
+        platform="cpu",
+        profile_values={"image": {"repository": "registry.example/vllm-sr-cuda-dev"}},
+    )
+    assert lookalike["image"]["repository"] == "registry.example/vllm-sr-cuda-dev"
+
     flagged = translate_config_to_helm_values(
         str(config),
         platform="cpu",

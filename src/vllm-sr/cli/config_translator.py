@@ -346,18 +346,28 @@ def _replace_platform_image(values: dict, image: str | None) -> None:
     """Select the platform's Router image; ``None`` selects the CPU image.
 
     A GPU platform always uses its own build. The CPU platform keeps a profile's
-    own repository, such as a mirror, and only replaces a GPU platform build.
+    own repository, such as a mirror, and only replaces a GPU platform build:
+    ``<prefix>/vllm-sr-cuda`` becomes ``<prefix>/vllm-sr`` in the same registry
+    path, so a mirrored GPU build selects the mirror's CPU build.
     """
 
     configured = _mapping(values, "image")
     if image is None:
-        gpu_repositories = {
-            _split_image_reference(gpu_image)[0]
+        repository = configured.get("repository")
+        if not isinstance(repository, str):
+            return
+        prefix, _slash, name = repository.rpartition("/")
+        gpu_names = {
+            _split_image_reference(gpu_image)[0].rpartition("/")[2]
             for gpu_image, _resource in PLATFORM_HELM_VALUES.values()
         }
-        if configured.get("repository") not in gpu_repositories:
+        if name not in gpu_names:
             return
-        image = VLLM_SR_CONTAINER_IMAGE_DEFAULT
+        cpu_name = _split_image_reference(VLLM_SR_CONTAINER_IMAGE_DEFAULT)[0]
+        cpu_name = cpu_name.rpartition("/")[2]
+        configured["repository"] = f"{prefix}/{cpu_name}" if prefix else cpu_name
+        values["image"] = configured
+        return
     configured["repository"] = _split_image_reference(image)[0]
     values["image"] = configured
 
