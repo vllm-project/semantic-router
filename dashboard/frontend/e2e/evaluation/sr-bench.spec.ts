@@ -628,6 +628,36 @@ test('re-run keeps the saved dry-run session context editable', async ({ page })
   })
 })
 
+test('re-run of a live run ignores a stale saved preview context', async ({ page }) => {
+  const requests = await mockBench(page)
+  const saved = {
+    ...run,
+    id: 'live-run',
+    manifest: {
+      ...manifest,
+      name: 'Older live run',
+      mode: 'live',
+      sampling: { temperature: 0, seed: 42 },
+      dataset: {
+        path: '/prepared/quick.jsonl',
+        sha256: 'a'.repeat(64),
+        benchmarks: ['mmlu-pro'],
+      },
+      preview_context: { session_id: 42, conversation_id: 7 },
+    },
+  }
+  await page.route('**/api/sr-bench/v1/runs', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ json: { runs: [saved] } })
+      : route.fallback(),
+  )
+  await page.goto('/observe/evaluations?view=new&rerun=live-run')
+  await reviewPlan(page)
+  await expect(page.getByRole('heading', { name: 'Plan ready for review' })).toBeVisible()
+  expect(requests[0]).toMatchObject({ manifest: { mode: 'live', seed: 42 } })
+  expect((requests[0] as { manifest: object }).manifest).not.toHaveProperty('preview_context')
+})
+
 test('supports keyboard selection, search and escape without reopening custom controls', async ({
   page,
 }) => {
