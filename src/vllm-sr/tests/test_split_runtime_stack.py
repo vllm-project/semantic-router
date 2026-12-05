@@ -8,6 +8,7 @@ from cli import (
     container_start,
     core,
     runtime_lifecycle,
+    storage_backends,
 )
 from cli.bootstrap import ensure_bootstrap_workspace
 
@@ -498,9 +499,14 @@ def test_start_vllm_sr_creates_and_connects_shared_network_without_observability
             "listeners": [{"name": "http-8899", "address": "0.0.0.0", "port": 8899}]
         },
     )
-    monkeypatch.setattr(
-        core, "provision_storage_backends", lambda *args, **kwargs: set()
-    )
+
+    def start_storage(required, *args, **kwargs):
+        if "postgres" in required:
+            raise SystemExit("Postgres is unavailable")
+        return set()
+
+    monkeypatch.setenv("SR_WORKLOAD_DATABASE_URL", "postgresql://unavailable/workloads")
+    monkeypatch.setattr(storage_backends, "start_storage_backends", start_storage)
     monkeypatch.setattr(
         runtime_lifecycle,
         "container_status",
