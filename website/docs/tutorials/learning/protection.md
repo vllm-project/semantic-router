@@ -74,7 +74,10 @@ components otherwise default to enabled when the master switch is enabled.
   set.
 
 If the session header is missing, protection fails open and records
-diagnostics instead of failing the request. A missing conversation header is
+diagnostics instead of failing the request, except under `scope: conversation`
+for a request that names its conversation: a client that sends
+`x-conversation-id` and no session id, such as a browser chat, holds that
+conversation as a session of its own. A missing conversation header is
 not a failure: under `scope: conversation` the Router names the conversation by
 how it starts, its first instructions and user message, so each conversation of
 the session keeps its own key. See

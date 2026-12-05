@@ -600,6 +600,11 @@ func (r *OpenAIRouter) protectionIdentity(
 	conversationHeader := cfg.HeaderName("conversation")
 	agentID, agentHeader := protectionAgentID(ctx, cfg)
 	conversationID, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
+	if sessionID == "" && scope == config.RouterLearningScopeConversation && conversationID != "" && !conversationDerived {
+		// A client that names its conversation and no session, such as a
+		// browser chat, holds that conversation as a session of its own.
+		sessionID, sessionHeader = conversationID, conversationHeader
+	}
 	if sessionID == "" {
 		return routerLearningIdentity{}, false
 	}
