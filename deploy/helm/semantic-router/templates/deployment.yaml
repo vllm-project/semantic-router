@@ -65,6 +65,12 @@
 {{- end -}}
 {{- end -}}
 {{- end }}
+{{- if .Release.IsUpgrade -}}
+{{- $installed := lookup "apps/v1" "Deployment" (include "semantic-router.namespace" .) (include "semantic-router.fullname" .) -}}
+{{- if and $installed (ne (dig "spec" "selector" "matchLabels" "app.kubernetes.io/component" "" $installed) "router") -}}
+{{- fail (printf "Router Deployment %s has the legacy immutable selector; follow the Router selector migration in the chart README before upgrading" (include "semantic-router.fullname" .)) -}}
+{{- end -}}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -96,6 +102,7 @@ spec:
   selector:
     matchLabels:
       {{- include "semantic-router.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: router
   template:
     metadata:
       annotations:
