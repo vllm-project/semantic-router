@@ -172,9 +172,11 @@ def test_cli_chat_help_uses_namespaced_auto_model():
     assert result.exit_code == 0
     assert "vllm-sr/auto" in result.output
     assert "MoM" not in result.output
+    assert "--api-key-env NAME" in result.output
 
 
 def test_cli_chat_invokes_post(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    monkeypatch.setenv("OPENAI_API_KEY", "unrelated-provider-key")
     cfg = tmp_path / "config.yaml"
     cfg.write_text(
         yaml.safe_dump(
@@ -211,6 +213,8 @@ def test_cli_chat_invokes_post(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     assert result.output.strip() == "assistant says hi"
     mock_post.assert_called_once()
     call_kw = mock_post.call_args.kwargs
+    assert "Authorization" not in call_kw["headers"]
+    assert call_kw["auth"] is None
     assert "json" in call_kw
     assert call_kw["json"]["model"] == "vllm-sr/auto"
     assert call_kw["json"]["messages"][-1]["content"] == "hello"
@@ -271,6 +275,69 @@ def test_cli_chat_base_url_skips_local_container_check(
     assert mock_post.call_args.args[0] == (
         "https://router.example.test/v1/chat/completions"
     )
+
+
+def test_cli_chat_sends_explicit_listener_api_key(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("VSR_GATEWAY_KEY", "  fixture-gateway-key\n")
+    mock_response = MagicMock(status_code=200)
+    mock_response.json.return_value = {
+        "choices": [{"message": {"content": "authenticated response"}}]
+    }
+    send = MagicMock(return_value=mock_response)
+    netrc_auth = MagicMock(return_value=("fixture-user", "fixture-password"))
+    monkeypatch.setattr(requests.Session, "send", send)
+    monkeypatch.setattr(requests.sessions, "get_netrc_auth", netrc_auth)
+
+    result = CliRunner().invoke(
+        main,
+        [
+            "request",
+            "chat",
+            "--base-url",
+            "https://router.example.test/v1",
+            "--api-key-env",
+            "VSR_GATEWAY_KEY",
+            "hello",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip() == "authenticated response"
+    send.assert_called_once()
+    netrc_auth.assert_not_called()
+    request = send.call_args.args[0]
+    assert request.headers["Authorization"] == "Bearer fixture-gateway-key"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_message"),
+    [
+        (None, "must contain a listener API key"),
+        ("  ", "must contain a listener API key"),
+        ("first-part\nsecond-part", "must contain a single-line API key"),
+    ],
+)
+def test_cli_chat_rejects_invalid_api_key_before_sending(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, expected_message: str
+):
+    if value is None:
+        monkeypatch.delenv("VSR_GATEWAY_KEY", raising=False)
+    else:
+        monkeypatch.setenv("VSR_GATEWAY_KEY", value)
+    post = MagicMock()
+    monkeypatch.setattr(chat_command.requests, "post", post)
+
+    result = CliRunner().invoke(
+        main,
+        ["request", "chat", "--api-key-env", "VSR_GATEWAY_KEY", "hello"],
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "--api-key-env" in result.stderr
+    assert "VSR_GATEWAY_KEY" in result.stderr
+    assert expected_message in result.stderr
+    assert "first-part" not in result.stderr
+    post.assert_not_called()
 
 
 def test_cli_chat_json_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
