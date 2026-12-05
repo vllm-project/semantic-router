@@ -4,19 +4,24 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 )
 
-// runtimeMetricsView captures a single observation for both hard filters and
-// ranking. A view owns no mutable state and cannot replace the parent's sources
-// while another request is selecting. Pricing, quality and observed latency
-// remain the selector's existing signals; the adapter supplies only fleet facts.
+// runtimeMetricsView captures a single observation for hard filters and
+// ranking. Pressure no longer enters the weighted score: it only feeds Admit.
+// Pricing, quality and observed latency remain the selector's existing signals.
 func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *SelectionContext) (*MultiFactorSelector, *SelectionContext, string, error) {
 	cfg := *s.config
 	cfg.RuntimeMetrics = nil
+	// Pressure weights are ignored: capacity is an admission gate, not a fifth score.
+	cfg.Weights.KVPressure = 0
+	cfg.Weights.Headroom = 0
+	cfg.Weights.Queue = 0
+	cfg.Weights.CacheAffinity = 0
 	s.mu.RLock()
 	view := &MultiFactorSelector{
 		config: &cfg, modelParams: s.modelParams,
@@ -57,10 +62,95 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 		// Do not let cheapest/first resurrect a model with no healthy replica.
 		return nil, nil, "", fmt.Errorf("%w: runtime metrics report no available candidates", ErrNoEligibleCandidates)
 	}
+
+	demand := requestDemand(input, s.config.ExpectedOutputTokens)
+	admitted, admitDiag := admitCandidates(filtered.CandidateModels, models, demand)
+	if len(admitted) == 0 {
+		return nil, nil, "", fmt.Errorf("%w: runtime metrics admit excluded every healthy candidate", ErrNoEligibleCandidates)
+	}
+	filtered.CandidateModels = admitted
+
 	view.getInflight = func(model string) int { return models[model].Inflight }
 	view.getLoad = func(model string) float64 { return models[model].Load }
-	view.getPressure = func(model string) runtimemetrics.Pressure { return models[model].Pressure }
-	return view, &filtered, fmt.Sprintf("runtime_metrics=external snapshot_age_ms=%d", time.Since(snapshot.ObservedAt).Milliseconds()), nil
+	// getPressure intentionally unset: scoring must not read capacity evidence.
+	diag := fmt.Sprintf("runtime_metrics=external snapshot_age_ms=%d demand_tokens=%d %s",
+		time.Since(snapshot.ObservedAt).Milliseconds(), demand.TokensNeeded, admitDiag)
+	return view, &filtered, diag, nil
+}
+
+func requestDemand(input *SelectionContext, expected *int) runtimemetrics.Demand {
+	out := 0
+	if input != nil {
+		out = max(input.ExpectedOutputTokens, 0)
+	}
+	if expected != nil {
+		if out <= 0 || *expected < out {
+			out = *expected
+		}
+	}
+	in := 0
+	if input != nil {
+		in = max(input.InputTokens, 0)
+	}
+	affinity := false
+	if input != nil {
+		affinity = strings.TrimSpace(input.SessionID) != "" || len(input.ConversationHistory) > 0
+	}
+	return runtimemetrics.Demand{TokensNeeded: in + out, Affinity: affinity}
+}
+
+// admitCandidates keeps feasible and unknown pools. Infeasible pools are
+// dropped. Queue hotspots prefer peer-relative comparison; healthy peers
+// missing a queue observation count as idle (0) so one timed-out diagnostics
+// endpoint cannot disable admission for an overloaded pool.
+func admitCandidates(candidates []config.ModelRef, models map[string]runtimemetrics.Model, demand runtimemetrics.Demand) ([]config.ModelRef, string) {
+	peerQueues := make([]uint64, 0, len(candidates))
+	observedQueues := 0
+	for _, candidate := range candidates {
+		if q := models[candidate.Model].Pressure.QueuedRequests; q != nil {
+			peerQueues = append(peerQueues, *q)
+			observedQueues++
+			continue
+		}
+		peerQueues = append(peerQueues, 0)
+	}
+	// Relativity needs at least one real observation; otherwise every peer is
+	// the padded zero and QueueHot would never see a lone absolute queue.
+	if observedQueues == 0 {
+		peerQueues = nil
+	}
+	kept := make([]config.ModelRef, 0, len(candidates))
+	reasons := make([]string, 0, len(candidates))
+	infeasible := 0
+	unknown := 0
+	feasible := 0
+	for _, candidate := range candidates {
+		model := models[candidate.Model]
+		verdict, reason := runtimemetrics.Admit(demand, model.Pressure)
+		// Queue relativity is itself decision-grade when peers expose queues.
+		// Apply it for Feasible and Unknown: a hotspot should not require KV
+		// evidence first, and missing KV must not disable queue admission.
+		if verdict != runtimemetrics.Infeasible &&
+			runtimemetrics.QueueHot(model.Pressure.QueuedRequests, peerQueues) {
+			verdict, reason = runtimemetrics.Infeasible, "queue"
+		}
+		switch verdict {
+		case runtimemetrics.Infeasible:
+			infeasible++
+			reasons = append(reasons, candidate.Model+"="+reason)
+			continue
+		case runtimemetrics.Unknown:
+			unknown++
+		default:
+			feasible++
+		}
+		kept = append(kept, candidate)
+	}
+	diag := fmt.Sprintf("admit=feasible:%d,unknown:%d,infeasible:%d", feasible, unknown, infeasible)
+	if len(reasons) > 0 {
+		diag += " excluded=[" + strings.Join(reasons, ",") + "]"
+	}
+	return kept, diag
 }
 
 func (s *MultiFactorSelector) selectWithRuntimeMetrics(ctx context.Context, input *SelectionContext) (*SelectionResult, error) {

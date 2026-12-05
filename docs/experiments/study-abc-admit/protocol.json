@@ -1,0 +1,63 @@
+{
+  "phase": "full",
+  "sr": "http://127.0.0.1:18720",
+  "router": "http://127.0.0.1:18100",
+  "models": [
+    "Qwen2.5-32B-Instruct",
+    "Qwen2.5-7B-Instruct",
+    "Llama3.1-8B-Instruct"
+  ],
+  "trace": "/root/ZJY_Projects/vllm-router/tests/python/e2e/perf/router_policy/data/agentx-l4-6x6.jsonl",
+  "context_cap": 5600,
+  "matrix": [
+    {
+      "workload": "agentx-cap",
+      "replicas": 1,
+      "concurrency": 6,
+      "external": true
+    },
+    {
+      "workload": "agentx-cap-x2",
+      "replicas": 2,
+      "concurrency": 8,
+      "external": true
+    },
+    {
+      "workload": "agentx-cap-x3",
+      "replicas": 3,
+      "concurrency": 12,
+      "external": true
+    },
+    {
+      "workload": "agentx-cap-noext",
+      "replicas": 2,
+      "concurrency": 8,
+      "external": false
+    }
+  ],
+  "qa": [
+    {
+      "workload": "qa-c16",
+      "samples": 40,
+      "concurrency": 16,
+      "external": true
+    },
+    {
+      "workload": "qa-c24",
+      "samples": 40,
+      "concurrency": 24,
+      "external": true
+    }
+  ],
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "arms": [
+    "A",
+    "B",
+    "Admit"
+  ],
+  "note": "A=bare router pin 32B; B=bare SR no runtime_metrics; Admit=SR+adapter Validity\u2192Admit\u2192Rank. Prove Admit > A and Admit > B."
+}

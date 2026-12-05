@@ -67,7 +67,7 @@ func TestSchedulingDecodesBackendTelemetryWithoutVendorNames(t *testing.T) {
 }
 
 func TestSchedulingRejectsMalformedEvidence(t *testing.T) {
-	for _, body := range []string{`{}`, `{"enabled":true}`, `{"enabled":true,"ranks":[{"target_id":"x","vllm_kv_cache_usage":1.1}]}`, `{"enabled":true,"ranks":[{"target_id":"x","vllm_waiting_requests":-1}]}`, `{"enabled":true,"ranks":[{"target_id":"x"},{"target_id":"x"}]}`, `{"enabled":true,"ranks":[{"target_id":"x","programs":[{"predicted_return_probability":2}]}]}`, `{"enabled":true,"cross_rank_headroom_ratio":1.5,"ranks":[{"target_id":"x"}]}`} {
+	for _, body := range []string{`{}`, `{"enabled":true}`, `{"enabled":true,"ranks":[{"target_id":"x","vllm_kv_cache_usage":1.1}]}`, `{"enabled":true,"ranks":[{"target_id":"x","vllm_waiting_requests":-1}]}`, `{"enabled":true,"ranks":[{"target_id":"x"},{"target_id":"x"}]}`, `{"enabled":true,"ranks":[{"target_id":"x","programs":[{"predicted_return_probability":2}]}]}`, `{"enabled":true,"cross_rank_headroom_ratio":-0.1,"ranks":[{"target_id":"x"}]}`} {
 		if _, err := decodeScheduling([]byte(body)); err == nil {
 			t.Errorf("accepted %s", body)
 		}
@@ -115,5 +115,16 @@ func TestOptionalSchedulingFailurePreservesWorkersAndNegotiatesCapability(t *tes
 				t.Fatalf("unavailable scheduler produced pressure: %+v", pressure)
 			}
 		})
+	}
+}
+
+func TestDecodeAllowsCrossRankHeadroomAboveOne(t *testing.T) {
+	body := []byte(`{"enabled":true,"cross_rank_headroom_ratio":1.2,"ranks":[{"target_id":"r0","vllm_kv_cache_usage":0.2,"router_queued_requests":5,"observation_fresh":true,"observation_age_seconds":0.1,"rolling":{}}]}`)
+	got, err := decodeScheduling(body)
+	if err != nil || got.Status != "available" || len(got.Ranks) != 1 {
+		t.Fatalf("1.2 headroom ratio rejected: status=%s err=%v ranks=%d", got.Status, err, len(got.Ranks))
+	}
+	if got.Mode.CrossRankHeadroomRatio == nil || *got.Mode.CrossRankHeadroomRatio != 1.2 {
+		t.Fatalf("ratio not preserved: %+v", got.Mode.CrossRankHeadroomRatio)
 	}
 }
