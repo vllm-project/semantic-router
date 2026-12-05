@@ -2493,7 +2493,7 @@ func TestFallbackResponsesAPIStreamingWithPersistence(t *testing.T) {
 // decision's response_guard reads with server and blocks over its jailbreak
 // threshold, for a client that streams or not, with an exact response cache
 // on the decision. It returns the Router's reply and the cache.
-func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDecider) (*ext_proc.ImmediateResponse, *RequestContext, *mockStreamingCache) {
+func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDecider, setup ...func(*OpenAIRouter, *RequestContext)) (*ext_proc.ImmediateResponse, *RequestContext, *mockStreamingCache) {
 	t.Helper()
 	router, ctx := newResponseStageRouter(t, server, "", config.ResponseGuardBlock)
 	responseCache := &mockStreamingCache{}
@@ -2565,6 +2565,10 @@ func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDe
 			return candidateRespJSON, 200, nil
 		}
 		return nil, 500, fmt.Errorf("unexpected model: %s", model)
+	}
+
+	for _, apply := range setup {
+		apply(router, ctx)
 	}
 
 	reqHeaders := &ext_proc.ProcessingRequest_ResponseHeaders{

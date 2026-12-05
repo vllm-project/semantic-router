@@ -294,8 +294,9 @@ func (r *OpenAIRouter) encodeStreamRefusal(ctx *RequestContext, protocolError *l
 		return nil
 	}
 	if ctx.ResponsePath == headers.ResponsePathBlocked {
-		// A Responses client with store on continues from the block's answer.
-		r.persistResponse(ctx, &response)
+		// A Responses client with store on continues from the block's answer,
+		// also when a fallback answer was blocked and recorded as a 400.
+		r.persistResponse(ctx, &response, false)
 	}
 	return body
 }

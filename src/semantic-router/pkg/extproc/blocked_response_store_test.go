@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -85,4 +86,45 @@ func planStoredTurn(t *testing.T, engine routing.Engine, fields string) *routing
 	}
 	t.Cleanup(func() { plan.Finish(nil) })
 	return plan
+}
+
+// A blocked fallback answer is recorded as a 400, yet a streaming client
+// receives it as a completed turn, so it is stored like any other block: the
+// next turn continues from its id with the block's message as history.
+func TestAFollowUpChainsToABlockedFallbackAnswer(t *testing.T) {
+	var router *OpenAIRouter
+	responses := func(r *OpenAIRouter, ctx *RequestContext) {
+		router = r
+		r.ResponseAPIFilter = NewResponseAPIFilter(NewMockResponseStore())
+		ctx.TraceContext = t.Context()
+		ctx.SourceFormat = llmprotocol.OpenAIResponsesV1
+		state, err := r.prepareResponseObjectState(ctx, *ctx.SemanticRequest, nil)
+		if err != nil {
+			t.Fatalf("prepare the blocked turn: %v", err)
+		}
+		ctx.ResponseObjectState = state
+	}
+	imm, _, _ := guardedFallbackAnswer(t, true, newJailbreakDecider(0.95), responses)
+	answer, _, err := protocolcodec.NewBuiltinEngine().DecodeResponseStream(llmprotocol.OpenAIResponsesV1,
+		imm.GetBody(), llmprotocol.StreamContext{Context: t.Context()})
+	if err != nil || answer.ID == "" || answer.Error != nil {
+		t.Fatalf("decode the block's answer: %v %+v", err, answer)
+	}
+
+	next := testNeutralRequest("model-primary", "and the rest of it?")
+	next.PreviousResponseID = answer.ID
+	nextCtx := &RequestContext{TraceContext: t.Context(), SourceFormat: llmprotocol.OpenAIResponsesV1, SemanticRequest: next}
+	state, err := router.prepareResponseObjectState(nextCtx, *next, nil)
+	if err != nil {
+		t.Fatalf("the next turn cannot continue from %s: %v", answer.ID, err)
+	}
+	nextCtx.ResponseObjectState = state
+	if _, err := router.materializeResponseObjectContext(next, nextCtx); err != nil {
+		t.Fatalf("materialize the next turn: %v", err)
+	}
+	history, _ := json.Marshal(next.Messages)
+	if !strings.Contains(string(history), "jailbreak content detected in LLM output") ||
+		strings.Contains(string(history), unsafeAnswer) {
+		t.Fatalf("the next turn's history is %s, want the block's message as the earlier answer", history)
+	}
 }
