@@ -199,6 +199,86 @@ def test_cli_and_http_plans_have_identical_frozen_hashes_without_mutation(
     assert source.read_bytes() == source_before and server.store.list() == []
 
 
+def test_cli_runs_large_dataset_plan_written_by_plan_output(tmp_path, monkeypatch, api):
+    document = _document(tmp_path, count=34, asset_bytes=256 * 1024)
+    source = tmp_path / "candidate.json"
+    source.write_text(json.dumps(document))
+    frozen_path = tmp_path / "frozen.json"
+    server, base, _ = api
+    url = base.removesuffix(PREFIX)
+    monkeypatch.setenv("SR_BENCH_TOKEN", "fixture-token")
+    monkeypatch.setattr("cli.sr_bench.engine.capture_runner", lambda _: {})
+    monkeypatch.setattr(
+        server.engine,
+        "_run",
+        lambda run_id, *_: server.store.status(run_id, "completed"),
+    )
+    runner = CliRunner()
+    command = runner.invoke(
+        benchmark,
+        [
+            "--url",
+            url,
+            "--no-autostart",
+            "plan",
+            "--manifest",
+            str(source),
+            "--output",
+            str(frozen_path),
+        ],
+    )
+    assert command.exit_code == 0, command.output
+    frozen = json.loads(frozen_path.read_text())
+    # The reviewed file keeps every case, so it alone exceeds the body limit.
+    assert len(frozen["cases"]) == 34
+    assert frozen_path.stat().st_size > 8 * MIB
+    command = runner.invoke(
+        benchmark,
+        [
+            "--url",
+            url,
+            "--no-autostart",
+            "run",
+            "--manifest",
+            str(frozen_path),
+            "--detach",
+            "--idempotency-key",
+            "large-frozen-plan",
+        ],
+    )
+    assert command.exit_code == 0, command.output
+    run = json.loads(command.output)
+    assert run["manifest"]["plan_sha256"] == frozen["plan_sha256"]
+    assert run["manifest"]["case_sha256"] == frozen["case_sha256"]
+    assert [row["id"] for row in server.store.list()] == [run["id"]]
+
+
+def test_cli_run_rejects_edited_cases_in_frozen_plan(tmp_path, monkeypatch, api):
+    frozen = plan(_document(tmp_path))
+    frozen["cases"][0]["answer"] = "B"
+    frozen_path = tmp_path / "frozen.json"
+    frozen_path.write_text(json.dumps(frozen))
+    server, base, _ = api
+    monkeypatch.setenv("SR_BENCH_TOKEN", "fixture-token")
+    command = CliRunner().invoke(
+        benchmark,
+        [
+            "--url",
+            base.removesuffix(PREFIX),
+            "--no-autostart",
+            "run",
+            "--manifest",
+            str(frozen_path),
+            "--detach",
+            "--idempotency-key",
+            "edited-frozen-plan",
+        ],
+    )
+    assert command.exit_code == 1
+    assert "inline cases do not match dataset" in command.output
+    assert server.store.list() == []
+
+
 @pytest.mark.parametrize("bad_inline", [None, [], [{"id": "wrong"}]])
 def test_inline_cases_do_not_bypass_dataset_verification(tmp_path, bad_inline):
     document = _document(tmp_path)

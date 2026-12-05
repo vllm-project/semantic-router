@@ -21,7 +21,14 @@ from cli.commands.benchmark_preparations import (
 from cli.runtime_stack import resolve_runtime_stack
 from cli.sr_bench import setup, sources
 from cli.sr_bench.client import Client
-from cli.sr_bench.contracts import catalog, load_document, plan, planned_cells
+from cli.sr_bench.contracts import (
+    catalog,
+    compact_manifest,
+    digest,
+    load_document,
+    plan,
+    planned_cells,
+)
 from cli.sr_bench.service import DEFAULT_STORE, DEFAULT_URL, serve
 from cli.sr_bench.store import TERMINAL
 
@@ -350,6 +357,16 @@ def plan_command(manifest, destination):
 
 def _run(client, manifest, detach, idempotency_key, preview=False):
     document = load_document(manifest)
+    # A frozen plan repeats every dataset case. While they are still the
+    # reviewed cases, send only the hash-bound dataset reference so the request
+    # fits the body limit; edited cases still reach the service and fail there.
+    if (
+        isinstance(document, dict)
+        and "dataset" in document
+        and "case_sha256" in document
+        and digest(document.get("cases")) == document["case_sha256"]
+    ):
+        document = compact_manifest(document)
     if preview:
         document["mode"] = "preview"
     run = client.request(
