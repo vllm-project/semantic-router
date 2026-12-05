@@ -789,6 +789,7 @@ Inspect and invoke recipe-scoped prepared models, classifiers, embeddings, and r
 | `POST` | `/api/v1/diagnostics/routes/systemone` | Run a native recipe using operator classify.invoke permission; signals and the selected algorithm share one deadline and physical call ledger, with per-decision limits tightening the request ceiling; independent of public listener grants |
 | `GET` | `/api/v1/diagnostics/models` | List prepared model bindings in an explicitly selected recipe |
 | `POST` | `/api/v1/diagnostics/models/embeddings` | Run the explicitly selected prepared embedding binding at its published representation |
+| `POST` | `/api/v1/diagnostics/model-pools` | Explain declared pool roles and evidence gaps without changing routing |
 <!-- END-GENERATED-ENDPOINT-INDEX -->
 
 ### Testing the Decision Model
