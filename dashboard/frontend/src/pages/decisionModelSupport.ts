@@ -165,6 +165,17 @@ export function configuredDecisionDeployment(config: unknown): string {
   const binding = record(record(catalogOf(config).system).decision_model)
   return typeof binding.deployment === 'string' ? binding.deployment : 'primary'
 }
+/** The default decision deployment's catalog entry: its provider and endpoint. */
+export function configuredDecisionTransport(config: unknown): {
+  provider?: string
+  endpoint?: string
+} {
+  const entry = record(record(catalogOf(config).deployments)[configuredDecisionDeployment(config)])
+  return {
+    provider: typeof entry.provider === 'string' ? entry.provider : undefined,
+    endpoint: typeof entry.endpoint === 'string' ? entry.endpoint : undefined,
+  }
+}
 export function configuredDecisionModel(config: unknown): DecisionModelName {
   const catalog = catalogOf(config)
   const deployment = configuredDecisionDeployment(config)

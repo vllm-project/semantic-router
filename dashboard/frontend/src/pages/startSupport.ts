@@ -506,8 +506,12 @@ export function buildStartChecklist({
         detail:
           decisionModel.label === 'Ready'
             ? `${decisionModel.model} is ready`
-            : `${decisionModel.model} · ${decisionModel.label}`,
-        state: decisionModel.label === 'Ready' ? 'done' : 'todo',
+            : decisionModel.label === 'Answering'
+              ? `${decisionModel.model} answers as an external API`
+              : `${decisionModel.model} · ${decisionModel.label}`,
+        // An external decision API is deployed once its calls answer.
+        state:
+          decisionModel.label === 'Ready' || decisionModel.label === 'Answering' ? 'done' : 'todo',
         to: '/models/decision',
       }
     : {

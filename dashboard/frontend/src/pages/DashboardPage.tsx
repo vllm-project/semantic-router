@@ -1,8 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { MessagesSquare, Rocket } from 'lucide-react'
 
-import { Alert, Badge, Button, PageContainer, PageHeader, Segmented, Tooltip } from '../ui'
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  PageContainer,
+  PageHeader,
+  Segmented,
+  Skeleton,
+  Tooltip,
+} from '../ui'
 import { useAuth } from '../contexts/AuthContext'
 import { useReadonly } from '../contexts/ReadonlyContext'
 import type { SystemStatus } from '../utils/routerRuntime'
@@ -22,7 +36,6 @@ import {
   HomeServices,
 } from './HomeCards'
 import { HomeKpis, HomeRecentRequests } from './HomeTraffic.tsx'
-import { HomeTrafficChart } from './HomeTrafficChart'
 import {
   formatUpdatedAgo,
   greeting,
@@ -46,6 +59,8 @@ import { fetchInsightsJSON, insightsUnavailableReason } from './insightsPageApi'
 import type { InsightsListResponse } from './insightsPageTypes'
 import { listPublicModels, buildStartChecklist, type ReplayFacts } from './startSupport'
 import { StartChecklistCard } from './StartChecklist'
+import { configuredDecisionTransport } from './decisionModelSupport'
+import { useDecisionObservations } from './useDecisionObservations'
 import { useInstanceDeployment } from './useInstanceDeployment'
 import { createVisibilityAwareRequest } from './visibilityAwareRequest'
 
@@ -167,6 +182,9 @@ const DashboardPage = () => {
   const inventory = useDashboardObservation<ModelRuntimeInventory>(
     '/api/router/api/v1/inventory/model-runtime',
   )
+  const decisionObservations = useDecisionObservations(
+    configuredDecisionTransport(config).provider === 'systemone',
+  )
   const rangeReplay: ReplayFacts | null = traffic.unavailable
     ? { state: 'unavailable', count: 0, reason: traffic.unavailable }
     : traffic.rows.length
@@ -239,7 +257,9 @@ const DashboardPage = () => {
     statusFailed,
     config,
     replay: rangeReplay ?? latestReplay,
-    decisionModel: config ? decisionModelHealth(config, inventory.data, status?.models) : null,
+    decisionModel: config
+      ? decisionModelHealth(config, inventory.data, status?.models, decisionObservations.data)
+      : null,
     now,
   })
   const unhealthy = status?.services.filter((service) => !service.healthy) ?? []
@@ -349,7 +369,7 @@ const DashboardPage = () => {
               ? unhealthy.map((service) => service.name).join(', ')
               : overall === 'starting'
                 ? 'Requests route as soon as the models it needs are ready.'
-                : 'Requests, live metrics and the playground need it. Start it with vllm-sr serve, then check its status.'}
+                : 'Requests, live metrics and the playground need it. Its status page shows what is missing.'}
           </Alert>
         ) : null}
       </div>
@@ -360,7 +380,9 @@ const DashboardPage = () => {
             <HomeKpis traffic={traffic} view={view} range={range} />
 
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-              <HomeTrafficChart traffic={traffic} view={view} range={range} />
+              <React.Suspense fallback={<HomeTrafficChartSkeleton />}>
+                <HomeTrafficChart traffic={traffic} view={view} range={range} />
+              </React.Suspense>
               <StartChecklistCard steps={steps} />
             </div>
 
@@ -395,7 +417,9 @@ const DashboardPage = () => {
                 loading={loading}
                 inventory={inventory.data}
                 routerModels={status?.models}
+                decisionObservations={decisionObservations.data}
                 onConfigure={() => navigate('/models/decision')}
+                onViewAll={() => navigate('/routing/recipes?tab=recipes')}
                 className="xl:col-span-2"
               />
               <HomeConfigTiles config={config} loading={loading} />
@@ -404,6 +428,25 @@ const DashboardPage = () => {
         </ModelLabelsProvider>
       </InsightsConfigContext.Provider>
     </PageContainer>
+  )
+}
+
+// The chart library is the heaviest part of Home; the rest of the page renders while it loads.
+const HomeTrafficChart = React.lazy(() =>
+  import('./HomeTrafficChart').then((module) => ({ default: module.HomeTrafficChart })),
+)
+
+function HomeTrafficChartSkeleton() {
+  return (
+    <Card className="min-w-0 xl:col-span-2" data-testid="home-traffic">
+      <CardHeader>
+        <CardTitle>Traffic</CardTitle>
+        <CardDescription>Requests, latency and spend over time</CardDescription>
+      </CardHeader>
+      <CardContent className="pt-2">
+        <Skeleton className="h-[292px] w-full rounded-lg" />
+      </CardContent>
+    </Card>
   )
 }
 

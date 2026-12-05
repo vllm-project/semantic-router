@@ -1,10 +1,14 @@
 package handlers
 
 import (
+	"html"
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/dashboard/backend/basepath"
 )
 
 // StaticFileServer serves static files and handles SPA routing
@@ -47,6 +51,10 @@ func StaticFileServer(staticDir string) http.Handler {
 		info, err := os.Stat(full)
 		if err == nil {
 			// File exists
+			if !info.IsDir() && path.Base(full) == "index.html" {
+				serveIndex(w, r, full)
+				return
+			}
 			if !info.IsDir() {
 				// Hashed assets (Vite bundles) can be cached forever;
 				// everything else (index.html) must be revalidated.
@@ -57,8 +65,7 @@ func StaticFileServer(staticDir string) http.Handler {
 			// It's a directory, try index.html
 			indexPath := path.Join(full, "index.html")
 			if _, err := os.Stat(indexPath); err == nil {
-				setNoCacheHeaders(w)
-				http.ServeFile(w, r, indexPath)
+				serveIndex(w, r, indexPath)
 				return
 			}
 		}
@@ -66,14 +73,39 @@ func StaticFileServer(staticDir string) http.Handler {
 		// File doesn't exist or is directory without index.html
 		// For SPA routing: serve index.html for routes without file extension
 		if !strings.Contains(path.Base(p), ".") {
-			setNoCacheHeaders(w)
-			http.ServeFile(w, r, path.Join(staticDir, "index.html"))
+			serveIndex(w, r, path.Join(staticDir, "index.html"))
 			return
 		}
 
 		// Otherwise let the file server handle it (will return 404)
 		fs.ServeHTTP(w, r)
 	})
+}
+
+// headTag finds the opening <head> tag of an HTML page.
+var headTag = regexp.MustCompile(`(?i)<head(\s[^>]*)?>`)
+
+// serveIndex serves the SPA shell with a <base href> naming the path the
+// dashboard is served under, which its relative asset URLs, its router and
+// its API calls resolve against.
+func serveIndex(w http.ResponseWriter, r *http.Request, indexPath string) {
+	page, err := os.ReadFile(indexPath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	base := `<base href="` + html.EscapeString(basepath.FromContext(r.Context())+"/") + `">`
+	if location := headTag.FindIndex(page); location != nil {
+		page = append(page[:location[1]:location[1]], append([]byte(base), page[location[1]:]...)...)
+	} else {
+		page = append([]byte(base), page...)
+	}
+	setNoCacheHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(page)
 }
 
 // setNoCacheHeaders prevents browser caching (used for index.html).

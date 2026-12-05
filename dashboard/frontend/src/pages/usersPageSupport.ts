@@ -1,3 +1,4 @@
+import { withBasePath } from '../utils/basePath'
 export type UsersPageRolePermissions = Record<string, string[]>
 
 export type UsersPageRolePermissionsPayload = {
@@ -153,5 +154,5 @@ export const responseText = async (response: Response) =>
 
 /** The page an invitation link opens, for a token the backend returned. */
 export function invitationUrl(token: string): string {
-  return new URL(`/invite/${encodeURIComponent(token)}`, window.location.origin).toString()
+  return new URL(withBasePath(`/invite/${encodeURIComponent(token)}`), window.location.origin).toString()
 }

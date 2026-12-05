@@ -43,6 +43,7 @@ import {
   type DecisionDeploymentRow,
 } from './decisionDeploymentRows'
 import DecisionModelCatalog from './DecisionModelCatalog'
+import { useDecisionObservations } from './useDecisionObservations'
 import { cpuRecommendedDecisionModel } from './decisionModelRecommendation'
 import {
   DECISION_CATALOG_MODELS,
@@ -79,6 +80,11 @@ export default function DecisionDeployTab() {
 
   const effectiveDeployments = (model.global as CanonicalGlobalConfig | undefined)?.model_catalog
     ?.deployments
+  const hasExternal = Object.values({
+    ...effectiveDeployments,
+    ...decisionRuntimeDeclarations(model.config),
+  }).some((deployment) => deployment?.provider === 'systemone')
+  const observations = useDecisionObservations(hasExternal)
   const rows = useMemo(
     () =>
       decisionDeploymentRows({
@@ -87,8 +93,16 @@ export default function DecisionDeployTab() {
         inventory: model.inventory,
         activation: model.activation,
         tasks: tasks.data,
+        observations: observations.data,
       }),
-    [model.config, effectiveDeployments, model.inventory, model.activation, tasks.data],
+    [
+      model.config,
+      effectiveDeployments,
+      model.inventory,
+      model.activation,
+      tasks.data,
+      observations.data,
+    ],
   )
   const defaultRow =
     model.config || tasks.data || model.inventory ? rows.find((row) => row.isDefault) : undefined
@@ -237,11 +251,14 @@ export default function DecisionDeployTab() {
       header: 'Replicas',
       align: 'right',
       hideBelow: 'md',
-      cell: (row) => (
-        <span className="font-mono text-xs tabular">
-          {row.replicas.ready ?? '–'}/{row.replicas.desired}
-        </span>
-      ),
+      cell: (row) =>
+        row.external ? (
+          <span className="text-xs text-muted-foreground">external</span>
+        ) : (
+          <span className="font-mono text-xs tabular">
+            {row.replicas.ready ?? '–'}/{row.replicas.desired}
+          </span>
+        ),
     },
     {
       id: 'provider',
@@ -399,6 +416,7 @@ export default function DecisionDeployTab() {
         <DataTable
           data={otherRows}
           columns={columns}
+          pagination={{ itemLabel: 'deployments', resetKey: otherRows.length }}
           loading={!model.config && model.observationState.config.loading}
           getRowId={(row) => row.name}
           activeRowId={sheetRow?.name}

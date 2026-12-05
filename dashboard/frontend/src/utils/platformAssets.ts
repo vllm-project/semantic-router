@@ -1,3 +1,5 @@
+import { withBasePath } from './basePath'
+
 // Preload cache to track which images have been loaded
 const preloadedImages = new Set<string>()
 
@@ -21,7 +23,7 @@ const preloadImage = (src: string): Promise<void> => {
 // Export preload function for early loading
 export const preloadPlatformAssets = (platform?: string) => {
   if (platform?.toLowerCase() === 'rocm') {
-    preloadImage('/amd-logo.png')
+    preloadImage(withBasePath('/amd-logo.png'))
   }
 }
 

@@ -20,6 +20,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
   EmptyState,
+  Input,
   Kbd,
   Segmented,
   Select,
@@ -52,6 +53,7 @@ import {
   type QuestionDraft,
   type QuestionType,
 } from './systemOnePlayground'
+import { endpointHost } from './systemOneDeploymentPresentation'
 import { systemOneTargetOptions } from './systemOneTargets'
 import { useDecisionTasks } from './useDecisionTasks'
 import { useSystemOnePlayground } from './useSystemOnePlayground'
@@ -102,8 +104,11 @@ export default function DecisionPlaygroundTab() {
         ? 'This runtime does not expose the System One decisions API.'
         : unsupported.length
           ? `This runtime does not support ${[...new Set(unsupported.map((draft) => draft.question.type))].join(', ')} questions.`
-          : null
+          : runtime.needsCredential && !runtime.credential.trim()
+            ? 'Give your credential for this external decision API to send a test.'
+            : null
   const canRun = permitted && !runtime.loading && !unavailable && !built.error && !runtime.running
+  const external = selected?.kind === 'deployment' && selected.external ? selected : null
   const result = runtime.result
   const resultIsPrevious =
     result &&
@@ -206,7 +211,7 @@ export default function DecisionPlaygroundTab() {
   }
 
   const targetOptions = systemOneTargetOptions(runtime.targets)
-  const groups = ['Automatic routes', 'Direct models']
+  const groups = ['Automatic routes', 'Direct models', 'External decision APIs']
     .map((group) => ({ group, options: targetOptions.filter((option) => option.group === group) }))
     .filter((group) => group.options.length)
   const submitted = result
@@ -250,6 +255,12 @@ export default function DecisionPlaygroundTab() {
             {runtime.capabilityError}
           </Alert>
         </div>
+      ) : null}
+      {runtime.capabilities?.unknown_fields?.length ? (
+        <Alert tone="neutral" title="Read from a newer Router's configuration">
+          {runtime.capabilities.unknown_fields.length} of its fields are unknown to this Dashboard;
+          the targets come from the rest.
+        </Alert>
       ) : null}
       {runtime.routeError ? (
         <Alert tone="warning" title="Automatic routes are unavailable; direct models still work">
@@ -303,6 +314,43 @@ export default function DecisionPlaygroundTab() {
                 {selected.execution_timeout_ms / 1000} seconds. The result shows the selected stage
                 and model.
               </p>
+            ) : null}
+            {external ? (
+              <div className="flex flex-col gap-2 rounded-md border border-border/70 bg-muted/30 p-3">
+                <p className="text-xs text-muted-foreground">
+                  An external decision API. The Dashboard sends this test
+                  {external.forwarded ? ' through its local decision forward' : ''} to{' '}
+                  <span className="font-mono text-foreground">
+                    {endpointHost(external.endpoint) || external.id}
+                  </span>
+                  {external.forwarded
+                    ? '.'
+                    : ' itself, so the host running the Dashboard must reach it.'}{' '}
+                  Admins only; no configuration changes.
+                </p>
+                {runtime.needsCredential ? (
+                  <label className="flex flex-col gap-1 text-[13px] font-medium">
+                    Your credential for this API
+                    <Input
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={runtime.credential}
+                      onChange={(event) => runtime.setCredential(event.target.value)}
+                      disabled={runtime.running}
+                      className="font-mono font-normal"
+                      aria-describedby="playground-credential-help"
+                    />
+                    <span
+                      id="playground-credential-help"
+                      className="text-xs font-normal text-subtle-foreground"
+                    >
+                      The API answers with the requesting user's credential. It is sent with each
+                      test only and never stored.
+                    </span>
+                  </label>
+                ) : null}
+              </div>
             ) : null}
             {!runtime.refreshing && runtime.routes && runtime.routes.routes.length === 0 ? (
               <p className="text-xs text-subtle-foreground">
