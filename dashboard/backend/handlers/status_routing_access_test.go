@@ -87,8 +87,8 @@ func TestRoutingAccessNamesTheAddressItProbes(t *testing.T) {
 	for _, test := range []struct {
 		url, source, want string
 	}{
-		{listener.URL, "the Router config's first listener", "Ready at " + listener.URL + "/v1/models (the Router config's first listener)"},
-		{silent, "TARGET_ROUTING_URL", "No answer at " + silent + "/v1/models (TARGET_ROUTING_URL)"},
+		{listener.URL, "the Router config's first listener", "Ready at " + listener.URL + " (from the Router config's first listener)"},
+		{silent, "TARGET_ROUTING_URL", "Can't reach the Router at " + silent + " (from TARGET_ROUTING_URL)"},
 	} {
 		status, _ := collectDirectStatus(context.Background(), "", router.URL, "", routingTarget{URL: test.url, Source: test.source})
 		if access, _ := routingAccessOf(status); access.Message != test.want {
@@ -113,19 +113,52 @@ func TestTheRoutingTargetDefaultsToTheRoutersOwnListener(t *testing.T) {
 	secure := writeConfig("  - name: https\n    address: '::'\n    port: 8443\n    tls:\n      cert_file: cert.pem\n      key_file: key.pem\n")
 
 	for _, test := range []struct {
-		name  string
-		stack StackState
-		want  routingTarget
+		name     string
+		stack    StackState
+		envoyURL string
+		want     routingTarget
 	}{
-		{"wildcard listener", StackState{ConfigPath: wildcard}, routingTarget{URL: "http://127.0.0.1:18899", Source: "the Router config's first listener"}},
-		{"bound listener", StackState{ConfigPath: bound}, routingTarget{URL: "http://127.0.0.2:8801", Source: "the Router config's first listener"}},
-		{"TLS listener", StackState{ConfigPath: secure}, routingTarget{URL: "https://127.0.0.1:8443", Source: "the Router config's first listener"}},
-		{"explicit target", StackState{ConfigPath: wildcard, RoutingURL: "http://127.0.0.1:9000"}, routingTarget{URL: "http://127.0.0.1:9000", Source: "TARGET_ROUTING_URL"}},
-		{"no config", StackState{}, routingTarget{}},
-		{"unreadable config", StackState{ConfigPath: filepath.Join(t.TempDir(), "missing.yaml")}, routingTarget{}},
+		{"wildcard listener", StackState{ConfigPath: wildcard}, "", routingTarget{URL: "http://127.0.0.1:18899", Source: "the Router config's first listener"}},
+		{"bound listener", StackState{ConfigPath: bound}, "", routingTarget{URL: "http://127.0.0.2:8801", Source: "the Router config's first listener"}},
+		{"TLS listener", StackState{ConfigPath: secure}, "", routingTarget{URL: "https://127.0.0.1:8443", Source: "the Router config's first listener"}},
+		{"explicit target", StackState{ConfigPath: wildcard, RoutingURL: "http://127.0.0.1:9000"}, "", routingTarget{URL: "http://127.0.0.1:9000", Source: "TARGET_ROUTING_URL"}},
+		{"explicit target before Envoy", StackState{ConfigPath: wildcard, RoutingURL: "http://127.0.0.1:9000"}, "http://router:8898", routingTarget{URL: "http://127.0.0.1:9000", Source: "TARGET_ROUTING_URL"}},
+		{"Envoy before the listener", StackState{ConfigPath: wildcard}, "http://router:8898", routingTarget{URL: "http://router:8898", Source: "TARGET_ENVOY_URL"}},
+		{"no config", StackState{}, "", routingTarget{}},
+		{"unreadable config", StackState{ConfigPath: filepath.Join(t.TempDir(), "missing.yaml")}, "", routingTarget{}},
 	} {
-		if got := statusRoutingTarget(test.stack); got != test.want {
+		if got := statusRoutingTarget(test.stack, test.envoyURL); got != test.want {
 			t.Errorf("%s: target %+v, want %+v", test.name, got, test.want)
 		}
+	}
+}
+
+// In Kubernetes the Dashboard is its own pod: the Router config's listener on
+// every interface means nothing on the Dashboard's loopback, so Status checks
+// TARGET_ENVOY_URL, the Router's address the operator named, before it.
+func TestRoutingAccessUsesTheEnvoyURLBeforeTheConfigListener(t *testing.T) {
+	var ready atomic.Bool
+	ready.Store(true)
+	router := fakeReadinessRouter(t, &ready)
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("probe path %q", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(service.Close)
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(config, []byte("version: v0.5\nlisteners:\n  - name: internal\n    address: 0.0.0.0\n    port: 8898\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	target := statusRoutingTarget(StackState{ConfigPath: config}, service.URL)
+	if target != (routingTarget{URL: service.URL, Source: "TARGET_ENVOY_URL"}) {
+		t.Fatalf("target %+v, want the Envoy URL", target)
+	}
+	status, _ := collectDirectStatus(context.Background(), "", router.URL, "", target)
+	access, listed := routingAccessOf(status)
+	if !listed || !access.Healthy || status.Overall != "healthy" || access.Message != "Ready at "+service.URL+" (from TARGET_ENVOY_URL)" {
+		t.Fatalf("access %+v listed=%v overall %q", access, listed, status.Overall)
 	}
 }

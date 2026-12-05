@@ -141,7 +141,7 @@ variables. Defaults are defined in
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
 | `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
-| `TARGET_ROUTING_URL` | Where clients reach routing in a deployment without Envoy; **Status** checks routing access there, says which address it probed, and counts any HTTP answer below 500, a `401` included, as reachable. Unset, Status probes the first listener the Router config declares: its address, or `127.0.0.1` for a listener on every interface, at its port, over HTTPS when it serves TLS. With no listener and no Envoy, routing access is listed as not configured, which counts toward no Degraded state. |
+| `TARGET_ROUTING_URL` | Where clients reach routing in a deployment without Envoy; **Status** checks routing access there, says which address it probed, and counts any HTTP answer below 500, a `401` included, as reachable. Unset, Status probes `TARGET_ENVOY_URL` when it is set, and otherwise the first listener the Router config declares: its address, or `127.0.0.1` for a listener on every interface, at its port, over HTTPS when it serves TLS. That last guess holds only when the Dashboard shares the Router's host; in Kubernetes, set `TARGET_ROUTING_URL` or `TARGET_ENVOY_URL` to the Router's Service. With no listener and no Envoy, routing access is listed as not configured, which counts toward no Degraded state. |
 | `TARGET_GRAFANA_URL` | Optional Grafana base URL. |
 | `TARGET_PROMETHEUS_URL` | Optional Prometheus base URL. |
 | `TARGET_JAEGER_URL` | Optional Jaeger base URL. |
