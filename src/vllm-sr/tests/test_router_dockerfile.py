@@ -20,6 +20,7 @@ STAGES = (
     "router-build",
     "python-base",
     "torch-cpu",
+    "torch-rocm-wheel",
     "torch-rocm-base",
     "causal-conv1d-rocm",
     "rocm-torch-release",
@@ -60,7 +61,7 @@ def test_every_router_image_comes_from_one_stage_graph() -> None:
     # vllm-sr is the only image stage, and the default target of every build.
     assert tuple(graph) == STAGES
     assert graph["runtime"][0] == "torch-${ACCELERATOR}"
-    for stage in ("torch-cpu", "torch-rocm-base", "torch-cuda"):
+    for stage in ("torch-cpu", "torch-rocm-wheel", "torch-rocm-base", "torch-cuda"):
         assert graph[stage][0] == "python-base", stage
     assert graph["causal-conv1d-rocm"][0] == "torch-rocm-base"
     assert graph["rocm-torch-release"][0] == "${IMAGE_REGISTRY}${ROCM_TORCH_IMAGE}"
@@ -114,8 +115,12 @@ def test_router_binary_needs_only_the_target_c_linker() -> None:
 def test_runtime_takes_pytorch_from_the_accelerator_wheels() -> None:
     graph = stages()
 
+    global_args = router_dockerfile().split("\nFROM ", 1)[0].splitlines()
+    assert "ARG TORCH_ROCM_INDEX=https://download.pytorch.org/whl/rocm7.2" in global_args
+    for stage in ("torch-rocm-wheel", "torch-rocm-base", "torch-rocm"):
+        assert "ARG TORCH_ROCM_INDEX" in graph[stage][1].splitlines(), stage
+
     assert "https://download.pytorch.org/whl/cpu" in graph["torch-cpu"][1]
-    assert "https://download.pytorch.org/whl/rocm7.2" in graph["torch-rocm-base"][1]
     assert "https://download.pytorch.org/whl/cu" in graph["torch-cuda"][1]
     assert "fla-core" not in graph["torch-cpu"][1]
     assert 'test "$TARGETARCH" = amd64' in graph["torch-rocm-base"][1]
