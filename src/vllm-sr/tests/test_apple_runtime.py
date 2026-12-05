@@ -85,7 +85,9 @@ def test_docker_context_overrides_docker_host_for_apple_preflight(monkeypatch):
 
 def test_stop_cleans_host_even_when_docker_fails(monkeypatch):
     stopped = []
-    monkeypatch.setattr(ContainerBackend, "_lifecycle_lock", lambda self: _noop())
+    monkeypatch.setattr(
+        ContainerBackend, "_lifecycle_lock", staticmethod(lambda **_: _noop())
+    )
 
     def fail():
         raise RuntimeError("Docker unavailable")

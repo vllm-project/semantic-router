@@ -1,4 +1,5 @@
 ---
+is_mtpe: false
 title: macOS 上的 Apple GPU
 description: 通过 MPS 在宿主机上运行 Router 模型，同时保留 Docker 中的 Router 服务栈。
 ---

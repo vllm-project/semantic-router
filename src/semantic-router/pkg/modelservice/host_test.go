@@ -190,7 +190,7 @@ func TestHostRuntimeConcurrentReacquisitionKeepsNewLease(t *testing.T) {
 func TestHostPlacementPreservesAttachedDeployments(t *testing.T) {
 	manager := &Manager{host: &hostRuntime{endpoint: "http://host.docker.internal:1"}, cores: 4}
 	plans := manager.processPlans(map[string]config.ModelDeployment{
-		"external": {Provider: config.ModelRuntimeProvider, Endpoint: "http://external:8000", ServedName: "external-model"},
+		"external": {Provider: config.ModelRuntimeProvider, Endpoint: "http://external:8000", Model: "external-model"},
 	})
 	if len(plans) != 1 || plans[0].endpoint != "http://external:8000" || len(plans[0].models) != 0 {
 		t.Fatalf("external runtime was relocated onto the host: %+v", plans)
