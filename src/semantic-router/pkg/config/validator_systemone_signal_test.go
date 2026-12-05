@@ -135,6 +135,17 @@ func TestSystemOneRuleFieldErrors(t *testing.T) {
 		"turn left out with nothing else": {func(cfg *RouterConfig) {
 			cfg.SystemOneRules[0].Input.Request = new(bool)
 		}, "the rule reads input.history or input.tool_results"},
+		"history turns above 32": {func(cfg *RouterConfig) { cfg.SystemOneRules[0].Input.HistoryTurns = 33 }, "input.history_turns must be within [0, 32]"},
+		"unknown render":         {func(cfg *RouterConfig) { cfg.SystemOneRules[0].Input.Render = "json" }, "input.render must be parts or text"},
+		"text render at the response stage": {func(cfg *RouterConfig) {
+			cfg.SystemOneRules[0].Stage, cfg.SystemOneRules[0].Input = SystemOneStageResponse, SystemOneInput{Answer: true, Render: SystemOneRenderText}
+		}, "input.render: text applies to a request-stage rule"},
+		"text render with tool results": {func(cfg *RouterConfig) {
+			cfg.SystemOneRules[0].Input = SystemOneInput{HistoryTurns: 1, ToolResults: true, Render: SystemOneRenderText}
+		}, "never tool results; drop input.tool_results"},
+		"text render on a span question": {func(cfg *RouterConfig) {
+			cfg.SystemOneRules[4].Input.Render = SystemOneRenderText
+		}, "labels the text a span question locates its spans in"},
 		"turn left out at the response stage": {func(cfg *RouterConfig) {
 			cfg.SystemOneRules[0].Stage, cfg.SystemOneRules[0].Input = SystemOneStageResponse, SystemOneInput{ToolResults: true, Request: new(bool)}
 		}, "input.request: false applies to a request-stage rule"},
@@ -164,7 +175,9 @@ func TestSystemOneRuleFieldErrors(t *testing.T) {
 	accepted.SystemOneRules[0].Coverage, accepted.SystemOneRules[0].OnUnscanned = SystemOneCoverageFull, SystemOneUnscannedNoMatch
 	accepted.SystemOneRules[2].Input = SystemOneInput{History: true, ToolResults: true, Request: new(bool)}
 	accepted.SystemOneRules[1].Labels = []string{"math"}
+	accepted.SystemOneRules[1].Input = SystemOneInput{HistoryTurns: MaxSystemOneHistoryTurns, Render: SystemOneRenderText}
 	accepted.SystemOneRules[3].IgnoreLabels = []string{"shipping"}
+	accepted.SystemOneRules[3].Input = SystemOneInput{HistoryTurns: 1, Request: new(bool), Render: SystemOneRenderParts}
 	if err := validateSystemOneContracts(accepted); err != nil {
 		t.Fatalf("every field within its limits: %v", err)
 	}

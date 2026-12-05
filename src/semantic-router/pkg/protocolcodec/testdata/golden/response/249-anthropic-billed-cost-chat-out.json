@@ -1,0 +1,29 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "content": "hello",
+        "role": "assistant"
+      }
+    }
+  ],
+  "created": 0,
+  "id": "response_1",
+  "model": "routed-model",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 1,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 10,
+    "prompt_tokens_details": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 8
+    },
+    "total_cost": 0.00003,
+    "total_tokens": 11
+  }
+}
