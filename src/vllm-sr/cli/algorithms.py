@@ -16,7 +16,7 @@ from cli.config_algorithm_forms import REMOVED_ALGORITHM_TYPES
 from cli.config_schema import routing_surface_catalog, surface_types
 
 from .config_contract import QuorumFailurePolicy
-from .models_native import AlgorithmBudget, EscalateAlgorithm
+from .models_native import AlgorithmBudget, EscalateAlgorithm, RuntimeMetrics
 from .models_systemone import MAX_SYSTEMONE_TIMEOUT_MS, SystemOneSelectionConfig
 
 SUPPORTED_ALGORITHM_TYPES = frozenset(surface_types("algorithms"))
@@ -391,6 +391,8 @@ class MultiFactorSelectionConfig(BaseModel):
     """Configuration for the canonical multi_factor selector."""
 
     model_config = ConfigDict(extra="forbid")
+
+    runtime_metrics: RuntimeMetrics | None = None
 
     objective: MultiFactorObjectiveConfig | None = None
     weights: MultiFactorWeightsConfig | None = None
