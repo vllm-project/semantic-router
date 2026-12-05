@@ -1160,6 +1160,8 @@ profiles:
       - e2e/profiles/looper/**
       - e2e/testcases/looper_*.go
       - src/semantic-router/pkg/looper/**
+      - src/semantic-router/pkg/extproc/req_filter_looper*.go
+      - src/semantic-router/pkg/extproc/processor_res_semantic_stream.go
   routing-strategies:
     display_name: Routing Strategies
     owner: e2e
