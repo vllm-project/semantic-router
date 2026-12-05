@@ -148,6 +148,6 @@ or cost claim without such evidence.
 
 ## References
 
-- [Current Semantic Router and Dynamo deployment guide](../installation/k8s/dynamo)
+- [Current Semantic Router and Dynamo deployment guide](../installation/k8s/dynamo.md)
 - [NVIDIA Dynamo documentation](https://docs.nvidia.com/dynamo/latest/)
-- [Semantic Router system overview](../overview/semantic-router-overview)
+- [Semantic Router system overview](../overview/semantic-router-overview.md)

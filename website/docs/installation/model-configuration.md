@@ -35,9 +35,9 @@ name its `provider_model_id`.
 | Private or unlisted model with unique controls | Omit `catalog`; define `reasoning` inline. | Uses the model-local contract you define. |
 | Custom pass-through model | Omit both `catalog` and `reasoning`. | Router does not synthesize reasoning controls. |
 
-See [Catalog-backed models](catalog-backed-models),
-[Custom models](custom-models), and [Reasoning configuration](model-reasoning)
-for each path. [Model configuration patterns](model-configuration-patterns)
+See [Catalog-backed models](./catalog-backed-models.md),
+[Custom models](./custom-models.md), and [Reasoning configuration](./model-reasoning.md)
+for each path. [Model configuration patterns](./model-configuration-patterns.md)
 shows the supported combinations and invalid mixtures.
 
 ## Start with one custom model
@@ -106,7 +106,7 @@ Open **Models → Backend models** and choose **Connect model**. You can then:
 
 The Dashboard edits the same configuration document as YAML. Use one authoring owner for
 a deployment and review the exported YAML before serving it. See
-[Configuration workflows](configuration-workflows).
+[Configuration workflows](./configuration-workflows.md).
 
 The Dashboard never writes a provider key you enter into that document, and
 neither does `vllm-sr config apply`. Saving stores it in an owner-only file
@@ -114,7 +114,7 @@ beside the configuration and sets the backend's `auth.api_key_file`, which the
 Router reads at every load; on Kubernetes it stores the key in the chart's key
 Secret and sets `auth.api_key_env`. Any save also moves a key already written
 inline as `api_key`. See
-[Keys saved from the Dashboard or the management API](security-hardening#keys-saved-from-the-dashboard-or-the-management-api).
+[Keys saved from the Dashboard or the management API](./security-hardening.md#keys-saved-from-the-dashboard-or-the-management-api).
 
 ## Routing capabilities
 
@@ -139,7 +139,7 @@ providers:
 
 A model's `modalities` name the media it reads and writes; a model that
 declares none reads and writes text. A decision's
-[output contract](../tutorials/decision/output) checks them, with its
+[output contract](../tutorials/decision/output.md) checks them, with its
 capabilities, when the configuration loads.
 
 The protocol capability vocabulary is defined by the `llmprotocol` package,
@@ -387,7 +387,7 @@ global:
   `tokenizer.json` files, the kind DeepSeek, Qwen, GLM, MiniMax and gpt-oss
   publish. A `tokenizer.json` also lists the model's added tokens, whose text
   the Router escapes in user and tool text
-  ([Control tokens in user and tool text](protocol-compatibility#control-tokens-in-user-and-tool-text)).
+  ([Control tokens in user and tool text](./protocol-compatibility.md#control-tokens-in-user-and-tool-text)).
 - **Until a tokenizer loads.** While a model's tokenizer downloads, or when
   it cannot load (no Hugging Face access, a gated repo without `HF_TOKEN`, a
   SentencePiece tokenizer), the proxy tokenizer counts for it, with its wider
@@ -416,7 +416,7 @@ global:
   still running, so that the guard stops reading the request, and answers
   `400` with `context_length_exceeded` at once. The message names the widest
   window and the estimated count; see
-  [Routing errors](../api/router#routing-errors). A count in between goes on
+  [Routing errors](../api/router.md#routing-errors). A count in between goes on
   to the backend, which decides; its refusal reaches the client as
   `context_length_exceeded`, and a fallback goes on only to candidates with
   wider windows. When a decision of the recipe compresses context, the
@@ -437,7 +437,7 @@ global:
 
 The token estimate learns a bytes-per-token ratio from the prompt usage
 backends report. That ratio places a request in a recipe's
-[context bands](../tutorials/signal/heuristic/context), and nothing else: it
+[context bands](../tutorials/signal/heuristic/context.md), and nothing else: it
 never refuses a request.
 
 ### Tokenizers without Hugging Face access

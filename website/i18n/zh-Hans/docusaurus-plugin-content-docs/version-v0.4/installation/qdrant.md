@@ -225,7 +225,7 @@ global:
         collection_name: router_replay
 ```
 
-这会启用 Router 范围的回放策略。仅当决策需要覆盖捕获或保留行为时，才添加路由局部 `router_replay` 插件；参见 [路由回放插件](../tutorials/plugin/router-replay)。
+这会启用 Router 范围的回放策略。仅当决策需要覆盖捕获或保留行为时，才添加路由局部 `router_replay` 插件；参见 [路由回放插件](../tutorials/plugin/router-replay.md)。
 
 ### 配置参考
 

@@ -180,10 +180,10 @@ vllm-sr serve --image-pull-policy always
 
 ## Next Steps
 
-- **[Install with Operator](k8s/operator)** - Deploy on Kubernetes or OpenShift with the operator
-- **[Configuration Guide](configuration)** - Advanced routing and signal configuration
-- **[API Documentation](../api/router)** - Complete API reference
-- **[Tutorials](../tutorials/signal/overview)** - Learn by example
+- **[Install with Operator](./k8s/operator.md)** - Deploy on Kubernetes or OpenShift with the operator
+- **[Configuration Guide](./configuration.md)** - Advanced routing and signal configuration
+- **[API Documentation](../api/router.md)** - Complete API reference
+- **[Tutorials](../tutorials/signal/overview.md)** - Learn by example
 
 ## Getting Help
 

@@ -4,7 +4,7 @@
 This note records an earlier release. Since v0.5 the decision model answers
 every signal, embeddings serve recall only, the `classify` and `rerank`
 providers are removed, and `openai_chat` serves only the memory query
-rewrite; see [Migrate to v0.5](../installation/migrate-to-v0-5).
+rewrite; see [Migrate to v0.5](../installation/migrate-to-v0-5.md).
 :::
 
 Every model the Router asks, the models behind its signals, embeddings and

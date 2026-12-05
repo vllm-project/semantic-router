@@ -33,7 +33,7 @@ translation:
 
 ## 何时使用
 
-当决策至少有两个候选模型，并且必须优化质量/延迟/成本/负载权衡时，使用 `multi_factor`。当顺序本身就是策略时使用 `static`；当延迟是唯一选择信号时，只按延迟为 `multi_factor` 加权，见[按延迟选择](./latency-aware)。
+当决策至少有两个候选模型，并且必须优化质量/延迟/成本/负载权衡时，使用 `multi_factor`。当顺序本身就是策略时使用 `static`；当延迟是唯一选择信号时，只按延迟为 `multi_factor` 加权，见[按延迟选择](./latency-aware.md)。
 
 ## 配置
 
@@ -140,7 +140,7 @@ quality:
 - `exclude` 会移除没有合格的精确 effort 证据的候选。
 - `disable_quality` 保留池，但一个缺失候选会禁用整次比较的质量。它从不为单个模型改权重。
 
-内置层级见 [Open Intelligence Index](../../../benchmarking/open-intelligence-index)，运维人员定义的证据见 [Custom evaluations](../../../benchmarking/custom-evaluations)。
+内置层级见 [Open Intelligence Index](../../../benchmarking/open-intelligence-index.md)，运维人员定义的证据见 [Custom evaluations](../../../benchmarking/custom-evaluations.md)。
 
 ## 成本与 SLO
 
@@ -177,7 +177,7 @@ multi_factor:
 
 ## 候选估计 {#candidate-estimates}
 
-`estimates` 针对 SLO 上限内的每个候选，询问决策模型它答对这个请求的可能性有多大、回答会有多长。设计见 [CONCUR 策略路由](../../../proposals/concur-strategy-routing)。
+`estimates` 针对 SLO 上限内的每个候选，询问决策模型它答对这个请求的可能性有多大、回答会有多长。设计见 [CONCUR 策略路由](proposals/concur-strategy-routing.md)。
 
 - **`observe`**：只记录估计，选择结果、分数和目标阶段都不变。
 - **`apply`**（实验性）：目标用估计来选择。由于这些估计是决策模型自己给出、未经校准的回答，Router 会在加载时记录一条警告。

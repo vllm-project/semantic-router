@@ -22,7 +22,7 @@ forwards the request to the chosen backend.
 
 ![Frontend, optional decision engine, model runtime, and Chat backends](/img/architecture/system-one/01-component-composition.svg)
 
-[Component Architecture](component-architecture) covers the protocol path,
+[Component Architecture](./component-architecture.md) covers the protocol path,
 the model runtime's replicas and Engine mode.
 
 ### Data plane
@@ -114,7 +114,7 @@ still execute and authorize tools.
 ## Protocol and deployment boundaries {#protocol-and-deployment-boundaries}
 
 The Router serves its own listeners by default, or integrates with an
-external gateway through ExtProc; [Gateway Modes](../installation/gateway-modes)
+external gateway through ExtProc; [Gateway Modes](../installation/gateway-modes.md)
 compares the two. The same policy runs in Docker, Kubernetes and hybrid
 environments.
 
@@ -131,25 +131,25 @@ agent harness
 
 | Layer | What it owns | Examples |
 | --- | --- | --- |
-| **AI Gateway** | Client ingress, provider translation, credentials, rate limits and traffic policy. | [Agent Router (formerly Envoy AI Gateway)](../installation/k8s/ai-gateway), [LiteLLM](https://docs.litellm.ai/docs/simple_proxy), [agentgateway](../installation/k8s/agentgateway) |
+| **AI Gateway** | Client ingress, provider translation, credentials, rate limits and traffic policy. | [Agent Router (formerly Envoy AI Gateway)](../installation/k8s/ai-gateway.md), [LiteLLM](https://docs.litellm.ai/docs/simple_proxy), [agentgateway](../installation/k8s/agentgateway.md) |
 | **Semantic Router** | The model or model pool for the request's intent and policy, chosen through recipes and decisions. The gateway routes on `x-vsr-route-model`. | vLLM Semantic Router |
-| **Inference Router** | A healthy replica or endpoint inside the selected pool. | [llm-d](../installation/k8s/llm-d), [vLLM Router](https://github.com/vllm-project/router), [AIBrix gateway](../installation/k8s/aibrix) |
+| **Inference Router** | A healthy replica or endpoint inside the selected pool. | [llm-d](../installation/k8s/llm-d.md), [vLLM Router](https://github.com/vllm-project/router), [AIBrix gateway](../installation/k8s/aibrix.md) |
 
-[Kubernetes Gateways](../installation/k8s/gateways) and
-[Inference Platforms](../installation/k8s/inference-platforms) list the
+[Kubernetes Gateways](../installation/k8s/gateways.md) and
+[Inference Platforms](../installation/k8s/inference-platforms.md) list the
 integrations this project maintains.
 
 :::tip Client and backend formats can differ
 A client can call one API while the backend speaks another. See
-[Protocol Compatibility](../installation/protocol-compatibility) for the
+[Protocol Compatibility](../installation/protocol-compatibility.md) for the
 supported pairs.
 :::
 
 ## Next
 
-- [Component Architecture](component-architecture): the frontend, the model
+- [Component Architecture](./component-architecture.md): the frontend, the model
   runtime and Engine mode.
-- [Routing Pipeline](signal-driven-decisions): the policy layers.
-- [Mixture of Models](mom-model-family): virtual models and multi-model
+- [Routing Pipeline](./signal-driven-decisions.md): the policy layers.
+- [Mixture of Models](./mom-model-family.md): virtual models and multi-model
   execution.
 - [Quickstart](../installation/installation.md): run the local stack.

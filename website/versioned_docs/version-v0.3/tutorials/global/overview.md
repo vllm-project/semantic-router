@@ -46,9 +46,9 @@ The latest global docs mirror the main runtime groupings:
 
 | Global area | Examples | Doc |
 |-------------|----------|-----|
-| router and services | `router.config_source`, `router.model_selection`, `services.api`, `services.response_api`, `services.observability`, `services.router_replay` | [API and Observability](./api-and-observability) |
-| stores and integrations | `stores.semantic_cache`, `stores.memory`, `stores.vector_store`, `integrations.tools`, `integrations.looper` | [Stores and Tools](./stores-and-tools) |
-| model catalog and modules | `model_catalog.embeddings`, `model_catalog.external`, `model_catalog.system`, `model_catalog.modules.prompt_guard`, `model_catalog.modules.classifier`, `model_catalog.modules.hallucination_mitigation` | [Safety, Models, and Policy](./safety-models-and-policy) |
+| router and services | `router.config_source`, `router.model_selection`, `services.api`, `services.response_api`, `services.observability`, `services.router_replay` | [API and Observability](./api-and-observability.md) |
+| stores and integrations | `stores.semantic_cache`, `stores.memory`, `stores.vector_store`, `integrations.tools`, `integrations.looper` | [Stores and Tools](./stores-and-tools.md) |
+| model catalog and modules | `model_catalog.embeddings`, `model_catalog.external`, `model_catalog.system`, `model_catalog.modules.prompt_guard`, `model_catalog.modules.classifier`, `model_catalog.modules.hallucination_mitigation` | [Safety, Models, and Policy](./safety-models-and-policy.md) |
 
 Keep these rules in mind:
 

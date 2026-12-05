@@ -10,8 +10,8 @@ status: Implemented
 > The catalog architecture in this record remains current. Its original
 > benchmark set, index weights, coverage threshold, and inventory counts are a
 > historical snapshot and are superseded by
-> [Open Intelligence Architecture](./open-intelligence-index-and-model-arena).
-> Use the [Intelligence Index](../benchmarking/open-intelligence-index) for the
+> [Open Intelligence Architecture](./open-intelligence-index-and-model-arena.md).
+> Use the [Intelligence Index](../benchmarking/open-intelligence-index.md) for the
 > active 1.0 contract.
 
 :::note
@@ -879,7 +879,7 @@ For a missing result, the quality factor is omitted and the remaining available
 factors are renormalized. An operator rating can be represented explicitly as
 `vllm-sr/operator-rating@1.0.0`, but it is not presented as public benchmark
 evidence. The later
-[Open Intelligence Index 1.0 and Unified Model Arena](./open-intelligence-index-and-model-arena)
+[Open Intelligence Index 1.0 and Unified Model Arena](./open-intelligence-index-and-model-arena.md)
 supersedes this document's initial benchmark pool, coverage threshold, and
 no-overall-rank decision.
 
@@ -958,7 +958,7 @@ recommended backend pool.
 ### Benchmark-specific comparisons
 
 This initial implementation did not expose a composite model rank. The later
-[Open Intelligence Index 1.0 and Unified Model Arena](./open-intelligence-index-and-model-arena)
+[Open Intelligence Index 1.0 and Unified Model Arena](./open-intelligence-index-and-model-arena.md)
 adds a complete-case Arena while retaining the benchmark gallery described
 here. The gallery
 shows every admitted benchmark by default. Catalog-owned domain tags narrow the
@@ -1232,6 +1232,6 @@ model-onboarding path.
 - [Humanity's Last Exam](https://agi.safe.ai/)
 - [SWE-bench](https://github.com/SWE-bench/SWE-bench)
 - [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1)
-- [Unified Config Contract v0.3](./unified-config-contract-v0-3)
-- [Multi-Protocol Adapter Architecture](./multi-protocol-adaptor)
-- [sr-bench 1.0](../benchmarking/sr-bench)
+- [Unified Config Contract v0.3](./unified-config-contract-v0-3.md)
+- [Multi-Protocol Adapter Architecture](./multi-protocol-adaptor.md)
+- [sr-bench 1.0](../benchmarking/sr-bench/index.md)

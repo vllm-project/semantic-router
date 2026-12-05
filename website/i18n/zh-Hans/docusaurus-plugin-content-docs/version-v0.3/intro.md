@@ -83,11 +83,11 @@ vLLM Semantic Router 是一个面向 **LLM 路由（LLMRouting）** 与 **Token 
 
 ## 从这里开始
 
-- [**概览**](overview/goals)：项目目标、语义路由概念与集体智能。
-- [**安装**](installation)：部署方式与配置。
-- [**Fleet Simulator**](fleet-sim/overview)：GPU 机群规划、路由策略评估与指南 PDF。
-- [**能力（Capacities）**](tutorials/signal/overview)：信号、投影、决策、插件、算法与全局控制。
-- [**提案（Proposals）**](proposals/unified-config-contract-v0-3)：尚未并入稳定文档集的设计工作。
+- [**概览**](./overview/goals.md)：项目目标、语义路由概念与集体智能。
+- [**安装**](./installation/installation.md)：部署方式与配置。
+- [**Fleet Simulator**](./fleet-sim/overview.md)：GPU 机群规划、路由策略评估与指南 PDF。
+- [**能力（Capacities）**](./tutorials/signal/overview.md)：信号、投影、决策、插件、算法与全局控制。
+- [**提案（Proposals）**](./proposals/unified-config-contract-v0-3.md)：尚未并入稳定文档集的设计工作。
 
 ## 贡献
 

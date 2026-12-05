@@ -21,7 +21,7 @@ Semantic Router 位于 agent harness 与你的模型之间。它对每次模型�
 
 ![前端、可选决策引擎、模型运行时与 Chat 后端](/img/architecture/system-one/01-component-composition.svg)
 
-[组件架构](component-architecture)介绍协议路径、模型运行时的副本和 Engine 模式。
+[组件架构](./component-architecture.md)介绍协议路径、模型运行时的副本和 Engine 模式。
 
 ### 数据面 {#data-plane}
 
@@ -97,7 +97,7 @@ sequenceDiagram
 
 ## 协议与部署边界 {#protocol-and-deployment-boundaries}
 
-Router 默认直接提供 listener，也可以通过 ExtProc 接入外部网关；[网关模式](../installation/gateway-modes)比较了这两种方式。同一套策略可在 Docker、Kubernetes 和混合环境中运行。
+Router 默认直接提供 listener，也可以通过 ExtProc 接入外部网关；[网关模式](../installation/gateway-modes.md)比较了这两种方式。同一套策略可在 Docker、Kubernetes 和混合环境中运行。
 
 Router 负责选择模型，不替代后端的调度器。当 AI 网关也位于入口时，请求依次经过三个路由层：
 
@@ -111,19 +111,19 @@ agent harness
 
 | 层 | 负责什么 | 示例 |
 | --- | --- | --- |
-| **AI Gateway** | 客户端入口、提供方转换、凭据、限流和流量策略。 | [Agent Router（原 Envoy AI Gateway）](../installation/k8s/ai-gateway)、[LiteLLM](https://docs.litellm.ai/docs/simple_proxy)、[agentgateway](../installation/k8s/agentgateway) |
+| **AI Gateway** | 客户端入口、提供方转换、凭据、限流和流量策略。 | [Agent Router（原 Envoy AI Gateway）](../installation/k8s/ai-gateway.md)、[LiteLLM](https://docs.litellm.ai/docs/simple_proxy)、[agentgateway](../installation/k8s/agentgateway.md) |
 | **Semantic Router** | 通过配方和决策，按请求意图和策略选出模型或模型池。网关依据 `x-vsr-route-model` 路由。 | vLLM Semantic Router |
-| **Inference Router** | 在选中的模型池内选择健康的副本或端点。 | [llm-d](../installation/k8s/llm-d)、[vLLM Router](https://github.com/vllm-project/router)、[AIBrix gateway](../installation/k8s/aibrix) |
+| **Inference Router** | 在选中的模型池内选择健康的副本或端点。 | [llm-d](../installation/k8s/llm-d.md)、[vLLM Router](https://github.com/vllm-project/router)、[AIBrix gateway](../installation/k8s/aibrix.md) |
 
-[Kubernetes 网关](../installation/k8s/gateways)和[推理平台](../installation/k8s/inference-platforms)列出了本项目维护的集成。
+[Kubernetes 网关](../installation/k8s/gateways.md)和[推理平台](../installation/k8s/inference-platforms.md)列出了本项目维护的集成。
 
 :::tip 客户端与后端的格式可以不同
-客户端调用的 API 可以与后端使用的不同。支持的组合见[协议兼容性](../installation/protocol-compatibility)。
+客户端调用的 API 可以与后端使用的不同。支持的组合见[协议兼容性](../installation/protocol-compatibility.md)。
 :::
 
 ## 下一步 {#next}
 
-- [组件架构](component-architecture)：前端、模型运行时和 Engine 模式。
-- [路由流水线](signal-driven-decisions)：策略的各个层次。
-- [多模型混合](mom-model-family)：虚拟模型与多模型执行。
+- [组件架构](./component-architecture.md)：前端、模型运行时和 Engine 模式。
+- [路由流水线](./signal-driven-decisions.md)：策略的各个层次。
+- [多模型混合](./mom-model-family.md)：虚拟模型与多模型执行。
 - [快速开始](/docs/installation)：运行本地服务。

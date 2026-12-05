@@ -69,6 +69,6 @@ git commit -s -m "feat: add something"
 
 ## Related Guides
 
-- **[Development Guide](./development)**: Prerequisites, building, running tests
-- **[Documentation Guide](./documentation)**: How to write and translate docs
-- **[Code Style](./code-style)**: Formatting, linting, pre-commit hooks
+- **[Development Guide](./development.md)**: Prerequisites, building, running tests
+- **[Documentation Guide](./documentation.md)**: How to write and translate docs
+- **[Code Style](./code-style.md)**: Formatting, linting, pre-commit hooks

@@ -23,13 +23,13 @@ vllm-sr serve vllm-sr/Decision-1.0-Kai-0.6B --engine --platform cpu
 
 | 模型 | 参数量 | 回答的问题类型 | Span | 输入 | 显存 |
 | --- | --- | --- | --- | --- | --- |
-| [Decision-1.0-Kai-0.6B](./kai-0-6b) | 0.572B | choice, noul, score | — | text | 4 GiB |
-| [Decision-1.0-Lex-0.6B](./lex-0-6b) | 0.572B | choice, noul, score | — | text | 4 GiB |
-| [Decision-1.0-Route-0.6B](./route-0-6b) | 0.572B | choice, noul, score | — | text | 4 GiB |
-| [Decision-1.0-Eos-0.8B](./eos-0-8b) | 0.753B | choice, noul, score | — | text | 4 GiB |
-| [Decision-1.0-Sol-2B](./sol-2b) | 1.88B | choice, noul, score | — | text | 8 GiB |
-| [Decision-1.0-Nox-4B](./nox-4b) | 4.21B | choice, noul, score | — | text | 16 GiB |
-| [Decision-1.0-Lux-9B](./lux-9b) | 7.94B | choice, noul, score | — | text | 24 GiB |
+| [Decision-1.0-Kai-0.6B](model-runtime/supported-models/decision-1/kai-0-6b.md) | 0.572B | choice, noul, score | — | text | 4 GiB |
+| [Decision-1.0-Lex-0.6B](model-runtime/supported-models/decision-1/lex-0-6b.md) | 0.572B | choice, noul, score | — | text | 4 GiB |
+| [Decision-1.0-Route-0.6B](model-runtime/supported-models/decision-1/route-0-6b.md) | 0.572B | choice, noul, score | — | text | 4 GiB |
+| [Decision-1.0-Eos-0.8B](model-runtime/supported-models/decision-1/eos-0-8b.md) | 0.753B | choice, noul, score | — | text | 4 GiB |
+| [Decision-1.0-Sol-2B](model-runtime/supported-models/decision-1/sol-2b.md) | 1.88B | choice, noul, score | — | text | 8 GiB |
+| [Decision-1.0-Nox-4B](model-runtime/supported-models/decision-1/nox-4b.md) | 4.21B | choice, noul, score | — | text | 16 GiB |
+| [Decision-1.0-Lux-9B](model-runtime/supported-models/decision-1/lux-9b.md) | 7.94B | choice, noul, score | — | text | 24 GiB |
 
 <!-- END GENERATED MODEL TABLE -->
 

@@ -89,7 +89,7 @@ for any other rule, one for each response-stage signal among the conditions
 that matched, or among all of them when the rule could not be decided. A
 blocked answer is replaced with a message that names what was found, never
 that a check failed. The refusal is a `400`, as a provider's content filter
-answers and as a [blocking `fast_response`](./fast-response#block-a-request)
+answers and as a [blocking `fast_response`](./fast-response.md#block-a-request)
 refuses a request: Claude Code re-runs its `apiKeyHelper` and retries a `401`
 or `403` up to ten times, and shows a `403` as a failed login.
 
@@ -146,7 +146,7 @@ reaches the client.
 A guard whose rules only `annotate` without `details` or record (`none`)
 keeps true streaming. The client receives the answer as it is generated; the
 guard reads it once the stream ends and records the outcome in
-[Router Replay](./router-replay), but its codes cannot reach
+[Router Replay](./router-replay.md), but its codes cannot reach
 `x-vsr-warnings`, which left with the first token.
 
 Router Replay records the outcomes of a streamed answer with `stream:

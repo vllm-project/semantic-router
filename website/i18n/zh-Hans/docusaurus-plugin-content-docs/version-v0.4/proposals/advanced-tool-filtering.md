@@ -69,6 +69,6 @@ flowchart LR
 
 ## 参考资料 {#references}
 
-- [工具选择插件指南](../tutorials/plugin/tool-selection)
+- [工具选择插件指南](../tutorials/plugin/tool-selection.md)
 - [维护中的 add 模式片段](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/plugin/tool-selection/add-from-database.yaml)
 - [相关议题 #1002](https://github.com/vllm-project/semantic-router/issues/1002)

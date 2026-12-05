@@ -126,5 +126,5 @@ PROJECTION partition balance_intent_partition {
 
 ## 下一步
 
-- 解析出的信号仍需参与加权路由分数时，配合 [Scores](./scores)。
-- 决策应读取命名档位而非原始信号胜者时，使用 [Mappings](./mappings)。
+- 解析出的信号仍需参与加权路由分数时，配合 [Scores](./scores.md)。
+- 决策应读取命名档位而非原始信号胜者时，使用 [Mappings](./mappings.md)。

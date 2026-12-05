@@ -57,7 +57,7 @@ vllm-sr config schema \
 
 `--endpoint` 适用于每个渐进选项。Router 端点是 `GET /api/v1/config/schema`：省略 `view` 返回紧凑索引；使用 `view=section&path=...` 获取紧凑字段目录，添加 `expanded=true` 获取该章节的自包含 schema，使用 `view=surface&kind=...&name=...` 获取一个已注册的路由表面，使用 `view=full` 获取完整 JSON Schema。
 
-控制面板在 `GET /api/router/config/schema` 代理已部署的 Router 契约。如果该 Router 端点不可用，它会回退到控制面板构建中嵌入的 schema，并用 `X-Vllm-Sr-Schema-Source: bundled` 标记响应。**Operate → Platform & Access → Schema Reference** 页面显示此来源，并在已部署契约与捆绑契约不同时发出警告。网站的[配置 Schema 参考](../api/configuration-schema)可视化当前文档发行版，而不声称代表某个部署。
+控制面板在 `GET /api/router/config/schema` 代理已部署的 Router 契约。如果该 Router 端点不可用，它会回退到控制面板构建中嵌入的 schema，并用 `X-Vllm-Sr-Schema-Source: bundled` 标记响应。**Operate → Platform & Access → Schema Reference** 页面显示此来源，并在已部署契约与捆绑契约不同时发出警告。网站的[配置 Schema 参考](../api/configuration-schema.mdx)可视化当前文档发行版，而不声称代表某个部署。
 
 Agent 不需要控制面板。在 Router 上查询 `GET /api/v1` 获取紧凑端点清单，然后用 `GET /openapi.json?path=...&method=...` 请求一项操作；仅在需要完整 API 文档时使用 `GET /openapi.json`。控制面板的 **Router API Docs** 链接是指向同一运行时文档的面向人工的代理。
 

@@ -180,8 +180,8 @@ spec:
 ```
 
 Do not copy arbitrary `providers` or `global` keys directly under `spec.config`;
-they are not CRD fields. See [Kubernetes Operator](k8s/operator) and the
-[SemanticRouter CRD reference](../api/semantic-router-crd).
+they are not CRD fields. See [Kubernetes Operator](./k8s/operator.md) and the
+[SemanticRouter CRD reference](../api/semantic-router-crd.md).
 
 ## Routing DSL
 
@@ -202,4 +202,4 @@ Use canonical YAML as the complete deployment artifact.
 - Preview and validate a complete change before applying it to a live stack.
 
 For management endpoints and concurrency contracts, see the
-[management API reference](../api/apiserver).
+[management API reference](../api/apiserver.md).

@@ -5,7 +5,7 @@
 `automix` is an experimental selector that ranks candidate models by configured
 quality and cost plus internal verification and escalation estimates. It
 returns one model; it is not the sequential
-[`confidence`](../looper/confidence) Looper.
+[`confidence`](../looper/confidence.md) Looper.
 
 This selector is inspired by
 [Automatically Mixing Language Models](https://arxiv.org/abs/2310.12963), but

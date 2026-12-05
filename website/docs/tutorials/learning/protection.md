@@ -78,7 +78,7 @@ diagnostics instead of failing the request. A missing conversation header is
 not a failure: under `scope: conversation` the Router names the conversation by
 how it starts, its first instructions and user message, so each conversation of
 the session keeps its own key. See
-[Session identification](../../api/session-identification#choose-the-identity-you-need).
+[Session identification](../../api/session-identification.md#choose-the-identity-you-need).
 
 ### Agents that delegate to subagents
 
@@ -121,7 +121,7 @@ protection:
   `x-vsr-session-id`, the subagent is keyed as an agent of that session under
   its own child session id, while the main agent keeps the session key.
 
-[Session identification](../../api/session-identification#choose-the-identity-you-need)
+[Session identification](../../api/session-identification.md#choose-the-identity-you-need)
 lists the headers read by default. `identity.headers` replaces them: naming
 `agent` holds agents by that header alone, and an `agent` header your harness
 does not send holds every subagent on the model its parent was given, even
@@ -129,12 +129,12 @@ when a decision routes the subagent's request elsewhere.
 
 These headers were checked with Codex CLI 0.167.0 and 0.166.0, Claude Code
 2.1.325 and OpenCode 1.18.10, configured as the
-[protocol compatibility guide](../../installation/protocol-compatibility)
+[protocol compatibility guide](../../installation/protocol-compatibility.md)
 requires.
 
 To choose a subagent's model and effort by its kind, for example exploration
 subagents on a small model at low effort and reviews on a strong model at high
-effort, route on the [`agent`](../signal/heuristic/agent) signal. It reads the
+effort, route on the [`agent`](../signal/heuristic/agent.md) signal. It reads the
 same agent identity, so protection then holds each subagent on the model its
 first request got.
 
@@ -239,7 +239,7 @@ underpowered:
 - **Not failover.** Rescue needs another eligible proposal and enough
   evidence; it is not immediate backend failover.
 - **After a fallback.** When a decision's
-  [fallback](../../installation/model-configuration#fall-back-to-another-model)
+  [fallback](../../installation/model-configuration.md#fall-back-to-another-model)
   candidate answers in place of the failed model, the key passes to the
   candidate, so the next request is held on the model that answered and holds
   its cache, not sent to the failing model again.

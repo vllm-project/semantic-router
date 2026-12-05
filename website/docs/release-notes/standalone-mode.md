@@ -6,7 +6,7 @@ OpenAI-compatible API from the Router itself. `vllm-sr serve` starts no Envoy
 container by default: the Router container publishes the config's `listeners`,
 answers `/health` and `/ready` on them, and proxies to the model backends. The
 routing decisions, the upstream requests and the responses are the same as
-behind Envoy. See [Gateway Modes](../installation/gateway-modes).
+behind Envoy. See [Gateway Modes](installation/gateway-modes.md).
 
 ## Keep the previous stack
 
@@ -17,7 +17,7 @@ vllm-sr serve --gateway extproc
 `--gateway extproc` starts the Envoy container in front of the Router exactly
 as earlier releases did, with the same Envoy configuration. Choose it for Envoy
 features the standalone Router does not have yet, such as token-bucket rate
-limiting, mTLS, JWT or OIDC, or advanced route matching. The published [comparison](../proposals/standalone-mode#results) measured a
+limiting, mTLS, JWT or OIDC, or advanced route matching. The published [comparison](proposals/standalone-mode.md#results) measured a
 specific synthetic workload and CPU allocation. It does not establish a
 throughput advantage for every model, plugin or concurrency level; validate
 the gateway choice with your own workload.
@@ -75,7 +75,7 @@ the gateway choice with your own workload.
   rejected change leaves the active version serving and reports why. The last
   ten activations survive a restart, and `POST /api/v1/config/rollback`
   activates a recorded version as a new one. See
-  [Configuration Management](../installation/configuration-management).
+  [Configuration Management](installation/configuration-management.md).
 
 ## Kubernetes runs standalone too
 
@@ -146,7 +146,7 @@ needs a root `vllm-sr serve`:
   `vllm-sr serve`, so a non-root CLI reads the active package and recovers an
   interrupted activation. A store an earlier Dashboard wrote needs sharing
   once; `vllm-sr serve` prints the command. See
-  [Security Hardening](../installation/security-hardening#recipe-store-permissions).
+  [Security Hardening](installation/security-hardening.md#recipe-store-permissions).
 
 ## Engine mode uses the same instance frontend
 
@@ -218,7 +218,7 @@ These apply with `--gateway extproc` and behind a gateway integration:
 - **Fleet Simulator (`vllm-sr-sim`):** its package, its image, its PyPI and
   release jobs, its make targets and its documentation. Installed copies keep
   working; the v0.3 documentation still describes them.
-  [Upgrade and Rollback](../installation/upgrade-rollback) shows how to remove
+  [Upgrade and Rollback](installation/upgrade-rollback.md) shows how to remove
   the sidecar container an earlier `vllm-sr serve` started.
 - **OpenClaw:** the agent integration is gone from the CLI, the Dashboard and
   the Helm chart's documented variables. That covers the Dashboard's OpenClaw

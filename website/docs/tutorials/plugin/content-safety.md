@@ -50,7 +50,7 @@ plugins:
 
 This is a composition example, not a `content_safety` plugin type. The
 `system_prompt` adds request-side guidance, `header_mutation` adds a policy
-label, and the [`response_guard`](./response-guard) annotates a generated
+label, and the [`response_guard`](./response-guard.md) annotates a generated
 response that the jailbreak rule `unsafe_completion`, declared with
 `stage: response`, flags. The bundle runs no request-side content check, and
 the header is not proof that content is safe. Calibrate the

@@ -23,14 +23,14 @@ vllm-sr serve vllm-sr/d3-edge -e --platform rocm
 
 | 模型 | 参数量 | 回答的问题类型 | Span | 输入 | 显存 |
 | --- | --- | --- | --- | --- | --- |
-| [d3-edge](./d3-edge) | 0.595B | choice, noul, score | — | text, image, video | 4 GiB |
-| [d3-lite](./d3-lite) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
-| [d3-nano](./d3-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
-| [d3-mini](./d3-mini) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
-| [d3-flash](./d3-flash) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
-| [d3](./d3) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
-| [d3-turbo](./d3-turbo) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
-| [d3-ultra](./d3-ultra) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
+| [d3-edge](model-runtime/supported-models/decision-3/d3-edge.md) | 0.595B | choice, noul, score | — | text, image, video | 4 GiB |
+| [d3-lite](model-runtime/supported-models/decision-3/d3-lite.md) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
+| [d3-nano](model-runtime/supported-models/decision-3/d3-nano.md) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
+| [d3-mini](model-runtime/supported-models/decision-3/d3-mini.md) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
+| [d3-flash](model-runtime/supported-models/decision-3/d3-flash.md) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
+| [d3](model-runtime/supported-models/decision-3/d3.md) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
+| [d3-turbo](model-runtime/supported-models/decision-3/d3-turbo.md) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
+| [d3-ultra](model-runtime/supported-models/decision-3/d3-ultra.md) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
 
 <!-- END GENERATED MODEL TABLE -->
 

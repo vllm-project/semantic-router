@@ -239,7 +239,7 @@ rule set itself and this page.
 
 An `OR` rule of literal keywords or `method: regex`, without `fuzzy_match`,
 `count` or `density`, says where each match is, so the
-[masking plugin](../../plugin/masking#masking-your-own-rules) can hide what
+[masking plugin](../../plugin/masking.md#masking-your-own-rules) can hide what
 it finds before the request reaches the provider. Name it in the plugin's
 `rules` as `{type: keyword, name: <rule>}`.
 

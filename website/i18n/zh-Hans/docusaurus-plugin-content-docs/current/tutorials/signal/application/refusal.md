@@ -10,7 +10,7 @@ translation:
 
 ## 概述 {#overview}
 
-`refusal` 询问决策模型，模型的答案是否拒绝了请求。它在响应阶段提出 `refusal` [预设](../../../system-one/reference/presets#preset-catalog)问题：“Did the assistant refuse?”，选项为 `compliance` 和 `refusal`。它读取答案，所以拒答规则只在模型回答之后才存在：由响应插件读取，决策的规则永远不读取它。
+`refusal` 询问决策模型，模型的答案是否拒绝了请求。它在响应阶段提出 `refusal` [预设](../../../system-one/reference/presets.md#preset-catalog)问题：“Did the assistant refuse?”，选项为 `compliance` 和 `refusal`。它读取答案，所以拒答规则只在模型回答之后才存在：由响应插件读取，决策的规则永远不读取它。
 
 ## 主要优势 {#key-advantages}
 
@@ -20,13 +20,13 @@ translation:
 
 ## 解决什么问题？ {#what-problem-does-it-solve}
 
-即使请求路由正确，拒绝一个正常请求的答案也是失败的答案。`refusal` 给这种结果命名，让响应插件可以据此行动。[`escalate`](../../algorithm/looper/escalate) 提出同一个问题，以便在候选拒答时转向下一个（`accept.refusal: false`）。
+即使请求路由正确，拒绝一个正常请求的答案也是失败的答案。`refusal` 给这种结果命名，让响应插件可以据此行动。[`escalate`](../../algorithm/looper/escalate.md) 提出同一个问题，以便在候选拒答时转向下一个（`accept.refusal: false`）。
 
 ## 何时使用 {#when-to-use}
 
 在以下情况使用 `refusal`：
 
-- [`response_guard`](../../plugin/response-guard) 应对拒绝请求的答案加注说明或拦截；
+- [`response_guard`](../../plugin/response-guard.md) 应对拒绝请求的答案加注说明或拦截；
 - 你要统计某条路由的模型拒答的频率。
 
 ## 配置 {#configuration}

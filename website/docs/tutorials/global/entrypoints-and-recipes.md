@@ -115,7 +115,7 @@ include `x-vsr-selected-recipe`, so operators can confirm which policy handled
 a request without exposing the backend selection contract to the client.
 
 For the connection, protocol, and session setup, see
-[Connect an agent harness](../../installation/agent-harness).
+[Connect an agent harness](../../installation/agent-harness.md).
 
 ## Limits for agent clients
 
@@ -199,7 +199,7 @@ required input such as images:
   rejects a request, and the backend checks the real length.
 - **The Router's count.** A request whose bytes could exceed a window is
   counted with each model's
-  [tokenizer](../../installation/model-configuration#check-prompts-against-the-context-window).
+  [tokenizer](../../installation/model-configuration.md#check-prompts-against-the-context-window).
   A request whose count is beyond the band of every window it can reach (3%
   with a model's own tokenizer, 30% with the proxy) is rejected with `400`
   `context_length_exceeded` as soon as it is counted, which runs beside the
@@ -208,11 +208,11 @@ required input such as images:
 - **Output limits are not checked** by default, so a request for 16,384 output
   tokens can still reach `local-coder`.
 
-With [`candidate_requirements`](../../installation/configuration#recipe-candidate-requirements)
+With [`candidate_requirements`](../../installation/configuration.md#recipe-candidate-requirements)
 on the recipe, the Router also checks output limits and tool, reasoning and
 structured-output declarations before scoring. A request that fits none of the
 candidates is rejected before dispatch; see
-[Request budget errors](../../api/router#request-budget-errors).
+[Request budget errors](../../api/router.md#request-budget-errors).
 
 :::tip
 A client configured with the intersection keeps every candidate available to
@@ -228,9 +228,9 @@ needs no extra configuration.
 
 Continue with:
 
-- [Entrypoints](entrypoints) for naming, request resolution, discovery, and
+- [Entrypoints](./entrypoints.md) for naming, request resolution, discovery, and
   validation rules.
-- [Recipes](recipes) for policy isolation, shared infrastructure, lifecycle
+- [Recipes](./recipes.md) for policy isolation, shared infrastructure, lifecycle
   APIs, and limitations.
-- [Models, Entrypoints, and Serving](models-entrypoints-serving) for the
+- [Models, Entrypoints, and Serving](./models-entrypoints-serving.md) for the
   end-to-end catalog, CLI, backend binding, serving, and operations workflow.

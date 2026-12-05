@@ -329,7 +329,7 @@ signals:
 - `include_history`：分析全部对话——多轮对比检测必需
 - `jailbreak_patterns` / `benign_patterns`：对比式 KB 的示例短语（仅对比式）
 
-> BERT 方法需要 `prompt_guard`。对比式使用全局嵌入模型。参见 [Jailbreak](../tutorials/signal/learned/jailbreak)。
+> BERT 方法需要 `prompt_guard`。对比式使用全局嵌入模型。参见 [Jailbreak](../tutorials/signal/learned/jailbreak.md)。
 
 ### 13. PII 信号
 
@@ -359,7 +359,7 @@ signals:
 - `pii_types_allowed`：**允许**的 PII 类型（不拦截）。为空则所有检测到的类型都会触发信号
 - `include_history`：为 `true` 时分析全部对话消息
 
-> 需要学习型 PII 检测器配置。参见 [PII](../tutorials/signal/learned/pii)。
+> 需要学习型 PII 检测器配置。参见 [PII](../tutorials/signal/learned/pii.md)。
 
 ## 信号如何组合
 
@@ -540,8 +540,8 @@ selected_model: "qwen-math"
 
 ## 下一步
 
-- [配置指南](../installation/configuration) — 配置信号与决策
-- [信号概览](../tutorials/signal/overview) — 信号目录
-- [启发式信号](../tutorials/signal/overview#heuristic-signals) — 从关键词、authz、context、language、structure 开始
-- [学习型信号](../tutorials/signal/overview#learned-signals) — 领域、嵌入、模态、安全与反馈分类器
-- [决策概览](../tutorials/decision/overview) — 信号如何映射为路由决策
+- [配置指南](../installation/configuration.md) — 配置信号与决策
+- [信号概览](../tutorials/signal/overview.md) — 信号目录
+- [启发式信号](../tutorials/signal/overview.md#heuristic-signals) — 从关键词、authz、context、language、structure 开始
+- [学习型信号](../tutorials/signal/overview.md#learned-signals) — 领域、嵌入、模态、安全与反馈分类器
+- [决策概览](../tutorials/decision/overview.md) — 信号如何映射为路由决策

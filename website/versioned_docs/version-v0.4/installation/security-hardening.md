@@ -67,7 +67,7 @@ The Dashboard service can retrieve complete records, then removes captured
 bodies and tool payloads for users who do not have configuration-write access.
 It does not receive permission to reveal stored secret values.
 
-See the [management API reference](../api/apiserver) for endpoints and response
+See the [management API reference](../api/apiserver.md) for endpoints and response
 contracts.
 
 ## Keep credentials out of configuration
@@ -110,7 +110,7 @@ For code/agent evaluation, use an independently prepared worker host and set
 `SR_BENCH_URL` to an authenticated origin reachable by the Dashboard. The
 standalone service binds loopback by default and requires a service token for
 non-loopback binding. Keep its source, sandbox and model credentials confined to
-that host. See [sr-bench 1.0](../benchmarking/sr-bench) for setup and limits.
+that host. See [sr-bench 1.0](../benchmarking/sr-bench/index.md) for setup and limits.
 
 ## Secure the local stack's storage credentials
 
@@ -255,7 +255,7 @@ For every enabled store:
 - test behavior when the store is unavailable.
 
 Recipe Model Cards describe the checked-in replay and cache behavior for each
-maintained recipe. See [Data and Storage](storage-overview) for deployment
+maintained recipe. See [Data and Storage](./storage-overview.md) for deployment
 guides.
 
 ## Limit container-runtime access

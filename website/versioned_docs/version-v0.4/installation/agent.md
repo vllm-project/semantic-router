@@ -82,10 +82,10 @@ agent must discover both rather than infer one from the other.
   authority for its installed version.
 
 For deeper configuration work, continue with the
-[configuration contract](configuration-contract) and
-[configuration workflows](configuration-workflows). For model and
+[configuration contract](./configuration-contract.md) and
+[configuration workflows](./configuration-workflows.md). For model and
 Mixture-of-Models evaluation, use the
-[agent evaluation loop](../benchmarking/agent-evaluation-loop).
+[agent evaluation loop](../benchmarking/agent-evaluation-loop.md).
 
 ## Maintaining the Skill
 

@@ -735,8 +735,8 @@ P1 添加默认关闭的 Kubernetes 部署和监视/operator BackendSource、多
 
 ## 与现有提案的关系 {#relationship-to-existing-proposals}
 
-- [Production Stack 集成](./production-stack-integration)：边界成立——网关进程拥有传输和物理后端流量；引擎拥有入口点、信号、决策、逻辑模型选择和配方范围插件。共享引擎使该拆分具体化：语义选择是传输中立的；只有网关组合拥有套接字。
-- [多协议适配器架构](./multi-protocol-adaptor)：两个适配器消费同一中立编解码器；没有第二套协议层。
+- [Production Stack 集成](./production-stack-integration.md)：边界成立——网关进程拥有传输和物理后端流量；引擎拥有入口点、信号、决策、逻辑模型选择和配方范围插件。共享引擎使该拆分具体化：语义选择是传输中立的；只有网关组合拥有套接字。
+- [多协议适配器架构](./multi-protocol-adaptor.md)：两个适配器消费同一中立编解码器；没有第二套协议层。
 
 ## 验收标准 {#acceptance-criteria}
 
@@ -834,6 +834,6 @@ SSE 事件解码一次为中立事件，运行 `stream_event_safe` 策略，编�
 
 ## 参考资料 {#references}
 
-- [多协议适配器架构](./multi-protocol-adaptor) - 两个适配器复用的中立协议模型。
-- [Production Stack 集成](./production-stack-integration) - 独立网关保持的职责边界。
+- [多协议适配器架构](./multi-protocol-adaptor.md) - 两个适配器复用的中立协议模型。
+- [Production Stack 集成](./production-stack-integration.md) - 独立网关保持的职责边界。
 - Epic [#1138](https://github.com/vllm-project/semantic-router/issues/1138) - 适配器契约要求。

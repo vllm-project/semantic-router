@@ -35,7 +35,7 @@ translation:
 
 `automix` 在请求发送前选定一个模型，不会先生成、再核验、再升级到更大的模型。
 
-如需请求期间的生成、置信度核验（包括 AutoMix 式的蕴含核验）以及跨模型升级，请使用 [`confidence`](../looper/confidence) 算法。
+如需请求期间的生成、置信度核验（包括 AutoMix 式的蕴含核验）以及跨模型升级，请使用 [`confidence`](../looper/confidence.md) 算法。
 
 ## 已知限制
 

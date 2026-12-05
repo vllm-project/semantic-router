@@ -51,7 +51,7 @@ MoM 模型池可以包含 MoE 模型；它们的内部设计不影响 Router 如
 | **虚拟模型** | `vllm-sr/mom-v1-blend` | 为客户端提供代表某个配方的稳定名字。 |
 | **Router 系统模型** | 决策模型（默认为 vela3-fast）和嵌入模型 | 服务 Router 自身：决策模型回答路由问题，嵌入模型为缓存和记忆提供召回。 |
 
-Router 在内置[模型运行时](../model-runtime/overview)上运行这些系统模型。[System One](../system-one/overview) 介绍决策模型及其回答的问题。
+Router 在内置[模型运行时](../model-runtime/get-started/overview.md)上运行这些系统模型。[System One](../system-one/get-started/overview.md) 介绍决策模型及其回答的问题。
 
 ## 执行模式 {#execution-patterns}
 
@@ -60,11 +60,11 @@ Router 在内置[模型运行时](../model-runtime/overview)上运行这些系�
 | 模式 | 过程 | 适用于 | 算法 |
 | --- | --- | --- | --- |
 | **选择一个模型** | 选择器选出一个候选，只调用一次。 | 大多数流量 | `static`、`random`、`multi_factor`、`systemone` |
-| **逐级升级** | 先用高效模型，检查答案，只有检查不通过时才升级。 | 答案可检查时，降低平均成本 | [`escalate`](../tutorials/algorithm/looper/escalate) |
+| **逐级升级** | 先用高效模型，检查答案，只有检查不通过时才升级。 | 答案可检查时，降低平均成本 | [`escalate`](../tutorials/algorithm/looper/escalate.md) |
 | **编排** | 多个模型回答、比较或分步协作，最终返回一条响应。 | 选定的高精度任务 | `fusion`、`remom`、`ratings`、`workflows` |
 
 :::tip 从简单开始
-逐级升级和编排会增加调用次数、延迟和 token。只在实测收益值得这些成本的请求上使用它们，其余请求选择一个模型即可。[算法](../tutorials/algorithm/overview)对它们做了比较。
+逐级升级和编排会增加调用次数、延迟和 token。只在实测收益值得这些成本的请求上使用它们，其余请求选择一个模型即可。[算法](../tutorials/algorithm/overview.md)对它们做了比较。
 :::
 
 ## 发布虚拟模型 {#publish-a-virtual-model}
@@ -100,7 +100,7 @@ recipes:
 
 对每个请求，Router 评估配方的信号、匹配一个决策，并剔除缺少所需能力或上下文不足的候选。随后，公开模型名解析为选中的提供方模型。
 
-完整 schema 和隔离规则见[入口与配方](../tutorials/global/entrypoints-and-recipes)。
+完整 schema 和隔离规则见[入口与配方](../tutorials/global/entrypoints-and-recipes.md)。
 
 ## MoM V1 {#mom-v1}
 
@@ -189,7 +189,7 @@ MoM V1 是内置的五个配方，每个对应一个目标。你连接自己的�
 - `sensitive` 处理个人标识、机密材料、伤害风险或个人建议请求。
 - `private` 处理其他所有请求。
 
-Vault 的每条路径都禁用客户端工具和工具历史、记忆、响应缓存、学习自适应以及新的 Responses 对象写入。回放采集单独配置，默认开启，详见 [Router Replay](../tutorials/plugin/router-replay)。
+Vault 的每条路径都禁用客户端工具和工具历史、记忆、响应缓存、学习自适应以及新的 Responses 对象写入。回放采集单独配置，默认开启，详见 [Router Replay](../tutorials/plugin/router-replay.md)。
 
 Vault 失败时关闭。若某项判断未得到回答，或输入超出决策模型的扫描预算，请求会得到 HTTP 503，且不调用任何后端。
 
@@ -231,7 +231,7 @@ Vault 失败时关闭。若某项判断未得到回答，或输入超出决策�
 
 ## 下一步 {#next}
 
-- [模型、入口与服务](../tutorials/global/models-entrypoints-serving)：用 CLI 连接后端并发布入口。
-- [路由流水线](signal-driven-decisions)：信号、决策和算法如何组合。
-- [使用场景](use-cases)：适用于云、数据中心、边缘和企业模型池的模式。
-- [算法](../tutorials/algorithm/overview)：所有选择器和执行器。
+- [模型、入口与服务](../tutorials/global/models-entrypoints-serving.md)：用 CLI 连接后端并发布入口。
+- [路由流水线](./signal-driven-decisions.md)：信号、决策和算法如何组合。
+- [使用场景](./use-cases.md)：适用于云、数据中心、边缘和企业模型池的模式。
+- [算法](../tutorials/algorithm/overview.md)：所有选择器和执行器。

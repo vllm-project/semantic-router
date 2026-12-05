@@ -4,7 +4,7 @@
 
 `modality` reads which output the request asks for: text, an image, text with an image, speech, audio or video.
 It asks the `modality`
-[preset](../../../system-one/reference/presets#preset-catalog), "What kind of output
+[preset](../../../system-one/reference/presets.md#preset-catalog), "What kind of output
 does this request ask for?", over eight options: `text`, `image`,
 `text_image`, `image_edit`, `speech`, `audio`, `video` and `video_edit`.
 
@@ -62,12 +62,12 @@ recipes:
 The signal only routes. A decision that answers with a generated output
 declares it in its `output` contract, as `image` does above, and every model
 it names must declare the capabilities that output needs (`image_generation`
-on `image-model` here); [Output](../../decision/output) covers the contract.
+on `image-model` here); [Output](../../decision/output.md) covers the contract.
 A Responses API client then receives the generated image. An Images API
 client (`POST /v1/images/generations`) is routed on its prompt and must reach
 such a decision, or it is refused with `image_route_required` before any
 model is called. Combine the edit labels, `image_edit` and `video_edit`, with
-an [`input_modality`](../heuristic/input-modality) condition that confirms
+an [`input_modality`](../heuristic/input-modality.md) condition that confirms
 the request carries the medium to edit; this release refuses edit outputs at
 load with `output_not_executable`.
 
@@ -75,7 +75,7 @@ load with `output_not_executable`.
 
 The decision model answers every modality rule, unless the `modality`
 binding or the rule's `deployment` names another; see
-[Choose a deployment](../../../system-one/deploy/deployments). vela3-fast and the
+[Choose a deployment](../../../system-one/deploy/deployments.md). vela3-fast and the
 Vela 3.0 d3 sizes were trained on three of the options, `text`, `image` and
 `text_image` (asked in the trained form as `AR`, `DIFFUSION` and `BOTH`, and
 mapped back); a question that needs another option is asked zero-shot. It

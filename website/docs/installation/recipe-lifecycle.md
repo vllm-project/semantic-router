@@ -11,9 +11,9 @@ compare-and-swap it into the live configuration. This page covers the command
 lifecycle.
 
 - **What a recipe is,** and how recipes relate to entrypoints and models:
-  [Recipes](../tutorials/global/recipes).
+  [Recipes](../tutorials/global/recipes.md).
 - **How the CLI fits** the other configuration interfaces:
-  [Configuration Workflows](./configuration-workflows).
+  [Configuration Workflows](./configuration-workflows.md).
 
 The recipe commands that operate on the live configuration talk to the Router management API and share the same connection options:
 

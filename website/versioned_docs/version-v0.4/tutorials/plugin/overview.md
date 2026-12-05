@@ -51,23 +51,23 @@ routing:
 
 | Type | Goal | Shared dependency | Guide |
 |---|---|---|---|
-| `fast_response` | Return a configured response without calling a model | None | [Fast Response](./fast-response) |
-| `system_prompt` | Insert, replace, or append route-specific instructions | None | [System Prompt](./system-prompt) |
-| `header_mutation` | Add, update, or delete downstream headers | None | [Header Mutation](./header-mutation) |
-| `request_params` | Enforce request parameter limits | None | [Request Parameters](./request-params) |
-| `tools` | Allow, block, filter, or remove tools and tool history | Optional global tool catalog | [Tools](./tools) |
-| `tool_selection` | Add tools from a catalog or filter caller tools semantically | Embedding runtime; tool database for `add` mode | [Tool Selection](./tool-selection) |
-| `context_compression` | Reduce large provider-bound tool output or history | Optional embedding runtime and recovery store | [Context Compression](./context-compression) |
-| `response_cache` | Reuse compatible prior responses | `global.stores.response_cache` | [Response Cache](./response-cache) |
-| `prompt_cache` | Insert Anthropic prompt-cache breakpoints on instructions and tools | None | [Prompt Cache](./prompt-cache) |
-| `memory` | Retrieve and optionally store conversational memory | `global.stores.memory` | [Memory](./memory) |
-| `rag` | Retrieve documents before generation | Configured RAG/vector backend | [RAG](./rag) |
-| `router_replay` | Override replay capture for one route | `global.services.router_replay` | [Router Replay](./router-replay) |
-| `shadow_dispatch` | Observe a secondary model on sampled traffic without touching the live response | Replay record for outcome capture (`router_replay`) | [Shadow Dispatch](./shadow-dispatch) |
-| `hallucination` | Inspect factual support in a response | Hallucination/NLI modules as configured | [Hallucination](./hallucination) |
-| `response_jailbreak` | Screen a generated response for jailbreak content | Prompt-guard runtime | [Response Jailbreak](./response-jailbreak) |
+| `fast_response` | Return a configured response without calling a model | None | [Fast Response](./fast-response.md) |
+| `system_prompt` | Insert, replace, or append route-specific instructions | None | [System Prompt](./system-prompt.md) |
+| `header_mutation` | Add, update, or delete downstream headers | None | [Header Mutation](./header-mutation.md) |
+| `request_params` | Enforce request parameter limits | None | [Request Parameters](./request-params.md) |
+| `tools` | Allow, block, filter, or remove tools and tool history | Optional global tool catalog | [Tools](./tools.md) |
+| `tool_selection` | Add tools from a catalog or filter caller tools semantically | Embedding runtime; tool database for `add` mode | [Tool Selection](./tool-selection.md) |
+| `context_compression` | Reduce large provider-bound tool output or history | Optional embedding runtime and recovery store | [Context Compression](./context-compression.md) |
+| `response_cache` | Reuse compatible prior responses | `global.stores.response_cache` | [Response Cache](./response-cache.md) |
+| `prompt_cache` | Insert Anthropic prompt-cache breakpoints on instructions and tools | None | [Prompt Cache](./prompt-cache.md) |
+| `memory` | Retrieve and optionally store conversational memory | `global.stores.memory` | [Memory](./memory.md) |
+| `rag` | Retrieve documents before generation | Configured RAG/vector backend | [RAG](./rag.md) |
+| `router_replay` | Override replay capture for one route | `global.services.router_replay` | [Router Replay](./router-replay.md) |
+| `shadow_dispatch` | Observe a secondary model on sampled traffic without touching the live response | Replay record for outcome capture (`router_replay`) | [Shadow Dispatch](./shadow-dispatch.md) |
+| `hallucination` | Inspect factual support in a response | Hallucination/NLI modules as configured | [Hallucination](./hallucination.md) |
+| `response_jailbreak` | Screen a generated response for jailbreak content | Prompt-guard runtime | [Response Jailbreak](./response-jailbreak.md) |
 
-[Content Safety](./content-safety) bundles three supported
+[Content Safety](./content-safety.md) bundles three supported
 plugins, not an additional plugin type.
 
 ## Operational Boundaries

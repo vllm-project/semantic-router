@@ -69,7 +69,7 @@ git commit -s -m "feat: add something"
 
 ## 相关指南
 
-- **[开发指南](./development)**：环境要求、构建、运行测试
-- **[文档指南](./documentation)**：如何编写和翻译文档
-- **[AI 翻译指南](./translation-guide)**：AI 翻译 Prompt 和术语表
-- **[代码规范](./code-style)**：格式化、lint、pre-commit hooks
+- **[开发指南](./development.md)**：环境要求、构建、运行测试
+- **[文档指南](./documentation.md)**：如何编写和翻译文档
+- **[AI 翻译指南](./translation-guide.md)**：AI 翻译 Prompt 和术语表
+- **[代码规范](./code-style.md)**：格式化、lint、pre-commit hooks

@@ -66,12 +66,12 @@ vllm-sr config validate --config config.yaml
 
 上游示例为其当前 AIBrix 版本提供完整集成。若改编而非原样使用该示例：
 
-- 按[配置工作流](../configuration-workflows#helm) 用 `configOverride` 部署 Router 配置；
+- 按[配置工作流](../configuration-workflows.md#helm) 用 `configOverride` 部署 Router 配置；
 - 将提供商凭证放在 Kubernetes Secrets 中；
 - 保留网关期望的 ExtProc 处理模式；以及
 - 同时更新 Router 提供商和 Gateway 后端。
 
-对于大型请求体或立即流式响应，更改处理模式前请先阅读 [Streamed ExtProc](streamed-extproc)。
+对于大型请求体或立即流式响应，更改处理模式前请先阅读 [Streamed ExtProc](./streamed-extproc.md)。
 
 ## 4. 验证集成
 
@@ -80,7 +80,7 @@ vllm-sr config validate --config config.yaml
 3. 检查 Router 选择头。
 4. 确认所选的 AIBrix 模型和正在服务的副本。
 
-通用检查见[测试 Kubernetes Gateway 部署](gateway-testing)。正确的路由决策与成功的生成是分开的信号；两者都要测。
+通用检查见[测试 Kubernetes Gateway 部署](./gateway-testing.md)。正确的路由决策与成功的生成是分开的信号；两者都要测。
 
 ## 清理
 

@@ -41,59 +41,59 @@ rest. A model without spans can still be the decision model: bind `pii` and
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
-| [d3-edge](./decision-3/d3-edge) | 0.595B | choice, noul, score | — | text, image, video | 4 GiB |
-| [d3-lite](./decision-3/d3-lite) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
-| [d3-nano](./decision-3/d3-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
-| [d3-mini](./decision-3/d3-mini) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
-| [d3-flash](./decision-3/d3-flash) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
-| [d3](./decision-3/d3) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
-| [d3-turbo](./decision-3/d3-turbo) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
-| [d3-ultra](./decision-3/d3-ultra) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
+| [d3-edge](model-runtime/supported-models/decision-3/d3-edge.md) | 0.595B | choice, noul, score | — | text, image, video | 4 GiB |
+| [d3-lite](model-runtime/supported-models/decision-3/d3-lite.md) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
+| [d3-nano](model-runtime/supported-models/decision-3/d3-nano.md) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
+| [d3-mini](model-runtime/supported-models/decision-3/d3-mini.md) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
+| [d3-flash](model-runtime/supported-models/decision-3/d3-flash.md) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
+| [d3](model-runtime/supported-models/decision-3/d3.md) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
+| [d3-turbo](model-runtime/supported-models/decision-3/d3-turbo.md) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
+| [d3-ultra](model-runtime/supported-models/decision-3/d3-ultra.md) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |
 
 ### Decision 2.0
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
-| [Decision-2.0-Kai-0.6B](./decision-2/kai-0-6b) | 0.597B | choice, noul, score | — | text | 4 GiB |
-| [Decision-2.0-Eos-0.8B](./decision-2/eos-0-8b) | 0.753B | choice, noul, score | — | text | 4 GiB |
-| [Decision-2.0-Sol-2B](./decision-2/sol-2b) | 1.88B | choice, noul, score | — | text | 8 GiB |
-| [Decision-2.0-Nox-4B](./decision-2/nox-4b) | 4.21B | choice, noul, score | — | text | 16 GiB |
-| [Decision-2.0-Lux-9B](./decision-2/lux-9b) | 7.94B | choice, noul, score | — | text | 24 GiB |
-| [Decision-2.0-Vega-27B](./decision-2/vega-27b) | 29.4B | choice, noul, score | — | text | 72 GiB |
+| [Decision-2.0-Kai-0.6B](model-runtime/supported-models/decision-2/kai-0-6b.md) | 0.597B | choice, noul, score | — | text | 4 GiB |
+| [Decision-2.0-Eos-0.8B](model-runtime/supported-models/decision-2/eos-0-8b.md) | 0.753B | choice, noul, score | — | text | 4 GiB |
+| [Decision-2.0-Sol-2B](model-runtime/supported-models/decision-2/sol-2b.md) | 1.88B | choice, noul, score | — | text | 8 GiB |
+| [Decision-2.0-Nox-4B](model-runtime/supported-models/decision-2/nox-4b.md) | 4.21B | choice, noul, score | — | text | 16 GiB |
+| [Decision-2.0-Lux-9B](model-runtime/supported-models/decision-2/lux-9b.md) | 7.94B | choice, noul, score | — | text | 24 GiB |
+| [Decision-2.0-Vega-27B](model-runtime/supported-models/decision-2/vega-27b.md) | 29.4B | choice, noul, score | — | text | 72 GiB |
 
 ### Decision 1.0
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
-| [Decision-1.0-Kai-0.6B](./decision-1/kai-0-6b) | 0.572B | choice, noul, score | — | text | 4 GiB |
-| [Decision-1.0-Lex-0.6B](./decision-1/lex-0-6b) | 0.572B | choice, noul, score | — | text | 4 GiB |
-| [Decision-1.0-Route-0.6B](./decision-1/route-0-6b) | 0.572B | choice, noul, score | — | text | 4 GiB |
-| [Decision-1.0-Eos-0.8B](./decision-1/eos-0-8b) | 0.753B | choice, noul, score | — | text | 4 GiB |
-| [Decision-1.0-Sol-2B](./decision-1/sol-2b) | 1.88B | choice, noul, score | — | text | 8 GiB |
-| [Decision-1.0-Nox-4B](./decision-1/nox-4b) | 4.21B | choice, noul, score | — | text | 16 GiB |
-| [Decision-1.0-Lux-9B](./decision-1/lux-9b) | 7.94B | choice, noul, score | — | text | 24 GiB |
+| [Decision-1.0-Kai-0.6B](model-runtime/supported-models/decision-1/kai-0-6b.md) | 0.572B | choice, noul, score | — | text | 4 GiB |
+| [Decision-1.0-Lex-0.6B](model-runtime/supported-models/decision-1/lex-0-6b.md) | 0.572B | choice, noul, score | — | text | 4 GiB |
+| [Decision-1.0-Route-0.6B](model-runtime/supported-models/decision-1/route-0-6b.md) | 0.572B | choice, noul, score | — | text | 4 GiB |
+| [Decision-1.0-Eos-0.8B](model-runtime/supported-models/decision-1/eos-0-8b.md) | 0.753B | choice, noul, score | — | text | 4 GiB |
+| [Decision-1.0-Sol-2B](model-runtime/supported-models/decision-1/sol-2b.md) | 1.88B | choice, noul, score | — | text | 8 GiB |
+| [Decision-1.0-Nox-4B](model-runtime/supported-models/decision-1/nox-4b.md) | 4.21B | choice, noul, score | — | text | 16 GiB |
+| [Decision-1.0-Lux-9B](model-runtime/supported-models/decision-1/lux-9b.md) | 7.94B | choice, noul, score | — | text | 24 GiB |
 
 ### Vela 3.0
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
-| [vela3-fast](./vela-3/vela3-fast) | 1.52B | choice, noul, span | router | text | 12 GiB |
-| [vela3.1-fast](./vela-3/vela3-1-fast) | 1.93B | choice, noul, span | router | text | 15 GiB |
-| [vela3-lite](./vela-3/vela3-lite) | 0.903B | choice, noul, score, span | router | text, image, video | 4 GiB |
-| [vela3-mini](./vela-3/vela3-mini) | 4.79B | choice, noul, score, span | router | text, image, video | 16 GiB |
-| [vela3-flash](./vela-3/vela3-flash) | 8.83B | choice, noul, score, span | router | text, image, video | 32 GiB |
-| [vela3-turbo](./vela-3/vela3-turbo) | 27.6B | choice, noul, score, span | router | text, image, video | 72 GiB |
-| [vela3.1-pico-150m](./vela-3/vela3-1-pico-150m) | 0.153B | choice, noul, span | router | text | 2 GiB |
-| [vela3.1-pico-380m](./vela-3/vela3-1-pico-380m) | 0.381B | choice, noul, span | router | text | 3 GiB |
+| [vela3-fast](model-runtime/supported-models/vela-3/vela3-fast.md) | 1.52B | choice, noul, span | router | text | 12 GiB |
+| [vela3.1-fast](model-runtime/supported-models/vela-3/vela3-1-fast.md) | 1.93B | choice, noul, span | router | text | 15 GiB |
+| [vela3-lite](model-runtime/supported-models/vela-3/vela3-lite.md) | 0.903B | choice, noul, score, span | router | text, image, video | 4 GiB |
+| [vela3-mini](model-runtime/supported-models/vela-3/vela3-mini.md) | 4.79B | choice, noul, score, span | router | text, image, video | 16 GiB |
+| [vela3-flash](model-runtime/supported-models/vela-3/vela3-flash.md) | 8.83B | choice, noul, score, span | router | text, image, video | 32 GiB |
+| [vela3-turbo](model-runtime/supported-models/vela-3/vela3-turbo.md) | 27.6B | choice, noul, score, span | router | text, image, video | 72 GiB |
+| [vela3.1-pico-150m](model-runtime/supported-models/vela-3/vela3-1-pico-150m.md) | 0.153B | choice, noul, span | router | text | 2 GiB |
+| [vela3.1-pico-380m](model-runtime/supported-models/vela-3/vela3-1-pico-380m.md) | 0.381B | choice, noul, span | router | text | 3 GiB |
 
 ### Vela 2.0
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
-| [Vela-2.0-0.3B](./vela-2/vela-2-0-3b) | 0.309B | choice, noul, score, set, span | router | text | 4 GiB |
-| [Vela-2.0-0.8B](./vela-2/vela-2-0-8b) | 0.756B | choice, noul, score, set, span | router, broad | text | 4 GiB |
-| [Vela-2.0-4B](./vela-2/vela-2-4b) | 4.21B | choice, noul, score, set, span | router, broad | text | 16 GiB |
-| [Vela-2.0-9B](./vela-2/vela-2-9b) | 7.95B | choice, noul, score, set, span | router, broad | text | 24 GiB |
+| [Vela-2.0-0.3B](model-runtime/supported-models/vela-2/vela-2-0-3b.md) | 0.309B | choice, noul, score, set, span | router | text | 4 GiB |
+| [Vela-2.0-0.8B](model-runtime/supported-models/vela-2/vela-2-0-8b.md) | 0.756B | choice, noul, score, set, span | router, broad | text | 4 GiB |
+| [Vela-2.0-4B](model-runtime/supported-models/vela-2/vela-2-4b.md) | 4.21B | choice, noul, score, set, span | router, broad | text | 16 GiB |
+| [Vela-2.0-9B](model-runtime/supported-models/vela-2/vela-2-9b.md) | 7.95B | choice, noul, score, set, span | router, broad | text | 24 GiB |
 
 <!-- END GENERATED MODEL TABLE -->
 

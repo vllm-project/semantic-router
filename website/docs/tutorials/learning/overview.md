@@ -58,7 +58,7 @@ When configuration omits a setting, the defaults are:
 | `adaptation.enabled` and `protection.enabled` | `true`, subject to the master switch. |
 | `adaptation.candidate_set` | `decision` |
 | `protection.scope` | `conversation` |
-| Protection identity headers | The session the request pins, else Codex's `session-id`; `x-conversation-id`; the agent Claude Code (`x-claude-code-agent-id`) or Codex (`thread-id`) sends. See [session identification](../../api/session-identification#choose-the-identity-you-need). |
+| Protection identity headers | The session the request pins, else Codex's `session-id`; `x-conversation-id`; the agent Claude Code (`x-claude-code-agent-id`) or Codex (`thread-id`) sends. See [session identification](../../api/session-identification.md#choose-the-identity-you-need). |
 
 Initializing a built-in recipe with `vllm-sr recipe builtin init` enables
 conversation protection and leaves online adaptation off unless your base
@@ -70,7 +70,7 @@ Clients must send a stable session identity for protection to retain a model;
 under `scope: conversation`, a request without a conversation identity is held
 per conversation, named by how it starts. A missing session identity leaves
 routing unprotected and produces a diagnostic. See
-[session identification](../../api/session-identification).
+[session identification](../../api/session-identification.md).
 
 The reference `config/config.yaml` enables both components. To also enable online
 adaptation and share protection state across replicas, configure:
@@ -162,11 +162,11 @@ values, and hashed identity diagnostics are stored there and keyed by
 
 ## Related Pages
 
-- [Adaptation](./adaptations) explains `routing_sampling` and candidate sets.
-- [Protection](./protection) explains conversation and session stability.
-- [Decision Adaptations](./decision-adaptations) explains decision-local
+- [Adaptation](./adaptations.md) explains `routing_sampling` and candidate sets.
+- [Protection](./protection.md) explains conversation and session stability.
+- [Decision Adaptations](./decision-adaptations.md) explains decision-local
   controls.
-- [Memory And Replay](./memory-and-replay) explains diagnostics and outcomes.
+- [Memory And Replay](./memory-and-replay.md) explains diagnostics and outcomes.
 
 ## Evaluate Recipe Changes Offline
 

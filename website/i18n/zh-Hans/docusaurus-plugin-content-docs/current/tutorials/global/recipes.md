@@ -19,7 +19,7 @@ translation:
 ## 解决什么问题？
 
 配方为不同目标隔离策略和运行时状态，同时共享模型端点和服务。它控制路由与有界
-多模型工作流；[Agent Harness](../../installation/agent-harness) 管理外层循环、工具和
+多模型工作流；[Agent Harness](../../installation/agent-harness.md) 管理外层循环、工具和
 任务状态。
 
 ## 何时使用
@@ -101,7 +101,7 @@ providers:
 
 变更需要在 `If-Match` 中提供当前 `ETag`。缺少前置条件返回 `428`；过期值返回 `412`。被接受的变更会校验完整配置，原子写入并备份，触发 Router 运行时激活，并返回新的 `ETag`。激活可能在 `202` 响应之后继续；在将新策略视为已激活之前，请轮询 `/api/v1/config/hash`。
 
-`default` 配方不能删除。删除其他配方之前，请移除或迁移所有引用它的入口。端点详情见[管理 API 参考](../../api/apiserver)。
+`default` 配方不能删除。删除其他配方之前，请移除或迁移所有引用它的入口。端点详情见[管理 API 参考](../../api/apiserver.md)。
 
 ## 限制与安全边界 {#limits-and-security-boundaries}
 
@@ -111,4 +111,4 @@ providers:
 - 配方隔离不会隔离 Router 进程、网络、提供商凭据或后台服务。当这些必须成为租户边界时，请使用单独部署。
 - 路由插件和共享服务可能持久化提示词、响应和路由元数据。对每个已启用的存储应用保留、访问和加密策略。
 
-浏览[完整配方示例及其 Model Cards](https://github.com/vllm-project/semantic-router/tree/main/config/recipes)。目录、CLI、后端绑定和服务工作流请从[模型、入口与服务](models-entrypoints-serving)开始。
+浏览[完整配方示例及其 Model Cards](https://github.com/vllm-project/semantic-router/tree/main/config/recipes)。目录、CLI、后端绑定和服务工作流请从[模型、入口与服务](./models-entrypoints-serving.md)开始。

@@ -143,9 +143,9 @@ search scope. Similarity thresholds are specific to the embedding model.
 
 A memory source reads the store configured under `global.stores.memory`:
 Milvus (the default), Valkey or Qdrant. See the
-[Stores and Tools](../global/stores-and-tools) tutorial for the store, the
-[Valkey Memory deployment guide](../../installation/valkey-memory) and the
-[Qdrant deployment guide](../../installation/qdrant).
+[Stores and Tools](../global/stores-and-tools.md) tutorial for the store, the
+[Valkey Memory deployment guide](../../installation/valkey-memory.md) and the
+[Qdrant deployment guide](../../installation/qdrant.md).
 
 Its default `match` block recalls only: the store's
 `default_retrieval_limit` and `default_similarity_threshold`, else 5 memories
@@ -269,7 +269,7 @@ global:
 source after the last user message: `vsr_rag_context` for documents and
 `vsr_memory_context` for memories, in source order. Compression reads them as
 retrieved context, under its `rag` and `memory` targets, and a captured
-[router replay](./router-replay) request body leaves them out, like other tool
+[router replay](./router-replay.md) request body leaves them out, like other tool
 results, unless `capture_tool_results` is on. `system_prompt` adds them to the
 system prompt instead: they are part of the system message, which compression
 never shortens and a captured request body keeps. A decision whose `tools`
@@ -297,7 +297,7 @@ recovery invalidation requires `compression.manage`.
 | `compress.signals` | `llm_prompt_compression_total` (by `recipe` and `outcome`), and the `prompt_compression` stage of `llm_routing_stage_duration_seconds` |
 | Each stage's judge | `vsr_match_judge_total{feature="rag"}`, `{feature="memory"}` or `{feature="compress"}` |
 | Memory retrieval | `llm_memory_retrieval_total`, with `backend` and `status` labels (`hit`, `miss`, `error`) |
-| The RAG backend and the memory outcome, including a memory failure the request went on without | The request's [router replay](./router-replay) record |
+| The RAG backend and the memory outcome, including a memory failure the request went on without | The request's [router replay](./router-replay.md) record |
 
 Compression metrics report whether it ran, its strategy, the before and after
 counts and the omissions. These are estimates, not measured billing-token

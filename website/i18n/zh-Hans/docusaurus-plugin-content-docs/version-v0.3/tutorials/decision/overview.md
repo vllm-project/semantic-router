@@ -69,10 +69,10 @@ routing:
 
 | 决策形态 | 片段示例 | 适用场景 | 教程 |
 |----------|----------|----------|------|
-| `single` | `config/fragments/decision/single/domain-business.yaml` | 单一决定性信号 | [单条件](./single) |
-| `and` | `config/fragments/decision/and/urgent-business.yaml` | 多个信号必须同时满足 | [AND 决策](./and) |
-| `or` | `config/fragments/decision/or/business-or-law.yaml` | 多种等价触发共用一路由 | [OR 决策](./or) |
-| `not` | `config/fragments/decision/not/exclude-jailbreak.yaml` | 显式排除或安全门控 | [NOT 决策](./not) |
-| `composite` | `config/fragments/decision/composite/priority-safe-escalation.yaml` | 嵌套的真实策略 | [组合决策](./composite) |
+| `single` | `config/fragments/decision/single/domain-business.yaml` | 单一决定性信号 | [单条件](./single.md) |
+| `and` | `config/fragments/decision/and/urgent-business.yaml` | 多个信号必须同时满足 | [AND 决策](./and.md) |
+| `or` | `config/fragments/decision/or/business-or-law.yaml` | 多种等价触发共用一路由 | [OR 决策](./or.md) |
+| `not` | `config/fragments/decision/not/exclude-jailbreak.yaml` | 显式排除或安全门控 | [NOT 决策](./not.md) |
+| `composite` | `config/fragments/decision/composite/priority-safe-escalation.yaml` | 嵌套的真实策略 | [组合决策](./composite.md) |
 
-若 `modelRefs` 中有多个候选，请配合 [算法](../algorithm/overview)；若路由需要选中后的行为，请配合 [插件](../plugin/overview)。
+若 `modelRefs` 中有多个候选，请配合 [算法](../algorithm/overview.md)；若路由需要选中后的行为，请配合 [插件](../plugin/overview.md)。

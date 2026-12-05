@@ -71,7 +71,7 @@ rewriting it; running a website build does not repair stale references.
 | Reference | Authoritative source | Regenerate | Check |
 | --- | --- | --- | --- |
 | Model Hub and built-in catalog | `config/catalog/` and built-in recipe bundles | `make model-catalog-generate` | `make model-catalog-generated-check` |
-| [CLI commands](../api/cli) | Registered Click commands in `src/vllm-sr/cli/` | `make docs-cli` | `make docs-cli-check` |
+| [CLI commands](../api/cli.md) | Registered Click commands in `src/vllm-sr/cli/` | `make docs-cli` | `make docs-cli-check` |
 | Configuration catalog | `config/fragments/` and capability guides' **Overview** | `make docs-config` | `make docs-config-check` |
 | OpenAPI and endpoint index | Go API route catalog and config schema | `make api-docs-generate` | `make api-docs-check` |
 | Operator field reference | Operator Go API types and comments | `make docs-crd` | `make docs-crd-check` |

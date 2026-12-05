@@ -54,7 +54,7 @@ the Router routes to them.
 | **Router system model** | The decision model (vela3-fast by default) and the embedding model | Serve the Router itself: the decision model answers its routing questions, and the embedding model serves recall for caches and memory. |
 
 The Router runs its system models on the built-in
-[model runtime](../model-runtime/overview). [System One](../system-one/overview)
+[model runtime](../model-runtime/get-started/overview.md). [System One](../system-one/get-started/overview.md)
 explains the decision model and the questions it answers.
 
 ## Execution patterns
@@ -64,13 +64,13 @@ A recipe's decisions choose one of three patterns:
 | Pattern | What happens | Use it for | Algorithms |
 | --- | --- | --- | --- |
 | **Select one model** | A selector picks one candidate, then calls it once. | Most traffic | `static`, `random`, `multi_factor`, `systemone` |
-| **Escalate** | Start with an efficient model, check the answer, and move up only when the check fails. | Lower average cost when answers can be checked | [`escalate`](../tutorials/algorithm/looper/escalate) |
+| **Escalate** | Start with an efficient model, check the answer, and move up only when the check fails. | Lower average cost when answers can be checked | [`escalate`](../tutorials/algorithm/looper/escalate.md) |
 | **Orchestrate** | Several models answer, compare or work in steps; one response comes back. | Selected high-accuracy tasks | `fusion`, `remom`, `ratings`, `workflows` |
 
 :::tip Start simple
 Escalation and orchestration add calls, latency and tokens. Keep them for the
 requests where a measured gain justifies the cost, and select one model for
-everything else. [Algorithms](../tutorials/algorithm/overview) compares them.
+everything else. [Algorithms](../tutorials/algorithm/overview.md) compares them.
 :::
 
 ## Publish a virtual model
@@ -109,7 +109,7 @@ For each request, the Router evaluates the recipe's signals, matches a
 decision, and drops candidates that lack a needed capability or enough
 context. The public name then resolves to the chosen provider model.
 
-[Entrypoints and Recipes](../tutorials/global/entrypoints-and-recipes)
+[Entrypoints and Recipes](../tutorials/global/entrypoints-and-recipes.md)
 has the full schema and isolation rules.
 
 ## MoM V1
@@ -228,7 +228,7 @@ for ordinary and sensitive requests.
 Every Vault path disables client tools and tool history, memory, the response
 cache, learning adaptation and new Responses object writes. Replay capture is
 set separately and is on by default; see
-[Router Replay](../tutorials/plugin/router-replay).
+[Router Replay](../tutorials/plugin/router-replay.md).
 
 Vault fails closed. If a judgment goes unanswered, or the input runs past the
 decision model's scan budget, the request gets HTTP 503 and no backend is
@@ -283,10 +283,10 @@ it for a clear capability boundary, objective or measured improvement.
 
 ## Next
 
-- [Models, Entrypoints and Serving](../tutorials/global/models-entrypoints-serving):
+- [Models, Entrypoints and Serving](../tutorials/global/models-entrypoints-serving.md):
   connect backends and publish entrypoints from the CLI.
-- [Routing Pipeline](signal-driven-decisions): how signals, decisions and
+- [Routing Pipeline](./signal-driven-decisions.md): how signals, decisions and
   algorithms compose.
-- [Use Cases](use-cases): patterns for cloud, data-center, edge and
+- [Use Cases](./use-cases.md): patterns for cloud, data-center, edge and
   enterprise pools.
-- [Algorithms](../tutorials/algorithm/overview): every selector and executor.
+- [Algorithms](../tutorials/algorithm/overview.md): every selector and executor.

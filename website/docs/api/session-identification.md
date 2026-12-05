@@ -6,7 +6,7 @@ fingerprint of how their conversation starts, but that fingerprint never
 enables protection.
 
 For the inference connection and a tool-loop check, start with
-[Connect an agent harness](../installation/agent-harness).
+[Connect an agent harness](../installation/agent-harness.md).
 
 ## Choose the identity you need
 
@@ -102,14 +102,14 @@ one per call. An OpenCode subagent's calls are filed under the session that
 spawned it. Replay also records the agent of each call from the harness
 defaults above, whichever agent header protection reads, and the agent that
 spawned it, Codex's `x-codex-parent-thread-id`: see
-[Agent runs](../tutorials/plugin/router-replay#agent-runs). Recording a
+[Agent runs](../tutorials/plugin/router-replay.md#agent-runs). Recording a
 conversation ID does not change the protection scope or reset model ownership
 under session scope.
 
 The Responses API keeps conversations separate from response lineage. The
 Router keeps no Conversations objects and refuses a request that names a
 `conversation` with `unsupported_conversation`; see
-[Responses state](../installation/protocol-compatibility#responses-state-custom-tools-and-verbosity).
+[Responses state](../installation/protocol-compatibility.md#responses-state-custom-tools-and-verbosity).
 `previous_response_id` retrieves retained history and provides an internal
 lineage tracking key, without joining or creating a conversation. Without it,
 the router generates an internal tracking identity. These telemetry identities

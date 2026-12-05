@@ -15,7 +15,7 @@ under `recipes[].signals.agent`.
   high effort, while the main agent keeps the recipe's default.
 - Sends a harness's housekeeping, such as compactions and session titles, to
   a small model.
-- Reads the same agent identity as [protection](../../learning/protection#agents-that-delegate-to-subagents),
+- Reads the same agent identity as [protection](tutorials/learning/protection.md#agents-that-delegate-to-subagents),
   so a subagent stays on the model its first request got for its whole life.
 - Combines with any other signal, so a decision can block a subagent that
   sends personal data or route a reviewer that sees dangerous content.
@@ -128,7 +128,7 @@ with OpenClaw 2026.11.5 and with Cursor's recorded calls.
 ## Decision Usage
 
 Each decision names its model and effort in `modelRefs`, as any decision does;
-see [Model reasoning](../../../installation/model-reasoning#select-reasoning-in-a-decision).
+see [Model reasoning](installation/model-reasoning.md#select-reasoning-in-a-decision).
 The main agent matches no agent rule here and keeps the default decision,
 except for its compactions and side requests, which the `housekeeping`
 decision sends to the small model, ahead of the subagent routes so that a
@@ -185,7 +185,7 @@ never moves the model its agent is held on.
 ### Block a request
 
 A decision whose `fast_response` sets `block: true` refuses the request with
-its message; see [Fast Response](../../plugin/fast-response#block-a-request).
+its message; see [Fast Response](tutorials/plugin/fast-response.md#block-a-request).
 Here a subagent that sends personal data, and any request with dangerous
 content, are refused:
 
@@ -253,7 +253,7 @@ model: vllm-sr/review
 Claude Code sends that name as the subagent's model, so its requests resolve
 to that entrypoint. In Codex, `spawn_agent` can start a child on another
 published model name the same way, once Codex's model catalog lists it; see
-[Protocol compatibility](../../../installation/protocol-compatibility#namespace-tools-multi-agent-and-mcp).
+[Protocol compatibility](installation/protocol-compatibility.md#namespace-tools-multi-agent-and-mcp).
 
 ## Seeing Why
 

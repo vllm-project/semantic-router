@@ -69,9 +69,9 @@ cost is 0.
 A Model without `pricing` that had no price before list prices has one now, so
 routing sees it after an upgrade: `max_cost_per_1m` can exclude it, the `cost`
 factor of
-[multi-factor selection](../tutorials/algorithm/selection/multi-factor#cost-and-slos)
+[multi-factor selection](../tutorials/algorithm/selection/multi-factor.md#cost-and-slos)
 scores it, and the `cost` order of
-[Escalate](../tutorials/algorithm/looper/escalate) places it by price instead
+[Escalate](../tutorials/algorithm/looper/escalate.md) places it by price instead
 of last. A Model on a Claude or ChatGPT login is ranked at the API price, not
 the plan's. Set `pricing` on it to rank it at other rates, or free.
 
@@ -344,5 +344,5 @@ does not choose a Provider and does not replace `backend_refs[].provider`.
 
 Provider-specific reasoning modes and effort restrictions are validated
 against the effective Model and Provider mapping. See
-[Reasoning configuration](model-reasoning) before adding decision-level
+[Reasoning configuration](./model-reasoning.md) before adding decision-level
 controls.

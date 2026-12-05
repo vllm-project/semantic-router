@@ -67,7 +67,7 @@ global:
 - **使用 `session`**：一个模型选择应在多次用户发起的运行中保持不变。仅仅是决策或对话发生变化，不会释放一个仍合格的当前模型；空闲超时、绕过、候选被排除、符合条件的救援或显式释放才可以。
 - **两种范围**都不能把之前的模型保留在已准入的候选集合之外。
 
-如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
+如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。详见[会话标识](../../api/session-identification.md#choose-the-identity-you-need)。
 
 ### 委派子代理的 Agent {#agents-that-delegate-to-subagents}
 
@@ -101,7 +101,7 @@ protection:
 - **两个 ID 都保持不变**，无论是工具续接，还是 `codex exec resume` 之后的轮次，因此防护在整个会话中把根线程和每个评审子线程保持在各自的模型上。
 - **`codex exec review`** 会启动新的会话，因此它的评审子线程无论如何都会获得自己的键。
 
-这些请求头已在 Codex CLI 0.167.0 上验证，配置方式见[协议兼容性指南](../../installation/protocol-compatibility)。
+这些请求头已在 Codex CLI 0.167.0 上验证，配置方式见[协议兼容性指南](../../installation/protocol-compatibility.md)。
 
 ### 显式释放 {#explicit-release}
 

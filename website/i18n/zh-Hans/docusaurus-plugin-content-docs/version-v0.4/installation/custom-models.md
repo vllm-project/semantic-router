@@ -58,7 +58,7 @@ evaluation:
       source: https://benchmarks.example/runs/private-chat-lcb6
 ```
 
-结果会以精确的 reasoning effort 进入每个兼容的内置索引。对于组织专用基准，先在 `evaluation` 下声明其指标和任何索引。参见[自定义评估](../benchmarking/custom-evaluations)。
+结果会以精确的 reasoning effort 进入每个兼容的内置索引。对于组织专用基准，先在 `evaluation` 下声明其指标和任何索引。参见[自定义评估](../benchmarking/custom-evaluations.md)。
 
 ## 添加自定义推理
 
@@ -82,7 +82,7 @@ reasoning:
   disabled: none
 ```
 
-恰好选择一种形式。此前的全局自定义家族注册表不属于 canonical v0.3；内联定义位于使用它们的自定义 Model 上。字段语义和决策控制见[推理配置](model-reasoning)。
+恰好选择一种形式。此前的全局自定义家族注册表不属于 canonical v0.3；内联定义位于使用它们的自定义 Model 上。字段语义和决策控制见[推理配置](./model-reasoning.md)。
 
 ## 仅对相同上游契约使用副本
 

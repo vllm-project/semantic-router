@@ -29,7 +29,7 @@ without changing its task loop or tools.
 | A selected call benefits from verification. | Run a configured, bounded escalation, panel or multi-model workflow. | Decide how to use the returned answer in the larger task. |
 | Sensitive work needs an approved execution path. | Apply explicit eligibility and data-handling policy over local or remote backends. | Enforce the same boundary in tools, task storage and other services. |
 
-Start with the [agent harness guide](../installation/agent-harness) and the
+Start with the [agent harness guide](../installation/agent-harness.md) and the
 [Agent Routing recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md).
 
 ## Deployment environments
@@ -152,7 +152,7 @@ governance; it does not replace them.
 | --- | --- | --- |
 | **Capability routing** | Drops models that can't handle the request's modality, context, tools or language, before comparing cost or latency. | Candidate requirements, `input_modality`, `context` |
 | **Specialist routing** | Sends code, mathematics, research or domain work to a fitting pool. | `domain`, `systemone`, `keyword` signals |
-| **Objective-based virtual models** | Gives stable public names to balanced, fast, economical, accuracy-first or private behavior. | Entrypoints, [MoM V1](mom-model-family#mom-v1) |
+| **Objective-based virtual models** | Gives stable public names to balanced, fast, economical, accuracy-first or private behavior. | Entrypoints, [MoM V1](./mom-model-family.md#mom-v1) |
 | **Bounded recovery and orchestration** | Escalates on low confidence, compares answers or runs a workflow, only where the extra calls pay off. | `escalate`, `fusion`, `remom`, `workflows` |
 | **Policy-first routing** | Applies authorization, locality, data handling and capability rules before any optimizer ranks candidates. | `authz` signals, decisions |
 
@@ -170,7 +170,7 @@ governance; it does not replace them.
 
 ## Next
 
-- [Routing Pipeline](signal-driven-decisions): how the policy layers fit
+- [Routing Pipeline](./signal-driven-decisions.md): how the policy layers fit
   together.
 - [Recipe Model Cards](https://github.com/vllm-project/semantic-router/tree/main/config/recipes):
   complete examples.

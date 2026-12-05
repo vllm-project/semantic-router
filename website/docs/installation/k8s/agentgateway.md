@@ -10,7 +10,7 @@ description: Attach Semantic Router as an ExtProc service to an agentgateway Kub
 This integration has no maintained platform-specific E2E qualification. The
 project continuously tests standalone and the Agent Router ExtProc path. Use
 this guide as an example and qualify the exact upstream release and deployment
-you choose. See [Deployment Support](../support-matrix).
+you choose. See [Deployment Support](../support-matrix.md).
 
 :::
 
@@ -280,7 +280,7 @@ agentgateway does not support `Streamed` mode; `FullDuplexStreamed` is its
 streaming option. The deployable policy is in
 `deploy/kubernetes/agentgateway/extproc-policy.yaml`, with the matching router
 configuration passed through the Helm command in Step 5. See
-[Streamed ExtProc and immediate responses](./streamed-extproc) for protocol
+[Streamed ExtProc and immediate responses](./streamed-extproc.md) for protocol
 behavior and the verification checklist.
 
 ## Testing the Deployment

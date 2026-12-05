@@ -14,10 +14,10 @@ capacity, locality, and health.
 
 | Platform | Start with | Typical ownership |
 | --- | --- | --- |
-| vLLM Production Stack | [Production Stack](production-stack) | vLLM model services, discovery, and replica routing. |
-| AIBrix | [AIBrix](aibrix) | Model deployment, autoscaling, and replica-level traffic management. |
-| llm-d | [llm-d](llm-d) | `InferencePool` endpoint selection and distributed inference patterns. |
-| NVIDIA Dynamo | [Dynamo](dynamo) | Dynamo graphs, workers, and frontend lifecycle. |
+| vLLM Production Stack | [Production Stack](./production-stack.md) | vLLM model services, discovery, and replica routing. |
+| AIBrix | [AIBrix](./aibrix.md) | Model deployment, autoscaling, and replica-level traffic management. |
+| llm-d | [llm-d](./llm-d.md) | `InferencePool` endpoint selection and distributed inference patterns. |
+| NVIDIA Dynamo | [Dynamo](./dynamo.md) | Dynamo graphs, workers, and frontend lifecycle. |
 
 Use the platform your infrastructure team already supports. These guides do
 not replace the platform's release-specific installation, sizing, or upgrade
@@ -47,4 +47,4 @@ meaning out of the replica scheduler.
    platform provides cross-model fallback unless you configured and tested it.
 
 For the surrounding deployment choices, return to
-[Choose a Deployment](../deployment-options).
+[Choose a Deployment](../deployment-options.md).

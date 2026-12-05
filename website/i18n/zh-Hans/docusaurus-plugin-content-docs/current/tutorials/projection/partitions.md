@@ -93,7 +93,7 @@ PROJECTION partition balance_domain_partition {
 
 - 多个成员应对决策保持独立可见
 - 该组混合了不应互相竞争的无关概念
-- 互相竞争的通道是意图而不是学科领域；用一个 [`systemone`](../signal/systemone) `choice` 问题从中选出一个
+- 互相竞争的通道是意图而不是学科领域；用一个 [`systemone`](../signal/systemone.md) `choice` 问题从中选出一个
 - 需要可复用的命名档位，例如 `balance_reasoning`；那属于映射，而不是分区
 
 分区不提出自己的问题；它们协调成员信号的结果，只要有决策读取任一成员，所有成员信号都会运行。配置的默认值是路由回退，不是默认值实际匹配的证据。完整示例见

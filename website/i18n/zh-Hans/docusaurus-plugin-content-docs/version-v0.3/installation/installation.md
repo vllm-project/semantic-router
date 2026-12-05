@@ -178,10 +178,10 @@ vllm-sr serve --image-pull-policy always
 
 ## 下一步
 
-- **[Install with Operator](k8s/operator)** — 使用 Operator 在 Kubernetes 或 OpenShift 上部署
-- **[配置指南](configuration)** — 高级路由与信号配置
-- **[API 文档](../api/router)** — 完整 API 参考
-- **[教程](../tutorials/signal/overview)** — 示例学习
+- **[Install with Operator](installation/k8s/operator.md)** — 使用 Operator 在 Kubernetes 或 OpenShift 上部署
+- **[配置指南](./configuration.md)** — 高级路由与信号配置
+- **[API 文档](../api/router.md)** — 完整 API 参考
+- **[教程](../tutorials/signal/overview.md)** — 示例学习
 
 ## 获取帮助
 

@@ -39,7 +39,7 @@ VLLM_SR_IMAGE=ghcr.io/vllm-project/semantic-router/vllm-sr:latest \
   vllm-sr serve --image-pull-policy never
 ```
 
-针对性测试和运行时命令见[开发指南](./development)。
+针对性测试和运行时命令见[开发指南](./development.md)。
 
 ## 提交 pull request 之前
 
@@ -60,8 +60,8 @@ git commit -s -m "describe the change"
 
 ## 贡献者指南
 
-- [模型与提供商 Day-0 支持](./model-provider-day-0-support)
-- [开发指南](./development)
-- [文档指南](./documentation)
-- [代码风格与质量](./code-style)
+- [模型与提供商 Day-0 支持](./model-provider-day-0-support.md)
+- [开发指南](./development.md)
+- [文档指南](./documentation.md)
+- [代码风格与质量](./code-style.md)
 - [架构概览](/docs/v0.4/overview/semantic-router-overview)

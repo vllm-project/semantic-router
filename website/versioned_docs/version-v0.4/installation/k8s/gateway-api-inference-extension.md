@@ -16,7 +16,7 @@ parts of routing:
 Use them together when one public model ID can select among several model
 pools, and each pool contains multiple interchangeable serving replicas. If
 every model maps directly to one Kubernetes Service, use a simpler gateway
-integration such as [Istio](istio) instead.
+integration such as [Istio](./istio.md) instead.
 
 ```text
 client
@@ -106,7 +106,7 @@ Create and validate a complete config before applying it:
 vllm-sr config validate --config config.yaml
 ```
 
-Then deploy with the [Helm or Operator workflow](../configuration-workflows).
+Then deploy with the [Helm or Operator workflow](../configuration-workflows.md).
 For direct Helm, pass the full canonical document through `configOverride`;
 that replaces the chart sample config before the chart applies its
 Kubernetes-owned rewrites.
@@ -129,17 +129,17 @@ that response flag. Place route-dependent authorization and other filters only
 after the re-evaluated route, or verify their ordering explicitly.
 
 - **Istio:** use an ExtProc `EnvoyFilter` and its service `DestinationRule`.
-  The [Istio guide](istio) shows the direct-Service version of this attachment.
+  The [Istio guide](./istio.md) shows the direct-Service version of this attachment.
 - **agentgateway:** attach an `AgentgatewayPolicy` in its pre-routing phase.
-  See [agentgateway](agentgateway).
+  See [agentgateway](./agentgateway.md).
 - **Envoy AI Gateway / Envoy Gateway:** use the gateway's supported ExtProc
-  policy surface. See [Envoy AI Gateway](ai-gateway).
+  policy surface. See [Envoy AI Gateway](./ai-gateway.md).
 
 Do not apply attachment resources from one gateway implementation to another;
 their policy APIs and processing modes are not interchangeable.
 
 For chunked request bodies or immediate streamed responses, also configure the
-body mode described in [Streamed ExtProc](streamed-extproc).
+body mode described in [Streamed ExtProc](./streamed-extproc.md).
 
 ## Verify the combined path
 

@@ -96,7 +96,7 @@ providers:
 
 客户端可通过 `/v1/models` 发现入口名称。经过路由的响应包含 `x-vsr-selected-recipe`，运维人员可据此确认由哪条策略处理了请求，而无需向客户端暴露后端选择契约。
 
-连接、协议和会话设置见[接入 agent harness](../../installation/agent-harness)。
+连接、协议和会话设置见[接入 agent harness](../../installation/agent-harness.md)。
 
 ## Agent 客户端的限制 {#limits-for-agent-clients}
 
@@ -153,10 +153,10 @@ providers:
 
 - **保守的估算。** 工具调用参数等结构化数据按每字节一个 token 计，图片、音频、视频和文件各有自己的预留。因此，编码 Agent 的长会话可能被估算得超过它实际放得下的窗口。
 - **第二次计数。** 当估算超过所有候选的窗口时，Router 会去掉这些预留重新计数，并保留放得下的候选。一个都放不下时，最宽的候选保留：估算从不拒绝请求，真实长度由后端检查。
-- **Router 的计数。** 字节数可能超出某个窗口的请求，会用每个模型的[分词器](../../installation/model-configuration#check-prompts-against-the-context-window)计数。计数超出它能到达的每个窗口的区间时（用模型自己的分词器时为 3%，用代理分词器时为 30%），请求在计数完成时即以 `400` `context_length_exceeded` 被拒绝，计数与信号同时进行，并会取消仍在运行的信号；在区间之内则继续发送，由后端决定。
+- **Router 的计数。** 字节数可能超出某个窗口的请求，会用每个模型的[分词器](../../installation/model-configuration.md#check-prompts-against-the-context-window)计数。计数超出它能到达的每个窗口的区间时（用模型自己的分词器时为 3%，用代理分词器时为 30%），请求在计数完成时即以 `400` `context_length_exceeded` 被拒绝，计数与信号同时进行，并会取消仍在运行的信号；在区间之内则继续发送，由后端决定。
 - **默认不检查输出上限**，因此请求 16,384 个输出 token 时，仍可能选中 `local-coder`。
 
-在配方上配置 [`candidate_requirements`](../../installation/configuration#recipe-candidate-requirements) 后，Router 还会在打分前检查输出上限以及工具、推理和结构化输出声明。一个候选都不适合的请求会在派发前被拒绝；见[请求预算错误](../../api/router#request-budget-errors)。
+在配方上配置 [`candidate_requirements`](../../installation/configuration.md#recipe-candidate-requirements) 后，Router 还会在打分前检查输出上限以及工具、推理和结构化输出声明。一个候选都不适合的请求会在派发前被拒绝；见[请求预算错误](../../api/router.md#request-budget-errors)。
 
 :::tip
 按交集配置客户端，可以让每个候选模型对每条请求都保持可用。
@@ -168,6 +168,6 @@ providers:
 
 继续阅读：
 
-- [入口](entrypoints)：命名、请求解析、发现和校验规则。
-- [配方](recipes)：策略隔离、共享基础设施、生命周期 API 和限制。
-- [模型、入口与服务](models-entrypoints-serving)：端到端目录、CLI、后端绑定、服务和运维工作流。
+- [入口](./entrypoints.md)：命名、请求解析、发现和校验规则。
+- [配方](./recipes.md)：策略隔离、共享基础设施、生命周期 API 和限制。
+- [模型、入口与服务](./models-entrypoints-serving.md)：端到端目录、CLI、后端绑定、服务和运维工作流。

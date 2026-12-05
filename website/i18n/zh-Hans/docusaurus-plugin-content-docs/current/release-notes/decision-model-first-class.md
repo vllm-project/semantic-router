@@ -21,11 +21,11 @@ Router 早已用同一个模型家族，即 System One 决策模型，回答大�
 - **配置只有一种结构**，schema 为 `v0.5`。
 - **响应头精简为一组公开的头**，外加一个受控的 `x-vsr-trace`。
 
-新的 [System One](../system-one/overview) 一章介绍了这一切背后的模型。
+新的 [System One](../system-one/get-started/overview.md) 一章介绍了这一切背后的模型。
 
 ## 破坏性变更 {#breaking-changes}
 
-这是一次破坏性版本。运行一次 `vllm-sr config migrate`，然后检查它打印的说明；[迁移指南](../installation/migrate-to-v0-5)列出了每个已移除的形式、它的加载错误和改写方式。
+这是一次破坏性版本。运行一次 `vllm-sr config migrate`，然后检查它打印的说明；[迁移指南](../installation/migrate-to-v0-5.md)列出了每个已移除的形式、它的加载错误和改写方式。
 
 - **配置 schema v0.5。** `version: v0.3` 在加载时以 `invalid_value` 失败，migrate 写入 `version: v0.5`。不再有顶层 `routing`：路由位于扁平的 `recipes` 中，模型事实位于 `providers.models[]`，默认插件位于 `global.plugins`。
 - **已移除的形式在加载时以一行错误失败**，并由 migrate 改写。仍有两个改名在加载时给出警告：`decision` 按 `systemone` 加载，`router_replay` 插件的 `capture_personal_data` 按其 `prompt_capture` 加载。
@@ -39,7 +39,7 @@ Router 早已用同一个模型家族，即 System One 决策模型，回答大�
 - **`vllm-sr config migrate` 需要一个 Router**（二进制或镜像），`--offline` 已移除。采用 config v0.3 之前布局的配置，一次运行即可迁移到 v0.5。
 - **Looper 的名称和端点：** `global.integrations.looper.*.model_names` 在加载时会被拒绝；migrate 会把这些名称写成一个入口，指向它写出的配方：默认配方中只保留运行该算法的决策。`global.integrations.looper.endpoint` 会被拒绝，migrate 会删除它：Router 在进程内发起 Looper 的模型调用。Dashboard 去掉了 External Models 卡片，它的 Looper 卡片只编辑超时和请求头；operator 拒绝 `external_models`。
 - **模型的输出事实是 `capabilities` 和 `modalities`。** 模型的 `modality` 关键词（`ar`、`diffusion`、`omni`）、基于 `DIFFUSION` 或 `BOTH` 的图片路由、`image_gen` 插件以及音频嵌入规则都已移除；migrate 能改写的会改写，会删除没有决策能执行的路由，其余的会指出来。
-- **System One 批量形式只使用 `states`。** 批量请求体在 `states` 下携带命名的标准请求，没有顶层 `state`、`questions`、`images` 或 `videos`；混用两种形式的请求体，或 `states` 为空的请求体，会以 `invalid_request` 被拒绝。批量响应没有顶层 `answers`，其 `usage` 统计所有条目。见 [API](../system-one/use/api)。
+- **System One 批量形式只使用 `states`。** 批量请求体在 `states` 下携带命名的标准请求，没有顶层 `state`、`questions`、`images` 或 `videos`；混用两种形式的请求体，或 `states` 为空的请求体，会以 `invalid_request` 被拒绝。批量响应没有顶层 `answers`，其 `usage` 统计所有条目。见 [API](../system-one/use/api.md)。
 - **模型运行时契约 4.0.0。** 本版本的 Router 拒绝任何其他契约的模型运行时；Router 和它的运行时来自同一个版本。
 - **每个请求阶段一次 System One 调用，远程部署也是如此。** Router 不再把一个阶段发往远程 System One API 的问题拆成每次最多八段文本的多次调用。你自己运行的 System One API 必须接受条目数与该阶段所问文本数相同的批量请求，每个评审最多 `judge.max_candidates` 条。
 - **Kubernetes operator 的 `SemanticRouter` 资源采用新结构。** `spec.config.routing` 会被拒绝；它的字段改为 `spec.config.recipes`（每个配方的信号、投影、决策、模型绑定和插件），以及 `spec.config.entrypoints`、`spec.config.plugins` 和 `spec.config.models`（`providers.models[]` 的事实）。
@@ -61,7 +61,7 @@ Router 早已用同一个模型家族，即 System One 决策模型，回答大�
 - **Router 有了 Images API 入口。** `POST /v1/images/generations` 按提示词路由，只由输出为图片的决策回答；到达这里的其他请求会在调用任何模型之前得到 `400 image_route_required`。`api_format: images` 可以连接兼容 OpenAI 的图片生成后端。
 - **带 `input.image: true` 的 `systemone` 问题按请求图片的内容路由**，由能读取图片的决策模型回答。
 - **身份请求头只在配置信任时才被信任。** 独立运行的 Router 会丢弃客户端发送的身份请求头，除非监听器设置了 `identity.trust_headers: true`；读取网关身份的策略（authz 信号、按用户或组的限流、按用户的密钥，以及 `global.router.headers.debug: authenticated`）在没有身份来源的独立模式下会加载失败。调试响应头只发给 `global.router.headers.debug` 允许的调用方。
-- **委托凭据是每个上游的一种认证模式。** 上游的 `auth` 可以是静态密钥（`api_key_env`、`api_key_file`，或后端的 `api_key`）、`credential: delegated`，或两者都不设；提供方后端、决策模型和远程 embedding 部署、`escalate` 评审以及 `api_format: systemone` 目标都一样。`global.services.authz.delegated_credential` 指定身份验证器写入用户凭据的标头（默认 `x-vsr-delegated-credential`）。为客户端请求发起的调用携带该请求的凭据，否则该请求在调用之前得到 `401`；Router 代表自己发起的调用从不携带它，委托上游会拒绝这类调用。`backend_refs[].trusted_gateway` 和 `global.services.authz.gateway_credential` 已移除：Router 和 migrate 都会拒绝它们，并给出新的写法。见[安全加固](../installation/security-hardening#delegate-the-users-credential-to-an-upstream)。
+- **委托凭据是每个上游的一种认证模式。** 上游的 `auth` 可以是静态密钥（`api_key_env`、`api_key_file`，或后端的 `api_key`）、`credential: delegated`，或两者都不设；提供方后端、决策模型和远程 embedding 部署、`escalate` 评审以及 `api_format: systemone` 目标都一样。`global.services.authz.delegated_credential` 指定身份验证器写入用户凭据的标头（默认 `x-vsr-delegated-credential`）。为客户端请求发起的调用携带该请求的凭据，否则该请求在调用之前得到 `401`；Router 代表自己发起的调用从不携带它，委托上游会拒绝这类调用。`backend_refs[].trusted_gateway` 和 `global.services.authz.gateway_credential` 已移除：Router 和 migrate 都会拒绝它们，并给出新的写法。见[安全加固](../installation/security-hardening.md#delegate-the-users-credential-to-an-upstream)。
 
 ## 响应头 {#headers}
 
@@ -82,7 +82,7 @@ Router 早已用同一个模型家族，即 System One 决策模型，回答大�
 
 客户端发送的其他 `x-vsr-*` 头，以及提供方返回的每个 `x-vsr-*` 头，都会被 Router 丢弃。Router 从身份验证器读取的是 `x-vsr-delegated-credential`：启用 `global.services.authz.delegated_credential` 时，它和身份请求头一样被信任；任何上游都收不到这个请求头，只有委托上游会收到它的值。
 
-[响应头参考](../api/headers)列出了注册表定义的每个响应头。
+[响应头参考](api/headers.md)列出了注册表定义的每个响应头。
 
 ## 已移除的测试配置 {#removed-test-profiles}
 

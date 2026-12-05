@@ -243,7 +243,7 @@ vllm-sr serve --config config.yaml
 
 - 在配置中使用 `host.docker.internal:11434`，而不是 `localhost:11434`。在 Router 容器内，`localhost` 指向容器自身。
 - 确认 Ollama 监听的是容器可到达的地址。默认的 `127.0.0.1:11434` 绑定不够；按上文配置 `OLLAMA_HOST` 并重启 Ollama。
-- 本地运行时会为 Docker 或 Podman 添加 `host.docker.internal:host-gateway` 映射。这提供名称解析和路由，而不是主机回环接口的代理。如果连通性仍然失败，参见[容器连通性](../troubleshooting/container-connectivity)。
+- 本地运行时会为 Docker 或 Podman 添加 `host.docker.internal:host-gateway` 映射。这提供名称解析和路由，而不是主机回环接口的代理。如果连通性仍然失败，参见[容器连通性](../troubleshooting/container-connectivity.md)。
 - 确认 Ollama 在主机上响应：`curl http://localhost:11434/v1/models`。
 
 ### 找不到模型，或 Ollama 返回 404
@@ -262,5 +262,5 @@ vllm-sr serve --config config.yaml
 ## 下一步
 
 - 在控制面板中添加更多后端，并打开语义路由预设
-- 阅读[配置指南](configuration)，了解决策、信号和 model card
+- 阅读[配置指南](./configuration.md)，了解决策、信号和 model card
 - 参见 [agentgateway homelab 博文](/blog/agentgateway-semantic-brain-homelab)，了解包含本地 Ollama 的多模型设置

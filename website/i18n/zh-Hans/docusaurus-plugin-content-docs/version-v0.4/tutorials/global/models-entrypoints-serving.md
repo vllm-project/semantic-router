@@ -47,7 +47,7 @@ vllm-sr serve
 vllm-sr dashboard
 ```
 
-打开 **Build → Models**，选择提供商并输入端点凭据。对于兼容提供商，控制面板会发现可用的模型 ID，因此可以一步导入多个。仅在需要覆盖元数据、定价、连接行为，或选择内置推理家族时，才使用 **Advanced settings**。自定义内联推理契约时使用 **Manual setup**。将其分配给配方之前，请验证每个连接。YAML 与控制面板路径见[配置模型](../../installation/model-configuration)，支持的组合见[模型配置模式](../../installation/model-configuration-patterns)。
+打开 **Build → Models**，选择提供商并输入端点凭据。对于兼容提供商，控制面板会发现可用的模型 ID，因此可以一步导入多个。仅在需要覆盖元数据、定价、连接行为，或选择内置推理家族时，才使用 **Advanced settings**。自定义内联推理契约时使用 **Manual setup**。将其分配给配方之前，请验证每个连接。YAML 与控制面板路径见[配置模型](../../installation/model-configuration.md)，支持的组合见[模型配置模式](../../installation/model-configuration-patterns.md)。
 
 ### 2. 选择配方 {#2-choose-a-recipe}
 
@@ -130,9 +130,9 @@ vllm-sr config migrate --config old-config.yaml
 
 ## 下一步 {#next}
 
-- [配置模型](../../installation/model-configuration)：模型身份、Provider 绑定、自定义模型和推理。
-- [虚拟模型](entrypoints-and-recipes)：请求解析与隔离。
-- [入口](entrypoints)：命名与校验规则。
-- [配方](recipes)：生命周期行为与限制。
-- [Mixture of Models](../../overview/mom-model-family)：MoM 架构。
-- [配置工作流](../../installation/configuration-workflows)：YAML、控制面板、Helm、Operator 和 DSL 所有权。
+- [配置模型](../../installation/model-configuration.md)：模型身份、Provider 绑定、自定义模型和推理。
+- [虚拟模型](./entrypoints-and-recipes.md)：请求解析与隔离。
+- [入口](./entrypoints.md)：命名与校验规则。
+- [配方](./recipes.md)：生命周期行为与限制。
+- [Mixture of Models](../../overview/mom-model-family.md)：MoM 架构。
+- [配置工作流](../../installation/configuration-workflows.md)：YAML、控制面板、Helm、Operator 和 DSL 所有权。

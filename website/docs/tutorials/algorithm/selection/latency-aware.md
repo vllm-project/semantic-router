@@ -3,7 +3,7 @@
 ## Overview
 
 To choose the fastest eligible candidate, weight Multi Factor on latency
-alone. [Multi Factor](./multi-factor) then ranks candidates by their observed
+alone. [Multi Factor](./multi-factor.md) then ranks candidates by their observed
 latency at the configured percentile and selects the fastest. This replaces the removed
 `latency_aware` selector.
 
@@ -42,7 +42,7 @@ token (TPOT), and a candidate's time to first token (TTFT) when it has no TPOT
 samples; set `latency_metric: ttft` or `tpot` to compare one measurement.
 Latency is observed on successful responses only, so a model that fails fast
 does not look fast. Latency observations are local to a Router process; they
-are not a cluster-wide scheduler. See [Multi Factor](./multi-factor) for SLO
+are not a cluster-wide scheduler. See [Multi Factor](./multi-factor.md) for SLO
 ceilings and the other factors.
 
 ### Migrating from latency_aware

@@ -108,7 +108,7 @@ API：图像 API（`api_format: images`）上的模型返回图像，Responses A
   `candidate_requirements` 也会看到它。
 - `image` 决策强制执行该操作；`[text, image]` 决策只提供该操作，由模型决定是否调用。
 - Responses API 客户端会收到带有图像的 `image_generation_call` 项，以及模型写出文本时的消息项。
-- [Images API](../../api/router#images-api) 客户端（`POST /v1/images/generations`）以该 API 的格式收到图像。
+- [Images API](../../api/router.md#images-api) 客户端（`POST /v1/images/generations`）以该 API 的格式收到图像。
   其请求按提示词路由，并且必须到达输出为图像的决策；否则会在调用任何模型之前收到 `image_route_required`。
 - Chat Completions 或 Anthropic Messages 客户端无法接收图像：Router 会在调用模型之前以 `unsupported_capability`
   拒绝其请求。`tool_choice` 为 `none` 的请求同样会被拒绝。
@@ -117,4 +117,4 @@ API：图像 API（`api_format: images`）上的模型返回图像，Responses A
 ## 图像输入
 
 根据请求中图像的内容进行路由，使用 `input.image: true` 的 `systemone` 问题，由能够读取图像的决策模型回答。
-问题字段以及能够回答图像问题的模型，请参阅 [System One](../signal/systemone)。
+问题字段以及能够回答图像问题的模型，请参阅 [System One](../signal/systemone.md)。

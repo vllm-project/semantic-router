@@ -42,10 +42,10 @@ flowchart LR
 | **启发式信号** | 确定性代码，不使用模型。 | `keywords`、`language`、`context`、`role_bindings` |
 
 :::tip 每个请求一次调用
-Router 把一个请求中由模型判断的信号一起发给决策模型，每个部署只调用一次。[System One](../system-one/overview) 介绍这些问题以及回答它们的模型。
+Router 把一个请求中由模型判断的信号一起发给决策模型，每个部署只调用一次。[System One](../system-one/get-started/overview.md) 介绍这些问题以及回答它们的模型。
 :::
 
-嵌入只用于召回，服务于响应缓存、记忆和 RAG；没有任何信号读取嵌入。所有信号类型见[信号概览](../tutorials/signal/overview)。
+嵌入只用于召回，服务于响应缓存、记忆和 RAG；没有任何信号读取嵌入。所有信号类型见[信号概览](../tutorials/signal/overview.md)。
 
 ## 投影：组合证据 {#projections-combine-evidence}
 
@@ -55,7 +55,7 @@ Router 把一个请求中由模型判断的信号一起发给决策模型，每�
 - **分数**组合加权输入；
 - **映射**把分数转换为具名区间。
 
-例如，领域证据可以组成一个互斥的分区，而复杂度、上下文和校验证据组成一个难度分数。决策随后引用这些结果，而不必重复组合逻辑。见[投影](../tutorials/projection/overview)。
+例如，领域证据可以组成一个互斥的分区，而复杂度、上下文和校验证据组成一个难度分数。决策随后引用这些结果，而不必重复组合逻辑。见[投影](../tutorials/projection/overview.md)。
 
 ## 决策：应用策略 {#decisions-apply-policy}
 
@@ -65,7 +65,7 @@ Router 把一个请求中由模型判断的信号一起发给决策模型，每�
 授权、仅限本地处理、模态、上下文容量和工具兼容性，应在任何优化器比较成本或延迟之前，就决定一条路由是否合格。
 :::
 
-见[决策](../tutorials/decision/overview)。
+见[决策](../tutorials/decision/overview.md)。
 
 ## 算法：选择或协调模型 {#algorithms-select-or-coordinate-models}
 
@@ -76,7 +76,7 @@ Router 把一个请求中由模型判断的信号一起发给决策模型，每�
 | **选择器** | `static`、`random`、`multi_factor`、`systemone` | 调用前选出一个候选。 |
 | **执行器** | `escalate`、`fusion`、`remom`、`ratings`、`workflows` | 调用多个候选，返回一条响应。 |
 
-只有一个候选时，`static` 通常就是正确的选择。执行器只用于额外延迟和计算有实测回报的任务。见[算法](../tutorials/algorithm/overview)。
+只有一个候选时，`static` 通常就是正确的选择。执行器只用于额外延迟和计算有实测回报的任务。见[算法](../tutorials/algorithm/overview.md)。
 
 ## 插件：作用于路由 {#plugins-act-on-the-route}
 
@@ -86,14 +86,14 @@ Router 把一个请求中由模型判断的信号一起发给决策模型，每�
 `pii` 信号只报告匹配。由决策及其插件决定是拦截、改道、脱敏，还是仅做观察。
 :::
 
-见[插件](../tutorials/plugin/overview)。
+见[插件](../tutorials/plugin/overview.md)。
 
 ## 模型池：执行请求 {#model-pools-run-the-request}
 
 提供方把模型名绑定到推理端点：本地 vLLM 或 Ollama 服务、托管在 Kubernetes 上的模型，或远程的 OpenAI 兼容提供方。Router 负责选择模型；模型服务器或其调度器负责运行模型并放置副本。
 
 - **能力优先。** 如果一个快速后端无法处理请求的模态、上下文、工具或位置要求，它就不合格。
-- **独立的模型池。** 决策模型有自己的[副本池](component-architecture#scale-a-deployment-through-replicas)，它从不选择对话后端。
+- **独立的模型池。** 决策模型有自己的[副本池](./component-architecture.md#scale-a-deployment-through-replicas)，它从不选择对话后端。
 
 ## 配方让策略彼此隔离 {#recipes-keep-policies-isolated}
 

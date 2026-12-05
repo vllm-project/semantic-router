@@ -75,7 +75,7 @@ Choose the connection that matches where the model server runs:
 | In a container on the same network | The model container's DNS name and service port. |
 | On another host or managed service | Its reachable HTTPS base URL and environment-backed credentials. |
 
-For a small local model, follow [Configure models with Ollama](ollama). For a
+For a small local model, follow [Configure models with Ollama](./ollama.md). For a
 GPU-backed vLLM server, choose a guide under **Hardware**. In every case,
 verify the model endpoint directly before debugging routing.
 
@@ -91,7 +91,7 @@ vllm-sr stop
 
 Use `--minimal` to run only Router and Envoy. Use `--readonly` to keep the
 Dashboard available without allowing configuration changes. Pin images and
-review [Security Hardening](security-hardening) before exposing a listener
+review [Security Hardening](./security-hardening.md) before exposing a listener
 beyond a trusted host.
 
 Envoy uses the safe `info` log level by default. To troubleshoot temporarily,

@@ -13,7 +13,7 @@ translation:
 
 它依赖 `global.model_catalog.embeddings` 中配置的嵌入模型。
 
-这些资产可以在本地运行，或通过外部兼容 OpenAI 的文本嵌入端点运行。共享提供方配置见[运行时嵌入](../../../installation/runtime/embeddings)；信号候选、阈值与决策条件保持不变。
+这些资产可以在本地运行，或通过外部兼容 OpenAI 的文本嵌入端点运行。共享提供方配置见[运行时嵌入](../../../installation/runtime/embeddings.md)；信号候选、阈值与决策条件保持不变。
 
 ## 主要优势 {#key-advantages}
 
@@ -111,7 +111,7 @@ prototype_scoring:
 
 Router 会给每条嵌入规则打分。默认的 `top_k: 0` 保留所有达到阈值的规则，让独立条件继续参与投影与决策优先级判断。只有确实需要丢弃排名靠后的匹配时，才设置正数 `top_k`，例如上方排序示例中的 `1`。这限制的是发出的证据，不会减少嵌入推理工作量。
 
-若某组相互竞争的信号需要只保留一个胜者，请使用配方内的[分区](../../projection/partitions)。
+若某组相互竞争的信号需要只保留一个胜者，请使用配方内的[分区](../../projection/partitions.md)。
 
 ## 设计并校验候选集 {#design-and-validate-candidate-sets}
 
@@ -197,7 +197,7 @@ routing:
 
 ### 与 `modality` 信号类型的区别 {#distinction-from-the-modality-signal-type}
 
-`query_modality`（本节）声明嵌入规则的**输入模态**——查询从哪种载荷模态计算。单独的 [`modality`](modality) 信号类型声明**输出模态**（`AR`、`DIFFUSION`、`BOTH`），用于路由图像生成请求。两个概念共用一个名字，但解决不同问题，并位于不同配置面上。
+`query_modality`（本节）声明嵌入规则的**输入模态**——查询从哪种载荷模态计算。单独的 [`modality`](./modality.md) 信号类型声明**输出模态**（`AR`、`DIFFUSION`、`BOTH`），用于路由图像生成请求。两个概念共用一个名字，但解决不同问题，并位于不同配置面上。
 
 ## 依赖与限制 {#dependencies-and-limitations}
 

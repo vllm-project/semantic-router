@@ -35,7 +35,7 @@ VLLM_SR_IMAGE=ghcr.io/vllm-project/semantic-router/vllm-sr:latest \
   vllm-sr serve --image-pull-policy never
 ```
 
-See the [Development Guide](./development) for targeted tests and runtime
+See the [Development Guide](./development.md) for targeted tests and runtime
 commands.
 
 ## Before opening a pull request
@@ -66,8 +66,8 @@ a visual change.
 
 ## Contributor guides
 
-- [Model and Provider Day-0 Support](./model-provider-day-0-support)
-- [Development Guide](./development)
-- [Documentation Guide](./documentation)
-- [Code Style and Quality](./code-style)
+- [Model and Provider Day-0 Support](./model-provider-day-0-support.md)
+- [Development Guide](./development.md)
+- [Documentation Guide](./documentation.md)
+- [Code Style and Quality](./code-style.md)
 - [Architecture overview](/docs/overview/semantic-router-overview)

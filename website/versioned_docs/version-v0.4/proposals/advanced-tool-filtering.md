@@ -78,6 +78,6 @@ require a reproducible dataset, baseline configuration, and evaluation artifact.
 
 ## References
 
-- [Tool-selection plugin guide](../tutorials/plugin/tool-selection)
+- [Tool-selection plugin guide](../tutorials/plugin/tool-selection.md)
 - [Maintained add-mode fragment](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/plugin/tool-selection/add-from-database.yaml)
 - [Related issue #1002](https://github.com/vllm-project/semantic-router/issues/1002)

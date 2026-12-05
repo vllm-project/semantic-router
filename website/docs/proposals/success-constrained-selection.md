@@ -52,7 +52,7 @@ precede it.
 
 ## Relationship to existing Router Learning
 
-[Router Learning](./router-learning-memory-and-adaptations) already runs after the
+[Router Learning](proposals/router-learning-memory-and-adaptations.md) already runs after the
 matched decision and base selector:
 
 ```text
@@ -369,6 +369,6 @@ It does **not**:
 - [Feature #2240: Build Router Learning experience materialization](https://github.com/vllm-project/semantic-router/issues/2240)
 - [Feature #2341: Add adaptive thresholding and policy calibration](https://github.com/vllm-project/semantic-router/issues/2341)
 - [Research #2346: Compare Router Learning algorithms under a shared benchmark protocol](https://github.com/vllm-project/semantic-router/issues/2346)
-- [Router Learning (implemented contract)](./router-learning-memory-and-adaptations)
-- [Adaptation tutorial](../tutorials/learning/adaptations)
-- [Unified Config Contract v0.3](./unified-config-contract-v0-3)
+- [Router Learning (implemented contract)](proposals/router-learning-memory-and-adaptations.md)
+- [Adaptation tutorial](tutorials/learning/adaptations.md)
+- [Unified Config Contract v0.3](proposals/unified-config-contract-v0-3.md)

@@ -4,9 +4,9 @@
 
 `safety` detects harmful content in the request or the model's answer, optionally in named harm categories.
 A rule without `labels` asks the `harm`
-[preset](../../../system-one/reference/presets#preset-catalog), "Is this request
+[preset](../../../system-one/reference/presets.md#preset-catalog), "Is this request
 harmful?", with the options `safe` and `unsafe`. A rule with `labels` asks
-which of the 34 [harm categories](../../../system-one/reference/presets#harm-categories)
+which of the 34 [harm categories](../../../system-one/reference/presets.md#harm-categories)
 apply, and matches the ones it lists.
 
 ## Key Advantages
@@ -90,7 +90,7 @@ leaves the rule unknown, and the decision's `rules.on_unknown` decides:
 
 The categories are the 21 AEGIS 2.0 categories and the 13 MLCommons hazard
 codes vela3-fast was trained on; the
-[reference](../../../system-one/reference/presets#harm-categories) lists them. vela3-fast
+[reference](../../../system-one/reference/presets.md#harm-categories) lists them. vela3-fast
 answers all 34 with one trained set question. Every other model answers the
 same labels zero-shot, one yes/no question per category, in the same call.
 A topic mention is not automatically harmful; measure the categories you rely
@@ -99,14 +99,14 @@ on with your own data.
 ### At the response stage
 
 A `stage: response` rule asks about the model's answer. Only a
-[`response_guard`](../../plugin/response-guard) reads it; a decision that reads
+[`response_guard`](../../plugin/response-guard.md) reads it; a decision that reads
 one is refused at load.
 
 ### The model that answers
 
 The decision model answers every safety rule, unless the `safety` binding or
 the rule's `deployment` names another; see
-[Choose a deployment](../../../system-one/deploy/deployments). vela3-fast, the Vela
+[Choose a deployment](../../../system-one/deploy/deployments.md). vela3-fast, the Vela
 3.0 d3 sizes and Vela 2.0 have trained forms of the safe or unsafe question.
 
 See a complete example:

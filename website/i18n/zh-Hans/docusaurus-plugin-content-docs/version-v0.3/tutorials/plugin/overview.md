@@ -53,22 +53,22 @@ routing:
 
 ### 响应与变更
 
-- [Fast Response](./fast-response)
-- [Header Mutation](./header-mutation)
-- [Image Generation](./image-gen)
-- [Request Parameters](./request-params)
-- [System Prompt](./system-prompt)
-- [Tools](./tools)
+- [Fast Response](./fast-response.md)
+- [Header Mutation](./header-mutation.md)
+- [Image Generation](./image-gen.md)
+- [Request Parameters](tutorials/plugin/request-params.md)
+- [System Prompt](./system-prompt.md)
+- [Tools](./tools.md)
 
 ### 检索与记忆
 
-- [Memory](./memory)
-- [RAG](./rag)
-- [Router Replay](./router-replay)
-- [Semantic Cache](./semantic-cache)
+- [Memory](./memory.md)
+- [RAG](./rag.md)
+- [Router Replay](./router-replay.md)
+- [Semantic Cache](./semantic-cache.md)
 
 ### 安全与生成
 
-- [Content Safety](./content-safety)
-- [Hallucination](./hallucination)
-- [Response Jailbreak](./response-jailbreak)
+- [Content Safety](./content-safety.md)
+- [Hallucination](./hallucination.md)
+- [Response Jailbreak](./response-jailbreak.md)

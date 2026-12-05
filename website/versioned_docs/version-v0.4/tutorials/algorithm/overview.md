@@ -83,18 +83,18 @@ same final validation but are not replaced by another model.
 
 | Type | Status | Goal | Main dependency | Guide |
 |---|---|---|---|---|
-| `static` | supported | Use declared order or fixed domain scores | None | [Static](./selection/static) |
-| `router_dc` | supported | Match request semantics to model descriptions | Embedding runtime and useful model cards | [Router DC](./selection/router-dc) |
-| `latency_aware` | supported | Prefer the candidate with the best observed TTFT/TPOT | Per-process latency observations | [Latency Aware](./selection/latency-aware) |
-| `multi_factor` | supported | Balance quality, latency, cost, and load with optional SLO filters | Model metadata and live local metrics | [Multi Factor](./selection/multi-factor) |
-| `hybrid` | supported | Blend several selector scores | Component selector inputs | [Hybrid](./selection/hybrid) |
-| `automix` | experimental | Optimize an estimated cost-quality value | Candidate pricing and quality metadata | [AutoMix](./selection/automix) |
-| `gmtrouter` | experimental | Personalize an intelligence-seeded model rank | Model evidence and user feedback | [GMT Router](./selection/gmtrouter) |
-| `prompt` | experimental | Let a bounded helper model choose from declared candidates | OpenAI-compatible helper model and Looper endpoint | [Prompt](./selection/prompt) |
-| `knn` | experimental | Follow similar labeled examples | Trained selector artifact and embeddings | [KNN](./selection/knn) |
-| `kmeans` | experimental | Route through learned traffic clusters | Trained selector artifact and embeddings | [KMeans](./selection/kmeans) |
-| `svm` | experimental | Apply a learned decision boundary | Trained selector artifact and embeddings | [SVM](./selection/svm) |
-| `mlp` | experimental | Apply a learned nonlinear classifier | Trained selector artifact | [MLP](./selection/mlp) |
+| `static` | supported | Use declared order or fixed domain scores | None | [Static](./selection/static.md) |
+| `router_dc` | supported | Match request semantics to model descriptions | Embedding runtime and useful model cards | [Router DC](./selection/router-dc.md) |
+| `latency_aware` | supported | Prefer the candidate with the best observed TTFT/TPOT | Per-process latency observations | [Latency Aware](./selection/latency-aware.md) |
+| `multi_factor` | supported | Balance quality, latency, cost, and load with optional SLO filters | Model metadata and live local metrics | [Multi Factor](./selection/multi-factor.md) |
+| `hybrid` | supported | Blend several selector scores | Component selector inputs | [Hybrid](./selection/hybrid.md) |
+| `automix` | experimental | Optimize an estimated cost-quality value | Candidate pricing and quality metadata | [AutoMix](./selection/automix.md) |
+| `gmtrouter` | experimental | Personalize an intelligence-seeded model rank | Model evidence and user feedback | [GMT Router](./selection/gmtrouter.md) |
+| `prompt` | experimental | Let a bounded helper model choose from declared candidates | OpenAI-compatible helper model and Looper endpoint | [Prompt](./selection/prompt.md) |
+| `knn` | experimental | Follow similar labeled examples | Trained selector artifact and embeddings | [KNN](./selection/knn.md) |
+| `kmeans` | experimental | Route through learned traffic clusters | Trained selector artifact and embeddings | [KMeans](./selection/kmeans.md) |
+| `svm` | experimental | Apply a learned decision boundary | Trained selector artifact and embeddings | [SVM](./selection/svm.md) |
+| `mlp` | experimental | Apply a learned nonlinear classifier | Trained selector artifact | [MLP](./selection/mlp.md) |
 
 ### Looper Algorithms
 
@@ -105,11 +105,11 @@ run.
 
 | Type | Status | Goal | Guide |
 |---|---|---|---|
-| `confidence` | supported | Escalate sequentially until confidence clears a threshold | [Confidence](./looper/confidence) |
-| `ratings` | supported | Return one choice from each candidate with bounded concurrency | [Ratings](./looper/ratings) |
-| `remom` | supported | Explore several reasoning paths over multiple rounds, then synthesize | [ReMoM](./looper/remom) |
-| `fusion` | experimental | Run an analysis panel and judge/synthesis pass | [Fusion](./looper/fusion) |
-| `workflows` | experimental | Execute a bounded static or planner-generated worker flow | [Router Flow](./looper/workflows) |
+| `confidence` | supported | Escalate sequentially until confidence clears a threshold | [Confidence](./looper/confidence.md) |
+| `ratings` | supported | Return one choice from each candidate with bounded concurrency | [Ratings](./looper/ratings.md) |
+| `remom` | supported | Explore several reasoning paths over multiple rounds, then synthesize | [ReMoM](./looper/remom.md) |
+| `fusion` | experimental | Run an analysis panel and judge/synthesis pass | [Fusion](./looper/fusion.md) |
+| `workflows` | experimental | Execute a bounded static or planner-generated worker flow | [Router Flow](./looper/workflows.md) |
 
 Treat experimental algorithms as evaluation features: validate them on your
 traffic before using them for production routing.

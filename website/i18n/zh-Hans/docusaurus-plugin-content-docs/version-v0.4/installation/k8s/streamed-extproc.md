@@ -96,7 +96,7 @@ spec:
 
 agentgateway 使用 Gateway API `AgentgatewayPolicy` 抽象，而不是原始 Envoy `processing_mode` 名称。流式 body 使用 `FullDuplexStreamed`。
 
-缓冲请求体在代理默认值和其他部署示例中仍然常见。附带的 agentgateway 示例在 `deploy/kubernetes/agentgateway/extproc-policy.yaml` 中显式选择流式；[agentgateway 安装指南](./agentgateway) 中的 Helm 命令显式启用 `global.router.streamed_body`。采用该示例时请同时使用这两项设置。
+缓冲请求体在代理默认值和其他部署示例中仍然常见。附带的 agentgateway 示例在 `deploy/kubernetes/agentgateway/extproc-policy.yaml` 中显式选择流式；[agentgateway 安装指南](./agentgateway.md) 中的 Helm 命令显式启用 `global.router.streamed_body`。采用该示例时请同时使用这两项设置。
 
 ```yaml
 apiVersion: agentgateway.dev/v1alpha1

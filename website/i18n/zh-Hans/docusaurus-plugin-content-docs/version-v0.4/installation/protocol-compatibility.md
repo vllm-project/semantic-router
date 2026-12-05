@@ -17,8 +17,8 @@ client endpoint -> client codec -> routing -> backend codec -> model endpoint
 
 协议兼容性独立于目标配置和部署支持：
 
-- 使用[后端目标兼容性](backend-target-compatibility)了解 URL、权重、标头、发现和生成方保留；以及
-- 使用[部署支持](support-matrix)了解项目维护的栈、集成和硬件配置。
+- 使用[后端目标兼容性](./backend-target-compatibility.md)了解 URL、权重、标头、发现和生成方保留；以及
+- 使用[部署支持](./support-matrix.md)了解项目维护的栈、集成和硬件配置。
 
 ## 面向客户端的协议
 
@@ -28,7 +28,7 @@ client endpoint -> client codec -> routing -> backend codec -> model endpoint
 | OpenAI Responses | `POST /v1/responses` | Supported | Supported | 需要 `global.services.response_api` 及其存储可用。Router 拥有的对象操作不会转发到模型后端。 |
 | Anthropic Messages | `POST /v1/messages` | Supported | Supported | 发送 Anthropic 请求形状和适当的 `anthropic-version` 标头。客户端身份验证仍取决于部署。 |
 
-公共监听器还提供 `GET /v1/models`。完整的方法和路径清单、Responses 对象操作以及请求示例见 [Router API](../api/router)。
+公共监听器还提供 `GET /v1/models`。完整的方法和路径清单、Responses 对象操作以及请求示例见 [Router API](../api/router.md)。
 
 ## 后端模型协议
 
@@ -122,6 +122,6 @@ providers:
 - 即使客户端和后端格式匹配，公共请求也会被解码为中立契约。未知或不支持的请求字段会失败关闭。
 - 跨协议请求保留共享语义。无法表示的目标特定功能会返回类型化协议错误。
 - 响应保持客户端协议的 JSON 或 SSE 形状。Provider 传输错误和不完整流会与成功的模型响应分开翻译。
-- 适用时，`x-vsr-client-protocol`、`x-vsr-upstream-protocol` 和 `x-vsr-protocol-warnings` 会暴露翻译细节。参见 [VSR 路由标头](../troubleshooting/vsr-headers)。
+- 适用时，`x-vsr-client-protocol`、`x-vsr-upstream-protocol` 和 `x-vsr-protocol-warnings` 会暴露翻译细节。参见 [VSR 路由标头](../troubleshooting/vsr-headers.md)。
 
-仓库在编解码器测试、Envoy ExtProc 边界，以及 18 单元格部署矩阵中成对验证全部三种协议：三种客户端格式 × 三种后端格式 × 缓冲或流式模式。完整的验证和扩展契约见[已实现的编解码器设计](../proposals/multi-protocol-adaptor)。
+仓库在编解码器测试、Envoy ExtProc 边界，以及 18 单元格部署矩阵中成对验证全部三种协议：三种客户端格式 × 三种后端格式 × 缓冲或流式模式。完整的验证和扩展契约见[已实现的编解码器设计](../proposals/multi-protocol-adaptor.md)。

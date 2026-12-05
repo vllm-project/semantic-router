@@ -6,7 +6,7 @@ Model selector 提供将 LLM 查询路由到多个完全不同的 LLM 模型之�
 
 由于 LLM-D 有多种部署配置，其中一些需要更大的硬件设置，我们将演示 LLM-D 与 vsr 配合工作的基线版本，以介绍核心概念。当使用更复杂的 LLM-D 配置和生产级良好路径时，这些核心概念同样适用，如 LLM-D 仓库中[此链接](https://github.com/llm-d/llm-d/tree/main/guides)所述。
 
-此外，我们将使用 LLM-D 与 Istio 作为 Inference Gateway，以构建在本仓库中记录的 [Istio 部署示例](istio)的步骤和硬件设置之上。无论是否使用 vsr，Istio 也常用作 LLM-D 的默认网关。
+此外，我们将使用 LLM-D 与 Istio 作为 Inference Gateway，以构建在本仓库中记录的 [Istio 部署示例](./istio.md)的步骤和硬件设置之上。无论是否使用 vsr，Istio 也常用作 LLM-D 的默认网关。
 
 ## 架构概览
 
@@ -28,17 +28,17 @@ Model selector 提供将 LLM 查询路由到多个完全不同的 LLM 模型之�
 - [kubectl](https://kubernetes.io/docs/tasks/tools/) - Kubernetes CLI
 - [istioctl](https://istio.io/latest/docs/ops/diagnostic-tools/istioctl/) - Istio CLI
 
-我们在下面的描述中使用 minikube。如上所述，本指南构建在本仓库的 vsr + Istio [部署指南](istio)之上，因此将参考该指南的公共部分并在此添加增量步骤。
+我们在下面的描述中使用 minikube。如上所述，本指南构建在本仓库的 vsr + Istio [部署指南](./istio.md)之上，因此将参考该指南的公共部分并在此添加增量步骤。
 
 与 Istio 指南一样，您需要一台至少有 2 个 GPU 支持的机器来运行本练习，以便我们可以部署并测试使用 vsr 在两个不同的 LLM 基础模型之间进行模型路由。
 
 ## 步骤 1：Istio 指南的公共步骤
 
-首先，按照 [Istio 指南](istio)中的步骤创建本地 minikube 集群。
+首先，按照 [Istio 指南](./istio.md)中的步骤创建本地 minikube 集群。
 
 ## 步骤 2：安装 Istio Gateway、Gateway API、Inference Extension CRDs
 
-完全按照 [Istio 指南](istio)中的描述安装 Kubernetes Gateway API、Gateway API Inference Extension、Istio 控制平面和 Istio Gateway 实例的 CRDs。使用该指南中记录的相同版本的 Istio。如果您按照 LLM-D 的良好路径，这部分将由 LLM-D 仓库中的 Gateway 提供商 Helm charts 完成。在本指南中，我们手动设置这些以保持与本仓库 Istio 指南的通用性和可重用性。这也将帮助读者理解基于 GIE/EPP 的部署和基于 LLM-D 的部署之间的共同点，以及 vsr 如何在两种情况下使用。
+完全按照 [Istio 指南](./istio.md)中的描述安装 Kubernetes Gateway API、Gateway API Inference Extension、Istio 控制平面和 Istio Gateway 实例的 CRDs。使用该指南中记录的相同版本的 Istio。如果您按照 LLM-D 的良好路径，这部分将由 LLM-D 仓库中的 Gateway 提供商 Helm charts 完成。在本指南中，我们手动设置这些以保持与本仓库 Istio 指南的通用性和可重用性。这也将帮助读者理解基于 GIE/EPP 的部署和基于 LLM-D 的部署之间的共同点，以及 vsr 如何在两种情况下使用。
 
 如果正确安装，您应该使用以下命令看到 gateway api 和 inference extension 的 api CRDs 以及 Istio gateway 和 Istiod 的运行 pods。
 
@@ -60,7 +60,7 @@ kubectl get pods -n istio-system
 
 ## 步骤 3：部署 LLM 模型
 
-现在与 [Istio 指南](istio)文档类似部署两个 LLM 模型。注意从清单文件名称可知，这些示例命令要从仓库的顶层文件夹执行。LLM-D 部署文档中此步骤的对应部分是 LLM-D Model Service 的设置。为简单起见，本指南不需要 LLM-D Model service。
+现在与 [Istio 指南](./istio.md)文档类似部署两个 LLM 模型。注意从清单文件名称可知，这些示例命令要从仓库的顶层文件夹执行。LLM-D 部署文档中此步骤的对应部分是 LLM-D Model Service 的设置。为简单起见，本指南不需要 LLM-D Model service。
 
 ```bash
 kubectl create secret generic hf-token-secret --from-literal=token=$HF_TOKEN
@@ -131,7 +131,7 @@ kubectl apply -f deploy/kubernetes/llmd-base/dest-rule-epp-phi4.yaml
 
 ## 步骤 6：更新 vsr 配置
 
-由于本指南基于使用与 [Istio 指南](istio)相同的后端模型，我们将重用该指南中的相同 vsr 配置，因此您不需要更新文件 deploy/kubernetes/istio/config.yaml。如果您在 LLM-D 部署中使用不同的后端模型，则需要更新此文件。
+由于本指南基于使用与 [Istio 指南](./istio.md)相同的后端模型，我们将重用该指南中的相同 vsr 配置，因此您不需要更新文件 deploy/kubernetes/istio/config.yaml。如果您在 LLM-D 部署中使用不同的后端模型，则需要更新此文件。
 
 ## 步骤 7：部署 vLLM Semantic Router
 
@@ -159,7 +159,7 @@ kubectl apply -f deploy/kubernetes/istio/envoyfilter.yaml
 
 ## 步骤 7：安装 gateway 路由
 
-在 Istio gateway 中安装 HTTPRoutes。注意这里与之前的 vsr + istio 指南中使用的 http 路由有一个区别，这里基于路由匹配的 backendRefs 指向 InferencePools，而 InferencePools 又指向这些池的 LLM-D 调度器，而不是 backendRefs 指向模型的 vllm 服务端点，如[不带 llm-d 的 istio 指南](istio)中所做的那样。
+在 Istio gateway 中安装 HTTPRoutes。注意这里与之前的 vsr + istio 指南中使用的 http 路由有一个区别，这里基于路由匹配的 backendRefs 指向 InferencePools，而 InferencePools 又指向这些池的 LLM-D 调度器，而不是 backendRefs 指向模型的 vllm 服务端点，如[不带 llm-d 的 istio 指南](./istio.md)中所做的那样。
 
 ```bash
 kubectl apply -f deploy/kubernetes/llmd-base/httproute-llama-pool.yaml

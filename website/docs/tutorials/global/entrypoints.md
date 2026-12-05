@@ -10,7 +10,7 @@ description: Expose stable virtual model names that select a routing recipe thro
 An entrypoint is a public virtual model name that maps to one recipe. Clients
 select it through the `model` field in the supported Chat Completions, Responses,
 or Messages API, so they do not need a Router-specific API or header to select
-the recipe. See [Connect an agent harness](../../installation/agent-harness)
+the recipe. See [Connect an agent harness](../../installation/agent-harness.md)
 for the client connection and session setup.
 
 ## What Problem Does It Solve?
@@ -73,7 +73,7 @@ An entrypoint can also set `allow_lossy_translation`, the protocol losses the
 Router accepts for its requests. It replaces
 `global.router.allow_lossy_translation` for that entrypoint, and `[]` accepts
 none, so two agent harnesses can share one gateway with different losses. See
-[One gateway for Claude Code and Codex](../../installation/agent-harness#one-gateway-for-claude-code-and-codex).
+[One gateway for Claude Code and Codex](../../installation/agent-harness.md#one-gateway-for-claude-code-and-codex).
 
 ## Request resolution
 
@@ -125,8 +125,8 @@ Codex reviews with the session model. `memory_model` works the same way for
 Codex's background memory extraction and consolidation, such as on a small
 local model. Each target must exist, cannot be any of the entrypoint’s own
 model names, and cannot have a `review_model` or `memory_model` itself. See the
-complete [Codex review configuration](../../installation/agent-harness#approve-for-me-reviews)
-and [Codex memories configuration](../../installation/agent-harness#codex-memories).
+complete [Codex review configuration](../../installation/agent-harness.md#approve-for-me-reviews)
+and [Codex memories configuration](../../installation/agent-harness.md#codex-memories).
 
 Configuration loading rejects an entrypoint when:
 
@@ -145,6 +145,6 @@ An entrypoint is a policy selector, not a security boundary. Recipes share the
 Router process and configured infrastructure; use network, compute, and storage
 isolation when tenants require stronger separation.
 
-Start with [Models, Entrypoints, and Serving](models-entrypoints-serving) for
-the end-to-end CLI workflow, or continue to [Recipes](recipes) for the policy
+Start with [Models, Entrypoints, and Serving](./models-entrypoints-serving.md) for
+the end-to-end CLI workflow, or continue to [Recipes](./recipes.md) for the policy
 owned by an entrypoint.

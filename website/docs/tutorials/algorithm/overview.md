@@ -90,10 +90,10 @@ A selector that fails falls back to the first candidate.
 
 | Type | Status | Goal | Main dependency | Guide |
 |---|---|---|---|---|
-| `static` | supported | Use declared order or fixed domain scores | None | [Static](./selection/static) |
-| `random` | supported | Pick uniformly among eligible declared candidates | None | [Random](./selection/random) |
-| `multi_factor` | supported | Balance quality, latency, cost, and load with optional SLO filters | Model metadata and live local metrics | [Multi Factor](./selection/multi-factor), [by latency](./selection/latency-aware) |
-| `systemone` | supported | Ask the decision model which candidate should answer | System One deployment with Choice support | [System One](./selection/systemone) |
+| `static` | supported | Use declared order or fixed domain scores | None | [Static](./selection/static.md) |
+| `random` | supported | Pick uniformly among eligible declared candidates | None | [Random](./selection/random.md) |
+| `multi_factor` | supported | Balance quality, latency, cost, and load with optional SLO filters | Model metadata and live local metrics | [Multi Factor](./selection/multi-factor.md), [by latency](./selection/latency-aware.md) |
+| `systemone` | supported | Ask the decision model which candidate should answer | System One deployment with Choice support | [System One](./selection/systemone.md) |
 
 ### Executors
 
@@ -112,18 +112,18 @@ Every executor reads two shared settings beside its type:
 | Setting | Meaning |
 | --- | --- |
 | `budget` | `deadline` is the run's wall-clock limit, and `max_calls` the model calls it may make, below the Router's per-request limit. A run that exhausts its budget fails rather than serving a partial answer. |
-| `on_error` | What a failed call does. `fusion`, `remom`, `ratings` and `workflows` take `skip` (continue with the calls that succeeded) or `fail`. `escalate` takes `last_attempt` (serve the last judged answer when none is accepted) or `fail`. When a model's answer ends the run, the client gets that model's status if it is a rate limit (429) or a server error (5xx), and 500 otherwise. A Fusion panel below quorum ends on its models only when every member without a usable answer failed; see [Fusion](./looper/fusion). |
+| `on_error` | What a failed call does. `fusion`, `remom`, `ratings` and `workflows` take `skip` (continue with the calls that succeeded) or `fail`. `escalate` takes `last_attempt` (serve the last judged answer when none is accepted) or `fail`. When a model's answer ends the run, the client gets that model's status if it is a rate limit (429) or a server error (5xx), and 500 otherwise. A Fusion panel below quorum ends on its models only when every member without a usable answer failed; see [Fusion](./looper/fusion.md). |
 
 To give an executor its own public model name, publish an entrypoint whose
 `model_names` point to a recipe with a decision that runs it.
 
 | Type | Status | Goal | Guide |
 |---|---|---|---|
-| `escalate` | supported | Call the candidates in order until one answer is accepted, on Chat or System One | [Escalate](./looper/escalate) |
-| `ratings` | supported | Return one choice from each candidate with bounded concurrency | [Ratings](./looper/ratings) |
-| `remom` | supported | Explore several reasoning paths over multiple rounds, then synthesize | [ReMoM](./looper/remom) |
-| `fusion` | experimental | Run an analysis panel and judge/synthesis pass | [Fusion](./looper/fusion) |
-| `workflows` | experimental | Execute a bounded static or planner-generated worker flow | [Router Flow](./looper/workflows) |
+| `escalate` | supported | Call the candidates in order until one answer is accepted, on Chat or System One | [Escalate](./looper/escalate.md) |
+| `ratings` | supported | Return one choice from each candidate with bounded concurrency | [Ratings](./looper/ratings.md) |
+| `remom` | supported | Explore several reasoning paths over multiple rounds, then synthesize | [ReMoM](./looper/remom.md) |
+| `fusion` | experimental | Run an analysis panel and judge/synthesis pass | [Fusion](./looper/fusion.md) |
+| `workflows` | experimental | Execute a bounded static or planner-generated worker flow | [Router Flow](./looper/workflows.md) |
 
 Treat experimental algorithms as evaluation features: validate them on your
 traffic before using them for production routing.
@@ -173,7 +173,7 @@ as dropped weights or trained artifacts it no longer uses.
   selected candidate's controls, and protection can hold that choice across a
   tool loop. If policy excludes it mid-loop or during a continuation that
   can't move, the request is rejected rather than switched. See
-  [Protection](../learning/protection).
+  [Protection](../learning/protection.md).
 - Candidate model names must resolve through `providers.models` in a complete
   config.
 - Latency and load observations are local to a Router process; they are not a

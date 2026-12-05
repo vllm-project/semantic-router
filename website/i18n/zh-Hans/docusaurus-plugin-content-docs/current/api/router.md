@@ -10,7 +10,7 @@ translation:
 
 Router 数据面在配置的监听器上接收模型请求。默认的 standalone 模式下由 Router 自己服务这些请求；使用 `--gateway extproc` 时由 Envoy 服务，并通过 ext_proc 调用 Router。在标准本地栈中，监听器为 `http://localhost:8899`；配方可在 `listeners` 下选择不同地址或端口。
 
-推理请使用数据面。健康检查、配置、诊断和回放查询请使用管理 API，通常绑定到 `127.0.0.1:8080`。见 [Router 管理 API](./apiserver)。
+推理请使用数据面。健康检查、配置、诊断和回放查询请使用管理 API，通常绑定到 `127.0.0.1:8080`。见 [Router 管理 API](./apiserver.md)。
 
 ## 支持的推理路径 {#supported-inference-paths}
 
@@ -40,7 +40,7 @@ LLM API 的 `models` 不会授权原生访问。所有 API 都使用 listener �
 
 其他 `/v1/*` 路径默认拒绝。特别是 `/v1/files`、`/v1/vector_stores` 和路由回放路径在公网推理监听器上不可用。Router 自有的文件和向量存储操作使用管理监听器上的 `/api/v1/storage/files` 和 `/api/v1/storage/vector-stores`。其他 `/openai/*` 操作，例如 embeddings 和读取已存储的 response，返回 `404`。
 
-客户端到后端的转换矩阵、后端 `api_format` 值以及字段级可移植边界，见[协议兼容性](../installation/protocol-compatibility)。
+客户端到后端的转换矩阵、后端 `api_format` 值以及字段级可移植边界，见[协议兼容性](../installation/protocol-compatibility.md)。
 
 ### System One API 稳定性 {#system-one-api-stability}
 
@@ -81,7 +81,7 @@ curl -sS http://localhost:8899/v1/chat/completions \
   }'
 ```
 
-响应保持客户端协议的形状。其模型、内容、token 用量以及可选的 Router 头取决于所选后端和配方。稳定的可观测性契约见 [VSR 路由头](../api/headers)。
+响应保持客户端协议的形状。其模型、内容、token 用量以及可选的 Router 头取决于所选后端和配方。稳定的可观测性契约见 [VSR 路由头](api/headers.md)。
 
 Router 接受的模型名来自规范 provider 条目。`name` 是决策和客户端使用的逻辑别名，`provider_model_id` 发送给上游 provider，`providers.models[].backend_refs[]` 标识物理端点：
 
@@ -153,7 +153,7 @@ curl -sS http://localhost:8899/v1/images/generations \
 ```
 
 Router 与任何文本请求一样，按 Images API 请求的提示词路由。请求必须到达
-[输出约定](../tutorials/decision/output)为图像的决策，例如
+[输出约定](../tutorials/decision/output.md)为图像的决策，例如
 `output: {kind: image, action: generate}`。由该决策的模型生成图像：无论模型在
 Images API（`api_format: images`）上应答，还是在 Responses API 上通过托管的
 `image_generation` 操作应答，客户端都会以 Images API 自身的格式收到图像：
@@ -171,7 +171,7 @@ API 不支持流式输出。未到达图像决策的请求（没有匹配任何�
 调用只生成一张图像，因此 `n` 大于 1 时，决策中需要有一个在 Images API 上应答的模型；
 如果决策的模型全部在 Responses API 上，请求会在调用任何模型之前收到 `400`
 `unsupported_capability`，除非该决策的
-[`request_params`](../tutorials/plugin/request-params) `max_n` 将 `n` 限制为 1，
+[`request_params`](../tutorials/plugin/request-params.md) `max_n` 将 `n` 限制为 1，
 或其 `blocked_params` 移除了 `n`。
 
 ### Azure OpenAI 客户端 {#azure-openai-clients}
@@ -222,11 +222,11 @@ Router 无法路由某个请求时，会直接应答该请求，不调用任何�
 | 代码 | 状态码 | `error.type` | 含义 |
 | --- | --- | --- | --- |
 | `model_not_found` | 404 | `invalid_request_error` | 请求指定的模型在任何 listener 上都不由该 Router 提供：既不是入口名称，也不是 provider 模型或 LoRA 适配器。消息与 OpenAI 的相同：``The model `x` does not exist or you do not have access to it.``，OpenAI SDK 会将其识别为未知模型。Anthropic Messages 客户端收到 `not_found_error`。 |
-| `model_not_allowed` | 403 | `permission_error` | listener 的[模型白名单](../installation/gateway-modes#model-allow-list)没有列出一个 Router 在其他 listener 上提供的模型。消息会给出该模型。 |
+| `model_not_allowed` | 403 | `permission_error` | listener 的[模型白名单](../installation/gateway-modes.md#model-allow-list)没有列出一个 Router 在其他 listener 上提供的模型。消息会给出该模型。 |
 | `no_route` | 400 | `invalid_request_error` | 没有决策匹配，且没有可用的默认模型。配方入口会回退到已配置的 `providers.defaults.model`；Looper 入口遵循同样的配方规则，名称本身不会选择算法。 |
-| `context_length_exceeded` | 400 | `invalid_request_error` | Router 的计数表明请求超出了每个可服务它的模型的 `context_window_size` 周围的区间（用模型自己的分词器时为 3%，用代理分词器时为 30%）：在信号运行的同时，对照请求能到达的每个模型，并取消仍在运行的信号；或在决策之后，对照其候选。`param` 为 `messages`，消息像 OpenAI 的那样给出最宽的窗口和请求的估算计数：`This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages 客户端收到 `prompt is too long: 1100000 tokens > 1048576 maximum`。见[上下文窗口检查](../installation/model-configuration#check-prompts-against-the-context-window)。[请求预算检查](#request-budget-errors)也以同一错误码应答。 |
+| `context_length_exceeded` | 400 | `invalid_request_error` | Router 的计数表明请求超出了每个可服务它的模型的 `context_window_size` 周围的区间（用模型自己的分词器时为 3%，用代理分词器时为 30%）：在信号运行的同时，对照请求能到达的每个模型，并取消仍在运行的信号；或在决策之后，对照其候选。`param` 为 `messages`，消息像 OpenAI 的那样给出最宽的窗口和请求的估算计数：`This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages 客户端收到 `prompt is too long: 1100000 tokens > 1048576 maximum`。见[上下文窗口检查](../installation/model-configuration.md#check-prompts-against-the-context-window)。[请求预算检查](#request-budget-errors)也以同一错误码应答。 |
 | `max_output_tokens_exceeded` | 400 | `invalid_request_error` | 请求的输出超过了配置的模型上限。见[请求预算错误](#request-budget-errors)。 |
-| `overloaded` | 429 | `rate_limit_error` | 请求的防护因决策模型过载而无法读取，且 `global.model_catalog.on_signal_overload` 为 `retry`。要么拒绝请求的只有在它上面失败即关闭的规则，要么某条无法读取的规则会拒绝该请求，失败即放行的规则也算在内。Anthropic Messages 客户端收到 `529` 和 `overloaded_error`。响应带有 `Retry-After` 和 `x-vsr-warnings: guard_overloaded`。见[决策模型过载时](../system-one/deploy/performance#when-the-decision-model-is-overloaded)。 |
+| `overloaded` | 429 | `rate_limit_error` | 请求的防护因决策模型过载而无法读取，且 `global.model_catalog.on_signal_overload` 为 `retry`。要么拒绝请求的只有在它上面失败即关闭的规则，要么某条无法读取的规则会拒绝该请求，失败即放行的规则也算在内。Anthropic Messages 客户端收到 `529` 和 `overloaded_error`。响应带有 `Retry-After` 和 `x-vsr-warnings: guard_overloaded`。见[决策模型过载时](../system-one/deploy/performance.md#when-the-decision-model-is-overloaded)。 |
 | `decision_unresolved` | 503 | `server_error` | 某个决策所需的信号不可用，导致该决策无法评估，且其 `rules.on_unknown` 为 `fail_request`。`x-vsr-trace` 的 `on_unknown` 成员会给出该决策。 |
 | `no_eligible_model` | 503 | `server_error` | 选择策略拒绝了匹配决策的所有候选模型。 |
 | `image_route_required` | 400 | `invalid_request_error` | [Images API](#images-api) 请求未到达任何输出为图像的决策。 |

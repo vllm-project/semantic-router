@@ -192,7 +192,7 @@ kubectl describe envoypatchpolicy semantic-router-extproc-patch-policy \
 
 ## 5. 验证完整请求路径
 
-解析集群中真实的 Gateway 地址并设置 `GATEWAY_URL`。[网关测试清单](./gateway-testing) 覆盖 LoadBalancer、本地集群、路由状态和日志检查。
+解析集群中真实的 Gateway 地址并设置 `GATEWAY_URL`。[网关测试清单](./gateway-testing.md) 覆盖 LoadBalancer、本地集群、路由状态和日志检查。
 
 通过 Gateway 发送请求，使用 Semantic Router 中配置的入口。示例 values 使用默认自动入口：
 

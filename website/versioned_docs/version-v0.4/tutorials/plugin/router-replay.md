@@ -23,7 +23,7 @@ Choose retention and capture limits that match the data you are allowed to keep.
 All five built-in MoM recipes, including Vault, enable PostgreSQL Replay by
 default. Local `vllm-sr serve` manages PostgreSQL and its persistent volume.
 For another deployment method, configure the PostgreSQL connection in the
-[shared Replay service](../learning/memory-and-replay#configuration).
+[shared Replay service](../learning/memory-and-replay.md#configuration).
 
 The generic `memory` store is useful for temporary inspection but loses records
 when the Router restarts or reloads configuration. Use PostgreSQL or Redis when
@@ -61,13 +61,13 @@ opt in. It does not change provider-side retention or delete existing records.
 
 Request bodies, responses, and tool traces can contain secrets or personal data.
 Capture only what you need and restrict access with `replay.read` and
-`replay.detail`. See the [Replay API and privacy controls](../../api/router#router-replay).
+`replay.detail`. See the [Replay API and privacy controls](../../api/router.md#router-replay).
 
 ## Read the results
 
 Open **Insights** in the Dashboard, or use the
-[Replay API](../../api/router#router-replay) to filter records and inspect a session.
-Costs are [estimates from recorded tokens and configured rates](../../api/router#configured-rate-cost-estimates),
+[Replay API](../../api/router.md#router-replay) to filter records and inspect a session.
+Costs are [estimates from recorded tokens and configured rates](../../api/router.md#configured-rate-cost-estimates),
 not invoices. Missing prices and usage remain unknown.
 
 Every record carries `route_diagnostics.decision_ranking`: the strategy

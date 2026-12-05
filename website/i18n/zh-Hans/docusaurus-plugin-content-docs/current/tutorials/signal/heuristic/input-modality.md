@@ -28,7 +28,7 @@ translation:
 
 ## 何时使用 {#when-to-use}
 
-当路由决策取决于存在哪些输入种类——而不是媒体内容是什么——时，使用 `input_modality`。要按图像或视频所呈现的内容路由，请改用带 `input.image` 或 `input.video` 的 [`systemone`](../systemone#read-more-than-the-current-turn) 问题；其部署必须能读取该媒介，否则配置以 `input_modality_unsupported` 被拒绝。
+当路由决策取决于存在哪些输入种类——而不是媒体内容是什么——时，使用 `input_modality`。要按图像或视频所呈现的内容路由，请改用带 `input.image` 或 `input.video` 的 [`systemone`](../systemone.md#read-more-than-the-current-turn) 问题；其部署必须能读取该媒介，否则配置以 `input_modality_unsupported` 被拒绝。
 
 ## 配置 {#configuration}
 

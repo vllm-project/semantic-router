@@ -20,7 +20,7 @@ Because every wire format (Chat Completions, Responses, Anthropic Messages) is d
 
 ## Configuration
 
-Masking masks what a [pii rule](../signal/application/pii) detects. Declare the
+Masking masks what a [pii rule](tutorials/signal/application/pii.md) detects. Declare the
 rule under `recipes[].signals.pii` and name it in the plugin under
 `recipes[].decisions[].plugins`:
 
@@ -59,7 +59,7 @@ recipes:
 | `identity_namespace` | The namespace of `global.services.masking_identity` that `index: registry` takes its indexes from. |
 
 The rule reads the request as it is sent, after every plugin that changes it
-has run, so personal data a [RAG](./context) document or a system prompt brought
+has run, so personal data a [RAG](tutorials/plugin/context.md) document or a system prompt brought
 in is masked too. The rule's text is scanned once per request: a decision that
 also reads the rule at routing reuses the scan of the same text.
 
@@ -186,7 +186,7 @@ provider as `Paid by [EMPLOYEE_0] for account [CUSTOMER_ACCOUNT_0]`.
 Only a rule that can say where it matched can be listed, and anything else
 fails at load with the reason:
 
-- a [keyword rule](../signal/heuristic/keyword) with `operator: OR` and
+- a [keyword rule](tutorials/signal/heuristic/keyword.md) with `operator: OR` and
   literal keywords or `method: regex`, without `fuzzy_match`, `count` or
   `density`. AND and NOR rules match on a combination or an absence, BM25,
   n-gram and fuzzy rules score similarity, and a count or density matches on
@@ -194,7 +194,7 @@ fails at load with the reason:
   keyword only where it is a word of its own, as matching reads it; a pattern
   that matches only empty text, such as `^`, hides nothing. Masking reads each
   message on its own, so `include_history` has no effect here.
-- a [System One](../signal/systemone) rule with a `span` question at
+- a [System One](tutorials/signal/systemone.md) rule with a `span` question at
   the request stage. Its spans that satisfy its `predicate` are masked, and
   every other copy of their values, as for the pii rule. A plain-language
   question of your own runs on the decision model's backbone rather than a
@@ -225,7 +225,7 @@ with the placeholders: asked to run `printf ACCT-...`, an agent ran
 `printf [ACCOUNT_NUMBERS_0]-...`, because a span rule read `ACCT-` as an account
 number. For Claude Code and Codex, the vSR plugins' redact app, which hides
 values only in tool output, keeps commands and edits intact
-([agent harness](../../installation/agent-harness)); use gateway masking for chat
+([agent harness](installation/agent-harness.md)); use gateway masking for chat
 and API traffic.
 
 ## Fail-closed, with no override

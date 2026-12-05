@@ -11,9 +11,9 @@ most applications.
 - **The decision model** answers every routing judgment zero-shot: the
   application signals, your own questions, the System One selector, guards and
   judges. A new routing question needs no training: write it as a
-  [`systemone` rule](../tutorials/signal/systemone) and tune its predicate
-  ([Write custom questions](../system-one/use/custom-questions)). A larger
-  [decision model](../system-one/deploy/deployments) is the next step when a
+  [`systemone` rule](../tutorials/signal/systemone.md) and tune its predicate
+  ([Write custom questions](../system-one/use/custom-questions.md)). A larger
+  [decision model](../system-one/deploy/deployments.md) is the next step when a
   question needs more accuracy.
 - **The embedding model** serves recall only: the response cache, memory and
   RAG find their candidates with it, and no decision reads it. Train an
@@ -23,9 +23,9 @@ most applications.
 
 | Your goal | Workflow | What you train |
 | --- | --- | --- |
-| Improve semantic search, cache recall or memory recall | [Embedding](./mmbert-32k-models#embedding-model-bi-encoder) | Vectors for queries and documents |
-| Adapt recall to your domain and publish the model to Hugging Face | [Router embeddings and the Hub](./router-embeddings-huggingface) | LoRA adapters and domain-adapted embedding models |
-| Choose the generation models a route calls | [Provider model evaluation](./model-performance-eval) | Nothing: an evaluation of your candidate models |
+| Improve semantic search, cache recall or memory recall | [Embedding](./mmbert-32k-models.md#embedding-model-bi-encoder) | Vectors for queries and documents |
+| Adapt recall to your domain and publish the model to Hugging Face | [Router embeddings and the Hub](./router-embeddings-huggingface.md) | LoRA adapters and domain-adapted embedding models |
+| Choose the generation models a route calls | [Provider model evaluation](./model-performance-eval.md) | Nothing: an evaluation of your candidate models |
 
 ## Choose your starting checkpoint {#record-the-base-and-task-lineage}
 

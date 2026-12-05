@@ -10,13 +10,13 @@ description: Let Semantic Router choose a model pool while llm-d schedules a rep
 This integration has no maintained platform-specific E2E qualification. The
 project continuously tests standalone and the Agent Router ExtProc path. Use
 this guide as an example and qualify the exact upstream release and deployment
-you choose. See [Deployment Support](../support-matrix).
+you choose. See [Deployment Support](../support-matrix.md).
 
 :::
 
 llm-d is one
-[Inference Router](../../overview/semantic-router-overview#protocol-and-deployment-boundaries),
-alongside vLLM Router and the [AIBrix gateway](aibrix). Use this topology when
+[Inference Router](../../overview/semantic-router-overview.md#protocol-and-deployment-boundaries),
+alongside vLLM Router and the [AIBrix gateway](./aibrix.md). Use this topology when
 a request must make two different choices:
 
 1. **Semantic Router** chooses the logical model or model pool from request
@@ -104,12 +104,12 @@ the llm-d deployment and must use the API version supported by that release.
    ```
 
 2. Deploy Semantic Router with the Helm or Operator workflow described in
-   [Configuration workflows](../configuration-workflows). For direct Helm,
+   [Configuration workflows](../configuration-workflows.md). For direct Helm,
    use `configOverride` so the chart sample config is replaced atomically.
 
 3. Attach Semantic Router to the gateway as an ExtProc service. The exact
    resource is gateway-specific; use
-   [Gateway API Inference Extension](gateway-api-inference-extension) for the
+   [Gateway API Inference Extension](./gateway-api-inference-extension.md) for the
    supported attachment patterns.
 
 4. Keep `global.router.clear_route_cache: true` in the canonical Router config.

@@ -179,4 +179,4 @@ Also verify:
 - Metrics are emitted before investigating Grafana queries.
 
 For registry or artifact-download failures, see
-[Restricted Network Environments](./network-tips).
+[Restricted Network Environments](./network-tips.md).

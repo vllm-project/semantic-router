@@ -180,6 +180,6 @@ if (has_math_keywords AND is_math_domain) OR has_high_math_embedding: route_to_m
 
 ## 下一步
 
-- [什么是集体智能？](collective-intelligence) — 信号如何形成系统智能
-- [什么是信号驱动决策？](signal-driven-decisions) — 深入决策引擎
-- [配置指南](../installation/configuration) — 部署语义路由器
+- [什么是集体智能？](./collective-intelligence.md) — 信号如何形成系统智能
+- [什么是信号驱动决策？](./signal-driven-decisions.md) — 深入决策引擎
+- [配置指南](../installation/configuration.md) — 部署语义路由器

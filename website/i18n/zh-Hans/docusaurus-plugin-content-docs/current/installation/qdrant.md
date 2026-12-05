@@ -166,11 +166,11 @@ global:
         connect_timeout: 10
 ```
 
-store 只提供后端；[`response_cache` 插件](../tutorials/plugin/response-cache)负责开启缓存并设置召回的 `min_similarity`。
+store 只提供后端；[`response_cache` 插件](../tutorials/plugin/response-cache.md)负责开启缓存并设置召回的 `min_similarity`。
 
 ### 智能体记忆
 
-带 `memory` 源的 [`context` 插件](../tutorials/plugin/context#memory-sources)负责读写这个存储。
+带 `memory` 源的 [`context` 插件](../tutorials/plugin/context.md#memory-sources)负责读写这个存储。
 
 ```yaml
 global:
@@ -228,7 +228,7 @@ global:
         enabled: true
 ```
 
-`global.plugins` 中的 `router_replay` 插件启用 Router 范围的回放策略。仅当决策需要覆盖捕获或保留行为时，才添加路由局部 `router_replay` 插件；参见 [路由回放插件](../tutorials/plugin/router-replay)。
+`global.plugins` 中的 `router_replay` 插件启用 Router 范围的回放策略。仅当决策需要覆盖捕获或保留行为时，才添加路由局部 `router_replay` 插件；参见 [路由回放插件](../tutorials/plugin/router-replay.md)。
 
 ### 配置参考
 

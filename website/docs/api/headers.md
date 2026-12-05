@@ -168,7 +168,7 @@ Projection scores and full projection traces stay in the Router Replay record ra
 
 ## Request headers
 
-Clients send these to steer or identify a request. See [Session identification](./session-identification) for how the Router picks the session a request belongs to.
+Clients send these to steer or identify a request. See [Session identification](api/session-identification.md) for how the Router picks the session a request belongs to.
 
 | Header | Reaches providers | Since | Description |
 | --- | --- | --- | --- |
@@ -201,7 +201,7 @@ These pass between the Router, the gateway and authenticator in front of it, and
 
 ### Identity {#identity-headers}
 
-These name an authenticated caller. A listener that doesn't trust identity headers drops the ones a client sends (see [Gateway modes](../installation/gateway-modes#identity-headers)), and no identity header reaches a model provider.
+These name an authenticated caller. A listener that doesn't trust identity headers drops the ones a client sends (see [Gateway modes](installation/gateway-modes.md#identity-headers)), and no identity header reaches a model provider.
 
 | Header | Since | Description |
 | --- | --- | --- |

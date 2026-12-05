@@ -73,14 +73,14 @@ routing:
 
 | 决策形态 | 最适合 | 指南 |
 |----------------|----------|-------|
-| 单条件 | 一个决定性信号 | [Single Condition](./single) |
-| `AND` | 必须全部匹配的多个条件 | [AND 决策](./and) |
-| `OR` | 由多个备选条件共享的一条路由 | [OR 决策](./or) |
-| `NOT` | 显式排除或安全防护 | [NOT 决策](./not) |
-| 复合 | `AND`、`OR` 和 `NOT` 的嵌套组合 | [Composite 决策](./composite) |
-| 保留指令 | 决策匹配后的缓存或会话副作用 | [Retention Directives](./retention) |
+| 单条件 | 一个决定性信号 | [Single Condition](./single.md) |
+| `AND` | 必须全部匹配的多个条件 | [AND 决策](./and.md) |
+| `OR` | 由多个备选条件共享的一条路由 | [OR 决策](./or.md) |
+| `NOT` | 显式排除或安全防护 | [NOT 决策](./not.md) |
+| 复合 | `AND`、`OR` 和 `NOT` 的嵌套组合 | [Composite 决策](./composite.md) |
+| 保留指令 | 决策匹配后的缓存或会话副作用 | [Retention Directives](./retention.md) |
 
-当 `modelRefs` 包含多个候选时添加 [算法](../algorithm/overview)，当路由需要选择后行为时添加 [插件](../plugin/overview)。
+当 `modelRefs` 包含多个候选时添加 [算法](../algorithm/overview.md)，当路由需要选择后行为时添加 [插件](../plugin/overview.md)。
 
 ## 运维边界
 
