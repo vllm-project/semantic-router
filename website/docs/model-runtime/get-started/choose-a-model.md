@@ -38,15 +38,16 @@ built-in questions:
 
 | Family | Sizes | Answers | Trained for built-in questions | Runs on |
 | --- | --- | --- | --- | --- |
-| [Vela 3.0](../supported-models/vela-3/overview.md) | vela3-fast (0.4B per question), lite 0.8B, mini 4B, flash 9B, turbo 27B | choice, noul, span; the larger sizes also score and read images | Yes | CPU (vela3-fast) or GPU |
+| [Vela 3.0](../supported-models/vela-3/overview.md) | vela3-fast (0.4B per question), fast-vision 0.25B, lite 0.8B, mini 4B, flash 9B, turbo 27B | choice, noul, span; the larger sizes also score and read images; vela3-fast-vision answers choice and noul about up to three images, without spans | Yes, except vela3-fast-vision | CPU (vela3-fast, vela3-fast-vision) or GPU |
 | [Decision 3.0](../supported-models/decision-3/overview.md) | edge 0.6B to d3 27B, d3-turbo and d3-ultra 27B | choice, noul, score, over text, images and video | No (zero-shot) | GPU |
 | [Vela 2.0](../supported-models/vela-2/overview.md) | 0.3B, 0.8B, 4B, 9B | choice, noul, score, set, span | Yes | CPU (0.3B) or GPU |
 | [Decision 2.0](../supported-models/decision-2/overview.md) | Kai 0.6B to Vega 27B | choice, noul, score | No (zero-shot) | CPU (Kai) or GPU |
 | [Decision 1.0](../supported-models/decision-1/overview.md) | Kai, Lex, Route 0.6B to Lux 9B | choice, noul, score | No (zero-shot) | CPU (0.6B) or GPU |
 
 For your own questions on a small budget, Decision 2.0 Kai-0.6B answers two
-questions in about 0.2 s on 16 CPU cores. For questions about images and video,
-use a Decision 3.0 size on a GPU.
+questions in about 0.2 s on 16 CPU cores. For choice and noul questions about
+up to three images on a CPU, use vela3-fast-vision; for video, for score
+questions about images, or for more images, use a Decision 3.0 size on a GPU.
 [Supported models](../supported-models/overview.md) has a page per model with
 its memory, question types and a deployment snippet.
 
