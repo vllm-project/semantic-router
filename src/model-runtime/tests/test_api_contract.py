@@ -9,6 +9,7 @@ import jsonschema
 import pytest
 import yaml
 from starlette.testclient import TestClient
+from vllm_srun import errors
 from vllm_srun.api.app import API_VERSION, OPENAPI_PATH, create_app
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.plugins.base import PackageRef
@@ -50,6 +51,16 @@ def client(qwen3_runtime):
 
 def post(client, body, path="/v1/decisions"):
     return client.post(path, json=body)
+
+
+def test_the_contract_lists_every_reason_in_its_order():
+    """The runtime's fixed reason words are the contract's enum, in the same order."""
+    question = [
+        reason for reasons in errors.QUESTION_REASONS.values() for reason in reasons
+    ]
+    words = [*errors.MEDIA_REASONS, *errors.REQUEST_REASONS, *question]
+    reason = SPEC["components"]["schemas"]["ErrorBody"]["properties"]["reason"]
+    assert reason["enum"] == list(dict.fromkeys(words))
 
 
 def test_decisions_response_matches_the_contract(client):

@@ -61,11 +61,28 @@ def test_write_load_bank_roundtrip(tmp_path):
     entries = [
         BankEntry(case_id="c1", model="m-a", answer="Paris.", answer_ok=True),
         BankEntry(case_id="c1", model="m-b", answer="London.", answer_ok=False),
+        BankEntry(case_id="c2", model="m-a", answer="Ungraded.", answer_ok=None),
     ]
     path = write_bank(entries, tmp_path / "bank.jsonl")
     bank = load_bank(path)
     assert bank[("c1", "m-a")].answer_ok is True
     assert bank[("c1", "m-b")].answer_ok is False
+    assert bank[("c2", "m-a")].answer_ok is None
+
+
+@pytest.mark.parametrize("answer_ok", ["false", 0, 1, 0.5, [], {}])
+def test_load_bank_rejects_invalid_answer_ok(tmp_path, answer_ok):
+    path = tmp_path / "bank.jsonl"
+    entry = {
+        "case_id": "c1",
+        "model": "m-a",
+        "answer": "London.",
+        "answer_ok": answer_ok,
+    }
+    path.write_text("\n" + json.dumps(entry) + "\n", encoding="utf-8")
+
+    with pytest.raises(ContractError, match=r"answer bank line 2: answer_ok"):
+        load_bank(path)
 
 
 def test_load_bank_rejects_duplicate_key(tmp_path):
