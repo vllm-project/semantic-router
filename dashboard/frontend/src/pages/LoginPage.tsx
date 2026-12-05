@@ -9,6 +9,8 @@ import PasswordInput from '../components/PasswordInput'
 import { useAuth } from '../contexts/AuthContext'
 import { useSetup } from '../contexts/SetupContext'
 import { Button, Field, InputGroup, Label, Skeleton } from '../ui'
+import SignupCard from './SignupCard'
+import type { SignupInfo } from './signupSupport'
 import {
   MIN_PASSWORD_LENGTH,
   ROUTE_PRELOAD_GRACE_MS,
@@ -131,6 +133,8 @@ const LoginPage: React.FC = () => {
   const [error, setError] = useState('')
   const [invalidField, setInvalidField] = useState<'email' | 'password' | null>(null)
   const [pending, setPending] = useState(false)
+  const [signupInfo, setSignupInfo] = useState<SignupInfo | null>(null)
+  const [signingUp, setSigningUp] = useState(false)
 
   const isFirstServe = Boolean(setupState?.setupMode)
   const targetAfterLogin = resolvePostAuthTarget(isFirstServe, from)
@@ -166,6 +170,21 @@ const LoginPage: React.FC = () => {
     }
 
     void load()
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/auth/signup/', { method: 'GET' })
+      .then((response) => (response.ok ? (response.json() as Promise<SignupInfo>) : null))
+      .then((info) => {
+        if (!cancelled) setSignupInfo(info?.open ? info : null)
+      })
+      .catch(() => {
+        if (!cancelled) setSignupInfo(null)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const showError = (message: string, field: 'email' | 'password' | null = null) => {
@@ -271,6 +290,16 @@ const LoginPage: React.FC = () => {
     <AuthBackdrop>
       {bootstrapStatus === 'checking' ? (
         <CheckingCard />
+      ) : signingUp && signupInfo && !isBootstrapMode ? (
+        <SignupCard
+          info={signupInfo}
+          onBack={() => setSigningUp(false)}
+          onCreated={async (token, user) => {
+            setPending(true)
+            setSession(token, user)
+            await navigateAfterAuth()
+          }}
+        />
       ) : isBootstrapMode ? (
         <AuthCard note="This account owns the dashboard. Invite more people later from Settings, under Access.">
           <AnimatePresence mode="wait" initial={false}>
@@ -480,6 +509,21 @@ const LoginPage: React.FC = () => {
               {pending ? null : <ArrowRight />}
             </Button>
           </form>
+          {signupInfo ? (
+            <p className="mt-5 text-center text-[13px] text-muted-foreground">
+              New here?{' '}
+              <button
+                type="button"
+                className="font-medium text-foreground underline-offset-4 hover:underline focus-visible:underline"
+                onClick={() => {
+                  showError('')
+                  setSigningUp(true)
+                }}
+              >
+                Create a viewer account
+              </button>
+            </p>
+          ) : null}
         </AuthCard>
       )}
     </AuthBackdrop>
