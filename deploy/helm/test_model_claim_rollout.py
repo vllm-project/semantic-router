@@ -1,0 +1,233 @@
+"""Helm render assertions for the Router's model claim rollout strategy."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.parse import urlsplit
+
+import yaml
+
+CHART = Path(__file__).resolve().parent / "semantic-router"
+EXCLUSIVE = "ReadWriteOncePod"
+EXTERNAL_CLAIM = "external-models"
+FORBIDDEN = f'persistentvolumeclaims "{EXTERNAL_CLAIM}" is forbidden'
+
+
+def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> dict:
+    result = subprocess.run(
+        [
+            "helm",
+            "template",
+            "rollout",
+            str(CHART),
+            "--is-upgrade",
+            "--namespace",
+            "default",
+            "--show-only",
+            f"templates/{template}",
+            "-f",
+            "-",
+            *args,
+        ],
+        input=yaml.safe_dump(values),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return yaml.safe_load(result.stdout)["spec"]
+
+
+@contextmanager
+def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterator[Path]:
+    """Expose Kubernetes discovery and an optionally readable external claim."""
+    discovery = {
+        "/version": {"major": "1", "minor": "34", "gitVersion": "v1.34.3"},
+        "/api": {"kind": "APIVersions", "versions": ["v1"]},
+        "/apis": {"kind": "APIGroupList", "groups": []},
+        "/api/v1": {
+            "kind": "APIResourceList",
+            "groupVersion": "v1",
+            "resources": [
+                {"name": name, "kind": kind, "namespaced": True, "verbs": ["get"]}
+                for name, kind in (
+                    ("persistentvolumeclaims", "PersistentVolumeClaim"),
+                    ("configmaps", "ConfigMap"),
+                )
+            ],
+        },
+    }
+    claim_path = f"/api/v1/namespaces/default/persistentvolumeclaims/{EXTERNAL_CLAIM}"
+
+    class KubernetesAPI(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            path = urlsplit(self.path).path
+            if path in discovery:
+                status, body = HTTPStatus.OK, discovery[path]
+            elif path == claim_path and access_mode:
+                status, body = HTTPStatus.OK, {
+                    "apiVersion": "v1",
+                    "kind": "PersistentVolumeClaim",
+                    "metadata": {"name": EXTERNAL_CLAIM, "namespace": "default"},
+                    "spec": {"accessModes": [access_mode]},
+                }
+            else:
+                forbidden = path == claim_path
+                status = HTTPStatus.FORBIDDEN if forbidden else HTTPStatus.NOT_FOUND
+                body = {
+                    "apiVersion": "v1",
+                    "kind": "Status",
+                    "status": "Failure",
+                    "reason": "Forbidden" if forbidden else "NotFound",
+                    "message": FORBIDDEN if forbidden else "Not found",
+                    "code": status,
+                }
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), KubernetesAPI) as server:
+        config = directory / "kubeconfig.yaml"
+        config.write_text(
+            yaml.safe_dump(
+                {
+                    "apiVersion": "v1",
+                    "kind": "Config",
+                    "clusters": [
+                        {
+                            "name": "fixture",
+                            "cluster": {
+                                "server": f"http://127.0.0.1:{server.server_port}"
+                            },
+                        }
+                    ],
+                    "contexts": [
+                        {
+                            "name": "fixture",
+                            "context": {"cluster": "fixture", "user": "deployer"},
+                        }
+                    ],
+                    "current-context": "fixture",
+                    "users": [{"name": "deployer", "user": {}}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        config.chmod(0o600)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield config
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+class ModelClaimRolloutTest(unittest.TestCase):
+    def test_exclusive_model_claim_recreates_the_pod(self) -> None:
+        for claim in ("", EXTERNAL_CLAIM):
+            with self.subTest(existing_claim=claim):
+                spec = render_spec(
+                    {"persistence": {"accessMode": EXCLUSIVE, "existingClaim": claim}}
+                )
+                self.assertEqual(
+                    spec.get("strategy"), {"type": "Recreate", "rollingUpdate": None}
+                )
+                if claim:
+                    models_volume = next(
+                        volume
+                        for volume in spec["template"]["spec"]["volumes"]
+                        if volume["name"] == "models-volume"
+                    )
+                    self.assertEqual(
+                        models_volume["persistentVolumeClaim"]["claimName"], claim
+                    )
+
+    def test_other_model_storage_keeps_default_rollout(self) -> None:
+        for values in (
+            {},
+            {"persistence": {"accessMode": "ReadWriteMany"}},
+            {"persistence": {"existingClaim": EXTERNAL_CLAIM}},
+            {"persistence": {"enabled": False, "accessMode": EXCLUSIVE}},
+            {
+                "persistence": {"accessMode": EXCLUSIVE},
+                "extraVolumes": [{"name": "other-models", "emptyDir": {}}],
+                "extraVolumeMounts": [
+                    {"name": "other-models", "mountPath": "/app/models"}
+                ],
+            },
+        ):
+            with self.subTest(values=values):
+                self.assertNotIn("strategy", render_spec(values))
+
+    def test_managed_model_claim_defaults_to_read_write_once(self) -> None:
+        for values in ({}, {"persistence": {"accessMode": "auto"}}):
+            with self.subTest(values=values):
+                self.assertEqual(
+                    render_spec(values, template="pvc.yaml")["accessModes"],
+                    ["ReadWriteOnce"],
+                )
+
+    def test_existing_claim_upgrade_works_without_permission_to_read_the_claim(
+        self,
+    ) -> None:
+        with (
+            TemporaryDirectory() as directory,
+            claim_kubeconfig(Path(directory)) as config,
+        ):
+            args = ("--dry-run=server", "--kubeconfig", str(config))
+            for mode, strategy in (
+                (None, None),
+                ("ReadWriteOnce", None),
+                (EXCLUSIVE, {"type": "Recreate", "rollingUpdate": None}),
+            ):
+                with self.subTest(mode=mode):
+                    persistence = {"existingClaim": EXTERNAL_CLAIM}
+                    if mode is not None:
+                        persistence["accessMode"] = mode
+                    values = {
+                        "dashboard": {"enabled": False},
+                        "persistence": persistence,
+                    }
+                    self.assertEqual(
+                        render_spec(values, *args).get("strategy"), strategy
+                    )
+
+    def test_auto_mode_reads_the_claim(self) -> None:
+        values = {
+            "dashboard": {"enabled": False},
+            "persistence": {"existingClaim": EXTERNAL_CLAIM, "accessMode": "auto"},
+        }
+        with TemporaryDirectory() as directory:
+            for mode, expected in (
+                (EXCLUSIVE, {"type": "Recreate", "rollingUpdate": None}),
+                ("ReadWriteOnce", None),
+            ):
+                with (
+                    self.subTest(mode=mode),
+                    claim_kubeconfig(Path(directory), mode) as config,
+                ):
+                    args = ("--dry-run=server", "--kubeconfig", str(config))
+                    self.assertEqual(
+                        render_spec(values, *args).get("strategy"), expected
+                    )
+            with (
+                claim_kubeconfig(Path(directory)) as config,
+                self.assertRaisesRegex(AssertionError, FORBIDDEN),
+            ):
+                render_spec(values, "--dry-run=server", "--kubeconfig", str(config))

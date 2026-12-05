@@ -302,7 +302,7 @@ func modelRefOptions(mr *config.ModelRef, modelConfig map[string]config.ModelPar
 		opts = append(opts, fmt.Sprintf("lora = %q", mr.LoRAName))
 	}
 	if mr.Weight != 0 {
-		opts = append(opts, fmt.Sprintf("weight = %g", mr.Weight))
+		opts = append(opts, "weight = "+formatDSLFloat(mr.Weight))
 	}
 	if size := routeParamSize(modelConfig, mr.Model); size != "" {
 		opts = append(opts, fmt.Sprintf("param_size = %q", size))
