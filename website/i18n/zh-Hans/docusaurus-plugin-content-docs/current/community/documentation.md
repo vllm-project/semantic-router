@@ -93,6 +93,6 @@ make check BASE_REF=origin/main
 website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/
 ```
 
-译文路径要和英文源路径对齐。若同一 pull request 无法更新译文，就删掉当前版 override，让 Docusaurus 提供当前英文页。新增或删除译文 override 后，请运行 `node website/scripts/check-doc-links.mjs --fix`（或 `make docs-links-check`）以更新跨语言文档链接。历史 `version-v*` 译文保持不动。`make docs-check-translations` 把这种回退当作覆盖信息，但仍会因过期或无效 override 失败。
+译文路径要和英文源路径对齐。若同一 pull request 无法更新译文，就删掉当前版 override，让 Docusaurus 提供当前英文页。新增或删除译文 override 后，请运行 `node website/scripts/check-doc-links.mjs --fix` 更新跨语言文档链接，并用 `make docs-links-check` 校验。历史 `version-v*` 译文保持不动。`make docs-check-translations` 把这种回退当作覆盖信息，但仍会因过期或无效 override 失败。
 
 新增语言时，把它加到 `website/docusaurus.config.ts`，用 `npm run write-translations -- --locale <locale>` 生成语言目录，并校验该语言构建。

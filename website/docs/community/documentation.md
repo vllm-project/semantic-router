@@ -119,10 +119,11 @@ website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/
 Keep translated paths aligned with their English source path. If a translation
 cannot be updated in the same pull request, remove its current-version override
 so Docusaurus serves the current English page. After adding or removing a
-translation override, run `node website/scripts/check-doc-links.mjs --fix` (or
-`make docs-links-check`) to update cross-locale doc links. Keep historical
-`version-v*` translations unchanged. `make docs-check-translations` treats that
-fallback as coverage information while still failing on stale or invalid overrides.
+translation override, run `node website/scripts/check-doc-links.mjs --fix` to
+update cross-locale doc links, and verify with `make docs-links-check`. Keep
+historical `version-v*` translations unchanged. `make docs-check-translations`
+treats that fallback as coverage information while still failing on stale or
+invalid overrides.
 
 For a new locale, add it to `website/docusaurus.config.ts`, generate the locale
 catalog with `npm run write-translations -- --locale <locale>`, and validate a

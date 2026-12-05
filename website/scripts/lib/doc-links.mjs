@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 
 export const DOC_TREES = [
@@ -16,7 +16,25 @@ const REFERENCE_DEF_RE = /^([ ]{0,3}\[[^\]]+\]:[ \t]*)(<([^\s>]+)>|([^\s<>]+))(?
 const toPosix = path => path.split(sep).join('/')
 const joinNormalized = (dir, rel) => posix.normalize(dir === '.' ? rel : `${dir}/${rel}`)
 const isSafeRel = rel => Boolean(rel) && rel !== '..' && !rel.startsWith('../')
-const stripQuotes = value => value.trim().replace(/^(['"])(.*)\1$/, '$2').trim()
+
+function parseYamlScalar(value) {
+  const trimmed = value.trim()
+  const quote = trimmed[0]
+  if (quote === '\'' || quote === '"') {
+    for (let i = 1; i < trimmed.length; i++) {
+      if (quote === '"' && trimmed[i] === '\\' && i + 1 < trimmed.length) {
+        i += 1
+      }
+      else if (quote === '\'' && trimmed[i] === '\'' && trimmed[i + 1] === '\'') {
+        i += 1
+      }
+      else if (trimmed[i] === quote) {
+        return trimmed.slice(1, i).trim()
+      }
+    }
+  }
+  return trimmed.replace(/[ \t]+#.*$/, '').trim()
+}
 
 function safeDecode(value) {
   try {
@@ -100,7 +118,7 @@ export function extractFrontmatter(text) {
   for (const line of match[1].split(/\r?\n/)) {
     const kv = line.match(/^(slug|id)\s*:\s*(.+?)\s*$/)
     if (kv) {
-      fields[kv[1]] = stripQuotes(kv[2])
+      fields[kv[1]] = parseYamlScalar(kv[2])
     }
   }
   return fields
@@ -185,7 +203,7 @@ function buildMasks(text) {
     const end = start + rawLine.length
     offset = end + 1
     const trimmed = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
-    const bqMatch = trimmed.match(/^((?:[ ]{0,3}>[ ]?)*)(.*)$/)
+    const bqMatch = trimmed.match(/^((?:[ ]{0,3}>[ ]?)*)(.*)$/s)
     return {
       start,
       end,
@@ -336,36 +354,47 @@ function parseLinkDestination(text, openParenIdx) {
     cursor += 1
   }
 
-  let quote = null
-  for (let paren = 1; cursor < text.length; cursor++) {
+  while (cursor < text.length && ' \t\r\n'.includes(text[cursor])) {
+    if (text[cursor] === '\n' && isBlankLineAfterNewline(text, cursor)) {
+      return null
+    }
+    cursor += 1
+  }
+  if (text[cursor] === ')') {
+    return { start: destStart, end: destEnd, url: text.slice(destStart, destEnd) }
+  }
+
+  const opener = text[cursor]
+  if (opener !== '"' && opener !== '\'' && opener !== '(') {
+    return null
+  }
+  const closer = opener === '(' ? ')' : opener
+  let closedTitle = false
+  for (cursor += 1; cursor < text.length; cursor++) {
     const ch = text[cursor]
     if (ch === '\\' && cursor + 1 < text.length) {
       cursor += 1
-      continue
     }
-    if (quote) {
-      if (ch === quote) {
-        quote = null
-      }
-      continue
+    else if (ch === closer) {
+      cursor += 1
+      closedTitle = true
+      break
     }
-    if (ch === '"' || ch === '\'') {
-      quote = ch
-    }
-    else if (ch === '(') {
-      paren += 1
-    }
-    else if (ch === ')') {
-      paren -= 1
-      if (paren === 0) {
-        return { start: destStart, end: destEnd, url: text.slice(destStart, destEnd) }
-      }
-    }
-    else if (ch === '\n' && isBlankLineAfterNewline(text, cursor)) {
+    else if ((opener === '(' && ch === '(') || (ch === '\n' && isBlankLineAfterNewline(text, cursor))) {
       return null
     }
   }
-  return null
+  if (!closedTitle) {
+    return null
+  }
+
+  while (cursor < text.length && ' \t\r\n'.includes(text[cursor])) {
+    if (text[cursor] === '\n' && isBlankLineAfterNewline(text, cursor)) {
+      return null
+    }
+    cursor += 1
+  }
+  return text[cursor] === ')' ? { start: destStart, end: destEnd, url: text.slice(destStart, destEnd) } : null
 }
 
 export function findDocLinksInText(text) {
@@ -406,7 +435,9 @@ export function findDocLinksInText(text) {
       prevLineAllowsRefDef = true
     }
     else {
-      prevLineAllowsRefDef = fencedLines.has(lineNo) || trimmed.trim() === ''
+      prevLineAllowsRefDef = fencedLines.has(lineNo)
+        || trimmed.trim() === ''
+        || /^[ ]{0,3}#{1,6}(?:[ \t]|$)/.test(trimmed)
     }
     lineOffset += rawLine.length + 1
   })
@@ -422,10 +453,15 @@ export function isExtensionlessRelativeDocLink(url, options = {}) {
   if (!basePath || DOC_EXTENSION_RE.test(basePath)) {
     return false
   }
-  if (ASSET_EXTENSION_RE.test(basePath)) {
-    return options.filePath ? !existsSync(resolve(dirname(options.filePath), safeDecode(basePath))) : false
+  if (options.filePath) {
+    const decoded = safeDecode(basePath)
+    if (posix.extname(decoded)) {
+      const targetStat = statSync(resolve(dirname(options.filePath), decoded), { throwIfNoEntry: false })
+      return !targetStat?.isFile()
+    }
+    return true
   }
-  return true
+  return !ASSET_EXTENSION_RE.test(basePath)
 }
 
 function docTargetExists(primaryRoot, fallbackRoot, relTarget) {
@@ -468,11 +504,9 @@ function findTargetRel({ baseDirs, cleanBase, primaryRoot, fallbackRoot, slugCac
     if (hit) {
       return hit
     }
-  }
 
-  for (const baseDir of baseDirs) {
-    const key = joinNormalized(baseDir, cleanBase).replace(/^\/+|\/+$/g, '')
-    if (!key || !isSafeRel(key)) {
+    const key = base === '.' ? '' : base.replace(/^\/+|\/+$/g, '')
+    if (!key) {
       continue
     }
     for (const root of [primaryRoot, fallbackRoot]) {
@@ -526,13 +560,14 @@ function findCrossLocaleMarkdownLink({ repoRoot, filePath, url, fileContext }) {
   }
 
   const ctx = fileContext || fileContextFor(repoRoot, filePath)
+  const decodedBase = safeDecode(basePath)
   let targetRel = null
-  if (basePath.startsWith('./') || basePath.startsWith('../')) {
-    targetRel = joinNormalized(ctx.fileDir, basePath)
+  if (decodedBase.startsWith('./') || decodedBase.startsWith('../')) {
+    targetRel = joinNormalized(ctx.fileDir, decodedBase)
   }
   else if (ctx.fileDir !== '.') {
     // Docusaurus resolves bare links in fileDir before docs root; flag if sibling-resolved across locales.
-    const sibling = joinNormalized(ctx.fileDir, basePath)
+    const sibling = joinNormalized(ctx.fileDir, decodedBase)
     if (docTargetExists(ctx.primaryRoot, ctx.fallbackRoot, sibling)) {
       targetRel = sibling
     }
