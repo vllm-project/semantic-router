@@ -39,6 +39,7 @@ from cli.k8s_env_secret import (
     referenced_secret_names,
 )
 from cli.logo import print_vllm_logo
+from cli.management_credential import validate_operator_management_credential
 from cli.recipe_topology_contract import MANAGEMENT_CREDENTIAL_ENV
 from cli.runtime_lifecycle import validate_startup_timeout
 from cli.terminal import echo, fields, heading, success
@@ -119,10 +120,58 @@ def _external_dashboard_management_entry(
     return entry
 
 
+_DASHBOARD_MANAGEMENT_API_KEYS = frozenset(
+    {"enabled", "existingSecret", "existingSecretKey"}
+)
+
+
+def _validated_dashboard_management_api(
+    configured: object, owner: str
+) -> tuple[dict[str, object], bool]:
+    """Validate dashboard.managementApi and strip stale CLI-managed Secret refs."""
+
+    if configured is None:
+        return {}, True
+    if not isinstance(configured, dict):
+        raise ValueError("Helm dashboard.managementApi values must be a mapping")
+    management_api = dict(configured)
+    unknown = sorted(set(management_api) - _DASHBOARD_MANAGEMENT_API_KEYS)
+    if unknown:
+        raise ValueError(
+            "Helm dashboard.managementApi contains unsupported keys: "
+            + ", ".join(unknown)
+        )
+    enabled = management_api.get("enabled", True)
+    if enabled is None:
+        enabled = True
+    elif not isinstance(enabled, bool):
+        raise ValueError("Helm dashboard.managementApi.enabled must be a boolean")
+
+    existing_secret = management_api.get("existingSecret")
+    if existing_secret is not None and not isinstance(existing_secret, str):
+        raise ValueError("Helm dashboard.managementApi.existingSecret must be a string")
+    existing_key = management_api.get("existingSecretKey")
+    if existing_key is not None and (
+        not isinstance(existing_key, str) or not existing_key
+    ):
+        raise ValueError(
+            "Helm dashboard.managementApi.existingSecretKey must be a non-empty string"
+        )
+    if existing_secret == LEGACY_ENV_SECRET_NAME or (
+        isinstance(existing_secret, str)
+        and is_managed_env_secret_name(existing_secret, owner)
+    ):
+        management_api.pop("existingSecret", None)
+        if management_api.get("existingSecretKey") == MANAGEMENT_CREDENTIAL_ENV:
+            management_api.pop("existingSecretKey", None)
+    return management_api, enabled
+
+
 def _dashboard_management_extra_env(
     configured_entries: list[dict[str, object]],
     *,
     managed_secret_name: str | None,
+    inject_extra_env: bool,
     owner: str,
 ) -> list[dict[str, object]]:
     """Resolve Dashboard env without retaining stale managed Secret revisions."""
@@ -132,11 +181,11 @@ def _dashboard_management_extra_env(
         entry = dict(configured_entry)
         if entry.get("name") != MANAGEMENT_CREDENTIAL_ENV:
             extra_env.append(entry)
-        elif managed_secret_name is None:
-            external_entry = _external_dashboard_management_entry(entry, owner)
-            if external_entry is not None:
-                extra_env.append(external_entry)
-    if managed_secret_name is not None:
+            continue
+        external_entry = _external_dashboard_management_entry(entry, owner)
+        if managed_secret_name is None and external_entry is not None:
+            extra_env.append(external_entry)
+    if inject_extra_env and managed_secret_name is not None:
         extra_env.append(
             {
                 "name": MANAGEMENT_CREDENTIAL_ENV,
@@ -543,11 +592,15 @@ class K8sBackend:
 
         from cli.commands.runtime_support import sensitive_env_names  # noqa: PLC0415
 
+        operator_token = (env_vars or {}).get(MANAGEMENT_CREDENTIAL_ENV, "")
+        if operator_token:
+            validate_operator_management_credential(operator_token)
         return build_env_secret_plan(
             namespace=self.namespace,
             release_name=self.release_name,
             env_vars=env_vars,
-            sensitive_names=sensitive_env_names(config_file),
+            sensitive_names=sensitive_env_names(config_file)
+            | {MANAGEMENT_CREDENTIAL_ENV},
         )
 
     def _create_env_secret(self, plan: EnvSecretPlan) -> None:
@@ -651,6 +704,9 @@ class K8sBackend:
             raise ValueError("Helm dashboard.extraEnv must contain named mappings")
 
         owner = env_secret_owner(self.namespace, self.release_name)
+        management_api, management_api_enabled = _validated_dashboard_management_api(
+            dashboard.get("managementApi"), owner
+        )
         managed_secret_name = (
             secret_plan.name
             if secret_plan is not None
@@ -658,9 +714,20 @@ class K8sBackend:
             and dashboard.get("enabled") is not False
             else None
         )
+        if managed_secret_name is not None and management_api_enabled:
+            management_api["existingSecret"] = managed_secret_name
+            management_api["existingSecretKey"] = MANAGEMENT_CREDENTIAL_ENV
+        if management_api:
+            dashboard["managementApi"] = management_api
+        else:
+            dashboard.pop("managementApi", None)
+
         extra_env = _dashboard_management_extra_env(
             configured_extra_env,
             managed_secret_name=managed_secret_name,
+            inject_extra_env=(
+                managed_secret_name is not None and not management_api_enabled
+            ),
             owner=owner,
         )
         if extra_env:
