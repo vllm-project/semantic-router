@@ -79,6 +79,10 @@ log_info "Testing the Router's writable data directory..."
 python3 -m unittest discover -s deploy/helm -p test_data_volume.py -v
 echo ""
 
+log_info "Testing the Router's model PVC rollout strategy..."
+python3 -m unittest discover -s deploy/helm -p test_model_claim_rollout.py -v
+echo ""
+
 log_info "Testing the Router pod's grace period and lifecycle hooks..."
 python3 -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
 echo ""
