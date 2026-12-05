@@ -177,20 +177,39 @@ def check_extproc_target_port(chart: str) -> None:
     assert service_ports(documents)["grpc"] == (CUSTOM_GRPC_PORT, 50051)
 
     # A Router -port in args that disagrees with the target port fails the
-    # render, while one that matches it keeps rendering.
-    for arg in (f"-port={CUSTOM_GRPC_PORT}", f"--port={CUSTOM_GRPC_PORT}", "-port"):
+    # render, in either of the Router's forms (-port=N and -port N).
+    for args in (
+        [f"-port={CUSTOM_GRPC_PORT}"],
+        [f"--port={CUSTOM_GRPC_PORT}"],
+        ["-port", str(CUSTOM_GRPC_PORT)],
+        ["--port", str(CUSTOM_GRPC_PORT)],
+    ):
         render_fails(
             chart,
-            {"args": ["--secure=false", arg]},
+            {"args": ["--secure=false", *args]},
             "must match service.grpc.targetPort (50051)",
             "gateway.mode=extproc",
         )
-    for arg in (f"-port={CUSTOM_GRPC_PORT}", f"--port={CUSTOM_GRPC_PORT}"):
+    render_fails(
+        chart,
+        {"args": ["--secure=false", "-port"]},
+        "args set -port without a value",
+        "gateway.mode=extproc",
+    )
+
+    # Releases that worked around the bug with a matching -port in args keep
+    # upgrading, whichever form they used.
+    for args in (
+        [f"-port={CUSTOM_GRPC_PORT}"],
+        [f"--port={CUSTOM_GRPC_PORT}"],
+        ["-port", str(CUSTOM_GRPC_PORT)],
+        ["--port", str(CUSTOM_GRPC_PORT)],
+    ):
         container = router_container(
             render(
                 chart,
                 {
-                    "args": ["--secure=false", arg],
+                    "args": ["--secure=false", *args],
                     "service": {"grpc": {"targetPort": CUSTOM_GRPC_PORT}},
                 },
                 "gateway.mode=extproc",
@@ -200,6 +219,9 @@ def check_extproc_target_port(chart: str) -> None:
             "-gateway=extproc",
             f"-port={CUSTOM_GRPC_PORT}",
         ], container["args"]
+        assert probe_targets(container)["readinessProbe"] == {
+            "grpc": {"port": CUSTOM_GRPC_PORT}
+        }, probe_targets(container)
 
     # A TLS ext_proc listener is probed over TCP on the same target port.
     container = router_container(

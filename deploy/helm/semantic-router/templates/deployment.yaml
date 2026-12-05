@@ -54,10 +54,24 @@
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
 {{- if not $standalone -}}
 {{- $grpcTargetPort := toString .Values.service.grpc.targetPort -}}
-{{- range .Values.args -}}
-{{- $arg := toString . -}}
-{{- if and (regexMatch "^--?port(=|$)" $arg) (ne (regexReplaceAll "^--?port=" $arg "") $grpcTargetPort) -}}
-{{- fail (printf "args set %s, but the Router's ext_proc port must match service.grpc.targetPort (%s): remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $arg $grpcTargetPort) -}}
+{{- $args := .Values.args | default list -}}
+{{- range $i, $raw := $args -}}
+{{- $arg := toString $raw -}}
+{{- if regexMatch "^--?port(=|$)" $arg -}}
+{{- /* The Router accepts both -port=N and -port N. */ -}}
+{{- $value := "" -}}
+{{- $shown := $arg -}}
+{{- if contains "=" $arg -}}
+{{- $value = regexReplaceAll "^--?port=" $arg "" -}}
+{{- else if lt (add1 $i) (len $args) -}}
+{{- $value = toString (index $args (add1 $i)) -}}
+{{- $shown = printf "%s %s" $arg $value -}}
+{{- else -}}
+{{- fail (printf "args set %s without a value: remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $arg) -}}
+{{- end -}}
+{{- if ne $value $grpcTargetPort -}}
+{{- fail (printf "args set %s, but the Router's ext_proc port must match service.grpc.targetPort (%s): remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $shown $grpcTargetPort) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end }}
