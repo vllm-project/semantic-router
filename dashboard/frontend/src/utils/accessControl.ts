@@ -16,6 +16,8 @@ const LOGS_READ_PERMISSION = 'logs.read'
 const MCP_READ_PERMISSION = 'mcp.read'
 const MCP_MANAGE_PERMISSION = 'mcp.manage'
 const REPLAY_READ_PERMISSION = 'replay.read'
+const REQUEST_CONTENT_READ_PERMISSION = 'requests.content.read'
+const INFERENCE_RUN_PERMISSION = 'inference.run'
 const TOOLS_USE_PERMISSION = 'tools.use'
 const TOPOLOGY_READ_PERMISSION = 'topology.read'
 const USERS_VIEW_PERMISSION = 'users.view'
@@ -40,9 +42,23 @@ function canAccessWithPermission(
 }
 
 export function canAccessReplayFlowDetails(user?: PermissionUser | null): boolean {
-  // replay.read grants structural record access. The dashboard backend only leaves
-  // request/response bodies and tool payloads unredacted for config writers.
-  return canAccessWithPermission(user, CONFIG_WRITE_PERMISSION)
+  // replay.read grants structural record access. The dashboard backend leaves
+  // request/response bodies and tool payloads unredacted only for principals
+  // holding requests.content.read.
+  return canAccessWithPermission(user, REQUEST_CONTENT_READ_PERMISSION)
+}
+
+export function canReadRequestContent(user?: PermissionUser | null): boolean {
+  return canAccessWithPermission(user, REQUEST_CONTENT_READ_PERMISSION)
+}
+
+/** A view-only account: it can look around but change, run or read nothing that requests carried. */
+export function isViewOnly(user?: PermissionUser | null): boolean {
+  return user?.role?.trim().toLowerCase() === 'viewer'
+}
+
+export function canRunInference(user?: PermissionUser | null): boolean {
+  return canAccessWithPermission(user, INFERENCE_RUN_PERMISSION, READ_CAPABLE_ROLES)
 }
 
 export function canWriteConfig(user?: PermissionUser | null): boolean {
@@ -82,6 +98,7 @@ export function canAccessDashboardPath(
     prefixes.some((prefix) => normalizedPath.startsWith(prefix))
 
   if (startsWith('/settings/access', '/users')) return canViewUsers(user)
+  if (startsWith('/playground')) return canRunInference(user)
   if (startsWith('/routing/topology', '/topology', '/observe/status', '/status')) {
     return canAccessWithPermission(user, TOPOLOGY_READ_PERMISSION, READ_CAPABLE_ROLES)
   }

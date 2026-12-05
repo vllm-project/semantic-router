@@ -495,9 +495,7 @@ function buildRequestResponseFields(
   if (fields.length === 0 && !canViewBodies) {
     fields.push({
       label: 'Request and response bodies',
-      value: renderLockedBody(
-        'Hidden for your role: captured bodies and tool payloads need the config.write permission.',
-      ),
+      value: renderLockedBody('Content hidden'),
       fullWidth: true,
     })
   }

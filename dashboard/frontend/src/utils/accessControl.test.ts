@@ -48,6 +48,12 @@ describe('config write access', () => {
         role: 'write',
         permissions: ['config.write', 'replay.read'],
       }),
+    ).toBe(false)
+    expect(
+      canAccessReplayFlowDetails({
+        role: 'write',
+        permissions: ['requests.content.read', 'replay.read'],
+      }),
     ).toBe(true)
     expect(canManageMCP({ role: 'read', permissions: ['mcp.manage'] })).toBe(true)
   })
@@ -112,5 +118,18 @@ describe('config write access', () => {
     expect(canUseTools({ role: 'admin', permissions: ['mcp.manage'] })).toBe(false)
     expect(canUseTools({ role: 'write' })).toBe(true)
     expect(canUseTools({ role: 'read' })).toBe(false)
+  })
+
+  it('keeps the Playground from principals without inference.run', () => {
+    const viewer = {
+      role: 'viewer',
+      permissions: ['session.read', 'config.read', 'topology.read', 'replay.read'],
+    }
+    expect(canAccessDashboardPath(viewer, '/playground')).toBe(false)
+    expect(canAccessDashboardPath(viewer, '/observe/requests')).toBe(true)
+    expect(canAccessDashboardPath(viewer, '/observe/logs')).toBe(false)
+    expect(
+      canAccessDashboardPath({ role: 'read', permissions: ['inference.run'] }, '/playground'),
+    ).toBe(true)
   })
 })
