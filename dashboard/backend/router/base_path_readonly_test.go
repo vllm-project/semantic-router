@@ -36,6 +36,9 @@ func TestTheDashboardAnswersOnlyUnderItsBasePath(t *testing.T) {
 	if shell.Code != http.StatusOK || !strings.Contains(shell.Body.String(), `<base href="/vllm-sr/">`) {
 		t.Fatalf("SPA shell: %d %q", shell.Code, shell.Body.String())
 	}
+	if body := shell.Body.String(); !strings.Contains(body, `src="/vllm-sr/assets/index.js"`) || strings.Contains(body, `"./`) {
+		t.Fatalf("a deep link's shell keeps relative asset URLs, which base-uri 'none' breaks: %q", body)
+	}
 	if health := serveDashboard(server, http.MethodGet, "/vllm-sr/healthz", ""); health.Code != http.StatusOK {
 		t.Fatalf("health under the prefix answered %d", health.Code)
 	}
@@ -69,7 +72,8 @@ func TestTheDashboardAnswersOnlyUnderItsBasePath(t *testing.T) {
 func TestTheDashboardAnswersAtTheRootWithoutABasePath(t *testing.T) {
 	server := setupRouteInventoryServer(t)
 	shell := serveDashboard(server, http.MethodGet, "/config/decisions", "")
-	if shell.Code != http.StatusOK || !strings.Contains(shell.Body.String(), `<base href="/">`) {
+	if shell.Code != http.StatusOK || !strings.Contains(shell.Body.String(), `<base href="/">`) ||
+		!strings.Contains(shell.Body.String(), `href="/assets/index.css"`) {
 		t.Fatalf("SPA shell: %d %q", shell.Code, shell.Body.String())
 	}
 	if health := serveDashboard(server, http.MethodGet, "/healthz", ""); health.Code != http.StatusOK {

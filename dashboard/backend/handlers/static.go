@@ -85,16 +85,25 @@ func StaticFileServer(staticDir string) http.Handler {
 // headTag finds the opening <head> tag of an HTML page.
 var headTag = regexp.MustCompile(`(?i)<head(\s[^>]*)?>`)
 
+// relativeShellURL matches the shell's own relative references, such as
+// src="./assets/index.js", which the build writes for a base path it cannot
+// know.
+var relativeShellURL = regexp.MustCompile(`((?:src|href)=["'])\./`)
+
 // serveIndex serves the SPA shell with a <base href> naming the path the
-// dashboard is served under, which its relative asset URLs, its router and
-// its API calls resolve against.
+// dashboard is served under, which its router and API calls read. The
+// shell's own asset URLs are written out under that path too, because a
+// Content-Security-Policy with base-uri 'none' makes browsers ignore <base>,
+// and a deep link would then load its scripts relative to its own path.
 func serveIndex(w http.ResponseWriter, r *http.Request, indexPath string) {
 	page, err := os.ReadFile(indexPath)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	base := `<base href="` + html.EscapeString(basepath.FromContext(r.Context())+"/") + `">`
+	root := html.EscapeString(basepath.FromContext(r.Context()) + "/")
+	page = relativeShellURL.ReplaceAll(page, []byte("${1}"+strings.ReplaceAll(root, "$", "$$")))
+	base := `<base href="` + root + `">`
 	if location := headTag.FindIndex(page); location != nil {
 		page = append(page[:location[1]:location[1]], append([]byte(base), page[location[1]:]...)...)
 	} else {
