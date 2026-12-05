@@ -1390,7 +1390,8 @@ test('removes the Benchmarks tab while keeping benchmark selection in Create', a
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/observe/evaluations')
   const navigation = page.getByRole('tablist', { name: 'Evaluation views' })
-  await expect(navigation.getByRole('tab')).toHaveCount(2)
+  await expect(navigation.getByRole('tab')).toHaveCount(3)
+  await expect(navigation.getByRole('tab', { name: 'Workload evaluation' })).toBeVisible()
   await expect(navigation.getByRole('tab', { name: /Benchmarks/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'New evaluation', exact: true }).click()
   await expect(
