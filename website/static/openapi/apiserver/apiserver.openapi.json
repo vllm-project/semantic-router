@@ -53550,21 +53550,15 @@
     },
     "/v1/models": {
       "get": {
-        "summary": "OpenAI-compatible public model and Entrypoint listing",
-        "description": "OpenAI-compatible public model and Entrypoint listing",
+        "summary": "List OpenAI-compatible models visible to the caller",
+        "description": "List OpenAI-compatible models visible to the caller",
         "operationId": "get_v1_models",
         "tags": [
           "inventory"
         ],
-        "security": [
-          {},
-          {
-            "bearerAuth": []
-          }
-        ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Model listing, with an empty data array if no model is visible",
             "content": {
               "application/json": {
                 "schema": {
@@ -53651,138 +53645,15 @@
               }
             },
             "headers": {
-              "X-Request-Id": {
-                "description": "Correlation identifier for this management request.",
+              "Cache-Control": {
+                "description": "The listing is specific to the caller.",
                 "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "A management bearer token is required or invalid when bearer authentication is enabled",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        },
-                        "timestamp": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
+                  "type": "string",
+                  "enum": [
+                    "no-store"
                   ]
                 }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "description": "Correlation identifier for this management request.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The authenticated role lacks the operation permission",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        },
-                        "timestamp": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "description": "Correlation identifier for this management request.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Management authentication configuration is invalid",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        },
-                        "timestamp": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            },
-            "headers": {
+              },
               "X-Request-Id": {
                 "description": "Correlation identifier for this management request.",
                 "schema": {
@@ -53792,8 +53663,8 @@
             }
           }
         },
-        "x-vllm-sr-permission": "config.read",
-        "x-vllm-sr-sensitivity": "config",
+        "x-vllm-sr-permission": "models.discover",
+        "x-vllm-sr-sensitivity": "public",
         "x-vllm-sr-plane": "data",
         "x-vllm-sr-audiences": [
           "agent",

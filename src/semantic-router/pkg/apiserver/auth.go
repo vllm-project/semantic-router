@@ -53,7 +53,7 @@ func (s *ClassificationAPIServer) managementAPIConfig() config.ManagementAPIConf
 }
 
 func (policy managementAuthPolicy) authorize(route apiRoute, r *http.Request) (managementPrincipal, int, string) {
-	if route.Permission == PermHealthRead {
+	if !route.requiresManagementAuth() {
 		return managementPrincipal{Role: "anonymous", Anonymous: true}, 0, ""
 	}
 

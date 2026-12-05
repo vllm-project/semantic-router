@@ -93,7 +93,7 @@ func capabilityDescription(name string) string {
 }
 
 func openAPIOperationSecurity(route apiRoute) []OpenAPISecurityRequirement {
-	if route.Permission == PermHealthRead {
+	if !route.requiresManagementAuth() {
 		return nil
 	}
 	return []OpenAPISecurityRequirement{
