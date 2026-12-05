@@ -65,11 +65,13 @@ func TestResponseGuardGroundingCoverage(t *testing.T) {
 		name, onUnscanned, coverage, answer string
 		request                             *llmprotocol.Request
 		explicit, toolIncomplete            bool
+		answerIncomplete                    bool
 		wantState, wantError                string
 		wantCall                            bool
 	}{
 		{name: "complete", request: complete, answer: inventoryText, wantState: "true", wantCall: true},
 		{name: "partial unknown", request: partial, answer: inventoryText, onUnscanned: config.SystemOneUnscannedUnknown, wantState: "unknown", wantError: coverageError, wantCall: true},
+		{name: "partial answer and grounding", request: partial, answer: inventoryText, answerIncomplete: true, onUnscanned: config.SystemOneUnscannedUnknown, wantState: "unknown", wantError: coverageError, wantCall: true},
 		{name: "partial match", request: partial, answer: inventoryText, onUnscanned: config.SystemOneUnscannedMatch, wantState: "true", wantCall: true},
 		{name: "partial no match", request: partial, answer: inventoryText, onUnscanned: config.SystemOneUnscannedNoMatch, wantState: "false", wantCall: true},
 		{name: "partial best effort", request: partial, answer: inventoryText, onUnscanned: config.SystemOneUnscannedBestEffort, wantState: "unknown", wantError: coverageError, wantCall: true},
@@ -95,7 +97,11 @@ func TestResponseGuardGroundingCoverage(t *testing.T) {
 			if tc.explicit {
 				ctx.ResponseStage.ToolResultTexts = []string{inventoryText}
 			}
-			plan := guardAnswer(t, router, ctx, tc.answer)
+			response := hallucinationAssistantResponse(tc.answer)
+			if tc.answerIncomplete {
+				response = withContent(response, generatedImage())
+			}
+			plan := guardResponse(t, router, ctx, response)
 			run := ctx.ResponseGuard
 			if state := run.rules[0].state.String(); state != tc.wantState {
 				t.Errorf("guard rule = %s, want %s", state, tc.wantState)
@@ -280,7 +286,7 @@ func TestResponseInputGroundingUsesFinalSemanticRequest(t *testing.T) {
 				MemoryToolCallIDs:   map[string]struct{}{"memory": {}},
 			}
 			ctx.ResponseStage.ToolResultsIncomplete = true
-			input := ctx.responseInput(inventoryText)
+			input := ctx.responseInput(inventoryText, false)
 			if want := "document\n\nmemory" + tc.wantText; input.Context != want {
 				t.Errorf("context = %q, want %q", input.Context, want)
 			}

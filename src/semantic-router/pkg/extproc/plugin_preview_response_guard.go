@@ -76,7 +76,7 @@ func (r *OpenAIRouter) PreviewResponseGuard(ctx context.Context, input pluginrun
 	}
 	request.ResponseStage = classification.ResponseInput{Request: input.Question}
 	request.RAGRetrievedContext = input.Context
-	run := r.runResponseGuard(request, input.Response)
+	run := r.runResponseGuard(request, input.Response, false)
 	if blocking := run.blocking(); blocking != nil {
 		result.Action = config.ResponseGuardBlock
 	} else if result.Warnings = run.warnings(); len(result.Warnings) > 0 {

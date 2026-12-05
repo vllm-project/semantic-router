@@ -278,7 +278,9 @@ decision's failure policy to decide. A tool result the Router cannot read as
 text, such as an image or an unsupported block, is unread input of a rule that
 reads `input.tool_results`, and an image no decision model decodes is unread
 input of a rule that reads `input.image`. `on_unscanned` decides both the same
-way:
+way. It also handles unread content in `input.answer` for a `stage: response`
+rule, such as generated images, audio, or provider server-tool blocks.
+A decisive match in the readable part of the answer still stands.
 
 ```yaml
 recipes:

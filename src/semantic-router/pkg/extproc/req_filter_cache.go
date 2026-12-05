@@ -177,10 +177,9 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 	return responseCacheIdentity(ctx, model).Partition.Key()
 }
 
-// Version guard behavior separately from its configuration. Earlier routers
-// omitted tool arguments from the answer they inspected, then ignored rules'
-// coverage of tool results in the grounding context.
-const responseGuardCacheRevision = "grounding-coverage-v2"
+// Version guard behavior separately from its configuration. This revision
+// checks coverage of both assistant output and tool results used for grounding.
+const responseGuardCacheRevision = "assistant-output-and-grounding-coverage-v1"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))
