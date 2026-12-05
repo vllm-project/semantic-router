@@ -183,6 +183,21 @@ retest families; these options don't introduce a new unseen-only scoring
 aggregate.
 :::
 
+## Enable local workload project storage
+
+Workload projects use opt-in Postgres storage. Create a separate database with
+a dedicated login role that owns it and has permission to run the workload
+schema migrations. Set `SR_WORKLOAD_DATABASE_URL` in the environment before
+starting `vllm-sr serve --dashboard`. Use a database address reachable from
+the sr-bench container. If you run sr-bench separately, set the variable in
+that service's environment.
+
+The Router and Dashboard can start while workload storage is unavailable.
+The workload status endpoint reports the setup failure and retries
+initialization on a subsequent workload request after five seconds. Projects
+are visible to their owners, including users with Dashboard administrator
+access.
+
 ## Register targets
 
 Register operator-owned targets for Dashboard:
