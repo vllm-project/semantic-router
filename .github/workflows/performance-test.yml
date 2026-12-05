@@ -75,6 +75,7 @@ jobs:
 
       - name: Upload base benchmark progress
         if: always() && !cancelled()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           overwrite: true
@@ -96,6 +97,7 @@ jobs:
       # runner drop during the longer Looper suite still keeps those checkpoints.
       - name: Upload current benchmark progress
         if: always() && !cancelled()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           overwrite: true
