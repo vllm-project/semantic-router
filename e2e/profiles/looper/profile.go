@@ -62,6 +62,7 @@ func (p *Profile) GetTestCases() []string {
 		"looper-ratings-happy-path",
 		"looper-ratings-stream-multiple-choices",
 		"looper-fusion-analysis-modes",
+		"looper-fusion-empty-final-judge",
 		"looper-fusion-synthesis-trace",
 		"looper-fusion-usable-quorum",
 		"looper-escalate-telemetry",
