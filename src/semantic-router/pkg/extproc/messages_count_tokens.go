@@ -121,6 +121,9 @@ func (r *OpenAIRouter) guardsContent(ctx *RequestContext) bool {
 	if masking := config.MaskingPluginOf(plugins); masking != nil && masking.Enabled {
 		return true
 	}
+	if withhold := config.WithholdPluginOf(plugins); withhold != nil && withhold.Enabled {
+		return true
+	}
 	if tools := config.ToolsPluginOf(plugins); tools != nil && tools.Enabled {
 		return true
 	}

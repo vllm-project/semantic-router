@@ -20,6 +20,13 @@ const (
 	replayToolResultsRecipe = "replay-tool-results"
 	replayToolResultsLimit  = 32
 	replayToolResultText    = "Forecast for the test city: sunny, 21C, light wind from the west."
+
+	replayWithholdModel = "vllm-sr/replay-withhold"
+	// AKIAIOSFODNN7EXAMPLE is the example access key id from the AWS
+	// documentation, not a live credential.
+	replayWithheldKey    = "AKIAIOSFODNN7EXAMPLE"
+	replayWithheldRule   = "credential_cloud_keys"
+	replayWithholdNotice = "The router withheld this tool result because it contains a credential. Tell the user."
 )
 
 func init() {
@@ -28,6 +35,13 @@ func init() {
 			"redacts them for other principals, and leaves routes without the option redacted",
 		Tags: []string{"router-replay", "functional", "privacy"},
 		Fn:   testRouterReplayToolResultCapture,
+	})
+	pkgtestcases.Register("router-replay-withheld-tool-result", pkgtestcases.TestCase{
+		Priority: pkgtestcases.P0,
+		Description: "A tool result the withhold plugin replaced is reported in the record's route diagnostics, " +
+			"and a route that captures tool results stores the notice in its place",
+		Tags: []string{"router-replay", "withhold", "functional", "privacy"},
+		Fn:   testRouterReplayWithheldToolResult,
 	})
 }
 
@@ -45,6 +59,10 @@ type replayToolResultRecord struct {
 	ToolTrace   *struct {
 		Steps []replayToolResultStep `json:"steps"`
 	} `json:"tool_trace"`
+	RouteDiagnostics struct {
+		ToolResultsWithheld int      `json:"tool_results_withheld"`
+		WithheldRules       []string `json:"withheld_rules"`
+	} `json:"route_diagnostics"`
 }
 
 func (record replayToolResultRecord) toolResult() (replayToolResultStep, bool) {
@@ -77,7 +95,7 @@ func testRouterReplayToolResultCapture(ctx context.Context, client *kubernetes.C
 		{replayToolResultsModel, captured},
 		{"vllm-sr/replay-first", redacted},
 	} {
-		if postErr := postReplayToolLoop(ctx, session, request.model, request.sessionID); postErr != nil {
+		if postErr := postReplayToolLoop(ctx, session, request.model, request.sessionID, replayToolResultText); postErr != nil {
 			return postErr
 		}
 	}
@@ -105,7 +123,63 @@ func testRouterReplayToolResultCapture(ctx context.Context, client *kubernetes.C
 	return assertCapturedToolResultTrajectory(ctx, apiSession, captured)
 }
 
-func postReplayToolLoop(ctx context.Context, session *fixtures.ServiceSession, model, sessionID string) error {
+// The record of a withheld tool result says how many were withheld and on
+// which rules, and what it captures of the tool result is the notice the
+// model was sent. A turn without the key reports nothing.
+func testRouterReplayWithheldToolResult(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions) error {
+	session, err := fixtures.OpenServiceSession(ctx, client, opts)
+	if err != nil {
+		return fmt.Errorf("open session: %w", err)
+	}
+	defer session.Close()
+	apiSession, err := fixtures.OpenRouterAPISession(ctx, client, opts)
+	if err != nil {
+		return fmt.Errorf("open Router management API session: %w", err)
+	}
+	defer apiSession.Close()
+
+	base := fmt.Sprintf("e2e_withheld_%d", time.Now().UnixNano())
+	withheld, clean := base+"_withheld", base+"_clean"
+	for sessionID, toolResult := range map[string]string{
+		withheld: "AWS_ACCESS_KEY_ID=" + replayWithheldKey,
+		clean:    replayToolResultText,
+	} {
+		if postErr := postReplayToolLoop(ctx, session, replayWithholdModel, sessionID, toolResult); postErr != nil {
+			return postErr
+		}
+	}
+
+	record, err := awaitReplayToolResultRecord(ctx, apiSession, withheld, routerReplayDetailToken)
+	if err != nil {
+		return fmt.Errorf("withheld turn: %w", err)
+	}
+	diagnostics := record.RouteDiagnostics
+	if diagnostics.ToolResultsWithheld != 1 || len(diagnostics.WithheldRules) != 1 || diagnostics.WithheldRules[0] != replayWithheldRule {
+		return fmt.Errorf("withheld turn: route diagnostics report %d withheld on %v, want 1 on [%s]",
+			diagnostics.ToolResultsWithheld, diagnostics.WithheldRules, replayWithheldRule)
+	}
+	step, _ := record.toolResult()
+	if step.ContentRedacted || step.Output != replayWithholdNotice {
+		return fmt.Errorf("withheld turn: tool result step = %+v, want the notice", step)
+	}
+	if strings.Contains(record.RequestBody, replayWithheldKey) || !strings.Contains(record.RequestBody, replayWithholdNotice) {
+		return fmt.Errorf("withheld turn: the captured request body holds the key or lacks the notice")
+	}
+
+	record, err = awaitReplayToolResultRecord(ctx, apiSession, clean, routerReplayDetailToken)
+	if err != nil {
+		return fmt.Errorf("clean turn: %w", err)
+	}
+	if record.RouteDiagnostics.ToolResultsWithheld != 0 || len(record.RouteDiagnostics.WithheldRules) != 0 {
+		return fmt.Errorf("clean turn: route diagnostics report a withhold: %+v", record.RouteDiagnostics)
+	}
+	if step, _ := record.toolResult(); step.Output != replayToolResultText {
+		return fmt.Errorf("clean turn: tool result step = %+v, want the tool result as sent", step)
+	}
+	return nil
+}
+
+func postReplayToolLoop(ctx context.Context, session *fixtures.ServiceSession, model, sessionID, toolResult string) error {
 	body := map[string]any{
 		"model": model,
 		"messages": []map[string]any{
@@ -114,7 +188,7 @@ func postReplayToolLoop(ctx context.Context, session *fixtures.ServiceSession, m
 				"id": "call_weather", "type": "function",
 				"function": map[string]any{"name": "get_weather", "arguments": `{"city":"test"}`},
 			}}},
-			{"role": "tool", "tool_call_id": "call_weather", "content": replayToolResultText},
+			{"role": "tool", "tool_call_id": "call_weather", "content": toolResult},
 		},
 		"tools": []map[string]any{{
 			"type": "function",

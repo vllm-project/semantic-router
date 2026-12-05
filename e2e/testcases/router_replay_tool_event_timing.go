@@ -64,7 +64,7 @@ func testRouterReplayToolEventTiming(ctx context.Context, client *kubernetes.Cli
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("first turn status %d", response.StatusCode)
 	}
-	if err = postReplayToolLoop(ctx, session, "vllm-sr/replay-first", sessionID); err != nil {
+	if err = postReplayToolLoop(ctx, session, "vllm-sr/replay-first", sessionID, replayToolResultText); err != nil {
 		return err
 	}
 	if _, err = awaitReplayRunTool(ctx, apiSession, sessionID, "gateway"); err != nil {

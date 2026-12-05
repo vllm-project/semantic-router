@@ -150,6 +150,29 @@ func TestCountTokensEstimatesUnderARecipeMaskingPlugin(t *testing.T) {
 	}
 }
 
+// A withhold plugin of the recipe keeps tool results from the model on every
+// turn, so count_tokens does not forward them either.
+func TestCountTokensEstimatesUnderARecipeWithholdPlugin(t *testing.T) {
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	router := routingTestRouter("test-model")
+	withhold := func(enabled bool) []config.DecisionPlugin {
+		return []config.DecisionPlugin{{
+			Type: config.DecisionPluginWithhold,
+			Configuration: config.MustStructuredPayload(map[string]interface{}{
+				"enabled": enabled, "rules": []interface{}{map[string]interface{}{"type": "keyword", "name": "credentials"}},
+			}),
+		}}
+	}
+	sessiontelemetry.RecordLastModel(sessiontelemetry.RoutingSessionKey(config.DefaultRecipeName, "withheld-session"), "test-model")
+	router.Config.DefaultPlugins = withhold(true)
+	response, _ := sendCountTokens(t, router, "withheld-session", countTokensTestBody)
+	require.Nil(t, response.GetRequestBody().GetResponse(), "count_tokens forwarded content a recipe plugin withholds")
+	router.Config.DefaultPlugins = withhold(false)
+	response, _ = sendCountTokens(t, router, "withheld-session", countTokensTestBody)
+	require.NotNil(t, response.GetRequestBody().GetResponse(), "a disabled withhold plugin stopped the count_tokens forward")
+}
+
 func TestCountTokensKeepsRoutingAdmission(t *testing.T) {
 	sessiontelemetry.ResetRouterSessionMemoryForTesting()
 	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)

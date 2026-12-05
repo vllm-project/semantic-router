@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -60,6 +61,8 @@ func buildReplayRouteDiagnostics(
 		ContextCompressionQuality:      ctx.ContextCompressionQuality,
 		ContextCompressionFallback:     ctx.ContextCompressionFallback,
 		ContextCompressionCostSaved:    ctx.ContextCompressionCostSaved,
+		ToolResultsWithheld:            len(ctx.WithheldToolResults),
+		WithheldRules:                  slices.Clone(ctx.WithheldRules),
 		RoutingInputSkippedMessages:    ctx.RoutingInput.SkippedMessages,
 		RoutingInputStrippedBlocks:     ctx.RoutingInput.StrippedBlocks,
 		RequestDemandSnapshots:         cloneRequestDemandSnapshots(ctx.RequestDemandSnapshots),

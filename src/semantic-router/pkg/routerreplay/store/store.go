@@ -259,6 +259,8 @@ type RouteDiagnostics struct {
 	ContextCompressionQuality      string                               `json:"context_compression_quality,omitempty"`
 	ContextCompressionFallback     string                               `json:"context_compression_fallback,omitempty"`
 	ContextCompressionCostSaved    float64                              `json:"context_compression_cost_saved,omitempty"`
+	ToolResultsWithheld            int                                  `json:"tool_results_withheld,omitempty"`
+	WithheldRules                  []string                             `json:"withheld_rules,omitempty"`
 	RoutingInputSkippedMessages    int                                  `json:"routing_input_skipped_messages,omitempty"`
 	RoutingInputStrippedBlocks     int                                  `json:"routing_input_stripped_blocks,omitempty"`
 	RequestDemandSnapshots         []RequestDemandSnapshot              `json:"request_demand_snapshots,omitempty"`

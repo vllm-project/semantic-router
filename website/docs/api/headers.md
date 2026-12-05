@@ -159,6 +159,7 @@ Projection scores and full projection traces stay in the Router Replay record ra
 | Code | Meaning |
 | --- | --- |
 | `scan_partial` | A request-stage guard rule (`jailbreak`, `safety` or `pii`) read only some of a long input's windows, or none, and the request was routed on what it read. |
+| `tool_result_withheld` | A `withhold` plugin replaced a tool result of the request with its notice before the request was sent. |
 | `hallucination` | A `response_guard` rule over a `hallucination` signal flagged the answer. |
 | `unverified_factual` | The answer was factual, but a `hallucination` rule had no context to check it against. |
 | `response_jailbreak` | A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer. |

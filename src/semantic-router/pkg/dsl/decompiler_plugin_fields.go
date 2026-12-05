@@ -20,6 +20,7 @@ var pluginFieldsDecoders = map[string]pluginFieldsDecoder{
 	"tools":           pluginFieldsStructuredConfiguration,
 	"header_mutation": pluginFieldsHeaderMutation,
 	"masking":         pluginFieldsStructuredConfiguration,
+	"withhold":        pluginFieldsStructuredConfiguration,
 }
 
 func pluginConfigToFields(p *config.DecisionPlugin) map[string]Value {

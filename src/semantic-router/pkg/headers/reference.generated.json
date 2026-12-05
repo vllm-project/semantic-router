@@ -1254,6 +1254,10 @@
       "doc": "A request-stage guard rule (`jailbreak`, `safety` or `pii`) read only some of a long input's windows, or none, and the request was routed on what it read."
     },
     {
+      "code": "tool_result_withheld",
+      "doc": "A `withhold` plugin replaced a tool result of the request with its notice before the request was sent."
+    },
+    {
       "code": "hallucination",
       "doc": "A `response_guard` rule over a `hallucination` signal flagged the answer."
     },

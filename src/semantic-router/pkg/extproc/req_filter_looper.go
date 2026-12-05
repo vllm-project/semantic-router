@@ -525,7 +525,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	setProviderRequestPath(&state.setHeaders, nil, dispatch.targetFormat)
 	r.applyDecisionHeaderMutations(state, reqCtx)
 
-	if maskErr := r.applyMaskingBeforeDispatch(reqCtx); maskErr != nil {
+	if maskErr := r.maskProviderRequest(reqCtx, dispatch.logicalModel); maskErr != nil {
 		return nil, 0, maskErr
 	}
 	prepared, err := r.materializePreparedProviderRequest(dispatch, reqCtx)
