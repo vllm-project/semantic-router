@@ -226,6 +226,29 @@ CREATE TABLE IF NOT EXISTS dashboard_invitations (
   FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE RESTRICT
 );
 
+CREATE TABLE IF NOT EXISTS dashboard_signups (
+  user_id TEXT PRIMARY KEY,
+  network_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS dashboard_signup_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  network_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dashboard_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_dashboard_signups_created_at ON dashboard_signups(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dashboard_signup_events_network ON dashboard_signup_events(network_hash, created_at);
+CREATE INDEX IF NOT EXISTS idx_dashboard_signup_events_created_at ON dashboard_signup_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_id ON auth_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at ON auth_sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_revoked_at ON auth_sessions(revoked_at);

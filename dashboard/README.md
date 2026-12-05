@@ -313,6 +313,30 @@ sr-bench cases, calls, results and comparisons refuse them. A viewer only
 looks: configuration, routing, topology and Replay's structure, with no
 Playground, tools, tests, feedback or evaluation.
 
+### Self-service sign-up
+
+`DASHBOARD_SIGNUP=open` lets people make their own accounts on the login page.
+Every such account is a viewer; only an admin can raise its role. Each sign-up
+solves a signed, single-use SHA-256 proof of work in the browser (a few
+seconds), and sign-ups are limited per network (a /24 of IPv4, a /64 of IPv6)
+and in total. No email is sent: the address is an unverified sign-in name, and
+a forgotten password is reset by an admin. Sign-in failures are throttled per
+email and per network. Admins see sign-ups under **Users & access › Sign-ups**,
+remove them, and open or close sign-up at runtime, which overrides
+`DASHBOARD_SIGNUP` until changed again.
+
+| Variable | Purpose |
+| --- | --- |
+| `DASHBOARD_SIGNUP` | `open` or `closed` (default). |
+| `DASHBOARD_SIGNUP_DOMAINS` | Comma-separated email domains that may sign up, subdomains included; empty allows any. |
+| `DASHBOARD_SIGNUP_POW_BITS` | Leading zero bits each sign-up's proof of work needs; default 20 (8 to 28). |
+| `DASHBOARD_SIGNUP_PER_NETWORK_HOUR`, `DASHBOARD_SIGNUP_PER_NETWORK_DAY` | Sign-ups from one network an hour and a day; defaults 5 and 20; 0 means no limit. |
+| `DASHBOARD_SIGNUP_DAILY_LIMIT` | Sign-ups from everyone in a day; default 500; 0 means no limit. |
+| `DASHBOARD_TRUSTED_PROXIES` | Peers whose `X-Forwarded-For` names the client, for the sign-up limits and the sign-in throttle: CIDRs or addresses, `private` (loopback, private, shared and link-local ranges) or `all`. Empty uses the connection's peer. |
+
+The network of a sign-up is kept only as a keyed hash, so admins can see that
+accounts share a network without the address being stored.
+
 To keep local Docker or Podman sessions valid when recreating the stack:
 
 1. Load the same `DASHBOARD_JWT_SECRET` into the host environment before every

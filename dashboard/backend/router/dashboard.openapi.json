@@ -202,6 +202,118 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/admin/signup-settings": {
+      "get": {
+        "operationId": "getApiAdminSignupSettings",
+        "summary": "GET /api/admin/signup-settings",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "users.view",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "auth",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "put": {
+        "operationId": "putApiAdminSignupSettings",
+        "summary": "PUT /api/admin/signup-settings",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "users.manage",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "auth",
+        "x-vllm-sr-audit-mode": "delegated",
+        "x-vllm-sr-audit-action": "signup.settings",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 4096,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/admin/signups": {
+      "delete": {
+        "operationId": "deleteApiAdminSignups",
+        "summary": "DELETE /api/admin/signups",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "users.manage",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "auth",
+        "x-vllm-sr-audit-mode": "delegated",
+        "x-vllm-sr-audit-action": "user.delete",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "get": {
+        "operationId": "getApiAdminSignups",
+        "summary": "GET /api/admin/signups",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "users.view",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "auth",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/admin/users": {
       "get": {
         "operationId": "getApiAdminUsers",
@@ -707,6 +819,68 @@
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": false,
         "x-vllm-sr-route-pattern": "/api/auth/me/",
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/auth/signup/{subpath}": {
+      "get": {
+        "operationId": "getApiAuthSignupSubpath",
+        "summary": "GET /api/auth/signup/",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "subpath",
+            "in": "path",
+            "description": "Remaining path below the registered subtree pattern.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-sensitivity": "public",
+        "x-vllm-sr-resource-owner": "public",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-route-pattern": "/api/auth/signup/",
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiAuthSignupSubpath",
+        "summary": "POST /api/auth/signup/",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "subpath",
+            "in": "path",
+            "description": "Remaining path below the registered subtree pattern.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-sensitivity": "public",
+        "x-vllm-sr-resource-owner": "public",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-route-pattern": "/api/auth/signup/",
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
