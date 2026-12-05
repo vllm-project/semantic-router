@@ -51,6 +51,14 @@
 {{- fail (printf "args must not set %s when dashboard.managementApi.enabled is true: set the management API in config and service.api.targetPort" (toString .)) -}}
 {{- end -}}
 {{- end }}
+{{- $hfEndpoint := dig "hfEndpoint" "" (.Values.modelDownload | default dict) -}}
+{{- if $hfEndpoint -}}
+{{- range concat (.Values.env | default list) (.Values.extraEnv | default list) }}
+{{- if and (kindIs "map" .) (eq (toString (get . "name")) "HF_ENDPOINT") }}
+{{- fail "env and extraEnv must not set HF_ENDPOINT while modelDownload.hfEndpoint does: a second entry would leave the pod with a duplicate key" -}}
+{{- end -}}
+{{- end }}
+{{- end -}}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
 {{- $tlsSecret := dig "tls" "secretName" "" (.Values.gateway | default (dict)) -}}
 {{- $extprocGRPCTLS := and (not $standalone) (eq (include "semantic-router.extprocGRPCTLS" .) "true") -}}
@@ -190,6 +198,10 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
+          {{- if $hfEndpoint }}
+          - name: HF_ENDPOINT
+            value: {{ $hfEndpoint | quote }}
+          {{- end }}
         {{- with .Values.env }}
           {{- toYaml . | nindent 10 }}
         {{- end }}
