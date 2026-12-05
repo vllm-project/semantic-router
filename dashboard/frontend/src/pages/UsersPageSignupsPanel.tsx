@@ -223,12 +223,11 @@ export default function UsersPageSignupsPanel({ onChanged }: { onChanged?: () =>
       {settings ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface-subtle px-4 py-3">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-[13px] font-medium">Self-service sign-up</span>
+            <span className="text-[13px] font-medium">Sign-up</span>
             <span className="text-xs text-muted-foreground">
-              New accounts are viewers. Each sign-up pays a {settings.powBits}-bit proof of work;
-              per network {limitText(settings.perNetworkHour)} an hour and{' '}
-              {limitText(settings.perNetworkDay)} a day; in all {limitText(settings.dailyLimit)} a
-              day.
+              Anyone can create an account that views but changes nothing. At most{' '}
+              {limitText(settings.perNetworkHour)} an hour and {limitText(settings.perNetworkDay)} a
+              day from one network, {limitText(settings.dailyLimit)} a day in all.
               {settings.open !== settings.configuredOpen
                 ? ' Changed here from the deployment’s setting.'
                 : ''}
