@@ -34,6 +34,8 @@ export interface KeywordSignalConfig {
   operator: 'AND' | 'OR'
   keywords: string[]
   case_sensitive: boolean
+  input?: { tool_results?: boolean; request?: boolean }
+  on_unscanned?: 'best_effort' | 'match' | 'no_match'
   count?: NumericPredicateConfig
   density?: NumericPredicateConfig
 }
@@ -259,6 +261,9 @@ export interface CollapseState {
 export type TestQueryMode = 'simulate' | 'dry-run'
 
 export interface TestQueryResult {
+  requestedModel?: string
+  recipe?: string
+  algorithm?: string
   query: string
   mode: TestQueryMode
   matchedSignals: MatchedSignal[]
@@ -331,6 +336,7 @@ export interface FilterState {
 
 // ============== Config Data (from API) ==============
 export interface ConfigData {
+  default_recipe?: { name: string; description?: string }
   projections?: {
     scores?: Array<{
       name: string
@@ -427,7 +433,7 @@ export interface ConfigData {
       name: string
       predicate?: NumericPredicate
       ignore_labels?: string[]
-      input?: { history?: boolean; tool_results?: boolean }
+      input?: { history?: boolean; tool_results?: boolean; request?: boolean }
       deployment?: string
       timeout_ms?: number
       on_unknown?: 'match' | 'no_match'
@@ -485,6 +491,9 @@ export interface ConfigData {
     strategy?: 'priority' | 'confidence'
   }
   entrypoints?: Array<{
+    review_model?: string
+    memory_model?: string
+    allow_lossy_translation?: string[]
     model_names: string[]
     recipe: string
   }>

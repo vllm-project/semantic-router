@@ -13,8 +13,14 @@ version: v0.5
 listeners:
   - name: native
     port: 8801
-    systemone:
-      models: [vllm-sr/auto]
+    apis:
+      chat_completions: {}
+      responses: {}
+      messages: {}
+      images: {}
+      systemone:
+        schema: vllm-sr/4.0
+        models: [vllm-sr/auto]
 providers:
   models:
     - name: kai
@@ -127,8 +133,13 @@ func TestCanonicalNativeRoutingRejectsAmbiguousContracts(t *testing.T) {
 		{"unsupported fallback", "kind: judge", "kind: typed_fallback", "separate response contract"},
 		{"missing LLM bound", "generation: {max_output_tokens: 256}", "generation: {max_output_tokens: 0}", "generation.max_output_tokens"},
 		{"raw score", "field: confidence", "field: value", "score value is not confidence"},
-		{"unsupported native type", "question_type: choice", "question_type: span", "question_type must be"},
+		{"unsupported native type", "question_type: choice", "question_type: track", "question_type must be"},
+		{"a box rule on top probability", "question_type: choice, field: confidence", "question_type: box, field: top_probability", "a box answer has only a confidence"},
+		{"a set rule on confidence", "question_type: choice, field: confidence", "question_type: set, field: confidence", "a set answer has only a probability_margin"},
+		{"a span rule on confidence", "question_type: choice, field: confidence", "question_type: span, field: confidence", "a span answer has no confidence"},
+		{"a choice rule on probability margin", "question_type: choice, field: confidence", "question_type: choice, field: probability_margin", "probability_margin applies only to noul, set and span"},
 		{"native Chat recipe", "api: systemone", "api: chat", "require an isolated native recipe"},
+		{"accepted losses", "recipe: native-decisions", "recipe: native-decisions\n    allow_lossy_translation: [store]", "entrypoints[1].allow_lossy_translation: a systemone entrypoint translates no wire format"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -173,11 +184,11 @@ func TestNativeRuntimeDemandRequiresPublicationAndEnabledStage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Listeners[0].SystemOne = nil
+	cfg.Listeners[0].APIs = nil
 	if used := ModelRuntimeDeploymentsInUse(cfg); len(used) != 0 {
 		t.Fatalf("unpublished native recipes started models: %v", used)
 	}
-	cfg.Listeners[0].SystemOne = &ListenerSystemOne{Models: []string{DefaultEntrypointModel}}
+	cfg.Listeners[0].APIs = ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: []string{DefaultEntrypointModel}}}
 	recipe := findRecipe(cfg.Recipes, "native-decisions")
 	enabled := false
 	recipe.Profile.Decisions[0].Algorithm.Escalate.Stages[0].Enabled = &enabled
@@ -215,8 +226,8 @@ func TestSystemOneProviderAliasesAreDirectNativeTargets(t *testing.T) {
 	if used := ModelRuntimeDeploymentsInUse(cfg); len(used) != 1 || used["local-kai"].Artifact == "" {
 		t.Fatalf("direct native provider did not request its local deployment: %+v", used)
 	}
-	cfg.Listeners[0].SystemOne.Models = []string{"reviewer"}
-	if err := validateListenerSystemOne(cfg, cfg.Listeners[0]); err == nil {
+	cfg.Listeners[0].APIs["systemone"] = ListenerAPI{Schema: "vllm-sr/4.0", Models: []string{"reviewer"}}
+	if err := validateListenerAPIs(cfg, cfg.Listeners[0]); err == nil {
 		t.Fatal("native listener accepted a Chat provider")
 	}
 }

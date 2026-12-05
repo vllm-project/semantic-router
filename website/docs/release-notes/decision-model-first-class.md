@@ -12,14 +12,16 @@ embedding-similarity trick. v0.5 makes the decision model first-class:
 
 - **Signals have three layers:** the `systemone` primitive for questions you
   write; eleven application signals, each compiled into one `systemone`
-  question; and seven deterministic heuristics.
+  question; and eight deterministic heuristics.
 - **Zero-shot everywhere.** Every System One model answers every question it
   supports zero-shot; trained adapters and calibrated thresholds are
   per-family optimizations. Models differ in the question types they answer:
   Decision 1.0, 2.0 and 3.0 return no spans, and vela3-fast answers no score
   question. The configuration fails to load when a question resolves to a
-  deployment that cannot answer its type (`span_required`,
-  `question_type_unsupported`).
+  deployment that cannot answer its type: a rule with `span_required` or
+  `question_type_unsupported`, and a judge, the `systemone` selector or an
+  escalate check with a message naming the deployment and the types it
+  answers.
 - **Similarity has one `match` block**, with an optional embedding or BM25
   `recall` stage and an optional System One `judge` stage. Every judge has a
   hard cap on its candidates, and overflow is truncated, never an error.
@@ -46,7 +48,9 @@ lists every removed form, its load error and its rewrite.
   `routing`: routing lives in flat `recipes`, model facts on
   `providers.models[]`, and default plugins in `global.plugins`.
 - **Removed forms fail at load with one line**, and migrate rewrites them.
-  The only alias is `decision`, which loads as `systemone` with a warning.
+  Two renames still load with a warning: `decision` loads as `systemone`, and
+  a `router_replay` plugin's `capture_personal_data` loads as its
+  `prompt_capture`.
 - **Removed signal types:** `classifiers`, `preferences`, `embeddings` and `kb`
   (`systemone` questions; migrate drops a `kb` rule, which never matches, and
   names its question), `reasks` and `topic_continuity` (`turn_relation`),
@@ -107,7 +111,7 @@ lists every removed form, its load error and its rewrite.
   `questions`, `images` or `videos`; a body that mixes the two forms, or an
   empty `states`, is refused with `invalid_request`. A batch's response has
   no top-level `answers`, and its `usage` counts every entry. See
-  [the API](../system-one/api).
+  [the API](../system-one/use/api).
 - **Model runtime contract 4.0.0.** A Router of this release refuses a model
   runtime of any other contract; a Router and its runtime come from one
   release.
@@ -134,15 +138,29 @@ lists every removed form, its load error and its rewrite.
 
 ## Behavior to expect
 
-- **`jailbreak` and `pii` rules whose model gives no answer do not match.**
-  The default `on_unknown` is `no_match`, as it was: a guard whose decision
-  model is down lets traffic through. `on_unknown: match` is the explicit
-  opt-in to fail closed, and migrate writes it for the `on_error: block` of
-  earlier releases. Text the model could not read still counts as an attack
+- **Router Replay records every request by default**, a record of its routing
+  data and no text, unless a `router_replay` plugin in `global.plugins` sets
+  `enabled: false`. A configuration that names a replay store in
+  `global.services.router_replay` (`postgres`, `redis`, `milvus` or `qdrant`)
+  without a `router_replay` plugin used to leave that store alone; the Router
+  now connects to it at startup and does not start while it is unreachable.
+  Turn Replay off as above, or remove the store, to keep the old behavior. See
+  [Keep records across restarts](../tutorials/plugin/router-replay#keep-records-across-restarts)
+  for where the records go without a store.
+
+- **Request-stage `jailbreak` and `pii` rules fail closed.** When the
+  decision model gives no answer, the rule matches unless it sets
+  `on_unknown: no_match`. Migrate writes `on_unknown: no_match` for the
+  `on_error: allow` of earlier releases and `on_unknown: match` for their
+  `on_error: block`. Text the model could not read still counts as an attack
   or as personal data.
 - **Thresholds were re-fitted** where the old value belonged to another
   model. A rule without a `predicate` takes the answering model's calibrated
-  threshold, or 0.5 with an `uncalibrated_preset` warning.
+  threshold, or 0.5 with an `uncalibrated_preset` warning, when it is a
+  domain, user feedback, modality or PII rule or reads its preset's positive
+  option (`FACT_CHECK_NEEDED`, `unsafe`, `refusal`, `jailbreak`). Any other
+  rule without one matches on the model's own selection, and a hallucination
+  rule on the model's own span thresholds.
 - **A `response_guard` that can refuse or rewrite an answer holds a streamed
   one.** The Router buffers the stream of a decision whose guard blocks or
   writes notes until the guard has read the whole answer, then sends its
@@ -246,7 +264,7 @@ authenticator is `x-vsr-delegated-credential`, trusted like the identity
 headers when `global.services.authz.delegated_credential` is enabled; no
 upstream receives the header, and only a delegated upstream its value.
 
-The [response headers reference](../troubleshooting/vsr-headers) lists every
+The [response headers reference](../api/headers) lists every
 header the registry defines.
 
 ## Removed test profiles

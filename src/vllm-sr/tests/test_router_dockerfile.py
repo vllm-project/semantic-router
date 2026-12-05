@@ -4,6 +4,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from cli.execution_platform import ROCM_IMAGE_GPU_ARCHS
+
 try:
     import tomllib
 except ImportError:  #  Python 3.10: tomllib was added in 3.11
@@ -68,6 +70,12 @@ def test_every_router_image_comes_from_one_stage_graph() -> None:
     assert "ARG ACCELERATOR=cpu" in router_dockerfile()
 
 
+def test_causal_conv1d_compiles_its_gpu_targets_in_parallel() -> None:
+    # Compiled one after another, one source's four GPU targets took 515 of
+    # the stage's 571 seconds on four cores.
+    assert "-parallel-jobs=$(nproc)" in stages()["causal-conv1d-rocm"][1]
+
+
 def test_router_images_carry_no_native_model_bindings() -> None:
     text = router_dockerfile()
 
@@ -110,10 +118,10 @@ def test_runtime_takes_pytorch_from_the_accelerator_wheels() -> None:
     assert "https://download.pytorch.org/whl/rocm7.2" in graph["torch-rocm-base"][1]
     assert "https://download.pytorch.org/whl/cu" in graph["torch-cuda"][1]
     assert "fla-core" not in graph["torch-cpu"][1]
+    assert 'test "$TARGETARCH" = amd64' in graph["torch-rocm-base"][1]
+    assert 'test "$TARGETARCH" = amd64' not in graph["torch-cuda"][1]
     for stage in ("torch-rocm-base", "torch-cuda"):
-        body = graph[stage][1]
-        assert 'test "$TARGETARCH" = amd64' in body, stage
-        assert "fla-core==" in body, stage
+        assert "fla-core==" in graph[stage][1], stage
 
 
 def test_rocm_image_builds_causal_conv1d_with_the_released_rocm_sdk() -> None:
@@ -314,6 +322,8 @@ def test_rocm_image_keeps_the_gemm_kernels_of_every_gpu_it_serves() -> None:
     conv = re.search(r"^ARG CAUSAL_CONV1D_ARCHS=(\S+)$", dockerfile, re.M)
     assert archs and conv
     assert set(archs.group(1).split(",")) == set(conv.group(1).split(","))
+    # --platform auto picks this image only for a GPU it serves.
+    assert set(ROCM_IMAGE_GPU_ARCHS) == set(archs.group(1).split(","))
     for kept in ("lib/rocblas/library", "lib/hipblaslt/library", "share/miopen/db"):
         assert kept in slim
     assert "find lib -xtype l -delete" in slim

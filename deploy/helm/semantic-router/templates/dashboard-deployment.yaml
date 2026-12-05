@@ -49,7 +49,7 @@ spec:
       {{- end }}
       containers:
       - name: dashboard
-        image: "{{ .Values.dashboard.image.repository }}:{{ default .Chart.AppVersion .Values.dashboard.image.tag }}"
+        image: "{{ include "semantic-router.imagePrefix" . }}{{ .Values.dashboard.image.repository }}:{{ default .Chart.AppVersion .Values.dashboard.image.tag }}"
         imagePullPolicy: {{ .Values.dashboard.image.pullPolicy }}
         securityContext:
           {{- toYaml .Values.dashboard.securityContext | nindent 10 }}
@@ -68,10 +68,16 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
+        # A save keeps the keys it moves out of the ConfigMap in this Secret.
+        - name: VLLM_SR_K8S_KEY_SECRET_NAME
+          value: {{ include "semantic-router.keySecretName" . | quote }}
         - name: TARGET_ROUTER_API_URL
           value: "http://{{ include "semantic-router.fullname" . }}:{{ .Values.service.api.port }}"
+        {{- if eq (include "semantic-router.dashboardManagementEnabled" .) "true" }}
+        {{- include "semantic-router.dashboardManagementEnv" . | nindent 8 }}
+        {{- end }}
         - name: TARGET_ROUTER_METRICS_URL
-          value: "http://{{ include "semantic-router.fullname" . }}-metrics:{{ .Values.service.metrics.port }}/metrics"
+          value: "http://{{ include "semantic-router.serviceName" (dict "root" . "suffix" "metrics") }}:{{ .Values.service.metrics.port }}/metrics"
         - name: VLLM_SR_GATEWAY
           value: {{ include "semantic-router.gatewayMode" . | quote }}
         {{- if eq (include "semantic-router.gatewayMode" .) "standalone" }}
@@ -122,10 +128,14 @@ spec:
         {{- with .Values.dashboard.extraEnv }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-        {{- with .Values.dashboard.envFrom }}
         envFrom:
+          # The keys config.yaml names by entry, which model verification and
+          # Try it read as the Router does.
+          - secretRef:
+              name: {{ include "semantic-router.keySecretName" . }}
+          {{- with .Values.dashboard.envFrom }}
           {{- toYaml . | nindent 10 }}
-        {{- end }}
+          {{- end }}
         volumeMounts:
         - name: config-volume
           mountPath: /app/config/config.yaml

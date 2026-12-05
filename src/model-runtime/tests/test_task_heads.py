@@ -261,6 +261,36 @@ def test_inputs_fail_in_place_and_requests_fail_whole(client):
     assert wrong.json()["results"][0]["error"] == "invalid_input"
 
 
+@pytest.mark.parametrize("name", ["sequence", "scores", "token"])
+def test_windows_without_content_room_fail_the_request(runtime, client, name):
+    model = served(runtime, name).model
+    envelope_size = model.heads[model.primary].envelope.size
+    no_room = "window size must leave room for content after special tokens"
+    too_wide = "window overlap must be smaller than its content width"
+    for tokens, overlap, message in (
+        (envelope_size, 0, no_room),
+        (envelope_size + 2, 2, too_wide),
+        (envelope_size + 2, 9, too_wide),
+    ):
+        response = client.post(
+            "/v1/classify",
+            json={
+                "model": name,
+                "input": ["one two three", "four five six"],
+                "options": {
+                    "overflow": "window",
+                    "window": {"tokens": tokens, "overlap": overlap},
+                },
+            },
+        )
+        assert response.status_code == 400, (tokens, overlap, response.text)
+        error = response.json()["error"]
+        assert (error["code"], error["message"]) == ("invalid_request", message)
+    window = {"tokens": envelope_size + 2, "overlap": 1}
+    body = classify(client, name, ["one two three"], overflow="window", window=window)
+    assert "error" not in body["results"][0]
+
+
 def count_forwards(monkeypatch, runtime, name):
     model = served(runtime, name).model
     calls = []
@@ -500,6 +530,13 @@ def test_verification_is_local_unless_a_pin_matches(monkeypatch, packages, tmp_p
         root=packages["token"], repo_id=pinned.repo_id, revision=pinned.revision
     )
     assert family.verify(ref).details["verification"] == "builtin"
+    bare = without_special_tokens_map(packages["token"], tmp_path / "bare")
+    with pytest.raises(
+        PackageError, match=r"pinned digests: \['special_tokens_map\.json'\]"
+    ):
+        family.verify(
+            PackageRef(root=bare, repo_id=pinned.repo_id, revision=pinned.revision)
+        )
     tampered = dict(pinned.files, **{"config.json": "0" * 64})
     monkeypatch.setattr(
         builtin,
@@ -508,6 +545,44 @@ def test_verification_is_local_unless_a_pin_matches(monkeypatch, packages, tmp_p
     )
     with pytest.raises(PackageError, match=r"config\.json"):
         family.verify(ref)
+
+
+def without_special_tokens_map(package, root):
+    """A copy of ``package`` as Transformers 5 saves one: no ``special_tokens_map.json``."""
+    import shutil
+
+    shutil.copytree(package, root)
+    (root / "special_tokens_map.json").unlink()
+    return root
+
+
+def test_a_classifier_saved_without_special_tokens_map_serves(packages, tmp_path):
+    bare = without_special_tokens_map(packages["sequence"], tmp_path / "bare")
+    family = TaskHeadsFamily()
+    shipped = family.verify(PackageRef(root=packages["sequence"]))
+    verified = family.verify(PackageRef(root=bare))
+    assert set(shipped.details["files"]) - set(verified.details["files"]) == {
+        "special_tokens_map.json"
+    }
+    assert verified.model_sha256 != shipped.model_sha256
+    models = tuple(
+        ModelConfig(model=str(path), name=name, device="cpu")
+        for name, path in (("shipped", packages["sequence"]), ("bare", bare))
+    )
+    runtime = Runtime(ServeConfig(models=models, result_cache_entries=0))
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        answer, expected = (
+            classify(client, name, [TEXT])["results"][0] for name in ("bare", "shipped")
+        )
+        assert answer["label"] == expected["label"]
+        torch.testing.assert_close(
+            torch.tensor(answer["probabilities"]),
+            torch.tensor(expected["probabilities"]),
+        )
+    finally:
+        runtime.stop()
 
 
 def test_unservable_checkpoints_are_refused(packages, tmp_path):

@@ -17,7 +17,7 @@ from cli.config_schema import routing_surface_catalog, surface_types
 
 from .config_contract import QuorumFailurePolicy
 from .models_native import AlgorithmBudget, EscalateAlgorithm
-from .models_systemone import SystemOneSelectionConfig
+from .models_systemone import MAX_SYSTEMONE_TIMEOUT_MS, SystemOneSelectionConfig
 
 SUPPORTED_ALGORITHM_TYPES = frozenset(surface_types("algorithms"))
 
@@ -84,8 +84,8 @@ class ReMoMAlgorithmConfig(BaseModel):
         Literal["weighted", "equal", "round_robin", "first_only"] | None
     ) = "weighted"
 
-    # Temperature for model calls (default: 1.0 for diverse exploration)
-    temperature: float | None = 1.0
+    # Temperature for model calls; unset sends the request's own
+    temperature: float | None = None
 
     # Whether to include reasoning content in synthesis prompts
     include_reasoning: bool | None = False
@@ -115,11 +115,11 @@ class ReMoMAlgorithmConfig(BaseModel):
     # Return from a parallel round as soon as this many responses succeed.
     min_successful_responses: int | None = Field(default=None, ge=1)
 
-    # Random seed for shuffling responses (for reproducibility)
-    shuffle_seed: int | None = 42
+    # Random seed for shuffling responses (for reproducibility); unset is 0
+    shuffle_seed: int | None = None
 
     # Whether to include intermediate responses in the response body
-    include_intermediate_responses: bool | None = True
+    include_intermediate_responses: bool | None = False
 
     # Maximum number of responses to keep per round (for memory efficiency)
     max_responses_per_round: int | None = None
@@ -298,6 +298,8 @@ class MultiFactorSLOConfig(BaseModel):
     max_ttft_ms: float | None = Field(default=None, ge=0)
     max_cost_per_1m: float | None = Field(default=None, ge=0)
     max_inflight: int | None = Field(default=None, ge=0)
+    # Ceiling on the estimated request cost; reads the candidate estimates.
+    max_estimated_cost: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class QualityEvidenceConfig(BaseModel):
@@ -331,22 +333,57 @@ class MultiFactorPriorityConfig(BaseModel):
 
 
 class MultiFactorObjectiveConfig(BaseModel):
-    """Weighted balance or ordered factor comparison."""
+    """Weighted balance, ordered factor comparison, or estimated utility.
+
+    Utility compares value_per_success * success_probability - estimated_cost
+    over the candidate estimates; without them it compares with the weights.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    strategy: Literal["weighted", "lexicographic"] = "weighted"
+    strategy: Literal["weighted", "lexicographic", "utility"] = "weighted"
     priorities: list[MultiFactorPriorityConfig] = Field(default_factory=list)
+    value_per_success: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def validate_strategy(self):
-        if self.strategy == "weighted" and self.priorities:
+        if self.strategy != "lexicographic" and self.priorities:
             raise ValueError("priorities require strategy=lexicographic")
+        if self.strategy == "utility" and self.value_per_success is None:
+            raise ValueError("utility objective requires value_per_success")
+        if self.strategy != "utility" and self.value_per_success is not None:
+            raise ValueError("value_per_success requires strategy=utility")
         if self.strategy == "lexicographic" and not self.priorities:
             raise ValueError("lexicographic objective requires priorities")
         factors = [priority.factor for priority in self.priorities]
         if len(factors) != len(set(factors)):
             raise ValueError("objective priorities cannot repeat a factor")
+        return self
+
+
+class MultiFactorEstimatesConfig(BaseModel):
+    """Per-request candidate estimates the decision model answers.
+
+    In observe mode they are recorded in Router Replay and the selection is
+    unchanged. In apply mode, which is experimental, the objective chooses
+    with them. Without a deployment, the decision model answers.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe", "apply"]
+    deployment: str | None = None
+    timeout_ms: int | None = Field(default=None, ge=0, le=MAX_SYSTEMONE_TIMEOUT_MS)
+
+    @model_validator(mode="after")
+    def validate_deployment(self):
+        if self.deployment is not None and (
+            not self.deployment.strip() or self.deployment != self.deployment.strip()
+        ):
+            raise ValueError(
+                "deployment must name a model_runtime or systemone deployment; "
+                "omit it to ask the decision model"
+            )
         return self
 
 
@@ -362,6 +399,7 @@ class MultiFactorSelectionConfig(BaseModel):
     latency_percentile: int | None = Field(default=95, ge=1, le=100)
     latency_metric: Literal["ttft", "tpot"] | None = None
     on_no_candidates: Literal["cheapest", "first", "fail"] | None = "cheapest"
+    estimates: MultiFactorEstimatesConfig | None = None
 
     @model_validator(mode="after")
     def validate_objective(self):
@@ -373,6 +411,16 @@ class MultiFactorSelectionConfig(BaseModel):
             raise ValueError(
                 "weights cannot be combined with a lexicographic objective"
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_estimate_readers(self):
+        if self.estimates is not None:
+            return self
+        if self.objective is not None and self.objective.strategy == "utility":
+            raise ValueError("the utility objective reads the candidate estimates")
+        if self.slo is not None and self.slo.max_estimated_cost:
+            raise ValueError("slo.max_estimated_cost reads the candidate estimates")
         return self
 
 

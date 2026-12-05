@@ -12,6 +12,8 @@ translation:
 
 ## 概览
 
+如果想从使用场景出发，可以[浏览维护中的配方](/recipes)，查看可复制的配置、后端要求和决策模型评测依据。
+
 配方是完整的路由策略边界。它拥有一个目标所用的证据和控制流：信号、投影、决策、路由策略、选择或 looper 算法，以及路由局部插件。
 
 ## 解决什么问题？
@@ -45,7 +47,7 @@ recipes:
     signals:
       pii:
         - name: sensitive-input
-          threshold: 0.5
+          predicate: {gte: 0.5}
     decisions:
       - name: local-sensitive-route
         description: Keep detected PII on the local backend.
@@ -79,7 +81,7 @@ providers:
 | --- | --- |
 | 信号及其阈值 | 提供商模型和后端端点 |
 | 投影和依赖图 | 顶层 `providers.models` |
-| 决策、优先级和路由策略 | 共享分类器和嵌入资产 |
+| 决策、优先级和路由策略 | Router 的决策模型和嵌入模型 |
 | 选择与 looper 策略 | API、身份、可观测性和传输设置 |
 | 路由局部插件 | 外部存储和集成服务 |
 | 缓存、回放、学习、会话和指标命名空间 | 模型文件和服务连接 |

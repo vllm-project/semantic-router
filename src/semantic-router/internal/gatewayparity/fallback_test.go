@@ -17,6 +17,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/extproc"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/gateway"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
@@ -200,6 +201,10 @@ func postChatWithHeaders(t *testing.T, frontend *httptest.Server, extra map[stri
 			header[name] = strings.Join(values, ",")
 		}
 	}
+	// Every request gets a replay id of its own, so both modes must send one.
+	if header[headers.RouterReplayID] != "" {
+		header[headers.RouterReplayID] = "present"
+	}
 	return answer{status: resp.StatusCode, header: header, body: string(body)}
 }
 
@@ -252,6 +257,128 @@ func TestFallbackServesTheCandidateInBothModes(t *testing.T) {
 	native, envoy := answers[true], answers[false]
 	if native.status != envoy.status || native.body != envoy.body || !maps.Equal(native.header, envoy.header) {
 		t.Fatalf("answers differ:\nnative: %s\nenvoy:  %s", native, envoy)
+	}
+}
+
+func TestNativeFallbackDeadlineCoversProviderRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name, total, perAttempt string
+		primaryDelay            time.Duration
+		retryAfter              bool
+		maxCalls                int32
+	}{
+		{name: "remaining chain budget", total: "1s", perAttempt: "1s", primaryDelay: 350 * time.Millisecond, maxCalls: 2},
+		{name: "candidate budget includes retry backoff", total: "3s", perAttempt: "650ms", retryAfter: true, maxCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configYAML := strings.NewReplacer(
+				"    - name: fallback-model\n", "    - name: fallback-model\n      reliability:\n        retry_count: 2\n        retry_on: 5xx\n        retry_after_max: 2s\n",
+				"      max_attempts: 3\n", "      max_attempts: 2\n      total_timeout: "+tc.total+"\n      per_attempt_timeout: "+tc.perAttempt+"\n",
+			).Replace(fallbackConfig)
+			primary := &scriptedBackend{status: http.StatusServiceUnavailable, body: openAIError("primary overloaded")}
+			primaryHandler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				time.Sleep(tc.primaryDelay)
+				primary.ServeHTTP(w, req)
+			})
+			var calls atomic.Int32
+			secondary := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				_, _ = io.Copy(io.Discard, req.Body)
+				w.Header().Set("Content-Type", "application/json")
+				if calls.Add(1) <= tc.maxCalls {
+					if tc.retryAfter {
+						w.Header().Set("Retry-After", "1")
+					} else {
+						select {
+						case <-req.Context().Done():
+							return
+						case <-time.After(400 * time.Millisecond):
+						}
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, openAIError("candidate overloaded"))
+					return
+				}
+				_, _ = io.WriteString(w, chatCompletion("late candidate"))
+			})
+			got := postChat(t, gatewayOver(t, configYAML, map[string]http.Handler{"PRIMARY": primaryHandler, "SECONDARY": secondary}, true))
+			if got.status != http.StatusGatewayTimeout || calls.Load() == 0 || calls.Load() > tc.maxCalls {
+				t.Fatalf("response = %s after %d candidate calls, want HTTP 504 and at most %d calls", got, calls.Load(), tc.maxCalls)
+			}
+		})
+	}
+}
+
+func TestNativeFallbackDeadlineBoundsFailedCandidateBody(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		retryableStatus             int
+		candidateStatus, wantStatus int
+		wantFinalCalls              int32
+	}{
+		{"retryable 503", http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusOK, 1},
+		{"non-retryable 400", http.StatusGatewayTimeout, http.StatusBadRequest, http.StatusBadRequest, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configYAML := strings.NewReplacer(
+				"recipes:\n", "    - name: final-model\n      provider_model_id: final-model\n      api_format: openai\n      backend_refs:\n        - name: final\n          endpoint: FINAL\n          protocol: http\n          provider: vllm\nrecipes:\n",
+				"        algorithm:\n", "          - model: final-model\n            use_reasoning: false\n        algorithm:\n",
+				"      max_attempts: 3\n", "      max_attempts: 3\n      total_timeout: 1500ms\n      per_attempt_timeout: 400ms\n",
+				"retryable_status_codes: [502, 503, 504]", fmt.Sprintf("retryable_status_codes: [%d]", tc.retryableStatus),
+			).Replace(fallbackConfig)
+			primary := &scriptedBackend{status: tc.retryableStatus, body: openAIError("primary overloaded")}
+			var candidateCalls atomic.Int32
+			secondary := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				candidateCalls.Add(1)
+				_, _ = io.Copy(io.Discard, req.Body)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.candidateStatus)
+				_, _ = io.WriteString(w, `{"error":`)
+				w.(http.Flusher).Flush()
+				select {
+				case <-req.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+			})
+			final := &scriptedBackend{status: http.StatusOK, body: chatCompletion("the next candidate succeeded")}
+			got := postChat(t, gatewayOver(t, configYAML, map[string]http.Handler{
+				"PRIMARY": primary, "SECONDARY": secondary, "FINAL": final,
+			}, true))
+			if got.status != tc.wantStatus || candidateCalls.Load() != 1 || final.hits.Load() != tc.wantFinalCalls {
+				t.Fatalf("response = %s after %d stalled and %d final candidate calls, want HTTP %d with one stalled and %d final calls",
+					got, candidateCalls.Load(), final.hits.Load(), tc.wantStatus, tc.wantFinalCalls)
+			}
+			if tc.wantFinalCalls > 0 && !strings.Contains(got.body, "the next candidate succeeded") {
+				t.Fatalf("response = %s, want the final candidate's answer", got)
+			}
+		})
+	}
+}
+
+func TestNativeFallbackDeadlineLeavesStartedStreamOpen(t *testing.T) {
+	configYAML := strings.Replace(fallbackConfig, "      max_attempts: 3\n", "      max_attempts: 2\n      total_timeout: 650ms\n      per_attempt_timeout: 650ms\n", 1)
+	primary := &scriptedBackend{status: http.StatusServiceUnavailable, body: openAIError("primary overloaded")}
+	secondary := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"id\":\"chatcmpl-fallback\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"fallback-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"start\"},\"finish_reason\":null}]}\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-req.Context().Done():
+			return
+		case <-time.After(800 * time.Millisecond):
+		}
+		_, _ = io.WriteString(w, "data: {\"id\":\"chatcmpl-fallback\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"fallback-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"tail after deadline\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	})
+	frontend := gatewayOver(t, configYAML, map[string]http.Handler{"PRIMARY": primary, "SECONDARY": secondary}, true)
+	payload := strings.Replace(fallbackRequest, "{", `{"stream":true,`, 1)
+	resp, err := frontend.Client().Post(frontend.URL+"/v1/chat/completions", "application/json", strings.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "tail after deadline") || !strings.Contains(string(body), "data: [DONE]") {
+		t.Fatalf("status=%d body=%s err=%v, want a complete stream beyond the fallback deadline", resp.StatusCode, body, err)
 	}
 }
 
@@ -310,18 +437,18 @@ func resetListener(t *testing.T) string {
 	return listener.Addr().String()
 }
 
-// When every candidate fails, the client gets the primary's failure, and the
-// chain still tried each candidate exactly once: the response phases did not
-// fall back a second time behind the native gateway's chain.
-func TestExhaustedFallbackReturnsThePrimaryFailureInBothModes(t *testing.T) {
+// When every candidate fails, the client gets the last candidate's failure,
+// and the chain still tried each candidate exactly once: the response phases
+// did not fall back a second time behind the native gateway's chain.
+func TestExhaustedFallbackReturnsTheLastFailureInBothModes(t *testing.T) {
 	answers := map[bool]string{}
 	for _, native := range []bool{true, false} {
 		primary := &scriptedBackend{status: http.StatusServiceUnavailable, body: openAIError("primary overloaded")}
 		secondary := &scriptedBackend{status: http.StatusBadGateway, body: openAIError("secondary bad gateway")}
 		got := postChat(t, fallbackGateway(t, primary, secondary, native))
 
-		if got.status != http.StatusServiceUnavailable || !strings.Contains(got.body, "primary overloaded") {
-			t.Fatalf("native=%t: response = %s, want the primary's failure", native, got)
+		if got.status != http.StatusBadGateway || !strings.Contains(got.body, "secondary bad gateway") {
+			t.Fatalf("native=%t: response = %s, want the last candidate's failure", native, got)
 		}
 		if primary.hits.Load() != 1 || secondary.hits.Load() != 1 {
 			t.Fatalf("native=%t: backend hits primary=%d secondary=%d, want one each",

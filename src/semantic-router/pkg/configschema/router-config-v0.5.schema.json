@@ -32,6 +32,55 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "AgentRule": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "main",
+            "subagent"
+          ]
+        },
+        "harness": {
+          "type": "string",
+          "enum": [
+            "claude_code",
+            "codex",
+            "opencode",
+            "deepseek_harness",
+            "cursor",
+            "openclaw"
+          ]
+        },
+        "types": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "request_classes": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "main",
+              "subagent",
+              "workflow",
+              "compaction",
+              "auxiliary"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "AlgorithmBudget": {
       "properties": {
         "deadline": {
@@ -341,6 +390,65 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "BudgetMatch": {
+      "properties": {
+        "user": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "BudgetsConfig": {
+      "properties": {
+        "currency": {
+          "type": "string"
+        },
+        "unpriced": {
+          "type": "string",
+          "enum": [
+            "refuse",
+            "allow"
+          ]
+        },
+        "output_reserve_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "run": {
+          "$ref": "#/$defs/RunBudget"
+        },
+        "users": {
+          "items": {
+            "$ref": "#/$defs/UserBudget"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CacheEconomicsTuning": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "cache_ttl_seconds": {
+          "type": "integer",
+          "maximum": 86400,
+          "minimum": 1
+        },
+        "default_remaining_turns": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "CalibrationArtifact": {
       "properties": {
         "name": {
@@ -450,6 +558,9 @@
             "type": "string"
           },
           "type": "object"
+        },
+        "tls": {
+          "$ref": "#/$defs/DeploymentTLS"
         }
       },
       "additionalProperties": false,
@@ -484,6 +595,27 @@
         },
         "default": {
           "type": "boolean"
+        },
+        "review_model": {
+          "type": "string"
+        },
+        "memory_model": {
+          "type": "string"
+        },
+        "allow_lossy_translation": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "tool_result.is_error",
+              "messages[].role",
+              "content.file",
+              "tools.defer_loading",
+              "reasoning.signature",
+              "reasoning_budget_tokens",
+              "store"
+            ]
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,
@@ -706,6 +838,9 @@
         },
         "signal_timeout_ms": {
           "type": "integer"
+        },
+        "on_signal_overload": {
+          "$ref": "#/$defs/SignalOverloadPolicy"
         }
       },
       "additionalProperties": false,
@@ -742,6 +877,13 @@
         },
         "reasoning_effort": {
           "type": "string"
+        },
+        "reasoning_min_output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tls": {
+          "$ref": "#/$defs/ProviderDefaultsTLS"
         }
       },
       "additionalProperties": false,
@@ -777,13 +919,47 @@
           "$ref": "#/$defs/ProviderReliability"
         },
         "api_format": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "chat_completions",
+            "responses",
+            "messages",
+            "images",
+            "speech",
+            "systemone",
+            "openai",
+            "anthropic"
+          ]
+        },
+        "schema": {
+          "type": "string",
+          "enum": [
+            "openai/v1",
+            "anthropic/2023-06-01",
+            "vllm-sr/5.0",
+            "vllm-sr/4.0",
+            "systemone/0.2"
+          ]
         },
         "external_model_ids": {
           "additionalProperties": {
             "type": "string"
           },
           "type": "object"
+        },
+        "unsupported_capabilities": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "sampling_min_p",
+              "sampling_logit_bias",
+              "developer_role"
+            ]
+          },
+          "type": "array"
+        },
+        "tokenizer": {
+          "type": "string"
         },
         "display_name": {
           "type": "string"
@@ -1029,6 +1205,9 @@
     },
     "CanonicalRouterGlobal": {
       "properties": {
+        "entrypoints_only": {
+          "type": "boolean"
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -1070,8 +1249,17 @@
               "tool_result.is_error",
               "messages[].role",
               "content.file",
-              "reasoning.signature"
+              "tools.defer_loading",
+              "reasoning.signature",
+              "reasoning_budget_tokens",
+              "store"
             ]
+          },
+          "type": "array"
+        },
+        "allow_request_extension_fields": {
+          "items": {
+            "type": "string"
           },
           "type": "array"
         },
@@ -1080,6 +1268,14 @@
         },
         "headers": {
           "$ref": "#/$defs/RouterHeadersConfig"
+        },
+        "context_window": {
+          "$ref": "#/$defs/ContextWindowConfig"
+        },
+        "drain_timeout_seconds": {
+          "type": "integer",
+          "maximum": 86400,
+          "minimum": 0
         }
       },
       "additionalProperties": false,
@@ -1096,11 +1292,17 @@
         "observability": {
           "$ref": "#/$defs/ObservabilityConfig"
         },
+        "masking_identity": {
+          "$ref": "#/$defs/MaskingIdentityConfig"
+        },
         "authz": {
           "$ref": "#/$defs/AuthzConfig"
         },
         "ratelimit": {
           "$ref": "#/$defs/RateLimitConfig"
+        },
+        "budgets": {
+          "$ref": "#/$defs/BudgetsConfig"
         },
         "management_api": {
           "$ref": "#/$defs/ManagementAPIConfig"
@@ -1225,6 +1427,12 @@
           },
           "type": "array"
         },
+        "agent": {
+          "items": {
+            "$ref": "#/$defs/AgentRule"
+          },
+          "type": "array"
+        },
         "systemone": {
           "items": {
             "$ref": "#/$defs/SystemOneRule"
@@ -1248,6 +1456,9 @@
         },
         "tool_sessions": {
           "$ref": "#/$defs/ToolSessionStoreConfig"
+        },
+        "guard_verdicts": {
+          "$ref": "#/$defs/GuardVerdictStoreConfig"
         }
       },
       "additionalProperties": false,
@@ -1642,6 +1853,25 @@
       "required": [
         "type"
       ]
+    },
+    "ContextWindowConfig": {
+      "properties": {
+        "margin": {
+          "type": "number",
+          "maximum": 0.5,
+          "minimum": 0
+        },
+        "proxy_margin": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+        },
+        "proxy_tokenizer": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     },
     "ConversationFeature": {
       "properties": {
@@ -2297,6 +2527,70 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "DeploymentOutlierDetection": {
+      "properties": {
+        "consecutive_timeouts": {
+          "type": "integer"
+        },
+        "base_ejection_ms": {
+          "type": "integer"
+        },
+        "max_ejection_ms": {
+          "type": "integer"
+        },
+        "max_ejection_percent": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "DeploymentRoutingView": {
+      "properties": {
+        "max_tokens": {
+          "type": "integer",
+          "maximum": 1048576,
+          "minimum": 256
+        },
+        "head_share": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "DeploymentScanWindow": {
+      "properties": {
+        "tokens": {
+          "type": "integer",
+          "maximum": 1048576,
+          "minimum": 256
+        },
+        "overlap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_parallel": {
+          "type": "integer",
+          "maximum": 64,
+          "minimum": 1
+        },
+        "max_tokens": {
+          "type": "integer",
+          "maximum": 1048576,
+          "minimum": 256
+        },
+        "reread_margin": {
+          "type": "number",
+          "maximum": 20,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "DeploymentTLS": {
       "properties": {
         "ca_file": {
@@ -2604,6 +2898,12 @@
         },
         "circuit_breaker": {
           "$ref": "#/$defs/CircuitBreakerConfig"
+        },
+        "forward_request_headers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,
@@ -2611,8 +2911,14 @@
     },
     "FastResponsePluginConfig": {
       "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
         "message": {
           "type": "string"
+        },
+        "block": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -2750,6 +3056,54 @@
         "family",
         "use_reasoning"
       ]
+    },
+    "GuardVerdictRedisConfig": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password_env": {
+          "type": "string",
+          "pattern": "^[A-Z_][A-Z0-9_]*$"
+        },
+        "database": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tls": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "GuardVerdictStoreConfig": {
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "local",
+            "redis"
+          ]
+        },
+        "hmac_key_env": {
+          "type": "string",
+          "pattern": "^([A-Z_][A-Z0-9_]*)?$"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 1
+        },
+        "redis": {
+          "$ref": "#/$defs/GuardVerdictRedisConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     },
     "HallucinationRule": {
       "properties": {
@@ -2954,6 +3308,20 @@
         "timeout_ms": {
           "type": "integer"
         },
+        "on_unscanned": {
+          "type": "string",
+          "enum": [
+            "best_effort",
+            "match",
+            "no_match",
+            "unknown"
+          ]
+        },
+        "min_coverage": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+        },
         "on_unknown": {
           "type": "string",
           "enum": [
@@ -2968,6 +3336,9 @@
     "JailbreakRuleInput": {
       "properties": {
         "history": {
+          "type": "boolean"
+        },
+        "tool_results": {
           "type": "boolean"
         }
       },
@@ -3114,11 +3485,34 @@
         "include_history": {
           "type": "boolean"
         },
+        "input": {
+          "$ref": "#/$defs/KeywordRuleInput"
+        },
+        "on_unscanned": {
+          "type": "string",
+          "enum": [
+            "best_effort",
+            "match",
+            "no_match"
+          ]
+        },
         "count": {
           "$ref": "#/$defs/NumericPredicate"
         },
         "density": {
           "$ref": "#/$defs/NumericPredicate"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "KeywordRuleInput": {
+      "properties": {
+        "tool_results": {
+          "type": "boolean"
+        },
+        "request": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -3159,14 +3553,26 @@
           },
           "type": "array"
         },
-        "models": {
+        "api_key_files": {
           "items": {
             "type": "string"
           },
           "type": "array"
         },
-        "systemone": {
-          "$ref": "#/$defs/ListenerSystemOne"
+        "apis": {
+          "$ref": "#/$defs/ListenerAPIs",
+          "propertyNames": {
+            "enum": [
+              "chat_completions",
+              "responses",
+              "messages",
+              "images",
+              "speech",
+              "systemone",
+              "openai",
+              "anthropic"
+            ]
+          }
         },
         "tls": {
           "$ref": "#/$defs/ListenerTLS"
@@ -3176,6 +3582,44 @@
         }
       },
       "additionalProperties": false,
+      "type": "object"
+    },
+    "ListenerAPI": {
+      "properties": {
+        "schema": {
+          "type": "string",
+          "enum": [
+            "vllm-sr/5.0",
+            "vllm-sr/4.0"
+          ]
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_deadline_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "vsr": {
+          "$ref": "#/$defs/VSRProfile"
+        },
+        "unserved_models": {
+          "$ref": "#/$defs/UnservedModels"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ListenerAPIs": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ListenerAPI"
+      },
       "type": "object"
     },
     "ListenerIdentity": {
@@ -3188,21 +3632,6 @@
             "type": "string"
           },
           "type": "array"
-        }
-      },
-      "additionalProperties": false,
-      "type": "object"
-    },
-    "ListenerSystemOne": {
-      "properties": {
-        "models": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "max_deadline_ms": {
-          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -3272,6 +3701,18 @@
         },
         "flow": {
           "$ref": "#/$defs/FlowRuntimeConfig"
+        },
+        "streaming": {
+          "$ref": "#/$defs/LooperStreamingConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "LooperStreamingConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -3331,6 +3772,42 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "MaskingIdentityConfig": {
+      "properties": {
+        "namespaces": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MaskingIdentityNamespace"
+          },
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "MaskingIdentityNamespace": {
+      "properties": {
+        "key_file": {
+          "type": "string"
+        },
+        "key_env": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "principal_or_installation"
+          ]
+        },
+        "session_scope": {
+          "type": "boolean"
+        },
+        "registry": {
+          "$ref": "#/$defs/MaskingRegistryConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "MaskingPluginConfig": {
       "properties": {
         "enabled": {
@@ -3338,6 +3815,12 @@
         },
         "signal": {
           "type": "string"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/SignalRef"
+          },
+          "type": "array"
         },
         "entity_types": {
           "items": {
@@ -3350,6 +3833,35 @@
             "type": "string"
           },
           "type": "object"
+        },
+        "index": {
+          "type": "string",
+          "enum": [
+            "registry",
+            "sequence"
+          ]
+        },
+        "identity_namespace": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "MaskingRegistryConfig": {
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "file",
+            "postgres"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "postgres": {
+          "$ref": "#/$defs/RouterReplayPostgresConfig"
         }
       },
       "additionalProperties": false,
@@ -3924,6 +4436,9 @@
     },
     "ModelDeployment": {
       "properties": {
+        "pricing": {
+          "$ref": "#/$defs/ModelPricing"
+        },
         "artifact": {
           "type": "string"
         },
@@ -3972,11 +4487,24 @@
           },
           "type": "object"
         },
+        "forward_request_headers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "timeout_ms": {
           "type": "integer"
         },
         "max_retries": {
           "type": "integer"
+        },
+        "fallbacks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
         },
         "tls": {
           "$ref": "#/$defs/DeploymentTLS"
@@ -3987,6 +4515,24 @@
         "capabilities": {
           "$ref": "#/$defs/DeploymentCapabilities"
         },
+        "schema": {
+          "type": "string",
+          "enum": [
+            "systemone/0.2",
+            "vllm-sr/5.0",
+            "vllm-sr/4.0"
+          ]
+        },
+        "deviations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_concurrency": {
+          "type": "integer",
+          "minimum": 1
+        },
         "generation": {
           "$ref": "#/$defs/DeploymentGeneration"
         },
@@ -3995,6 +4541,15 @@
             "$ref": "#/$defs/ModelReplica"
           },
           "type": "array"
+        },
+        "outlier_detection": {
+          "$ref": "#/$defs/DeploymentOutlierDetection"
+        },
+        "routing_view": {
+          "$ref": "#/$defs/DeploymentRoutingView"
+        },
+        "scan_window": {
+          "$ref": "#/$defs/DeploymentScanWindow"
         },
         "public_name": {
           "type": "string"
@@ -4120,6 +4675,28 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "MultiFactorEstimatesConfig": {
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
+        },
+        "deployment": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "mode"
+      ]
+    },
     "MultiFactorObjectiveConfig": {
       "properties": {
         "strategy": {
@@ -4130,6 +4707,9 @@
             "$ref": "#/$defs/MultiFactorPriorityConfig"
           },
           "type": "array"
+        },
+        "value_per_success": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -4160,6 +4740,9 @@
         },
         "max_inflight": {
           "type": "integer"
+        },
+        "max_estimated_cost": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -4178,6 +4761,9 @@
         },
         "quality": {
           "$ref": "#/$defs/QualityEvidenceConfig"
+        },
+        "estimates": {
+          "$ref": "#/$defs/MultiFactorEstimatesConfig"
         },
         "expected_output_tokens": {
           "type": "integer",
@@ -4487,6 +5073,20 @@
         "timeout_ms": {
           "type": "integer"
         },
+        "on_unscanned": {
+          "type": "string",
+          "enum": [
+            "best_effort",
+            "match",
+            "no_match",
+            "unknown"
+          ]
+        },
+        "min_coverage": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
+        },
         "on_unknown": {
           "type": "string",
           "enum": [
@@ -4504,6 +5104,9 @@
           "type": "boolean"
         },
         "tool_results": {
+          "type": "boolean"
+        },
+        "request": {
           "type": "boolean"
         }
       },
@@ -4679,6 +5282,7 @@
         "type": {
           "type": "string",
           "enum": [
+            "image_features",
             "keyword",
             "domain",
             "fact_check",
@@ -4778,6 +5382,15 @@
         },
         "preserve_last_n": {
           "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ProviderDefaultsTLS": {
+      "properties": {
+        "ca_file": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -5231,9 +5844,6 @@
         },
         "max_n": {
           "type": "integer"
-        },
-        "strip_unknown": {
-          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -5445,6 +6055,7 @@
         "type": {
           "type": "string",
           "enum": [
+            "agent",
             "authz",
             "complexity",
             "context",
@@ -5492,6 +6103,9 @@
     },
     "ResponseGuardPluginConfig": {
       "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
         "rules": {
           "items": {
             "$ref": "#/$defs/ResponseGuardRule"
@@ -5707,6 +6321,9 @@
         },
         "progress_gate": {
           "$ref": "#/$defs/ProgressGateTuning"
+        },
+        "cache_economics": {
+          "$ref": "#/$defs/CacheEconomicsTuning"
         }
       },
       "additionalProperties": false,
@@ -5782,7 +6399,16 @@
     "RouterReplayConfig": {
       "properties": {
         "store_backend": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "",
+            "file",
+            "memory",
+            "redis",
+            "postgres",
+            "milvus",
+            "qdrant"
+          ]
         },
         "ttl_seconds": {
           "type": "integer"
@@ -5832,11 +6458,17 @@
     },
     "RouterReplayPluginConfig": {
       "properties": {
-        "capture_personal_data": {
-          "type": "boolean"
-        },
         "enabled": {
           "type": "boolean"
+        },
+        "prompt_capture": {
+          "type": "string",
+          "enum": [
+            "none",
+            "raw",
+            "verified"
+          ],
+          "description": "What a record keeps besides routing data: none (the default) keeps no request or response text; raw keeps the text the capture switches allow, unverified; verified keeps the prompt alone, once the pii rules read it whole and find it clean."
         },
         "max_records": {
           "type": "integer"
@@ -5850,17 +6482,46 @@
         "capture_tool_results": {
           "type": "boolean"
         },
+        "capture_session_name": {
+          "type": "boolean"
+        },
+        "capture_tool_names": {
+          "type": "boolean"
+        },
         "max_body_bytes": {
           "type": "integer"
+        },
+        "max_prompt_bytes": {
+          "type": "integer",
+          "minimum": 0
         },
         "max_tool_trace_bytes": {
           "type": "integer"
         },
+        "max_tool_trace_total_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
         "max_tool_trace_steps": {
           "type": "integer"
         },
+        "cost_baseline_model": {
+          "type": "string"
+        },
         "shadow": {
-          "$ref": "#/$defs/RouterReplayShadowConfig"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RouterReplayShadowConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "capture_personal_data": {
+          "type": "boolean",
+          "description": "Deprecated: write prompt_capture. false loads as prompt_capture: verified and true as prompt_capture: raw.",
+          "deprecated": true
         }
       },
       "additionalProperties": false,
@@ -5955,35 +6616,30 @@
     },
     "RouterReplayShadowConfig": {
       "properties": {
-        "model": {
-          "type": "string"
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "sample_rate": {
-          "type": "number"
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "max_concurrency": {
-          "type": "integer"
+        "execution": {
+          "$ref": "#/$defs/ShadowExecutionConfig"
         },
-        "max_queue_depth": {
-          "type": "integer"
+        "budget": {
+          "$ref": "#/$defs/ShadowBudgetConfig"
         },
-        "timeout_seconds": {
-          "type": "integer"
-        },
-        "max_response_bytes": {
-          "type": "integer"
-        },
-        "max_retries": {
-          "type": "integer"
-        },
-        "capture_response_body": {
-          "type": "boolean"
-        },
-        "max_capture_bytes": {
-          "type": "integer"
-        },
-        "tls_skip_verify": {
-          "type": "boolean"
+        "capture": {
+          "$ref": "#/$defs/ShadowCaptureConfig"
         },
         "forward_headers": {
           "items": {
@@ -6057,6 +6713,7 @@
         "type": {
           "type": "string",
           "enum": [
+            "agent",
             "authz",
             "complexity",
             "context",
@@ -6110,6 +6767,23 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "RunBudget": {
+      "properties": {
+        "limit": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "idle_timeout_seconds": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "limit"
+      ]
+    },
     "SafetyRule": {
       "properties": {
         "name": {
@@ -6139,10 +6813,148 @@
         },
         "timeout_ms": {
           "type": "integer"
+        },
+        "min_coverage": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
         }
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "ShadowBudgetConfig": {
+      "properties": {
+        "max_response_bytes": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_estimated_tokens": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_estimated_cost": {
+          "oneOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ShadowCaptureConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_bytes": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ShadowExecutionConfig": {
+      "properties": {
+        "max_concurrency": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_queue_size": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeout": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SignalOverloadPolicy": {
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "refuse",
+            "retry"
+          ]
+        },
+        "wait_ms": {
+          "type": "integer",
+          "maximum": 60000,
+          "minimum": 0
+        },
+        "retry_after_seconds": {
+          "type": "integer",
+          "maximum": 60,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SignalRef": {
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "keyword",
+            "systemone"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type",
+        "name"
+      ]
     },
     "SkipProcessingConfig": {
       "properties": {
@@ -6225,6 +7037,12 @@
           "type": "boolean"
         },
         "tool_results": {
+          "type": "boolean"
+        },
+        "max_state_bytes": {
+          "type": "integer"
+        },
+        "request": {
           "type": "boolean"
         },
         "image": {
@@ -6337,6 +7155,7 @@
         "on_unscanned": {
           "type": "string",
           "enum": [
+            "best_effort",
             "match",
             "no_match",
             "unknown"
@@ -6659,6 +7478,52 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "UnservedModels": {
+      "properties": {
+        "policy": {
+          "type": "string",
+          "enum": [
+            "reject",
+            "route"
+          ]
+        },
+        "route_to": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "UserBudget": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "match": {
+          "$ref": "#/$defs/BudgetMatch"
+        },
+        "limit": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "window": {
+          "type": "string",
+          "enum": [
+            "hour",
+            "day",
+            "week",
+            "month"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "limit",
+        "window"
+      ]
+    },
     "UserFeedbackRule": {
       "properties": {
         "name": {
@@ -6685,6 +7550,97 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "VSRProfile": {
+      "properties": {
+        "router": {
+          "type": "boolean"
+        },
+        "router_turns": {
+          "type": "boolean"
+        },
+        "router_goal": {
+          "type": "string",
+          "enum": [
+            "quality",
+            "balanced",
+            "save"
+          ]
+        },
+        "escalate": {
+          "type": "boolean"
+        },
+        "redact": {
+          "type": "boolean"
+        },
+        "shield": {
+          "type": "boolean"
+        },
+        "guard": {
+          "type": "boolean"
+        },
+        "check": {
+          "type": "boolean"
+        },
+        "rules": {
+          "$ref": "#/$defs/VSRRules"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "VSRRule": {
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "keyword",
+            "systemone"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enforce": {
+          "type": "string",
+          "enum": [
+            "required",
+            "advisory"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type",
+        "name"
+      ]
+    },
+    "VSRRules": {
+      "properties": {
+        "recipe": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guard": {
+          "items": {
+            "$ref": "#/$defs/VSRRule"
+          },
+          "type": "array"
+        },
+        "redact": {
+          "items": {
+            "$ref": "#/$defs/VSRRule"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "recipe"
+      ]
     },
     "ValkeyConfig": {
       "properties": {
@@ -7138,6 +8094,9 @@
     },
     "evaluation": {
       "$ref": "#/$defs/CanonicalEvaluation"
+    },
+    "tag": {
+      "type": "string"
     }
   },
   "additionalProperties": false,
@@ -7304,6 +8263,14 @@
         "observation_key": "input_modality",
         "decision_referenceable": true,
         "schema_ref": "#/$defs/InputModalityRule"
+      },
+      {
+        "type": "agent",
+        "display_name": "Agent",
+        "collection": "agent",
+        "observation_key": "agent",
+        "decision_referenceable": true,
+        "schema_ref": "#/$defs/AgentRule"
       },
       {
         "type": "systemone",
@@ -7509,6 +8476,7 @@
       }
     ],
     "projection_input_types": [
+      "image_features",
       "keyword",
       "domain",
       "fact_check",
@@ -7564,6 +8532,15 @@
         ]
       },
       {
+        "key": "masking_identity",
+        "layer": "services",
+        "display_name": "Masking Identity",
+        "path": [
+          "services",
+          "masking_identity"
+        ]
+      },
+      {
         "key": "authz",
         "layer": "services",
         "display_name": "Authz",
@@ -7579,6 +8556,15 @@
         "path": [
           "services",
           "ratelimit"
+        ]
+      },
+      {
+        "key": "budgets",
+        "layer": "services",
+        "display_name": "Budgets",
+        "path": [
+          "services",
+          "budgets"
         ]
       },
       {
@@ -7642,6 +8628,15 @@
         "path": [
           "stores",
           "tool_sessions"
+        ]
+      },
+      {
+        "key": "guard_verdicts",
+        "layer": "stores",
+        "display_name": "Guard Verdicts",
+        "path": [
+          "stores",
+          "guard_verdicts"
         ]
       },
       {
@@ -7714,6 +8709,15 @@
         "path": [
           "model_catalog",
           "signal_timeout_ms"
+        ]
+      },
+      {
+        "key": "on_signal_overload",
+        "layer": "model_catalog",
+        "display_name": "On Signal Overload",
+        "path": [
+          "model_catalog",
+          "on_signal_overload"
         ]
       },
       {

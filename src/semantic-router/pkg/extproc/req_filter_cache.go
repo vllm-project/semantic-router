@@ -63,7 +63,7 @@ func (r *OpenAIRouter) handleCaching(
 		logging.Errorf("Error extracting query from request: %v", err)
 		return nil, false
 	}
-	applyCacheIdentity(ctx, identity, selectedModels)
+	applyCacheIdentity(r.Config, ctx, identity, selectedModels)
 	cacheEnabled := r.semanticCacheEnabledForRequest(ctx)
 	applyRequestCacheControls(ctx)
 	if !ctx.CacheReadBypass {
@@ -112,16 +112,16 @@ func (r *OpenAIRouter) handleLooperCacheSkip(
 		logging.Errorf("Error extracting query from request: %v", err)
 		return nil, false
 	}
-	applyCacheIdentity(ctx, identity, selectedModels)
+	applyCacheIdentity(r.Config, ctx, identity, selectedModels)
 	return nil, false
 }
 
-func applyCacheIdentity(ctx *RequestContext, identity cache.RequestIdentity, selectedModels []string) {
+func applyCacheIdentity(cfg *config.RouterConfig, ctx *RequestContext, identity cache.RequestIdentity, selectedModels []string) {
 	ctx.RequestModel = identity.Model
 	ctx.RequestQuery = identity.Query
 	ctx.CacheRequestModel = identity.Model
 	ctx.CacheQuery = identity.Query
-	policyFingerprint := responseCachePolicyFingerprint(ctx)
+	policyFingerprint := responseCachePolicyFingerprint(cfg, ctx)
 	ctx.CacheExactFingerprint = cache.CombineFingerprints(
 		identity.ExactFingerprint,
 		policyFingerprint,
@@ -142,18 +142,28 @@ func selectedCacheModel(requestModel string, selectedModels []string) string {
 	return strings.TrimSpace(requestModel)
 }
 
-func responseCachePolicyFingerprint(ctx *RequestContext) string {
-	if ctx == nil || ctx.VSRSelectedDecision == nil {
+// responseCachePolicyFingerprint is what besides the request decides its
+// answer: the plugins it runs, a decision's or, without one, the layered
+// defaults, the decision's models and output contract, and the translation
+// losses its entrypoint accepts when it sets its own.
+func responseCachePolicyFingerprint(cfg *config.RouterConfig, ctx *RequestContext) string {
+	if ctx == nil {
 		return ""
 	}
-	fingerprint, err := cache.FingerprintValue(map[string]interface{}{
-		"decision":             ctx.VSRSelectedDecision.Name,
-		"model_refs":           ctx.VSRSelectedDecision.ModelRefs,
-		"plugins":              ctx.VSRSelectedDecision.Plugins,
-		"output_contract":      ctx.VSRSelectedDecision.OutputContract,
-		"output_contract_spec": ctx.VSRSelectedDecision.OutputContractSpec,
-		"client_protocol":      string(ctx.SourceFormat),
-	})
+	policy := map[string]interface{}{
+		"plugins":         requestPlugins(cfg, ctx),
+		"client_protocol": string(ctx.SourceFormat),
+	}
+	if ctx.entrypoint != nil && ctx.entrypoint.AllowLossyTranslation != nil {
+		policy["accepted_losses"] = *ctx.entrypoint.AllowLossyTranslation
+	}
+	if decision := ctx.VSRSelectedDecision; decision != nil {
+		policy["decision"] = decision.Name
+		policy["model_refs"] = decision.ModelRefs
+		policy["output_contract"] = decision.OutputContract
+		policy["output_contract_spec"] = decision.OutputContractSpec
+	}
+	fingerprint, err := cache.FingerprintValue(policy)
 	if err != nil {
 		return ""
 	}
@@ -167,6 +177,11 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 	return responseCacheIdentity(ctx, model).Partition.Key()
 }
 
+// Version guard behavior separately from its configuration. Earlier routers
+// omitted tool arguments from the answer they inspected, then ignored rules'
+// coverage of tool results in the grounding context.
+const responseGuardCacheRevision = "grounding-coverage-v2"
+
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))
 	if protocol == "" {
@@ -179,21 +194,20 @@ func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentit
 	}
 	decision := ""
 	epoch := ""
-	var guard *config.ResponseGuardPluginConfig
 	if ctx.VSRSelectedDecision != nil {
 		decision = ctx.VSRSelectedDecision.Name
-		guard = ctx.VSRSelectedDecision.GetResponseGuardConfig()
 	}
+	guard := requestResponseGuard(ctx)
 	if plugin := requestResponseCache(ctx); plugin != nil && plugin.Revision != nil {
 		if value, err := cache.FingerprintValue(plugin.Revision); err == nil {
 			epoch = value
 		}
 	}
-	// An entry is served only under the response_guard that passed it:
-	// adding or changing the decision's guard starts a new partition.
+	// A cached response belongs to the guard config and evaluation revision
+	// that passed it. Bump the revision when guard behavior changes.
 	if guard != nil {
 		if value, err := cache.FingerprintValue(guard); err == nil {
-			epoch = cache.CombineFingerprints(epoch, value)
+			epoch = cache.CombineFingerprints(epoch, responseGuardCacheRevision, value)
 		}
 	}
 	scope := responseCacheScope(ctx)
@@ -283,6 +297,10 @@ func (r *OpenAIRouter) performCacheLookup(
 		tracing.RecordError(span, "cache_lookup_failed")
 		tracing.EndPluginSpan(span, "error", lookupTime, "lookup_failed")
 	} else if found {
+		if refusal := r.checkFinalModelRateLimit(ctx, ctx.CacheSelectedModel); refusal != nil {
+			tracing.EndPluginSpan(span, "success", lookupTime, "rate_limited")
+			return refusal, true
+		}
 		ctx.VSRCacheHit = true
 		ctx.VSRCacheSimilarity = lookupResult.Similarity
 		ctx.VSRCacheHitKind = string(lookupResult.HitKind)
@@ -342,7 +360,7 @@ func (r *OpenAIRouter) createCacheHitResponse(
 	contentType := "application/json"
 	var responseBody []byte
 	if ctx.ExpectStreamingResponse {
-		engine, engineErr := r.protocolEngine()
+		engine, engineErr := r.protocolEngine(ctx)
 		if engineErr == nil {
 			responseBody, ctx.ProtocolDiagnostics, engineErr = encodeCachedSemanticStream(
 				engine, ctx, *semanticResponse, ctx.ProtocolDiagnostics,
@@ -410,7 +428,7 @@ func encodeCachedSemanticStream(
 	body, emitted, err := engine.EncodeResponseStream(format, response, llmprotocol.StreamContext{
 		Context: ctx.TraceContext, Options: clientStreamOptions(ctx),
 		PublicModel: response.Model, ResponseID: response.ID,
-		PreviousResponseID: responseObjectPreviousID(ctx),
+		ResponseRender: responseObjectRender(ctx),
 	})
 	return body, append(diagnostics, emitted...), err
 }
