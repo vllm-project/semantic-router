@@ -11,6 +11,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 func mustMessageContent(t *testing.T, value interface{}) json.RawMessage {
@@ -611,7 +612,7 @@ func TestIntentRequestResolveSignalInput_PreservesTopLevelWhitespaceForTextBytes
 
 func TestIntentRequestResolveSignalInput_RejectsOversizedMetadata(t *testing.T) {
 	req := IntentRequest{
-		Metadata: map[string]string{"cohort": strings.Repeat("x", maxIntentMetadataValueBytes+1)},
+		Metadata: map[string]string{"cohort": strings.Repeat("x", llmprotocol.DefaultPolicy().Limits.MetadataValueBytes+1)},
 	}
 
 	_, err := req.resolveSignalInput()
