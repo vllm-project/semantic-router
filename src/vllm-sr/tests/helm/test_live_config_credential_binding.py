@@ -565,6 +565,7 @@ def test_upgrade_preserves_live_config_and_binds_new_secret(
     port, configmap = fake_kubernetes_api
 
     old_config = (
+        "version: v0.5\n"
         "providers:\n"
         "  models:\n"
         "    - name: test-model\n"
@@ -572,6 +573,7 @@ def test_upgrade_preserves_live_config_and_binds_new_secret(
         f"        api_key_env: {existing_env_name}\n"
     )
     new_config = (
+        "version: v0.5\n"
         "providers:\n"
         "  models:\n"
         "    - name: test-model\n"
