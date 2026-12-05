@@ -48,12 +48,18 @@ See the [release note](../release-notes/standalone-mode).
 
 - **Listeners:** a standalone Router needs at least one, and a config without
   any fails `vllm-sr config validate` as it fails the start. Each entry of
-  `listeners` is served with HTTP/1.1 and HTTP/2
-  (h2c in cleartext). Its `timeout` bounds reading a request, so a client that
-  stops sending its body gets 408, and how long an idle connection stays open;
-  it does not bound a response the backend is still streaming. A request body
-  is limited to 500 MiB and a listener to 50,000 connections, the limits of the
-  Envoy template.
+  `listeners` is served with HTTP/1.1 and HTTP/2 on cleartext listeners. Two
+  cleartext HTTP/2 handshakes are accepted: prior knowledge (the client speaks
+  HTTP/2 from the first byte) and `Upgrade: h2c`, where an HTTP/1.1 request
+  receives `101 Switching Protocols` before the connection becomes HTTP/2.
+  Both are logged as HTTP/2 in the access log. Clients such as `nghttp
+  --upgrade` that require the `101` response depend on the Upgrade path;
+  they can instead use prior-knowledge HTTP/2, HTTP/1.1, or TLS with ALPN if an
+  intermediary does not forward the upgrade. Its `timeout` bounds reading a
+  request, so a client that stops sending its body gets 408, and how long an
+  idle connection stays open; it does not bound a response the backend is
+  still streaming. A request body is limited to 500 MiB and a listener to
+  50,000 connections, the limits of the Envoy template.
 - **API keys:** with `api_keys` or `api_key_files` set, a client sends one of
   them as `Authorization: Bearer <key>` or `api-key: <key>`; other requests get
   an OpenAI-style 401. The key is removed before the request reaches a
