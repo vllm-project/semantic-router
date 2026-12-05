@@ -17,6 +17,7 @@ from cli.routing_preview import build_preview_request, case_request_fields
 
 from .activity import CallActivity
 from .adapters import get_adapter
+from .call_budget import reserve_call
 from .contracts import SESSION_AWARE, digest, plan, planned_cells
 from .failures import failure_reason, failure_summary
 from .native_output import capacity as native_capacity
@@ -100,36 +101,15 @@ class Context:
         )
         reservation = 0
         if self.manifest["cost_policy"] == "require_priced":
-            prices = list(selected.get("prices", {}).values())
-            if not prices:
-                raise CallFailure("Call has no frozen prices")
-            count = (
-                selected.get("max_inference_calls", 1)
-                if selected["kind"] == "mom"
-                else 1
-            )
-            input_bound = (
-                len(json.dumps(request_body, ensure_ascii=False).encode())
-                + 64 * len(messages)
-                + 256
-            )
-            input_bound += (count - 1) * self.limits["max_output_chars"] * 4
-            reservation = (
-                count
-                * (
-                    input_bound
-                    * max(
-                        max(p["input"], p["cached_input"], p["cache_write"])
-                        for p in prices
-                    )
-                    + (
-                        native_capacity(selected)
-                        if self.manifest["output_policy"] == "native"
-                        else request_body["max_tokens"]
-                    )
-                    * max(p["output"] for p in prices)
-                )
-                / 1_000_000
+            reservation = reserve_call(
+                selected,
+                request_body,
+                self.limits,
+                output_tokens=(
+                    native_capacity(selected)
+                    if self.manifest["output_policy"] == "native"
+                    else request_body["max_tokens"]
+                ),
             )
         with self.engine.lock:
             if self.call_slots >= self.limits["max_calls_per_case"]:
