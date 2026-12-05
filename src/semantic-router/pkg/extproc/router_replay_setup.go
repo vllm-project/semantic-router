@@ -53,6 +53,7 @@ func (r *OpenAIRouter) activateReplayStores() {
 	for _, recorder := range r.ReplayRecorders {
 		activate(recorder)
 	}
+	r.activateReplayToolEvents()
 }
 
 func shareReplayOutcomeQueueWithFallback(recorders map[string]*routerreplay.Recorder, fallback *routerreplay.Recorder) {

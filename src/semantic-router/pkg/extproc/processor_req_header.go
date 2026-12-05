@@ -12,6 +12,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
@@ -21,10 +22,9 @@ import (
 func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_RequestHeaders, ctx *RequestContext) (*ext_proc.ProcessingResponse, error) {
 	ctx.StartTime = time.Now()
 
-	// The skip-processing opt-out would bypass a listener's model allow-list
-	// and an entrypoint's client keys, so a restricted listener and a
-	// configuration with client keys do not honor it.
-	method, path := captureRequestHeaders(v, ctx, r.skipProcessingEnabled() && ctx.ListenerModels == nil && !r.clientKeysRequired())
+	// Skip-processing would bypass the listener's model allow-list,
+	// strict entrypoint names, and entrypoint client keys.
+	method, path := captureRequestHeaders(v, ctx, r.skipProcessingEnabled() && ctx.ListenerModels == nil && !r.targetAdmissionRequired())
 	clientTarget := path
 	// A path under the listener's API prefix is read as the API's own path.
 	if canonical := r.apiRequestTarget(ctx, path); canonical != path {
@@ -56,6 +56,11 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	}
 
 	detectSourceFormat(path, ctx)
+	// With Router-owned Responses, even a public request may name retained
+	// history belonging to another alias. Its object operation needs admission.
+	if ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 && (r.ResponseAPIFilter != nil || (r.Config != nil && r.Config.ResponseAPI.Enabled)) {
+		ctx.SkipProcessing = false
+	}
 	applyHeaderPassThroughPolicy(ctx)
 
 	// Router Replay contains captured request, response, and tool data. It is a
@@ -100,6 +105,10 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		return modelsResp, err
 	}
 	if responseAPIResp, err := r.handleResponseAPIRequestHeaders(method, path, ctx); err != nil || responseAPIResp != nil {
+		if method == "GET" || method == "DELETE" {
+			// A cached object would outlive key rotation or removal of its alias.
+			appendImmediateResponseHeader(responseAPIResp, "cache-control", "no-store")
+		}
 		return responseAPIResp, err
 	}
 	validationResp, requiresBody := r.classifyRequestHeaders(method, path)

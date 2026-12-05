@@ -349,6 +349,10 @@ or `vllm-sr-cuda`, respectively.
 
 - **docker:** `rocm` passes the ROCm devices through, and `cuda` the NVIDIA GPUs.
   Use `--device-ids` to select host GPUs for the default model deployment.
+  `auto` picks `rocm` only for an AMD GPU the `vllm-sr-rocm` image has code
+  for (gfx90a, gfx942, gfx950 and gfx1151). Any other AMD GPU, such as the
+  Radeon graphics of most Ryzen laptops, stays on `cpu` unless you pass
+  `--platform rocm`.
 - **kubernetes:** the generated Helm values set `gateway.mode`, the image
   repository for the platform, and GPU resources (`amd.com/gpu` or
   `nvidia.com/gpu`) for the configured placements. The cluster needs the matching
