@@ -1,6 +1,8 @@
 package extproc
 
 import (
+	"context"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
 )
@@ -52,5 +54,15 @@ func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore,
 		},
 	}
 
+	if storeConfig.BackendType == responsestore.RedisStoreType {
+		store, err := responsestore.OpenRedisStore(storeConfig)
+		if err != nil {
+			return nil, err
+		}
+		// Warm the startup check before admitting concurrent requests. A
+		// failed ping leaves the client available for a later Responses call.
+		store.StartupReady(context.Background())
+		return store, nil
+	}
 	return responsestore.NewStore(storeConfig)
 }
