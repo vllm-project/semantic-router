@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,6 +18,7 @@ from stale_base import FRESH, PENDING, STALE, MainCommit  # noqa: E402
 BASE = "c" * 40
 HEAD = "h" * 40
 PR = 7723
+PULL_REQUEST = {"head": {"sha": HEAD}, "base": {"ref": "main"}, "changed_files": 1}
 
 
 def commit(sha: str, subject: str, *files: str) -> MainCommit:
@@ -214,8 +214,6 @@ class CommitsAfterTests(unittest.TestCase):
 class CollectTests(unittest.TestCase):
     """The base comes from the passing Gate, however many newer runs there are."""
 
-    PULL = {"head": {"sha": HEAD}, "base": {"ref": "main"}, "changed_files": 1}
-
     def collect(
         self,
         checks,
@@ -226,7 +224,7 @@ class CollectTests(unittest.TestCase):
         compare_error=False,
     ):
         def gh_json(endpoint, *args):
-            return self.PULL if "/pulls/" in endpoint else {"check_runs": checks}
+            return PULL_REQUEST if "/pulls/" in endpoint else {"check_runs": checks}
 
         read_plan = mock.Mock(return_value=plan)
         compare = mock.Mock(
