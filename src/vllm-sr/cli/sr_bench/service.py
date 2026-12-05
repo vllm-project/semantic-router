@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from cli.runtime_env_names import runtime_env_name_is_allowed
 
-from . import VERSION
+from . import VERSION, workload_routes
 from .accounting import reconcile_usage
 from .candidate_plans import candidate_manifest, validate_candidate_protocol
 from .contracts import catalog, plan, planned_cells
@@ -45,6 +45,7 @@ from .replay_validation import ReplayEligibilityError
 from .report import compare, make_report
 from .run_options import run_options
 from .store import Store
+from .workload_store import WorkloadStorage
 
 PREFIX = "/api/sr-bench/v1"
 DEFAULT_STORE = Path.home() / ".local" / "share" / "vllm-sr" / "sr-bench"
@@ -85,8 +86,18 @@ def datasets(store):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, store, token=None, store_identity=None):
+    def __init__(
+        self,
+        address,
+        store,
+        token=None,
+        store_identity=None,
+        workloads=None,
+        *,
+        workload_dsn=None,
+    ):
         self.store = store
+        self.workload_storage = WorkloadStorage(workload_dsn, store=workloads)
         self.engine = Engine(store)
         self.experiments = Experiments(store)
         self.datasets = DatasetReader(store.root)
@@ -298,6 +309,10 @@ class Handler(BaseHTTPRequestHandler):
                 method == "DELETE" or (method == "POST" and route != ["comparisons"])
             ):
                 raise PermissionError("Write access is required")
+            if route[0] == "workloads":
+                # Workload projects can contain private application data, so even
+                # Dashboard admins operate on their own projects here.
+                return workload_routes.workloads(self, method, route, actor)
             if (
                 route in (["replay-options"], ["comparison-options"])
                 and method == "GET"
@@ -706,7 +721,13 @@ def serve(store=DEFAULT_STORE, host="127.0.0.1", port=8090, store_identity=None)
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     except (BlockingIOError, OSError):
         raise ValueError("A service already owns this store") from None
-    server = Server((host, port), Store(root), token, store_identity)
+    server = Server(
+        (host, port),
+        Store(root),
+        token,
+        store_identity,
+        workload_dsn=os.getenv("SR_WORKLOAD_DATABASE_URL"),
+    )
     (root / "service.json").write_text(
         json.dumps(
             {"pid": os.getpid(), "url": f"http://{host}:{port}", "version": VERSION}
