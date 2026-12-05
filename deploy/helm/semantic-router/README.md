@@ -265,7 +265,7 @@ the locked chart dependencies.
 | observability.alerts.thresholds.requestErrorRate | float | `0.05` |  |
 | observability.alerts.thresholds.responseDurationPerOutputTokenP95Seconds | float | `0.25` |  |
 | observability.alerts.thresholds.routingLatencyP95Seconds | float | `0.1` |  |
-| persistence.accessMode | string | `"ReadWriteOnce"` | Access mode |
+| persistence.accessMode | string | `"ReadWriteOnce"` | Model PVC access mode. Set to auto to detect the mode of an existing claim. For chart-created claims, auto uses ReadWriteOnce. |
 | persistence.annotations | object | `{}` | Annotations for PVC |
 | persistence.enabled | bool | `true` | Enable persistent volume |
 | persistence.existingClaim | string | `""` | Existing claim name (if provided, will use existing PVC instead of creating new one) |
