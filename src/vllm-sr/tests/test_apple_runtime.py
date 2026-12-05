@@ -17,6 +17,7 @@ from cli.apple_runtime_environment import validate_apple_host
 from cli.apple_runtime_server import BridgeServer, Processes
 from cli.commands import runtime as runtime_commands
 from cli.container_backend import ContainerBackend
+from cli.container_run_command import RESTART_POLICY_ENV
 from cli.main import main
 from cli.runtime_stack import resolve_runtime_stack
 from cli.sr_bench_runtime import BenchRuntime
@@ -515,6 +516,29 @@ def test_apple_rejects_replica_flags_before_docker_and_workspace(
     )
     assert result.exit_code == 2, result.output
     assert "does not support" in result.output
+    assert not config.exists()
+
+
+@pytest.mark.parametrize("policy", ["always", "unless-stopped"])
+@pytest.mark.parametrize("from_environment", [False, True])
+def test_apple_rejects_restart_policies_that_outlive_the_supervisor(
+    monkeypatch, tmp_path, policy, from_environment
+):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Apple deployment must reject the restart policy first")
+
+    monkeypatch.setattr(runtime_commands, "_execute_serve", forbidden)
+    config = tmp_path / "missing.yaml"
+    args = ["serve", "--platform", "apple", "--config", str(config)]
+    if from_environment:
+        monkeypatch.setenv(RESTART_POLICY_ENV, policy.upper())
+    else:
+        args.extend(["--restart-policy", policy])
+
+    result = CliRunner().invoke(main, args)
+
+    assert result.exit_code == 2, result.output
+    assert "Docker cannot restart the host MPS supervisor" in result.output
     assert not config.exists()
 
 

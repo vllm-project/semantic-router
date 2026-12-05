@@ -711,6 +711,17 @@ def serve(
     resolved_target = resolve_target(target)
     reject_misplaced_options(ctx, resolved_target)
     reject_envoy_options(ctx, resolve_gateway(gateway))
+    effective_restart_policy = (
+        (restart_policy or os.getenv(RESTART_POLICY_ENV, "")).strip().lower()
+    )
+    if _platform_hint(platform) == "apple" and effective_restart_policy in (
+        "unless-stopped",
+        "always",
+    ):
+        raise click.UsageError(
+            "--platform apple does not support restart policy always or unless-stopped "
+            "because Docker cannot restart the host MPS supervisor."
+        )
     if restart_policy is not None:
         # Every container builder of this start reads the policy from here.
         os.environ[RESTART_POLICY_ENV] = restart_policy.lower()
