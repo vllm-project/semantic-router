@@ -12,7 +12,7 @@ func TestTaskCatalogSeparatesAvailableTasksFromActiveBindings(t *testing.T) {
 	if len(response.Bindings) != 0 {
 		t.Fatalf("unused task rows: %+v", response.Bindings)
 	}
-	if response.DefaultDeployment != "primary" || len(response.Tasks) != len(BuiltinTasks()) || len(response.Models) != 33 {
+	if response.DefaultDeployment != "primary" || len(response.Tasks) != len(BuiltinTasks()) || len(response.Models) != 34 {
 		t.Fatalf("catalog unavailable: %d %d", len(response.Tasks), len(response.Models))
 	}
 	// The Vela 3.1 models answer every task vela3-fast answers.
@@ -30,6 +30,17 @@ func TestTaskCatalogSeparatesAvailableTasksFromActiveBindings(t *testing.T) {
 		for task, ok := range supported["vllm-sr/vela3-fast"] {
 			if supported[pico][task] != ok {
 				t.Fatalf("%s %s: %v, vela3-fast %v", pico, task, supported[pico][task], ok)
+			}
+		}
+	}
+	// vela3-fast-vision has none of the vela3 adapters: no task of it is trained.
+	for _, model := range response.Models {
+		if model.Model != "vllm-sr/vela3-fast-vision" {
+			continue
+		}
+		for _, task := range model.Tasks {
+			if task.Implementation == implementationTrained {
+				t.Fatalf("vela3-fast-vision %s: %+v", task.TaskID, task)
 			}
 		}
 	}
