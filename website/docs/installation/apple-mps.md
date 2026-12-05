@@ -17,6 +17,10 @@ Docker engine. Linux, Intel Macs, Rosetta Python, Kubernetes, Podman, and remote
 Docker contexts are rejected. The Docker engine must allow its containers to
 reach host loopback services through `host.docker.internal`.
 
+Apple mode rejects `--restart-policy always` and `--restart-policy unless-stopped`
+because Docker cannot restart the native MPS supervisor. Run `vllm-sr serve`
+again after reboot to start both the supervisor and the containers.
+
 ```bash
 vllm-sr serve --config config.yaml --platform apple
 vllm-sr status model-runtime
