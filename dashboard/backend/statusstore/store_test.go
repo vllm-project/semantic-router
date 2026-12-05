@@ -2,6 +2,7 @@ package statusstore
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -16,10 +17,12 @@ func TestStorePersistsAcrossRestartAndFillsUnknownGaps(t *testing.T) {
 		t.Fatal(openErr)
 	}
 	store.now = func() time.Time { return firstHour }
-	if _, err := store.Observe(context.Background(), []Observation{
-		{Service: "Router", State: StateUnavailable},
-	}); err != nil {
-		t.Fatal(err)
+	for range sustainedSamples {
+		if _, err := store.Observe(context.Background(), []Observation{
+			{Service: "Router", State: StateUnavailable},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
@@ -57,7 +60,9 @@ func TestStorePersistsAcrossRestartAndFillsUnknownGaps(t *testing.T) {
 	assertHourState(t, router, "2026-01-01T14:00:00Z", StateOperational)
 }
 
-func TestStoreKeepsWorstHourlyStateAcrossConcurrentObservations(t *testing.T) {
+// Concurrent observations from two handles are all counted, and an hour
+// whose disruption was one sample in four still shows as operational.
+func TestStoreCountsEveryConcurrentObservation(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "status.sqlite")
 	store, openErr := Open(dbPath)
 	if openErr != nil {
@@ -115,7 +120,67 @@ func TestStoreKeepsWorstHourlyStateAcrossConcurrentObservations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertHourState(t, historyFor(t, history, "Router"), "2026-02-04T09:00:00Z", StateUnavailable)
+	router := historyFor(t, history, "Router")
+	assertHourState(t, router, "2026-02-04T09:00:00Z", StateOperational)
+	for _, hour := range router.Hours {
+		if hour.ObservedAt == "2026-02-04T09:00:00Z" && (hour.Samples == nil || *hour.Samples != (HourSamples{Operational: 2, Starting: 1, Unavailable: 1})) {
+			t.Fatalf("samples = %+v, want 2 operational, 1 starting, 1 unavailable", hour.Samples)
+		}
+	}
+}
+
+// An hour shows a disruption only when it lasted: a restart that one or two
+// observations saw stays operational, while a sustained outage, or one that
+// is most of what an hour observed, shows as unavailable, and a start as
+// starting.
+func TestAnHourShowsADisruptionOnlyWhenItLasted(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		samples HourSamples
+		want    State
+	}{
+		{"a restart among an hour of checks", HourSamples{Operational: 118, Unavailable: 2}, StateOperational},
+		{"a two-minute outage", HourSamples{Operational: 116, Unavailable: 4}, StateUnavailable},
+		{"an outage that is most of a short hour", HourSamples{Operational: 1, Unavailable: 2}, StateUnavailable},
+		{"a restart that went down and then started", HourSamples{Operational: 100, Starting: 2, Unavailable: 2}, StateStarting},
+		{"all operational", HourSamples{Operational: 120}, StateOperational},
+	} {
+		if got := sampledState(test.samples); got != test.want {
+			t.Errorf("%s: %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
+// A history recorded before sample counts gains them on open, and its hours
+// keep the state they recorded.
+func TestAnEarlierHistoryKeepsItsHoursAfterTheUpgrade(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "status.sqlite")
+	legacy, err := sql.Open("sqlite3", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = legacy.Exec(`CREATE TABLE service_status_hourly (
+		service_name TEXT NOT NULL, observed_at TEXT NOT NULL,
+		status TEXT NOT NULL, severity INTEGER NOT NULL,
+		PRIMARY KEY (service_name, observed_at)) WITHOUT ROWID;
+		INSERT INTO service_status_hourly VALUES ('Router', '2026-03-01T10:00:00Z', 'unavailable', 2);`); err != nil {
+		t.Fatal(err)
+	}
+	_ = legacy.Close()
+
+	store, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	store.now = func() time.Time { return time.Date(2026, time.March, 1, 11, 0, 0, 0, time.UTC) }
+	history, err := store.Observe(context.Background(), []Observation{{Service: "Router", State: StateOperational}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := historyFor(t, history, "Router")
+	assertHourState(t, router, "2026-03-01T10:00:00Z", StateUnavailable)
+	assertHourState(t, router, "2026-03-01T11:00:00Z", StateOperational)
 }
 
 func TestStorePrunesOutsideTheBoundedWindow(t *testing.T) {

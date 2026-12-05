@@ -238,7 +238,7 @@ func registerStatusRoutes(mux routeRegistrar, cfg *config.Config, statusHandler 
 }
 
 func stackState(cfg *config.Config, setupResolver *setupmode.Resolver) handlers.StackState {
-	return handlers.StackState{ConfigPath: cfg.AbsConfigPath, Setup: setupResolver}
+	return handlers.StackState{ConfigPath: cfg.AbsConfigPath, Setup: setupResolver, RoutingURL: cfg.RoutingURL}
 }
 
 func registerTopologyRoutes(mux routeRegistrar, cfg *config.Config, credentialProvider ...*recipe.Store) {

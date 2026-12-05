@@ -137,6 +137,27 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 	}
 }
 
+// setupConfigFacts are what Status reads from the config file: its first
+// listener.
+type setupConfigFacts struct {
+	ListenerPort    int
+	ListenerAddress string
+	ListenerTLS     bool
+}
+
+// setupConfigFactsOf reads the first listener the config file declares.
+func setupConfigFactsOf(configPath string) (setupConfigFacts, error) {
+	configFile, err := readSetupConfigFile(configPath)
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	facts := setupConfigFacts{ListenerPort: firstListenerPort(configFile)}
+	if listeners := configFile.Listeners; len(listeners) > 0 {
+		facts.ListenerAddress, facts.ListenerTLS = listeners[0].Address, listeners[0].TLS != nil
+	}
+	return facts, nil
+}
+
 func writeSetupStateResponse(w http.ResponseWriter, resp SetupStateResponse) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
