@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,7 +96,7 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 
 		resolution := setupResolver.Resolve()
 
-		configFile, err := readSetupConfigFile(configPath)
+		facts, err := setupConfigFactsOf(configPath)
 		if err != nil {
 			// The setup state resolved, so answer rather than 500. The frontend
 			// already coerces a failed fetch to "not in setup mode" silently;
@@ -119,22 +120,52 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 			return
 		}
 
-		summary := summarizeSetupConfig(&configFile.CanonicalConfig)
 		resp := SetupStateResponse{
 			SetupMode:         resolution.Active,
 			Reason:            resolution.Reason,
-			ListenerPort:      firstListenerPort(configFile),
-			Models:            summary.Models,
-			Decisions:         summary.Decisions,
-			HasModels:         summary.Models > 0,
-			HasDecisions:      summary.Decisions > 0,
-			CanActivate:       summary.Models > 0 && summary.Decisions > 0,
+			ListenerPort:      facts.ListenerPort,
+			Models:            facts.Models,
+			Decisions:         facts.Decisions,
+			HasModels:         facts.Models > 0,
+			HasDecisions:      facts.Decisions > 0,
+			CanActivate:       facts.Models > 0 && facts.Decisions > 0,
 			PublicBaseURL:     public.baseURL,
 			PublicRequiresKey: public.requiresKey,
 		}
 
 		writeSetupStateResponse(w, resp)
 	}
+}
+
+// setupConfigFacts are what the setup state reads from the config file.
+type setupConfigFacts struct {
+	ListenerPort int
+	Models       int
+	Decisions    int
+}
+
+// setupConfigFactsOf reads the setup state's facts from the config file,
+// decoding and summarizing a large configuration once per revision: every
+// page load asks for them before the first page renders.
+func setupConfigFactsOf(configPath string) (setupConfigFacts, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	encoded, err := configViews.get(fmt.Sprintf("setup:%x", sha256.Sum256(data)), func() ([]byte, error) {
+		configFile, decodeErr := decodeConfigDocument[setupConfigFile](data)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		summary := summarizeSetupConfig(&configFile.CanonicalConfig)
+		return json.Marshal(setupConfigFacts{ListenerPort: firstListenerPort(&configFile), Models: summary.Models, Decisions: summary.Decisions})
+	})
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	var facts setupConfigFacts
+	err = json.Unmarshal(encoded, &facts)
+	return facts, err
 }
 
 func writeSetupStateResponse(w http.ResponseWriter, resp SetupStateResponse) {
