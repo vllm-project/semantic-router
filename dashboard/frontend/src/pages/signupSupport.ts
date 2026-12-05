@@ -2,57 +2,47 @@ import SignupPowWorker from './signupPow.worker?worker'
 
 export interface SignupInfo {
   open: boolean
-  role: string
   domains: string[] | null
   powBits: number
   minPasswordLength: number
   maxPasswordBytes: number
-  emailVerified: boolean
   challengeTtlSeconds: number
 }
 
 export interface SignupChallenge {
   challenge: string
   difficulty: number
-  algorithm: string
   expiresAt: string
 }
 
-export interface PasswordRule {
-  id: string
-  label: string
-  met: boolean
+export interface SolvedChallenge {
+  challenge: string
+  nonce: string
+  expiresAt: number
 }
 
-/** The rules the server applies to a sign-up's password, checked as the visitor types. */
-export function signupPasswordRules(
+/** The first password rule the server would refuse, in a few words, or null. */
+export function passwordProblem(
   email: string,
   password: string,
   info: Pick<SignupInfo, 'minPasswordLength' | 'maxPasswordBytes'>,
-): PasswordRule[] {
+): string | null {
   const lower = password.toLowerCase()
-  const local = email.trim().toLowerCase().split('@')[0] ?? ''
-  const bytes = new TextEncoder().encode(password).length
-  return [
-    {
-      id: 'length',
-      label: `${info.minPasswordLength} characters or more`,
-      met: [...password].length >= info.minPasswordLength && bytes <= info.maxPasswordBytes,
-    },
-    {
-      id: 'email',
-      label: 'Not your email or its name',
-      met:
-        password.length > 0 &&
-        lower !== email.trim().toLowerCase() &&
-        !(local.length >= 4 && lower.includes(local)),
-    },
-    {
-      id: 'repeat',
-      label: 'Not one repeated character',
-      met: password.length > 0 && new Set([...password]).size > 1,
-    },
-  ]
+  const address = email.trim().toLowerCase()
+  const local = address.split('@')[0] ?? ''
+  if ([...password].length < info.minPasswordLength) {
+    return `Use at least ${info.minPasswordLength} characters.`
+  }
+  if (new TextEncoder().encode(password).length > info.maxPasswordBytes) {
+    return 'Use a shorter password.'
+  }
+  if (lower === address || (local.length >= 4 && lower.includes(local))) {
+    return 'Don’t use your email in the password.'
+  }
+  if (new Set([...password]).size === 1) {
+    return 'Choose a stronger password.'
+  }
+  return null
 }
 
 export function emailDomainAllowed(email: string, domains: string[] | null | undefined): boolean {
@@ -61,42 +51,103 @@ export function emailDomainAllowed(email: string, domains: string[] | null | und
   return domains.some((allowed) => domain === allowed || domain.endsWith(`.${allowed}`))
 }
 
-/** Solves a challenge in a worker; `onProgress` gets the nonces tried so far. */
-export function solveChallengeInWorker(
-  challenge: SignupChallenge,
-  onProgress: (tried: number) => void,
-  signal?: AbortSignal,
-): Promise<string> {
+function solveInWorker(challenge: SignupChallenge): Promise<string> {
   return new Promise((resolve, reject) => {
     const worker = new SignupPowWorker()
-    const stop = () => {
-      worker.terminate()
-      reject(new DOMException('The check was cancelled.', 'AbortError'))
-    }
-    signal?.addEventListener('abort', stop, { once: true })
-    worker.onmessage = (event: MessageEvent<{ nonce?: string; tried: number }>) => {
-      onProgress(event.data.tried)
+    worker.onmessage = (event: MessageEvent<{ nonce?: string }>) => {
       if (event.data.nonce !== undefined) {
-        signal?.removeEventListener('abort', stop)
         worker.terminate()
         resolve(event.data.nonce)
       }
     }
     worker.onerror = (event) => {
-      signal?.removeEventListener('abort', stop)
       worker.terminate()
-      reject(new Error(event.message || 'The browser check failed.'))
+      reject(new Error(event.message || 'worker failed'))
     }
     worker.postMessage({ challenge: challenge.challenge, difficulty: challenge.difficulty })
   })
 }
 
-export async function readSignupError(response: Response, fallback: string): Promise<string> {
-  try {
-    const payload = (await response.json()) as { message?: string }
-    if (payload?.message) return payload.message
-  } catch {
-    // The body was not JSON.
+async function fetchAndSolve(): Promise<SolvedChallenge> {
+  const response = await fetch('/api/auth/signup/challenge', { method: 'POST' })
+  if (!response.ok) throw new SignupError(response.status, await errorCode(response))
+  const challenge = (await response.json()) as SignupChallenge
+  const nonce = await solveInWorker(challenge)
+  return { challenge: challenge.challenge, nonce, expiresAt: Date.parse(challenge.expiresAt) }
+}
+
+/**
+ * Starts the sign-up's proof of work as soon as the form opens, so that
+ * submitting rarely waits for it. A solved challenge is used once.
+ */
+export function createProofPrefetch() {
+  let pending: Promise<SolvedChallenge> | null = null
+  const start = () => {
+    pending = fetchAndSolve()
+    pending.catch(() => {
+      pending = null
+    })
+    return pending
   }
-  return fallback
+  return {
+    warm() {
+      if (!pending) start()
+    },
+    async take(): Promise<SolvedChallenge> {
+      let solved = await (pending ?? start())
+      if (solved.expiresAt - Date.now() < 15_000) solved = await start()
+      pending = null
+      return solved
+    },
+  }
+}
+
+export class SignupError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code)
+  }
+}
+
+async function errorCode(response: Response): Promise<string> {
+  try {
+    const payload = (await response.json()) as { error?: string }
+    return payload?.error ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** Creates the account with a solved challenge; throws SignupError with the server's code. */
+export async function createAccount(email: string, password: string, solved: SolvedChallenge) {
+  const response = await fetch('/api/auth/signup/account', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, challenge: solved.challenge, nonce: solved.nonce }),
+  })
+  if (!response.ok) throw new SignupError(response.status, await errorCode(response))
+  return (await response.json()) as {
+    token: string
+    user: { id: string; email: string; name: string; role?: string; permissions?: string[] }
+  }
+}
+
+/** A short message for a sign-up the server refused. */
+export function signupErrorMessage(code: string): string {
+  switch (code) {
+    case 'email_taken':
+      return 'That email already has an account.'
+    case 'weak_password':
+      return 'Choose a stronger password.'
+    case 'invalid_identity':
+      return 'Enter a valid email address.'
+    case 'signup_limited':
+      return 'Too many new accounts right now. Try again later.'
+    case 'signup_closed':
+      return 'New accounts are paused right now.'
+    default:
+      return 'Something went wrong. Try again.'
+  }
 }

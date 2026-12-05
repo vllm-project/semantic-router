@@ -52,6 +52,11 @@ export function canReadRequestContent(user?: PermissionUser | null): boolean {
   return canAccessWithPermission(user, REQUEST_CONTENT_READ_PERMISSION)
 }
 
+/** A view-only account: it can look around but change, run or read nothing that requests carried. */
+export function isViewOnly(user?: PermissionUser | null): boolean {
+  return user?.role?.trim().toLowerCase() === 'viewer'
+}
+
 export function canRunInference(user?: PermissionUser | null): boolean {
   return canAccessWithPermission(user, INFERENCE_RUN_PERMISSION, READ_CAPABLE_ROLES)
 }
