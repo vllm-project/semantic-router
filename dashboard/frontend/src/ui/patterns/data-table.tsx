@@ -25,6 +25,8 @@ import {
   PopoverTrigger,
 } from '../components/overlays'
 import { TableSkeleton } from './feedback'
+import { Pager } from './pager'
+import { usePagination } from './pagination'
 
 export interface Column<T> {
   id: string
@@ -73,6 +75,7 @@ export function DataTable<T>({
   activeRowId,
   sort: controlledSort,
   onSortChange,
+  pagination,
   className,
 }: {
   data: T[]
@@ -92,6 +95,11 @@ export function DataTable<T>({
    */
   sort?: DataTableSort | null
   onSortChange?: (next: DataTableSort | null) => void
+  /**
+   * Pages of `pageSize` rows with a pager under the table, for lists that can reach thousands of rows. The first
+   * page comes back when the sort, the page size or `resetKey` (a search or a filter) changes.
+   */
+  pagination?: { itemLabel: string; pageSize?: number; resetKey?: unknown }
   className?: string
 }) {
   const [localSort, setLocalSort] = React.useState<DataTableSort | null>(null)
@@ -118,7 +126,12 @@ export function DataTable<T>({
     })
   }, [data, columns, sort, controlled])
 
-  const ids = sorted.map(getRowId)
+  const paged = usePagination(sorted, {
+    pageSize: pagination?.pageSize,
+    resetKey: `${String(pagination?.resetKey ?? '')}|${sort?.id ?? ''}|${sort?.dir ?? ''}`,
+  })
+  const rows = pagination ? paged.items : sorted
+  const ids = rows.map(getRowId)
   const selectedSet = selected ?? new Set<string>()
   const allSelected = ids.length > 0 && ids.every((id) => selectedSet.has(id))
   const someSelected = ids.some((id) => selectedSet.has(id))
@@ -200,7 +213,7 @@ export function DataTable<T>({
         </TableHeader>
         {loading ? null : (
           <TableBody>
-            {sorted.map((row, index) => {
+            {rows.map((row, index) => {
               const id = getRowId(row)
               const isSelected = selectedSet.has(id)
               return (
@@ -272,6 +285,12 @@ export function DataTable<T>({
       </Table>
       {loading ? <TableSkeleton columns={Math.min(columns.length, 5)} /> : null}
       {!loading && sorted.length === 0 ? empty : null}
+      {pagination && !loading && sorted.length > 0 ? (
+        <Pager
+          {...paged.pagerProps(pagination.itemLabel)}
+          className="mt-0 border-t border-border px-4 py-2"
+        />
+      ) : null}
     </div>
   )
 }

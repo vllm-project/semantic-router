@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
+import React from 'react'
 import {
   AlignLeft,
   BookOpenText,
@@ -28,18 +29,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Segmented,
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
   Separator,
   StatusDot,
   Tooltip,
   cn,
 } from '../../ui'
+import RecipePicker from '../../components/RecipePicker'
+import type { RecipeOption } from '../../components/recipePickerSupport'
 import type { BuilderRoutingScope } from '../builderPageRoutingScopeSupport'
 
 export type EditorView = 'visual' | 'dsl' | 'yaml'
@@ -61,46 +57,45 @@ export function ScopeSelect({
   stats: (scope: BuilderRoutingScope) => string
   onChange: (value: string) => void
 }) {
-  const current = scopes.find((scope) => scope.id === value)
-  return (
-    <Select value={value} onValueChange={onChange} disabled={scopes.length === 0}>
-      <SelectTrigger
-        size="sm"
-        className="min-w-[148px] max-w-[260px] shrink-0 gap-2 xl:min-w-[176px]"
-        aria-label="Recipe"
-      >
+  const options = React.useMemo<RecipeOption[]>(
+    () =>
+      scopes.map((scope) => ({
+        id: scope.id,
+        label: scope.recipeName ?? scope.label,
+        detail: [
+          stats(scope),
+          scope.modelNames.length === 1
+            ? scope.modelNames[0]
+            : scope.modelNames.length
+              ? `${scope.modelNames.length} public models`
+              : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        title: scope.modelNames.join(', ') || undefined,
+        keywords: scope.modelNames,
+        group:
+          scope.recipeName === null ? 'default' : scope.modelNames.length ? 'public' : 'internal',
+        mono: scope.recipeName !== null,
+      })),
+    [scopes, stats],
+  )
+  if (!options.length) {
+    return (
+      <span className="inline-flex h-8 min-w-[148px] items-center gap-2 rounded-md border border-input px-3 text-[13px] text-subtle-foreground">
         <Layers className="size-3.5 shrink-0 text-chart-1" />
-        <span className="text-subtle-foreground max-xl:sr-only">Recipe</span>
-        <SelectValue placeholder="Loading…">
-          <span className="truncate font-mono text-[12.5px] font-medium">
-            {current ? (current.recipeName ?? current.label) : 'Loading…'}
-          </span>
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent align="start" className="w-80">
-        <SelectGroup>
-          <SelectLabel>Scopes in this config</SelectLabel>
-          {scopes.map((scope) => (
-            <SelectItem key={scope.id} value={scope.id} className="py-2">
-              <span className="flex flex-col gap-0.5">
-                <span
-                  className={cn(
-                    'text-[12.5px] font-medium',
-                    scope.recipeName ? 'font-mono' : 'font-sans',
-                  )}
-                >
-                  {scope.recipeName ?? scope.label}
-                </span>
-                <span className="text-xs text-subtle-foreground">
-                  {stats(scope)}
-                  {scope.modelNames.length ? ` · ${scope.modelNames.join(', ')}` : ''}
-                </span>
-              </span>
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
+        Loading…
+      </span>
+    )
+  }
+  return (
+    <RecipePicker
+      size="sm"
+      options={options}
+      value={value}
+      onChange={onChange}
+      className="min-w-[148px] max-w-[260px] shrink-0 xl:min-w-[176px]"
+    />
   )
 }
 
