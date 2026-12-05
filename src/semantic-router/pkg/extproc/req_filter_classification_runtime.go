@@ -80,12 +80,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 
 	signalLatency := time.Since(signalStart).Milliseconds()
 	r.applySignalResultsToContext(ctx, signals)
-	ctx.ResponseStage = classification.ResponseInput{
-		Request: signalInput.currentUserText, PriorUserMessages: signalInput.priorUserMessages,
-		Turns: signalInput.requestFacts.Turns, ToolResultTexts: signalInput.toolResultTexts,
-		ToolResultsIncomplete: signalInput.toolResultScanIncomplete,
-		Images:                signalInput.requestFacts.Images, Videos: signalInput.requestFacts.Videos,
-	}
+	ctx.ResponseStage = responseStageInput(signalInput)
 	ensureContextTokenCount(ctx, signalInput)
 	logSignalEvaluationResults(ctx, signalLatency, signals)
 	logSignalPhaseTiming(ctx, signalLatency, signals)
@@ -94,6 +89,16 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	observeProjectionResults(ctx, signalSpan)
 	tracing.EndSignalSpan(signalSpan, collectMatchedSignalRules(signals), 0, signalLatency, false)
 	return signals, nil
+}
+
+// responseStageInput is what the request gives its response-stage rules.
+func responseStageInput(signalInput signalEvaluationInput) classification.ResponseInput {
+	return classification.ResponseInput{
+		Request: signalInput.currentUserText, PriorUserMessages: signalInput.priorUserMessages,
+		Turns: signalInput.requestFacts.Turns, ToolResultTexts: signalInput.toolResultTexts,
+		ToolResultsIncomplete: signalInput.toolResultScanIncomplete,
+		Images:                signalInput.requestFacts.Images, Videos: signalInput.requestFacts.Videos,
+	}
 }
 
 func ensureContextTokenCount(ctx *RequestContext, signalInput signalEvaluationInput) {
@@ -426,6 +431,12 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	move, moving := ctx.retentionMoves[decisionName]
+	if moving {
+		if eligibleModelRefs, err = rungCandidates(move, eligibleModelRefs, decisionName); err != nil {
+			return "", entropy.ReasoningDecision{}, err
+		}
+	}
 	if minimumErr := validateMinimumEligibleDecisionModels(
 		result.Decision,
 		eligibleModelRefs,
@@ -452,11 +463,16 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		selCtx.ExpectedOutputTokens = decisionOutputBudget(ctx.SemanticRequest, result.Decision)
 	}
 	selCtx.CandidateDemands = ctx.AutomaticCandidateDemands
-	selectedModelRef, usedMethod, err := r.selectModelFromCandidates(
-		selCtx,
-		result.Decision.Algorithm,
-		ctx,
-	)
+	var selectedModelRef *config.ModelRef
+	var usedMethod string
+	switch hold := ctx.toolTurnHold; {
+	case hold != nil:
+		selectedModelRef, usedMethod, err = r.selectHeldCandidate(selCtx, hold, ctx)
+	case moving:
+		selectedModelRef, usedMethod, err = r.selectRungCandidate(selCtx, move, ctx)
+	default:
+		selectedModelRef, usedMethod, err = r.selectModelFromCandidates(selCtx, result.Decision.Algorithm, ctx)
+	}
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}

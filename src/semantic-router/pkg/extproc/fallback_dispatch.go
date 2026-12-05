@@ -1078,6 +1078,14 @@ func (r *OpenAIRouter) buildFallbackImmediateResponse(
 					},
 				})
 			}
+			if ctx.RequestCostSource != "" {
+				setHeaders = append(setHeaders, &core.HeaderValueOption{
+					Header: &core.HeaderValue{
+						Key:      headers.VSRCostSource,
+						RawValue: []byte(ctx.RequestCostSource),
+					},
+				})
+			}
 		}
 	}
 
@@ -1228,6 +1236,7 @@ func (r *OpenAIRouter) rollbackFallbackContext(
 	ctx.RequestCostPriced = false
 	ctx.RequestCost = 0
 	ctx.RequestCostCurrency = ""
+	ctx.RequestCostSource = ""
 	ctx.ResponseGuard = nil
 	ctx.PrimaryOutputDigest = ""
 	ctx.PrimaryOutputChars = 0

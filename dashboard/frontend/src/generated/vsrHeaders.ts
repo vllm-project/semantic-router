@@ -202,17 +202,23 @@ export const X_VSR_CONFIG_TAG = 'x-vsr-config-tag'
 /** Version of the configuration snapshot that served the request. Surface: public. */
 export const X_VSR_CONFIG_VERSION = 'x-vsr-config-version'
 
-/** Usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. Surface: public. */
+/** The provider's own charge for the call when its usage reports one (`total_cost`), else the usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. Surface: public. */
 export const X_VSR_COST = 'x-vsr-cost'
 
-/** Currency of `x-vsr-cost`, from `pricing.currency`. Surface: public. */
+/** Currency of `x-vsr-cost`, from `pricing.currency` (USD when unset); a billed cost is read in that currency. Surface: public. */
 export const X_VSR_COST_CURRENCY = 'x-vsr-cost-currency'
+
+/** Where `x-vsr-cost` came from: `billed`, the provider's charge its usage reported, or `priced`, the usage at the model's pricing. Not sent on a Looper answer, whose calls may differ. Surface: public. */
+export const X_VSR_COST_SOURCE = 'x-vsr-cost-source'
 
 /** `true` asks for `x-vsr-trace` on the response; honored only for a caller `global.router.headers.debug` allows. Surface: control. */
 export const X_VSR_DEBUG = 'x-vsr-debug'
 
 /** The requesting user's credential the authenticator attaches; only an upstream with `auth.credential: delegated` receives its value, under its own auth header, and `delegated_credential.header` names another header. Surface: internal. */
 export const X_VSR_DELEGATED_CREDENTIAL = 'x-vsr-delegated-credential'
+
+/** Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing. Surface: control. */
+export const X_VSR_EARLY_HINTS = 'x-vsr-early-hints'
 
 /** In-process request authentication; the Router drops it from every client request. Surface: internal. */
 export const X_VSR_INTERNAL_AUTH = 'x-vsr-internal-auth'
@@ -348,7 +354,7 @@ export const TRACE_SYSTEM_PROMPT = 'system_prompt'
 /** Similarity score of the response-cache lookup. */
 export const TRACE_CACHE_SIMILARITY = 'cache_similarity'
 
-/** The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model` and `prefer_prefix` it sets. */
+/** The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets. */
 export const TRACE_RETENTION = 'retention'
 
 /** Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts. */

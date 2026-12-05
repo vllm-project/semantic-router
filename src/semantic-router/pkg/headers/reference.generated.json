@@ -126,7 +126,7 @@
       "sensitivity": "none",
       "owner": "cost",
       "version": "v0.4",
-      "doc": "Usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price."
+      "doc": "The provider's own charge for the call when its usage reports one (`total_cost`), else the usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price."
     },
     {
       "name": "x-vsr-cost-currency",
@@ -137,7 +137,18 @@
       "sensitivity": "none",
       "owner": "cost",
       "version": "v0.4",
-      "doc": "Currency of `x-vsr-cost`, from `pricing.currency`."
+      "doc": "Currency of `x-vsr-cost`, from `pricing.currency` (USD when unset); a billed cost is read in that currency."
+    },
+    {
+      "name": "x-vsr-cost-source",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "cost",
+      "version": "v0.5",
+      "doc": "Where `x-vsr-cost` came from: `billed`, the provider's charge its usage reported, or `priced`, the usage at the model's pricing. Not sent on a Looper answer, whose calls may differ."
     },
     {
       "name": "x-vsr-budget-remaining",
@@ -471,6 +482,17 @@
       "owner": "debug_headers",
       "version": "v0.4",
       "doc": "`true` asks for `x-vsr-trace` on the response; honored only for a caller `global.router.headers.debug` allows."
+    },
+    {
+      "name": "x-vsr-early-hints",
+      "direction": [
+        "request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing."
     },
     {
       "name": "x-vsr-cache-control",
@@ -1081,6 +1103,7 @@
     "x-vsr-replay-id",
     "x-vsr-cost",
     "x-vsr-cost-currency",
+    "x-vsr-cost-source",
     "x-vsr-budget-remaining",
     "x-vsr-budget-scope",
     "x-vsr-trace",
@@ -1204,7 +1227,7 @@
     {
       "key": "retention",
       "owner": "retention",
-      "doc": "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model` and `prefer_prefix` it sets."
+      "doc": "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets."
     },
     {
       "key": "prompt_cache",
