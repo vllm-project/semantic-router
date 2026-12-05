@@ -3274,7 +3274,8 @@
             "text",
             "image",
             "audio",
-            "video"
+            "video",
+            "file"
           ]
         }
       },
