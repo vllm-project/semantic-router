@@ -180,8 +180,8 @@ func assertUpdatePreservesConcurrentRetrieval(
 	go func() { done <- store.Update(ctx, mem.ID, &Memory{Content: "after"}) }()
 	select {
 	case <-entered:
-	case err := <-done:
-		t.Fatalf("update returned before embedding: %v", err)
+	case updateErr := <-done:
+		t.Fatalf("update returned before embedding: %v", updateErr)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
