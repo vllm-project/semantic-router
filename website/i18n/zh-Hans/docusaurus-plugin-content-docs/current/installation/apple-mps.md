@@ -17,6 +17,10 @@ Linux、Intel Mac、Rosetta Python、Kubernetes、Podman 和远程 Docker
 上下文不受支持。Docker 容器必须能通过 `host.docker.internal` 访问宿主机
 回环接口上的服务。
 
+Apple 模式不支持 `--restart-policy always` 或 `--restart-policy unless-stopped`，
+因为 Docker 无法重启原生 MPS 监督进程。主机重启后，请再次运行
+`vllm-sr serve`，启动监督进程和容器。
+
 ```bash
 vllm-sr serve --config config.yaml --platform apple
 vllm-sr status model-runtime
