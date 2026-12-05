@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
+from shlex import quote
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -97,11 +98,15 @@ def _timeout_message(error: RouterManagementError, timeout: float) -> str:
     )
 
 
-def _merge_restart_error(error: RouterManagementError) -> click.ClickException:
+def _merge_restart_error(
+    error: RouterManagementError, endpoint: str | None
+) -> click.ClickException:
+    endpoint_arg = f" --endpoint {quote(endpoint)}" if endpoint is not None else ""
     return click.ClickException(
         f"Restart required: {error.detail or error}. Apply the merge patch to the "
         "complete source configuration. For a local stack, stage it with "
-        "`vllm-sr config apply --mode replace --config <full-config>`. "
+        f"`vllm-sr config apply --mode replace --config <full-config>{endpoint_arg}`. "
+        "Keep your original connection options. "
         "For other deployments, restart the Router with the updated configuration."
     )
 
@@ -230,7 +235,7 @@ def config_plan(
     except RouterManagementError as error:
         if error.code == RESTART_REQUIRED:
             if mode == "merge":
-                raise _merge_restart_error(error) from error
+                raise _merge_restart_error(error, endpoint) from error
             raise click.ClickException(
                 f"Restart required: {error.detail or error}. `vllm-sr config apply` "
                 "saves the change for the next `vllm-sr serve`."
@@ -289,7 +294,7 @@ def config_apply(
     except RouterManagementError as error:
         if error.code == RESTART_REQUIRED:
             if mode == "merge":
-                raise _merge_restart_error(error) from error
+                raise _merge_restart_error(error, endpoint) from error
             _restart_required(error, stack, config_path, source_revision, plan)
             return
         if error.timed_out:

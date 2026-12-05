@@ -143,8 +143,11 @@ def test_plan_prints_the_plan_without_changing_the_router(
     ("args", "hint"),
     [
         (["plan"], "`vllm-sr config apply`"),
-        (["plan", "--mode", "merge"], "--mode replace --config <full-config>"),
-        (["apply", "--mode", "merge"], "--mode replace --config <full-config>"),
+        (["plan", "--mode", "merge"], "--mode replace --config <full-config>`"),
+        (
+            ["apply", "--mode", "merge", "--endpoint", "http://localhost:18080"],
+            "--mode replace --config <full-config> --endpoint http://localhost:18080`",
+        ),
     ],
 )
 def test_restart_required_guidance(
