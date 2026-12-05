@@ -36,6 +36,31 @@ describe('rerunSource', () => {
     expect(source.previewContext).not.toBe(context)
   })
 
+  it('does not restore preview context from a live run', () => {
+    // Older live runs can carry a stale context with a non-string ID, which the
+    // composer would otherwise trim and crash on.
+    const source = rerunSource(
+      savedRun({
+        mode: 'live',
+        preview_context: { session_id: 42, conversation_id: 'conversation-beta' },
+      } as unknown as Partial<Manifest>),
+    )
+    expect(source.previewContext).toBeUndefined()
+  })
+
+  it('keeps only well-typed fields from a saved preview context', () => {
+    const source = rerunSource(
+      savedRun({
+        preview_context: {
+          session_id: 42,
+          conversation_id: 'conversation-beta',
+          sampling_seed: '7',
+        },
+      } as unknown as Partial<Manifest>),
+    )
+    expect(source.previewContext).toEqual({ conversation_id: 'conversation-beta' })
+  })
+
   it('leaves the preview context empty when the run saved none', () => {
     expect(rerunSource(savedRun()).previewContext).toBeUndefined()
   })
