@@ -55,12 +55,6 @@ from vllm_srun.registry import builtin
 from vllm_srun.runtime import Runtime
 from vllm_srun.supervision.readiness import CPU_TOLERANCE, GPU_TOLERANCE, qualified
 
-# Pinned by a family table but not served yet: the vela3 image package's
-# serving path is not implemented (#5625), so Runtime.load refuses it and a
-# family-wide run would stop before recording. An explicit --model still
-# loads it and fails loudly.
-UNSERVED = frozenset({"vllm-sr/vela3-fast-vision"})
-
 
 @contextlib.contextmanager
 def unreferenced() -> Iterator[None]:
@@ -262,11 +256,7 @@ def main() -> None:
     if bool(args.model) == bool(args.family):
         parser.error("give a model or --family")
     targets = (
-        [
-            (m.repo_id, m.revision)
-            for m in builtin.all_models(args.family)
-            if m.repo_id not in UNSERVED
-        ]
+        [(m.repo_id, m.revision) for m in builtin.all_models(args.family)]
         if args.family
         else [(args.model, args.revision)]
     )
