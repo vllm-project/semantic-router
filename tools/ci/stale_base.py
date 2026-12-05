@@ -242,14 +242,24 @@ def commits_after(repo: str, base_sha: str, target: str) -> list[dict] | None:
     return [commit for page in pages for commit in page.get("commits", [])]
 
 
+def paths_of(listed: list[dict]) -> list[str]:
+    """Return every path a file list touches; a rename also touches the old path."""
+    names: list[str] = []
+    for item in listed:
+        names.append(item["filename"])
+        if item.get("previous_filename"):
+            names.append(item["previous_filename"])
+    return names
+
+
 def fetch_commit(repo: str, item: dict) -> MainCommit:
     pages = gh_pages(f"repos/{repo}/commits/{item['sha']}")
-    files = tuple(f["filename"] for page in pages for f in page.get("files", []))
+    listed = [f for page in pages for f in page.get("files", [])]
     return MainCommit(
         item["sha"],
         item["commit"]["message"].split("\n", 1)[0],
-        files,
-        truncated=len(files) >= API_FILE_CAP,
+        tuple(paths_of(listed)),
+        truncated=len(listed) >= API_FILE_CAP,
     )
 
 
@@ -260,12 +270,7 @@ def fetch_pr_files(repo: str, pr_number: int, changed: int) -> tuple[list[str], 
     files than that, or a list at the API cap, means some files are missing.
     """
     listed = gh_pages(f"repos/{repo}/pulls/{pr_number}/files?per_page=100")
-    names: list[str] = []
-    for item in listed:
-        names.append(item["filename"])
-        if item.get("previous_filename"):
-            names.append(item["previous_filename"])  # a rename leaves that path
-    return names, len(listed) < changed or len(listed) >= API_FILE_CAP
+    return paths_of(listed), len(listed) < changed or len(listed) >= API_FILE_CAP
 
 
 def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:

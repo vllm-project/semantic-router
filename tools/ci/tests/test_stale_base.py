@@ -347,6 +347,16 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(fetched.subject, "subject")
         self.assertFalse(fetched.truncated)
 
+    def test_a_rename_on_main_is_stale_for_a_pr_editing_the_old_path(self) -> None:
+        pages = [{"files": [{"filename": "new/a.md", "previous_filename": "old/a.md"}]}]
+        item = {"sha": "s1", "commit": {"message": "move a.md"}}
+        with mock.patch.object(stale_base, "gh_pages", return_value=pages):
+            moved = stale_base.fetch_commit("o/r", item)
+        self.assertEqual(moved.files, ("new/a.md", "old/a.md"))
+        self.assertFalse(moved.truncated)
+        verdict = stale_base.evaluate(PR, ["old/a.md"], BASE, [moved])
+        self.assertEqual(verdict.state, STALE)
+
     def test_a_commit_at_the_api_cap_is_marked_truncated(self) -> None:
         page = {
             "files": [{"filename": f"f{i}"} for i in range(stale_base.API_FILE_CAP)]
