@@ -556,6 +556,78 @@ test('freezes optional learning-session context only for route preview', async (
   expect((requests[2] as { manifest: object }).manifest).not.toHaveProperty('preview_context')
 })
 
+test('re-run keeps the saved dry-run session context editable', async ({ page }) => {
+  const requests = await mockBench(page)
+  const mom = {
+    ...target,
+    id: 'balance',
+    kind: 'mom',
+    config_hash: 'c'.repeat(64),
+    preview_url: 'http://localhost:8001/v1',
+  }
+  const saved = {
+    ...run,
+    id: 'preview-run',
+    manifest: {
+      ...manifest,
+      name: 'Session dry run',
+      mode: 'preview',
+      targets: [mom],
+      sampling: { temperature: 0, seed: 42 },
+      dataset: {
+        path: '/prepared/quick.jsonl',
+        sha256: 'a'.repeat(64),
+        benchmarks: ['mmlu-pro'],
+      },
+      preview_context: {
+        session_id: 'session-alpha',
+        conversation_id: 'conversation-beta',
+        sampling_seed: 73,
+      },
+    },
+  }
+  await page.route('**/api/sr-bench/v1/targets', (route) =>
+    route.fulfill({ json: { targets: [mom] } }),
+  )
+  await page.route('**/api/sr-bench/v1/runs', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ json: { runs: [saved] } })
+      : route.fallback(),
+  )
+  await page.goto('/observe/evaluations?view=preview&rerun=preview-run')
+  await openAdvanced(page)
+  await expect(page.getByLabel('Session ID', { exact: true })).toHaveValue('session-alpha')
+  await expect(page.getByLabel('Conversation ID', { exact: true })).toHaveValue('conversation-beta')
+  await expect(page.getByLabel('Preview sampling seed', { exact: true })).toHaveValue('73')
+  await reviewPlan(page)
+  await expect(page.getByRole('heading', { name: 'Plan ready for review' })).toBeVisible()
+  expect(requests[0]).toMatchObject({
+    manifest: {
+      mode: 'preview',
+      seed: 42,
+      preview_context: {
+        session_id: 'session-alpha',
+        conversation_id: 'conversation-beta',
+        sampling_seed: 73,
+      },
+    },
+  })
+  await openAdvanced(page)
+  await page.getByLabel('Session ID', { exact: true }).fill('session-gamma')
+  await page.getByLabel('Preview sampling seed', { exact: true }).fill('91')
+  await reviewPlan(page)
+  await expect(page.getByRole('heading', { name: 'Plan ready for review' })).toBeVisible()
+  expect(requests[1]).toMatchObject({
+    manifest: {
+      preview_context: {
+        session_id: 'session-gamma',
+        conversation_id: 'conversation-beta',
+        sampling_seed: 91,
+      },
+    },
+  })
+})
+
 test('supports keyboard selection, search and escape without reopening custom controls', async ({
   page,
 }) => {

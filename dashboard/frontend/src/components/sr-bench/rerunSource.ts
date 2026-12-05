@@ -10,6 +10,7 @@ export interface RerunSource {
   targetIDs: string[]
   limits: Manifest['limits']
   sampling: SamplingSettings
+  previewContext?: NonNullable<Manifest['preview_context']>
   outputPolicy: 'bounded' | 'native'
   costPolicy: 'require_priced' | 'capability_only'
   dataset?: { path: string; sha256: string }
@@ -29,6 +30,7 @@ export function rerunSource(run: Run): RerunSource {
       top_p: manifest.sampling?.top_p,
       seed: manifest.sampling?.seed,
     },
+    ...(manifest.preview_context ? { previewContext: { ...manifest.preview_context } } : {}),
     outputPolicy: manifest.output_policy === 'native' ? 'native' : 'bounded',
     costPolicy: manifest.cost_policy === 'capability_only' ? 'capability_only' : 'require_priced',
     ...(dataset?.path && dataset.sha256
