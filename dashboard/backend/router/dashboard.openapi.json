@@ -8000,6 +8000,889 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/sr-bench/v1/workloads/projects": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjects",
+        "summary": "GET /api/sr-bench/v1/workloads/projects",
+        "tags": [
+          "sr-bench"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjects",
+        "summary": "POST /api/sr-bench/v1/workloads/projects",
+        "tags": [
+          "sr-bench"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.project.create",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/datasets": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdDatasets",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/datasets",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdDatasets",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/datasets",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.dataset.create",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/datasets/{datasetID}": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdDatasetsDatasetID",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/datasets/{datasetID}",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "datasetID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/delete": {
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdDelete",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/delete",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.project.delete",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/imports/preview": {
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdImportsPreview",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/imports/preview",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.import.preview",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/iterations": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdIterations",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/iterations",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/plans": {
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdPlans",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/plans",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.plan.create",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/retention": {
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdRetention",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/retention",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.retention.set",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/rotate-token": {
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdRotateToken",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/rotate-token",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.token.rotate",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/runs": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdRuns",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/runs",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdRuns",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/runs",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-additional-permissions": [
+          "evaluation.run"
+        ],
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.run.create",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/runs/{runID}": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdRunsRunID",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/runs/{runID}",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/cancel": {
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdRunsRunIDCancel",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/cancel",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.run",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.run.cancel",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/overview": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdRunsRunIDOverview",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/overview",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/report": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdRunsRunIDReport",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/report",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/review/{ordinal}": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdRunsRunIDReviewOrdinal",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/review/{ordinal}",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ordinal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdRunsRunIDReviewOrdinal",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/runs/{runID}/review/{ordinal}",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ordinal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.review.submit",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/traces": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjectsIdTraces",
+        "summary": "GET /api/sr-bench/v1/workloads/projects/{id}/traces",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/status": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsStatus",
+        "summary": "GET /api/sr-bench/v1/workloads/status",
+        "tags": [
+          "sr-bench"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/targets": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsTargets",
+        "summary": "GET /api/sr-bench/v1/workloads/targets",
+        "tags": [
+          "sr-bench"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/status": {
       "get": {
         "operationId": "getApiStatus",
