@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/milvus-io/milvus-sdk-go/v2/entity"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
@@ -36,27 +37,24 @@ func (m *MilvusStore) Update(ctx context.Context, id string, memory *Memory) err
 
 	logging.Debugf("MilvusStore.Update: updating memory id=%s", id)
 
-	// Upsert would also insert a new row. Verify that the memory exists even
-	// when the caller supplies both the timestamp and embedding.
-	existing, err := m.Get(ctx, id)
-	if err != nil {
-		status = "error"
-		return err
-	}
-	memory.ID = id
-	memory.UpdatedAt = time.Now()
-	if memory.CreatedAt.IsZero() {
-		memory.CreatedAt = existing.CreatedAt
-	}
-	embedding, err := memoryUpdateEmbedding(ctx, memory, existing, m.embeddingConfig)
-	if err != nil {
-		status = "error"
-		return err
-	}
-	writeMemory := *memory
-	writeMemory.Embedding = embedding
+	m.mutationMu.Lock()
+	defer m.mutationMu.Unlock()
 
-	err = m.upsert(ctx, &writeMemory)
+	// Upsert can insert a new row. Read with strong consistency so even a
+	// just-committed update or deletion is visible to this merge.
+	existing, err := m.get(ctx, id, client.WithSearchQueryConsistencyLevel(entity.ClStrong))
+	if err != nil {
+		status = "error"
+		return err
+	}
+	merged, err := mergeMemoryUpdate(ctx, existing, memory, m.embeddingConfig)
+	if err != nil {
+		status = "error"
+		return err
+	}
+	setMemoryUpdateResult(memory, merged)
+
+	err = m.upsert(ctx, merged)
 	if err != nil {
 		status = "error"
 		return err
@@ -93,14 +91,7 @@ func (m *MilvusStore) Forget(ctx context.Context, id string) error {
 	// of the quoted literal (defence in depth alongside the HTTP API reject).
 	deleteExpr := milvusEqString("id", id)
 
-	err := m.retryWithBackoff(ctx, func() error {
-		return m.client.Delete(
-			ctx,
-			m.collectionName,
-			"", // Default partition
-			deleteExpr,
-		)
-	})
+	err := m.delete(ctx, deleteExpr)
 	if err != nil {
 		status = "error"
 		return fmt.Errorf("milvus delete failed: %w", err)
@@ -156,14 +147,7 @@ func (m *MilvusStore) ForgetByScope(ctx context.Context, scope MemoryScope) erro
 
 	logging.Debugf("MilvusStore.ForgetByScope: delete expression: %s", filterExpr)
 
-	err := m.retryWithBackoff(ctx, func() error {
-		return m.client.Delete(
-			ctx,
-			m.collectionName,
-			"", // Default partition
-			filterExpr,
-		)
-	})
+	err := m.delete(ctx, filterExpr)
 	if err != nil {
 		status = "error"
 		return fmt.Errorf("milvus delete by scope failed: %w", err)
@@ -171,6 +155,14 @@ func (m *MilvusStore) ForgetByScope(ctx context.Context, scope MemoryScope) erro
 
 	logging.Debugf("MilvusStore.ForgetByScope: successfully deleted memories for user_id=%s", scope.UserID)
 	return nil
+}
+
+func (m *MilvusStore) delete(ctx context.Context, filter string) error {
+	m.mutationMu.Lock()
+	defer m.mutationMu.Unlock()
+	return m.retryWithBackoff(ctx, func() error {
+		return m.client.Delete(ctx, m.collectionName, "", filter)
+	})
 }
 
 func (m *MilvusStore) forgetByScopeWithQuery(ctx context.Context, scope MemoryScope) error {
