@@ -221,8 +221,10 @@ class K8sBackend:
         # read the release, so none of them needs one.
         self.chart_dir = chart_dir
 
-    def _resolve_config_map_settings(self, values: dict[str, Any]) -> tuple[str, str]:
-        """Resolve the ConfigMap name and effective revision through Helm."""
+    def _resolve_config_map_settings(
+        self, values: dict[str, Any]
+    ) -> tuple[str, str, set[str]]:
+        """Resolve the ConfigMap name, effective revision and environment names through Helm."""
         chart_dir = self._resolve_chart_dir()
 
         try:
@@ -278,6 +280,7 @@ class K8sBackend:
                         '  name: {{ include "semantic-router.configMapName" . }}\n'
                         "data:\n"
                         '  resolved-config-revision: {{ get $configMap "applyValuesRevision" | default "" | quote }}\n'
+                        "  resolved-additional-env-names: {{ concat (.Values.env | default list) (.Values.extraEnv | default list) | toJson | quote }}\n"
                     )
 
                 with temporary_helm_values_file(values) as values_path:
@@ -339,7 +342,36 @@ class K8sBackend:
                 "Helm naming template returned an invalid ConfigMap revision"
             )
 
-        return name, revision
+        additional_env_payload = (resources[0].get("data") or {}).get(
+            "resolved-additional-env-names", "[]"
+        )
+
+        if not isinstance(additional_env_payload, str):
+            raise RuntimeError(
+                "Helm naming template returned invalid additional environment names"
+            )
+
+        try:
+            additional_env_entries = json.loads(additional_env_payload)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                "Cannot parse Helm-resolved additional environment names"
+            ) from exc
+
+        if not isinstance(additional_env_entries, list):
+            raise RuntimeError(
+                "Helm naming template returned invalid additional environment names"
+            )
+
+        additional_env_names = {
+            entry["name"]
+            for entry in additional_env_entries
+            if isinstance(entry, dict)
+            and isinstance(entry.get("name"), str)
+            and entry["name"]
+        }
+
+        return name, revision, additional_env_names
 
     def _resolve_config_map_name(self, values: dict[str, Any]) -> str:
         """Resolve only the ConfigMap name for existing callers."""
@@ -352,7 +384,9 @@ class K8sBackend:
         replacement_secret_plan: EnvSecretPlan | None,
     ) -> None:
         """Reject upgrades that remove credentials still required by a preserved ConfigMap."""
-        config_map_name, requested_revision = self._resolve_config_map_settings(values)
+        config_map_name, requested_revision, additional_env_names = (
+            self._resolve_config_map_settings(values)
+        )
 
         result = self._run(
             [
@@ -468,13 +502,6 @@ class K8sBackend:
         replacement_keys = (
             set(replacement_secret_plan.keys) if replacement_secret_plan else set()
         )
-
-        additional_env_names = {
-            entry["name"]
-            for key in ("env", "extraEnv")
-            for entry in values.get(key, [])
-            if isinstance(entry, dict) and entry.get("name")
-        }
 
         missing = missing_preserved_env_secret_keys(
             required_env_names=required_env_names,

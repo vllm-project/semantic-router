@@ -509,6 +509,7 @@ class TestK8sBackend:
             lambda values: (
                 "sr-semantic-router-config",
                 str((values.get("configMap") or {}).get("applyValuesRevision") or ""),
+                set(),
             ),
         )
         backend.profile = None

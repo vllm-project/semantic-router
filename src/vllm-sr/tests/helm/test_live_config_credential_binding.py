@@ -309,6 +309,98 @@ def test_preflight_uses_chart_default_config_revision(
         )
 
 
+def test_preflight_recognizes_chart_default_extra_env(
+    dependency_free_chart,
+    monkeypatch,
+):
+    if shutil.which("helm") is None:
+        pytest.skip("Helm is required for this regression test")
+
+    # The revision and extraEnv are supplied by chart defaults,
+    # not by the CLI values passed to preflight.
+    chart_values_path = dependency_free_chart / "values.yaml"
+    chart_values = yaml.safe_load(chart_values_path.read_text(encoding="utf-8"))
+    chart_values["configMap"]["applyValuesRevision"] = "revision-1"
+    chart_values["extraEnv"] = [{"name": "OLD_PROVIDER_KEY", "value": "chart-default"}]
+    chart_values_path.write_text(
+        yaml.safe_dump(chart_values, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    live_config_map = {
+        "metadata": {
+            "name": CONFIGMAP_NAME,
+            "namespace": NAMESPACE,
+            "annotations": {
+                "semantic-router.vllm.ai/chart-config-revision": "revision-1",
+            },
+        },
+        "data": {
+            "config.yaml": (
+                "providers:\n"
+                "  models:\n"
+                "    - name: test-model\n"
+                "      auth:\n"
+                "        api_key_env: OLD_PROVIDER_KEY\n"
+            ),
+        },
+    }
+
+    backend = K8sBackend(
+        namespace=NAMESPACE,
+        release_name=RELEASE,
+        chart_dir=str(dependency_free_chart),
+    )
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "helm":
+            return subprocess.run(cmd, text=True, check=True, **kwargs)
+
+        resource = cmd[2]
+
+        if resource == "configmap":
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps(live_config_map), stderr=""
+            )
+
+        if resource == "secret":
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout=json.dumps({"data": {"OLD_PROVIDER_KEY": "dummy"}}),
+                stderr="",
+            )
+
+        raise AssertionError(f"Unexpected kubectl command: {cmd}")
+
+    monkeypatch.setattr(backend, "_run", fake_run)
+    monkeypatch.setattr(
+        backend,
+        "_current_release_env_secret_refs",
+        lambda: {"vllm-sr-env-old"},
+    )
+    monkeypatch.setattr(
+        backend,
+        "_list_managed_env_secrets",
+        lambda: {"vllm-sr-env-old"},
+    )
+
+    replacement_plan = EnvSecretPlan(
+        owner=RELEASE,
+        name="vllm-sr-env-new",
+        manifest="",
+        key_count=1,
+        keys=frozenset({"NEW_PROVIDER_KEY"}),
+    )
+
+    # OLD_PROVIDER_KEY remains available through chart-default extraEnv.
+    # The upgrade should therefore pass validation.
+    backend._validate_preserved_config_credentials(
+        values={},
+        replacement_secret_plan=replacement_plan,
+    )
+
+
 def test_upgrade_preserves_live_http_listener_when_candidate_adds_tls(
     tmp_path,
     fake_kubernetes_api,
