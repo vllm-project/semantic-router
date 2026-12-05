@@ -175,7 +175,7 @@ COPY dashboard/backend/entrypoint.sh /app/entrypoint.sh
 COPY dashboard/backend/entrypoint_permissions.py /app/entrypoint_permissions.py
 RUN python3 -m venv "${VIRTUAL_ENV}" && \
     "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir --upgrade pip && \
-    "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir -r /app/requirements.txt && \
+    "${VIRTUAL_ENV}/bin/pip" install --no-cache-dir -r /app/requirements.txt "psycopg[binary]>=3.2,<4" && \
     chmod +x /app/entrypoint.sh /app/entrypoint_permissions.py /app/start-dashboard.sh
 RUN groupadd --gid 65532 nonroot && \
     useradd --uid 65532 --gid 65532 --create-home --shell /usr/sbin/nologin nonroot && \
