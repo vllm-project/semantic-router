@@ -2397,7 +2397,7 @@ global:
         groups: [platform-sre]
       # Client headers a request pins its session with when it carries no
       # x-vsr-session-id, in order. These are the defaults.
-      session_id_headers: [x-session-id, x-claude-code-session-id]
+      session_id_headers: [x-session-id, x-claude-code-session-id, x-litellm-session-id]
     # Protocol losses to translate with an x-vsr-warnings protocol entry instead
     # of rejecting them. tool_result.is_error omits the Anthropic failed tool
     # call flag that OpenAI Chat and Responses backends cannot carry, and
