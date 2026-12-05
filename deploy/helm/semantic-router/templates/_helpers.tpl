@@ -22,6 +22,26 @@ Create a default fully qualified app name.
 {{- end }}
 
 {{/*
+The name of a Service the chart adds beside the primary one: the fullname, a
+dash and the suffix, within the 63 characters Kubernetes allows a Service name.
+A name that fits is used as it is, so it stays the same on upgrade. A longer
+one keeps its suffix and shortens the fullname, adding 8 characters of the
+full name's sha256 so that it cannot take the name of another Service.
+Call it with (dict "root" . "suffix" "metrics").
+*/}}
+{{- define "semantic-router.serviceName" -}}
+{{- $suffix := printf "-%s" .suffix -}}
+{{- $name := printf "%s%s" (include "semantic-router.fullname" .root) $suffix -}}
+{{- if le (len $name) 63 -}}
+{{- $name -}}
+{{- else -}}
+{{- $hash := sha256sum $name | trunc 8 -}}
+{{- $base := include "semantic-router.fullname" .root | trunc (sub 63 (add (len $suffix) 9) | int) | trimSuffix "-" -}}
+{{- printf "%s-%s%s" $base $hash $suffix -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "semantic-router.chart" -}}
@@ -358,4 +378,12 @@ atomic deployment-tooling override instead of Helm's recursive map coalescing.
 {{-   $config = $parsed -}}
 {{- end -}}
 {{- toYaml $config -}}
+{{- end }}
+
+{{/*
+Registry prefix from global.imageRegistry, applied to every image the chart runs.
+*/}}
+{{- define "semantic-router.imagePrefix" -}}
+{{- $registry := trimSuffix "/" (default "" .Values.global.imageRegistry) -}}
+{{- if $registry }}{{ printf "%s/" $registry }}{{ end -}}
 {{- end }}
