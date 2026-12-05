@@ -132,12 +132,15 @@ variables. Defaults are defined in
 | Variable | Purpose |
 | --- | --- |
 | `DASHBOARD_PORT` | Backend listen port; default `8700`. |
+| `DASHBOARD_BIND_ADDRESS` | Address to listen on, such as `127.0.0.1` behind a reverse proxy on the same host; default empty (every interface). |
+| `DASHBOARD_BASE_PATH` | Path prefix the dashboard is served under behind a reverse proxy that passes it through, such as `/vllm-sr`; default empty (the root). Every page, asset, API call, redirect and cookie then stays under the prefix, and nothing is answered outside it. One frontend build serves at any prefix. |
 | `DASHBOARD_STATIC_DIR` | Built frontend assets. |
 | `ROUTER_CONFIG_PATH` | Canonical Router YAML read or updated by config APIs. |
 | `DASHBOARD_CONFIG_DIR` | Directory for config versions and related state. |
 | `VLLM_SR_CONFIG_BASE_DIR` | Absolute shared asset root for relative tools database paths; defaults to the process working directory. The development launcher sets the repository root and the CLI sets `/app`. |
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
 | `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. |
+| `DASHBOARD_PACKAGED_DATA_DIR` | A directory holding `model-catalog.json` and `builtin-recipes.json`, which a build generates from the vllm-sr package, for an install that runs the Dashboard without that package: Model Hub and the built-in recipes read them when the package does not answer. Default: `data/` beside the binary's directory. |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
 | `TARGET_GRAFANA_URL` | Optional Grafana base URL. |
 | `TARGET_PROMETHEUS_URL` | Optional Prometheus base URL. |
@@ -147,7 +150,7 @@ Feature controls:
 
 | Variable | Purpose |
 | --- | --- |
-| `DASHBOARD_READONLY` | Hard-disable all config mutation. |
+| `DASHBOARD_READONLY` | Hard-disable all config mutation: every state-changing request to a route that needs `config.write` (Router configuration, Recipes and their packages, setup imports, model discovery) answers `403 read_only`, and the config editor opens as a read-only viewer. Dashboard accounts stay manageable. |
 | `DASHBOARD_RUNTIME_CONFIG_WRITABLE` | Allow mutation of the mounted runtime config surface. |
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |

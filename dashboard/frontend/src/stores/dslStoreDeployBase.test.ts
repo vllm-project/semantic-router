@@ -11,8 +11,13 @@ vi.mock('@/lib/dslCompiler', () => ({
     compile: vi.fn(),
     validate: vi.fn(),
     parseAST: vi.fn(),
+    active: vi.fn(),
+    activeCompiled: vi.fn(),
+    activeYaml: vi.fn(),
   },
 }))
+
+const activeSource = { hash: 'active-config', bytes: 40 }
 
 const loadedConfig = 'version: v0.5\nrecipes:\n  - name: default\n'
 
@@ -45,6 +50,13 @@ describe('Builder deploy base', () => {
     vi.resetAllMocks()
     useDSLStore.setState({ ...initialDSLState, compilerReady: true })
     vi.mocked(dslCompiler.decompile).mockResolvedValue({ dsl: 'ROUTE default {}' })
+    vi.mocked(dslCompiler.active).mockResolvedValue({
+      dsl: 'ROUTE default {}',
+      diagnostics: [],
+      errorCount: 0,
+      source: activeSource,
+      readonly: false,
+    })
     vi.mocked(dslCompiler.validate).mockResolvedValue({ diagnostics: [], errorCount: 0 })
     vi.mocked(dslCompiler.parseAST).mockResolvedValue({ diagnostics: [], errorCount: 0 })
   })
@@ -68,10 +80,28 @@ describe('Builder deploy base', () => {
     expect(body('/api/router/config/deploy')).toMatchObject({ baseYaml: '', mode: 'replace' })
   })
 
-  it('renders the YAML preview of a Router-loaded draft over the live config', async () => {
+  it('shows an unchanged Router-loaded draft as the live config, uploading nothing', async () => {
+    stubRouter()
+    vi.mocked(dslCompiler.activeCompiled).mockResolvedValue({
+      yaml: 'recipes: []\n',
+      diagnostics: [],
+      source: activeSource,
+    })
+    vi.mocked(dslCompiler.activeYaml).mockResolvedValue(loadedConfig)
+    await useDSLStore.getState().loadFromRouter()
+    await useDSLStore.getState().compile()
+
+    await vi.waitFor(() => expect(useDSLStore.getState().renderedYamlOutput).toBe(loadedConfig))
+    expect(useDSLStore.getState().yamlOutput).toBe('recipes: []\n')
+    expect(dslCompiler.compile).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('renders the YAML preview of an edited Router-loaded draft over the live config', async () => {
     const body = stubRouter()
     vi.mocked(dslCompiler.compile).mockResolvedValue({ yaml: 'recipes: []\n', diagnostics: [] })
     await useDSLStore.getState().loadFromRouter()
+    useDSLStore.getState().setDslSource('ROUTE edited {}')
     await useDSLStore.getState().compile()
 
     await vi.waitFor(() =>
@@ -113,6 +143,24 @@ describe('Builder deploy base', () => {
       dsl: 'ROUTE b {}',
       baseYaml: 'imported base B',
     })
+  })
+
+  it('keeps the unknown fields of a newer Router config until another draft replaces it', async () => {
+    const unknown = ['unknown field "providers.defaults.newer_default_policy"']
+    vi.mocked(dslCompiler.active).mockResolvedValue({
+      dsl: 'ROUTE default {}',
+      diagnostics: [],
+      errorCount: 0,
+      source: activeSource,
+      readonly: true,
+      unknown_fields: unknown,
+    })
+    stubRouter()
+    await useDSLStore.getState().loadFromRouter()
+    expect(useDSLStore.getState().activeUnknownFields).toEqual(unknown)
+
+    await useDSLStore.getState().importYaml('version: v0.5\nlisteners: []\n')
+    expect(useDSLStore.getState().activeUnknownFields).toEqual([])
   })
 
   it('still deploys an imported config as the new base', async () => {
