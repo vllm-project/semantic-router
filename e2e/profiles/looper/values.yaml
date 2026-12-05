@@ -155,7 +155,43 @@ config:
             keywords:
               - __LOOPER_FUSION_SYNTHESIS_TRACE_PROBE__
             case_sensitive: true
+          - name: looper_fusion_output_contract_probe_keywords
+            operator: OR
+            keywords:
+              - __LOOPER_OUTPUT_CONTRACT_PROBE__
+            case_sensitive: true
       decisions:
+        - name: looper_fusion_output_contract_decision
+          description: Buffer Fusion synthesis when output_contract_spec requires post-processing
+          priority: 126
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: looper_fusion_output_contract_probe_keywords
+          modelRefs:
+            - model: fusion-panel-valid
+              use_reasoning: false
+          output_contract_spec:
+            type: choice
+            choice_set:
+              values:
+                - A
+                - B
+                - C
+                - D
+            render:
+              mode: template
+              template: "The answer is {choice}."
+          algorithm:
+            type: fusion
+            fusion:
+              model: fusion-judge
+              analysis_models:
+                - fusion-panel-valid
+              analysis_mode: none
+              include_analysis: false
+              include_intermediate_responses: false
         - name: looper_fusion_synthesis_trace_decision
           description: Serve a successful synthesis carrying optional panel evidence
           priority: 125
@@ -182,6 +218,13 @@ config:
               min_successful_responses: 1
               # Trace controls retain their enabled defaults. Failed-model
               # evidence must survive the same strict response boundary.
+          plugins:
+            - type: router_replay
+              configuration:
+                enabled: true
+                prompt_capture: raw
+                capture_response_body: true
+                max_body_bytes: 65536
         - name: looper_fusion_separate_decision
           description: Preserve separate Fusion analysis as the compatibility default
           priority: 123
@@ -507,6 +550,10 @@ config:
             - model: ratings-model-a
               use_reasoning: false
   global:
+    integrations:
+      looper:
+        streaming:
+          enabled: true
     router:
       strategy: priority
     services:
