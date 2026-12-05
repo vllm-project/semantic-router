@@ -17,8 +17,14 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 		return
 	}
 	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil {
+		if hold := ctx.toolTurnHold; hold != nil {
+			r.rememberHeldFailover(ctx, owner, hold.candidate)
+		} else if _, moved := ctx.retentionMoves[ctx.VSRSelectedDecisionName]; moved && owner.SelectedCandidate != nil {
+			r.rememberHeldFailover(ctx, owner, *owner.SelectedCandidate)
+		}
 		sessiontelemetry.RecordSessionServedModel(owner.SessionID, owner.SelectedModel, candidate.ref.Model, candidate.ref)
 	}
+	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = candidate.dispatch.reasoningMode, candidate.dispatch.reasoningEffort
 	recorder := r.responseGuardReplayRecorder(ctx)
 	if recorder == nil {
 		return
