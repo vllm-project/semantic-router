@@ -25,7 +25,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 
-MAX_BYTES = 64 << 20
+# Match ManagedRequestBytes in the Router's modelservice/process.go.
+MAX_BYTES = 96 << 20
 LEASE_SECONDS = 45
 MAX_MODELS_PER_PROCESS = 256
 PROCESS_ROUTE_PARTS = 3

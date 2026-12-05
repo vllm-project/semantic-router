@@ -139,7 +139,14 @@ from socketserver import UnixStreamServer
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_POST(self):
-        data=self.rfile.read(int(self.headers['Content-Length']))
+        length=int(self.headers['Content-Length'])
+        if length > 64 << 20:
+            block_size=1 << 20
+            received=sum(len(self.rfile.read(min(block_size,length-offset)))
+                         for offset in range(0,length,block_size))
+            data=str(received).encode()
+        else:
+            data=self.rfile.read(length)
         self.send_response(200); self.send_header('Content-Type','application/json')
         self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
 UnixStreamServer(sys.argv[1],Handler).serve_forever()
@@ -150,6 +157,7 @@ UnixStreamServer(sys.argv[1],Handler).serve_forever()
     def launch(command, **kwargs):
         worker_socket = command[command.index("--uds") + 1]
         assert "--port" not in command and "--host" not in command
+        assert command[command.index("--max-request-bytes") + 1] == str(96 << 20)
         assert len(worker_socket.encode()) < 104
         assert not Path(worker_socket).parent.stat().st_mode & 0o077
         process = original([sys.executable, "-c", fixture, worker_socket], **kwargs)
@@ -223,6 +231,29 @@ UnixStreamServer(sys.argv[1],Handler).serve_forever()
             time.sleep(0.02)
         assert status == 200
         assert body == payload
+        if not local_model:
+            # A valid JSON body padded beyond the old 64 MiB bridge limit.
+            block = b" " * (1 << 20)
+            prefix = b'{"tasks":[]}'
+            request_body = [prefix + block[len(prefix) :]] + [block] * 64
+            length = 65 << 20
+            connection = http.client.HTTPConnection(*server.server_address, timeout=10)
+            try:
+                connection.request(
+                    "POST",
+                    f"/processes/{key}/v1/bundle",
+                    request_body,
+                    {
+                        "Authorization": "Bearer private",
+                        "Content-Type": "application/json",
+                        "Content-Length": str(length),
+                    },
+                )
+                response = connection.getresponse()
+                assert response.status == 200
+                assert json.loads(response.read()) == length
+            finally:
+                connection.close()
         # Force the renewal/reaper race: pause after the expiry snapshot, let
         # HTTP acknowledge a renewal, then allow the stale reaper to continue.
         selected = threading.Event()
