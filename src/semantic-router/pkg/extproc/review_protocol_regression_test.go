@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -160,5 +161,46 @@ func TestReviewBufferedWarningsListReleaseRefusalLastAndTruncateItFirst(t *testi
 	}
 	if got := testutil.ToFloat64(counter) - before; got != float64(included) {
 		t.Fatalf("truncated diagnostics metric increased by %v, want %d", got, included)
+	}
+}
+
+// A refusal must not change which translation diagnostics fit. Nine of them,
+// the last as long as still fits beside the reserved truncated;count=9, fill
+// the header; a refusal that made the reserve count=10 pushed the ninth out
+// of the header and out of the metric.
+func TestReviewBufferedWarningsReleaseRefusalKeepsTranslationReserve(t *testing.T) {
+	const reason = "review refusal keeps the translation reserve"
+	diagnostic := func(field int) llmprotocol.Diagnostic {
+		return llmprotocol.Diagnostic{Action: llmprotocol.DiagnosticDropped, Reason: reason, Field: "vendor." + strings.Repeat("x", field)}
+	}
+	var diagnostics llmprotocol.Diagnostics
+	for i := 0; i < 8; i++ {
+		diagnostics = append(diagnostics, diagnostic(380))
+	}
+	last := 1
+	for {
+		if _, included := formatWarnings(nil, append(slices.Clone(diagnostics), diagnostic(last+1))); included < 9 {
+			break
+		}
+		last++
+	}
+	diagnostics = append(diagnostics, diagnostic(last))
+	refusal := llmprotocol.Diagnostic{Action: llmprotocol.DiagnosticDropped, Reason: protectionReleaseReasonInterval, Field: "x-vsr-protection-release"}
+	counter := metrics.TranslationLossyTotal.WithLabelValues("anthropic", "openai", "dropped", reason)
+	for _, refusals := range []llmprotocol.Diagnostics{nil, {refusal}} {
+		ctx := &RequestContext{
+			SourceFormat:              llmprotocol.AnthropicMessagesV1,
+			TargetFormat:              llmprotocol.OpenAIChatV1,
+			ProtocolDiagnostics:       slices.Clone(diagnostics),
+			protectionReleaseWarnings: refusals,
+		}
+		before := testutil.ToFloat64(counter)
+		warning, ok := bufferedWarnings(ctx)
+		included := strings.Count(warning, `field="vendor.`)
+		counted := testutil.ToFloat64(counter) - before
+		if !ok || included != 9 || counted != 9 || len(warning) > warningsSizeLimit {
+			t.Errorf("refusals=%d: included %d, counted %v, header %d bytes; want 9, 9, at most %d",
+				len(refusals), included, counted, len(warning), warningsSizeLimit)
+		}
 	}
 }
