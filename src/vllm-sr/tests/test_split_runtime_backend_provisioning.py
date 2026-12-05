@@ -20,6 +20,7 @@ def _backend_provisioning_config():
 def test_start_vllm_sr_loads_runtime_config_for_backend_provisioning(
     monkeypatch, tmp_path, startup_timeout
 ):
+    monkeypatch.setattr(core, "get_runtime_images", lambda **_: {})
     tmp_path = tmp_path.resolve()
     source_config = str(tmp_path / "source-config.yaml")
     runtime_config = str(tmp_path / "runtime-config.yaml")
