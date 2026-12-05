@@ -316,6 +316,38 @@ def unit_groups(
     return groups, expected
 
 
+def batch_ordinary_unit_groups(
+    groups: dict[tuple[tuple[str, ...], bool], list[str]],
+    inventory: dict[str, set[str]],
+) -> dict[tuple[tuple[str, ...], bool], list[str]]:
+    """Share a Go invocation only when its package-wide skip filter is exact."""
+    batches: list[tuple[set[str], set[str], list[str], bool]] = []
+    for (skipped, race), packages in groups.items():
+        excluded = set(skipped)
+        if race:
+            batches.append((excluded, set(), packages, True))
+            continue
+
+        selected = set().union(*(inventory[package] - excluded for package in packages))
+        for batch_excluded, batch_selected, batch_packages, batch_race in batches:
+            if (
+                not batch_race
+                and excluded.isdisjoint(batch_selected)
+                and batch_excluded.isdisjoint(selected)
+            ):
+                batch_excluded.update(excluded)
+                batch_selected.update(selected)
+                batch_packages.extend(packages)
+                break
+        else:
+            batches.append((excluded, selected, packages.copy(), False))
+
+    return {
+        (tuple(sorted(excluded)), race): packages
+        for excluded, _, packages, race in batches
+    }
+
+
 def collected_go_inventory(events: list[dict]) -> dict[str, set[str]]:
     inventory: dict[str, set[str]] = {}
     for event in events:
@@ -447,6 +479,8 @@ def execute_selected_unit(output: Path, env: dict[str, str], selection: dict) ->
             p: names for p, names in race_required.items() if p in relative
         }
     groups, expected = unit_groups(inventory, excluded, suites, race_required, filters)
+    if not enforce:
+        groups = batch_ordinary_unit_groups(groups, inventory)
     for index, ((skipped, race), packages) in enumerate(groups.items()):
         skip = (
             ["-skip", "^(" + "|".join(map(re.escape, skipped)) + ")$"]
