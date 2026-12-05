@@ -248,7 +248,10 @@ order, answers the whole request with `code` `question_failed`:
   format the model reads (`image_format`, `video_format`), `invalid_media` when
   its data does not decode (`image_malformed`, `video_malformed`). A media
   limit (bytes, pixels, aspect ratio, duration, video tokens) is
-  `invalid_request` with its `reason` and `limit`.
+  `invalid_request` with its `reason` and `limit`. A request with more images
+  than the model reads is `invalid_request` with reason `image_count`, such as
+  "more than 3 images": vela3-fast-vision reads at most three, the state's
+  assets included.
 - Per question, choices number 2 to 255, labels 1 to 255 and levels 2 to 10;
   there is no limit on the number of questions.
 

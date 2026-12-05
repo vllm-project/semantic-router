@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import json
 import re
 import sys
@@ -28,7 +29,9 @@ CATALOG = ROOT / "src/semantic-router/pkg/config/decision_catalog.generated.json
 RUNTIME = ROOT / "src/model-runtime/vllm_srun"
 RECORDS = ROOT / "src/model-runtime/docs/records"
 PRESETS = ROOT / "src/semantic-router/pkg/presets"
+PRESET_PLANS = ROOT / "src/semantic-router/pkg/modelservice/preset_plans.go"
 EDITORIAL = ROOT / "tools/docs/supported_models.yaml"
+DOCKERFILE = ROOT / "tools/docker/Dockerfile.extproc"
 PAGES = ROOT / "website/docs/model-runtime/supported-models"
 ZH_PAGES = (
     ROOT
@@ -53,6 +56,7 @@ PRECISION = {
     ("vela2", "qwen3_5_text"): ("BF16", "FP32"),
     ("vela2", "modernbert"): ("FP32", "FP32"),
     ("vela3", "ultrabert"): ("FP32", "FP32"),
+    ("vela3", "ultravbert"): ("FP32", "FP32"),
     ("vela3_pico", "ultrabert"): ("FP32", "FP32"),
 }
 CPU_BF16_FAMILIES = frozenset({"decision3", "vela3_d3"})
@@ -62,6 +66,7 @@ BACKBONES = {
     "qwen3_5_text": "Qwen3.5 text",
     "modernbert": "ModernBERT",
     "ultrabert": "UltraBERT",
+    "ultravbert": "UltraVBERT",
 }
 # The device-class and hardware keys of recorded reference answers
 # (``Accelerator.golden_reference``); a reference recorded at another
@@ -113,7 +118,12 @@ REDUCED = {
 WITH_RECORDED_ARGS = 4
 # Backbones whose models the docs show on a CPU first: the encoders and Qwen3
 # (Decision 2.0 Kai-0.6B); the Qwen3.5 decoders are shown on a GPU first.
-CPU_FIRST_BACKBONES = frozenset({"modernbert", "ultrabert", "qwen3"})
+CPU_FIRST_BACKBONES = frozenset({"modernbert", "ultrabert", "ultravbert", "qwen3"})
+# Backbones that need a newer PyTorch than a router image may install, and the
+# runtime constant that states it: vela3-fast-vision resizes its images with
+# PyTorch's Lanczos interpolation.
+TORCH_FLOORS = {"ultravbert": ("families/vela3/vision_images.py", "LANCZOS_SINCE")}
+PLATFORMS = {"cpu": "CPU", "rocm": "ROCm", "cuda": "CUDA"}
 # The compressed-tensors formats quantization.parse accepts.
 QUANTIZED_FORMATS = ("pack-quantized", "float-quantized", "nvfp4-pack-quantized")
 PRESET_NAMES = {
@@ -154,6 +164,9 @@ class Model:
     family_label: str
     trained: bool
     quantizable: bool
+    # Of a trained family, but without its adapters (adapterless).
+    untrained_member: bool = False
+    torch_floor: tuple[int, int] | None = None
     position: int = 0
     records: list[str] = field(default_factory=list)
 
@@ -347,6 +360,35 @@ def calibrated_thresholds() -> dict[str, dict[str, float]]:
     return thresholds
 
 
+@functools.cache
+def image_torch() -> dict[str, tuple[int, int]]:
+    """The PyTorch each platform's router image installs (Dockerfile.extproc's ``TORCH_<PLATFORM>`` pins)."""
+    source = DOCKERFILE.read_text(encoding="utf-8")
+    versions = {}
+    for platform in PLATFORMS:
+        pins = set(
+            re.findall(
+                rf"^ARG TORCH_{platform.upper()}=torch==(\d+)\.(\d+)\b", source, re.M
+            )
+        )
+        if len(pins) != 1:
+            fail(f"{DOCKERFILE.name} has no single PyTorch pin for {platform}")
+        ((major, minor),) = pins
+        versions[platform] = (int(major), int(minor))
+    return versions
+
+
+def torch_floor(backbone: str) -> tuple[int, int] | None:
+    """The oldest PyTorch a backbone loads on, from the runtime constant TORCH_FLOORS names."""
+    if backbone not in TORCH_FLOORS:
+        return None
+    module, name = TORCH_FLOORS[backbone]
+    floor = ast.literal_eval(
+        assignment(ast.parse((RUNTIME / module).read_text(encoding="utf-8")), name)
+    )
+    return int(floor[0]), int(floor[1])
+
+
 def trained_families() -> set[str]:
     """The families with trained bindings for the built-in questions (presets/bindings.go)."""
     source = (PRESETS / "bindings.go").read_text(encoding="utf-8")
@@ -354,6 +396,22 @@ def trained_families() -> set[str]:
     if not families:
         fail("presets/bindings.go declares no trained family")
     return families
+
+
+def adapterless() -> tuple[str, str]:
+    """The family and modality of the trained family's models without its adapters
+    (modelservice.withoutAdapters): the Router asks them every preset as written."""
+    match = re.search(
+        r"func withoutAdapters\(card ModelCard\) bool \{\s*return card\.Family == presets\.(\w+)"
+        r' && slices\.Contains\(card\.ReadModalities\(\), "(\w+)"\)\s*\}',
+        PRESET_PLANS.read_text(encoding="utf-8"),
+    )
+    constants = go_constants(PRESETS / "bindings.go")
+    if not match or match.group(1) not in constants:
+        fail(
+            "modelservice/preset_plans.go withoutAdapters changed shape; update adapterless"
+        )
+    return constants[match.group(1)], match.group(2)
 
 
 def quantizing_families(families: set[str]) -> set[str]:
@@ -391,6 +449,7 @@ def load_models() -> list[Model]:
         references.update(recorded_references(family))
     calibration = calibrated_thresholds()
     trained = trained_families()
+    bare_family, bare_modality = adapterless()
     quantizable = quantizing_families(families)
     catalog_repos = {item["id"] for item in catalog}
     stale = set(editorial["models"]) - catalog_repos
@@ -439,6 +498,7 @@ def load_models() -> list[Model]:
             if not (RECORDS / record).is_file():
                 fail(f"{repo}: record {record} does not exist")
         family = editorial["families"][item["family"]]
+        bare = item["family"] == bare_family and bare_modality in item["modalities"]
         models.append(
             Model(
                 repo=repo,
@@ -457,8 +517,10 @@ def load_models() -> list[Model]:
                 editorial=text,
                 family_dir=family["dir"],
                 family_label=text.get("family_label", family["label"]),
-                trained=item["family"] in trained,
+                trained=item["family"] in trained and not bare,
+                untrained_member=item["family"] in trained and bare,
                 quantizable=item["family"] in quantizable,
+                torch_floor=torch_floor(entry["backbone"]),
                 records=text.get("records", []),
             )
         )
@@ -545,6 +607,21 @@ def deploy_section(model: Model) -> list[str]:
             lines += [
                 "Serve it on a CPU from the CPU image, as `--platform cpu` does: the ROCm",
                 "image's PyTorch has no CPU LAPACK, which this backbone needs there.",
+                "",
+            ]
+        if model.torch_floor and image_torch()[platform] < model.torch_floor:
+            have, need = (
+                ".".join(map(str, version))
+                for version in (image_torch()[platform], model.torch_floor)
+            )
+            served = " or ".join(
+                f"`--platform {other}`"
+                for other in PLATFORMS
+                if image_torch()[other] >= model.torch_floor
+            )
+            lines += [
+                f"The {PLATFORMS[platform]} image installs PyTorch {have}, and this model needs",
+                f"{need} or newer, so it refuses to load there. Serve it with {served}.",
                 "",
             ]
         if value == "cpu" and model.cpu_bf16:
@@ -673,10 +750,16 @@ def render_page(model: Model) -> str:
             f"| {', '.join(f'`{t}`' for t in api_types)} | On the [System One API](system-one/use/api.md) only; routing rules do not ask them |"
         )
     lines += [""]
-    if "image" in model.modalities:
+    if "video" in model.modalities:
         lines += [
             "Rules that read the request's images (`input.image`) or the current turn's",
             "videos (`input.video`) can resolve to it.",
+            "",
+        ]
+    elif "image" in model.modalities:
+        lines += [
+            "Rules that read the request's images (`input.image`) can resolve to it; a",
+            "rule that reads videos (`input.video`) cannot.",
             "",
         ]
     lines += ["## Built-in questions", ""]
@@ -685,6 +768,13 @@ def render_page(model: Model) -> str:
             f"The {model.family_label} family was trained on the Router's built-in",
             "questions, so the Router asks each one in its trained form; the",
             "[support matrix](system-one/reference/support-matrix.md) lists which.",
+        ]
+    elif model.untrained_member:
+        lines += [
+            f"It has none of the {model.family_label} family's adapters, so the Router",
+            "asks it each built-in question in its canonical wording, and it answers",
+            "zero-shot; the [support matrix](system-one/reference/support-matrix.md)",
+            "shows what that covers.",
         ]
     else:
         lines += [

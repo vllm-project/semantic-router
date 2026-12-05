@@ -273,20 +273,36 @@ def backend_projection(data):
             assignment(RUNTIME / "families/vela3/family.py", "QUESTION_TYPES")
         )
     )
+    # A vela3 release on the UltraBERT text encoder answers the family's kinds
+    # with its span heads. vela3-fast-vision (UltraVBERT) answers Choice and
+    # Noul over a state and its images, and has no span head.
+    vision_model = RUNTIME / "families/vela3/vision_model.py"
+    vela3_answers = {
+        "ultrabert": {
+            "question_types": vela3_kinds,
+            "modalities": descriptor_modalities("vela3"),
+            "span_heads": vela3_heads,
+        },
+        "ultravbert": {
+            "question_types": list(
+                ast.literal_eval(assignment(vision_model, "QUESTION_TYPES"))
+            ),
+            "modalities": list(
+                ast.literal_eval(assignment(vision_model, "MODALITIES"))
+            ),
+        },
+    }
     for entry in vela_entries("vela3"):
-        # The runtime serves the vela3v image package's Choice and Noul
-        # decisions, but the Router's catalog does not offer it until its
-        # served path through vllm-sr is covered end to end (#5871), so the
-        # projection lists the text-encoder entries only.
-        if ast.literal_eval(entry.args[4]) != "ultrabert":
-            continue
+        backbone = ast.literal_eval(entry.args[4])
+        if backbone not in vela3_answers:
+            raise ValueError(
+                f"the vela3 {backbone} backbone needs an updated task projection"
+            )
         models.append(
             {
                 "id": f"{organization}/{ast.literal_eval(entry.args[0])}",
                 "family": "vela3",
-                "question_types": vela3_kinds,
-                "modalities": descriptor_modalities("vela3"),
-                "span_heads": vela3_heads,
+                **vela3_answers[backbone],
             }
         )
     # The Vela 3.0 d3 sizes answer their base's System One kinds and span
@@ -358,8 +374,8 @@ def editorial():
 
 def dashboard_projection(data, backend):
     """Every release of a family the Router's decision catalog serves: what the
-    catalog says it answers and reads (nothing for a release it leaves out,
-    such as vela3-fast-vision), the registry's facts and the editorial text."""
+    catalog says it answers and reads (nothing for a release it leaves out),
+    the registry's facts and the editorial text."""
     families, summaries = editorial()
     served = {model["id"]: model for model in backend["models"]}
     served_families = {model["family"] for model in backend["models"]}

@@ -163,6 +163,66 @@ func TestTrainedFeedbackOptionsFollowTheFamily(t *testing.T) {
 	}
 }
 
+// vela3-fast-vision loads with the vela3 family but has none of its adapters:
+// every preset goes out as written under the Router's ID, harm categories as
+// one composed Noul per label instead of the trained Set it cannot answer, and
+// spans are refused. Its catalog card and a card its runtime serves agree;
+// vela3-fast keeps its trained forms.
+func TestVela3FastVisionIsAskedEveryPresetAsWritten(t *testing.T) {
+	cards := map[string]ModelCard{}
+	for _, card := range CatalogDecisionCards() {
+		if card.ID == "vllm-sr/vela3-fast-vision" {
+			cards["catalog"] = card
+		}
+	}
+	served := familyCard("vela3", "choice", "noul")
+	served.Modalities = []string{"text", "image"}
+	cards["served"] = served
+	if len(cards) != 2 {
+		t.Fatalf("the catalog lists vela3-fast-vision: %v", cards)
+	}
+	modality, _ := presets.Lookup(presets.Modality, presets.StageRequest)
+	categories, _ := BuiltinTask("safety_categories")
+	hazards := categories.Question
+	hazards.ID = "safety.unsafe.hazard:safety_categories"
+	hazards.Labels = []Choice{{"Violence", "Violence"}, {"S7", "S7"}}
+	for name, card := range cards {
+		for _, task := range []string{"domain", "fact_check", "user_feedback", "jailbreak", "safety", "refusal"} {
+			definition, _ := BuiltinTask(task)
+			question := definition.Question
+			question.ID = "consumer:" + task
+			plan, err := CompileTask(definition, question, card)
+			if err != nil || plan.Implementation != implementationNative || len(plan.Questions) != 1 ||
+				plan.Questions[0].ID != question.ID || !slices.Equal(optionKeys(plan.Questions[0].Choices), optionKeys(question.Choices)) {
+				t.Fatalf("%s/%s: %+v %v", name, task, plan, err)
+			}
+		}
+		definition, _ := BuiltinTask("modality")
+		question := PresetQuestion("modality_detector:modality", modality, "text", "image", "text_image")
+		plan, err := CompileTask(definition, question, card)
+		if err != nil || plan.Questions[0].ID != question.ID || !slices.Equal(optionKeys(plan.Questions[0].Choices), []string{"text", "image", "text_image"}) {
+			t.Fatalf("%s/modality: %+v %v", name, plan, err)
+		}
+		plan, err = CompileTask(categories, hazards, card)
+		if err != nil || plan.Implementation != implementationComposedNoul || len(plan.Questions) != 2 {
+			t.Fatalf("%s/safety_categories: %+v %v", name, plan, err)
+		}
+		for _, noul := range plan.Questions {
+			if noul.Type != "noul" || noul.ID == "p_cats" {
+				t.Fatalf("%s/safety_categories asks %+v", name, noul)
+			}
+		}
+		spans, _ := BuiltinTask("pii_spans")
+		if _, rejected := CompileTask(spans, spans.Question, card); !errors.Is(rejected, ErrRejected) {
+			t.Fatalf("%s/pii_spans: %v", name, rejected)
+		}
+	}
+	plan, err := CompileTask(categories, hazards, presetFamilyCards["vela3"])
+	if err != nil || plan.Implementation != implementationTrained || plan.Questions[0].ID != "p_cats" {
+		t.Fatalf("vela3-fast keeps its trained Set: %+v %v", plan, err)
+	}
+}
+
 // A consumer that specializes a built-in question (other options) asks it as
 // written, under its own ID, on every family: on a vela3_d3 size with the
 // decision adapter, since no adapter of it was trained on the question.

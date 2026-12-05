@@ -77,9 +77,17 @@ describe('default decision deployment', () => {
       'Decision 2.0',
       'Decision 1.0',
     ])
-    const vision = DECISION_CATALOG_MODELS.find((model) => model.name === 'vela3-fast-vision')
-    expect(vision).toMatchObject({ servable: false, questionTypes: [] })
-    expect(DECISION_MODEL_OPTIONS.some((model) => model.name === 'vela3-fast-vision')).toBe(false)
+    // vela3-fast-vision answers Choice and Noul about text and images on a CPU, with no span head.
+    expect(DECISION_CATALOG_MODELS.find((model) => model.name === 'vela3-fast-vision')).toMatchObject({
+      family: 'Vela 3.0',
+      familyId: 'vela3',
+      servable: true,
+      questionTypes: ['choice', 'noul'],
+      modalities: ['text', 'image'],
+      spanHeads: [],
+      device: 'cpu',
+    })
+    expect(DECISION_MODEL_OPTIONS.some((model) => model.name === 'vela3-fast-vision')).toBe(true)
     expect(DECISION_CATALOG_MODELS.find((model) => model.name === 'vela3-mini')).toMatchObject({
       family: 'Vela 3.0',
       familyId: 'vela3_d3',
