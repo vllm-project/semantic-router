@@ -183,69 +183,104 @@ func TestRuntimeMetricsPreservesQualityAndConcurrentSelectorState(t *testing.T) 
 func f64Ptr(v float64) *float64 { return &v }
 func u64Ptr(v uint64) *uint64   { return &v }
 
-func pressureSelector(weights MultiFactorWeights, models map[string]runtimemetrics.Model) *MultiFactorSelector {
-	s := runtimeSelector(models)
-	s.config.Weights = weights
-	normalizeWeights(&s.config.Weights)
-	return s
-}
-
-func TestPressureFactorsChangeSelectionIndependently(t *testing.T) {
+func TestAdmitExcludesInfeasibleCapacityOnLargeRequests(t *testing.T) {
 	healthy := func(p runtimemetrics.Pressure) runtimemetrics.Model {
 		return runtimemetrics.Model{HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: p}
 	}
 	models := map[string]runtimemetrics.Model{
-		// Same request load; "tight" has a nearly full cache, a deep queue,
-		// little headroom and a cold prefix cache. "roomy" is the opposite.
-		"tight": healthy(runtimemetrics.Pressure{KVUsage: f64Ptr(0.97), HeadroomTokens: u64Ptr(200), QueuedRequests: u64Ptr(9), CachedPromptRatio: f64Ptr(0.1)}),
-		"roomy": healthy(runtimemetrics.Pressure{KVUsage: f64Ptr(0.2), HeadroomTokens: u64Ptr(9000), QueuedRequests: u64Ptr(0), CachedPromptRatio: f64Ptr(0.8)}),
+		"tight": healthy(runtimemetrics.Pressure{KVUsage: f64Ptr(0.97), HeadroomTokens: u64Ptr(200)}),
+		"roomy": healthy(runtimemetrics.Pressure{KVUsage: f64Ptr(0.2), HeadroomTokens: u64Ptr(9000)}),
 	}
-	input := &SelectionContext{CandidateModels: candidates("tight", "roomy")}
-	for name, weights := range map[string]MultiFactorWeights{
-		"kv": {KVPressure: 1}, "headroom": {Headroom: 1}, "queue": {Queue: 1}, "cache": {CacheAffinity: 1},
-	} {
-		result, err := pressureSelector(weights, models).Select(t.Context(), input)
-		if err != nil || result.SelectedModel != "roomy" {
-			t.Errorf("%s factor did not steer selection: %+v %v", name, result, err)
-		}
+	s := runtimeSelector(models)
+	input := &SelectionContext{
+		CandidateModels:      candidates("tight", "roomy"),
+		InputTokens:          400,
+		ExpectedOutputTokens: 400,
 	}
-	// With every pressure weight at zero the evidence is inert: equal load ties
-	// exactly as it did before the adapter exposed pressure.
-	result, err := pressureSelector(MultiFactorWeights{Load: 1}, models).Select(t.Context(), input)
-	if err != nil || result.SelectedModel != "tight" {
-		t.Fatalf("pressure evidence changed selection while every pressure weight was zero: %+v %v", result, err)
+	result, err := s.Select(t.Context(), input)
+	if err != nil || result.SelectedModel != "roomy" {
+		t.Fatalf("admit did not drop infeasible pool: %+v %v", result, err)
+	}
+	if !strings.Contains(result.Reasoning, "admit=") || !strings.Contains(result.Reasoning, "tight=") {
+		t.Fatalf("admit diagnostic missing: %s", result.Reasoning)
 	}
 }
 
-func TestPressureFactorSkippedUnlessEveryCandidateIsObserved(t *testing.T) {
+func TestAdmitDoesNotPunishUnknownOrShortRequests(t *testing.T) {
 	models := map[string]runtimemetrics.Model{
-		// "unobserved" has no scheduler. Scoring KV for "observed" alone would
-		// reward missing evidence, so the factor must not participate.
+		// "observed" is near full KV but the request is short, so Admit is Unknown.
 		"observed":   {HealthyReplicas: 1, Inflight: 4, Load: 4, Pressure: runtimemetrics.Pressure{KVUsage: f64Ptr(0.99)}},
 		"unobserved": {HealthyReplicas: 1, Inflight: 1, Load: 1},
 	}
-	s := pressureSelector(MultiFactorWeights{Load: 1, KVPressure: 1}, models)
-	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("observed", "unobserved")})
+	s := runtimeSelector(models)
+	result, err := s.Select(t.Context(), &SelectionContext{
+		CandidateModels: candidates("observed", "unobserved"),
+		InputTokens:     32,
+	})
 	if err != nil || result.SelectedModel != "unobserved" {
-		t.Fatalf("partial KV coverage changed the load-only ranking: %+v %v", result, err)
+		t.Fatalf("short/unknown path should stay load-only: %+v %v", result, err)
 	}
 }
 
-func TestPartialPressureCoverageCreatesNoPreference(t *testing.T) {
-	// Missing pressure is unavailable, not zero: a model lacking evidence must
-	// neither beat nor lose to a measured idle model because of the gap.
+func TestAdmitQueueHotspotIsRelative(t *testing.T) {
 	models := map[string]runtimemetrics.Model{
-		"idle":    {HealthyReplicas: 1, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(0)}},
-		"unknown": {HealthyReplicas: 1},
+		"hot":  {HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(10), KVUsage: f64Ptr(0.1), HeadroomTokens: u64Ptr(8000)}},
+		"cool": {HealthyReplicas: 1, Inflight: 2, Load: 2, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(1), KVUsage: f64Ptr(0.1), HeadroomTokens: u64Ptr(8000)}},
 	}
-	s := pressureSelector(MultiFactorWeights{Queue: 1}, models)
-	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("idle", "unknown")})
-	if err != nil {
-		t.Fatal(err)
+	s := runtimeSelector(models)
+	result, err := s.Select(t.Context(), &SelectionContext{
+		CandidateModels:      candidates("hot", "cool"),
+		InputTokens:          300,
+		ExpectedOutputTokens: 300,
+	})
+	if err != nil || result.SelectedModel != "cool" {
+		t.Fatalf("relative queue hotspot was not excluded: %+v %v", result, err)
 	}
-	for _, row := range result.CandidateScores {
-		if row.Score != 0 {
-			t.Fatalf("a factor without full coverage still scored %s: %v", row.Candidate.Model, row.Score)
-		}
+}
+
+func TestPressureWeightsAreIgnoredByScoring(t *testing.T) {
+	models := map[string]runtimemetrics.Model{
+		"tight": {HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: runtimemetrics.Pressure{KVUsage: f64Ptr(0.97), HeadroomTokens: u64Ptr(200)}},
+		"roomy": {HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: runtimemetrics.Pressure{KVUsage: f64Ptr(0.2), HeadroomTokens: u64Ptr(9000)}},
+	}
+	s := runtimeSelector(models)
+	s.config.Weights = MultiFactorWeights{KVPressure: 1, Headroom: 1, Queue: 1, CacheAffinity: 1}
+	normalizeWeights(&s.config.Weights)
+	if s.config.Weights.KVPressure != 0 || s.config.Weights.Load != 0.25 {
+		t.Fatalf("compat pressure weights were not zeroed: %+v", s.config.Weights)
+	}
+	// Short demand keeps both candidates; equal load falls through to first.
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("tight", "roomy"), InputTokens: 16})
+	if err != nil || result.SelectedModel != "tight" {
+		t.Fatalf("zeroed pressure weights still steered ranking: %+v %v", result, err)
+	}
+}
+
+
+func TestAdmitQueueHotAppliesWhenCapacityUnknown(t *testing.T) {
+	models := map[string]runtimemetrics.Model{
+		"hot":  {HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(10)}},
+		"cool": {HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(1)}},
+	}
+	s := runtimeSelector(models)
+	s.config.Weights = MultiFactorWeights{Load: 1}
+	normalizeWeights(&s.config.Weights)
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("hot", "cool"), InputTokens: 16})
+	if err != nil || result.SelectedModel != "cool" {
+		t.Fatalf("queue hotspot should exclude even without KV/large demand: %+v %v", result, err)
+	}
+}
+
+func TestAdmitQueueHotWorksWhenPeerDiagnosticsMissing(t *testing.T) {
+	// Only the hot pool exposed a queue observation; peers timed out. Missing
+	// peer queues must count as idle so absolute/relative admission still runs.
+	models := map[string]runtimemetrics.Model{
+		"hot":  {HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(12)}},
+		"cool": {HealthyReplicas: 1, Inflight: 2, Load: 2},
+	}
+	s := runtimeSelector(models)
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("hot", "cool"), InputTokens: 16})
+	if err != nil || result.SelectedModel != "cool" {
+		t.Fatalf("missing peer queue disabled admission: %+v %v", result, err)
 	}
 }

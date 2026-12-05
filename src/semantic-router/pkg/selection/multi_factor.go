@@ -76,17 +76,15 @@ type MultiFactorPriority struct {
 
 // MultiFactorWeights are the per-signal weights in the scoring formula
 // score = wQ*quality + wL*latency + wC*cost + wLoad*load.
-// The scheduling weights are opt-in analysis factors from the runtime metrics
-// adapter. They default to 0, so omitting them preserves existing behavior.
-// Negative values are clamped to zero. Weights are normalized to sum to 1
-// at selector construction.
+// KVPressure, Headroom, Queue and CacheAffinity are retained for config
+// compatibility but are ignored by scoring: capacity evidence feeds Admit
+// instead of the weighted objective. Negative values are clamped to zero.
+// Active weights are normalized to sum to 1 at selector construction.
 type MultiFactorWeights struct {
-	Quality float64
-	Latency float64
-	Cost    float64
-	Load    float64
-	// Pressure factors read runtimemetrics.Pressure. Each is opt-in (default 0)
-	// and is skipped for a candidate whose observation is unavailable.
+	Quality       float64
+	Latency       float64
+	Cost          float64
+	Load          float64
 	KVPressure    float64
 	Headroom      float64
 	Queue         float64
@@ -140,9 +138,6 @@ type MultiFactorSelector struct {
 	getLoad     func(model string) float64
 	getTPOT     func(model string, percentile int) (float64, bool)
 	getTTFT     func(model string, percentile int) (float64, bool)
-	// getPressure returns the adapter's capacity evidence; nil fields mean
-	// unavailable. It is nil when no runtime metrics source is configured.
-	getPressure func(model string) runtimemetrics.Pressure
 }
 
 // NewMultiFactorSelector builds a selector with the given config and the
@@ -356,14 +351,6 @@ type signalSet struct {
 	cost          float64
 	hasCost       bool
 	load          float64
-	kvPressure    float64 // squared usage ratio: pressure near full dominates
-	hasKV         bool
-	headroom      float64
-	hasHeadroom   bool
-	queue         float64
-	hasQueue      bool
-	cacheAffinity float64
-	hasCache      bool
 }
 
 func (s *MultiFactorSelector) gatherSignals(candidates []config.ModelRef, selCtx *SelectionContext) []signalSet {
@@ -391,30 +378,9 @@ func (s *MultiFactorSelector) gatherSignals(candidates []config.ModelRef, selCtx
 		if s.getLoad != nil {
 			sig.load = s.getLoad(c.Model)
 		}
-		if s.getPressure != nil {
-			sig.applyPressure(s.getPressure(c.Model))
-		}
 		out = append(out, sig)
 	}
 	return out
-}
-
-// applyPressure copies available capacity evidence. KV usage is squared so a
-// nearly full cache is penalized far more than a half-full one; the other
-// fields keep their units.
-func (sig *signalSet) applyPressure(p runtimemetrics.Pressure) {
-	if p.KVUsage != nil {
-		sig.kvPressure, sig.hasKV = *p.KVUsage**p.KVUsage, true
-	}
-	if p.HeadroomTokens != nil {
-		sig.headroom, sig.hasHeadroom = float64(*p.HeadroomTokens), true
-	}
-	if p.QueuedRequests != nil {
-		sig.queue, sig.hasQueue = float64(*p.QueuedRequests), true
-	}
-	if p.CachedPromptRatio != nil {
-		sig.cacheAffinity, sig.hasCache = *p.CachedPromptRatio, true
-	}
 }
 
 func (s *MultiFactorSelector) applyQualityFloor(
@@ -688,42 +654,20 @@ func (s *MultiFactorSelector) noCandidateResult(c config.ModelRef, reason string
 }
 
 type extrema struct {
-	quality, latency, cost, load                                  float64
-	kvPressure, headroom, queue, cacheAffinity                    float64
-	hasQ, hasLat, hasCost, hasKV, hasHeadroom, hasQueue, hasCache bool
-	// complete* report that every candidate carries the pressure observation.
-	completeKV, completeHeadroom, completeQueue, completeCache bool
+	quality, latency, cost, load float64
+	hasQ, hasLat, hasCost        bool
 }
 
 func signalExtrema(signals []signalSet) (mins, maxs extrema) {
-	mins = extrema{quality: math.Inf(1), latency: math.Inf(1), cost: math.Inf(1), load: math.Inf(1),
-		kvPressure: math.Inf(1), headroom: math.Inf(1), queue: math.Inf(1), cacheAffinity: math.Inf(1)}
-	maxs = extrema{quality: math.Inf(-1), latency: math.Inf(-1), cost: math.Inf(-1), load: math.Inf(-1),
-		kvPressure: math.Inf(-1), headroom: math.Inf(-1), queue: math.Inf(-1), cacheAffinity: math.Inf(-1)}
+	mins = extrema{quality: math.Inf(1), latency: math.Inf(1), cost: math.Inf(1), load: math.Inf(1)}
+	maxs = extrema{quality: math.Inf(-1), latency: math.Inf(-1), cost: math.Inf(-1), load: math.Inf(-1)}
 	for _, s := range signals {
 		updateOptionalExtrema(&mins.quality, &maxs.quality, &mins.hasQ, &maxs.hasQ, s.quality, s.hasQ)
 		updateOptionalExtrema(&mins.latency, &maxs.latency, &mins.hasLat, &maxs.hasLat, s.latency, s.hasLat)
 		updateOptionalExtrema(&mins.cost, &maxs.cost, &mins.hasCost, &maxs.hasCost, s.cost, s.hasCost)
-		updateOptionalExtrema(&mins.kvPressure, &maxs.kvPressure, &mins.hasKV, &maxs.hasKV, s.kvPressure, s.hasKV)
-		updateOptionalExtrema(&mins.headroom, &maxs.headroom, &mins.hasHeadroom, &maxs.hasHeadroom, s.headroom, s.hasHeadroom)
-		updateOptionalExtrema(&mins.queue, &maxs.queue, &mins.hasQueue, &maxs.hasQueue, s.queue, s.hasQueue)
-		updateOptionalExtrema(&mins.cacheAffinity, &maxs.cacheAffinity, &mins.hasCache, &maxs.hasCache, s.cacheAffinity, s.hasCache)
 		updateExtrema(&mins.load, &maxs.load, s.load)
 	}
-	maxs.completeKV = allSignals(signals, func(s signalSet) bool { return s.hasKV })
-	maxs.completeHeadroom = allSignals(signals, func(s signalSet) bool { return s.hasHeadroom })
-	maxs.completeQueue = allSignals(signals, func(s signalSet) bool { return s.hasQueue })
-	maxs.completeCache = allSignals(signals, func(s signalSet) bool { return s.hasCache })
 	return mins, maxs
-}
-
-func allSignals(signals []signalSet, has func(signalSet) bool) bool {
-	for _, signal := range signals {
-		if !has(signal) {
-			return false
-		}
-	}
-	return len(signals) > 0
 }
 
 // updateExtrema folds value v into mandatory (min, max) accumulators.
@@ -748,11 +692,9 @@ func updateOptionalExtrema(min, max *float64, hasMin, hasMax *bool, v float64, o
 }
 
 // scoreCandidate computes the weighted score. Each component is normalized to
-// [0, 1] across the surviving candidate set. Latency / cost / load / kv /
-// queue are inverted because lower-is-better; quality, headroom and cache
-// affinity are direct. Pressure factors only score when every surviving
-// candidate has the observation: comparing a measured pool with an unobserved
-// one would reward missing evidence.
+// [0, 1] across the surviving candidate set. Latency / cost / load are
+// inverted because lower-is-better; quality is direct. Capacity evidence is
+// not scored here; Admit already removed infeasible pools.
 func (s *MultiFactorSelector) scoreCandidate(sig signalSet, mins, maxs extrema) float64 {
 	w := s.config.Weights
 	score := 0.0
@@ -773,22 +715,6 @@ func (s *MultiFactorSelector) scoreCandidate(sig signalSet, mins, maxs extrema) 
 	if w.Load > 0 {
 		score += w.Load * normalizeInverted(sig.load, mins.load, maxs.load, true)
 		activeWeight += w.Load
-	}
-	if w.KVPressure > 0 && maxs.completeKV {
-		score += w.KVPressure * normalizeInverted(sig.kvPressure, mins.kvPressure, maxs.kvPressure, sig.hasKV)
-		activeWeight += w.KVPressure
-	}
-	if w.Headroom > 0 && maxs.completeHeadroom {
-		score += w.Headroom * normalizeDirect(sig.headroom, mins.headroom, maxs.headroom, sig.hasHeadroom)
-		activeWeight += w.Headroom
-	}
-	if w.Queue > 0 && maxs.completeQueue {
-		score += w.Queue * normalizeInverted(sig.queue, mins.queue, maxs.queue, sig.hasQueue)
-		activeWeight += w.Queue
-	}
-	if w.CacheAffinity > 0 && maxs.completeCache {
-		score += w.CacheAffinity * normalizeDirect(sig.cacheAffinity, mins.cacheAffinity, maxs.cacheAffinity, sig.hasCache)
-		activeWeight += w.CacheAffinity
 	}
 	if activeWeight == 0 {
 		return 0
@@ -820,11 +746,12 @@ func normalizeInverted(v, min, max float64, ok bool) float64 {
 	return 1.0 - (v-min)/(max-min)
 }
 
-// normalizeWeights clamps negative weights to zero and rescales so the sum is
-// 1. If all weights are zero, sets equal weights as a recoverable default
-// on the four legacy factors; scheduling factors stay opt-in at zero.
+// normalizeWeights clamps negative weights to zero and rescales the four
+// ranking factors so their sum is 1. Capacity-compat fields are zeroed so a
+// config that still lists them cannot pull scoring away from Admit.
 func normalizeWeights(w *MultiFactorWeights) {
-	weights := []*float64{&w.Quality, &w.Latency, &w.Cost, &w.Load, &w.KVPressure, &w.Headroom, &w.Queue, &w.CacheAffinity}
+	w.KVPressure, w.Headroom, w.Queue, w.CacheAffinity = 0, 0, 0, 0
+	weights := []*float64{&w.Quality, &w.Latency, &w.Cost, &w.Load}
 	for _, weight := range weights {
 		if *weight < 0 {
 			*weight = 0

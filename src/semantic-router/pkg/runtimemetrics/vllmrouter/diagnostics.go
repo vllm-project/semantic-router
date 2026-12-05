@@ -121,7 +121,8 @@ func decodeScheduling(body []byte) (runtimemetrics.Scheduling, error) {
 		TokenCountVerification: wire.TokenCountVerification,
 		TokenCountModelPools:   wire.TokenCountModelPools,
 	}
-	if !validNumber(wire.CrossRankHeadroomRatio, true) {
+	// cross_rank_headroom_ratio is a multiplier (commonly >1), not a [0,1] fraction.
+	if !validNumber(wire.CrossRankHeadroomRatio, false) {
 		return runtimemetrics.Scheduling{}, fmt.Errorf("invalid scheduler ratio")
 	}
 	if !*wire.Enabled {
