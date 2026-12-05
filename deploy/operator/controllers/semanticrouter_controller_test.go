@@ -697,6 +697,9 @@ func TestUpdateStatusAvailableFollowsMinimumReadyReplicas(t *testing.T) {
 		replicas, ready int32
 		status          metav1.ConditionStatus
 		reason          string
+		// rollout marks a step where every existing Pod is ready but fewer
+		// than spec.replicas exist, so the rollout check reports Progressing.
+		rollout bool
 	}
 	rollingUpdate := func(maxUnavailable intstr.IntOrString) appsv1.DeploymentStrategy {
 		return appsv1.DeploymentStrategy{
@@ -727,6 +730,30 @@ func TestUpdateStatusAvailableFollowsMinimumReadyReplicas(t *testing.T) {
 				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
 				{replicas: 3, ready: 1, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
 				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+			},
+		},
+		{
+			// Every remaining Pod is ready, but only one of the three desired
+			// still exists. status.replicas equals readyReplicas here, so this
+			// must not take the "all Pods ready" shortcut.
+			name:    "lost_pods_all_remaining_ready",
+			desired: 3,
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 1, ready: 1, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable", rollout: true},
+				{replicas: 2, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable", rollout: true},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+			},
+		},
+		{
+			// The same loss stays Available while it is within maxUnavailable:
+			// 25% of 4 allows one Pod to be gone.
+			name:    "lost_pods_within_max_unavailable_keeps_available",
+			desired: 4,
+			steps: []step{
+				{replicas: 4, ready: 4, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "MinimumReplicasAvailable", rollout: true},
+				{replicas: 2, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable", rollout: true},
 			},
 		},
 		{
@@ -810,6 +837,10 @@ func TestUpdateStatusAvailableFollowsMinimumReadyReplicas(t *testing.T) {
 				patched := current.DeepCopy()
 				patched.Status.Replicas = st.replicas
 				patched.Status.ReadyReplicas = st.ready
+				// Report a settled rollout, so that Progressing below comes
+				// from the replica counts and not from missing fixture fields.
+				patched.Status.UpdatedReplicas = st.replicas
+				patched.Status.AvailableReplicas = st.ready
 				if err := cl.Status().Patch(context.Background(), patched, client.MergeFrom(current)); err != nil {
 					t.Fatalf("step %d: patch Deployment status: %v", i, err)
 				}
@@ -837,9 +868,14 @@ func TestUpdateStatusAvailableFollowsMinimumReadyReplicas(t *testing.T) {
 					t.Errorf("step %d: status replicas=%d ready=%d, want %d/%d",
 						i, got.Status.Replicas, got.Status.ReadyReplicas, st.replicas, st.ready)
 				}
-				// Partial readiness keeps reporting Progressing with the pod count.
+				// Partial readiness keeps reporting Progressing with the pod count,
+				// and so does a Deployment that has fewer Pods than it asks for.
 				progressing := meta.FindStatusCondition(got.Status.Conditions, typeProgressingSemanticRouter)
-				if st.ready > 0 && st.ready < st.replicas {
+				if st.rollout {
+					if got.Status.Phase != "Progressing" || progressing == nil || progressing.Status != metav1.ConditionTrue {
+						t.Errorf("step %d: phase=%q Progressing=%+v, want Progressing=True", i, got.Status.Phase, progressing)
+					}
+				} else if st.ready > 0 && st.ready < st.replicas {
 					if got.Status.Phase != "Progressing" || progressing == nil || progressing.Status != metav1.ConditionTrue {
 						t.Errorf("step %d: phase=%q Progressing=%+v, want Progressing=True", i, got.Status.Phase, progressing)
 					}

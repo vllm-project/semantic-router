@@ -439,15 +439,12 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Reason:             "Progressing",
 				Message:            fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
 			})
-			meta.SetStatusCondition(&sr.Status.Conditions, partialReadyAvailableCondition(deployment, sr.Generation))
+			meta.SetStatusCondition(&sr.Status.Conditions, availableCondition(deployment, sr.Generation))
 		} else {
-			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-				ObservedGeneration: sr.Generation,
-				Type:               typeAvailableSemanticRouter,
-				Status:             metav1.ConditionTrue,
-				Reason:             "AllReplicasReady",
-				Message:            "All replicas are ready",
-			})
+			// Every remaining Pod is ready, but there may be fewer of them
+			// than spec.replicas asks for (for example 3 desired, 1 left), so
+			// Available is still checked against the minimum.
+			meta.SetStatusCondition(&sr.Status.Conditions, availableCondition(deployment, sr.Generation))
 			// Ready replicas can all belong to the previous revision, for
 			// example when a quota blocks the new Pod. Availability stays
 			// true, but the current generation has not rolled out yet.
@@ -522,13 +519,15 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 	return nil
 }
 
-// partialReadyAvailableCondition reports Available while some Deployment pods
-// are not ready. It follows the Deployment controller's own availability rule:
-// the router stays Available as long as ready replicas cover spec.replicas
-// minus the rolling update's maxUnavailable. Surge pods created during a
-// rollout raise status.replicas but not the desired count, so they do not flip
-// the condition; a drop below the floor does.
-func partialReadyAvailableCondition(deployment *appsv1.Deployment, generation int64) metav1.Condition {
+// availableCondition reports Available for a Deployment with at least one ready
+// Pod, whether or not every Pod that exists is ready. It follows the Deployment
+// controller's own availability rule: the router stays Available as long as
+// ready replicas cover spec.replicas minus the rolling update's maxUnavailable.
+// The count is taken against spec.replicas, not status.replicas, so a Deployment
+// that lost Pods (3 desired, 1 left and ready) is not Available, while surge
+// Pods created during a rollout raise status.replicas only and do not flip the
+// condition.
+func availableCondition(deployment *appsv1.Deployment, generation int64) metav1.Condition {
 	desired := int32(1)
 	if deployment.Spec.Replicas != nil {
 		desired = *deployment.Spec.Replicas
