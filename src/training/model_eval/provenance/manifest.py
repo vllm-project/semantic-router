@@ -153,7 +153,13 @@ def _validate_label_mapping(manifest: dict[str, Any], path: Path) -> None:
 
 
 def _validate_evaluation_comparability(manifest: dict[str, Any], path: Path) -> None:
-    """Ensure evaluation comparability metadata agrees with label_mapping and metrics."""
+    """Ensure evaluation comparability metadata agrees with label_mapping and metrics.
+
+    Older v1 manifests predate ``comparable`` and stay valid without either
+    field; the write path (``build_evaluation_manifest``) is where a new
+    single-class run must declare ``comparable: false`` with metadata. An
+    explicit ``comparable: true`` on a single-class run is always rejected.
+    """
     mapping = manifest.get("label_mapping")
     metrics = manifest.get("metrics")
     per_label = metrics.get("per_label") if isinstance(metrics, dict) else None
@@ -170,7 +176,7 @@ def _validate_evaluation_comparability(manifest: dict[str, Any], path: Path) -> 
     if (
         per_label_complete
         and len(positive_labels) == 1
-        and manifest.get("comparable") is not False
+        and manifest.get("comparable") is True
     ):
         raise ManifestError(
             f"{path} metrics.per_label has only one surviving mapped gold class; "

@@ -39,10 +39,13 @@ Schema level:
   provenance
 - a credential, an absolute host path, or an over-long string that reads as
   embedded sample data
-- an evaluation manifest with a single surviving mapped gold class that omits
-  `comparable: false` and matching `comparability` metadata, or pairs
-  `comparability` with `comparable: true`, or disagrees with `label_mapping` or
-  `metrics.per_label`
+- an evaluation manifest with a single surviving mapped gold class that claims
+  `comparable: true`, or pairs `comparability` with `comparable: true` or with a
+  missing `comparable`, or whose `comparability` disagrees with `label_mapping`
+  or `metrics.per_label`. Older v1 files that predate `comparable` stay valid
+  without either field; the write path is where a new single-class run must
+  declare `comparable: false` with matching `comparability` metadata, and
+  `build_evaluation_manifest` raises when it does not
 
 Cross-reference level:
 

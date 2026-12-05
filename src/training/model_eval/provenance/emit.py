@@ -335,7 +335,42 @@ def build_evaluation_manifest(
         manifest["comparability"] = comparability
     if description:
         manifest["description"] = description
+    _require_single_class_comparability(manifest)
     return manifest
+
+
+def _require_single_class_comparability(manifest: dict[str, Any]) -> None:
+    """A new single-class evaluation must declare itself non-comparable.
+
+    Readers still accept older v1 files that predate ``comparable``, so the
+    write path is where the flag and metadata are required: when a complete
+    ``metrics.per_label`` leaves exactly one mapped gold class with positive
+    support, the manifest must carry ``comparable: false`` and ``comparability``.
+    """
+    mapping = manifest.get("label_mapping")
+    metrics = manifest.get("metrics")
+    per_label = metrics.get("per_label") if isinstance(metrics, dict) else None
+    if not isinstance(mapping, dict) or not isinstance(per_label, dict):
+        return
+    if set(per_label) != set(mapping):
+        return
+    positive = [
+        name
+        for name, entry in per_label.items()
+        if isinstance(entry, dict)
+        and isinstance(entry.get("support"), int)
+        and entry["support"] > 0
+    ]
+    if len(positive) != 1:
+        return
+    if manifest.get("comparable") is not False or not isinstance(
+        manifest.get("comparability"), dict
+    ):
+        raise ProvenanceError(
+            "an evaluation with one surviving mapped gold class "
+            f"({positive[0]!r}) must be written with comparable: false and "
+            "comparability metadata; older files without the flag stay readable"
+        )
 
 
 def write_manifest(manifest: dict[str, Any], path: Path) -> Path:

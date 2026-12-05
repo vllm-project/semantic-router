@@ -596,7 +596,13 @@ class DatasetContractTest(unittest.TestCase):
         self.assertEqual(metrics["macro_f1"], 1.0)
         report = load_definitions(
             "gap_report.py",
-            {"_baseline_findings", "_threshold_findings"},
+            {
+                "_baseline_findings",
+                "_threshold_findings",
+                "_is_comparable",
+                "_surviving_gold_classes",
+                "_format_non_comparable_details",
+            },
             {"Any": Any, **GAP_BUDGETS},
         )
         findings = report["_baseline_findings"](
@@ -963,9 +969,7 @@ class DatasetContractTest(unittest.TestCase):
         self.assertIn("1.0000", diagnostic_section)
 
         self.assertNotIn("scores 1.0000 on the same split against", gaps_section)
-        self.assertIn(
-            "is marked non-comparable (`single_mapped_gold_class`)", gaps_section
-        )
+        self.assertIn("is non-comparable (`single_mapped_gold_class`)", gaps_section)
         self.assertNotIn("mmbert32k-feedback-detector-merged` has ECE", gaps_section)
         self.assertNotIn("gating on the argmax score", gaps_section)
         self.assertNotIn(
@@ -1087,7 +1091,7 @@ class DatasetContractTest(unittest.TestCase):
             f"`{inventory['feedback'].artifact_name}`",
             report,
         )
-        self.assertIn("is marked non-comparable (`non_comparable`)", report)
+        self.assertIn("is non-comparable (`non_comparable`)", report)
 
         # Malformed comparability payloads do not crash or render `class_id=None`.
         malformed = [
@@ -1186,6 +1190,105 @@ class DatasetContractTest(unittest.TestCase):
         self.assertNotIn("## Non-comparable diagnostics", legacy_report)
         self.assertIn(
             "0.8500", legacy_report.split("## Measured baselines")[1].split("## ")[0]
+        )
+
+    def test_legacy_unmarked_single_class_run_is_inferred_non_comparable(self):
+        """An older SAT-only artifact without `comparable` must not be ranked.
+
+        The base writer persisted label_mapping and a complete per_label, so a
+        single surviving mapped gold class is inferable even without the flag.
+        A legacy two-class fixture keeps its place in Measured baselines, and
+        incomplete evidence keeps the backward-compatible reading.
+        """
+        inventory = served_artifacts(load_config(gap_report.DEFAULT_CONFIG))
+        legacy_single = {
+            "task": "feedback",
+            "artifact": {
+                "repo": inventory["feedback"].hf_repo,
+                "is_served_artifact": True,
+            },
+            "dataset": {"repo": "source", "split": "test", "split_rule": "by_source"},
+            "label_mapping": {"SAT": 0, "NO_FEEDBACK": 1},
+            "metrics": {
+                "rows": 2,
+                "accuracy": 1.0,
+                "macro_f1": 1.0,
+                "per_label": {
+                    "SAT": {"precision": 1.0, "recall": 1.0, "f1": 1.0, "support": 2},
+                    "NO_FEEDBACK": {
+                        "precision": 0.0,
+                        "recall": 0.0,
+                        "f1": 0.0,
+                        "support": 0,
+                    },
+                },
+            },
+            "calibration": {"ece": 0.0, "mce": 0.0},
+            "abstention": {"curve": []},
+            "gaps": [],
+        }
+        two_class_control = {
+            **legacy_single,
+            "artifact": {
+                "repo": "legacy/feedback-two-class",
+                "is_served_artifact": False,
+            },
+            "metrics": {
+                "rows": 10,
+                "accuracy": 0.7,
+                "macro_f1": 0.7,
+                "per_label": {
+                    "SAT": {"precision": 0.7, "recall": 0.7, "f1": 0.7, "support": 5},
+                    "NO_FEEDBACK": {
+                        "precision": 0.7,
+                        "recall": 0.7,
+                        "f1": 0.7,
+                        "support": 5,
+                    },
+                },
+            },
+        }
+        report = gap_report.render(
+            [legacy_single, two_class_control], gap_report.DEFAULT_CONFIG
+        )
+        measured_section = report.split("## Measured baselines")[1].split("## ")[0]
+        diagnostic_section = report.split("## Non-comparable diagnostics")[1].split(
+            "## "
+        )[0]
+        gaps_section = report.split("## Gaps")[1]
+
+        # The unmarked single-class run is isolated with inferred details.
+        self.assertNotIn("1.0000", measured_section)
+        self.assertIn("0.7000", measured_section)
+        self.assertIn("feedback-two-class", measured_section)
+        self.assertIn("`single_mapped_gold_class`", diagnostic_section)
+        self.assertIn("`SAT` (2)", diagnostic_section)
+        self.assertIn("1.0000", diagnostic_section)
+
+        # No misleading comparison or calibration/threshold/quality findings.
+        self.assertNotIn("scores 1.0000 on the same split against", gaps_section)
+        self.assertNotIn("### Calibration", gaps_section)
+        self.assertNotIn("### Threshold", gaps_section)
+        self.assertNotIn("### Quality", gaps_section)
+        self.assertIn("is non-comparable (`single_mapped_gold_class`)", gaps_section)
+        self.assertIn(
+            f"- feedback: no comparable baseline has been measured for the served "
+            f"`{inventory['feedback'].artifact_name}` (only non-comparable "
+            "diagnostics were supplied)",
+            report,
+        )
+
+        # Incomplete evidence (no label_mapping) keeps the legacy reading.
+        without_mapping = {
+            key: value for key, value in legacy_single.items() if key != "label_mapping"
+        }
+        incomplete_report = gap_report.render(
+            [without_mapping], gap_report.DEFAULT_CONFIG
+        )
+        self.assertNotIn("## Non-comparable diagnostics", incomplete_report)
+        self.assertIn(
+            "1.0000",
+            incomplete_report.split("## Measured baselines")[1].split("## ")[0],
         )
 
     def test_zero_usable_rows_continues_to_raise_error(self):

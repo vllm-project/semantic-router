@@ -805,14 +805,6 @@ def test_evaluation_manifest_rejects_inconsistent_comparability_fields(tmp_path)
     ):
         load_manifest(write_one(tmp_path, wrong_support, name="support.manifest.yaml"))
 
-    silent_single_omitted = evaluation_manifest(
-        metrics=_single_class_jailbreak_metrics(support=2)
-    )
-    with pytest.raises(ManifestError, match="only one surviving mapped gold class"):
-        load_manifest(
-            write_one(tmp_path, silent_single_omitted, name="silent.manifest.yaml")
-        )
-
     silent_single_true = evaluation_manifest(
         metrics=_single_class_jailbreak_metrics(support=2), comparable=True
     )
@@ -820,6 +812,23 @@ def test_evaluation_manifest_rejects_inconsistent_comparability_fields(tmp_path)
         load_manifest(
             write_one(tmp_path, silent_single_true, name="silent_true.manifest.yaml")
         )
+
+
+def test_legacy_single_class_manifest_without_flag_stays_valid(tmp_path):
+    """A v1 file written before `comparable` existed must keep validating.
+
+    The base writer produced single-class manifests with no flag at all; the
+    reader accepts them, while an explicit `comparable: true` on the same
+    metrics is still rejected (covered in the inconsistent-fields test).
+    """
+    legacy = evaluation_manifest(metrics=_single_class_jailbreak_metrics(support=2))
+    loaded = load_manifest(
+        write_one(tmp_path, legacy, name="legacy.manifest.yaml"),
+        expected_kind="evaluation",
+    )
+    assert "comparable" not in loaded
+    assert "comparability" not in loaded
+    assert loaded["metrics"] == _single_class_jailbreak_metrics(support=2)
 
 
 def test_build_evaluation_manifest_forwards_comparability_when_present(
@@ -908,3 +917,71 @@ def test_build_evaluation_manifest_forwards_comparability_when_present(
     )
     assert "comparable" not in multi_comp
     assert "comparability" not in multi_comp
+
+
+def test_build_evaluation_manifest_requires_flag_for_new_single_class_runs(
+    tmp_path, monkeypatch
+):
+    """The write path enforces what the reader tolerates in older v1 files."""
+    monkeypatch.setattr(
+        emit_mod,
+        "code_revision",
+        lambda entrypoint, repo_root: {
+            "repo": "vllm-project/semantic-router",
+            "revision": CODE_REVISION,
+            "entrypoint": entrypoint,
+            "dirty": False,
+        },
+    )
+    monkeypatch.setattr(
+        emit_mod,
+        "dependency_versions",
+        lambda: {"python": "3.12.4", "packages": {"pyyaml": "6.0"}},
+    )
+
+    base_ev = evaluation_manifest()
+    mapping = {"SAT": 0, "NO_FEEDBACK": 1}
+    single_class_metrics = {
+        "rows": 2,
+        "accuracy": 1.0,
+        "macro_f1": 1.0,
+        "weighted_f1": 1.0,
+        "per_label": {
+            "SAT": {"precision": 1.0, "recall": 1.0, "f1": 1.0, "support": 2},
+            "NO_FEEDBACK": {"precision": 0.0, "recall": 0.0, "f1": 0.0, "support": 0},
+        },
+    }
+    kwargs = {
+        "manifest_id": "feedback-single-test",
+        "task": "feedback",
+        "artifact_ref": base_ev["artifact_ref"],
+        "dataset_ref": base_ev["dataset_ref"],
+        "split_rule": "by_source",
+        "entrypoint": "src/training/model_eval/quality_baseline.py",
+        "repo_root": tmp_path,
+        "device": "cpu",
+        "device_name": "x86_64",
+        "batch_size": 32,
+        "max_length": 512,
+        "sample_limit": None,
+        "seed": 42,
+        "label_mapping": mapping,
+        "metrics": single_class_metrics,
+        "calibration": base_ev["calibration"],
+        "abstention": base_ev["abstention"],
+        "performance": base_ev["performance"],
+    }
+
+    with pytest.raises(emit_mod.ProvenanceError, match="comparable: false"):
+        build_evaluation_manifest(**kwargs)
+    with pytest.raises(emit_mod.ProvenanceError, match="comparable: false"):
+        build_evaluation_manifest(**kwargs, comparable=True)
+    with pytest.raises(emit_mod.ProvenanceError, match="comparability metadata"):
+        build_evaluation_manifest(**kwargs, comparable=False)
+
+    comp = gold_class_comparability([0, 0], mapping)
+    declared = build_evaluation_manifest(
+        **kwargs, comparable=comp["comparable"], comparability=comp["comparability"]
+    )
+    assert declared["comparable"] is False
+    assert declared["comparability"] == comp["comparability"]

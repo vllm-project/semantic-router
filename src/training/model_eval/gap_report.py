@@ -73,14 +73,65 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _surviving_gold_classes(baseline: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Mapped gold classes with positive support, or None when evidence is incomplete.
+
+    Inference needs the full ``label_mapping`` and a ``metrics.per_label`` entry
+    for every mapped label. Anything missing or malformed leaves the evidence
+    incomplete, so callers keep the backward-compatible reading of older files.
+    """
+    mapping = baseline.get("label_mapping")
+    metrics = baseline.get("metrics")
+    per_label = metrics.get("per_label") if isinstance(metrics, dict) else None
+    if not isinstance(mapping, dict) or not mapping:
+        return None
+    if not isinstance(per_label, dict) or set(per_label) != set(mapping):
+        return None
+    surviving: list[dict[str, Any]] = []
+    for label, class_id in mapping.items():
+        if isinstance(class_id, bool) or not isinstance(class_id, int):
+            return None
+        entry = per_label[label]
+        if not isinstance(entry, dict):
+            return None
+        support = entry.get("support")
+        if isinstance(support, bool) or not isinstance(support, int) or support < 0:
+            return None
+        if support > 0:
+            surviving.append({"class_id": class_id, "label": label, "support": support})
+    return surviving
+
+
 def _is_comparable(baseline: dict[str, Any]) -> bool:
-    """Treat missing ``comparable`` as comparable for backward compatibility."""
-    return baseline.get("comparable") is not False
+    """An explicit flag wins; an unmarked run is judged on complete label evidence.
+
+    Older artifacts predate ``comparable``. When ``label_mapping`` and a complete
+    ``metrics.per_label`` show exactly one surviving mapped gold class, the run
+    is a single-class diagnostic and must not be ranked beside multi-class
+    baselines. Incomplete evidence stays comparable, so legacy multi-class
+    fixtures keep their place in the main table.
+    """
+    flag = baseline.get("comparable")
+    if flag is False:
+        return False
+    if flag is True:
+        return True
+    surviving = _surviving_gold_classes(baseline)
+    return surviving is None or len(surviving) != 1
 
 
 def _format_non_comparable_details(baseline: dict[str, Any]) -> tuple[str, str, int]:
     comparability = baseline.get("comparability")
     if not isinstance(comparability, dict):
+        # An unmarked legacy run: render the inferred surviving class instead.
+        surviving_classes = _surviving_gold_classes(baseline)
+        if surviving_classes is not None and len(surviving_classes) == 1:
+            entry = surviving_classes[0]
+            return (
+                "single_mapped_gold_class",
+                f"`{entry['label']}` ({entry['support']})",
+                1,
+            )
         return "non_comparable", "unknown", 0
     reason = str(comparability.get("reason") or "non_comparable")
     surviving = comparability.get("surviving_gold_classes")
@@ -171,8 +222,10 @@ def render(baselines: list[dict[str, Any]], config_path: Path) -> str:
             "",
             "## Non-comparable diagnostics",
             "",
-            "Runs below recorded `comparable: false` and are excluded from "
-            "comparative tables and rankings.",
+            "Runs below recorded `comparable: false`, or are unmarked legacy runs "
+            "whose complete `label_mapping` and per-label support leave a single "
+            "surviving mapped gold class. They are excluded from comparative "
+            "tables and rankings.",
             "",
             "| Task | Artifact | Served | Reason | Surviving gold classes | "
             "Rows | Accuracy | Macro F1 | ECE | Unsafe recall | Safe recall |",
@@ -492,14 +545,14 @@ def _baseline_findings(baseline: dict[str, Any]) -> list[tuple[str, str]]:
         or "do not match the artifact labels" in text
     ]
 
-    if baseline.get("comparable") is False:
+    if not _is_comparable(baseline):
         reason, surviving, count = _format_non_comparable_details(baseline)
         noun = "class" if count == 1 else "classes"
         detail = f" (surviving mapped gold {noun}: {surviving})" if count > 0 else ""
         findings.append(
             (
                 "coverage",
-                f"{task}: `{name}` is marked non-comparable (`{reason}`){detail} "
+                f"{task}: `{name}` is non-comparable (`{reason}`){detail} "
                 "and is excluded from comparative rankings",
             )
         )
