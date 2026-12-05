@@ -170,6 +170,7 @@ func (f *sessionFallback) prepare(
 	}
 	now := time.Now()
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
+	call.Started = s.candidateStarted(candidate)
 	f.current, f.sent = candidate, now
 	return routing.FallbackStep{Call: call}, prepared, nil
 }
@@ -257,6 +258,7 @@ func (f *sessionFallback) failedAttempt(outcome routing.Outcome) fallback.Attemp
 			format = f.current.dispatch.targetFormat
 		}
 		f.session.router.noteLengthRefusal(f.session.ctx, &attempt, format, body)
+		noteEscalationFailure(f.session.ctx, &attempt, body)
 	}
 	if f.current != nil {
 		attempt.ErrorMessage = string(body)

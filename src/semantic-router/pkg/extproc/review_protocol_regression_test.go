@@ -78,7 +78,7 @@ func TestReviewWarningHeaderEncodesControlBytes(t *testing.T) {
 		Reason: "vendor extension",
 		Field:  "vendor\x00\x1f\x7f;%",
 	}}
-	value, included := formatWarnings(nil, diagnostics)
+	value, included := formatWarnings(nil, nil, diagnostics)
 	if included != 1 {
 		t.Fatalf("included %d diagnostics, want 1", included)
 	}
@@ -113,7 +113,7 @@ func TestReviewBufferedDiagnosticTruncationCountsOnlyReportedEntries(t *testing.
 	if !ok {
 		t.Fatal("buffered diagnostics were not reported")
 	}
-	formatted, included := formatWarnings(nil, ctx.ProtocolDiagnostics)
+	formatted, included := formatWarnings(nil, nil, ctx.ProtocolDiagnostics)
 	if included == 0 || included >= len(ctx.ProtocolDiagnostics) || warning != formatted ||
 		!strings.Contains(warning, "truncated;count=") {
 		t.Fatalf("warning was not bounded: included=%d warning=%q", included, warning)

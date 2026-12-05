@@ -66,7 +66,7 @@ vllm-sr serve --target kubernetes --config config.yaml
 
   Router 之后的基于 Envoy 的组件（例如 sidecar 或模型服务前的网关）会听从 Router 发来的这些控制。剥离它们能让 Router 的可靠性策略始终是唯一的重试和超时权威。
 - **探针：** 进程运行时 `GET /health` 就会应答；路由核心可以接收流量后 `GET /ready` 才应答。Prometheus 指标仍在
-  Router 的指标端口（9190）。
+  Router 的指标端口（9190，`-metrics-port`），监听所有网络接口，除非 `-metrics-bind` 指定了一个地址，例如只允许同一主机抓取时的 `127.0.0.1`。
 - **重新加载：** Router 原地重新加载配置。修改 listener 的地址、端口、超时或 `tls` 路径，或者新增、删除 listener，
   都会以 `restart_required` 被拒绝，直到 Router 重启；API key、`apis` 及其模型白名单和身份信任可原地重新加载。
 - **关闭：** 收到 SIGTERM 后，`GET /ready` 返回 503，listener 停止接受连接，每个 HTTP/2 连接（包括 h2c）都会收到

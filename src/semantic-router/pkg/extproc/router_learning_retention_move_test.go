@@ -1,0 +1,319 @@
+package extproc
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+)
+
+// ladderRefs is a three-rung ladder: one model at the bottom, two vendors in
+// the middle and one at the top.
+const ladderRefs = `[{model: small, rung: 0}, {model: mid-a, rung: 1}, {model: mid-b, rung: 1}, {model: top, rung: 2}]`
+
+// ladderConfig routes an instruction by the move the decision model gives
+// it: start on mid-b, up, down or keep along the ladder from the model the
+// conversation holds, stay on it by keep_current_model, or off the ladder.
+// Each move falls back to the catch-all decision of the same signals.
+func ladderConfig(protection string) string {
+	return `version: v0.5
+providers:
+  defaults:
+    model: small
+  models:
+    - name: small
+      backend_refs: [{endpoint: 127.0.0.1:8000, provider: vllm}]
+    - name: mid-a
+      backend_refs: [{endpoint: 127.0.0.1:8001, provider: vllm}]
+    - name: mid-b
+      backend_refs: [{endpoint: 127.0.0.1:8002, provider: vllm}]
+    - name: top
+      backend_refs: [{endpoint: 127.0.0.1:8003, provider: vllm}]
+    - name: elsewhere
+      backend_refs: [{endpoint: 127.0.0.1:8004, provider: vllm}]
+recipes:
+  - name: default
+    signals:
+      systemone:
+        - name: role
+          question:
+            type: choice
+            instructions: Where does the instruction move the conversation?
+            choices: [{key: start}, {key: up}, {key: down}, {key: keep}, {key: stay}, {key: elsewhere}]
+          input: {previous_turns: 2}
+    decisions:
+      - name: up
+        priority: 500
+        rules: {type: systemone, name: role, label: up}
+        modelRefs: ` + ladderRefs + `
+        retention: {move: up}
+      - name: down
+        priority: 400
+        rules: {type: systemone, name: role, label: down}
+        modelRefs: ` + ladderRefs + `
+        retention: {move: down}
+      - name: keep
+        priority: 300
+        rules: {type: systemone, name: role, label: keep}
+        modelRefs: ` + ladderRefs + `
+        retention: {move: keep}
+      - name: stay
+        priority: 250
+        rules: {type: systemone, name: role, label: stay}
+        modelRefs: [{model: small}, {model: top}]
+        retention: {keep_current_model: true}
+      - name: start
+        priority: 200
+        rules: {type: systemone, name: role, label: start}
+        modelRefs: [{model: mid-b}]
+      - name: elsewhere
+        priority: 150
+        rules: {type: systemone, name: role, label: elsewhere}
+        modelRefs: [{model: elsewhere}]
+      - name: catch_all
+        priority: 100
+        rules:
+          operator: OR
+          conditions:
+            - {type: systemone, name: role, label: up}
+            - {type: systemone, name: role, label: down}
+            - {type: systemone, name: role, label: keep}
+        modelRefs: [{model: small}]
+global:
+  router:
+    learning:
+      enabled: true
+      adaptation: {enabled: false}
+      protection: ` + protection + `
+`
+}
+
+// ladderSession is a conversation of instructions, each routed as live
+// routing does with the answer before it in the history.
+type ladderSession struct {
+	t        *testing.T
+	router   *OpenAIRouter
+	messages []map[string]any
+}
+
+func (s *ladderSession) instruct(text string) agentTurn {
+	s.t.Helper()
+	if len(s.messages) > 0 {
+		s.messages = append(s.messages, agentAssistantText("Done."))
+	}
+	s.messages = append(s.messages, agentUserText(text))
+	return routeAgentTurn(s.t, s.router, "s1", s.messages)
+}
+
+func eligibleModels(ctx *RequestContext) []string {
+	models := make([]string, len(ctx.VSREligibleModelRefs))
+	for index, ref := range ctx.VSREligibleModelRefs {
+		models[index] = ref.Model
+	}
+	return models
+}
+
+// moveReason is why the ladder's up decision does not apply to a request of
+// ctx's session as the session stands.
+func moveReason(router *OpenAIRouter, ctx *RequestContext) string {
+	held, holding := router.protectionHeldCandidate(ctx)
+	_, reason := router.planRetentionMove(ctx, &router.Config.Decisions[0], held, holding, ctx.VSRConversationFacts)
+	return reason
+}
+
+func retentionTraceOf(t *testing.T, ctx *RequestContext) string {
+	t.Helper()
+	ctx.Headers[headers.VSRDebug] = "true"
+	return traceMembersOf(t, responseTrace(ctx))[headers.TraceRetention]
+}
+
+// A move routes from the model the conversation holds, a rung at a time:
+// to the first model of the next rung up or down, with only that rung's
+// other models as its failover, or the nearest rungs' for a model alone on
+// its rung, and stays on the held model at the ladder's ends. Each
+// instruction asks the decision model once.
+func TestRetentionMoveClimbsTheLadderFromTheHeldModel(t *testing.T) {
+	router, decider := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"),
+		"start", "keep", "up", "up", "down", "down", "down")
+	session := &ladderSession{t: t, router: router}
+	if turn := session.instruct("Plan the cache migration."); turn.model != "mid-b" {
+		t.Fatalf("start routes to %s", turn.model)
+	}
+	for index, step := range []struct {
+		decision, model string
+		failover        []string
+		action          routerLearningAction
+	}{
+		{"keep", "mid-b", []string{"mid-b", "mid-a"}, routerLearningActionHoldCurrent},
+		{"up", "top", []string{"top", "mid-a", "mid-b"}, routerLearningActionMoveUp},
+		{"up", "top", []string{"top", "mid-a", "mid-b"}, routerLearningActionHoldCurrent},
+		{"down", "mid-a", []string{"mid-a", "mid-b"}, routerLearningActionMoveDown},
+		{"down", "small", []string{"small", "mid-a", "mid-b"}, routerLearningActionMoveDown},
+		{"down", "small", []string{"small", "mid-a", "mid-b"}, routerLearningActionHoldCurrent},
+	} {
+		turn := session.instruct("Go on.")
+		if turn.decision != step.decision || turn.model != step.model || !slices.Equal(eligibleModels(turn.ctx), step.failover) {
+			t.Fatalf("move %d: %s on %s with failover %v, want %s on %s with failover %v",
+				index+1, turn.decision, turn.model, eligibleModels(turn.ctx), step.decision, step.model, step.failover)
+		}
+		policy, _ := turn.ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+		if policy.Action != step.action || policy.Reason != protectionReasonRetentionMove ||
+			turn.ctx.VSRSelectionMethod != selectionMethodRetentionMove {
+			t.Fatalf("move %d: protection %s/%s by %s, want %s/%s", index+1, policy.Action, policy.Reason,
+				turn.ctx.VSRSelectionMethod, step.action, protectionReasonRetentionMove)
+		}
+		if decider.calls() != index+2 {
+			t.Fatalf("move %d after %d decision calls, want %d", index+1, decider.calls(), index+2)
+		}
+	}
+}
+
+// A model a ladder holds is the same model on a decision without rungs: a
+// decision that keeps the current model keeps it.
+func TestAModelHeldFromALadderIsKeptByAnotherDecision(t *testing.T) {
+	router, _ := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"), "start", "up", "stay")
+	session := &ladderSession{t: t, router: router}
+	session.instruct("Plan the cache migration.")
+	if turn := session.instruct("That plan is wrong."); turn.model != "top" {
+		t.Fatalf("up routes to %s", turn.model)
+	}
+	turn := session.instruct("Looks good, continue.")
+	policy, _ := turn.ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+	if turn.decision != "stay" || turn.model != "top" || policy.Reason != protectionReasonKeepCurrentModel {
+		t.Fatalf("keep_current_model after a move: %s on %s (%s/%s), want stay on top", turn.decision, turn.model, policy.Action, policy.Reason)
+	}
+}
+
+// The trace reports a move as protection's action and the decision's move
+// in its retention member.
+func TestRetentionMoveIsTraced(t *testing.T) {
+	router, _ := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"), "start", "up")
+	session := &ladderSession{t: t, router: router}
+	session.instruct("Plan the cache migration.")
+	turn := session.instruct("That plan is wrong.")
+	if want := "(protection;action=move_up;scope=conversation;reason=retention_move)"; learningTraceOf(t, turn.ctx) != want {
+		t.Fatalf("x-vsr-trace learning = %s, want %s", learningTraceOf(t, turn.ctx), want)
+	}
+	if got := retentionTraceOf(t, turn.ctx); got != "?1;move=up" {
+		t.Fatalf("x-vsr-trace retention = %s, want ?1;move=up", got)
+	}
+	replay := buildReplayLearningDiagnostics(turn.ctx)
+	if replay == nil || replay.Protection == nil || replay.Protection.Action != "move_up" || replay.Protection.Reason != protectionReasonRetentionMove {
+		t.Fatalf("Replay must record the move: %+v", replay)
+	}
+}
+
+// With nothing held, or a held model the ladder does not list, a move does
+// not apply: the next decision the same answer matches routes the request,
+// with no other decision call.
+func TestRetentionMoveNeedsAHeldModelOnTheLadder(t *testing.T) {
+	router, decider := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"), "up")
+	turn := routeAgentTurn(t, router, "s1", []map[string]any{agentUserText("Try harder.")})
+	if turn.decision != "catch_all" || turn.model != "small" || decider.calls() != 1 {
+		t.Fatalf("nothing held: %s on %s after %d calls, want catch_all on small after 1", turn.decision, turn.model, decider.calls())
+	}
+	turn.ctx.Headers["x-vsr-session-id"] = "unseen"
+	if reason := moveReason(router, turn.ctx); reason != "nothing_held" {
+		t.Fatalf("nothing held: reason %q", reason)
+	}
+
+	router, decider = agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"), "elsewhere", "up")
+	session := &ladderSession{t: t, router: router}
+	elsewhere := session.instruct("Summarize the log.")
+	if reason := moveReason(router, elsewhere.ctx); reason != "held_model_off_ladder" {
+		t.Fatalf("held off the ladder: reason %q", reason)
+	}
+	turn = session.instruct("Try harder.")
+	if turn.decision != "catch_all" || turn.model != "small" || decider.calls() != 2 {
+		t.Fatalf("held off the ladder: %s on %s after %d calls, want catch_all on small after 2", turn.decision, turn.model, decider.calls())
+	}
+
+	router, _ = agentSessionRouter(t, ladderConfig("{enabled: false}"), "start", "up")
+	session = &ladderSession{t: t, router: router}
+	session.instruct("Plan the cache migration.")
+	if turn := session.instruct("Try harder."); turn.decision != "catch_all" {
+		t.Fatalf("protection off holds nothing: %s on %s", turn.decision, turn.model)
+	}
+}
+
+// A move up or down never leaves the held model inside an active tool loop;
+// a keep does not leave it, so it applies.
+func TestRetentionMoveAcrossAToolLoop(t *testing.T) {
+	router, _ := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"), "start", "up", "keep")
+	session := &ladderSession{t: t, router: router}
+	session.instruct("Plan the cache migration.")
+	loop := append(slices.Clone(session.messages), agentToolCall("r1", "Read"), agentToolResult("r1", "package cache"))
+	if turn := routeAgentTurn(t, router, "s1", loop); turn.decision == "up" || turn.model == "top" {
+		t.Fatalf("a tool turn moved up to %s by %s", turn.model, turn.decision)
+	}
+	router, _ = agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"), "start", "keep")
+	session = &ladderSession{t: t, router: router}
+	session.instruct("Plan the cache migration.")
+	loop = append(slices.Clone(session.messages), agentToolCall("r1", "Read"), agentToolResult("r1", "package cache"))
+	if turn := routeAgentTurn(t, router, "s1", loop); turn.decision != "keep" || turn.model != "mid-b" {
+		t.Fatalf("a tool turn's keep: %s on %s, want keep on mid-b", turn.decision, turn.model)
+	}
+}
+
+// A move up or down does not apply to a request that continues provider
+// state only the held model reads.
+func TestRetentionMoveKeepsProviderStateOnTheHeldModel(t *testing.T) {
+	router, _ := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"), "start")
+	session := &ladderSession{t: t, router: router}
+	first := session.instruct("Plan the cache migration.")
+	up := &router.Config.Decisions[0]
+	if up.Name != "up" {
+		t.Fatalf("first decision is %s", up.Name)
+	}
+	ctx := first.ctx
+	ctx.PreviousResponseID = "resp_1"
+	held, holding := router.protectionHeldCandidate(ctx)
+	if !holding || held.Model != "mid-b" {
+		t.Fatalf("held %+v, %v", held, holding)
+	}
+	if _, reason := router.planRetentionMove(ctx, up, held, holding, ctx.VSRConversationFacts); reason != "provider_state" {
+		t.Fatalf("a move up across provider state: reason %q", reason)
+	}
+	keep := &router.Config.Decisions[2]
+	if move, reason := router.planRetentionMove(ctx, keep, held, holding, ctx.VSRConversationFacts); reason != "" || move.rung[0].Model != "mid-b" {
+		t.Fatalf("a keep stays with the provider state: %+v, %q", move, reason)
+	}
+}
+
+// A move whose target rung cannot serve the request does not apply.
+func TestRetentionMoveNeedsARungThatServes(t *testing.T) {
+	document := strings.Replace(ladderConfig("{enabled: true, scope: conversation}"),
+		"    - name: top\n      backend_refs: [{endpoint: 127.0.0.1:8003, provider: vllm}]",
+		"    - name: top\n      context_window_size: 64\n      backend_refs: [{endpoint: 127.0.0.1:8003, provider: vllm}]", 1)
+	router, _ := agentSessionRouter(t, document, "start", "up")
+	session := &ladderSession{t: t, router: router}
+	session.instruct("Plan the cache migration.")
+	turn := session.instruct("That is wrong, here is the log:\n" + strings.Repeat("read miss on key cache:42\n", 40))
+	if turn.decision != "catch_all" || turn.model != "small" {
+		t.Fatalf("a top rung too small for the request: %s on %s, want catch_all on small", turn.decision, turn.model)
+	}
+}
+
+// ladderTarget moves one distinct rung at a time and stays at the ends.
+func TestLadderTargetMovesOneRungAtATime(t *testing.T) {
+	refs := []config.ModelRef{{Model: "a", Rung: 0}, {Model: "b", Rung: 3}, {Model: "c", Rung: 3}, {Model: "d", Rung: 7}}
+	for _, tc := range []struct {
+		from int
+		move string
+		want int
+	}{
+		{0, config.RetentionMoveUp, 3},
+		{3, config.RetentionMoveUp, 7},
+		{7, config.RetentionMoveUp, 7},
+		{7, config.RetentionMoveDown, 3},
+		{3, config.RetentionMoveDown, 0},
+		{0, config.RetentionMoveDown, 0},
+		{3, config.RetentionMoveKeep, 3},
+	} {
+		if got := ladderTarget(refs, tc.from, tc.move); got != tc.want {
+			t.Fatalf("%s from %d = %d, want %d", tc.move, tc.from, got, tc.want)
+		}
+	}
+}
