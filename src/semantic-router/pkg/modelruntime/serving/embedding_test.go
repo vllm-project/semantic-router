@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -355,5 +357,59 @@ func TestRemoteEmbeddingBatchesAndCaches(t *testing.T) {
 	defer mu.Unlock()
 	if len(requests) != 2 || len(requests[1]) != 2 || provider.Dimension() != 3 {
 		t.Fatalf("endpoint requests %v (warmup, then one batch of distinct texts)", requests)
+	}
+}
+
+func TestRemoteEmbeddingBatchIndexes(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		calls.Add(1)
+		var response string
+		switch {
+		case len(body.Input) == 1:
+			response = `{"data":[{"index":0,"embedding":[1,1,1]}]}`
+		case slices.Equal(body.Input, []string{"x", "yy"}):
+			response = `{"data":[{"index":1,"embedding":[2,1,1]},{"index":0,"embedding":[1,1,1]}]}`
+		case slices.Equal(body.Input, []string{"p", "qq"}):
+			response = `{"data":[{"index":0,"embedding":[1,1,1]},{"index":0,"embedding":[2,1,1]}]}`
+		default:
+			http.Error(w, "unexpected batch", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(response))
+	}))
+	defer server.Close()
+
+	ctx := t.Context()
+	spec := embeddingSpec("embedding:remote")
+	spec.Deployment = config.ModelDeployment{Provider: "http"}
+	cfg := embedding.OpenAICompatibleConfig{BaseURL: server.URL, Model: t.Name()}
+	provider, err := New(nil, nil).RemoteEmbedding(ctx, spec, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+
+	vectors, err := provider.EmbedBatch(ctx, []string{"x", "yy", "x"})
+	want := [][]float32{{1, 1, 1}, {2, 1, 1}, {1, 1, 1}}
+	if err != nil || !slices.EqualFunc(vectors, want, slices.Equal[[]float32]) {
+		t.Errorf("EmbedBatch() = %v, %v; want %v", vectors, err, want)
+	} else if cached, cacheErr := provider.Embed(ctx, "yy"); cacheErr != nil || !slices.Equal(cached, want[1]) {
+		t.Errorf("cached Embed() = %v, %v; want %v", cached, cacheErr, want[1])
+	}
+	vectors, err = provider.EmbedBatch(ctx, []string{"p", "qq", "p"})
+	if err == nil || !strings.Contains(err.Error(), "duplicate embedding index 0") || vectors != nil {
+		t.Errorf("EmbedBatch() = %v, %v; want nil vectors and duplicate embedding index 0", vectors, err)
+	}
+	if got := calls.Load(); got != 3 {
+		t.Errorf("got %d requests, want one warmup and two batches", got)
 	}
 }
