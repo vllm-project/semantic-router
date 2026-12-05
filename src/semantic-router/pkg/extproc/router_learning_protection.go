@@ -202,11 +202,15 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 			return rescue, nil
 		}
 	}
-	if !input.ctx.movesStep() {
-		if protected, ok := heldModelProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity, release.honored, retentionKeepsCurrentModel(input.ctx)); ok {
-			attachRejectedRescue(protected, rescue.selectionResult)
-			return r.protectionDecisionFromResult(input, learningCtx, protected, preflight, proposal), nil
-		}
+	if input.ctx.movesStep() {
+		// A retention move is protection's own action: it routes to the step it
+		// names, which the switch guard never prices against the current
+		// model's cache, so "another approach" leaves a model with a warm cache.
+		return r.protectionDecisionFromResult(input, learningCtx, baseResult, preflight, proposal), nil
+	}
+	if protected, ok := heldModelProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity, release.honored, retentionKeepsCurrentModel(input.ctx)); ok {
+		attachRejectedRescue(protected, rescue.selectionResult)
+		return r.protectionDecisionFromResult(input, learningCtx, protected, preflight, proposal), nil
 	}
 
 	result, err := r.selectProtectionResultForContext(selectionRequestContext(input.ctx), preflight.config, baseResult, learningCtx, input.ctx)
