@@ -296,3 +296,49 @@ test('CLI supports --help and returns exit code 2 for unknown flags', () => {
   assert.equal(badRun.status, 2)
   assert.match(badRun.stderr, /^Usage: node website\/scripts\/check-doc-links\.mjs \[--fix\]/)
 })
+
+test('handles Unicode line separators, YAML comments, heading ref-defs, strict titles, unlisted assets, encoded cross-locale links, and route priority', () => {
+  const mixedText = [
+    'Before\u2028Line\u2029End\rSplit',
+    '# Heading',
+    '[ref]: ./after-heading',
+    'Valid [Quoted](./ok "T") [Single](./ok \'T\') [Paren](./ok (T)) and literal [Bad](./target invalid-title).',
+  ].join('\n')
+  assert.deepEqual(
+    findDocLinksInText(mixedText).map(link => link.url),
+    ['./after-heading', './ok', './ok', './ok'],
+  )
+
+  const root = mkdtempSync(join(tmpdir(), 'doc-links-hardening-'))
+  writeDoc(root, 'website/docs/a/c.md', '# Sibling C in A\n')
+  writeDoc(root, 'website/docs/other/target.md', '---\nslug: /x/c # trailing comment\n---\n\n# Route C\n')
+  writeDoc(root, 'website/docs/other/d.md', '---\nslug: \'/x/d\' # quoted comment\n---\n\n# Route D\n')
+  writeDoc(
+    root,
+    'website/docs/a/b.md',
+    '---\nslug: /x/b\n---\n\nSee [C](./c), [D](./d), [Vid](./clip.mp4), and [NoVid](./missing.mp4).\n',
+  )
+  writeDoc(root, 'website/docs/a/clip.mp4', 'video-bytes\n')
+  writeDoc(root, 'website/docs/api/my doc.md', '# My Doc\n')
+  writeDoc(
+    root,
+    'website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/api/router.md',
+    'See [My Doc](./my%20doc.md).\n',
+  )
+
+  const result = checkDocLinks({ repoRoot: root, fix: true })
+  assert.equal(result.rewrittenCount, 3)
+  assert.equal(result.unresolved.length, 1)
+  assert.equal(result.unresolved[0].url, './missing.mp4')
+  assert.equal(
+    readFileSync(join(root, 'website/docs/a/b.md'), 'utf8'),
+    '---\nslug: /x/b\n---\n\nSee [C](../other/target.md), [D](../other/d.md), [Vid](./clip.mp4), and [NoVid](./missing.mp4).\n',
+  )
+  assert.equal(
+    readFileSync(
+      join(root, 'website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/api/router.md'),
+      'utf8',
+    ),
+    'See [My Doc](api/my%20doc.md).\n',
+  )
+})
