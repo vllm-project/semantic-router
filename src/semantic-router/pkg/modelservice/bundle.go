@@ -130,6 +130,7 @@ type remoteTarget interface {
 type decisionCall struct {
 	request    Request
 	cache      *resultCache
+	cacheHit   bool
 	deployment string
 	response   Response
 }
