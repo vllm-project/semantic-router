@@ -102,8 +102,13 @@ func addRoutingTrace(trace *headers.Trace, ctx *RequestContext) {
 	if ctx.RoutingLatency > 0 {
 		trace.Set(headers.TraceRoutingLatencyMs, headers.Decimal(float64(ctx.RoutingLatency)/float64(time.Millisecond)))
 	}
-	if record := ctx.FallbackRecord; record != nil && record.FinalStatus == "succeeded" && len(record.Attempts) > 1 {
-		trace.Set(headers.TraceFallbackAttempts, headers.Integer(int64(len(record.Attempts))))
+	if failed := fallbackFailures(ctx); len(failed) > 0 {
+		trace.Set(headers.TraceFallbackAttempts, headers.Integer(int64(len(failed)+1)))
+		from := make([]headers.Item, 0, len(failed))
+		for _, attempt := range failed {
+			from = append(from, fallbackFailureItem(headers.String(attempt.Model), attempt))
+		}
+		trace.Set(headers.TraceFallbackFrom, headers.List(from...))
 	}
 	if policies := ctx.VSRDecisionDiagnostics.AppliedUnknownPolicies; len(policies) > 0 {
 		decisions := make([]headers.Item, 0, len(policies))
@@ -242,6 +247,9 @@ func retentionTrace(retention *config.DecisionRetention) *headers.Item {
 	}
 	if retention.PreferPrefixRetention != nil {
 		item, set = item.With("prefer_prefix", headers.Boolean(*retention.PreferPrefixRetention)), true
+	}
+	if retention.Move != "" {
+		item, set = item.With("move", headers.Token(retention.Move)), true
 	}
 	if !set {
 		return nil

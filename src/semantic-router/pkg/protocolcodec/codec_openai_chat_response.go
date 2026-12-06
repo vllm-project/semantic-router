@@ -319,6 +319,7 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 		usage.OutputReasoning, usage.OutputOther = splitOutputUsage(
 			wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, llmprotocol.UsageDerived)
 	}
+	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
 }
 
@@ -443,7 +444,10 @@ func encodeChatUsage(usage llmprotocol.Usage) *chatUsageWire {
 	if total == 0 {
 		total = prompt + completion
 	}
-	wire := &chatUsageWire{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total}
+	wire := &chatUsageWire{
+		PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total,
+		TotalCost: llmprotocol.ProviderBilledCost(usage.BilledCost),
+	}
 	if usage.InputCacheRead.Value != nil || usage.InputCacheWrite.Value != nil {
 		wire.PromptTokensDetails = &chatPromptTokensDetailsWire{
 			CachedTokens: usage.InputCacheRead.Value, CacheWriteTokens: usage.InputCacheWrite.Value,

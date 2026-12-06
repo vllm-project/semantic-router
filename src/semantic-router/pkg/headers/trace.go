@@ -18,6 +18,7 @@ const (
 	TraceAlgorithm                = "algorithm"
 	TraceRoutingLatencyMs         = "routing_latency_ms"
 	TraceFallbackAttempts         = "fallback_attempts"
+	TraceFallbackFrom             = "fallback_from"
 	TraceOnUnknown                = "on_unknown"
 	TraceClientProtocol           = "client_protocol"
 	TraceUpstreamProtocol         = "upstream_protocol"
@@ -63,6 +64,7 @@ var traceMembers = []TraceMember{
 	{TraceAlgorithm, "routing", "Selector or executor that chose the model after the decision matched, such as `static`."},
 	{TraceRoutingLatencyMs, "routing", "Time spent choosing the model, in milliseconds."},
 	{TraceFallbackAttempts, "fallback", "Attempts cross-model fallback made, the primary included, when a fallback candidate served the response."},
+	{TraceFallbackFrom, "fallback", "The models that failed before the fallback candidate that served the response, in order, each with its HTTP `status`."},
 	{TraceOnUnknown, "routing", "Decisions whose unknown result `rules.on_unknown` resolved, each with its `policy`."},
 	{TraceClientProtocol, "protocol", "Client wire protocol, such as `anthropic`."},
 	{TraceUpstreamProtocol, "protocol", "Provider wire protocol, such as `openai`."},
@@ -77,7 +79,7 @@ var traceMembers = []TraceMember{
 	{TraceModality, "routing", "Output kinds of the selected decision's output contract, such as `(image)` or `(text image)`; omitted for a decision that declares none."},
 	{TraceSystemPrompt, "system_prompt", "Present when a `system_prompt` plugin injected text into the request."},
 	{TraceCacheSimilarity, "response_cache", "Similarity score of the response-cache lookup."},
-	{TraceRetention, "retention", "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model` and `prefer_prefix` it sets."},
+	{TraceRetention, "retention", "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets."},
 	{TracePromptCache, "prompt_cache", "Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts."},
 	{TraceTools, "tools", "Outcome of the `tools` plugin's selection, with its `candidates`, `kept` and `latency_ms`."},
 	{TraceResponseGuard, "response_guard", "Outcome of the selected decision's `response_guard`, such as `blocked`, with `buffered` when the Router held a streamed answer until the guard read it."},

@@ -43,6 +43,10 @@ type Plan struct {
 	Call     *Call
 	Budget   Budget
 	Evidence Evidence
+	// EarlyHints are the routing facts a session reports once it has routed
+	// the request, for a gateway to send before the upstream call; empty when
+	// the client did not ask.
+	EarlyHints Header
 
 	session Session
 	finish  sync.Once
@@ -66,6 +70,12 @@ type Call struct {
 	// retries. A zero deadline leaves the call's existing timeouts in effect.
 	// The accepted response body keeps its own timeouts.
 	ResponseStartDeadline time.Time
+	// Started, when set, reports whether the first bytes of a streamed
+	// response carry the start of the answer. The call's first-byte timeout
+	// runs until they do, so a stream that opens with chunks that carry
+	// nothing yet, such as a role, and then stalls can still be retried or
+	// fall back. Without it the first byte counts.
+	Started func(head []byte) bool
 }
 
 // Budget bounds the work for one request.
@@ -203,6 +213,12 @@ func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 			if override := reliabilitySession.Reliability(); override != nil {
 				plan.Call.Reliability = []*Reliability{override}
 			}
+		}
+		if startSession, ok := session.(ResponseStartSession); ok {
+			plan.Call.Started = startSession.ResponseStarted()
+		}
+		if hintsSession, ok := session.(EarlyHintsSession); ok {
+			plan.EarlyHints = hintsSession.EarlyHints()
 		}
 	}
 	return plan, nil

@@ -95,6 +95,10 @@ const (
 	// global.router.headers.debug allows.
 	VSRDebug = "x-vsr-debug"
 
+	// VSREarlyHints asks the native gateway to send the routing decision as a
+	// 103 Early Hints response before it calls the provider.
+	VSREarlyHints = "x-vsr-early-hints"
+
 	// VSRProtectionRelease asks router-learning protection for a fresh
 	// decision on the request's protection key. Any non-empty value requests
 	// it; global.router.learning.protection.release.header can rename it.
@@ -161,12 +165,18 @@ const (
 	// replay record.
 	VSRWarnings = "x-vsr-warnings"
 
-	// VSRCost is the response's usage priced with the served model's configured
-	// pricing. Buffered responses only; omitted when the model has no pricing.
+	// VSRCost is the response's cost: the provider's own charge when its
+	// usage reports one, else the usage priced with the served model's
+	// configured pricing. Buffered responses only; omitted when neither is
+	// known.
 	VSRCost = "x-vsr-cost"
 
 	// VSRCostCurrency is the currency of VSRCost. Example: "USD"
 	VSRCostCurrency = "x-vsr-cost-currency"
+
+	// VSRCostSource says where VSRCost came from: billed, the provider's
+	// charge, or priced, the usage at the model's pricing.
+	VSRCostSource = "x-vsr-cost-source"
 
 	// VSRBudgetRemaining is what the tightest spend budget the request
 	// belongs to has left, in global.services.budgets.currency: after the
@@ -196,9 +206,10 @@ const (
 // a forward that rules unread on an overloaded decision runtime decide; a
 // response_guard rule over a hallucination signal (unverified_factual when
 // the answer could not be checked), over a response-stage jailbreak signal,
-// or over any other signal; a protocol translation loss, with its action,
-// reason and field; and the marker of warnings left out to keep the header
-// bounded, with their count.
+// or over any other signal; a model that failed before the fallback candidate
+// that answered, with its model and HTTP status; a protocol translation loss,
+// with its action, reason and field; and the marker of warnings left out to
+// keep the header bounded, with their count.
 const (
 	WarningScanPartial       = "scan_partial"
 	WarningGuardOverloaded   = "guard_overloaded"
@@ -206,6 +217,7 @@ const (
 	WarningUnverifiedFactual = "unverified_factual"
 	WarningJailbreak         = "response_jailbreak"
 	WarningGuard             = "response_guard"
+	WarningFallback          = "fallback"
 	WarningProtocol          = "protocol"
 	WarningTruncated         = "truncated"
 )
@@ -218,8 +230,8 @@ type WarningCode struct {
 }
 
 // WarningCodes lists the codes of x-vsr-warnings: the request's scan
-// warning, the response_guard codes, then the protocol and truncation
-// members.
+// warning, the response_guard codes, the fallback members, then the protocol
+// and truncation members.
 func WarningCodes() []WarningCode { return slices.Clone(warningCodes) }
 
 var warningCodes = []WarningCode{
@@ -228,6 +240,7 @@ var warningCodes = []WarningCode{
 	{WarningUnverifiedFactual, "The answer was factual, but a `hallucination` rule had no context to check it against."},
 	{WarningJailbreak, "A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer."},
 	{WarningGuard, "A `response_guard` rule over any other signal flagged the answer."},
+	{WarningFallback, "A model failed before the fallback candidate that answered, with its `model` and HTTP `status`."},
 	{WarningProtocol, "Protocol translation changed or dropped part of the request, with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},
 }

@@ -49,12 +49,14 @@ type CanonicalProviderModel struct {
 	Schema           string            `yaml:"schema,omitempty"`
 	ExternalModelIDs map[string]string `yaml:"external_model_ids,omitempty"`
 	// UnsupportedCapabilities lists the request capabilities the model's
-	// backends lack: sampling_min_p or sampling_logit_bias, both of which a
-	// vLLM backend that runs speculative decoding rejects, and developer_role,
-	// which DeepSeek V4 drops without tools when it thinks. The Router sends
-	// this model requests without those sampling fields and with developer
-	// messages as system messages, and reports each change in x-vsr-warnings;
-	// other models still receive them.
+	// backends lack: optional sampling controls (sampling_seed,
+	// sampling_top_k, sampling_penalties, repetition_penalty, sampling_min_p
+	// or sampling_logit_bias; a vLLM backend that runs speculative decoding
+	// rejects the last two), and developer_role, which DeepSeek V4 drops
+	// without tools when it thinks. The Router sends this model requests
+	// without those sampling fields and with developer messages as system
+	// messages, and reports each change in x-vsr-warnings; other models still
+	// receive them.
 	UnsupportedCapabilities []string `yaml:"unsupported_capabilities,omitempty"`
 	// Tokenizer counts the model's prompts for the context window check: a
 	// Hugging Face repo id ([org/]name[@revision]), whose tokenizer.json the
@@ -120,8 +122,10 @@ type ProviderReliability struct {
 	IdleTimeout string `yaml:"idle_timeout,omitempty"`
 	// PerTryTimeout bounds each attempt until its response starts.
 	PerTryTimeout string `yaml:"per_try_timeout,omitempty"`
-	// FirstByteTimeout bounds the wait for the first response body byte, so a
-	// stalled stream can still be retried. Only the native gateway honors it.
+	// FirstByteTimeout bounds the wait for the response to start, so a stalled
+	// stream can still be retried or fall back: the first body byte, or in a
+	// stream the Router reads, the first text, reasoning or tool call. Only the
+	// native gateway honors it.
 	FirstByteTimeout string `yaml:"first_byte_timeout,omitempty"`
 	// RetriableStatusCodes are retried when retry_on includes
 	// retriable-status-codes.

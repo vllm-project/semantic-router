@@ -12,7 +12,7 @@ import (
 // decision, such as a rate limit. A request answered before routing has no
 // route to record.
 func (r *OpenAIRouter) openRoutedRouterReplay(ctx *RequestContext) {
-	if ctx == nil || ctx.VSRSelectedDecision == nil && ctx.VSRSelectedModel == "" {
+	if ctx == nil || ctx.refusedBeforeRouting || ctx.VSRSelectedDecision == nil && ctx.VSRSelectedModel == "" {
 		return
 	}
 	decisionName := ctx.VSRSelectedDecisionName
