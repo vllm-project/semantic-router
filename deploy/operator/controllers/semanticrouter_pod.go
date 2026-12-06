@@ -158,17 +158,24 @@ func (r *SemanticRouterReconciler) buildSemanticRouterContainer(sr *vllmv1alpha1
 		traffic = corev1.ContainerPort{Name: DefaultListenerName, ContainerPort: DefaultListenerPort, Protocol: corev1.ProtocolTCP}
 	}
 
+	// Generated flags precede spec.args, which may override them (#7822): the
+	// declared metrics target reaches the Router's listener, and an explicit
+	// -metrics-port in spec.args keeps the last word.
+	args := routerGatewayArgs(gatewayMode)
+	args = append(args, routerMetricsArgs(sr)...)
+	args = append(args, sr.Spec.Args...)
+
 	return corev1.Container{
 		Name:            "semantic-router",
 		Image:           semanticRouterImage(sr),
 		ImagePullPolicy: pullPolicy,
-		Args:            append(routerGatewayArgs(gatewayMode), sr.Spec.Args...),
+		Args:            args,
 		SecurityContext: r.getContainerSecurityContext(sr),
 		Ports: []corev1.ContainerPort{
 			traffic,
 			{
 				Name:          "metrics",
-				ContainerPort: DefaultMetricsPort,
+				ContainerPort: effectiveMetricsPort(sr),
 				Protocol:      corev1.ProtocolTCP,
 			},
 			{
