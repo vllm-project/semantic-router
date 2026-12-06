@@ -291,6 +291,15 @@ func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found 
 }
 
 func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
+	// Refuse a port the Router could not serve before touching the
+	// Deployment, so the running Pods keep serving until the spec is fixed.
+	// A spec change triggers the next reconcile, so there is nothing to retry.
+	portErr := validateRouterPorts(sr, gatewayMode)
+	updateRouterPortCondition(sr, portErr)
+	if portErr != nil {
+		log.FromContext(ctx).Info("Not updating the Deployment", "reason", portErr.Error())
+		return nil
+	}
 	deployment := r.generateDeployment(sr, gatewayMode)
 	hpaEnabled := sr.Spec.Autoscaling.Enabled != nil && *sr.Spec.Autoscaling.Enabled
 	if err := r.annotateDeploymentConfig(ctx, sr, deployment); err != nil {
@@ -809,6 +818,7 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
 			}
 		}
+		reportRefusedRollout(sr)
 
 		return r.Status().Patch(ctx, sr, client.MergeFrom(baseSR))
 	})

@@ -74,10 +74,13 @@ func (r *SemanticRouterReconciler) generateService(sr *vllmv1alpha1.SemanticRout
 		serviceType = sr.Spec.Service.Type
 	}
 
+	// The named target resolves to each Pod's own grpc container port, which
+	// follows the port the Router serves ext_proc on, so old and new Pods both
+	// keep receiving traffic while a port change rolls out.
 	traffic := corev1.ServicePort{
 		Name:       "grpc",
 		Port:       servicePortOrDefault(sr.Spec.Service.GRPC.Port, DefaultGRPCPort),
-		TargetPort: intstr.FromInt32(servicePortOrDefault(sr.Spec.Service.GRPC.TargetPort, DefaultGRPCPort)),
+		TargetPort: intstr.FromString("grpc"),
 		Protocol:   corev1.ProtocolTCP,
 	}
 	if gatewayMode == GatewayModeStandalone {
