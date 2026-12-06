@@ -24,6 +24,7 @@ from cli.consts import (
     VLLM_SR_CONTAINER_IMAGE_ROCM,
 )
 from cli.recipe_package import literal_credential_paths
+from cli.recipe_topology_contract import MANAGEMENT_CREDENTIAL_ENV
 from cli.runtime_env_names import runtime_env_name_is_allowed
 from cli.utils import get_logger, load_config
 
@@ -379,8 +380,10 @@ def _translate_env_vars(
     """Map non-sensitive env vars into ``env:`` and wire a secret via ``envFromSecrets:``."""
     from cli.commands.runtime_support import sensitive_env_names  # noqa: PLC0415
 
-    sensitive_names = sensitive_env_names(config_file) | _environment_reference_names(
-        values
+    sensitive_names = (
+        sensitive_env_names(config_file)
+        | _environment_reference_names(values)
+        | {MANAGEMENT_CREDENTIAL_ENV}
     )
     env_list = _validated_env_entries(values.get("env", []), "env", sensitive_names)
     extra_env = _validated_env_entries(
