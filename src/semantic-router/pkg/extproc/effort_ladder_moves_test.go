@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // effortLadderRefs is a ladder of (model, effort) steps: Haiku, Sonnet
@@ -665,4 +667,37 @@ func TestNextModelOnALadderOfOneModelKeepsTheStep(t *testing.T) {
 			{"sonnet", "medium", headers.LadderMoveEnd, 0},
 			{"sonnet", "high", headers.LadderMoveEffortUp, 0},
 		})
+}
+
+// A move routes to the step it names even when the session's current model
+// holds a warm prompt cache that the switch guard says a switch would not
+// recover: "another approach" from sonnet@high takes opus@medium, not
+// sonnet@high, which opus@medium's rung lists as its failover.
+func TestAMoveIsNotHeldBackByTheCurrentModelsCache(t *testing.T) {
+	yaml := effortMovesConfig(effortLadderRefs)
+	priced := func(model, price string) {
+		old := "    - name: " + model + "\n      api_format: messages\n"
+		require.Contains(t, yaml, old)
+		yaml = strings.Replace(yaml, old, old+"      pricing: {currency: USD, prompt_per_1m: "+price+", cached_input_per_1m: 0.3, cache_write_per_1m: 3.75, completion_per_1m: 15}\n", 1)
+	}
+	priced("sonnet", "3")
+	priced("opus", "2.7")
+	yaml = strings.Replace(yaml, "protection: {enabled: true, scope: conversation, hold_decision_on_tool_turns: true}",
+		"protection: {enabled: true, scope: conversation, hold_decision_on_tool_turns: true, tuning: {min_turns_before_switch: 0, switch_margin: 0, stability_weight: 0}}", 1)
+	router, _ := agentSessionRouter(t, yaml, "start", "deeper", "different")
+	session := &ladderSession{t: t, router: router}
+	session.instruct("Plan it.")
+	first := session.instruct("Think it through.")
+	require.Equal(t, effortStep{"sonnet", "high", headers.LadderMoveEffortUp, 0}, stepOf(t, router, first))
+	identity, ok := router.protectionIdentity(first.ctx, router.Config.RouterLearning.Protection)
+	require.True(t, ok)
+	sessiontelemetry.RecordSessionUsage(sessiontelemetry.SessionUsageParams{
+		SessionID: config.RoutingNamespaceKey(first.ctx.Routing.RecipeName(), identity.memoryKey), Model: "sonnet",
+		PromptTokens: 20000, CachedPromptTokens: 18000, CacheWriteTokens: 1000, CompletionTokens: 500, CacheReported: true,
+		Timestamp: time.Now(),
+	})
+	other := session.instruct("Try another approach.")
+	policy := other.ctx.VSRLearningPolicy
+	require.Equal(t, effortStep{"opus", "medium", headers.LadderMoveModelUp, 1}, stepOf(t, router, other),
+		"protection %s/%s", policy.String("action"), policy.String("reason"))
 }
