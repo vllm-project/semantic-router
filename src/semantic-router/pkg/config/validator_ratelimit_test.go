@@ -62,3 +62,13 @@ func TestRateLimitUnitDefersEnvironmentReferences(t *testing.T) {
 		t.Fatalf("%s with RATE_LIMIT_UNIT=hours: error %v, want the resolved unit refused", unit, err)
 	}
 }
+
+// Only a load that keeps references as written defers the unit. A value that
+// still reads as a reference after startup expanded the document, such as the
+// literal $HOUR that $$HOUR leaves, is refused.
+func TestRateLimitUnitRefusesAReferenceLeftAfterExpansion(t *testing.T) {
+	_, err := parseRateLimitUnitDoc("$$HOUR")
+	if err == nil || !strings.Contains(err.Error(), `unknown unit "$HOUR"`) {
+		t.Fatalf("unit $$HOUR: error %v, want the resolved unit refused", err)
+	}
+}
