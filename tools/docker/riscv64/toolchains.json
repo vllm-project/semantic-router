@@ -5,18 +5,18 @@
     "sha256": "c47a1bd1ca1fef087920c9a5d648af77a90071f5af305b6e4c426a3dea982983"
   },
   {
-    "filename": "rustc-1.90.0-riscv64gc-unknown-linux-gnu.tar.xz",
-    "url": "https://static.rust-lang.org/dist/2025-09-18/rustc-1.90.0-riscv64gc-unknown-linux-gnu.tar.xz",
-    "sha256": "11ae522969c6b18ad4b5a1ae229473de59406af7ab2e831acb43ee247a16b58d"
+    "filename": "rustc-1.94.1-riscv64gc-unknown-linux-gnu.tar.xz",
+    "url": "https://static.rust-lang.org/dist/2026-03-26/rustc-1.94.1-riscv64gc-unknown-linux-gnu.tar.xz",
+    "sha256": "99f065f9500cdca4c0a71b7e1a9e69e9695d75c8c3b627ee6313f85085909532"
   },
   {
-    "filename": "cargo-1.90.0-riscv64gc-unknown-linux-gnu.tar.xz",
-    "url": "https://static.rust-lang.org/dist/2025-09-18/cargo-1.90.0-riscv64gc-unknown-linux-gnu.tar.xz",
-    "sha256": "8a09de014f7cec749b338c6636d190a1b73fd377bab6a223eb715d3c76c49e79"
+    "filename": "cargo-1.94.1-riscv64gc-unknown-linux-gnu.tar.xz",
+    "url": "https://static.rust-lang.org/dist/2026-03-26/cargo-1.94.1-riscv64gc-unknown-linux-gnu.tar.xz",
+    "sha256": "665149c69558eda2e0d17e4b8b27877658f7a3797f84f9640e33a6623bf9f1ed"
   },
   {
-    "filename": "rust-std-1.90.0-riscv64gc-unknown-linux-gnu.tar.xz",
-    "url": "https://static.rust-lang.org/dist/2025-09-18/rust-std-1.90.0-riscv64gc-unknown-linux-gnu.tar.xz",
-    "sha256": "675dc5556d9d879101d2401b693fcf79edac8f00a49249e2e0f19cecd172ce51"
+    "filename": "rust-std-1.94.1-riscv64gc-unknown-linux-gnu.tar.xz",
+    "url": "https://static.rust-lang.org/dist/2026-03-26/rust-std-1.94.1-riscv64gc-unknown-linux-gnu.tar.xz",
+    "sha256": "8e223e480e8bb25aa8fec3bca936cb6343098b0af5b59a2c40abd5cca51aa3ab"
   }
 ]

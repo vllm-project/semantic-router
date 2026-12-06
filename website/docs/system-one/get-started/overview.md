@@ -15,11 +15,11 @@ request ask the same thing?", goes through one model and one API.
 
 ```json title="POST /v1/systemone"
 {
-  "state": {"request": "Prove that the square root of 2 is irrational."},
+  "state": "Prove that the square root of 2 is irrational.",
   "questions": {
     "math": {"type": "noul", "instructions": "Is this a mathematics request?"},
     "difficulty": {"type": "score", "instructions": "How hard is this request?",
-                   "levels": ["Easy", "Medium", "Hard"]}
+                   "criteria": ["Easy", "Medium", "Hard"]}
   }
 }
 ```
