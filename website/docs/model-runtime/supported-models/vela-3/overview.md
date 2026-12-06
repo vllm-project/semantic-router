@@ -97,7 +97,8 @@ the images in front of it.
 
 To ask it about the images in a routed request, give it a deployment and bind
 a rule that reads them to it; the default decision model keeps the built-in
-questions:
+questions. Give the rule a `timeout_ms`: without one the Router waits 1 s, less
+than the model takes to read an image on a CPU.
 
 ```yaml title="config.yaml"
 recipes:
@@ -106,6 +107,7 @@ recipes:
       systemone:
         - name: chart_request
           deployment: vision
+          timeout_ms: 30000
           question:
             type: noul
             instructions: Does the attached image show a chart or a table to read?
