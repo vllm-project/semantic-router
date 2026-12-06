@@ -240,9 +240,6 @@ def observation(args, site, runtime, calls, marks, case, cards):
             "reason": "opening request uses fields outside the native preview contract",
             "unsupported_fields": unsupported,
         }
-    blocked = fast_fit(request, fast, cards[args.fast])
-    if blocked:
-        return {"case": case, "role": "skip", "reason": blocked}
     result = preview(args, request)
     check(
         result.get("config_hash") == runtime
@@ -273,6 +270,12 @@ def observation(args, site, runtime, calls, marks, case, cards):
             "role": "skip",
             "reason": "no comparable observed reasoning score",
         }
+    blocked = fast_fit(request, fast, cards[args.fast])
+    if blocked:
+        # The fast backend is known to be ineligible for this request, so its
+        # observed score is a floor the proposed cutoff must not cross: moving
+        # it would send a case we know the fast lane cannot serve.
+        return {"case": case, "role": "protect", "reason": blocked, "score": score}
     times = [row.get("latency_s") for row in marks]
     check(
         all(type(v) in (float, int) and math.isfinite(v) and v > 0 for v in times),
@@ -304,7 +307,7 @@ def suggest(args, receipt):
     sites = [
         s
         for s in threshold_sites(recipe, args.strong, args.fast)
-        if s["signal"] == args.signal and s.get("shape") == "ordered_fallback"
+        if s["signal"] == args.signal
     ]
     check(
         len(sites) == 1,
