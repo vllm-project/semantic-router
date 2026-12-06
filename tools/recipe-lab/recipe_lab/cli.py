@@ -2349,6 +2349,18 @@ def _final_evidence_gate(result: dict) -> None:
     random_mix = random_mix if isinstance(random_mix, dict) else {}
     if not random_mix.get("evaluable"):
         reasons.append("final verdict: the same-share random baseline is not evaluable")
+    else:
+        mix_accuracy = random_mix.get("expected_accuracy")
+        candidate_metric = (result.get("metrics") or {}).get("candidate")
+        if (
+            mix_accuracy is None
+            or candidate_metric is None
+            or not candidate_metric > mix_accuracy
+        ):
+            reasons.append(
+                "final verdict: no evidence that the candidate beats the "
+                "same-share random baseline"
+            )
     strong = references.get("strong")
     strong_cost = strong.get("cost_usd") if isinstance(strong, dict) else None
     mix_cost = random_mix.get("expected_cost")

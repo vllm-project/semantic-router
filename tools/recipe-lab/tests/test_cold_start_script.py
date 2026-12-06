@@ -144,6 +144,8 @@ def test_script_has_no_private_content():
         lambda result: result["references"].pop("strong"),
         lambda result: result["references"].pop("weak"),
         lambda result: result["random_mix"].update(evaluable=False),
+        lambda result: result["random_mix"].update(expected_accuracy=0.9),
+        lambda result: result["random_mix"].pop("expected_accuracy"),
         lambda result: result["random_mix"].update(expected_cost=10.0),
     ],
 )
@@ -152,11 +154,16 @@ def test_final_pass_needs_controls_random_mix_and_all_strong_cost(mutate):
         "driver": "model_eval",
         "verdict": "PASS",
         "reasons": ["improvement 3.00% >= min 1.00%"],
+        "metrics": {"baseline": 0.5, "candidate": 0.85},
         "references": {
             "strong": {"metric": 0.9, "cost_usd": 10.0},
             "weak": {"metric": 0.5, "cost_usd": 2.0},
         },
-        "random_mix": {"evaluable": True, "expected_cost": 6.0},
+        "random_mix": {
+            "evaluable": True,
+            "expected_accuracy": 0.8,
+            "expected_cost": 6.0,
+        },
     }
     mutate(result)
     _final_evidence_gate(result)
@@ -169,11 +176,16 @@ def test_final_pass_with_complete_evidence_is_kept():
         "driver": "model_eval",
         "verdict": "PASS",
         "reasons": [],
+        "metrics": {"baseline": 0.5, "candidate": 0.85},
         "references": {
             "strong": {"metric": 0.9, "cost_usd": 10.0},
             "weak": {"metric": 0.5, "cost_usd": 2.0},
         },
-        "random_mix": {"evaluable": True, "expected_cost": 6.0},
+        "random_mix": {
+            "evaluable": True,
+            "expected_accuracy": 0.8,
+            "expected_cost": 6.0,
+        },
     }
     _final_evidence_gate(result)
     assert result["verdict"] == "PASS"

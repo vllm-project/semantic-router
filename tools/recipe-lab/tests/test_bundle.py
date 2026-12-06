@@ -368,6 +368,26 @@ def test_template_bundle_uses_bindings_without_skeleton(
     assert (out / "bindings.yaml").read_bytes() == bindings.read_bytes()
 
 
+def test_bundle_refuses_config_changed_during_validation(tmp_path, monkeypatch, capsys):
+    from recipe_lab.evidence import bundle
+
+    spec_path = _write_spec(tmp_path)
+    ledger_path, record_id = _write_ledger(tmp_path, _pass_record())
+    inputs = _write_inputs(tmp_path)
+
+    def mutate(config_path, validate_bin):
+        # The file the validator saw is no longer the file the hash pinned.
+        config_path.write_bytes(config_path.read_bytes() + b"# changed\n")
+        return "config ok\n"
+
+    monkeypatch.setattr(bundle, "_run_config_validate", mutate)
+    out = tmp_path / "bundle"
+    rc = main(_bundle_args(tmp_path, spec_path, ledger_path, record_id, inputs, out))
+    assert rc == EXIT_CONTRACT_ERROR
+    assert "changed during validation" in capsys.readouterr().err
+    assert not out.exists()
+
+
 def test_validation_renders_only_the_known_input_path(tmp_path, monkeypatch):
     import subprocess
 

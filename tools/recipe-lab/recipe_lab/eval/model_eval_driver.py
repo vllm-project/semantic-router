@@ -54,6 +54,7 @@ unevaluable with a reason - never guessed.
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 import random
 import statistics
@@ -803,12 +804,22 @@ def verify_live_model_eval(
             pricing_by_alias = dict(spec.cost_basis.assumed_pricing or {})
         for role in ("strong", "weak"):
             alias = getattr(spec.references, role)
+            model = models_by_name.get(alias)
             entry: dict[str, Any] = {"alias": alias, "cached": False}
-            key = f"{labeled_tasks_hash}:{alias}"
-            judged_str = cache.get(key)
+            identity = (
+                hashlib.sha256(
+                    f"{model.endpoint}\n{model.served_name}".encode()
+                ).hexdigest()
+                if model is not None
+                else "missing"
+            )
+            # M4: the cache is keyed by the backend identity too - the same
+            # alias on a different endpoint or served model is different
+            # evidence. --force ignores a matching entry as well.
+            key = f"{labeled_tasks_hash}:{alias}:{identity}"
+            judged_str = None if force else cache.get(key)
             judged_path = Path(judged_str) if judged_str else None
             if judged_path is None or not judged_path.is_file():
-                model = models_by_name.get(alias)
                 if model is None:
                     incomplete.append(
                         f"reference arm {role!r}: model {alias!r} is not "
@@ -818,6 +829,8 @@ def verify_live_model_eval(
                     continue
                 ref_dir = work_dir / f"reference-{role}"
                 try:
+                    # A cache miss discards whatever a previous backend left
+                    # in this role's fixed work directory.
                     judged_path = run_arm(
                         python_bin=python_bin,
                         model_eval_dir=model_eval_dir,
@@ -829,7 +842,7 @@ def verify_live_model_eval(
                         concurrency=concurrency,
                         request_timeout=request_timeout,
                         timeout_s=timeout_s,
-                        force=force,
+                        force=True,
                     )
                 except ContractError as exc:
                     incomplete.append(f"reference arm {role!r}: {exc}")

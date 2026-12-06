@@ -647,6 +647,11 @@ def run_profile(
                         "generation params changed); re-run with --force to "
                         "discard the stale records instead of resuming them"
                     )
+            if force and marker_path.is_file():
+                # The forced run replaces records.jsonl. Drop the old marker
+                # first: an interrupted rerun must not leave one input set's
+                # partial records certified by another input set's marker.
+                marker_path.unlink()
             _run(
                 gen_argv,
                 timeout_s=timeout_s,

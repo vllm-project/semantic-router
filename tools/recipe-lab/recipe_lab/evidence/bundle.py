@@ -86,7 +86,11 @@ _IPV4_LITERAL = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
 
 
 def _content_hash(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    return _bytes_hash(path.read_bytes())
+
+
+def _bytes_hash(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
 def _run_config_validate(config_path: Path, validate_bin: str) -> str:
@@ -420,6 +424,10 @@ def build_bundle(
 
     config_file = Path(config_path)
     profile_file = Path(profile_path)
+    # Read the config bytes once: the same bytes are hashed, validated and
+    # packaged, so a file changed mid-bundle cannot slip a different config
+    # into an artifact the verdict never evaluated.
+    config_bytes = config_file.read_bytes()
     # Y4: every packaged input must be the exact artifact the evidence cites.
     # The config is bound to the ledger's candidate (the sha256 the verdict
     # recorded); the skeleton and profile are bound to the bootstrap sidecar
@@ -430,7 +438,7 @@ def build_bundle(
             f"record {record_id}'s candidate carries no config_sha256; bundle "
             "packages only verdicts that named the config they graded (Y4)"
         )
-    packaged_config_hash = _content_hash(config_file)
+    packaged_config_hash = _bytes_hash(config_bytes)
     if packaged_config_hash != recorded_config_hash:
         raise ContractError(
             f"--config hashes to {packaged_config_hash}, but the record's "
@@ -518,8 +526,8 @@ def build_bundle(
                 "evaluated candidate (Y2)"
             )
         try:
-            packaged_config = yaml.safe_load(config_file.read_text(encoding="utf-8"))
-        except yaml.YAMLError as exc:
+            packaged_config = yaml.safe_load(config_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, yaml.YAMLError) as exc:
             raise ContractError(f"--config is not valid YAML: {exc}") from exc
         packaged_projection = classification_projection_hash(packaged_config or {})
         if packaged_projection != sidecar_projection:
@@ -528,8 +536,12 @@ def build_bundle(
                 f"but the candidate sidecar cites {sidecar_projection}"
             )
     validate_text = _run_config_validate(config_file, validate_bin)
+    if config_file.read_bytes() != config_bytes:
+        raise ContractError(
+            "--config changed during validation; refusing to package bytes "
+            "the validator did not see"
+        )
 
-    config_bytes = config_file.read_bytes()
     profile_bytes = profile_file.read_bytes()
     if template_mode:
         diff_text = None
@@ -587,7 +599,7 @@ def build_bundle(
                 if bindings_file is not None
                 else None
             ),
-            "config": {"name": "config.yaml", "sha256": _content_hash(config_file)},
+            "config": {"name": "config.yaml", "sha256": packaged_config_hash},
             "profile": {
                 "name": "profile.json",
                 "sha256": _content_hash(profile_file),
