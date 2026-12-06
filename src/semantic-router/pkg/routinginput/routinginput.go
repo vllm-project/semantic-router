@@ -16,6 +16,7 @@ import (
 type Selector struct {
 	skip   []*regexp.Regexp
 	blocks []config.RoutingInputStripBlock
+	strip  []*regexp.Regexp
 }
 
 // maxCachedSelectors bounds the cache across configuration reloads.
@@ -60,6 +61,13 @@ func Compile(cfg config.RoutingInputConfig) (*Selector, error) {
 		}
 		selector.skip = append(selector.skip, compiled)
 	}
+	for _, pattern := range cfg.StripMatching {
+		compiled, err := regexp.Compile(pattern)
+		if err != nil {
+			return nil, err
+		}
+		selector.strip = append(selector.strip, compiled)
+	}
 	return selector, nil
 }
 
@@ -77,6 +85,10 @@ func cacheKey(cfg config.RoutingInputConfig) string {
 	for _, block := range cfg.StripBlocks {
 		write(block.Start)
 		write(block.End)
+	}
+	key.WriteByte('|')
+	for _, pattern := range cfg.StripMatching {
+		write(pattern)
 	}
 	return key.String()
 }
@@ -247,14 +259,38 @@ func (s *Selector) SkipsMessage(text string) bool {
 	return false
 }
 
-// Strip cuts the configured blocks from text in one left-to-right pass. The
-// earliest start marker opens a block, the block listed first winning a tie,
-// and the first matching end marker after it closes the block. A start marker
-// without an end marker after it stays, and the pass continues after it. Strip
-// returns the remaining text, trimmed when a block was cut, and the cut blocks
-// with their markers.
+// Strip cuts the configured blocks from text, then the matches of the strip
+// patterns, in their order. It returns the remaining text, trimmed when
+// anything was cut, and what it cut.
 func (s *Selector) Strip(text string) (string, []string) {
-	if s == nil || len(s.blocks) == 0 || text == "" {
+	if s == nil || text == "" {
+		return text, nil
+	}
+	routed, removed := s.stripBlocks(text)
+	cut := false
+	for _, pattern := range s.strip {
+		routed = pattern.ReplaceAllStringFunc(routed, func(match string) string {
+			if match == "" {
+				return match
+			}
+			removed, cut = append(removed, match), true
+			return ""
+		})
+	}
+	if cut {
+		routed = strings.TrimSpace(routed)
+	}
+	return routed, removed
+}
+
+// stripBlocks cuts the configured blocks from text in one left-to-right pass.
+// The earliest start marker opens a block, the block listed first winning a
+// tie, and the first matching end marker after it closes the block. A start
+// marker without an end marker after it stays, and the pass continues after
+// it. It returns the remaining text, trimmed when a block was cut, and the cut
+// blocks with their markers.
+func (s *Selector) stripBlocks(text string) (string, []string) {
+	if len(s.blocks) == 0 {
 		return text, nil
 	}
 	const unknown = -2
