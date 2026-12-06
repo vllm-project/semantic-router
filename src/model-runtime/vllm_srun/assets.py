@@ -1,8 +1,8 @@
 """System One ``assets``: images a request names by reference and places anywhere text can go.
 
 A request's top-level ``assets`` maps each reference string to an image
-(``data_base64``, or a multipart part the wire layer has already attached as
-bytes). Every reference is replaced wherever it occurs in the strings of the
+(``data_base64``, written by the wire layer when the asset named a multipart
+part). Every reference is replaced wherever it occurs in the strings of the
 state, of a question's ``instructions`` and of its options (criteria values,
 ``choices`` / ``labels`` descriptions, ``levels``), in the request and in
 every ``states`` entry; a string equal to a reference is that image, and a
@@ -34,7 +34,7 @@ from .errors import MediaError, RequestError
 MAX_ASSET_BYTES = 16 << 20
 MAX_REFERENCE_BYTES = 1024
 MAX_REFERENCES_BYTES = 65536
-ASSET_FIELDS = frozenset({"type", "format", "data_base64", "part", "data"})
+ASSET_FIELDS = frozenset({"type", "format", "data_base64", "part"})
 FORMATS = ("png", "jpg", "jpeg")
 # Option fields whose values (or descriptions) may hold references.
 OPTION_FIELDS = ("criteria", "choices", "levels", "labels")
@@ -183,27 +183,22 @@ def _asset(reference: str, entry: Any) -> Asset:
         raise RequestError(
             "asset_malformed", f"{where}: format must be png, jpg or jpeg"
         )
-    text = None
-    data = entry.get("data")
-    if data is not None and not isinstance(data, bytes):
-        raise RequestError("asset_malformed", f"{where}: unknown field data")
-    if data is None:
-        if "part" in entry:
-            raise RequestError(
-                "multipart_malformed",
-                f"{where} names a part, which needs a multipart/form-data body",
-            )
-        text = entry.get("data_base64")
-        if not isinstance(text, str) or not text:
-            raise RequestError(
-                "asset_malformed", f"{where} needs data_base64 or a multipart part"
-            )
-        try:
-            data = base64.b64decode(text, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise MediaError(
-                "image_malformed", f"{where}: data_base64 is not base64"
-            ) from exc
+    if "part" in entry:
+        raise RequestError(
+            "multipart_malformed",
+            f"{where} names a part, which needs a multipart/form-data body",
+        )
+    text = entry.get("data_base64")
+    if not isinstance(text, str) or not text:
+        raise RequestError(
+            "asset_malformed", f"{where} needs data_base64 or a multipart part"
+        )
+    try:
+        data = base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise MediaError(
+            "image_malformed", f"{where}: data_base64 is not base64"
+        ) from exc
     if len(data) > MAX_ASSET_BYTES:
         raise MediaError(
             "image_too_large",
