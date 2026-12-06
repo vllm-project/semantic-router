@@ -41,7 +41,7 @@ vllm-sr serve --target kubernetes --config config.yaml
 
 ## standalone 模式下 Router 做什么
 
-- **listener：** `listeners` 中的每一项都以 HTTP/1.1 和 HTTP/2（明文下为 h2c）提供服务。`timeout` 限制读取请求的时间（客户端停止发送请求体时返回 408）和空闲连接保持的时间，
+- **listener：** `listeners` 中的每一项都以 HTTP/1.1 和基于先验知识的 HTTP/2（明文 `h2c`）提供服务，与 Envoy 的自动编解码行为一致。不再支持 HTTP/1.1 `Upgrade: h2c`（`101 Switching Protocols`），携带 `Upgrade: h2c` 的请求会直接按 HTTP/1.1 处理（需要 HTTP/2 的客户端请使用 prior-knowledge HTTP/2 或基于 TLS ALPN 的 HTTP/2）。`timeout` 限制读取请求的时间（客户端停止发送请求体时返回 408）和空闲连接保持的时间，
   不限制后端仍在流式返回的响应。请求体上限 500 MiB，每个 listener 最多 50,000 个连接，与 Envoy 模板的限制一致。
 - **API key：** 设置 `api_keys` 后，客户端需以 `Authorization: Bearer <key>` 或 `api-key: <key>` 发送其中之一；
   其他请求得到 OpenAI 风格的 401。key 在请求到达 provider 之前被移除。
