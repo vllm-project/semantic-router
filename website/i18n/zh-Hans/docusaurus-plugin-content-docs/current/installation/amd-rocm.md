@@ -105,7 +105,7 @@ curl --fail http://127.0.0.1:8000/v1/chat/completions \
   -d '{
     "model": "qwen/qwen3.5-rocm",
     "messages": [{"role": "user", "content": "Reply with: ready"}],
-    "max_tokens": 16
+    "max_tokens": 256
   }'
 ```
 
@@ -117,7 +117,7 @@ curl --fail http://127.0.0.1:8000/v1/chat/completions \
 
 ```bash
 curl -fsSL https://vllm-sr.ai/install.sh | \
-  bash -s -- --mode cli --runtime skip --no-launch
+  bash -s -- --channel dev --mode cli --runtime skip --no-launch
 ```
 
 对于简单的单模型部署，以下命令让 Router 使用 CPU，为聊天后端保留 GPU。`vllm-sr serve` 自动检测执行后端；`--platform rocm` 显式选择 ROCm 镜像与设备访问，显式配置的模型放置保持不变（见[在 AMD 上运行 Vela 路由模型](#run-vela-routing-models-on-amd)）：

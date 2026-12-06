@@ -94,6 +94,7 @@ MEDIA_REASONS = (
     "image_aspect_ratio",
     "image_malformed",
     "image_unsupported",
+    "image_count",
     "video_format",
     "video_too_large",
     "video_too_long",
