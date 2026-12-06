@@ -3,10 +3,9 @@
 import json
 
 import pytest
-from pydantic import ValidationError
-
 from cli.algorithms import MultiFactorSelectionConfig
 from cli.commands.runtime_support import config_env_references, sensitive_env_names
+from pydantic import ValidationError
 
 
 def test_runtime_metrics_round_trip_and_secret_discovery(tmp_path):
