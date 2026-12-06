@@ -68,14 +68,14 @@ def sha256_file(path: Path) -> str:
         entry = json.loads(record.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         entry = None
+    known = entry.get("sha256") if isinstance(entry, dict) else None
     if (
-        isinstance(entry, dict)
+        isinstance(known, str)
         and entry.get("path") == str(resolved)
         and entry.get("stat") == before
-        and isinstance(entry.get("sha256"), str)
     ):
         _count("reused")
-        return entry["sha256"]
+        return known
     started = time.time_ns()
     digest = _hash(resolved)
     # A file changed while it was read, or too recently to tell apart, is hashed again next time.
