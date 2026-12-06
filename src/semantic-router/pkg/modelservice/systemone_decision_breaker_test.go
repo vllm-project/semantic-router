@@ -14,8 +14,8 @@ import (
 func TestSystemOneDecisionBreakerIgnoresStaleResults(t *testing.T) {
 	var breaker systemOneDecisionBreaker
 	now := time.Now()
-	stale, allowed := breaker.begin(now)
-	if !allowed {
+	stale, admitted := breaker.begin(now)
+	if !admitted {
 		t.Fatal("closed circuit refused a call")
 	}
 	for range systemOneFailureThreshold {
