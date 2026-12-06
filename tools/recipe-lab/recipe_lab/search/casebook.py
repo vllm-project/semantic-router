@@ -20,14 +20,15 @@ def _normalize(text: str) -> str:
     return " ".join(re.split(r"[\s_-]+", text.strip()))
 
 
-def search_cases(symptoms: str | Iterable[str]) -> list[dict]:
+def search_cases(symptoms: str | Iterable[str], extra=()) -> list[dict]:
     """Return matching evidence and retest conditions, with exact tags first."""
     if isinstance(symptoms, str):
         symptoms = [symptoms]
     queries = {_normalize(item) for item in symptoms if item.strip()}
     if not queries:
         return []
-    cards = load_cases()
+    cards = [dict(card) for card in load_cases()]
+    cards.extend(dict(card) for card in extra)
     aliases_by_tag: dict[str, set[str]] = {}
     for path in CASE_FILE.parent.glob("locales/*/casebook-search.json"):
         for tag, aliases in json.loads(path.read_text(encoding="utf-8")).items():
@@ -35,7 +36,10 @@ def search_cases(symptoms: str | Iterable[str]) -> list[dict]:
     ranked = []
     for card in cards:
         tags = {_normalize(key) for key in [card["id"], *card["tags"]]}
-        phrases = {_normalize(phrase) for phrase in card.pop("match_phrases")}
+        explanation = card.get("explanation_class")
+        if isinstance(explanation, str) and explanation:
+            tags.add(_normalize(explanation))
+        phrases = {_normalize(phrase) for phrase in card.pop("match_phrases", []) or []}
         for tag in card["tags"]:
             phrases.update(aliases_by_tag.get(tag, ()))
         exact = len(queries & tags)
