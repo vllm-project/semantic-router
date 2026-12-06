@@ -53,3 +53,35 @@ func clearSemanticToolChoiceWhenNoTools(request *llmprotocol.Request) bool {
 	request.Generation++
 	return true
 }
+
+// keepCalledTools gives a request the plugin left without tools the
+// definitions its history still calls, with tool_choice none: a Messages
+// backend refuses tool_use blocks without a tools list. A Chat backend gets
+// them dropped again by ProjectToolChoiceNone.
+func keepCalledTools(request *llmprotocol.Request, before []llmprotocol.Tool) {
+	if request == nil || len(request.Tools) > 0 || len(before) == 0 {
+		return
+	}
+	called := calledToolNames(request.Messages)
+	for _, tool := range before {
+		if called[tool.Name] {
+			request.Tools = append(request.Tools, tool)
+		}
+	}
+	if len(request.Tools) > 0 {
+		request.ToolChoice = llmprotocol.ToolChoice{Mode: llmprotocol.ToolChoiceNone}
+		request.Generation++
+	}
+}
+
+func calledToolNames(messages []llmprotocol.Message) map[string]bool {
+	called := map[string]bool{}
+	for _, message := range messages {
+		for _, content := range message.Content {
+			if content.Kind == llmprotocol.ContentToolCall && content.ToolCall != nil {
+				called[content.ToolCall.Name] = true
+			}
+		}
+	}
+	return called
+}

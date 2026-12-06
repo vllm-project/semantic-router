@@ -105,6 +105,9 @@ The candidates and the result depend on the mode:
 - When P(`tool_need`) is below `need_threshold`, the judge's tools are neither
   kept nor added. Filter mode then keeps only the first `preserve_count`
   tools; a request left without tools also loses its `tool_choice`.
+- A conversation that already holds calls to a removed tool keeps that tool's
+  definition with `tool_choice: none`, because Anthropic Messages refuses tool
+  calls without a tools list. Chat backends still get no tools.
 - `on_error` is what a failed or late call does: filter mode keeps the
   request's tools (`keep`), removes them (`strip`) or refuses the request
   (`fail`); add mode adds none (`skip`) or refuses the request (`fail`). A
