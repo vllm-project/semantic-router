@@ -3,7 +3,7 @@ is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/tutorials/learning/protection.md"
-  outdated: false
+  outdated: true
 ---
 
 # 防护 {#protection}
@@ -118,11 +118,11 @@ protection:
     min_user_turns_between: 2            # default; 0 removes the limit
 ```
 
-任何非空值都表示请求释放。它只作用于该请求的防护键：配置了 `agent` 请求头时，释放一个子代理不会影响主代理和其他子代理的保持。
+只有 `true` 或 `1`（不区分大小写）表示请求释放；Router 会忽略其他值，例如 `false` 或 `0`。释放只作用于该请求的防护键：配置了 `agent` 请求头时，释放一个子代理不会影响主代理和其他子代理的保持。
 
-无论是否启用释放，Router 都会在请求到达后端之前删除该请求头。因此，加载配置时只接受 `x-` 开头的请求头名，并拒绝：
+无论该请求头的值是什么、是否启用释放，Router 都会在请求到达后端之前删除它。因此，加载配置时只接受 `x-` 开头的请求头名，并拒绝：
 
-- 身份请求头；
+- 身份请求头，包括 `global.services.authz.identity` 下的 `user_id_header` 和 `user_groups_header`；
 - 凭据请求头，例如 `x-api-key` 或 `x-goog-api-key`；
 - 网关请求头：`x-envoy-*`、`x-authz-*`、`x-forwarded-*`、`x-request-id`；
 - 其他 `x-vsr-` 控制请求头。
@@ -141,7 +141,7 @@ protection:
 
 释放的效果：
 
-- **被拒绝：** 当前的保持不变，原因出现在 `x-vsr-warnings` 中，间隔不会被消耗。
+- **被拒绝：** 当前的保持不变，间隔不会被消耗。原因作为 `protocol` 成员出现在 `x-vsr-warnings` 中，位于所有翻译警告之后，且不计入 `llm_translation_lossy_total`。由于它排在最后，当该请求头在 4 KB 上限处被截断时，它会先于任何翻译警告被省略，并计入 `truncated;count=N`。防护评估了该请求时，Replay 会记录原因。
 - **被接受：** 跳过“保持模型”的捷径和救援。硬性的候选资格仍然适用，Replay 记录 `release_switch`，以及之前和选中的模型。
 - **被接受但选中同一模型：** 当配方再次选出被保持的模型时，间隔仍会被消耗，Replay 记录 `hold_current`，原因为 `release_kept_current`。
 - **启用了进度门控时：** 它的证据、冷却和振荡规则不会抑制释放；间隔取代了它们，门控追踪记录 `bypassed_by_release`。
