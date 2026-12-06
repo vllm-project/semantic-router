@@ -343,6 +343,9 @@ type RequestContext struct {
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
 	retentionMoves map[string]retentionMove
+	// movingRung is set while the selected decision's retention move routes
+	// the request to another rung of its ladder.
+	movingRung bool
 	// refusedBeforeRouting marks a request refused for a reason that does not
 	// depend on its route, such as outgrowing the context window of every
 	// model it can reach: its reply opens no routed replay record, whether or

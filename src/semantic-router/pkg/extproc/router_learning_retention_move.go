@@ -226,9 +226,17 @@ func (r *OpenAIRouter) selectRungCandidate(
 	if ctx.VSRPolicyEligibleModelRefs != nil {
 		ctx.VSRPolicyEligibleModelRefs = cloneModelRefs(filtered.CandidateModels)
 	}
+	ctx.movingRung = move.to != move.from
 	selected, err := r.selectPinnedCandidate(filtered, filtered.CandidateModels[0], fmt.Sprintf("retention.move: rung %d from rung %d", move.to, move.from), ctx,
 		move.action(), protectionReasonRetentionMove)
 	return selected, selectionMethodRetentionMove, err
+}
+
+// movesRung reports whether a retention move takes the request to another rung
+// of its ladder: protection's own action, which neither the held model's
+// shortcut nor the switch guard keeps the session from.
+func (ctx *RequestContext) movesRung() bool {
+	return ctx != nil && ctx.movingRung
 }
 
 // escalates reports whether a retention move took the request up its ladder,
