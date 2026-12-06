@@ -110,7 +110,13 @@ type contentPrincipal struct {
 
 func setupRequestContentServer(t *testing.T) (*Server, []*contentPrincipal) {
 	t.Helper()
-	upstream := requestTextUpstream(t)
+	return setupPrincipalServer(t, requestTextUpstream(t))
+}
+
+// setupPrincipalServer serves the Dashboard in front of upstream, with one
+// signed-in account of every role.
+func setupPrincipalServer(t *testing.T, upstream *httptest.Server) (*Server, []*contentPrincipal) {
+	t.Helper()
 	t.Setenv("SR_BENCH_TOKEN", "sr-bench-test-token")
 	server, cfg := setupRouteInventoryServerWithConfig(t, func(cfg *config.Config) {
 		cfg.RouterAPIURL = upstream.URL
@@ -211,13 +217,14 @@ func TestOnlyContentReadersReceiveRequestText(t *testing.T) {
 }
 
 // A viewer, the role every sign-up gets, cannot run inference, tools, tests
-// or feedback, so it cannot produce request text either.
+// or feedback, so it cannot produce request text either. It may preview a
+// route (routing_preview_test.go), but not ask test-query to simulate one.
 func TestViewerCannotRunInferenceToolsOrFeedback(t *testing.T) {
 	server, principals := setupRequestContentServer(t)
 	viewer := principals[3]
 	for _, route := range []contentRoute{
 		{method: http.MethodPost, path: "/api/router/v1/chat/completions", body: `{"model":"auto","messages":[]}`},
-		{method: http.MethodPost, path: "/api/topology/test-query", body: `{"query":"x"}`},
+		{method: http.MethodPost, path: "/api/topology/test-query", body: `{"query":"x","mode":"simulate"}`},
 		{method: http.MethodPost, path: "/api/tools/fetch-raw", body: `{"url":"http://example.test"}`},
 		{method: http.MethodPost, path: "/api/tools/web-search", body: `{"query":"x"}`},
 		{method: http.MethodPost, path: "/api/router/api/v1/observability/outcomes", body: `{}`},

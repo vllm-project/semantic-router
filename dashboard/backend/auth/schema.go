@@ -11,7 +11,8 @@ const (
 	RoleWrite = "write"
 	RoleRead  = "read"
 	// RoleViewer only looks: no inference, tools, feedback or request
-	// content. Every self-service sign-up gets it.
+	// content, though it may preview a route. Every self-service sign-up gets
+	// it.
 	RoleViewer = "viewer"
 )
 
@@ -48,13 +49,17 @@ const (
 	// that may quote them. Without it every API answers with that text removed
 	// or refuses.
 	PermRequestContentRead = "requests.content.read"
+	// PermRoutingPreview lets a principal ask the Router which decision,
+	// signals and model a prompt would get. A preview evaluates signals but
+	// calls no model to answer, so it does not need PermInferenceRun.
+	PermRoutingPreview = "routing.preview"
 )
 
 var DefaultRolePermissions = map[string][]string{
-	RoleAdmin:  {PermUsersManage, PermUsersView, PermSessionRead, PermConfigRead, PermConfigSecretsRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead},
-	RoleWrite:  {PermSessionRead, PermConfigRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead},
-	RoleRead:   {PermSessionRead, PermConfigRead, PermEvalRead, PermTopologyRead, PermMcpRead, PermToolsUse, PermFeedbackSubmit, PermReplayRead, PermInferenceRun},
-	RoleViewer: {PermSessionRead, PermConfigRead, PermTopologyRead, PermReplayRead},
+	RoleAdmin:  {PermUsersManage, PermUsersView, PermSessionRead, PermConfigRead, PermConfigSecretsRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead, PermRoutingPreview},
+	RoleWrite:  {PermSessionRead, PermConfigRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead, PermRoutingPreview},
+	RoleRead:   {PermSessionRead, PermConfigRead, PermEvalRead, PermTopologyRead, PermMcpRead, PermToolsUse, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRoutingPreview},
+	RoleViewer: {PermSessionRead, PermConfigRead, PermTopologyRead, PermReplayRead, PermRoutingPreview},
 }
 
 var SupportedRoles = []string{RoleAdmin, RoleWrite, RoleRead, RoleViewer}
@@ -70,7 +75,7 @@ var AllPermissions = []string{
 	PermUsersManage, PermUsersView, PermSessionRead, PermConfigRead, PermConfigSecretsRead, PermConfigWrite, PermConfigDeploy,
 	PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead,
 	PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline,
-	PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead,
+	PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead, PermRoutingPreview,
 }
 
 // ErrInvalidRole is returned by normalizeRole when the supplied role string is

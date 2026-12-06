@@ -7,6 +7,8 @@ import {
   canManageMCP,
   canUseTools,
   canManageUsers,
+  canPreviewRouting,
+  canRunInference,
   canRunEvaluation,
   canSubmitFeedback,
   canViewUsers,
@@ -120,12 +122,24 @@ describe('config write access', () => {
     expect(canUseTools({ role: 'read' })).toBe(false)
   })
 
-  it('keeps the Playground from principals without inference.run', () => {
+  it('opens the Playground to route previews without inference.run', () => {
     const viewer = {
       role: 'viewer',
-      permissions: ['session.read', 'config.read', 'topology.read', 'replay.read'],
+      permissions: [
+        'session.read',
+        'config.read',
+        'topology.read',
+        'replay.read',
+        'routing.preview',
+      ],
     }
-    expect(canAccessDashboardPath(viewer, '/playground')).toBe(false)
+    expect(canPreviewRouting(viewer)).toBe(true)
+    expect(canRunInference(viewer)).toBe(false)
+    expect(canAccessDashboardPath(viewer, '/playground')).toBe(true)
+    expect(
+      canAccessDashboardPath({ role: 'viewer', permissions: ['topology.read'] }, '/playground'),
+    ).toBe(false)
+    expect(canPreviewRouting({ role: 'viewer' })).toBe(true)
     expect(canAccessDashboardPath(viewer, '/observe/requests')).toBe(true)
     expect(canAccessDashboardPath(viewer, '/observe/logs')).toBe(false)
     expect(

@@ -8314,7 +8314,7 @@
         },
         "x-vllm-sr-permission": "topology.read",
         "x-vllm-sr-additional-permissions": [
-          "inference.run"
+          "routing.preview"
         ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "evaluation",

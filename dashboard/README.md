@@ -311,7 +311,14 @@ Router Replay (records, lists, runs, trajectories) answers everyone else with
 that text removed and the record's structure intact; Logs, traces, and
 sr-bench cases, calls, results and comparisons refuse them. A viewer only
 looks: configuration, routing, topology and Replay's structure, with no
-Playground, tools, tests, feedback or evaluation.
+chat, tools, tests, feedback or evaluation.
+
+Every role holds `routing.preview`: a dry-run route preview on Topology, in
+the Playground and on Get started shows the signals, decision and model a
+prompt would get, and calls no model. A Playground chat and Get started's
+test request make a model answer and need `inference.run` (a model probe
+needs `evaluation.run`), so a viewer's Playground previews routes only.
+Previews are limited to 30 a minute per account.
 
 To keep local Docker or Podman sessions valid when recreating the stack:
 
