@@ -698,7 +698,11 @@ class TestCLITargetRouting:
 
         monkeypatch.setattr(K8sBackend, "_require_tool", lambda *_args: None)
         monkeypatch.setattr(K8sBackend, "_deploy_helm_values", capture_helm_values)
-
+        monkeypatch.setattr(
+            K8sBackend,
+            "_validate_preserved_config_credentials",
+            lambda *_args, **_kwargs: None,
+        )
         result = CliRunner().invoke(main, args)
 
         assert result.exit_code == 0, result.output
