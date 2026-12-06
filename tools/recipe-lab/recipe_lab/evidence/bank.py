@@ -214,6 +214,7 @@ def load_bank(path: str | Path) -> dict[tuple[str, str], BankEntry]:
                 model=raw["model"],
                 answer=str(raw["answer"]),
                 answer_ok=answer_ok,
+                tokens=tokens,
             )
     return bank
 
