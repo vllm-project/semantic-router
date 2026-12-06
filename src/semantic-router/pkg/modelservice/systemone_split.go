@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
@@ -24,7 +25,7 @@ import (
 // deadline. Each state is answered as soon as its call is: a call that fails,
 // or that the deadline cuts short, leaves only its own states' questions
 // unknown.
-func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask) {
+func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask, finish func(error), probe bool) {
 	states := task.decision.states
 	batch := systemoneprotocol.Batch{Model: d.model, Items: make([]systemoneprotocol.NamedRequest, len(states))}
 	// The task's deadline goes as options.deadline_ms, as the native request
@@ -41,8 +42,21 @@ func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask) {
 	responses := make([]Response, len(states))
 	errs := make([]error, len(states))
 	exchange := d.exchanger()
+	if probe {
+		exchange.MaxConcurrency = 1
+	}
+	var outcomes sync.Mutex
+	left := len(states)
 	exchange.Answered = func(index int, result systemonecodec.ItemResult) {
 		responses[index], errs[index] = d.decided(result, states[index].request.Questions)
+		if finish != nil {
+			outcomes.Lock()
+			left--
+			if left == 0 {
+				finish(codecHealthOutcome(errs))
+			}
+			outcomes.Unlock()
+		}
 		task.deliverState(index, responses[index], errs[index])
 	}
 	exchange.Ask(ctx, batch, planErrs)
@@ -62,6 +76,21 @@ func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask) {
 			}
 		}
 	}
+}
+
+// A fused codec exchange contributes one health outcome. One useful reply
+// is evidence of health even if another state was rejected or timed out.
+func codecHealthOutcome(errs []error) error {
+	result := errs[0]
+	for _, err := range errs {
+		if err == nil {
+			return nil
+		}
+		if CanFailOverDecision(err) && (!errors.Is(err, context.DeadlineExceeded) || !CanFailOverDecision(result)) {
+			result = err
+		}
+	}
+	return result
 }
 
 // decided is the response an item's result gives a state's questions, or the

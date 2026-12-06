@@ -66,7 +66,7 @@ func decisionGroup(call *bundleCall) string {
 	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("%s|%p", key, call.decision.cache)
+	return fmt.Sprintf("%s|%p|%t", key, call.decision.cache, !call.decision.failoverDeadline.IsZero())
 }
 
 // stateText is the fusion key of a call's state: its text, or its named
@@ -332,7 +332,6 @@ func answerCached(tasks []*bundleTask) []*bundleTask {
 		if task.decision != nil && task.decision.cache != nil {
 			if cached, ok := task.decision.cache.get(task.decision.key); ok {
 				for _, call := range task.calls {
-					call.decision.cacheHit = true
 					cacheTotal.WithLabelValues(call.decision.deployment, "hit").Inc()
 				}
 				task.deliver(cachedResponses(cached), nil)
