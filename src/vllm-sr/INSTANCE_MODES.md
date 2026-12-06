@@ -121,8 +121,7 @@ message, such as `video longer than 300 s`, `image exceeds 8 MB` or
 reads and its image and video `limits`.
 
 `vllm-sr/vela3-fast-vision` answers choice and noul questions about a state and
-up to three images on a CPU. It needs PyTorch 2.12 or newer, which the CPU
-image has:
+up to three images on a CPU. It needs PyTorch 2.12 or newer:
 
 ```bash
 vllm-sr serve vllm-sr/vela3-fast-vision --engine --platform cpu

@@ -86,42 +86,6 @@ class ModelPagesTests(unittest.TestCase):
                     "image" in model.modalities and "video" not in model.modalities,
                 )
 
-    def test_an_image_whose_pytorch_is_below_a_models_floor_says_so(self):
-        models = {model.repo: model for model in pages.load_models()}
-        vision = models["vllm-sr/vela3-fast-vision"]
-        self.assertEqual(vision.torch_floor, (2, 12))
-        note = "image installs PyTorch"
-        self.assertEqual(
-            [
-                model.repo
-                for model in models.values()
-                if note in pages.render_page(model)
-            ],
-            ["vllm-sr/vela3-fast-vision"],
-        )
-        cuda = pages.render_page(vision).split('<TabItem value="cuda"')[1]
-        self.assertIn("The CUDA image installs PyTorch 2.10", cuda)
-        self.assertIn("`--platform cpu` or `--platform rocm`", cuda)
-        # Once the CUDA image meets the floor, the note goes.
-        pins = dict(pages.image_torch())
-        pins["cuda"] = (2, 12)
-        saved = pages.image_torch
-        self.addCleanup(setattr, pages, "image_torch", saved)
-        pages.image_torch = lambda: pins
-        self.assertNotIn(note, pages.render_page(vision))
-
-    def test_an_unreadable_pytorch_pin_fails(self):
-        saved = pages.DOCKERFILE
-        self.addCleanup(setattr, pages, "DOCKERFILE", saved)
-        pages.DOCKERFILE = self.root / "Dockerfile.extproc"
-        pages.DOCKERFILE.write_text(
-            saved.read_text().replace("ARG TORCH_CUDA=torch==", "ARG TORCH_CUDA=")
-        )
-        pages.image_torch.cache_clear()
-        self.addCleanup(pages.image_torch.cache_clear)
-        with self.assertRaisesRegex(SystemExit, "no single PyTorch pin for cuda"):
-            pages.image_torch()
-
     def test_a_model_without_its_familys_adapters_is_asked_zero_shot(self):
         models = {model.repo: model for model in pages.load_models()}
         self.assertEqual(pages.adapterless(), ("vela3", "image"))

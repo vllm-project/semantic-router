@@ -163,11 +163,8 @@ func TestTrainedFeedbackOptionsFollowTheFamily(t *testing.T) {
 	}
 }
 
-// vela3-fast-vision loads with the vela3 family but has none of its adapters:
-// every preset goes out as written under the Router's ID, harm categories as
-// one composed Noul per label instead of the trained Set it cannot answer, and
-// spans are refused. Its catalog card and a card its runtime serves agree;
-// vela3-fast keeps its trained forms.
+// vela3-fast-vision has none of the vela3 adapters: every preset goes out as
+// written, harm categories as one Noul per label, and spans are refused.
 func TestVela3FastVisionIsAskedEveryPresetAsWritten(t *testing.T) {
 	cards := map[string]ModelCard{}
 	for _, card := range CatalogDecisionCards() {

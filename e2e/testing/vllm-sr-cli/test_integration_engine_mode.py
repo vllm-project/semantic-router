@@ -599,9 +599,8 @@ class TestEngineModeImages(EngineStack):
 
 
 class TestEngineModeVela3Vision(EngineStack):
-    """A vela3-fast-vision package (vela3v-encoder/1) through the public System One API: Choice and Noul over a
-    state and at most three images, the state's assets included, read in front of the state only, and no video.
-    """
+    """vela3-fast-vision through the public System One API: Choice and Noul about a state and at most three
+    images, the state's assets included, and no video."""
 
     fixture = ("vela3", "vision")
 
@@ -646,9 +645,7 @@ class TestEngineModeVela3Vision(EngineStack):
         self.assertNotEqual(full["answers"], seen["answers"])
         self.assertGreater(full["usage"]["input_tokens"], seen["usage"]["input_tokens"])
 
-        # Requests sent together keep their own images. Each question runs as
-        # its own row, so each answers exactly as it does alone; the tiny
-        # model's answers differ between images only in their last digits.
+        # Requests sent together keep their own images and answer as they do alone.
         alone = {small: seen["answers"]}
         for url in three[1:]:
             status, reply = self.ask("/v1/systemone", images=[url])
@@ -669,8 +666,7 @@ class TestEngineModeVela3Vision(EngineStack):
                 self.assertEqual(status, 200, reply)
                 self.assertEqual(reply["answers"], expected)
 
-        # The state's assets count toward the three: two images and one asset
-        # are answered, three and one asset are one too many, as are four.
+        # The state's assets count toward the three.
         photo = {"<photo>": {"type": "image", "data_base64": small.split(",", 1)[1]}}
         state = "<photo> Write a Python function that merges two sorted lists."
         status, asset = self.ask(

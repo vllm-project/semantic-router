@@ -95,9 +95,6 @@ vllm-sr serve vllm-sr/vela3-fast-vision --engine --platform rocm
 vllm-sr serve vllm-sr/vela3-fast-vision --engine --platform cuda
 ```
 
-The CUDA image installs PyTorch 2.10, and this model needs
-2.12 or newer, so it refuses to load there. Serve it with `--platform cpu` or `--platform rocm`.
-
 </TabItem>
 </Tabs>
 

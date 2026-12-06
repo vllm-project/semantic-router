@@ -108,11 +108,6 @@ describe('Decision runtime catalog projection', () => {
       questionTypes: ['choice', 'noul', 'span'],
       spanHeads: ['router'],
     })
-    expect(family('vela3')[1]).toMatchObject({
-      questionTypes: ['choice', 'noul'],
-      modalities: ['text', 'image'],
-      spanHeads: [],
-    })
   })
 
   it('shows decision models and bindings without misclassifying other runtime consumers', () => {

@@ -86,9 +86,8 @@ the images in front of it.
   adapters or presets, and has no calibrated thresholds.
 - **Precision and memory:** FP32 on every device; give the Router 6 GiB.
 - **It needs PyTorch 2.12 or newer**, for the Lanczos resize its image
-  preprocessing uses. Serve it with `--platform cpu`: the CUDA image's PyTorch
-  refuses it when it loads. Each start checks its 1 GB backbone against the
-  pinned hash.
+  preprocessing uses. Each start checks its 1 GB backbone against the pinned
+  hash.
 - Its image preprocessing matches the package's bit for bit, and its answers
   match the package's own classes on a CPU
   ([preprocessing](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3v-preprocessing.md)

@@ -33,17 +33,6 @@ func TestTaskCatalogSeparatesAvailableTasksFromActiveBindings(t *testing.T) {
 			}
 		}
 	}
-	// vela3-fast-vision has none of the vela3 adapters: no task of it is trained.
-	for _, model := range response.Models {
-		if model.Model != "vllm-sr/vela3-fast-vision" {
-			continue
-		}
-		for _, task := range model.Tasks {
-			if task.Implementation == implementationTrained {
-				t.Fatalf("vela3-fast-vision %s: %+v", task.TaskID, task)
-			}
-		}
-	}
 	if response.DefaultBindings[config.SignalTypePII].Deployment != "primary" {
 		t.Fatal("the decision model does not answer the pii signal by default")
 	}

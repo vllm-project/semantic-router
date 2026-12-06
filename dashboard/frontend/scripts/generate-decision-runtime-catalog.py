@@ -273,9 +273,6 @@ def backend_projection(data):
             assignment(RUNTIME / "families/vela3/family.py", "QUESTION_TYPES")
         )
     )
-    # A vela3 release on the UltraBERT text encoder answers the family's kinds
-    # with its span heads. vela3-fast-vision (UltraVBERT) answers Choice and
-    # Noul over a state and its images, and has no span head.
     vision_model = RUNTIME / "families/vela3/vision_model.py"
     vela3_answers = {
         "ultrabert": {

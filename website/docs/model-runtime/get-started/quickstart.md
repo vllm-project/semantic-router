@@ -108,10 +108,7 @@ as described in
 finds things in images and videos
 ([Box and track questions](https://github.com/vllm-project/semantic-router/blob/main/src/vllm-sr/INSTANCE_MODES.md#find-things-in-images-and-videos)),
 and `vllm-sr/d3-ultra` reads a text request's question list in front of its
-state. On a CPU, `vllm-sr/vela3-fast-vision` answers choice and noul questions
-about up to three images
-([Ask about images and videos](https://github.com/vllm-project/semantic-router/blob/main/src/vllm-sr/INSTANCE_MODES.md#ask-about-images-and-videos)).
-[Supported models](../supported-models/overview.md) lists every model.
+state. [Supported models](../supported-models/overview.md) lists every model.
 :::
 
 <details>

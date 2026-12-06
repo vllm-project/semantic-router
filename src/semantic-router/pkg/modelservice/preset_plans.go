@@ -124,8 +124,7 @@ func presetPlan(definition TaskDefinition, question Question, card ModelCard) (t
 
 // withoutAdapters reports a model of a trained family that has none of the
 // family's adapters, so it answers every preset as written: vela3-fast-vision,
-// the one vela3 model that reads images, answers Choice and Noul with its
-// decision head alone and has no trained ID, option set or Set.
+// the one vela3 model that reads images.
 func withoutAdapters(card ModelCard) bool {
 	return card.Family == presets.FamilyVela3 && slices.Contains(card.ReadModalities(), "image")
 }

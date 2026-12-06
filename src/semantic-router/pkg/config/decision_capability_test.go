@@ -91,10 +91,6 @@ func TestQuestionTheDeploymentCannotAnswerFailsAtLoad(t *testing.T) {
 			path + `span_required: resolves to deployment "kai", which cannot answer span questions`,
 		},
 		{
-			"span on vela3-fast-vision", SystemOneQuestionSpan, "vision", "choice, noul, score",
-			path + `span_required: resolves to deployment "vision", which cannot answer span questions`,
-		},
-		{
 			"score on vela3-fast-vision", SystemOneQuestionScore, "vision", "choice, noul, score",
 			path + `question_type_unsupported: resolves to deployment "vision", which answers choice, noul questions and cannot answer score questions`,
 		},

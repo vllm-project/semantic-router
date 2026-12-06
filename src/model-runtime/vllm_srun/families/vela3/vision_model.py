@@ -87,8 +87,6 @@ from .vision_render import (
 
 VISION_TOWER = "vision"
 QUESTION_TYPES = ("choice", "noul")
-# What a decisions request may carry. The Router's decision catalog reads this and
-# QUESTION_TYPES (dashboard/frontend/scripts/generate-decision-runtime-catalog.py).
 MODALITIES = ("text", "image")
 # The model card's licence (huggingface.co/vllm-sr/vela3-fast-vision).
 LICENCE = {"spdx": "mit"}

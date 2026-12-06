@@ -214,14 +214,13 @@ def test_the_package_verifies_describes_and_loads(runtime, client, package) -> N
 
 
 def test_the_fixture_command_writes_this_package(package, tmp_path) -> None:
-    # The router image writes the served-path E2E's package with this command.
     output = tmp_path / "vision"
     assert (
         main(["fixture", str(output), "--family", "vela3", "--variant", "vision"]) == 0
     )
     assert Vela3Family().detect(PackageRef(output))
     assert (output / "SHA256SUMS").read_text() == (package / "SHA256SUMS").read_text()
-    # The family's default fixture stays the vela3-fast text encoder.
+    # Without a variant, the family's fixture is the vela3-fast text encoder.
     assert main(["fixture", str(tmp_path / "text"), "--family", "vela3"]) == 0
     assert not (tmp_path / "text" / VELA3V_CONFIG_FILE).exists()
 

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import functools
 import json
 import re
 import sys
@@ -31,7 +30,6 @@ RECORDS = ROOT / "src/model-runtime/docs/records"
 PRESETS = ROOT / "src/semantic-router/pkg/presets"
 PRESET_PLANS = ROOT / "src/semantic-router/pkg/modelservice/preset_plans.go"
 EDITORIAL = ROOT / "tools/docs/supported_models.yaml"
-DOCKERFILE = ROOT / "tools/docker/Dockerfile.extproc"
 PAGES = ROOT / "website/docs/model-runtime/supported-models"
 ZH_PAGES = (
     ROOT
@@ -119,11 +117,6 @@ WITH_RECORDED_ARGS = 4
 # Backbones whose models the docs show on a CPU first: the encoders and Qwen3
 # (Decision 2.0 Kai-0.6B); the Qwen3.5 decoders are shown on a GPU first.
 CPU_FIRST_BACKBONES = frozenset({"modernbert", "ultrabert", "ultravbert", "qwen3"})
-# Backbones that need a newer PyTorch than a router image may install, and the
-# runtime constant that states it: vela3-fast-vision resizes its images with
-# PyTorch's Lanczos interpolation.
-TORCH_FLOORS = {"ultravbert": ("families/vela3/vision_images.py", "LANCZOS_SINCE")}
-PLATFORMS = {"cpu": "CPU", "rocm": "ROCm", "cuda": "CUDA"}
 # The compressed-tensors formats quantization.parse accepts.
 QUANTIZED_FORMATS = ("pack-quantized", "float-quantized", "nvfp4-pack-quantized")
 PRESET_NAMES = {
@@ -166,7 +159,6 @@ class Model:
     quantizable: bool
     # Of a trained family, but without its adapters (adapterless).
     untrained_member: bool = False
-    torch_floor: tuple[int, int] | None = None
     position: int = 0
     records: list[str] = field(default_factory=list)
 
@@ -360,35 +352,6 @@ def calibrated_thresholds() -> dict[str, dict[str, float]]:
     return thresholds
 
 
-@functools.cache
-def image_torch() -> dict[str, tuple[int, int]]:
-    """The PyTorch each platform's router image installs (Dockerfile.extproc's ``TORCH_<PLATFORM>`` pins)."""
-    source = DOCKERFILE.read_text(encoding="utf-8")
-    versions = {}
-    for platform in PLATFORMS:
-        pins = set(
-            re.findall(
-                rf"^ARG TORCH_{platform.upper()}=torch==(\d+)\.(\d+)\b", source, re.M
-            )
-        )
-        if len(pins) != 1:
-            fail(f"{DOCKERFILE.name} has no single PyTorch pin for {platform}")
-        ((major, minor),) = pins
-        versions[platform] = (int(major), int(minor))
-    return versions
-
-
-def torch_floor(backbone: str) -> tuple[int, int] | None:
-    """The oldest PyTorch a backbone loads on, from the runtime constant TORCH_FLOORS names."""
-    if backbone not in TORCH_FLOORS:
-        return None
-    module, name = TORCH_FLOORS[backbone]
-    floor = ast.literal_eval(
-        assignment(ast.parse((RUNTIME / module).read_text(encoding="utf-8")), name)
-    )
-    return int(floor[0]), int(floor[1])
-
-
 def trained_families() -> set[str]:
     """The families with trained bindings for the built-in questions (presets/bindings.go)."""
     source = (PRESETS / "bindings.go").read_text(encoding="utf-8")
@@ -520,7 +483,6 @@ def load_models() -> list[Model]:
                 trained=item["family"] in trained and not bare,
                 untrained_member=item["family"] in trained and bare,
                 quantizable=item["family"] in quantizable,
-                torch_floor=torch_floor(entry["backbone"]),
                 records=text.get("records", []),
             )
         )
@@ -607,21 +569,6 @@ def deploy_section(model: Model) -> list[str]:
             lines += [
                 "Serve it on a CPU from the CPU image, as `--platform cpu` does: the ROCm",
                 "image's PyTorch has no CPU LAPACK, which this backbone needs there.",
-                "",
-            ]
-        if model.torch_floor and image_torch()[platform] < model.torch_floor:
-            have, need = (
-                ".".join(map(str, version))
-                for version in (image_torch()[platform], model.torch_floor)
-            )
-            served = " or ".join(
-                f"`--platform {other}`"
-                for other in PLATFORMS
-                if image_torch()[other] >= model.torch_floor
-            )
-            lines += [
-                f"The {PLATFORMS[platform]} image installs PyTorch {have}, and this model needs",
-                f"{need} or newer, so it refuses to load there. Serve it with {served}.",
                 "",
             ]
         if value == "cpu" and model.cpu_bf16:
