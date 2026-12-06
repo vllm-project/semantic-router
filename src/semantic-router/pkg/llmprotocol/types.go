@@ -460,7 +460,11 @@ type Response struct {
 	// Alternatives preserves additional, ordered model choices when a source
 	// format supports them. A target that cannot represent alternatives must
 	// apply the configured lossy policy; it may never silently pick one.
-	Alternatives        [][]OutputItem
+	Alternatives [][]OutputItem
+	// AlternativeStopReasons follows Alternatives in order. Chat encoding uses
+	// StopReason for any missing or empty entry.
+	AlternativeStopReasons []StopReason
+
 	StopReason          StopReason
 	SourceStopReason    string
 	MatchedStopSequence string

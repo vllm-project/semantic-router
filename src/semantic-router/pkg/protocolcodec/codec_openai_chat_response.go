@@ -244,6 +244,11 @@ func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, po
 			continue
 		}
 		response.Alternatives = append(response.Alternatives, []llmprotocol.OutputItem{item})
+		var stop llmprotocol.StopReason
+		if choice.FinishReason != nil {
+			stop = decodeChatStop(*choice.FinishReason)
+		}
+		response.AlternativeStopReasons = append(response.AlternativeStopReasons, stop)
 	}
 	return nil
 }
@@ -403,7 +408,11 @@ func encodeChatChoices(response llmprotocol.Response) ([]chatChoiceWire, error) 
 	}
 	choices := []chatChoiceWire{primary}
 	for index, alternative := range response.Alternatives {
-		choice, err := encodeChatOutput(alternative, index+1, response.StopReason)
+		stop := response.StopReason
+		if index < len(response.AlternativeStopReasons) && response.AlternativeStopReasons[index] != "" {
+			stop = response.AlternativeStopReasons[index]
+		}
+		choice, err := encodeChatOutput(alternative, index+1, stop)
 		if err != nil {
 			return nil, err
 		}
