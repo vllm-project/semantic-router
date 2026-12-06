@@ -120,13 +120,16 @@ def test_runtime_takes_pytorch_from_the_accelerator_wheels() -> None:
         "ARG TORCH_ROCM_INDEX=https://download.pytorch.org/whl/rocm7.2"
         in router_dockerfile()
     )
-    assert '--index-url "$TORCH_ROCM_INDEX"' in graph["torch-rocm-wheel"][1]
-    assert "from=torch-rocm-wheel,source=/wheels" in graph["torch-rocm-base"][1]
+    rocm_wheel = graph["torch-rocm-wheel"][1]
+    assert "pip download" in rocm_wheel
+    assert '--index-url "$TORCH_ROCM_INDEX"' in rocm_wheel
+    wheel_mount = "from=torch-rocm-wheel,source=/wheels"
+    for consumer in ("torch-rocm-base", "torch-rocm"):
+        assert wheel_mount in graph[consumer][1], consumer
     assert "https://download.pytorch.org/whl/cu" in graph["torch-cuda"][1]
     assert "fla-core" not in graph["torch-cpu"][1]
     assert 'test "$TARGETARCH" = amd64' in graph["torch-rocm-base"][1]
     assert 'test "$TARGETARCH" = amd64' not in graph["torch-cuda"][1]
-
     for stage in ("torch-rocm-base", "torch-cuda"):
         assert "fla-core==" in graph[stage][1], stage
 

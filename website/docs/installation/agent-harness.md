@@ -656,10 +656,19 @@ global:
     allow_lossy_translation: [tools.defer_loading]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
 ```
+
+Session protection keeps each session and each subagent on the model it was
+given. `learning.enabled` also turns on adaptation unless the configuration
+sets it, and adaptation samples a decision's models on a session's first calls,
+so a main agent can start on another of its models. Set
+`adaptation.enabled: false` to keep the decision's own choice, or `true` to keep
+sampling; `vllm-sr connect` asks for one or the other.
 
 Claude Code's tool search marks tools for loading on demand. Without
 `tools.defer_loading` the Router refuses the first calls of every session, and
@@ -757,6 +766,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -966,6 +977,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1066,6 +1079,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1213,6 +1228,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1704,6 +1721,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -2020,6 +2039,7 @@ line for each request it refused. The messages are those of Claude Code
 | Codex in a trusted project asks for another model: its `model:` line names it, and the gateway answers that the model does not exist (`404` `model_not_found`). | Run `vllm-sr connect codex` in that directory. It warns that `.codex/config.toml sets model, which Codex asks for instead of vllm-sr/auto once it trusts this project`. | Remove `model` from the project's `.codex/config.toml`, or start with `--launch`. |
 | Pi answers `401` although `VLLM_SR_API_KEY` holds the right key. | `vllm-sr connect status` says `Pi holds a key of its own for vllm-sr in auth.json, which it sends in place of the one models.json names`. | Remove the `vllm-sr` entry from Pi's `auth.json`. |
 | The request is larger than the context window. Claude Code: `Prompt is too long`. Codex: `This model's maximum context length is`, in an error with code `context_length_exceeded`. VS Code: `The gateway answered 400: This model's maximum context length is`. `pi -p` prints nothing and exits with status 0, and `pi --mode json` shows the error in `errorMessage`. | When the Router refuses it on its own count, it logs `context_window_exceeded` with the window and the count. `vllm-sr connect status` shows the `context window` the harness was given. | Give the harness the smallest window of the models the entrypoint reaches: run connect again after those models change, or pass `--context-window`. In VS Code, set `vllm-sr.maxInputTokens` ([Set budgets](#set-budgets-before-running-a-task)). |
+| The reply is a policy's message: the one a decision's `fast_response` sets, or one that starts `Response blocked`. | In Insights, or `GET /api/v1/observability/replays` on the management API, the request's record is `failed` with `terminal_reason: request_rejected`, under the decision that refused it. The response carries `x-vsr-response-path: blocked`. | A decision with a [blocking `fast_response`](../tutorials/plugin/fast-response#block-a-request) refused the prompt, or a [`response_guard`](../tutorials/plugin/response-guard) refused the answer. The harness took the message as the reply, so the next prompt is a turn of its own and is routed on its own, unless the decision's rules also read earlier turns. The blocked prompt stays in the conversation and reaches the model as history with later prompts; to keep its content from the model, use [masking](../tutorials/plugin/masking) ([Later Requests Carry the Blocked Prompt](../tutorials/plugin/fast-response#later-requests-carry-the-blocked-prompt)). Change the rules if they refuse what they should not. |
 | `vllm-sr connect codex --check` shows `not observed` on its `Approval review` line. | The Router logs a `routing_decision` line with `"original_model":"vllm-sr/review"` for a review that reached it. If `GET /api/v1/observability/replays?model=vllm-sr/review` on the management API then lists nothing, replay is off for the review recipe. Without that log line, the model ran the command without asking for approval. | Remove `enabled: false` from the `router_replay` plugin of the review recipe to record reviews. A model that runs the command without asking does not fail the check. |
 | Approve for me reviews go to the session model after you set a `review_model`. | `vllm-sr connect status` shows `the session model` as the review model. | Run connect again after you set or change `review_model` ([Approve for me reviews](#approve-for-me-reviews)). |
 | The Dashboard's **Requests** page shows no requests, although the harness gets answers. | `GET /api/v1/observability/replays` on the management API answers 404 with `router replay is disabled or unavailable`. | Replay is on by default. Remove `enabled: false` from the `router_replay` plugin in `global.plugins`, or set it to `true`, and restart the Router. |

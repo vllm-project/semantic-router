@@ -14,6 +14,13 @@ type Fallback interface {
 	Next(ctx context.Context, outcome Outcome) (FallbackStep, error)
 }
 
+// PrimaryStatusFallback can evaluate some primary failures from their status
+// alone. For those responses Next may receive an empty Body while the executor
+// keeps the original body available if no candidate is selected.
+type PrimaryStatusFallback interface {
+	CanUsePrimaryStatus(status int) bool
+}
+
 // Outcome describes the attempt that failed.
 type Outcome struct {
 	// Route is the route key the attempt used.
