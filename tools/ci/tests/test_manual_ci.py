@@ -238,6 +238,24 @@ class ManualCITests(unittest.TestCase):
         self.github.comment["body"] = f"/ci run {scope} {HEAD} {BASE} {MERGE}"
         self.github.comments = [self.github.comment]
 
+    def test_only_verified_controller_approvals_expose_receipt_sources_on_rerun(self):
+        record = self.authorize()
+        self.github.add_authorization(record)
+        self.assertNotIn("receipt_sources", self.resolve())
+        with patch.dict(os.environ, {"GITHUB_RUN_ATTEMPT": "2"}):
+            self.assertEqual(
+                self.resolve()["receipt_sources"],
+                [
+                    {
+                        "controller_run_id": record["controller_run_id"],
+                        "controller_run_attempt": record["controller_run_attempt"],
+                        "comment_id": record["comment_id"],
+                        "plan_sha256": record["plan_sha256"],
+                    }
+                ],
+            )
+            self.assertNotIn("receipt_sources", self.resolve(source="f" * 40))
+
     def test_command_parser_whitelists_scopes_and_full(self):
         self.assertEqual(
             manual_ci.parse_command("/ci run"),
@@ -912,6 +930,17 @@ class ManualCIWorkflowTests(unittest.TestCase):
         self.assertNotIn("labeled", workflow["on"]["pull_request"]["types"])
         self.assertNotIn("unlabeled", workflow["on"]["pull_request"]["types"])
         self.assertEqual(workflow["jobs"]["pr-gate"]["if"], "${{ !cancelled() }}")
+
+    def test_handoff_is_optional_and_uploaded_before_rerunning_inside_the_lock(self):
+        steps = self.workflow["jobs"]["rerun"]["steps"]
+        collect, upload, rerun = steps[2:5]
+        self.assertEqual(collect["id"], "receipt-handoff")
+        self.assertEqual(collect["continue-on-error"], "true")
+        self.assertIn("timeout 45s", collect["run"])
+        self.assertEqual(upload["continue-on-error"], "true")
+        self.assertEqual(upload["if"], "steps.receipt-handoff.outputs.artifact != ''")
+        self.assertEqual(upload["with"]["path"], "request/handoff.json")
+        self.assertIn("manual_ci.py rerun", rerun["run"])
 
     def test_artifact_feedback_fallback_cannot_replace_handler_rejections(self):
         for job in self.workflow["jobs"].values():
