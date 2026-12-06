@@ -354,6 +354,10 @@ the first listener when all of them serve TLS.
 {{- toYaml $primary -}}
 {{- end }}
 
+{{- define "semantic-router.configVersion" -}}
+v0.5
+{{- end -}}
+
 {{/*
 Resolve the Router config once so every template consumer observes the same
 atomic deployment-tooling override instead of Helm's recursive map coalescing.
@@ -370,12 +374,18 @@ atomic deployment-tooling override instead of Helm's recursive map coalescing.
 {{-   $config = deepCopy .Values.configOverride -}}
 {{- end -}}
 {{- $liveConfig := include "semantic-router.liveConfig" . -}}
-{{- if ne (trim $liveConfig) "" -}}
+{{- $preserveLiveConfig := ne (trim $liveConfig) "" -}}
+{{- if $preserveLiveConfig -}}
 {{-   $parsed := fromYaml $liveConfig -}}
 {{-   if hasKey $parsed "Error" -}}
 {{-     fail "the live Router ConfigMap contains invalid YAML; correct it or change configMap.applyValuesRevision to replace it explicitly" -}}
 {{-   end -}}
 {{-   $config = $parsed -}}
+{{- end -}}
+{{- $version := get $config "version" | default "" | toString -}}
+{{- $expectedVersion := include "semantic-router.configVersion" . -}}
+{{- if and .Release.IsUpgrade (or $preserveLiveConfig $version) (ne $version $expectedVersion) -}}
+{{-   fail (printf "cannot upgrade the Router with unsupported config version %q (expected %s). Run `vllm-sr config migrate` and supply the migrated configuration as configOverride with a new configMap.applyValuesRevision" (default "<missing>" $version) $expectedVersion) -}}
 {{- end -}}
 {{- toYaml $config -}}
 {{- end }}
