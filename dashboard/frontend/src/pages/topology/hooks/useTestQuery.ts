@@ -1,7 +1,7 @@
 // Topology previews always use backend verification.
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import type { TestQueryResult, ParsedTopology } from '../types'
-import { testQueryDryRun } from '../utils/api'
+import { RoutePreviewRefused, testQueryDryRun } from '../utils/api'
 import { parsePreviewEnvelope, type PreviewOptions } from '../previewRequest'
 
 export function useTestQuery(
@@ -108,6 +108,19 @@ export async function runTestQueryPreview(
     const result = await testQueryDryRun(query, model, options, signal)
     return { ...result, mode: 'dry-run' }
   } catch (error) {
+    if (error instanceof RoutePreviewRefused) {
+      return {
+        query,
+        mode: 'dry-run',
+        matchedSignals: [],
+        matchedDecision: null,
+        matchedModels: [],
+        highlightedPath: ['client'],
+        isAccurate: false,
+        refused: true,
+        warning: error.message,
+      }
+    }
     return {
       query,
       mode: 'dry-run',

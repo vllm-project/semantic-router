@@ -5,6 +5,7 @@ export interface PermissionUser {
 
 const WRITE_CAPABLE_ROLES = new Set(['admin', 'write'])
 const READ_CAPABLE_ROLES = new Set(['admin', 'write', 'read'])
+const VIEW_CAPABLE_ROLES = new Set(['admin', 'write', 'read', 'viewer'])
 const CONFIG_READ_PERMISSION = 'config.read'
 const CONFIG_DEPLOY_PERMISSION = 'config.deploy'
 const CONFIG_WRITE_PERMISSION = 'config.write'
@@ -16,6 +17,9 @@ const LOGS_READ_PERMISSION = 'logs.read'
 const MCP_READ_PERMISSION = 'mcp.read'
 const MCP_MANAGE_PERMISSION = 'mcp.manage'
 const REPLAY_READ_PERMISSION = 'replay.read'
+const REQUEST_CONTENT_READ_PERMISSION = 'requests.content.read'
+const INFERENCE_RUN_PERMISSION = 'inference.run'
+const ROUTING_PREVIEW_PERMISSION = 'routing.preview'
 const TOOLS_USE_PERMISSION = 'tools.use'
 const TOPOLOGY_READ_PERMISSION = 'topology.read'
 const USERS_VIEW_PERMISSION = 'users.view'
@@ -40,9 +44,23 @@ function canAccessWithPermission(
 }
 
 export function canAccessReplayFlowDetails(user?: PermissionUser | null): boolean {
-  // replay.read grants structural record access. The dashboard backend only leaves
-  // request/response bodies and tool payloads unredacted for config writers.
-  return canAccessWithPermission(user, CONFIG_WRITE_PERMISSION)
+  // replay.read grants structural record access. The dashboard backend leaves
+  // request/response bodies and tool payloads unredacted only for principals
+  // holding requests.content.read.
+  return canAccessWithPermission(user, REQUEST_CONTENT_READ_PERMISSION)
+}
+
+export function canReadRequestContent(user?: PermissionUser | null): boolean {
+  return canAccessWithPermission(user, REQUEST_CONTENT_READ_PERMISSION)
+}
+
+export function canRunInference(user?: PermissionUser | null): boolean {
+  return canAccessWithPermission(user, INFERENCE_RUN_PERMISSION, READ_CAPABLE_ROLES)
+}
+
+/** A routing preview shows the decision, signals and model a prompt would get; no model answers. */
+export function canPreviewRouting(user?: PermissionUser | null): boolean {
+  return canAccessWithPermission(user, ROUTING_PREVIEW_PERMISSION, VIEW_CAPABLE_ROLES)
 }
 
 export function canWriteConfig(user?: PermissionUser | null): boolean {
@@ -82,6 +100,7 @@ export function canAccessDashboardPath(
     prefixes.some((prefix) => normalizedPath.startsWith(prefix))
 
   if (startsWith('/settings/access', '/users')) return canViewUsers(user)
+  if (startsWith('/playground')) return canRunInference(user) || canPreviewRouting(user)
   if (startsWith('/routing/topology', '/topology', '/observe/status', '/status')) {
     return canAccessWithPermission(user, TOPOLOGY_READ_PERMISSION, READ_CAPABLE_ROLES)
   }

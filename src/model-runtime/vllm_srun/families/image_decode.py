@@ -3,7 +3,8 @@
 A request's images are base64 PNG, JPEG or WebP data URLs of at most 16 MiB
 (System One's limit) and 16,000,000 pixels (Decision 3.0's released server's
 strict loading); PIL decodes each and converts it to RGB, nothing else. Each
-family then resizes it with its own processor.
+family then resizes it with its own processor. An animated PNG or WebP is
+refused, as an asset's is: PIL would read its first frame only.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import hashlib
 import io
 from typing import Any
 
+from ..assets import animated
 from ..errors import MediaError
 
 MAX_IMAGE_BYTES = 16 << 20
@@ -65,6 +67,11 @@ def decode(value: Any) -> tuple[Any, str]:
     from PIL import Image, UnidentifiedImageError
 
     payload = _payload(value)
+    kind = animated(payload)
+    if kind:
+        raise MediaError(
+            "image_format", f"an animated {kind} is refused; send one frame"
+        )
     try:
         with Image.open(io.BytesIO(payload)) as image:
             if image.format not in IMAGE_FORMATS:
