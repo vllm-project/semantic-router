@@ -19,7 +19,7 @@ translation:
 | 成本 | 按本次请求 token 预算应用的输入/输出定价 | 越低越好 |
 | 负载 | 该 Router 进程中当前进行中的请求 | 越低越好 |
 
-质量按候选的确切推理 effort 解析。绝不会借用不同 effort 的分数。
+质量按候选的确切推理 effort 解析。绝不会借用不同 effort 的分数。覆盖率不属于目标；当最终目标值和智能分数都相同时，以更高的覆盖率作为确定性的平局决胜依据。
 
 设置 `latency_metric: ttft` 优先缩短首字等待时间，设置 `tpot` 优先提高开始生成后的输出速度。省略此设置时，保留原有的 TPOT 优先、缺失时使用 TTFT 的行为。
 
@@ -139,6 +139,7 @@ quality:
 - `min_score` 是索引声明量表上的硬下限，并要求 `on_missing: exclude`。
 - `exclude` 会移除没有合格的精确 effort 证据的候选。
 - `disable_quality` 保留池，但一个缺失候选会禁用整次比较的质量。它从不为单个模型改权重。
+- 选择诊断会报告所选候选的智能分数和覆盖率，或将智能证据标记为不可用；缺失的证据不会显示为零。
 
 内置层级见 [Open Intelligence Index](../../../benchmarking/open-intelligence-index)，运维人员定义的证据见 [Custom evaluations](../../../benchmarking/custom-evaluations)。
 
@@ -150,7 +151,7 @@ quality:
 | 输出 | 后端收到的输出上限：有设置时，为应用决策的 `request_params` 之后调用方的 `max_tokens` 或 `max_completion_tokens` |
 | 两者都不知道 | 配置的每百万 token 费率 |
 
-同一请求组合同时用于成本因素、`max_cost_per_1m` 和 `cheapest` 回退。
+同一请求组合同时用于成本因素、`max_cost_per_1m` 和 `cheapest` 回退。没有费率的候选对这三者都没有成本，但未设置 `pricing` 的 Model 可能带有目录中的[标价](../../../installation/catalog-backed-models#list-prices)，三者会像读取其他费率一样读取它。
 
 ```yaml
 multi_factor:
