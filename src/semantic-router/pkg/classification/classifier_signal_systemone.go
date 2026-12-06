@@ -32,6 +32,11 @@ const unreadImage = "unreadable_image"
 // video no decision model decodes, such as a remote URL or an AVI.
 const unreadVideo = "unreadable_video"
 
+// unreadAnswer is why a rule that reads the answer read only part of it: the
+// answer carries client-visible output that is not text, such as a generated
+// image, audio or a provider's server tool block.
+const unreadAnswer = "unreadable_answer"
+
 // SystemOneQuestionID is the ID a rule's question carries on the wire: the
 // Router's own, with a ':', so it is never an ID a model family was trained
 // on and never turns a trained adapter on.
@@ -89,7 +94,8 @@ type ConversationTurn struct {
 // model's answer and its grounding context. toolResultsIncomplete is whether
 // a tool result held content that is not text, which toolResults leaves out,
 // and imagesIncomplete whether an image is one no decision model decodes,
-// which images leaves out.
+// which images leaves out. answerIncomplete is whether the answer carried
+// output that is not text, which answer leaves out.
 // tailCap keeps the last limit bytes of s behind a truncation marker. A
 // limit of 0, the config default, keeps s whole. The cut backs onto a rune
 // start: a mid-rune cut would read U+FFFD at the seam.
@@ -114,6 +120,7 @@ type systemOneReading struct {
 	toolResultsIncomplete bool
 	imagesIncomplete      bool
 	answer                string
+	answerIncomplete      bool
 	context               string
 	contextIncomplete     bool
 	images                []string
@@ -262,6 +269,8 @@ func (r systemOneReading) unread(rule config.SystemOneRule) string {
 		return unreadImage
 	case r.videosIncomplete && rule.Input.Video:
 		return unreadVideo
+	case r.answerIncomplete && rule.Input.Answer:
+		return unreadAnswer
 	}
 	return ""
 }
@@ -447,13 +456,16 @@ type ResponseInput struct {
 	ToolResultsIncomplete bool
 	Images                []string
 	Videos                []string
+	// AnswerIncomplete is whether the answer carried client-visible output
+	// that is not text, such as a generated image, which Answer leaves out.
+	AnswerIncomplete bool
 }
 
 func (input ResponseInput) reading() systemOneReading {
 	return systemOneReading{
 		request: input.Request, history: input.PriorUserMessages, turns: input.Turns, toolResults: input.ToolResultTexts,
-		toolResultsIncomplete: input.ToolResultsIncomplete, answer: input.Answer, context: input.Context,
-		contextIncomplete: input.ContextIncomplete, images: input.Images, videos: input.Videos,
+		toolResultsIncomplete: input.ToolResultsIncomplete, answer: input.Answer, answerIncomplete: input.AnswerIncomplete,
+		context: input.Context, contextIncomplete: input.ContextIncomplete, images: input.Images, videos: input.Videos,
 	}
 }
 
@@ -678,10 +690,11 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resu
 	}
 }
 
-// resolveUnreadCall preserves a positive verdict on the text that was read,
-// just as a matching window decides a longer guard scan.
+// resolveUnreadCall preserves a decisive finding from a complete reading
+// within a guard scan or within the readable text of an incomplete answer.
 func (c *Classifier) resolveUnreadCall(results *SignalResults, asked askedRule, deployment string, answer modelservice.Answer) bool {
-	if asked.unread == "" || (guardScanned(asked) && answer.InputCoverage == "complete" && decidedBy(asked, []windowAnswer{{answer: answer}})) {
+	canKeepMatch := guardScanned(asked) || asked.unread == unreadAnswer
+	if asked.unread == "" || (canKeepMatch && answer.InputCoverage == "complete" && decidedBy(asked, []windowAnswer{{answer: answer}})) {
 		return false
 	}
 	return c.resolveUnread(results, asked, deployment, asked.unread)
