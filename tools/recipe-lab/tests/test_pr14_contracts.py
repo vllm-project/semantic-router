@@ -11,7 +11,13 @@ from recipe_lab import loop
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.evidence import decision_summary, schedule
 from recipe_lab.evidence.schedule import _v3_checks, decision
-from recipe_lab.search import allocator, casebook_store, memory, mode_control, qualification
+from recipe_lab.search import (
+    allocator,
+    casebook_store,
+    memory,
+    mode_control,
+    qualification,
+)
 
 
 def v3_card(mode="EXPLORE", **overrides):
@@ -91,9 +97,7 @@ class CardV3Test(unittest.TestCase):
 
     def test_card_mode_must_match_the_receipt(self):
         card = v3_card()
-        card["allocator_receipt"] = dict(
-            card["allocator_receipt"], mode="EXPLOIT"
-        )
+        card["allocator_receipt"] = dict(card["allocator_receipt"], mode="EXPLOIT")
         with self.assertRaises(ValueError):
             _v3_checks(card)
 
@@ -167,13 +171,11 @@ class AllocatorParentTest(unittest.TestCase):
                         ],
                     }
                 ],
-            }
+            },
         }
 
     def test_the_parent_window_is_never_selected(self):
-        receipt = allocator.select(
-            self.tree(), {}, {"mode": "EXPLORE"}
-        )
+        receipt = allocator.select(self.tree(), {}, {"mode": "EXPLORE"})
         self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
         self.assertIn(
             {"class_id": "window:1:3", "reason": "parent_class"},
@@ -541,9 +543,7 @@ class CasebookStoreTest(unittest.TestCase):
                 card["predicted_change"], "fewer deep calls after the move"
             )
             self.assertEqual(card["observed_change"]["guard"]["changed"], 1)
-            self.assertEqual(
-                card["allocator_receipt"]["mode"], "EXPLORE"
-            )
+            self.assertEqual(card["allocator_receipt"]["mode"], "EXPLORE")
             self.assertTrue(card["id"].startswith("study:s:"))
             written = (root / "casebook.jsonl").read_bytes()
             self.assertIsNone(casebook_store.record(root, self.summary()))

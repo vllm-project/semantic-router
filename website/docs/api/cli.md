@@ -104,6 +104,12 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr status`](#vllm-sr-status) | Show status of vLLM Semantic Router services. |
 | [`vllm-sr stop`](#vllm-sr-stop) | Stop vLLM Semantic Router. |
 | [`vllm-sr storage`](#vllm-sr-storage) | Inspect Router storage or manage local storage credentials. |
+| [`vllm-sr storage response-cache`](#vllm-sr-storage-response-cache) | Inspect or manage the Router response cache. |
+| [`vllm-sr storage response-cache capabilities`](#vllm-sr-storage-response-cache-capabilities) | Get response cache backend capabilities. |
+| [`vllm-sr storage response-cache flush`](#vllm-sr-storage-response-cache-flush) | Advance the global response-cache epoch or one exact partition epoch. |
+| [`vllm-sr storage response-cache health`](#vllm-sr-storage-response-cache-health) | Check response cache backend health. |
+| [`vllm-sr storage response-cache invalidate`](#vllm-sr-storage-response-cache-invalidate) | Dry-run or invalidate one exact response-cache partition. |
+| [`vllm-sr storage response-cache stats`](#vllm-sr-storage-response-cache-stats) | Get response cache performance and usage statistics. |
 | [`vllm-sr storage rotate`](#vllm-sr-storage-rotate) | Replace this stack's storage credentials with freshly generated ones. |
 | [`vllm-sr storage vector-stores`](#vllm-sr-storage-vector-stores) | List vector stores known to the Router management API. |
 | [`vllm-sr usage`](#vllm-sr-usage) | Show the requests, spend and savings the Router recorded in a window. |
@@ -1669,7 +1675,7 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `--dashboard-image TEXT` | Docker image for the dashboard container (Docker target only; defaults to --image or VLLM_SR_IMAGE) |
 | `--image-pull-policy CHOICE` | Image pull policy: always, ifnotpresent, never (default: always) Choices: always, ifnotpresent, never. Default: always. |
 | `--restart-policy CHOICE` | Restart policy of the containers this start creates: no (default), on-failure, unless-stopped, always. unless-stopped and always restart a crashed container and bring the stack back after a host reboot; vllm-sr stop still stops it. Choices: no, on-failure, unless-stopped, always. |
-| `--startup-timeout SECONDS` | Local Docker startup readiness budget in seconds, including model loading and compilation (default: 1800).  [x&gt;=1] |
+| `--startup-timeout SECONDS` | Startup readiness budget in seconds, including model loading and compilation (default: 1800 for Docker, 3600 for Kubernetes).  [x&gt;=1] |
 | `--readonly` | Run dashboard in read-only mode (disable config editing, allow playground only) Default: false. |
 | `--minimal / --no-minimal` | Start without the Dashboard, sr-bench and the observability stack (Jaeger, Prometheus, Grafana). The default in engine mode; --no-minimal starts them all. |
 | `--dashboard` | Also start the Dashboard and sr-bench when minimal (engine mode's default). Default: false. |
@@ -1756,6 +1762,124 @@ Inspect Router storage or manage local storage credentials.
 
 | Parameter | Description |
 | --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache` {#vllm-sr-storage-response-cache}
+
+```text
+Usage: vllm-sr storage response-cache [OPTIONS] COMMAND [ARGS]...
+```
+
+Inspect or manage the Router response cache.
+
+| Parameter | Description |
+| --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache capabilities` {#vllm-sr-storage-response-cache-capabilities}
+
+```text
+Usage: vllm-sr storage response-cache capabilities [OPTIONS]
+```
+
+Get response cache backend capabilities.
+
+| Parameter | Description |
+| --- | --- |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 15.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache flush` {#vllm-sr-storage-response-cache-flush}
+
+```text
+Usage: vllm-sr storage response-cache flush [OPTIONS]
+```
+
+Advance the global response-cache epoch or one exact partition epoch.
+
+Omit all partition flags to advance the global epoch. To target one
+partition, pass the exact partition key (--recipe, --request-model,
+--selected-model, and --protocol, plus --decision, --namespace, and
+--epoch when set on that partition); the Router does not match partial
+filters.
+
+| Parameter | Description |
+| --- | --- |
+| `-y, --yes` | Confirm flush without interactive prompt. Default: false. |
+| `--recipe TEXT` | Exact partition recipe name. |
+| `--decision TEXT` | Exact partition decision name when matched (optional). |
+| `--request-model TEXT` | Exact partition incoming requested model. |
+| `--selected-model TEXT` | Exact partition routed target model. |
+| `--protocol TEXT` | Exact partition wire protocol and mode (e.g. openai.chat.v1:body). |
+| `--namespace TEXT` | Exact partition namespace hash when scoped (optional). |
+| `--epoch TEXT` | Exact partition revision/guard epoch when set (optional). |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 30.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache health` {#vllm-sr-storage-response-cache-health}
+
+```text
+Usage: vllm-sr storage response-cache health [OPTIONS]
+```
+
+Check response cache backend health.
+
+| Parameter | Description |
+| --- | --- |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 15.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache invalidate` {#vllm-sr-storage-response-cache-invalidate}
+
+```text
+Usage: vllm-sr storage response-cache invalidate [OPTIONS]
+```
+
+Dry-run or invalidate one exact response-cache partition.
+
+The Router advances the epoch for an exact partition key, not a partial
+filter. Pass --recipe, --request-model, --selected-model, and --protocol
+(plus --decision, --namespace, and --epoch when set on that partition).
+
+| Parameter | Description |
+| --- | --- |
+| `--execute / --dry-run` | Execute invalidation (default is dry-run mode for safety).  [default: dry-run] |
+| `--recipe TEXT` | Exact partition recipe name. |
+| `--decision TEXT` | Exact partition decision name when matched (optional). |
+| `--request-model TEXT` | Exact partition incoming requested model. |
+| `--selected-model TEXT` | Exact partition routed target model. |
+| `--protocol TEXT` | Exact partition wire protocol and mode (e.g. openai.chat.v1:body). |
+| `--namespace TEXT` | Exact partition namespace hash when scoped (optional). |
+| `--epoch TEXT` | Exact partition revision/guard epoch when set (optional). |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 30.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr storage response-cache stats` {#vllm-sr-storage-response-cache-stats}
+
+```text
+Usage: vllm-sr storage response-cache stats [OPTIONS]
+```
+
+Get response cache performance and usage statistics.
+
+| Parameter | Description |
+| --- | --- |
+| `--endpoint TEXT` | Router management origin or /api/v1 root. |
+| `--timeout FLOAT` | [default: 15.0] |
+| `--token-env TEXT` | [default: VSR_MGMT_TOKEN] |
+| `--json` | Print the raw JSON response payload. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr storage rotate` {#vllm-sr-storage-rotate}

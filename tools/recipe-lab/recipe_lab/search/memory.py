@@ -117,9 +117,7 @@ def case_cards(tree):
                 "rules_out": reflection.get("rules_out"),
                 "reopen_if": reflection.get("reopen_if"),
                 "card_sha256": (
-                    card_sha
-                    if isinstance(card_sha, str) and card_sha
-                    else None
+                    card_sha if isinstance(card_sha, str) and card_sha else None
                 ),
             }
         )
