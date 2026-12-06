@@ -146,6 +146,7 @@ func apiRoutes() []apiRoute {
 		applyRouteContract(apiSystemOneRoutes(), routeContract("diagnostics", APIPlaneDiagnostic, APIVisibilityAdvanced, APIAudienceAgent, APIAudienceOperator)),
 		applyRouteContract(apiSystemOneRoutingRoutes(), routeContract("diagnostics", APIPlaneDiagnostic, APIVisibilityAdvanced, APIAudienceAgent, APIAudienceOperator)),
 		applyRouteContract(apiModelDiagnosticRoutes(), routeContract("diagnostics", APIPlaneDiagnostic, APIVisibilityAdvanced, APIAudienceAgent, APIAudienceOperator)),
+		applyRouteContract(apiPoolDiagnosticRoutes(), routeContract("diagnostics", APIPlaneDiagnostic, APIVisibilityAdvanced, APIAudienceAgent, APIAudienceOperator)),
 		applyRouteContract(apiPluginRoutes(), routeContract("plugins", APIPlaneManagement, APIVisibilityPrimary, APIAudienceAgent, APIAudienceOperator)),
 		applyRouteContract(apiManagementAuditRoutes(), routeContract("observability", APIPlaneManagement, APIVisibilityAdvanced, APIAudienceOperator)),
 		applyRouteContract(apiPluginObservabilityRoutes(), routeContract("observability", APIPlaneManagement, APIVisibilityAdvanced, APIAudienceAgent, APIAudienceOperator)),
