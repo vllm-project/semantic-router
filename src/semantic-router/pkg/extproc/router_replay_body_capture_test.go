@@ -209,7 +209,7 @@ func TestReplayFallbackExecutionKeepsProviderRepliesOnlyWhenCaptured(t *testing.
 		ctx.RouterReplayID, ctx.RouterReplayRecorder = recordID, recorder
 		ctx.UpstreamStatusCode = http.StatusServiceUnavailable
 		router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-			return []byte(`{"error":"cannot answer ` + echo + `"}`), http.StatusServiceUnavailable, nil
+			return []byte(`{"detail":"cannot answer ` + echo + `"}`), http.StatusServiceUnavailable, nil
 		}
 		// The chain answers with its last attempt, a reply the Router cannot
 		// read as an error and so does not repeat to the client.
