@@ -97,6 +97,7 @@ def test_serve_creates_both_stack_networks_before_provisioning_storage(
 ):
     created_networks = []
     provisioned = []
+    monkeypatch.setattr(core, "get_runtime_images", lambda **_: {})
 
     monkeypatch.setenv("VLLM_SR_STATE_ROOT_DIR", str(tmp_path))
     monkeypatch.setattr(core, "ensure_clean_runtime_container", lambda _name: None)
