@@ -120,6 +120,11 @@ global:
         device: cpu
 ```
 
+The rule reads every image of the conversation, and this deployment gets the
+newest three: its card's `limits.max_images`. An older image is unread input, as
+an image no decision model decodes is: a `coverage: full` rule resolves it as
+`on_unscanned` says, and any other rule reads the newest three.
+
 A rule with `input.video` or a `score` or `span` question fails to load on
 this deployment (`input_modality_unsupported`, `question_type_unsupported`,
 `span_required`).
