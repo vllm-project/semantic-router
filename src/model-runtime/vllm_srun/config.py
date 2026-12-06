@@ -214,6 +214,7 @@ class ServeConfig:
     accept_licences: tuple[str, ...] = ()
     log_level: str = "info"
     autotune_cache: str | None = None
+    digest_cache: str | None = None
     exit_on_device_error: bool = True
     media_workers: int | None = None
     forward_timeout_seconds: float = 300.0

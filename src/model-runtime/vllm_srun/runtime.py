@@ -60,6 +60,7 @@ from .plugins.base import (
 )
 from .plugins.decisions import join_states, split_states
 from .registry import builtin
+from .registry.artifacts import digest_counts, use_digest_cache
 from .registry.resolve import resolve
 from .scheduler import calibration
 from .scheduler.batching import Batcher, SharedContext
@@ -453,7 +454,17 @@ class ServedModel:
             )
         ref = family.fetch(ref)
         self.health.set("loading", "verifying the package")
+        hashed, reused = digest_counts()
+        began = time.monotonic()
         package = family.verify(ref)
+        now_hashed, now_reused = digest_counts()
+        log.info(
+            "verified %s in %.2f s (%d files hashed, %d digests reused)",
+            self.label,
+            time.monotonic() - began,
+            now_hashed - hashed,
+            now_reused - reused,
+        )
         if limit is not None:
             if limit > package.max_input_tokens:
                 raise RuntimeError(
@@ -1158,6 +1169,7 @@ class Runtime:
         """Load every model in order, then ``freeze_heap``; the first failure is raised (foreground start)."""
         if self.config.autotune_cache:
             freeze_autotune(self.config.autotune_cache)
+        use_digest_cache(self.config.digest_cache)
         for served in self.served:
             served.load()
             self._ready_gauge()
@@ -1178,6 +1190,7 @@ class Runtime:
         """
         if self.config.autotune_cache:
             freeze_autotune(self.config.autotune_cache)
+        use_digest_cache(self.config.digest_cache)
         pending = list(self.served)
         attempts = max(1, self.config.load_attempts)
         for attempt in range(1, attempts + 1):

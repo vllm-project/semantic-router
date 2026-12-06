@@ -709,6 +709,12 @@ Before any model code runs, the family verifies the package:
   snapshot, loaded parameter counts are checked after loading, and
   `trust_remote_code` is never used: bundled Python (`modeling_*.py`,
   `decision1_*.py`, `vela2_inference.py`) is hashed but never imported.
+- **Verified digests** (`--digest-cache DIR`, default `$VLLM_SRUN_DIGEST_CACHE`,
+  off when unset): `artifacts.sha256_file`, which every family hashes through,
+  reuses a file's recorded SHA-256 while its resolved path, device, inode,
+  size, `mtime_ns` and `ctime_ns` are unchanged. A file changed while it was
+  hashed, or less than 2 s before, is not recorded. Only the digest is reused;
+  every check of it runs as before.
 
 ### 7.3 First-party models
 
@@ -1732,6 +1738,8 @@ layout and refuse every path below with a pointer to `config migrate`.
   loaded by ONNX Runtime without custom operators.
 - Every loaded byte is verified against the manifest or the built-in file
   digests before load; built-in models are pinned by revision and identity.
+  With `--digest-cache` (section 7.2), whoever can write both a package and the
+  cache could change a file unnoticed; the runtime creates the cache 0700.
 - Managed runtimes listen only on a UDS inside a 0700 directory; engine mode
   binds `127.0.0.1` unless `--host` says otherwise.
 - Tokens come from the environment or token files, never argv, logs or
