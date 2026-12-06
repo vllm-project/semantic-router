@@ -93,7 +93,44 @@ func (r *OpenAIRouter) addEnvoyReliabilityHeaders(response *ext_proc.ProcessingR
 	if route == "" {
 		route = ctx.backendModelForCandidate(ctx.VSRSelectedModel)
 	}
-	mutation.SetHeaders = append(mutation.SetHeaders, envoyReliabilityHeaders(override, r.routeHasRetryPolicy(route))...)
+	routeRetries := r.routeHasRetryPolicy(route)
+	if !routeRetries && r.Config != nil {
+		override = withModelRetryConditions(override, r.Config.ModelConfig[route].Reliability)
+	}
+	mutation.SetHeaders = append(mutation.SetHeaders, envoyReliabilityHeaders(override, routeRetries)...)
+}
+
+// withModelRetryConditions adds a provider model's retry conditions to an
+// override that starts retries on its route when the route has no retry
+// policy to hold them: the model names retry_on or retriable_status_codes
+// without retries or a per-try timeout. Envoy adds the per-request conditions
+// to the route's, so without this a decision's count would retry on the
+// default conditions only, while the native merge keeps the model's.
+func withModelRetryConditions(r *routing.Reliability, model config.ProviderReliability) *routing.Reliability {
+	if model.Retries() > 0 || (r.RetryCount == nil && len(r.RetryOn) == 0 && len(r.RetriableStatusCodes) == 0) {
+		return r
+	}
+	var retryOn []string
+	for _, token := range strings.Split(model.RetryOn, ",") {
+		if token = strings.TrimSpace(token); token != "" {
+			retryOn = append(retryOn, token)
+		}
+	}
+	if len(retryOn) == 0 && len(model.RetriableStatusCodes) == 0 {
+		return r
+	}
+	if len(retryOn) == 0 {
+		retryOn = strings.Split(config.DefaultProviderRetryOn, ",")
+	}
+	out := *r
+	out.RetryOn = slices.Clone(retryOn)
+	for _, token := range r.RetryOn {
+		if !slices.Contains(out.RetryOn, token) {
+			out.RetryOn = append(out.RetryOn, token)
+		}
+	}
+	out.RetriableStatusCodes = append(slices.Clone(model.RetriableStatusCodes), r.RetriableStatusCodes...)
+	return &out
 }
 
 // envoyReliabilityHeaders renders an override as Envoy's per-request

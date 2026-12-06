@@ -143,6 +143,101 @@ recipes:
 	}
 }
 
+// zeroRetryOn429 names retry conditions with no retries, for decisions that
+// turn retries on for some routes only.
+const zeroRetryOn429 = `
+version: v0.5
+providers:
+  models:
+    - name: limited
+      provider_model_id: limited-model
+      api_format: openai
+      reliability:
+        retry_count: 0
+        retry_on: retriable-status-codes
+        retriable_status_codes: [429]
+      backend_refs:
+        - {name: a, provider: vllm, endpoint: '10.0.0.1:8000'}
+recipes:
+  - name: default
+`
+
+// A decision's retry count replaces the model's and its conditions add to
+// the model's, so the conditions of a model without retries are kept.
+func TestCompileKeepsTheConditionsOfAZeroRetryModel(t *testing.T) {
+	topology := compileYAML(t, zeroRetryOn429)
+	policy := topology.cluster("limited").Policy
+	want := RetryPolicy{NumRetries: 0, On: RetryRetriableStatusCodes, RetriableStatusCodes: []int{429}, routeless: true}
+	if policy.Retry == nil || !reflect.DeepEqual(*policy.Retry, want) {
+		t.Fatalf("retry = %+v, want %+v", policy.Retry, want)
+	}
+	for _, tc := range []struct {
+		name     string
+		override routing.Reliability
+		want     RetryPolicy
+	}{
+		{
+			"a count retries on the model's conditions",
+			routing.Reliability{RetryCount: countOf(2)},
+			RetryPolicy{NumRetries: 2, On: RetryRetriableStatusCodes, RetriableStatusCodes: []int{429}},
+		},
+		{
+			// As Envoy does with conditions and no route retry policy.
+			"conditions alone retry once on both",
+			routing.Reliability{RetryOn: []string{"reset"}},
+			RetryPolicy{NumRetries: 1, On: RetryRetriableStatusCodes | RetryReset, RetriableStatusCodes: []int{429}},
+		},
+		{
+			"a zero count keeps the model's single attempt",
+			routing.Reliability{RetryCount: countOf(0)},
+			RetryPolicy{NumRetries: 0, On: RetryRetriableStatusCodes, RetriableStatusCodes: []int{429}},
+		},
+	} {
+		merged := policy.merge(&tc.override)
+		if merged.Retry == nil || !reflect.DeepEqual(*merged.Retry, tc.want) {
+			t.Fatalf("%s: merged retry = %+v, want %+v", tc.name, merged.Retry, tc.want)
+		}
+	}
+}
+
+func TestDoRetriesTheModels429UnderADecisionCount(t *testing.T) {
+	topology := compileYAML(t, zeroRetryOn429)
+	policy := topology.cluster("limited").Policy
+	for _, tc := range []struct {
+		name     string
+		override []*routing.Reliability
+		status   int
+		attempts int
+	}{
+		{"no override", nil, http.StatusTooManyRequests, 1},
+		{"decision count", []*routing.Reliability{{RetryCount: countOf(1), RetryBackOffBase: durationOf(time.Millisecond)}}, http.StatusOK, 2},
+	} {
+		var calls atomic.Int32
+		server := backend(t, func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+		spec := clusterOf("limited", endpointOf(t, "e", server))
+		spec.Policy = policy
+		set := newSet(t, Options{}, spec)
+		req := post("limited")
+		req.Reliability = tc.override
+
+		resp, err := set.Do(t.Context(), req)
+		if err != nil {
+			t.Fatalf("%s: Do: %v", tc.name, err)
+		}
+		_, _ = readAll(t, resp)
+		if resp.StatusCode != tc.status || len(resp.Attempts) != tc.attempts {
+			t.Fatalf("%s: status %d after %d attempts, want %d after %d",
+				tc.name, resp.StatusCode, len(resp.Attempts), tc.status, tc.attempts)
+		}
+	}
+}
+
 func TestCallPolicyLayersTheDecisionBetweenClusterAndCaller(t *testing.T) {
 	spec := clusterOf("layered", EndpointSpec{Name: "e", Scheme: "http", Host: "127.0.0.1", Port: 1, Weight: 1})
 	spec.Policy = Policy{Timeouts: Timeouts{Total: time.Minute, PerTry: 20 * time.Second}}

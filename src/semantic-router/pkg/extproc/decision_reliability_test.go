@@ -132,3 +132,47 @@ func TestRoutingSessionReportsTheDecisionsReliability(t *testing.T) {
 	require.Equal(t, 2*time.Second, *got.TotalTimeout)
 	require.Nil(t, (&routingSession{ctx: &RequestContext{}}).Reliability())
 }
+
+// A model that names retry conditions without retries has no route retry
+// policy, so the decision's count carries the model's conditions, as the
+// native merge applies them.
+func TestEnvoyReliabilityHeadersCarryAZeroRetryModelsConditions(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{
+		ModelConfig: map[string]config.ModelParams{
+			"limited": {Reliability: config.ProviderReliability{
+				RetryCount: intPtr(0), RetryOn: "retriable-status-codes", RetriableStatusCodes: []int{429},
+			}},
+		},
+	}}}
+	ctx := &RequestContext{VSRSelectedDecision: reliableDecision(config.DecisionReliability{RetryCount: intPtr(1)})}
+	response := &ext_proc.ProcessingResponse{Response: &ext_proc.ProcessingResponse_RequestBody{
+		RequestBody: &ext_proc.BodyResponse{Response: &ext_proc.CommonResponse{HeaderMutation: &ext_proc.HeaderMutation{
+			SetHeaders: []*core.HeaderValueOption{{Header: &core.HeaderValue{Key: routing.RouteHeader, RawValue: []byte("limited")}}},
+		}}},
+	}}
+	router.addEnvoyReliabilityHeaders(response, ctx)
+	got := headerValues(response.GetRequestBody().GetResponse().GetHeaderMutation().GetSetHeaders())
+	require.Equal(t, "1", got["x-envoy-max-retries"])
+	require.Equal(t, "retriable-status-codes", got["x-envoy-retry-on"])
+	require.Equal(t, "429", got["x-envoy-retriable-status-codes"])
+}
+
+func TestWithModelRetryConditionsAddsToTheDecisionsOwn(t *testing.T) {
+	model := config.ProviderReliability{RetryCount: intPtr(0), RetryOn: "retriable-status-codes", RetriableStatusCodes: []int{429}}
+	got := withModelRetryConditions(&routing.Reliability{RetryOn: []string{"reset", "retriable-status-codes"}, RetriableStatusCodes: []int{503}}, model)
+	require.Equal(t, []string{"retriable-status-codes", "reset"}, got.RetryOn)
+	require.Equal(t, []int{429, 503}, got.RetriableStatusCodes)
+
+	total := time.Second
+	timeoutOnly := &routing.Reliability{TotalTimeout: &total}
+	require.Same(t, timeoutOnly, withModelRetryConditions(timeoutOnly, model), "an override that starts no retries is sent as is")
+
+	codesOnly := withModelRetryConditions(&routing.Reliability{RetryCount: intPtr(1)}, config.ProviderReliability{RetryCount: intPtr(0), RetriableStatusCodes: []int{429}})
+	require.Equal(t, []string{"connect-failure", "refused-stream"}, codesOnly.RetryOn,
+		"status codes alone keep the default conditions, as the native merge does")
+	require.Equal(t, []int{429}, codesOnly.RetriableStatusCodes)
+
+	count := &routing.Reliability{RetryCount: intPtr(1)}
+	require.Same(t, count, withModelRetryConditions(count, config.ProviderReliability{RetriableStatusCodes: []int{429}}),
+		"a model with the default retries is left to its route, as before")
+}
