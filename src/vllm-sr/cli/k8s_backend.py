@@ -13,7 +13,9 @@ import yaml
 
 from cli import __version__
 from cli.config_translator import (
+    load_chart_values,
     load_profile_values,
+    merge_helm_values,
     temporary_helm_values_file,
     translate_config_to_helm_values,
 )
@@ -165,6 +167,28 @@ def _validated_dashboard_management_api(
         if management_api.get("existingSecretKey") == MANAGEMENT_CREDENTIAL_ENV:
             management_api.pop("existingSecretKey", None)
     return management_api, enabled
+
+
+def _dashboard_mapping(values: dict) -> dict[str, object]:
+    """Copy a validated Helm dashboard values mapping."""
+
+    configured = values.get("dashboard", {})
+    if not isinstance(configured, dict):
+        raise ValueError("Helm dashboard values must be a mapping")
+    return dict(configured)
+
+
+def _validated_dashboard_extra_env_entries(
+    configured: object,
+) -> list[dict[str, object]]:
+    """Validate that dashboard.extraEnv contains named EnvVar mappings."""
+
+    if not isinstance(configured, list) or not all(
+        isinstance(entry, dict) and isinstance(entry.get("name"), str)
+        for entry in configured
+    ):
+        raise ValueError("Helm dashboard.extraEnv must contain named mappings")
+    return configured
 
 
 def _dashboard_management_extra_env(
@@ -690,28 +714,37 @@ class K8sBackend:
     def _bind_dashboard_management_credential(
         self, values: dict, secret_plan: EnvSecretPlan | None
     ) -> None:
-        """Expose only the Dashboard management key, never the whole Secret."""
+        """Expose only the Dashboard management key, never the whole Secret.
 
-        configured_dashboard = values.get("dashboard", {})
-        if not isinstance(configured_dashboard, dict):
-            raise ValueError("Helm dashboard values must be a mapping")
+        Helm renders the chart defaults coalesced with *values*, so the binding
+        path is chosen from that merged view rather than from *values* alone.
+        """
+
+        base_values = load_chart_values(self.chart_dir)
+        base_dashboard = _dashboard_mapping(base_values)
+        configured_dashboard = _dashboard_mapping(values)
+        merged_dashboard = _dashboard_mapping(merge_helm_values(base_values, values))
+
         dashboard = dict(configured_dashboard)
-        configured_extra_env = dashboard.get("extraEnv", [])
-        if not isinstance(configured_extra_env, list) or not all(
-            isinstance(entry, dict) and isinstance(entry.get("name"), str)
-            for entry in configured_extra_env
-        ):
-            raise ValueError("Helm dashboard.extraEnv must contain named mappings")
+        base_extra_env = _validated_dashboard_extra_env_entries(
+            base_dashboard.get("extraEnv", [])
+        )
+        merged_extra_env = _validated_dashboard_extra_env_entries(
+            merged_dashboard.get("extraEnv", [])
+        )
 
         owner = env_secret_owner(self.namespace, self.release_name)
-        management_api, management_api_enabled = _validated_dashboard_management_api(
+        management_api, _ = _validated_dashboard_management_api(
             dashboard.get("managementApi"), owner
+        )
+        _, management_api_enabled = _validated_dashboard_management_api(
+            merged_dashboard.get("managementApi"), owner
         )
         managed_secret_name = (
             secret_plan.name
             if secret_plan is not None
             and MANAGEMENT_CREDENTIAL_ENV in secret_plan.keys
-            and dashboard.get("enabled") is not False
+            and merged_dashboard.get("enabled") is not False
             else None
         )
         if managed_secret_name is not None and management_api_enabled:
@@ -723,14 +756,21 @@ class K8sBackend:
             dashboard.pop("managementApi", None)
 
         extra_env = _dashboard_management_extra_env(
-            configured_extra_env,
+            merged_extra_env,
             managed_secret_name=managed_secret_name,
             inject_extra_env=(
                 managed_secret_name is not None and not management_api_enabled
             ),
             owner=owner,
         )
-        if extra_env:
+        if "extraEnv" in configured_dashboard:
+            if extra_env:
+                dashboard["extraEnv"] = extra_env
+            elif base_extra_env:
+                dashboard["extraEnv"] = []
+            else:
+                dashboard.pop("extraEnv", None)
+        elif extra_env != base_extra_env:
             dashboard["extraEnv"] = extra_env
         else:
             dashboard.pop("extraEnv", None)

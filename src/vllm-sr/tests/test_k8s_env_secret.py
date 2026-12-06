@@ -13,6 +13,7 @@ import pytest
 import yaml
 from cli.config_translator import (
     load_profile_values,
+    merge_helm_values,
     translate_config_to_helm_values,
 )
 from cli.k8s_env_secret import (
@@ -461,6 +462,99 @@ def test_dashboard_management_key_covers_custom_chart_default_without_profile():
     assert minimal_values["dashboard"] == {"enabled": False}
 
 
+def test_merge_helm_values_follows_helm_coalesce_semantics():
+    base = {
+        "dashboard": {
+            "enabled": False,
+            "managementApi": {"enabled": False, "existingSecretKey": "token"},
+            "extraEnv": [{"name": "CHART_DEFAULT_ENV", "value": "chart"}],
+        }
+    }
+    overrides = {
+        "dashboard": {
+            "enabled": True,
+            "managementApi": {"existingSecretKey": None},
+            "extraEnv": [{"name": "USER_ENV", "value": "user"}],
+        }
+    }
+    snapshot = copy.deepcopy((base, overrides))
+
+    merged = merge_helm_values(base, overrides)
+
+    assert merged == {
+        "dashboard": {
+            "enabled": True,
+            "managementApi": {"enabled": False},
+            "extraEnv": [{"name": "USER_ENV", "value": "user"}],
+        }
+    }
+    assert (base, overrides) == snapshot
+
+
+def test_dashboard_management_binding_uses_merged_chart_default_values(tmp_path):
+    chart_dir = tmp_path / "chart"
+    chart_dir.mkdir()
+    (chart_dir / "values.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "dashboard": {
+                    "enabled": False,
+                    "managementApi": {
+                        "enabled": False,
+                        "existingSecret": "",
+                        "existingSecretKey": "token",
+                    },
+                    "extraEnv": [{"name": "CHART_DEFAULT_ENV", "value": "chart"}],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    backend = _backend()
+    backend.chart_dir = str(chart_dir)
+    plan = EnvSecretPlan(
+        owner=env_secret_owner(backend.namespace, backend.release_name),
+        name=_plan(backend).name,
+        manifest="{}",
+        key_count=1,
+        keys=frozenset({MANAGEMENT_CREDENTIAL_ENV}),
+    )
+
+    values = {"dashboard": {"enabled": True}}
+    backend._bind_dashboard_management_credential(values, plan)
+    assert "managementApi" not in values["dashboard"]
+    assert values["dashboard"]["extraEnv"] == [
+        {"name": "CHART_DEFAULT_ENV", "value": "chart"},
+        {
+            "name": MANAGEMENT_CREDENTIAL_ENV,
+            "valueFrom": {
+                "secretKeyRef": {
+                    "name": plan.name,
+                    "key": MANAGEMENT_CREDENTIAL_ENV,
+                }
+            },
+        },
+    ]
+
+    re_enabled_values = {
+        "dashboard": {"enabled": True, "managementApi": {"enabled": True}}
+    }
+    backend._bind_dashboard_management_credential(re_enabled_values, plan)
+    assert re_enabled_values["dashboard"] == {
+        "enabled": True,
+        "managementApi": {
+            "enabled": True,
+            "existingSecret": plan.name,
+            "existingSecretKey": MANAGEMENT_CREDENTIAL_ENV,
+        },
+    }
+
+    # The chart default keeps the Dashboard disabled, so nothing is bound.
+    unset_values: dict = {}
+    backend._bind_dashboard_management_credential(unset_values, plan)
+    assert unset_values == {}
+
+
 def test_dashboard_management_binding_preserves_external_reference_and_removes_stale():
     backend = _backend()
     stale = _plan(backend).name
@@ -648,6 +742,7 @@ def _render_k8s_cli_values(
     *,
     env_vars: dict[str, str],
     profile_overrides: dict | None = None,
+    chart_default_management_api_enabled: bool | None = None,
 ) -> tuple[EnvSecretPlan | None, str, dict[tuple[str, str], dict]]:
     config_doc = {
         "version": "v0.5",
@@ -694,6 +789,14 @@ def _render_k8s_cli_values(
     config_path = tmp_path / "config.yaml"
     config_path.write_text(yaml.safe_dump(config_doc), encoding="utf-8")
     chart = _parent_chart_without_subcharts(tmp_path)
+    if chart_default_management_api_enabled is not None:
+        # Edit only the chart's own values.yaml, as an operator customizing the
+        # chart would; the CLI and profile values leave the key unset.
+        chart_values_path = chart / "values.yaml"
+        chart_defaults = yaml.safe_load(chart_values_path.read_text(encoding="utf-8"))
+        management_api = chart_defaults["dashboard"]["managementApi"]
+        management_api["enabled"] = chart_default_management_api_enabled
+        chart_values_path.write_text(yaml.safe_dump(chart_defaults), encoding="utf-8")
 
     backend = _backend(namespace="credential-repro", release="semantic-router")
     backend.profile = "dev"
@@ -714,6 +817,8 @@ def _render_k8s_cli_values(
         gateway="standalone",
         platform="cpu",
     )
+    if chart_default_management_api_enabled is not None:
+        assert "enabled" not in values["dashboard"].get("managementApi", {})
     backend._bind_env_secret_revision(values, secret_name)
     backend._bind_dashboard_management_credential(values, secret_plan)
 
@@ -825,3 +930,46 @@ def test_dev_profile_renders_operator_and_generated_dashboard_management_credent
         "name": opt_out_plan.name,
         "key": MANAGEMENT_CREDENTIAL_ENV,
     }
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is required")
+def test_chart_default_management_api_disabled_renders_credential_for_both_workloads(
+    tmp_path,
+):
+    plan, raw_manifest, manifests = _render_k8s_cli_values(
+        tmp_path / "chart-default-opt-out",
+        env_vars={
+            MANAGEMENT_CREDENTIAL_ENV: VALID_MANAGEMENT_TOKEN,
+            "HF_TOKEN": "hf-secret-canary",
+        },
+        chart_default_management_api_enabled=False,
+    )
+    assert plan is not None
+    assert VALID_MANAGEMENT_TOKEN not in raw_manifest
+    assert "hf-secret-canary" not in raw_manifest
+    assert ("Secret", "semantic-router-dashboard-management") not in manifests
+
+    router_container = manifests[("Deployment", "semantic-router")]["spec"]["template"][
+        "spec"
+    ]["containers"][0]
+    router_env_from = {
+        item["secretRef"]["name"]
+        for item in router_container["envFrom"]
+        if "secretRef" in item
+    }
+    assert plan.name in router_env_from
+
+    dashboard_container = manifests[("Deployment", "semantic-router-dashboard")][
+        "spec"
+    ]["template"]["spec"]["containers"][0]
+    dashboard_env = {entry["name"]: entry for entry in dashboard_container["env"]}
+    assert dashboard_env[MANAGEMENT_CREDENTIAL_ENV]["valueFrom"]["secretKeyRef"] == {
+        "name": plan.name,
+        "key": MANAGEMENT_CREDENTIAL_ENV,
+    }
+    dashboard_env_from = {
+        item["secretRef"]["name"]
+        for item in dashboard_container["envFrom"]
+        if "secretRef" in item
+    }
+    assert plan.name not in dashboard_env_from

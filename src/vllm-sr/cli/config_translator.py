@@ -153,6 +153,21 @@ def temporary_helm_values_file(values: dict) -> Iterator[str]:
         yield write_helm_values_file(values, dest_dir)
 
 
+def load_chart_values(chart_dir: str | None) -> dict:
+    """Load the chart's default ``values.yaml`` when present."""
+    if not chart_dir:
+        return {}
+    values_file = os.path.join(chart_dir, "values.yaml")
+    if not os.path.isfile(values_file):
+        return {}
+    loaded = load_config(values_file)
+    if loaded is None:
+        return {}
+    if not isinstance(loaded, dict):
+        raise ValueError("Helm chart values.yaml must be a mapping")
+    return loaded
+
+
 def load_profile_values(profile: str | None, chart_dir: str) -> dict | None:
     """Load a named profile values file (``values-dev.yaml``, etc.)."""
     if not profile:
@@ -477,6 +492,21 @@ def _translate_observability(enable: bool, values: dict) -> None:
     deps.setdefault("jaeger", {})["enabled"] = enable
     deps.setdefault("prometheus", {})["enabled"] = enable
     deps.setdefault("grafana", {})["enabled"] = enable
+
+
+def merge_helm_values(base: dict, overrides: dict) -> dict:
+    """Coalesce Helm override values onto chart defaults without mutating inputs."""
+    merged = copy.deepcopy(base)
+    for key, value in overrides.items():
+        if value is None:
+            merged.pop(key, None)
+        elif (
+            key in merged and isinstance(merged[key], dict) and isinstance(value, dict)
+        ):
+            merged[key] = merge_helm_values(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
 
 
 def _deep_merge(base: dict, overrides: dict) -> dict:
