@@ -32,3 +32,22 @@ def test_runtime_metrics_uses_generated_schema(field, value):
     metrics = {"type": "vllm_router", "endpoint": "http://localhost:8000", field: value}
     with pytest.raises(ValidationError):
         MultiFactorSelectionConfig(runtime_metrics=metrics)
+
+
+def test_multi_factor_accepts_runtime_capacity_weights():
+    config = MultiFactorSelectionConfig(
+        weights={
+            "quality": 0.4,
+            "latency": 0.2,
+            "cost": 0.2,
+            "load": 0.1,
+            "kv_pressure": 0.05,
+            "headroom": 0.05,
+            "queue": 0.0,
+            "cache_affinity": 0.0,
+        }
+    )
+    dumped = config.model_dump(exclude_none=True)["weights"]
+    assert dumped["kv_pressure"] == 0.05
+    assert dumped["headroom"] == 0.05
+

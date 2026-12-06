@@ -279,7 +279,12 @@ class WorkflowsAlgorithmConfig(BaseModel):
 
 
 class MultiFactorWeightsConfig(BaseModel):
-    """Weights for the multi_factor selector."""
+    """Weights for the multi_factor selector.
+
+    kv_pressure, headroom, queue and cache_affinity are accepted for config
+    compatibility with the Router. When runtime_metrics is enabled the Router
+    treats capacity as an admission gate and ignores these pressure weights.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -287,6 +292,10 @@ class MultiFactorWeightsConfig(BaseModel):
     latency: float | None = Field(default=None, ge=0)
     cost: float | None = Field(default=None, ge=0)
     load: float | None = Field(default=None, ge=0)
+    kv_pressure: float | None = Field(default=None, ge=0)
+    headroom: float | None = Field(default=None, ge=0)
+    queue: float | None = Field(default=None, ge=0)
+    cache_affinity: float | None = Field(default=None, ge=0)
 
 
 class MultiFactorSLOConfig(BaseModel):

@@ -83,9 +83,10 @@ func Admit(d Demand, p Pressure) (Verdict, string) {
 }
 
 // QueueHot reports whether this pool's queue is a decision-grade hotspot.
-// Prefer peer-relative comparison when at least two observations exist.
-// If peers are missing (common when other pools' diagnostics time out), fall
-// back to an absolute depth so a single overloaded pool is still refused.
+// Prefer peer-relative comparison when at least two observed queues exist.
+// Callers must omit unobserved peers rather than invent idle zeros. When
+// fewer than two observations remain, fall back to an absolute depth so a
+// single overloaded pool is still refused.
 func QueueHot(own *uint64, peerQueues []uint64) bool {
 	if own == nil || *own == 0 {
 		return false

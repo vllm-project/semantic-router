@@ -141,8 +141,8 @@ func TestRuntimeMetricsFailureIsExplicitAndDoesNotSwallowCancellation(t *testing
 		return runtimemetrics.Snapshot{}, fmt.Errorf("offline")
 	})
 	input := &SelectionContext{CandidateModels: candidates("a")}
-	if _, err := s.Select(t.Context(), input); err == nil {
-		t.Fatal("default must fail on unknown fleet")
+	if _, err := s.Select(t.Context(), input); !errors.Is(err, ErrNoEligibleCandidates) {
+		t.Fatalf("default must fail closed for routing, got %v", err)
 	}
 	s.config.RuntimeMetricsOnError = "local"
 	result, err := s.Select(t.Context(), input)
@@ -151,8 +151,8 @@ func TestRuntimeMetricsFailureIsExplicitAndDoesNotSwallowCancellation(t *testing
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := s.Select(ctx, input); err == nil {
-		t.Fatal("canceled request used local fallback")
+	if _, err := s.Select(ctx, input); err == nil || errors.Is(err, ErrNoEligibleCandidates) {
+		t.Fatalf("canceled request used local fallback or looked like policy denial: %v", err)
 	}
 }
 
@@ -271,8 +271,8 @@ func TestAdmitQueueHotAppliesWhenCapacityUnknown(t *testing.T) {
 }
 
 func TestAdmitQueueHotWorksWhenPeerDiagnosticsMissing(t *testing.T) {
-	// Only the hot pool exposed a queue observation; peers timed out. Missing
-	// peer queues must count as idle so absolute/relative admission still runs.
+	// Only the hot pool exposed a queue; peers timed out. Unobserved peers are
+	// omitted from relativity, so absolute depth still refuses a deep queue.
 	models := map[string]runtimemetrics.Model{
 		"hot":  {HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(12)}},
 		"cool": {HealthyReplicas: 1, Inflight: 2, Load: 2},
@@ -281,5 +281,22 @@ func TestAdmitQueueHotWorksWhenPeerDiagnosticsMissing(t *testing.T) {
 	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("hot", "cool"), InputTokens: 16})
 	if err != nil || result.SelectedModel != "cool" {
 		t.Fatalf("missing peer queue disabled admission: %+v %v", result, err)
+	}
+}
+
+func TestAdmitDoesNotInventIdleQueueForUnobservedPeers(t *testing.T) {
+	// A moderate observed queue must not look relatively hot only because
+	// unobserved peers were padded as zero.
+	models := map[string]runtimemetrics.Model{
+		"observed":   {HealthyReplicas: 1, Inflight: 2, Load: 2, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(4)}},
+		"unobserved": {HealthyReplicas: 1, Inflight: 1, Load: 1},
+	}
+	s := runtimeSelector(models)
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("observed", "unobserved"), InputTokens: 16})
+	if err != nil || result.SelectedModel != "unobserved" {
+		t.Fatalf("unobserved peer invented idle and displaced load ranking: %+v %v", result, err)
+	}
+	if strings.Contains(result.Reasoning, "excluded=[observed=queue]") {
+		t.Fatalf("moderate queue was treated as a hotspot against padded zeros: %s", result.Reasoning)
 	}
 }

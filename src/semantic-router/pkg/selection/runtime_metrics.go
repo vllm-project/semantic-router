@@ -31,13 +31,18 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 	s.mu.RUnlock()
 	snapshot, err := s.config.RuntimeMetrics.Snapshot(ctx)
 	if err != nil {
-		if ctx.Err() == nil && s.config.RuntimeMetricsOnError == "local" {
+		if ctx.Err() != nil {
+			return nil, nil, "", err
+		}
+		if s.config.RuntimeMetricsOnError == "local" {
 			return view, input, "runtime_metrics=local:unavailable", nil
 		}
-		return nil, nil, "", fmt.Errorf("runtime metrics unavailable: %w", err)
+		// Fail closed for routing: a plain error would be swallowed upstream as
+		// "use the decision's first candidate" without admission.
+		return nil, nil, "", fmt.Errorf("%w: runtime metrics unavailable: %v", ErrNoEligibleCandidates, err)
 	}
 	if snapshot.ObservedAt.IsZero() || snapshot.ObservedAt.After(time.Now()) {
-		return nil, nil, "", fmt.Errorf("invalid runtime metrics observation time")
+		return nil, nil, "", fmt.Errorf("%w: invalid runtime metrics observation time", ErrNoEligibleCandidates)
 	}
 	filtered := *input
 	filtered.CandidateModels = make([]config.ModelRef, 0, len(input.CandidateModels))
@@ -100,24 +105,16 @@ func requestDemand(input *SelectionContext, expected *int) runtimemetrics.Demand
 }
 
 // admitCandidates keeps feasible and unknown pools. Infeasible pools are
-// dropped. Queue hotspots prefer peer-relative comparison; healthy peers
-// missing a queue observation count as idle (0) so one timed-out diagnostics
-// endpoint cannot disable admission for an overloaded pool.
+// dropped. Queue hotspots prefer peer-relative comparison among pools that
+// actually exposed a queue. Unobserved peers are omitted so missing
+// diagnostics cannot invent idle (0) and distort relativity; when fewer than
+// two observations remain, QueueHot falls back to the absolute depth.
 func admitCandidates(candidates []config.ModelRef, models map[string]runtimemetrics.Model, demand runtimemetrics.Demand) ([]config.ModelRef, string) {
 	peerQueues := make([]uint64, 0, len(candidates))
-	observedQueues := 0
 	for _, candidate := range candidates {
 		if q := models[candidate.Model].Pressure.QueuedRequests; q != nil {
 			peerQueues = append(peerQueues, *q)
-			observedQueues++
-			continue
 		}
-		peerQueues = append(peerQueues, 0)
-	}
-	// Relativity needs at least one real observation; otherwise every peer is
-	// the padded zero and QueueHot would never see a lone absolute queue.
-	if observedQueues == 0 {
-		peerQueues = nil
 	}
 	kept := make([]config.ModelRef, 0, len(candidates))
 	reasons := make([]string, 0, len(candidates))
