@@ -726,6 +726,23 @@ Chat provider.
   current input follows the stored turns, so its developer and system items
   stay in their place there, at its start or later. The earlier request's
   top-level `instructions` are not carried over.
+- **Access to stored Responses.** Use the creation entrypoint's exact alias
+  for every continuation, including requests with `store: false`. Two aliases
+  that share a recipe or keys still have separate histories. Requests made
+  directly to a model can continue through that same model name. The Router
+  applies these checks even when the client asks to skip processing.
+  Retrieval, input-item listing, and deletion use the creation alias's
+  current access policy. Removing an alias denies access to its retained
+  Responses. Recreating it before expiry restores access under its current
+  policy. Strict routing does not change object access.
+  An access denial returns `401`. Missing or expired history returns `404`,
+  and an unavailable store returns a server error.
+- **Upgrades and rollback.** The Router keeps the origin in the existing
+  stored JSON record. Records from older versions have no origin and are
+  accessible only while every entrypoint is public. Older binaries ignore
+  the origin and may discard it when rewriting a record. Rolling back restores
+  the older access behavior. The public configuration still reserves
+  `entrypoints[].client_auth` for a later step.
 - **Conversations.** The Router keeps no Conversations objects, so it can
   neither load a conversation's items nor add a response to them. A request
   that names a `conversation`, as an ID or an object, fails with `400`

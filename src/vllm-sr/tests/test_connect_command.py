@@ -518,7 +518,11 @@ def test_codex_findings_cover_only_the_models_the_entrypoint_reaches():
 
 
 def test_router_check_reads_the_connected_entrypoints_own_losses():
-    session = {"enabled": True, "protection": {"enabled": True, "scope": "session"}}
+    session = {
+        "enabled": True,
+        "adaptation": {"enabled": False},
+        "protection": {"enabled": True, "scope": "session"},
+    }
     doc = _router(["tools.defer_loading"], session)
     doc["recipes"][0]["name"] = "default"
     doc["entrypoints"] = [
@@ -579,6 +583,7 @@ def test_a_preview_cuts_a_long_line_short():
 def _learning(headers, enabled=True):
     return {
         "enabled": enabled,
+        "adaptation": {"enabled": False},
         "protection": {
             "enabled": True,
             "scope": "session",
@@ -588,7 +593,11 @@ def _learning(headers, enabled=True):
 
 
 def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
-    session = {"enabled": True, "protection": {"enabled": True, "scope": "session"}}
+    session = {
+        "enabled": True,
+        "adaptation": {"enabled": False},
+        "protection": {"enabled": True, "scope": "session"},
+    }
     max_tokens = [
         {"type": "request_params", "configuration": {"default_max_tokens": 32000}}
     ]
@@ -612,6 +621,23 @@ def test_router_check_needs_no_identity_headers_the_router_reads_by_default():
     narrowed["global"]["router"]["headers"] = {"session_id_headers": ["x-session-id"]}
     (finding,) = rc.check_router_config(narrowed, "claude-code")
     assert "session: x-claude-code-session-id" in finding.snippet
+
+
+def test_router_check_asks_to_set_adaptation_either_way():
+    learning = _learning(rc.CLAUDE_HEADERS)
+    learning.pop("adaptation")
+    doc = _router(["tools.defer_loading"], learning)
+    # left out, adaptation is on and samples the decision's models
+    (finding,) = rc.check_router_config(doc, "claude-code")
+    assert finding.need == rc.ADAPTATION_NEED
+    assert finding.snippet.endswith("adaptation:\n        enabled: false")
+    # set either way, the operator chose
+    for enabled in (True, False):
+        learning["adaptation"] = {"enabled": enabled}
+        assert rc.check_router_config(doc, "claude-code") == []
+    # the protection advice already sets it, so following it settles both
+    (finding,) = rc.check_router_config(_router(["tools.defer_loading"]), "claude-code")
+    assert "adaptation:\n        enabled: false" in finding.snippet
 
 
 def test_router_check_for_claude_code():
@@ -1633,6 +1659,7 @@ def harness_bin(tmp_path, monkeypatch):
             f"json.dump({{'args': args, 'settings': open(given).read() if given else None,"
             " 'catalog': json.load(open(catalog[0])) if catalog else None,"
             f" 'key': os.environ.get('VLLM_SR_API_KEY'), 'cwd': os.getcwd(),"
+            " 'session': os.environ.get('VSR_SESSION_ID'),"
             " 'homes': [os.environ.get('CLAUDE_CONFIG_DIR'), os.environ.get('CODEX_HOME')]"
             f"}}, open({str(record)!r}, 'w'))\n"
             "sys.exit(3)\n"
@@ -1885,13 +1912,15 @@ def test_vsr_sets_up_claude_code_through_its_plugin_command_and_undoes_it(
     assert installs == (
         [] if installed else command._installs("claude", command.VSR_SOURCE)
     )
-    # the gateway routes, so the plugin's router steps aside; the token goes to the credential store
+    # the gateway routes, so the plugin's router steps aside; the token goes to the credential store.
+    # Tool timing goes to the management API, unless the plugin installed is one from before it
     assert claude.inputs == {
         "runtime": "remote",
         "runtimeUrl": url + "/v1/decisions",
         "runtimeModel": "vela3-lite",
         "router": "false",
         "guard": "true",
+        **({} if installed else {"managementUrl": "http://localhost:8080"}),
     }
     assert claude.token == "sk-secret"
     assert "sk-secret" not in (tmp_path / "settings.json").read_text().replace(
@@ -3507,6 +3536,8 @@ def test_launch_in_a_new_worktree_branches_from_head_and_tags_every_request(
         assert tag.replace("'", '"') in ran["args"]
         carried = "x-vsr-session-id"
     assert header.endswith(f"requests {carried}: {session}")
+    # the vSR plugin files tool timing under the same session
+    assert ran["session"] == session
     # the docs say where Router Replay files the calls; the header does not
     # guess at the Router's identity settings, given or not
     learning = {"protection": {"identity": {"headers": {"session": "session-id"}}}}

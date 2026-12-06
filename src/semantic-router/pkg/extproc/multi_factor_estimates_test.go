@@ -188,7 +188,12 @@ func TestMultiFactorEstimatesWithoutACard(t *testing.T) {
 // million tokens, with the decision's plugins as YAML.
 func budgetEstimatesConfig(t *testing.T, plugins string) *config.RouterConfig {
 	t.Helper()
-	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+	cfg, err := config.ParseYAMLBytes([]byte(strings.Replace(budgetEstimatesYAML, "{{plugins}}", plugins, 1)))
+	require.NoError(t, err)
+	return cfg
+}
+
+const budgetEstimatesYAML = `version: v0.5
 providers:
   defaults: {model: small}
   models:
@@ -209,7 +214,7 @@ recipes:
           type: multi_factor
           multi_factor:
             estimates: {mode: observe}
-` + plugins + `
+{{plugins}}
 global:
   model_catalog:
     system:
@@ -218,10 +223,7 @@ global:
       primary:
         provider: model_runtime
         artifact: vllm-sr/Vela-2.0-4B
-`))
-	require.NoError(t, err)
-	return cfg
-}
+`
 
 // Live selection and Preview bound each estimate by the output budget the
 // backend receives: the caller's max_tokens or max_completion_tokens, after
@@ -282,6 +284,148 @@ func TestLiveAndPreviewEstimateWithinTheEffectiveOutputBudget(t *testing.T) {
 					require.NotNil(t, estimate.EstimatedCost, name)
 					price := map[string]float64{"small": 1000, "large": 4000}[estimate.Candidate.Model]
 					require.InDelta(t, float64(test.expected)*price/1_000_000, *estimate.EstimatedCost, 1e-12, name)
+				}
+			}
+		})
+	}
+}
+
+// Live selection and Preview price the request's input without its output
+// limit: the window filters count the limit with the input, but the estimate
+// already prices the expected output, so a larger max_tokens leaves the
+// estimated cost of the same prompt unchanged.
+func TestLiveAndPreviewPriceTheInputWithoutTheOutputLimit(t *testing.T) {
+	yaml := strings.ReplaceAll(strings.Replace(budgetEstimatesYAML, "{{plugins}}", "", 1),
+		"completion_per_1m: ", "prompt_per_1m: ")
+	cfg, err := config.ParseYAMLBytes([]byte(yaml))
+	require.NoError(t, err)
+	costs := map[string][]float64{}
+	for _, limit := range []string{"", `"max_tokens":256,`, `"max_tokens":16384,`} {
+		body := `{"model":"vllm-sr/auto",` + limit + `"messages":[{"role":"user","content":"Summarize the plot of Hamlet."}]}`
+		for name, trace := range liveAndPreviewTraces(t, cfg, body) {
+			require.NotNil(t, trace, name)
+			require.NotNil(t, trace.Estimates, name)
+			for _, estimate := range trace.Estimates.Candidates {
+				require.Equal(t, selectiontrace.EstimateAvailable, estimate.Status, "%s: %+v", name, estimate)
+				require.NotNil(t, estimate.EstimatedCost, name)
+				key := name + "/" + estimate.Candidate.Model
+				costs[key] = append(costs[key], *estimate.EstimatedCost)
+			}
+		}
+	}
+	require.Len(t, costs, 4)
+	for key, values := range costs {
+		require.Len(t, values, 3, key)
+		// The prompt is a few dozen tokens at $1,000 or $4,000 per million.
+		require.Greater(t, values[0], 0.0, key)
+		require.Less(t, values[0], 0.5, key)
+		require.InDelta(t, values[0], values[1], 1e-12, key)
+		require.InDelta(t, values[0], values[2], 1e-12, key)
+	}
+}
+
+// liveAndPreviewTraces routes one request body live and through Preview and
+// returns both selection traces after checking that they chose alike.
+func liveAndPreviewTraces(t *testing.T, cfg *config.RouterConfig, body string) map[string]*selectiontrace.MultiFactorObjective {
+	t.Helper()
+	decider := &estimateDecider{success: map[string]float64{"small": .6, "large": .8}}
+	cards, err := prepareDecisionSelectionCards(cfg, decider)
+	require.NoError(t, err)
+	router := &OpenAIRouter{Config: cfg, CredentialResolver: newTestCredentialResolver(cfg), decisionDecider: decider, decisionCards: cards}
+	classifier, err := classification.NewClassifier(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = classifier.Close() })
+	router.Classifier = classifier
+
+	ctx := &RequestContext{Headers: map[string]string{}}
+	require.NoError(t, router.processRequestHeaders(NewMockStream(nil), newRequestHeaders("POST", "/v1/chat/completions"), ctx))
+	stream := NewMockStream(nil)
+	require.NoError(t, router.processRequestBody(stream, &ext_proc.ProcessingRequest_RequestBody{
+		RequestBody: &ext_proc.HttpBody{Body: []byte(body), EndOfStream: true},
+	}, ctx))
+	require.NotEmpty(t, stream.Responses)
+	require.Nil(t, stream.Responses[len(stream.Responses)-1].GetImmediateResponse())
+
+	service := services.NewClassificationService(classifier, cfg)
+	service.SetEvalModelSelector(router)
+	var request services.IntentRequest
+	require.NoError(t, json.Unmarshal([]byte(body), &request))
+	preview, err := service.ClassifyIntentForEval(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, services.EvalSelectionSelected, preview.SelectionStatus, preview.SelectionReason)
+	require.Equal(t, ctx.VSRSelectedModel, preview.SelectedModel)
+	return map[string]*selectiontrace.MultiFactorObjective{"live": ctx.VSRSelectionTrace, "preview": preview.SelectionTrace}
+}
+
+// In apply mode, live selection and Preview choose with the estimates. The
+// estimating model answers 512 expected tokens for both candidates within a
+// 1,024-token budget, so small costs $0.512 at P(success) 0.6 and large
+// $2.048 at 0.8. Without estimates the utility objective compares with the
+// weights, and the cheaper small wins on the configured budget. With a
+// correct answer worth $10, large's utility of 5.952 beats small's 5.488; a
+// $1 estimated cost ceiling leaves only small.
+func TestLiveAndPreviewApplyTheEstimates(t *testing.T) {
+	for _, test := range []struct {
+		name, slo string
+		selected  string
+		eligible  []string
+	}{
+		{name: "utility", selected: "large"},
+		{name: "utility within an estimated cost ceiling", slo: "            slo: {max_estimated_cost: 1}\n", selected: "small", eligible: []string{"small"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := strings.Replace(budgetEstimatesYAML, "            estimates: {mode: observe}\n",
+				"            objective: {strategy: utility, value_per_success: 10}\n"+test.slo+
+					"            estimates: {mode: apply}\n", 1)
+			cfg, err := config.ParseYAMLBytes([]byte(strings.Replace(source, "{{plugins}}\n", "", 1)))
+			require.NoError(t, err)
+			decider := &estimateDecider{success: map[string]float64{"small": .6, "large": .8}}
+			cards, err := prepareDecisionSelectionCards(cfg, decider)
+			require.NoError(t, err)
+			router := &OpenAIRouter{Config: cfg, CredentialResolver: newTestCredentialResolver(cfg), decisionDecider: decider, decisionCards: cards}
+			classifier, err := classification.NewClassifier(cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = classifier.Close() })
+			router.Classifier = classifier
+			body := `{"model":"vllm-sr/auto","max_tokens":1024,"messages":[{"role":"user","content":"Prove that there are infinitely many primes."}]}`
+
+			ctx := &RequestContext{Headers: map[string]string{}}
+			require.NoError(t, router.processRequestHeaders(NewMockStream(nil), newRequestHeaders("POST", "/v1/chat/completions"), ctx))
+			stream := NewMockStream(nil)
+			require.NoError(t, router.processRequestBody(stream, &ext_proc.ProcessingRequest_RequestBody{
+				RequestBody: &ext_proc.HttpBody{Body: []byte(body), EndOfStream: true},
+			}, ctx))
+			require.NotEmpty(t, stream.Responses)
+			require.Nil(t, stream.Responses[len(stream.Responses)-1].GetImmediateResponse())
+			require.Equal(t, test.selected, ctx.VSRSelectedModel)
+			if test.eligible != nil {
+				eligible := []string{}
+				for _, ref := range ctx.VSREligibleModelRefs {
+					eligible = append(eligible, ref.Model)
+				}
+				require.Equal(t, test.eligible, eligible, "later choices must stay within the ceiling")
+			}
+
+			service := services.NewClassificationService(classifier, cfg)
+			service.SetEvalModelSelector(router)
+			var request services.IntentRequest
+			require.NoError(t, json.Unmarshal([]byte(body), &request))
+			preview, err := service.ClassifyIntentForEval(context.Background(), request)
+			require.NoError(t, err)
+			require.Equal(t, services.EvalSelectionSelected, preview.SelectionStatus, preview.SelectionReason)
+			require.Equal(t, test.selected, preview.SelectedModel)
+
+			for name, trace := range map[string]*selectiontrace.MultiFactorObjective{"live": ctx.VSRSelectionTrace, "preview": preview.SelectionTrace} {
+				require.NotNil(t, trace, name)
+				estimates := trace.Estimates
+				require.NotNil(t, estimates, name)
+				require.Equal(t, config.MultiFactorEstimatesModeApply, estimates.Mode, name)
+				require.True(t, estimates.Applied, name)
+				require.Empty(t, estimates.FallbackReason, name)
+				require.Equal(t, "small", estimates.BaseChoice.Model, name)
+				require.Equal(t, test.selected, estimates.EstimateChoice.Model, name)
+				for _, estimate := range estimates.Candidates {
+					require.Equal(t, 512, *estimate.ExpectedOutputTokens, name)
 				}
 			}
 		})

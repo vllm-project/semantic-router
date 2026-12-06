@@ -383,7 +383,9 @@ settings, the first that sets it, else from your shell, and the launch's
 and keeps the lines it finds; for `--worktree new` the project's files are those
 of the checkout it is made from. Claude Code also starts its conversation with
 `--session-id` set to the same id, so its own `x-claude-code-session-id` carries
-it too, and `-- --resume <id>` resumes it later.
+it too, and `-- --resume <id>` resumes it later. The harness also gets the id in
+`VSR_SESSION_ID`, the session its vSR plugin reports tool timing under
+([Tool timing in the run view](#tool-timing-in-the-run-view)).
 
 The Router reads `x-vsr-session-id` before any other session header, so while
 `global.router.learning.protection.identity.headers.session` is unset, as in the
@@ -654,10 +656,19 @@ global:
     allow_lossy_translation: [tools.defer_loading]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
 ```
+
+Session protection keeps each session and each subagent on the model it was
+given. `learning.enabled` also turns on adaptation unless the configuration
+sets it, and adaptation samples a decision's models on a session's first calls,
+so a main agent can start on another of its models. Set
+`adaptation.enabled: false` to keep the decision's own choice, or `true` to keep
+sampling; `vllm-sr connect` asks for one or the other.
 
 Claude Code's tool search marks tools for loading on demand. Without
 `tools.defer_loading` the Router refuses the first calls of every session, and
@@ -755,6 +766,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -964,6 +977,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1064,6 +1079,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1211,6 +1228,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1295,8 +1314,9 @@ plugin installs from `--vsr-source`, this repository on GitHub by default, in
 the agent's own CLI (`claude plugin` or `codex plugin`), and only when it is
 missing. For Claude Code the command then sets the plugin's options through
 `claude plugin configure`: a remote runtime, the gateway's `/v1/decisions`, the
-first published System One model, and `router: false` so the gateway chooses the
-models. When the API key variable is set it also passes `runtimeToken`, which
+first published System One model, `router: false` so the gateway chooses the
+models, and `managementUrl` for tool timing (a plugin installed before that
+option existed is left without it). When the API key variable is set it also passes `runtimeToken`, which
 Claude Code keeps in its credential store, not in `settings.json`; the preview
 names the variable and never shows the key. For Codex it writes
 `runtimeUrl`, `runtimeModel` and `managementUrl` to `$CODEX_HOME/vsr.json`
@@ -1311,7 +1331,8 @@ never does it for you and ends by saying the step: start `codex` once and,
 when it says the vSR hooks are new or changed, choose **Trust all and
 continue** (or **Review hooks**). `codex exec` never asks, so until then no
 Codex session runs any of them: no guard before a command, no redact or shield
-on its output, and no turn line.
+on its output, no turn line and no [tool
+timing](#tool-timing-in-the-run-view).
 
 Both harnesses preview everything with `--dry-run`, the plugin commands
 included, which run only when writing. `--undo` sets back the plugin options the
@@ -1367,6 +1388,51 @@ and under a session the Router derives otherwise.
   auth, set `VSR_MANAGEMENT_TOKEN` to a token with `replay.read`.
 - **No answer within 1.5 seconds**, or no record of the turn, ends the turn
   without a line. Set `managementUrl` to `""` in `vsr.json` to turn it off.
+
+#### Tool timing in the run view
+
+On its own, the gateway sees a tool call only between the response that asked
+for it and the next request that carries its result, so Router Replay's run view
+shows that window for every call of one response. With `managementUrl` set, both
+plugins report each tool call as the harness ran it, to
+`POST /api/v1/observability/tool-events`: the tool's name and call id, when it
+started and ended, whether it succeeded, failed or was refused, and when it was
+put to approval. They never send a tool's input or output. The run view joins a
+report to the call of the same id in the same session and shows its own time
+and its approval wait apart, parallel calls each with their own time.
+
+- **Claude Code** reports every tool, when the call settles, in batches sent a
+  second later at most and never in the call's way. The start is Claude Code's
+  own measure of the tool's run, which leaves out the permission prompt and the
+  hooks, so the approval wait is the time from the ask to that start. A call
+  refused before it ran is reported as denied.
+- **Codex** runs the plugin as an async hook on every tool's `PreToolUse`,
+  `PermissionRequest` and `PostToolUse`, which Codex does not wait for, and
+  reports a call once it returns. Codex 0.166 runs `PostToolUse` only for a tool
+  that returned, so a refused call keeps the gateway's window, and its hooks do
+  not say when a person answered an approval: a call that asked for one
+  reports when it asked and when it ended and no start, and the run view shows
+  the time between, the wait included.
+  A call is failed when its command exited with a code other than 0, and
+  succeeded otherwise. `PostToolUse` carries the command's output alone, so
+  the plugin reads how it ended from the header of the output Codex gave the
+  model (`Process exited with code 1`), which Codex writes to the session's
+  transcript on that machine, and sends only the status.
+- **Codex runs the hooks only once trusted**: until a person trusts the vSR
+  hooks in Codex's terminal UI, no Codex session reports a call, `codex exec`
+  included, and the run view keeps the gateway's window and status for every
+  call (see [With the vSR plugin](#with-the-vsr-plugin)).
+- **The session** is `VSR_SESSION_ID` when `vllm-sr connect --launch` started
+  the harness, else the harness's own session id, which is what Replay files
+  the run under unless protection reads another identity header.
+- **The management API** must be reachable at `managementUrl`. With bearer
+  auth, set `VSR_MANAGEMENT_TOKEN` to a token whose role has `learning.ingest`,
+  as `operator` does. Each accepted batch leaves a `tool_event.ingest` entry in
+  the management audit log, and one principal may post 600 batches a minute;
+  past that the route answers `429`. A retried batch needs no
+  `Idempotency-Key`, since Replay keeps one report per session and call id. A
+  report that cannot be sent within two seconds, or that is refused, is
+  dropped, and the run view keeps the gateway's window for its calls.
 
 #### Rules of your own for guard and redact
 
@@ -1655,6 +1721,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session

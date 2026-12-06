@@ -132,6 +132,8 @@ variables. Defaults are defined in
 | Variable | Purpose |
 | --- | --- |
 | `DASHBOARD_PORT` | Backend listen port; default `8700`. |
+| `DASHBOARD_BIND_ADDRESS` | Address to listen on, such as `127.0.0.1` behind a reverse proxy on the same host; default empty (every interface). |
+| `DASHBOARD_BASE_PATH` | Path prefix the dashboard is served under behind a reverse proxy that passes it through, such as `/vllm-sr`; default empty (the root). Every page, asset, API call, redirect and cookie then stays under the prefix, and nothing is answered outside it. One frontend build serves at any prefix. |
 | `DASHBOARD_STATIC_DIR` | Built frontend assets. |
 | `ROUTER_CONFIG_PATH` | Canonical Router YAML read or updated by config APIs. |
 | `DASHBOARD_CONFIG_DIR` | Directory for config versions and related state. |
@@ -147,7 +149,7 @@ Feature controls:
 
 | Variable | Purpose |
 | --- | --- |
-| `DASHBOARD_READONLY` | Hard-disable all config mutation. |
+| `DASHBOARD_READONLY` | Hard-disable all config mutation: every state-changing request to a route that needs `config.write` (Router configuration, Recipes and their packages, setup imports, model discovery) answers `403 read_only`. Dashboard accounts stay manageable. |
 | `DASHBOARD_RUNTIME_CONFIG_WRITABLE` | Allow mutation of the mounted runtime config surface. |
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |
