@@ -15,6 +15,7 @@ from torch import nn
 
 from ...accel import onednn, zentorch
 from ...accel.kernels import CONTIGUOUS
+from ...cache import LRUCache
 from ...plugins.base import (
     Accelerator,
     BackboneSpec,
@@ -48,6 +49,7 @@ from .models.branch import (
     pack_layout,
     static_layout,
 )
+from .models.branch_cache import EncodedState, branch_cached
 from .models.forest import ForestShape
 from .models.gated_lora import Gate, attach_gated
 from .models.lora import attach, fold_scaling
@@ -252,6 +254,7 @@ class NativeEngineModel(EngineModel):
         self.masks: fast.Masks | None = None
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
+        self._state_cache: LRUCache[EncodedState] | None = None
         self.threads_resolver = (
             adaptive_threads.AdaptiveThreads(
                 self._cpu_threads, serve=adaptive_threads.serving_enabled()
@@ -358,6 +361,8 @@ class NativeEngineModel(EngineModel):
             out["graphs"] = self.graphs.receipt()
         if self.branch_graphs is not None:
             out["branch_graphs"] = self.branch_graphs.receipt()
+        if self._state_cache is not None:
+            out["state_cache"] = self._state_cache.stats()
         if self.encoder_graphs:
             out["encoder_graphs"] = graph_receipt(self.encoder_graphs)
         if self.reduced:
@@ -520,7 +525,9 @@ class NativeEngineModel(EngineModel):
         ).clone()
 
     def begin_traffic(self) -> None:
-        """Start thread exploration; called once the startup golden check has passed."""
+        """Start serving optimizations after the golden check and calibration."""
+        if self.spec.state_cache_bytes and self._state_cache is None:
+            self._state_cache = LRUCache(self.spec.state_cache_bytes)
         if self.threads_resolver is not None:
             self.threads_resolver.start()
 
@@ -784,6 +791,9 @@ class NativeEngineModel(EngineModel):
             # A replay rewrites the graph's one output buffer, so the blocks' rows are copied out.
             return out[: len(blocks)].clone()
 
+    def caches_branch_states(self) -> bool:
+        return self._state_cache is not None
+
     def branch(self, batch: BranchBatch) -> torch.Tensor:
         """Each state once and every block branched from it, in one packed row (``models/branch.py``).
 
@@ -794,6 +804,16 @@ class NativeEngineModel(EngineModel):
         if not batch.blocks or len(batch.owners) != len(batch.blocks):
             raise ValueError("a branched batch needs one state per block")
         used = sorted(set(batch.owners))
+        cache = self._state_cache
+        if (
+            cache is not None
+            and isinstance(backbone, Qwen3_5Backbone)
+            and (
+                batch.media is None or all(batch.media[state] is None for state in used)
+            )
+        ):
+            with self._backbone_lock, torch.inference_mode(), self.autocast():
+                return branch_cached(backbone, batch, self.device, cache)
         renumber = {state: index for index, state in enumerate(used)}
         states = [batch.states[state] for state in used]
         media = [
@@ -1373,6 +1393,7 @@ class NativeEngineModel(EngineModel):
         return module
 
     def close(self) -> None:
+        self._state_cache = None
         self.backbone = None  # type: ignore[assignment]  # close() releases the backbone; a closed model runs nothing
         self.lm_head = None
         self.branches = {}

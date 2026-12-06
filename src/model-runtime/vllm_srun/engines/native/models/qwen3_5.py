@@ -148,12 +148,15 @@ class GatedDeltaNet(nn.Module):
         mask: torch.Tensor | None,
         kernels: KernelSet,
         past: tuple[torch.Tensor, torch.Tensor] | None,
+        *,
+        question_block: bool = False,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
         """``forward`` plus the conv and recurrent state a later token continues from.
 
         ``past`` is that state. A first call (``past`` None) runs the chunked rule and keeps the
         last ``conv_kernel_size`` pre-convolution frames, left-padded with zeros when the prompt
-        is shorter. A later call is one token: ``causal_conv1d_update`` and the recurrent rule.
+        is shorter. Decode uses the recurrent rule for one token. A question block
+        continues through the chunked rule, as in the packed branch forward.
         """
         if mask is not None:
             dtype = hidden_states.dtype
@@ -193,14 +196,14 @@ class GatedDeltaNet(nn.Module):
         if self.num_v_heads // self.num_k_heads > 1:
             query = query.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
             key = key.repeat_interleave(self.num_v_heads // self.num_k_heads, dim=2)
-        if past is None:
+        if past is None or question_block:
             core, recurrent = kernels("chunk_gated_delta_rule")(
                 query,
                 key,
                 value,
                 g=g,
                 beta=beta,
-                initial_state=None,
+                initial_state=None if past is None else past[1].contiguous(),
                 output_final_state=True,
                 use_qk_l2norm_in_kernel=True,
             )
@@ -289,14 +292,15 @@ class GatedAttention(nn.Module):
         self,
         hidden_states: torch.Tensor,
         rotary: tuple[torch.Tensor, torch.Tensor],
-        mask: torch.Tensor | None,
+        mask: torch.Tensor | AllKeys | None,
         kernels: KernelSet,
         past: tuple[torch.Tensor, torch.Tensor] | None,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
         """``forward``, keeping the keys and values (already rotary-applied) a later token attends to.
 
-        ``past`` is those cached keys and values. A later call concatenates the new ones after them
-        and runs SDPA with no mask: one query is not causal.
+        ``past`` is those cached keys and values. A later call appends the new keys and values.
+        A causal question block supplies an offset mask so its queries see the prefix
+        and only earlier tokens in the block, including themselves.
         """
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
@@ -371,17 +375,19 @@ class Qwen3_5Layer(nn.Module):
         self,
         hidden_states: torch.Tensor,
         rotary: tuple[torch.Tensor, torch.Tensor],
-        full_mask: torch.Tensor | None,
+        full_mask: torch.Tensor | AllKeys | None,
         linear_mask: torch.Tensor | None,
         kernels: KernelSet,
         past: tuple[torch.Tensor, torch.Tensor] | None,
+        *,
+        question_block: bool = False,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
         """The layer plus the state (conv and recurrent, or keys and values) the next token needs."""
         residual = hidden_states
         hidden_states = self.input_layernorm(hidden_states)
         if self.kind == "linear_attention":
             hidden_states, state = self.linear_attn.forward_cached(
-                hidden_states, linear_mask, kernels, past
+                hidden_states, linear_mask, kernels, past, question_block=question_block
             )
         else:
             hidden_states, state = self.self_attn.forward_cached(
