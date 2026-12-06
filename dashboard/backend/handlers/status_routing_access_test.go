@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -160,5 +161,74 @@ func TestRoutingAccessUsesTheEnvoyURLBeforeTheConfigListener(t *testing.T) {
 	access, listed := routingAccessOf(status)
 	if !listed || !access.Healthy || status.Overall != "healthy" || access.Message != "Ready at "+service.URL+" (from TARGET_ENVOY_URL)" {
 		t.Fatalf("access %+v listed=%v overall %q", access, listed, status.Overall)
+	}
+}
+
+// The Dashboard container of a `vllm-sr serve` stack checks routing access as
+// the host collector does: at TARGET_ROUTING_URL when it is set, where a
+// listener that answers 401 is reachable; without Envoy and without an
+// address, routing access is not configured and degrades nothing. A stack that
+// runs Envoy keeps its Envoy check.
+func TestManagedStackRoutingAccessUsesTheRoutingTarget(t *testing.T) {
+	keyed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(keyed.Close)
+	envoy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(envoy.Close)
+
+	for _, test := range []struct {
+		name, gateway, routingURL, envoyURL string
+		configured, healthy                 bool
+		message                             string
+		services                            []string
+	}{
+		{
+			name: "standalone, a keyed listener at TARGET_ROUTING_URL", gateway: "standalone", routingURL: keyed.URL,
+			configured: true, healthy: true, message: "Ready at " + keyed.URL + " (from TARGET_ROUTING_URL)",
+			services: []string{"Routing access", "Router", "Dashboard"},
+		},
+		{
+			name: "standalone, no address", gateway: "standalone",
+			services: []string{"Router", "Dashboard"},
+		},
+		{
+			name: "Envoy, a keyed listener at TARGET_ROUTING_URL", gateway: "extproc", routingURL: keyed.URL, envoyURL: envoy.URL,
+			configured: true, healthy: true, message: "Ready at " + keyed.URL + " (from TARGET_ROUTING_URL)",
+			services: []string{"Routing access", "Router", "Envoy", "Dashboard"},
+		},
+		{
+			name: "standalone, an unreachable TARGET_ROUTING_URL", gateway: "standalone", routingURL: closedHTTPAddress(t),
+			configured: true, services: []string{"Routing access", "Router", "Dashboard"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("VLLM_SR_GATEWAY", test.gateway)
+			router := answeringRouter(t)
+			status := collectManagedStackStatus(context.Background(), "", StackState{RoutingURL: test.routingURL}, router.URL, test.envoyURL)
+			var names []string
+			for _, service := range status.Services {
+				names = append(names, service.Name)
+			}
+			if strings.Join(names, ",") != strings.Join(test.services, ",") {
+				t.Fatalf("services = %v, want %v", names, test.services)
+			}
+			access, listed := routingAccessOf(status)
+			if listed != test.configured {
+				t.Fatalf("routing access listed = %v, want %v (not configured: %+v)", listed, test.configured, status.NotConfigured)
+			}
+			if !test.configured {
+				if len(status.NotConfigured) != 1 || status.NotConfigured[0].Status != "not_configured" || status.Overall != "healthy" {
+					t.Fatalf("not configured = %+v, overall %q", status.NotConfigured, status.Overall)
+				}
+				return
+			}
+			if access.Healthy != test.healthy || (test.message != "" && access.Message != test.message) {
+				t.Fatalf("access = %+v", access)
+			}
+			if want := map[bool]string{true: "healthy", false: "degraded"}[test.healthy]; status.Overall != want {
+				t.Fatalf("overall %q, want %q", status.Overall, want)
+			}
+		})
 	}
 }

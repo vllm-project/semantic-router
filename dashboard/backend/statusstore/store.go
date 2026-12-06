@@ -127,6 +127,10 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := weighLegacyHours(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db, now: time.Now}, nil
 }
 
@@ -154,6 +158,26 @@ func addSampleColumns(db *sql.DB) error {
 		if _, err := db.Exec(`ALTER TABLE service_status_hourly ADD COLUMN ` + column + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("statusstore: add %s: %w", column, err)
 		}
+	}
+	return nil
+}
+
+// legacyHourSamples is the weight an hour recorded before sample counts gets:
+// one sampled every 30 s, all in its recorded state, as the Status page's
+// uptime counts such an hour.
+const legacyHourSamples = 120
+
+// weighLegacyHours gives every hour without sample counts its recorded
+// state's weight, so the first sample after an upgrade adds to that state
+// instead of replacing it.
+func weighLegacyHours(db *sql.DB) error {
+	if _, err := db.Exec(`UPDATE service_status_hourly SET
+		operational_samples = CASE severity WHEN 0 THEN ? ELSE 0 END,
+		starting_samples = CASE severity WHEN 1 THEN ? ELSE 0 END,
+		unavailable_samples = CASE severity WHEN 2 THEN ? ELSE 0 END
+		WHERE operational_samples = 0 AND starting_samples = 0 AND unavailable_samples = 0`,
+		legacyHourSamples, legacyHourSamples, legacyHourSamples); err != nil {
+		return fmt.Errorf("statusstore: weigh earlier hours: %w", err)
 	}
 	return nil
 }

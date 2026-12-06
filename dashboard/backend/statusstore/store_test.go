@@ -183,6 +183,62 @@ func TestAnEarlierHistoryKeepsItsHoursAfterTheUpgrade(t *testing.T) {
 	assertHourState(t, router, "2026-03-01T11:00:00Z", StateOperational)
 }
 
+// An hour recorded unavailable before the upgrade stays unavailable when the
+// first sample after it is healthy in the same hour: the hour keeps its
+// recorded weight, and one healthy sample does not make it 100%.
+func TestAnUpgradedHourKeepsItsRecordedStateUnderNewSamples(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "status.sqlite")
+	legacy, err := sql.Open("sqlite3", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = legacy.Exec(`CREATE TABLE service_status_hourly (
+		service_name TEXT NOT NULL, observed_at TEXT NOT NULL,
+		status TEXT NOT NULL, severity INTEGER NOT NULL,
+		PRIMARY KEY (service_name, observed_at)) WITHOUT ROWID;
+		INSERT INTO service_status_hourly VALUES ('Router', '2026-03-01T10:00:00Z', 'unavailable', 2);`); err != nil {
+		t.Fatal(err)
+	}
+	_ = legacy.Close()
+
+	store, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	store.now = func() time.Time { return time.Date(2026, time.March, 1, 10, 30, 0, 0, time.UTC) }
+	history, err := store.Observe(context.Background(), []Observation{{Service: "Router", State: StateOperational}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := historyFor(t, history, "Router")
+	assertHourState(t, router, "2026-03-01T10:00:00Z", StateUnavailable)
+	for _, hour := range router.Hours {
+		if hour.ObservedAt != "2026-03-01T10:00:00Z" {
+			continue
+		}
+		if hour.Samples == nil || hour.Samples.Unavailable != legacyHourSamples || hour.Samples.Operational != 1 {
+			t.Fatalf("samples = %+v, want %d unavailable and 1 operational", hour.Samples, legacyHourSamples)
+		}
+	}
+
+	reopened, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	reopened.now = store.now
+	again, err := reopened.Read(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hour := range historyFor(t, again, "Router").Hours {
+		if hour.ObservedAt == "2026-03-01T10:00:00Z" && (hour.Samples == nil || hour.Samples.Unavailable != legacyHourSamples) {
+			t.Fatalf("a second open weighed the hour again: %+v", hour.Samples)
+		}
+	}
+}
+
 func TestStorePrunesOutsideTheBoundedWindow(t *testing.T) {
 	store, openErr := Open(filepath.Join(t.TempDir(), "status.sqlite"))
 	if openErr != nil {

@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"regexp"
 	"strconv"
@@ -42,7 +43,16 @@ var (
 	// escapedJSONStringFieldPattern finds a "key":"value" pair of JSON that a
 	// log line carries escaped, as a quoted body inside a quoted message.
 	escapedJSONStringFieldPattern = regexp.MustCompile(`\\"([A-Za-z0-9_-]+)\\"\s*:\s*\\"((?:[^\\]|\\[^"])*)\\"`)
+	// jsonKeyPattern finds a JSON key and its colon, plain or escaped, in a body
+	// that does not decode.
+	jsonKeyPattern = regexp.MustCompile(`(\\?)"([A-Za-z0-9_.-]{1,64})\\?"\s*:`)
+	// quotedBodyStart finds a quoted string that holds a JSON object or array.
+	quotedBodyStart = regexp.MustCompile(`"\s*[{\[]`)
 )
+
+// maxQuotedBodyDepth bounds how many quoted bodies inside quoted bodies are
+// decoded.
+const maxQuotedBodyDepth = 3
 
 // foldLogKey folds a field name for comparison: lower case, without the
 // separators naming styles differ in.
@@ -149,7 +159,7 @@ func writeLogJSONString(out *bytes.Buffer, value string) {
 // carries, such as an upstream body inside an error message, as
 // redactJSONLogLine does a whole line.
 func redactEmbeddedLogJSON(text string) string {
-	if !strings.Contains(text, `":`) {
+	if !strings.ContainsAny(text, "{[") {
 		return text
 	}
 	var out strings.Builder
@@ -161,11 +171,75 @@ func redactEmbeddedLogJSON(text string) string {
 		decoder := json.NewDecoder(strings.NewReader(text[start:]))
 		decoder.UseNumber()
 		var rewritten bytes.Buffer
-		if err := rewriteLogJSONValue(decoder, &rewritten); err != nil || decoder.InputOffset() <= 2 {
+		err := rewriteLogJSONValue(decoder, &rewritten)
+		if err != nil && (errors.Is(err, io.ErrUnexpectedEOF) || decoder.InputOffset() > 2) {
+			// A body cut short, as a truncated record is, or one that does not
+			// decode: nothing after its first sensitive key is shown.
+			if cut, ok := cutAtSensitiveJSONKey(text[start:]); ok {
+				out.WriteString(text[:start])
+				out.WriteString(cut)
+				return out.String()
+			}
+		}
+		if err != nil || decoder.InputOffset() <= 2 {
 			out.WriteString(text[:start+1])
 			text = text[start+1:]
 			continue
 		}
+		out.WriteString(text[:start])
+		out.Write(rewritten.Bytes())
+		text = text[start+int(decoder.InputOffset()):]
+	}
+	out.WriteString(text)
+	return out.String()
+}
+
+// cutAtSensitiveJSONKey ends a body that does not decode at its first
+// sensitive key, plain or escaped, with the key's value replaced and the rest
+// dropped, and reports whether it held one.
+func cutAtSensitiveJSONKey(body string) (string, bool) {
+	for _, match := range jsonKeyPattern.FindAllStringSubmatchIndex(body, -1) {
+		if !logKeyIsSensitive(body[match[4]:match[5]]) {
+			continue
+		}
+		quote := `"`
+		if match[3] > match[2] {
+			quote = `\"`
+		}
+		return body[:match[1]] + quote + redactedLogValue + quote + runtimeLogTruncatedMarker, true
+	}
+	return "", false
+}
+
+// redactQuotedLogBodies decodes each quoted string of a line that holds a JSON
+// object or array, such as a request body logged as one string, redacts it as
+// a line, and writes it back quoted. A quoted body cut short is ended at its
+// first sensitive key.
+func redactQuotedLogBodies(text string, depth int) string {
+	if depth >= maxQuotedBodyDepth || !strings.Contains(text, `"`) {
+		return text
+	}
+	var out strings.Builder
+	for attempts := 0; attempts < 64; attempts++ {
+		match := quotedBodyStart.FindStringIndex(text)
+		if match == nil {
+			break
+		}
+		start := match[0]
+		decoder := json.NewDecoder(strings.NewReader(text[start:]))
+		var body string
+		if err := decoder.Decode(&body); err != nil {
+			if cut, ok := cutAtSensitiveJSONKey(text[start:]); ok {
+				out.WriteString(text[:start])
+				out.WriteString(cut)
+				return out.String()
+			}
+			out.WriteString(text[:start+1])
+			text = text[start+1:]
+			continue
+		}
+		var rewritten bytes.Buffer
+		writeLogJSONString(&rewritten, redactLogTextAt(body, depth+1))
 		out.WriteString(text[:start])
 		out.Write(rewritten.Bytes())
 		text = text[start+int(decoder.InputOffset()):]
@@ -204,6 +278,11 @@ func redactRequestTextFields(text string) string {
 // redactLogText removes credentials, request text and email addresses from
 // free text: a log line that is not JSON, or one string inside a JSON line.
 func redactLogText(text string) string {
+	return redactLogTextAt(text, 0)
+}
+
+func redactLogTextAt(text string, depth int) string {
+	text = redactQuotedLogBodies(text, depth)
 	text = redactEmbeddedLogJSON(text)
 	text = escapedJSONStringFieldPattern.ReplaceAllStringFunc(text, func(field string) string {
 		parts := escapedJSONStringFieldPattern.FindStringSubmatch(field)

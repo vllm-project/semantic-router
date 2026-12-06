@@ -89,21 +89,69 @@ func collectManagedStackStatus(ctx context.Context, runtimePath string, stack St
 	status.routerReady = routerReady
 	router.Message = applyRuntimeMessage(router.Message, status.RouterRuntime)
 	status.Models = fetchModelsWhenReady(ctx, routerAPIURL, routerReady, credentialProvider...)
-	status.Services = append(status.Services,
-		buildServiceStatus("Routing access", boolToStatus(routerReady && envoy.Healthy), routerReady && envoy.Healthy, routingAccessMessage(routerReady, envoy.Healthy), "gateway"),
-		router,
-	)
+	access, configured := managedRoutingAccess(ctx, stack, envoyURL, routerReady, envoy)
+	if configured {
+		status.Services = append(status.Services, access)
+	} else {
+		status.NotConfigured = append(status.NotConfigured, access)
+	}
+	status.Services = append(status.Services, router)
 	// A standalone Router serves the listeners that the routing-access probe
 	// reaches; there is no Envoy container to report.
-	if managedStackRunsEnvoy() {
+	runsEnvoy := managedStackRunsEnvoy()
+	if runsEnvoy {
 		status.Services = append(status.Services, envoy)
 	}
 	status.Services = append(status.Services,
 		buildServiceStatus("Dashboard", "running", true, "Running", "container"),
 	)
-	setDegradedWhenUnhealthy(&status, router.Healthy, routerReady, envoy.Healthy)
+	setDegradedWhenUnhealthy(&status, router.Healthy, routerReady, !runsEnvoy || envoy.Healthy, !configured || access.Healthy)
 
 	return status
+}
+
+// managedRoutingAccess checks routing access for the stack `vllm-sr serve`
+// runs: at TARGET_ROUTING_URL when it is set; with Envoy, through Envoy's
+// health; without Envoy, at TARGET_ENVOY_URL, the Router's listener the
+// operator named. A Router config's own listener names an address in the
+// Router's container, not this one, so it is not guessed here. With none,
+// routing access is not configured and degrades nothing.
+func managedRoutingAccess(ctx context.Context, stack StackState, envoyURL string, routerReady bool, envoy ServiceStatus) (ServiceStatus, bool) {
+	switch {
+	case strings.TrimSpace(stack.RoutingURL) != "":
+		return routingAccessAt(ctx, routerReady, routingTarget{URL: strings.TrimSpace(stack.RoutingURL), Source: "TARGET_ROUTING_URL"}), true
+	case managedStackRunsEnvoy():
+		return buildServiceStatus("Routing access", boolToStatus(routerReady && envoy.Healthy), routerReady && envoy.Healthy, routingAccessMessage(routerReady, envoy.Healthy), "gateway"), true
+	case strings.TrimSpace(envoyURL) != "":
+		return routingAccessAt(ctx, routerReady, routingTarget{URL: strings.TrimSpace(envoyURL), Source: "TARGET_ENVOY_URL"}), true
+	default:
+		return notConfiguredRoutingAccess(), false
+	}
+}
+
+// routingAccessAt checks routing access at a routing target, which any HTTP
+// answer below 500 proves reachable (a listener that requires a key answers
+// 401), and says in plain words where it looked.
+func routingAccessAt(ctx context.Context, routerReady bool, routing routingTarget) ServiceStatus {
+	reachable := routingURLReachable(ctx, routing.URL)
+	target := strings.TrimRight(routing.URL, "/")
+	message := fmt.Sprintf("Ready at %s (from %s)", target, routing.Source)
+	switch {
+	case !reachable:
+		message = fmt.Sprintf("Can't reach the Router at %s (from %s)", target, routing.Source)
+	case !routerReady:
+		message = fmt.Sprintf("The Router at %s answers but is not ready yet (from %s)", target, routing.Source)
+	}
+	state := "unavailable"
+	if routerReady && reachable {
+		state = "running"
+	}
+	return buildServiceStatus("Routing access", state, routerReady && reachable, message, "gateway")
+}
+
+func notConfiguredRoutingAccess() ServiceStatus {
+	return buildServiceStatus("Routing access", "not_configured", false,
+		"No routing endpoint to check: the Router config names no listener, and neither TARGET_ROUTING_URL nor TARGET_ENVOY_URL is set", "gateway")
 }
 
 func collectDirectStatus(ctx context.Context, runtimePath, routerAPIURL, envoyURL string, routing routingTarget, credentialProvider ...routerauth.CredentialProvider) (SystemStatus, bool) {
@@ -160,31 +208,17 @@ type routingTarget struct {
 // names the address it probed.
 func directRoutingAccess(ctx context.Context, status *SystemStatus, routerReady bool, envoyURL string, routing routingTarget) (ServiceStatus, bool) {
 	envoyRunning, envoyHealthy := appendDirectEnvoyStatus(ctx, status, envoyURL)
-	reachable := envoyHealthy
-	message := ""
 	switch {
 	case strings.TrimSpace(routing.URL) != "":
-		reachable = routingURLReachable(ctx, routing.URL)
-		target := strings.TrimRight(routing.URL, "/")
-		switch {
-		case !reachable:
-			message = fmt.Sprintf("Can't reach the Router at %s (from %s)", target, routing.Source)
-		case !routerReady:
-			message = fmt.Sprintf("The Router at %s answers but is not ready yet (from %s)", target, routing.Source)
-		default:
-			message = fmt.Sprintf("Ready at %s (from %s)", target, routing.Source)
-		}
+		return routingAccessAt(ctx, routerReady, routing), true
 	case !envoyRunning && strings.TrimSpace(envoyURL) == "":
-		return buildServiceStatus("Routing access", "not_configured", false,
-			"No routing endpoint to check: the Router config names no listener, and neither TARGET_ROUTING_URL nor TARGET_ENVOY_URL is set", "gateway"), false
-	default:
-		message = routingAccessMessage(routerReady, reachable)
+		return notConfiguredRoutingAccess(), false
 	}
 	state := "unavailable"
-	if routerReady && reachable {
+	if routerReady && envoyHealthy {
 		state = "running"
 	}
-	return buildServiceStatus("Routing access", state, routerReady && reachable, message, "gateway"), true
+	return buildServiceStatus("Routing access", state, routerReady && envoyHealthy, routingAccessMessage(routerReady, envoyHealthy), "gateway"), true
 }
 
 func collectDashboardOnlyHostStatus(ctx context.Context, routerAPIURL, envoyURL string, routing routingTarget) SystemStatus {

@@ -14,6 +14,8 @@ func TestLogsRedactRequestTextCredentialsAndEmails(t *testing.T) {
 		name, line string
 		leaks      []string
 		keeps      []string
+		// partial marks a line that was not whole JSON before redaction.
+		partial bool
 	}{
 		{
 			name:  "a formatted message with the cache lookup's query",
@@ -58,6 +60,64 @@ func TestLogsRedactRequestTextCredentialsAndEmails(t *testing.T) {
 			keeps: []string{"query=[REDACTED] threshold=0.8"},
 		},
 		{
+			name:  "a body with whitespace before its colons",
+			line:  `upstream returned: {"query" : "SYNTHETIC_PRIVATE_TEXT", "status" : 400}`,
+			leaks: []string{"SYNTHETIC_PRIVATE_TEXT"},
+			keeps: []string{"upstream returned", `"status":400`},
+		},
+		{
+			name:  "the same body inside a JSON line's message",
+			line:  `{"level":"error","msg":"upstream returned: {\"query\" : \"SYNTHETIC_PRIVATE_TEXT\"}"}`,
+			leaks: []string{"SYNTHETIC_PRIVATE_TEXT"},
+			keeps: []string{"upstream returned"},
+		},
+		{
+			name:    "a body cut short",
+			line:    `upstream returned 400: {"model":"model-a","query":"SYNTHETIC_PRIVATE_TEXT`,
+			leaks:   []string{"SYNTHETIC_PRIVATE_TEXT"},
+			keeps:   []string{"upstream returned 400", `"model":"model-a"`, `"query":"[REDACTED]"`},
+			partial: true,
+		},
+		{
+			name:    "a body that does not decode",
+			line:    `upstream returned 400: {"model":"model-a" "prompt":"SYNTHETIC_PRIVATE_TEXT"}`,
+			leaks:   []string{"SYNTHETIC_PRIVATE_TEXT"},
+			keeps:   []string{"upstream returned 400"},
+			partial: true,
+		},
+		{
+			name:    "a JSON record cut short by the reader's limit",
+			line:    `{"level":"info","msg":"routing","decision":"plan","query":"SYNTHETIC_PRIVATE_TEXT` + runtimeLogTruncatedMarker,
+			leaks:   []string{"SYNTHETIC_PRIVATE_TEXT"},
+			keeps:   []string{`"decision":"plan"`},
+			partial: true,
+		},
+		{
+			name:  "an escaped body whose sensitive value is an object",
+			line:  `request body: "{\"model\":\"model-a\",\"state\":{\"turn\":\"SYNTHETIC_PRIVATE_TEXT\"}}"`,
+			leaks: []string{"SYNTHETIC_PRIVATE_TEXT"},
+			keeps: []string{"request body", `\"model\":\"model-a\"`},
+		},
+		{
+			name:  "an escaped body whose sensitive value is an array",
+			line:  `request body: "{\"messages\":[\"SYNTHETIC_PRIVATE_TEXT\"],\"stream\":true}"`,
+			leaks: []string{"SYNTHETIC_PRIVATE_TEXT"},
+			keeps: []string{`\"stream\":true`},
+		},
+		{
+			name:  "an escaped body with escaped quotes in its value",
+			line:  `request body: "{\"prompt\":\"say \\\"SYNTHETIC_PRIVATE_TEXT\\\" twice\"}"`,
+			leaks: []string{"SYNTHETIC_PRIVATE_TEXT", "twice"},
+			keeps: []string{"request body"},
+		},
+		{
+			name:    "an escaped body cut short",
+			line:    `request body: "{\"model\":\"model-a\",\"query\":\"SYNTHETIC_PRIVATE_TEXT`,
+			leaks:   []string{"SYNTHETIC_PRIVATE_TEXT"},
+			keeps:   []string{"request body", `\"model\":\"model-a\"`},
+			partial: true,
+		},
+		{
 			name:  "an email address in a JSON value",
 			line:  `{"level":"info","msg":"session started","user_id":"person@example.org","session_id":"s-9"}`,
 			leaks: []string{"person@example.org"},
@@ -78,7 +138,7 @@ func TestLogsRedactRequestTextCredentialsAndEmails(t *testing.T) {
 				t.Errorf("%s: %q lost in %s", test.name, kept, got[0])
 			}
 		}
-		if strings.HasPrefix(test.line, "{") && !json.Valid([]byte(got[0])) {
+		if strings.HasPrefix(test.line, "{") && !test.partial && !json.Valid([]byte(got[0])) {
 			t.Errorf("%s: the redacted line is no longer JSON: %s", test.name, got[0])
 		}
 	}
