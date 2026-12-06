@@ -454,6 +454,13 @@ class Vela3VModel(DecisionModel[Vela3VItem, list[float]]):
             )
         plan.items = items
         plan.input_tokens = sum(len(item.ids) for item in items)
+        plan.complete_inputs = frozenset(
+            key
+            for key, question in questions.items()
+            if isinstance(question, dict)
+            and question.get("require_full_input") is True
+            and key not in plan.errors
+        )
         return plan
 
     def _images(
@@ -532,7 +539,9 @@ class Vela3VModel(DecisionModel[Vela3VItem, list[float]]):
         """Answers in request order: each question's error, its deadline, or its Choice or Noul.
 
         ``plan_surface`` may rebuild the plan with its own failures, so the
-        answers find each question's row by the rows' own question IDs.
+        answers find each question's row by the rows' own question IDs. Nothing
+        is truncated, so an answered question that requires its full input
+        read all of it (``input_coverage: complete``).
         """
         state: RequestPlan[Vela3VItem] = plan.state
         expired = results is DEADLINE or isinstance(results, Expired)
@@ -552,6 +561,11 @@ class Vela3VModel(DecisionModel[Vela3VItem, list[float]]):
                 }
             else:
                 answers[question_id] = answer(item.question, result)
+                if (
+                    question_id in state.complete_inputs
+                    and "error" not in answers[question_id]
+                ):
+                    answers[question_id]["input_coverage"] = "complete"
         return {
             "answers": answers,
             "usage": {"input_tokens": plan.input_tokens, "output_tokens": 0},

@@ -459,6 +459,28 @@ def test_a_state_over_its_limit_fails_every_question_untruncated(client) -> None
     assert body["usage"]["input_tokens"] == 0
 
 
+def test_a_question_that_requires_its_full_input_reports_reading_it(
+    client, images
+) -> None:
+    full = {**QUESTIONS["table"], "require_full_input": True}
+    status, body = decide(
+        client,
+        {
+            "state": STATE,
+            "questions": {"full": full, "plain": QUESTIONS["table"]},
+            "images": images,
+        },
+    )
+    assert status == 200
+    assert body["answers"]["full"]["input_coverage"] == "complete"
+    assert "input_coverage" not in body["answers"]["plain"]
+    assert body["answers"]["full"]["noul"] == body["answers"]["plain"]["noul"]
+    status, body = decide(client, {"state": "word " * 200, "questions": {"full": full}})
+    assert status == 200
+    assert body["answers"]["full"]["error"] == "max_length_exceeded"
+    assert "input_coverage" not in body["answers"]["full"]
+
+
 def test_a_question_fails_one_token_over_the_sequence_limit(model, monkeypatch) -> None:
     questions = {"table": QUESTIONS["table"]}
     length = len(model.plan(STATE, questions).items[0].ids)
