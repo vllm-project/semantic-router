@@ -50,4 +50,3 @@ def test_multi_factor_accepts_runtime_capacity_weights():
     dumped = config.model_dump(exclude_none=True)["weights"]
     assert dumped["kv_pressure"] == 0.05
     assert dumped["headroom"] == 0.05
-
