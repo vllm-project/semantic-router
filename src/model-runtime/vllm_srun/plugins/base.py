@@ -369,6 +369,8 @@ class ModelSpec:
     graph_spin_us: Mapping[str, int] = field(default_factory=dict)
     requires: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     towers: Mapping[str, BackboneSpec] = field(default_factory=dict)
+    # Optional device bytes retained for serving-time text state snapshots.
+    state_cache_bytes: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -659,6 +661,10 @@ class EngineModel(ABC):
     def branch(self, batch: BranchBatch) -> torch.Tensor:
         """Encode each state once and branch its question blocks from it (backbones with a state-once layout)."""
         raise NotImplementedError(f"{type(self).__name__} has no branched forward")
+
+    def caches_branch_states(self) -> bool:
+        """Whether text questions should enter the cross-batch state-cache path."""
+        return False
 
     @property
     def supports_packed(self) -> bool:

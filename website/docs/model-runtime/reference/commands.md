@@ -140,3 +140,9 @@ takes `max_scan_tokens`, its [scan budget](./http-api.md#long-inputs)) and the
 `max_num_batched_tokens`, `batch_window_ms`, `dtype`,
 `enable_shared_context` and `max_model_len`; an entry that leaves one out takes the process's
 command-line value. The Router writes this file for the processes it manages.
+
+For state-once Decision 3.0 models, set `options.state_cache_bytes` to a
+positive byte limit to reuse encoded text across batches on one model
+instance. The cache starts empty after model load and evicts least recently
+used states. It defaults to `0`. Use `--result-cache-entries 0` when
+benchmarking state reuse so previously answered questions run again.

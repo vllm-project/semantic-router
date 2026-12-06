@@ -1022,6 +1022,7 @@ class StateOnceModel(Decision3Model):
             self._single_rows(items)
             if self._as_rows(items)
             and not self._static_branches()
+            and not self.engine_model.caches_branch_states()
             and items[0].readouts is None
             else self._branch_forwards(items)
         )
