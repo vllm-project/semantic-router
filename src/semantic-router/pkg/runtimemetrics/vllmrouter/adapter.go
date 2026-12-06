@@ -7,6 +7,7 @@ package vllmrouter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -150,8 +151,11 @@ func (s *VLLMRouter) Snapshot(ctx context.Context) (runtimemetrics.Snapshot, err
 				} else {
 					value.Status = "invalid"
 				}
-			} else if code, ok := err.(endpointStatusError); ok && code == http.StatusNotFound {
-				value.Status = "unsupported"
+			} else {
+				var code endpointStatusError
+				if errors.As(err, &code) && code == http.StatusNotFound {
+					value.Status = "unsupported"
+				}
 			}
 			replies <- result{model: model, value: value}
 		}(model, endpoint)
