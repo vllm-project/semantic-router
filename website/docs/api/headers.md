@@ -32,7 +32,7 @@ Every response of the routing pipeline carries the headers that apply to it: ans
 | `x-vsr-config-version` | v0.5 | Version of the configuration snapshot that served the request. |
 | `x-vsr-config-tag` | v0.5 | Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none. |
 | `x-vsr-config-hash` | v0.4 | SHA-256 of the active runtime document, on routing previews and `GET /api/v1/config`. |
-| `x-vsr-warnings` | v0.5 | Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`. |
+| `x-vsr-warnings` | v0.5 | Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. |
 | `x-vsr-selected-recipe` | v0.4 | Recipe the effective entrypoint selected; omitted for concrete backend models. |
 | `x-vsr-selected-decision` | v0.1 | Decision the decision engine selected; omitted when no decision matched. |
 | `x-vsr-selected-model` | v0.1 | Model alias the Router selected. |
@@ -154,7 +154,7 @@ Projection scores and full projection traces stay in the Router Replay record ra
 
 ## Warnings {#response-warnings}
 
-`x-vsr-warnings` is an RFC 8941 list of warning codes, omitted when none applies. The codes of the `response_guard` rules that annotated the answer come first, in rule order, then the protocol translation losses. Per-warning detail, such as hallucination spans or jailbreak confidence, stays in the replay record.
+`x-vsr-warnings` is an RFC 8941 list of warning codes, omitted when none applies. The codes of the `response_guard` rules that annotated the answer come first, in rule order, then the protocol translation losses, then any refused protection release. Per-warning detail, such as hallucination spans or jailbreak confidence, stays in the replay record.
 
 | Code | Meaning |
 | --- | --- |
@@ -163,7 +163,7 @@ Projection scores and full projection traces stay in the Router Replay record ra
 | `unverified_factual` | The answer was factual, but a `hallucination` rule had no context to check it against. |
 | `response_jailbreak` | A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer. |
 | `response_guard` | A `response_guard` rule over any other signal flagged the answer. |
-| `protocol` | Protocol translation changed or dropped part of the request, with its `action`, `reason` and `field`. |
+| `protocol` | Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`. |
 | `truncated` | Protocol warnings left out to keep the header within 4 KB, with their `count`. |
 
 ## Request headers
@@ -191,7 +191,7 @@ Clients send these to steer or identify a request. See [Session identification](
 | `x-vsr-cache-control` | no | v0.4 | Response-cache directives for the request, when the plugin's `request_controls` allow them. |
 | `x-vsr-probe` | no | v0.5 | Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list. |
 | `x-vsr-compression-control` | no | v0.4 | Context-compression directives for the request, when the plugin's `request_controls` allow them. |
-| `x-vsr-protection-release` | no | v0.5 | Any non-empty value asks router-learning protection for a fresh decision on the request's protection key; `global.router.learning.protection.release.header` can rename it. |
+| `x-vsr-protection-release` | no | v0.5 | `true` or `1` (case-insensitive) asks router-learning protection for a fresh decision on the request's protection key; other values are ignored, and the Router removes the header whatever its value. `global.router.learning.protection.release.header` can rename it. |
 | `x-vsr-bench-expected-config-hash` | no | v0.5 | Configuration hash an evaluation request requires; another active configuration fails it with 412. |
 | `x-vsr-bench-max-inference-calls` | no | v0.5 | Provider-call limit of an evaluation request; only `1` is supported. |
 
