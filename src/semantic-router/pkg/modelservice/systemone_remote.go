@@ -272,7 +272,12 @@ func (r *RemoteSystemOne) Close() error {
 	}
 	r.cancel()
 	for _, d := range r.deployments {
-		_ = d.client.Close()
+		if d.client != nil {
+			_ = d.client.Close()
+		}
+		if d.lister != nil {
+			_ = d.lister.Close()
+		}
 	}
 	return nil
 }
