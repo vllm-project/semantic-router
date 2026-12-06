@@ -442,9 +442,14 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		result.Decision.CandidateIterations,
 		ctx,
 	)
-	if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
-		demand := candidateSelectionDemand(ctx, result.Decision)
+	// The context count adds the request's output limit for the window
+	// filters. Selection prices that limit as output, so it reads the input
+	// from the demand, which leaves the limit out.
+	demand := candidateSelectionDemand(ctx, result.Decision)
+	if demand.Known {
 		selCtx.InputTokens = demand.InputTokens
+	}
+	if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
 		if demand.MaxOutputTokens != nil {
 			selCtx.ExpectedOutputTokens = int(*demand.MaxOutputTokens)
 		}
