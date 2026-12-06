@@ -70,7 +70,7 @@ func TestRouterContainerServesItsGatewayMode(t *testing.T) {
 			ready:    corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: 50051}},
 			liveness: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(50051)}},
 			service: corev1.ServicePort{
-				Name: "grpc", Port: 50051, TargetPort: intstr.FromInt32(50051), Protocol: corev1.ProtocolTCP,
+				Name: "grpc", Port: 50051, TargetPort: intstr.FromString("grpc"), Protocol: corev1.ProtocolTCP,
 			},
 		},
 	} {
