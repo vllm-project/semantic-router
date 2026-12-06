@@ -17,15 +17,17 @@ func (s *promotionTestStore) LookupExact(context.Context, ExactLookup) (CacheRes
 }
 
 func TestResponseCacheServicePromotionPreservesFreshness(t *testing.T) {
+	looseMaxAge := time.Hour
 	tests := []struct {
-		name     string
-		age      time.Duration
-		ageKnown bool
-		wantHit  bool
+		name           string
+		age            time.Duration
+		ageKnown       bool
+		wantHit        bool
+		followupMaxAge *time.Duration
 	}{
-		{"fresh", 10 * time.Second, true, true},
-		{"stale", 10 * time.Minute, true, false},
-		{"unknown", 0, false, false},
+		{"fresh", 10 * time.Second, true, true, &looseMaxAge},
+		{"stale", 10 * time.Minute, true, false, &looseMaxAge},
+		{"unknown", 0, false, false, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -62,7 +64,24 @@ func TestResponseCacheServicePromotionPreservesFreshness(t *testing.T) {
 			if err != nil || bounded.Found != tt.wantHit {
 				t.Fatalf("max-age lookup = %#v, err = %v, want hit %v", bounded, err, tt.wantHit)
 			}
+			l2Lookups := store.exactLookup.Load()
+			next, err := service.LookupExact(ctx, ExactLookup{Identity: identity, MaxAge: tt.followupMaxAge})
+			if err != nil || !next.Found || next.Source != CacheSourceL1 || string(next.ResponseBody) != "cached" {
+				t.Fatalf("follow-up lookup = %#v, err = %v, want cached response from L1", next, err)
+			}
+			if store.exactLookup.Load() != l2Lookups {
+				t.Fatal("follow-up lookup read L2")
+			}
 		})
+	}
+}
+
+func TestExactL1LookupRemovesExpiredEntry(t *testing.T) {
+	cache := newExactL1(1, time.Minute)
+	cache.put("key", CacheResult{ExpiresAt: time.Now().Add(-time.Second)}, TTL(time.Minute))
+	maxAge := time.Minute
+	if _, found := cache.get("key", &maxAge); found || cache.len() != 0 {
+		t.Fatal("expired entry should miss and be removed")
 	}
 }
 
