@@ -171,8 +171,9 @@ An automation or deployment agent should:
    listener's new `address`, `port`, `timeout` or `tls` paths (its `api_keys`,
    `apis` and `identity` reload in place); with
    `--gateway extproc`, a listener or provider topology change. On local Docker,
-   `vllm-sr config apply` saves such a change and the next `vllm-sr serve`
-   applies it (or, after approval, run the explicit
+   include the change in the full source configuration, even if you started
+   with a merge patch. Run `vllm-sr config apply --mode replace --config <file>`
+   to stage it for the next `vllm-sr serve` (or, after approval, run the explicit
    `vllm-sr serve --config <candidate> --replace-active-config`); elsewhere,
    use the deployment workflow;
 7. poll `activation_status` and probe the data plane before keeping the

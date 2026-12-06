@@ -119,6 +119,17 @@ class TestRestartRequired(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
 
         self._serve("--minimal")
         try:
+            with open("patch.yaml", "w", encoding="utf-8") as patch:
+                patch.write(
+                    "listeners: [{name: test-listener, address: 0.0.0.0, port: 8890}]\n"
+                )
+            for command in ("plan", "apply"):
+                code, _, stderr = self.run_cli(
+                    ["config", command, "--mode", "merge", "--config", "patch.yaml"]
+                )
+                self.assertEqual(code, 1, stderr)
+                self.assertIn("--mode replace", stderr)
+
             self.write_minimal_canonical_config(port=8890)
 
             code, stdout, stderr = self.run_cli(
