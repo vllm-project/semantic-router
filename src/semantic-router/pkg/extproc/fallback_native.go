@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"time"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -57,6 +59,17 @@ type dispatchState struct {
 	request     *llmprotocol.Request
 	rateLimit   *ratelimit.Context
 	diagnostics llmprotocol.Diagnostics
+}
+
+func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
+	// A length refusal changes which model windows are eligible, even when
+	// the status itself is retryable. Keep inspecting these bodies.
+	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
+		return false
+	}
+	ctx := f.session.ctx
+	orch := f.session.router.fallbackOrchestratorForContext(ctx)
+	return nativeFallbackApplies(orch, ctx) && slices.Contains(orch.Policy().RetryableStatusCodes, status)
 }
 
 // Next records the failed call and prepares the next eligible candidate, or
