@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
@@ -83,4 +84,32 @@ func TestAnEmpty500WithoutAnEscalationFollowsThePolicy(t *testing.T) {
 	require.Equal(t, "toptwo", direct.record.Decision)
 	require.Equal(t, []string{"flaky-model"}, direct.called, "a request that did not escalate does not fall back on a 500 the policy does not list")
 	require.Equal(t, http.StatusInternalServerError, direct.status)
+}
+
+// At Envoy's response-header phase the body of a failed escalation is still
+// to come: a 4xx falls back on its emptiness only when the headers ended the
+// stream or the body was read empty, so a provider's substantive 400 reaches
+// the client.
+func TestAnEscalationsUnreadErrorBodyIsNotAnEmptyOne(t *testing.T) {
+	ctx := &RequestContext{
+		VSRSelectedDecisionName: "escalate",
+		retentionMoves:          map[string]retentionMove{"escalate": {from: 1, to: 2}},
+	}
+	for _, tc := range []struct {
+		name     string
+		status   int
+		body     []byte
+		bodyRead bool
+		want     bool
+	}{
+		{"a 400 whose body is still to come", http.StatusBadRequest, nil, false, false},
+		{"a 400 whose headers ended the stream", http.StatusBadRequest, nil, true, true},
+		{"a 400 read with an error body", http.StatusBadRequest, []byte(`{"error":{"message":"bad tool schema"}}`), true, false},
+		{"a 400 read with a blank body", http.StatusBadRequest, []byte(" \n"), true, true},
+		{"a 500 whose body is still to come", http.StatusInternalServerError, nil, false, true},
+	} {
+		attempt := fallback.AttemptOutcome{StatusCode: tc.status}
+		noteEscalationFailure(ctx, &attempt, tc.body, tc.bodyRead)
+		require.Equal(t, tc.want, attempt.EscalationFailure, tc.name)
+	}
 }

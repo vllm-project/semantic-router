@@ -128,7 +128,9 @@ func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, mode
 
 // maybeExecuteFallback evaluates the upstream failure and, if eligible, coordinates
 // bounded fallback across candidate models from the decision's hard-eligible list.
-func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *ext_proc.ProcessingResponse {
+// bodyRead reports that body is the failed reply's whole body: false at the
+// response-header phase while the body is still to come.
+func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *RequestContext) *ext_proc.ProcessingResponse {
 	orch := r.fallbackOrchestratorForContext(ctx)
 	if !r.shouldAttemptFallback(ctx) || orch == nil {
 		return nil
@@ -174,7 +176,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *e
 
 	source, _ := responseWireFormats(ctx)
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
-	noteEscalationFailure(ctx, &primaryOutcome, body)
+	noteEscalationFailure(ctx, &primaryOutcome, body, bodyRead)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
 	if !evalResult.CanFallback {
 		logging.ComponentDebugEvent("extproc", "fallback_not_allowed", map[string]interface{}{
@@ -367,7 +369,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		attemptOutcome.ErrorMessage = string(resBody)
 		if callErr == nil {
 			r.noteLengthRefusal(ctx, &attemptOutcome, dispatch.targetFormat, resBody)
-			noteEscalationFailure(ctx, &attemptOutcome, resBody)
+			noteEscalationFailure(ctx, &attemptOutcome, resBody, true)
 		}
 		ctx.fallbackLastFailure = failedCandidateAttempt(dispatch, statusCode, resBody, callErr)
 		evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, attemptOutcome, commit)

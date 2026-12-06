@@ -169,8 +169,10 @@ func (r *OpenAIRouter) noteLengthRefusal(
 // ladder, which falls back to the rest of its target rung whatever statuses
 // the policy lists: a server error, or an error reply with an empty body, as
 // a gateway's top model may give. Refusals of the caller's own credential or
-// rate stay where the policy puts them.
-func noteEscalationFailure(ctx *RequestContext, attempt *fallback.AttemptOutcome, body []byte) {
+// rate stay where the policy puts them. A reply counts as empty only when
+// bodyRead: its body was read, or its headers ended the stream. At the
+// response-header phase a body that is still to come is not an empty one.
+func noteEscalationFailure(ctx *RequestContext, attempt *fallback.AttemptOutcome, body []byte, bodyRead bool) {
 	if !ctx.escalates() || attempt.StatusCode < http.StatusBadRequest {
 		return
 	}
@@ -178,7 +180,7 @@ func noteEscalationFailure(ctx *RequestContext, attempt *fallback.AttemptOutcome
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
 		return
 	}
-	if attempt.StatusCode >= http.StatusInternalServerError || len(bytes.TrimSpace(body)) == 0 {
+	if attempt.StatusCode >= http.StatusInternalServerError || (bodyRead && len(bytes.TrimSpace(body)) == 0) {
 		attempt.EscalationFailure = true
 	}
 }
