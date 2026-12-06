@@ -454,7 +454,56 @@ document; report delivery goes to stderr.
 - `recipe-lab loop decision-summary --card CARD`
   Read the verified decision without dispatching work: per-task strict
   passes, joint-success seconds, invalid-attempt cost and the parent/candidate
-  evidence hashes.
+  evidence hashes. For a `recipe-lab-schedule-v3` card it also reports the
+  tree node, the allocator receipt (content plus SHA-256) and the optional
+  `prediction_detail`; a v3 card without that detail is marked
+  `prediction_detail_absent`. A completed decision writes one reflection card
+  to the workspace `casebook.jsonl`, deduplicated by `study + card_sha256`.
+
+### PR14: multi-family search protocol (v2), card v3 and the casebook
+
+- `search-preflight --protocol P [--schedule-card CARD] [--target-prefixes RX]
+  [--candidate-trials-per-method N] [--target-dev-manifest FILE
+  --target-dev-manifest-sha256 HEX]`
+  v2 protocols declare `schema: recipe-lab-search-preflight-v2`, a
+  `methods` list that contains `tree_guided` plus at least one control,
+  `tree` (file/sha256 or null) and `action_spaces`. Each space entry is
+  exactly `{file, sha256, qualification: {file, sha256}}`; the qualification
+  record (`recipe-lab-action-space-qualification-v1`) pins the space, the
+  parent config, exposure, class count, headroom and capability. An excluded
+  space adds the `excluded_action_space` blocker and prevents enrollment.
+  The report carries `qualified_action_spaces`, `excluded_action_spaces`,
+  the declared-set `space_sha256` and the qualified-only
+  `qualified_space_sha256`, plus `distinct_new_classes` over `class_id`s.
+- `search-enroll --protocol P --allocation A`
+  Reserves ordered trial slots for every declared method. The allocation
+  schema is `recipe-lab-search-allocation-v1`; its `methods` must equal the
+  protocol's method list.
+- `search-freeze --protocol P --selections S`
+  Freezes each method's final candidate and every control before holdout
+  grading. The split plans must declare the same method list as the protocol.
+- `improver-eval --study NAME --manifest M`
+  Scores the frozen study on the independent holdout and reports
+  `arm_divergence` (distinct candidates tried per arm),
+  `tried_candidates_per_method` (the same counts under an explicit name),
+  `unique_final_candidates`, and `conclusion: INCONCLUSIVE` when every arm
+  froze the same policy.
+- `recipe-lab loop casebook-export --output FILE`
+  Validate and export the workspace `casebook.jsonl`; duplicate ids are
+  rejected. Cards may carry `predicted_change`, `observed_change`,
+  `allocator_receipt`, `tree_node`, `rules_out` and `reopen_if`.
+- `recipe-lab loop casebook-merge --input FILE [--cases CASES.json]
+  [--apply --expect-sha256 HEX]`
+  Dry-run by default. `--apply` requires the expected repository digest,
+  rejects duplicate ids inside the input, and never rewrites a reviewed
+  repository file without the digest check.
+- Card v3 (`recipe-lab-schedule-v3`) keeps every v2 field and adds required
+  `mode` (`EXPLORE` / `EXPLOIT` / `MEASURE`), `tree_node` and
+  `allocator_receipt`, plus optional `prediction_detail`, `measurement`,
+  `fallback: keep_parent` and `mde_seconds`. Validation cross-checks the
+  node and the receipt: same `tree_sha256`, same mode, the class must appear
+  in the receipt, and `EXPLORE` / `EXPLOIT` must match the allocator's
+  `selected` class and family.
 - `recipe-lab loop headroom --scope dev|retired-holdout --manifest M
   [--mde-pair BASE OTHER]`
   Offline fixed-policy comparison over a frozen development matrix: oracle

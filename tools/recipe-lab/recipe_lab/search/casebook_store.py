@@ -75,6 +75,31 @@ def _rules_out(value):
     return None
 
 
+def _predicted_change(summary, detail):
+    """The predicted change: prediction_detail first, then the v2 string."""
+    if isinstance(detail, dict):
+        expected = detail.get("expected_change")
+        if isinstance(expected, str) and expected.strip():
+            return expected.strip()
+    prediction = summary.get("prediction")
+    if isinstance(prediction, str) and prediction.strip():
+        return prediction.strip()
+    return None
+
+
+def _observed_change(summary):
+    """The observed prefix change counts recorded by the decision summary."""
+    fixed = summary.get("fixed_prefixes")
+    if not isinstance(fixed, dict):
+        return None
+    rows = {
+        task: {key: row.get(key) for key in ("observed", "unknown", "changed")}
+        for task, row in fixed.items()
+        if isinstance(row, dict)
+    }
+    return rows or None
+
+
 def _record_card(summary):
     detail = summary.get("prediction_detail")
     detail = detail if isinstance(detail, dict) else None
@@ -95,14 +120,20 @@ def _record_card(summary):
     decision = summary["decision"]
     if decision == "drop" and not (rules_out and reopen_if):
         return None
+    card_sha = summary.get("card_sha256")
+    case_id = f"study:{summary['study']}"
+    if isinstance(card_sha, str) and card_sha:
+        case_id = f"study:{summary['study']}:{card_sha[:12]}"
     return {
-        "id": f"study:{summary['study']}",
+        "id": case_id,
         "study": summary["study"],
         "title": f"{summary['study']} {decision} on {family}",
         "tags": [tag for tag in (family, summary["explanation_class"]) if tag],
         "outcome": {"decision": decision, "reason": summary.get("reason")},
         "explanation_class": summary["explanation_class"],
         "hypotheses": summary.get("hypotheses"),
+        "predicted_change": _predicted_change(summary, detail),
+        "observed_change": _observed_change(summary),
         "applies_when": applies,
         "limitations": (
             summary.get("limitations")
@@ -112,8 +143,9 @@ def _record_card(summary):
         "rules_out": rules_out,
         "reopen_if": reopen_if,
         "tree_node": summary.get("tree_node"),
+        "allocator_receipt": summary.get("allocator_receipt"),
         "prediction_detail": detail,
-        "card_sha256": summary.get("card_sha256"),
+        "card_sha256": card_sha,
     }
 
 
@@ -153,6 +185,8 @@ def export(workspace, output):
     path = Path(workspace) / CASEBOOK_FILE
     check(path.is_file(), "workspace casebook is missing")
     cards = [_validate(card) for card in _read_jsonl(path)]
+    ids = [card["id"] for card in cards]
+    check(len(ids) == len(set(ids)), "workspace casebook repeats a case id")
     target = Path(output)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
@@ -172,7 +206,13 @@ def export(workspace, output):
 
 def merge(input_path, cases_path, *, apply=False, expect_sha256=None):
     input_path, cases_path = Path(input_path), Path(cases_path)
+    check(cases_path.is_file(), f"repository cases file not found: {cases_path}")
     incoming = [_validate(card) for card in _read_jsonl(input_path)]
+    incoming_ids = [card["id"] for card in incoming]
+    check(
+        len(incoming_ids) == len(set(incoming_ids)),
+        "casebook merge input repeats a case id",
+    )
     current_raw = cases_path.read_bytes()
     current = json.loads(current_raw)
     check(isinstance(current, list), "repository cases must be a list")

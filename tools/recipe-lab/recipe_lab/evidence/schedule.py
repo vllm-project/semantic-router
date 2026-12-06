@@ -37,8 +37,27 @@ def meaningful(value):
 V3_MODES = ("EXPLORE", "EXPLOIT", "MEASURE")
 
 
+def _receipt_class_rows(receipt):
+    """Every class the allocator receipt names, with its declared family."""
+    rows = {}
+    selected = receipt.get("selected")
+    if isinstance(selected, dict) and meaningful(selected.get("class_id")):
+        rows[selected["class_id"]] = selected.get("family")
+    for key in ("candidates", "excluded", "pruning"):
+        for item in receipt.get(key) or []:
+            if isinstance(item, dict) and meaningful(item.get("class_id")):
+                rows.setdefault(item["class_id"], item.get("family"))
+    return rows
+
+
 def _v3_checks(card):
-    """Validate the PR14 additions without changing v2 semantics."""
+    """Validate the PR14 additions without changing v2 semantics.
+
+    The card does not carry the tree inputs (parent, fast model, edit spaces),
+    so the allocator receipt is the verifiable snapshot of the tree: the node
+    must name the same tree digest, the receipt must know the class, and
+    EXPLORE / EXPLOIT must match the allocator's selected class.
+    """
     check(
         card.get("mode") in V3_MODES,
         "schedule v3 mode must be EXPLORE, EXPLOIT or MEASURE",
@@ -60,6 +79,49 @@ def _v3_checks(card):
         and receipt.get("schema") == "recipe-lab-allocator-receipt-v1",
         "schedule v3 requires an allocator receipt",
     )
+    check(
+        isinstance(receipt.get("tree_sha256"), str)
+        and re.fullmatch("[0-9a-f]{64}", receipt["tree_sha256"]) is not None,
+        "schedule v3 allocator receipt needs a tree_sha256 digest",
+    )
+    check(
+        receipt["tree_sha256"] == node["tree_sha256"],
+        "schedule v3 tree_node and allocator receipt name different trees",
+    )
+    check(
+        card["mode"] == receipt.get("mode"),
+        "schedule v3 mode differs from the allocator receipt",
+    )
+    classes = _receipt_class_rows(receipt)
+    check(
+        node["class_id"] in classes,
+        "schedule v3 tree_node class is absent from the allocator receipt",
+    )
+    declared_family = classes.get(node["class_id"])
+    check(
+        declared_family in (None, node["family"]),
+        "schedule v3 tree_node family differs from the allocator receipt",
+    )
+    node_sha = node.get("config_sha256")
+    if node_sha is not None:
+        check(
+            isinstance(node_sha, str)
+            and re.fullmatch("[0-9a-f]{64}", node_sha) is not None,
+            "schedule v3 tree_node config_sha256 must be a digest",
+        )
+    else:
+        check(
+            not node["class_id"].startswith("window:"),
+            "schedule v3 window class needs the candidate config_sha256",
+        )
+    if card["mode"] in ("EXPLORE", "EXPLOIT"):
+        selected = receipt.get("selected")
+        check(
+            isinstance(selected, dict)
+            and selected.get("class_id") == node["class_id"]
+            and selected.get("family") == node["family"],
+            "an EXPLORE/EXPLOIT card must select the allocator's class",
+        )
     detail = card.get("prediction_detail")
     if detail is not None:
         check(
@@ -117,6 +179,7 @@ def validated_plan(ledger, card, plan, candidate_path):
         digest(candidate_path.read_bytes()) == step["candidate_sha256"],
         "candidate bytes differ from the planned public probe",
     )
+    check_candidate_matches_node(card, candidate_path)
     sources = verified["prefix_evidence"][step["candidate"]]
     by_task, cases = {}, {}
     for task in (guard, target):
@@ -143,6 +206,17 @@ def validated_plan(ledger, card, plan, candidate_path):
         },
     }
     return report, {**ledger.measure(card["based_on"]), "cases": cases}
+
+
+def check_candidate_matches_node(card, candidate_path):
+    """A v3 tree_node that names its edit also pins the candidate bytes."""
+    node_sha = (card.get("tree_node") or {}).get("config_sha256")
+    if node_sha is None:
+        return
+    check(
+        node_sha == digest(candidate_path.read_bytes()),
+        "candidate bytes differ from the tree_node edit",
+    )
 
 
 def same_receipt(actual, saved):
@@ -320,8 +394,18 @@ def invalid_attempt(attempt, parent, config_hash):
     frozen = read(root / "frozen.json")
     binding = read(root / "bindings" / task / (arm + ".json"))
     controls = parent["cases"][task]["controls"]
+    stable = {
+        k: frozen["cases"][task][k]
+        for k in (
+            "expected_criteria",
+            "instruction_sha256",
+            "image",
+            "author_agent_timeout_s",
+            "author_verifier_timeout_s",
+        )
+    }
     check(
-        canonical(frozen["cases"][task]) == canonical(controls["case"]),
+        canonical(stable) == canonical(controls["case"]),
         "invalid-run task mismatch",
     )
     assignment = attempt["assignment_id"]

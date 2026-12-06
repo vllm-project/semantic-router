@@ -122,11 +122,20 @@ walkthroughs live in `tools/recipe-lab/SCENARIOS.md`.
 
 To evaluate the optimizer itself, the same loop adds four commands:
 `search-preflight` checks the common search space, split allocations and
-budgets; `search-enroll` reserves the three methods' trial slots
-(`existing_skill`, `random`, `guided`); `search-freeze` fixes each selected
-configuration and the controls before any holdout grade is revealed;
-`improver-eval` reads the final paired grades against the baseline recipe
-and the direct strong model. For a change to this skill, `skill-replay`
+budgets; `search-enroll` reserves each declared method's trial slots
+(`existing_skill`, `random`, `guided`, and `tree_guided` in a v2 protocol);
+`search-freeze` fixes each selected configuration and the controls before any
+holdout grade is revealed; `improver-eval` reads the final paired grades
+against the baseline recipe and the direct strong model. A v2 protocol
+(`recipe-lab-search-preflight-v2`) declares `methods`, an optional frozen
+`tree`, and one or more `action_spaces`, each with an inline qualification
+record; a space without a passing qualification is excluded and blocks
+enrollment. Tree-guided studies use a `recipe-lab-schedule-v3` card whose
+`mode` / `tree_node` / `allocator_receipt` must agree with each other (same
+`tree_sha256`, class present in the receipt, `EXPLORE` / `EXPLOIT` equal to
+the allocator's selection). Completed decisions land in the workspace
+casebook, which `casebook-export` / `casebook-merge` review and merge with
+explicit digest checks. For a change to this skill, `skill-replay`
 binds both versions' decisions to the same recorded development prefix and
 reports lost advancing candidates and the counterfactual episodes saved.
 See [Search and evaluation](../../../recipe-lab/SEARCH.md) and the

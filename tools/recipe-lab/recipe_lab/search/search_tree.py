@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import yaml
+
 from recipe_lab.actions import semantic_space
 from recipe_lab.actions.window_action import space_mapping, window_bounds
 from recipe_lab.core.loop_evidence import check, digest, is_number
@@ -256,6 +258,8 @@ def _class(payload):
         "direction": payload["direction"],
         "editable": payload["editable"],
         "source": payload["source"],
+        "parent": bool(payload.get("parent", False)),
+        "config_sha256": payload.get("config_sha256"),
         "aliases": [payload["class_id"]],
         "merged_from": [],
         "untried": False,
@@ -369,7 +373,7 @@ def _edit_space_classes(
         payload = (
             raw_space if isinstance(raw_space, bytes) else Path(raw_space).read_bytes()
         )
-        for candidate, _ in native_edits(
+        for candidate, changed in native_edits(
             doc,
             payload,
             base_sha=parent["config_sha256"],
@@ -378,6 +382,9 @@ def _edit_space_classes(
             fast=fast,
         ):
             edit = candidate.get("edit") or {}
+            config_sha256 = digest(
+                yaml.safe_dump(changed, sort_keys=False, allow_unicode=True).encode()
+            )
             if edit.get("action") == "tool_result_window_upper":
                 lower, upper = edit.get("lower"), edit.get("after_upper")
                 class_id = f"window:{_number(lower)}:{_number(upper)}"
@@ -398,6 +405,7 @@ def _edit_space_classes(
                         ),
                         "editable": True,
                         "source": "declared_edit_space",
+                        "config_sha256": config_sha256,
                     }
                 )
                 classes.append(node)
@@ -421,6 +429,7 @@ def _edit_space_classes(
                         ),
                         "editable": True,
                         "source": "declared_edit_space",
+                        "config_sha256": config_sha256,
                     }
                 )
                 classes.append(node)
@@ -490,6 +499,7 @@ def _inventory_classes(inventory, strong, fast, controls):
                 direction="ambiguous",
                 editable=item["editable"],
                 source=item.get("decision", "decision.rules"),
+                parent=True,
             )
         )
     add("trigger", trigger)

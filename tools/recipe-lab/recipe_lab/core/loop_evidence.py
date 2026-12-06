@@ -428,7 +428,19 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
             "storage",
         )
     }
-    controls.update(client_window=window, case=spec)
+    controls.update(
+        client_window=window,
+        case={
+            k: spec[k]
+            for k in (
+                "expected_criteria",
+                "instruction_sha256",
+                "image",
+                "author_agent_timeout_s",
+                "author_verifier_timeout_s",
+            )
+        },
+    )
     analysis = traffic(
         files.read(folder / "requests.jsonl"), result, public, cards, strong
     )

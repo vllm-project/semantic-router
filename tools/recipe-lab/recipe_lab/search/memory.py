@@ -91,6 +91,10 @@ def case_cards(tree):
         ]
         family = study.get("family") or "unknown family"
         class_id = study.get("class_id")
+        card_sha = study.get("card_sha256")
+        applies = f"family={family}; parent={root_config}"
+        if class_id:
+            applies = f"family={family}; class={class_id}; parent={root_config}"
         cards.append(
             {
                 "id": f"study:{study['study']}",
@@ -100,9 +104,7 @@ def case_cards(tree):
                 "outcome": reflection.get("outcome"),
                 "explanation_class": explanation,
                 "hypotheses": reflection.get("hypotheses"),
-                "applies_when": (
-                    f"family={family}; class={class_id}; parent={root_config}"
-                ),
+                "applies_when": applies,
                 "limitations": (
                     reflection.get("limitations")
                     or "Single development study; transfer requires independent tasks."
@@ -114,7 +116,11 @@ def case_cards(tree):
                 ),
                 "rules_out": reflection.get("rules_out"),
                 "reopen_if": reflection.get("reopen_if"),
-                "card_sha256": study.get("card_sha256"),
+                "card_sha256": (
+                    card_sha
+                    if isinstance(card_sha, str) and card_sha
+                    else None
+                ),
             }
         )
     return cards

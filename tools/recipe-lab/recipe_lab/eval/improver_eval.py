@@ -461,6 +461,9 @@ def score(study, fingerprint, manifest_path):
             else {}
         ),
         "arm_divergence": {m: len(set(study["methods"][m]["tried"])) for m in methods},
+        "tried_candidates_per_method": {
+            m: len(set(study["methods"][m]["tried"])) for m in methods
+        },
         "unique_final_candidates": len(
             {study["methods"][m]["policy_sha256"] for m in methods}
         ),

@@ -390,13 +390,13 @@ def _holdout(row):
         row,
         (("freeze_sha256", "Study freeze"), ("manifest_sha256", "Holdout manifest")),
     )
-    for arm in ("baseline", "direct_strong", "existing_skill", "random", "guided"):
+    for arm in row["holdout"]:
         stats = row["holdout"][arm]
         details.append(
             f"{arm.replace('_', ' ').capitalize()} had {_count(stats['strict_passes'])}/{_count(stats['episodes'])} strict passes."
         )
     for method, metadata in sorted(_object(row["methods"]).items()):
-        _choice(method, ("existing_skill", "random", "guided"))
+        _choice(method, tuple(row["methods"]))
         details.append(
             f"The {method.replace('_', ' ')} method delivered configuration SHA-256 {_hash(metadata['policy_sha256'])}."
         )

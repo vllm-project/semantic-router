@@ -301,6 +301,9 @@ def action_space_classes(doc, base, entries, folder):
         "space_sha256": digest(
             canonical([entry["sha256"] for entry in entries]).encode()
         ),
+        "qualified_space_sha256": digest(
+            canonical([row["sha256"] for row in qualified]).encode()
+        ),
     }
 
 
@@ -537,6 +540,7 @@ def preflight(ledger, args):
         space_rows = {
             "qualified_action_spaces": declared["qualified"],
             "excluded_action_spaces": declared["excluded"],
+            "qualified_space_sha256": declared["qualified_space_sha256"],
         }
     historical = (
         action_report(base, doc, window, list(prefix_receipts(prefixes)), seed)

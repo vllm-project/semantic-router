@@ -4,16 +4,22 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from recipe_lab import loop
 from recipe_lab.core.loop_evidence import digest
-from recipe_lab.evidence import schedule
+from recipe_lab.evidence import decision_summary, schedule
 from recipe_lab.evidence.schedule import _v3_checks, decision
-from recipe_lab.search import casebook_store, memory, mode_control, qualification
+from recipe_lab.search import allocator, casebook_store, memory, mode_control, qualification
 
 
 def v3_card(mode="EXPLORE", **overrides):
+    selected = (
+        None
+        if mode == "MEASURE"
+        else {"family": "semantic", "class_id": "semantic:depth:0.9", "score": 0.5}
+    )
     card = {
         "schema": "recipe-lab-schedule-v3",
         "mode": mode,
@@ -22,7 +28,17 @@ def v3_card(mode="EXPLORE", **overrides):
             "family": "semantic",
             "tree_sha256": "a" * 64,
         },
-        "allocator_receipt": {"schema": "recipe-lab-allocator-receipt-v1"},
+        "allocator_receipt": {
+            "schema": "recipe-lab-allocator-receipt-v1",
+            "mode": mode,
+            "tree_sha256": "a" * 64,
+            "selected": selected,
+            "candidates": [
+                {"family": "semantic", "class_id": "semantic:depth:0.9", "score": 0.5}
+            ],
+            "excluded": [],
+            "pruning": [],
+        },
         "prediction_detail": {
             "expected_change": "fewer deep calls",
             "mechanism": "threshold moves up",
@@ -47,6 +63,40 @@ class CardV3Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             _v3_checks(card)
 
+    def test_node_and_receipt_must_name_the_same_tree(self):
+        card = v3_card()
+        card["allocator_receipt"] = dict(
+            card["allocator_receipt"], tree_sha256="b" * 64
+        )
+        with self.assertRaises(ValueError):
+            _v3_checks(card)
+
+    def test_node_class_must_exist_in_the_receipt(self):
+        card = v3_card(mode="MEASURE", measurement={"cases": ["guard-task"]})
+        card["tree_node"] = dict(
+            card["tree_node"],
+            class_id="semantic:depth:0.1",
+        )
+        with self.assertRaises(ValueError):
+            _v3_checks(card)
+
+    def test_explore_must_match_the_allocator_selection(self):
+        card = v3_card()
+        card["allocator_receipt"] = dict(
+            card["allocator_receipt"],
+            selected={"family": "semantic", "class_id": "semantic:depth:0.8"},
+        )
+        with self.assertRaises(ValueError):
+            _v3_checks(card)
+
+    def test_card_mode_must_match_the_receipt(self):
+        card = v3_card()
+        card["allocator_receipt"] = dict(
+            card["allocator_receipt"], mode="EXPLOIT"
+        )
+        with self.assertRaises(ValueError):
+            _v3_checks(card)
+
     def test_measure_card_needs_measurement(self):
         with self.assertRaises(ValueError):
             _v3_checks(v3_card(mode="MEASURE"))
@@ -57,6 +107,90 @@ class CardV3Test(unittest.TestCase):
             _v3_checks(v3_card(fallback={"action": "drop"}))
         with self.assertRaises(ValueError):
             _v3_checks(v3_card(mde_seconds=0))
+
+    def test_window_node_needs_the_candidate_config_digest(self):
+        card = v3_card()
+        card["tree_node"] = {
+            "class_id": "window:1:8",
+            "family": "trigger",
+            "tree_sha256": "a" * 64,
+        }
+        card["allocator_receipt"] = dict(
+            card["allocator_receipt"],
+            selected={"family": "trigger", "class_id": "window:1:8", "score": 0.5},
+            candidates=[{"family": "trigger", "class_id": "window:1:8", "score": 0.5}],
+        )
+        with self.assertRaises(ValueError):
+            _v3_checks(card)
+        card["tree_node"] = dict(card["tree_node"], config_sha256="b" * 64)
+        _v3_checks(card)
+
+
+class AllocatorParentTest(unittest.TestCase):
+    def tree(self):
+        def node(class_id, parent):
+            return {
+                "class_id": class_id,
+                "family": "trigger",
+                "representative": int(class_id.rsplit(":", 1)[1]),
+                "ordered": True,
+                "direction": "ambiguous",
+                "editable": not parent,
+                "source": "test",
+                "parent": parent,
+                "aliases": [class_id],
+                "merged_from": [],
+                "untried": False,
+                "changed_requests": None,
+                "exposure_seconds": None,
+                "magnitude": None,
+                "mechanisms": {},
+                "trials": [],
+                "n": 0,
+                "reward_sum": 0.0,
+                "reward_mean": None,
+            }
+
+        return {
+            "evidence": {},
+            "root": {
+                "record_id": "rec",
+                "evidence": {},
+                "families": [
+                    {
+                        "family": "trigger",
+                        "ordered": True,
+                        "editable": True,
+                        "classes": [
+                            node("window:1:3", True),
+                            node("window:1:8", False),
+                        ],
+                    }
+                ],
+            }
+        }
+
+    def test_the_parent_window_is_never_selected(self):
+        receipt = allocator.select(
+            self.tree(), {}, {"mode": "EXPLORE"}
+        )
+        self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
+        self.assertIn(
+            {"class_id": "window:1:3", "reason": "parent_class"},
+            receipt["excluded"],
+        )
+
+
+class CandidateBindingTest(unittest.TestCase):
+    def test_candidate_bytes_must_match_a_pinned_node_edit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / "candidate.yaml"
+            candidate.write_bytes(b"version: v0.5\n")
+            card = {"tree_node": {"config_sha256": digest(candidate.read_bytes())}}
+            schedule.check_candidate_matches_node(card, candidate)
+            card["tree_node"]["config_sha256"] = "c" * 64
+            with self.assertRaises(ValueError):
+                schedule.check_candidate_matches_node(card, candidate)
 
 
 class CardV3ProtocolTest(unittest.TestCase):
@@ -88,6 +222,60 @@ class CardV3ProtocolTest(unittest.TestCase):
                 parsed, _, _, _ = schedule._protocol(None, path)
             self.assertEqual(parsed["schema"], "recipe-lab-schedule-v3")
             validator.assert_called_once()
+
+
+class PredictionDetailAbsentTest(unittest.TestCase):
+    def test_v3_without_detail_marks_it_absent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            card = v3_card(
+                study="s",
+                based_on="rec",
+                signature="signature.json",
+                signature_sha256="d" * 64,
+                candidate="candidate.yaml",
+                space="space.yaml",
+                budget_episodes=4,
+                repeats=1,
+                hypotheses=["a", "b"],
+                prediction="p",
+                decisions={"advance": "a", "revise": "r", "drop": "d"},
+                guard_task="guard",
+                target_task="target",
+            )
+            card.pop("prediction_detail")
+            path = root / "card.json"
+            path.write_text(json.dumps(card), encoding="utf-8")
+            ledger = SimpleNamespace(path=root / "ledger.jsonl")
+            signature = {
+                "base_config_sha256": "a" * 64,
+                "candidate_sha256": "c" * 64,
+                "action": {},
+                "prefixes": [],
+                "by_task": {
+                    "guard": {"observed": 1, "unknown": 0, "changed": 0},
+                    "target": {"observed": 1, "unknown": 0, "changed": 0},
+                },
+            }
+            parent = {
+                "record_id": "rec",
+                "cases": {
+                    "guard": {"controls": {}},
+                    "target": {"controls": {}},
+                },
+            }
+            with patch.object(
+                decision_summary,
+                "protocol",
+                return_value=(
+                    card,
+                    digest(path.read_bytes()),
+                    signature,
+                    parent,
+                ),
+            ):
+                result = decision_summary.summarize(ledger, path)
+            self.assertTrue(result["prediction_detail_absent"])
 
 
 class DecisionNoiseTest(unittest.TestCase):
@@ -312,6 +500,20 @@ class CasebookStoreTest(unittest.TestCase):
             "explanation_class": "guard_regression",
             "hypotheses": ["h1", "h2"],
             "prediction": "fewer deep calls",
+            "prediction_detail": {
+                "expected_change": "fewer deep calls after the move",
+                "mechanism": "the cutoff moves up",
+                "success": "strict passes stay flat",
+            },
+            "allocator_receipt": {
+                "schema": "recipe-lab-allocator-receipt-v1",
+                "mode": "EXPLORE",
+                "selected": {"family": "semantic", "class_id": "semantic:depth:0.9"},
+            },
+            "fixed_prefixes": {
+                "guard": {"observed": 3, "unknown": 0, "changed": 1},
+                "target": {"observed": 5, "unknown": 0, "changed": 2},
+            },
             "parent_config_sha256": "b" * 64,
             "guard_task": "guard",
             "target_task": "target",
@@ -335,6 +537,14 @@ class CasebookStoreTest(unittest.TestCase):
             self.assertEqual(card["explanation_class"], "guard_regression")
             self.assertEqual(card["rules_out"], ["not a capacity issue"])
             self.assertIn("class=semantic:depth:0.9", card["applies_when"])
+            self.assertEqual(
+                card["predicted_change"], "fewer deep calls after the move"
+            )
+            self.assertEqual(card["observed_change"]["guard"]["changed"], 1)
+            self.assertEqual(
+                card["allocator_receipt"]["mode"], "EXPLORE"
+            )
+            self.assertTrue(card["id"].startswith("study:s:"))
             written = (root / "casebook.jsonl").read_bytes()
             self.assertIsNone(casebook_store.record(root, self.summary()))
             self.assertEqual((root / "casebook.jsonl").read_bytes(), written)
@@ -392,6 +602,44 @@ class CasebookStoreTest(unittest.TestCase):
                 )
             self.assertTrue(json.loads(stream.getvalue())["applied"])
             self.assertEqual(len(json.loads(cases.read_text(encoding="utf-8"))), 1)
+
+    def test_prediction_falls_back_to_the_v2_string(self):
+        summary = self.summary()
+        summary.pop("prediction_detail")
+        card = casebook_store._record_card(summary)
+        self.assertEqual(card["predicted_change"], "fewer deep calls")
+
+    def test_merge_rejects_repeated_incoming_ids(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            card = self.card()
+            incoming = root / "in.jsonl"
+            incoming.write_text(
+                json.dumps(card) + "\n" + json.dumps(card) + "\n", encoding="utf-8"
+            )
+            cases = root / "cases.json"
+            cases.write_text("[]\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                casebook_store.merge(incoming, cases)
+
+    def test_merge_reports_a_missing_repository_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            incoming = root / "in.jsonl"
+            incoming.write_text(json.dumps(self.card()) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError) as caught:
+                casebook_store.merge(incoming, root / "missing.json")
+            self.assertIn("not found", str(caught.exception))
+
+    def test_export_rejects_duplicate_ids(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            card = self.card()
+            (root / "casebook.jsonl").write_text(
+                json.dumps(card) + "\n" + json.dumps(card) + "\n", encoding="utf-8"
+            )
+            with self.assertRaises(ValueError):
+                casebook_store.export(root, root / "out.jsonl")
 
 
 class ModeHistoryTest(unittest.TestCase):

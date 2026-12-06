@@ -243,6 +243,7 @@ def summarize(ledger, card_path):
     if card["schema"] == "recipe-lab-schedule-v3":
         result["mode"] = card["mode"]
         result["tree_node"] = card["tree_node"]
+        result["allocator_receipt"] = card["allocator_receipt"]
         result["allocator_receipt_sha256"] = digest(
             canonical(card["allocator_receipt"]).encode()
         )
@@ -251,6 +252,8 @@ def summarize(ledger, card_path):
                 canonical(card["prediction_detail"]).encode()
             )
             result["prediction_detail"] = card["prediction_detail"]
+        else:
+            result["prediction_detail_absent"] = True
         for key in ("rules_out", "reopen_if"):
             if key in card:
                 result[key] = card[key]
