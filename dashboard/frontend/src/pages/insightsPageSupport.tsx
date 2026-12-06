@@ -30,6 +30,7 @@ import {
   describeRouterCalls,
   isLooperRecord,
 } from './insightsCostAccounting'
+import { withBasePath } from '../utils/basePath'
 
 export { filterInsightsRecords } from './insightsPageFilters'
 export { collectSignals } from './insightsRecordSignals'
@@ -122,6 +123,11 @@ export function buildInsightsSummary(records: InsightsRecord[]): InsightsCostSum
     excludedRecordCount: records.length - costRecordCount,
     byCurrency,
   }
+}
+
+/** The session's turn count, unless it is too small to hold this turn: a trajectory with no captured messages counts 0. */
+export function sessionTurnCount(turnIndex: number, turnCount?: number): number | undefined {
+  return typeof turnCount === 'number' && turnCount >= turnIndex + 1 ? turnCount : undefined
 }
 
 export function getInsightsRecordPath(recordId: string) {
@@ -299,7 +305,7 @@ export function buildInsightsRecordSections(
         label: 'Current pricing',
         value: (
           <>
-            <a className="text-primary hover:underline" href="/models/backends">
+            <a className="text-primary hover:underline" href={withBasePath('/models/backends')}>
               View current configured model rates
             </a>
             . Current rates may differ from this record; historical records are not repriced.

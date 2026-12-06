@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -111,11 +112,11 @@ func (decoder *anthropicStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		return nil, nil, err
 	}
 	frames, err := decoder.framer.Push(chunk)
-	if err != nil {
-		return nil, nil, err
-	}
 	var events []llmprotocol.Event
 	var diagnostics llmprotocol.Diagnostics
+	// The framer hands back the frames it accepted before the read hit the
+	// frame limit; decode them and deliver them with the error, like a split
+	// read would.
 	for _, frame := range frames {
 		decoded, frameDiagnostics, decodeErr := decoder.pushFrame(frame)
 		events = append(events, decoded...)
@@ -123,6 +124,9 @@ func (decoder *anthropicStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		if decodeErr != nil {
 			return events, diagnostics, decodeErr
 		}
+	}
+	if err != nil {
+		return events, diagnostics, err
 	}
 	return events, diagnostics, nil
 }
@@ -404,7 +408,7 @@ func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, er
 		event.Content = &llmprotocol.Content{Kind: llmprotocol.ContentText, Raw: citations}
 		return event, err
 	default:
-		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic stream content block is unsupported", nil)
+		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic stream content block "+strconv.Quote(wire.ContentBlock.Type)+" is unsupported", nil)
 	}
 	return event, nil
 }
@@ -436,7 +440,7 @@ func decodeAnthropicContentDelta(wire anthropicEventWire) (llmprotocol.Event, er
 		citations := append(append([]byte("["), wire.Delta.Citation...), ']')
 		event.Type, event.Content = llmprotocol.EventOutputTextDelta, &llmprotocol.Content{Kind: llmprotocol.ContentText, Raw: citations}
 	default:
-		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unknown_stream_delta", "Anthropic stream delta is unsupported", nil)
+		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unknown_stream_delta", "Anthropic stream delta "+strconv.Quote(wire.Delta.Type)+" is unsupported", nil)
 	}
 	return event, nil
 }

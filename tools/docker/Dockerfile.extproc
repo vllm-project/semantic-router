@@ -20,6 +20,7 @@ ARG IMAGE_REGISTRY=docker.io/
 ARG PYTHON_IMAGE=library/python:3.12-slim-bookworm
 ARG ROCM_TORCH_IMAGE=vllm/vllm-openai-rocm@sha256:1fd21abe66455b4df5a2e83629e97cdcc9d58913b16052d8118b92b239792339
 ARG ACCELERATOR=cpu
+ARG TORCH_ROCM_INDEX=https://download.pytorch.org/whl/rocm7.2
 
 # The router is a Go binary. cgo links only valkey-glide's bundled static
 # library, so the build needs the target's C linker and nothing else.
@@ -62,15 +63,24 @@ RUN pip install --index-url https://download.pytorch.org/whl/cpu "$TORCH_CPU" &&
 
 # ROCm takes the rocm7.2 wheels: the rocm7.1 build crashes replaying the
 # runtime's HIP graphs.
-FROM python-base AS torch-rocm-base
+FROM python-base AS torch-rocm-wheel
 ARG TARGETARCH
 ARG TORCH_ROCM=torch==2.12.0
-ARG TORCH_ROCM_INDEX=https://download.pytorch.org/whl/rocm7.2
+ARG TORCH_ROCM_INDEX
+RUN test "$TARGETARCH" = amd64 || { echo "ACCELERATOR=rocm supports linux/amd64 only" >&2; exit 1; }
+# Mount the same wheel into both consumers so the archive stays out of their layers.
+RUN pip download --no-deps --only-binary=:all: --index-url "$TORCH_ROCM_INDEX" \
+    --dest /wheels "$TORCH_ROCM"
+
+FROM python-base AS torch-rocm-base
+ARG TARGETARCH
+ARG TORCH_ROCM_INDEX
 RUN test "$TARGETARCH" = amd64 || { echo "ACCELERATOR=rocm supports linux/amd64 only" >&2; exit 1; }
 # The ROCm wheels link libatomic, which the slim base does not carry.
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 gcc libc6-dev && \
     rm -rf /var/lib/apt/lists/*
-RUN pip install --index-url "$TORCH_ROCM_INDEX" "$TORCH_ROCM" && \
+RUN --mount=type=bind,from=torch-rocm-wheel,source=/wheels,target=/tmp/torch-wheels \
+    pip install --index-url "$TORCH_ROCM_INDEX" /tmp/torch-wheels/torch-*.whl && \
     pip install fla-core==0.5.2 packaging && \
     python -c "import torch, fla.ops.gated_delta_rule" && \
     printf '#include <Python.h>\n' | cc -fsyntax-only -x c -I "$(python -c 'import sysconfig; print(sysconfig.get_paths()["include"])')" -
@@ -130,8 +140,7 @@ RUN cd /opt/rocm-7.2.3 && \
 
 FROM python-base AS torch-rocm
 ARG TARGETARCH
-ARG TORCH_ROCM=torch==2.12.0
-ARG TORCH_ROCM_INDEX=https://download.pytorch.org/whl/rocm7.2
+ARG TORCH_ROCM_INDEX
 ARG ROCM_TORCH_DIST=torch-2.12.0+git6bbd260.dist-info
 ARG RELEASE_SITE=/usr/local/lib/python3.12/dist-packages
 ARG SITE=/usr/local/lib/python3.12/site-packages
@@ -140,7 +149,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 gcc 
       libdrm2 libdrm-amdgpu1 libdw1 libelf1 libnuma1 libopenmpi3 libhwloc15 \
       libevent-core-2.1-7 libevent-pthreads-2.1-7 libudev1 libexpat1 libgomp1 && \
     rm -rf /var/lib/apt/lists/*
-RUN pip install --index-url "$TORCH_ROCM_INDEX" "$TORCH_ROCM" && \
+RUN --mount=type=bind,from=torch-rocm-wheel,source=/wheels,target=/tmp/torch-wheels \
+    pip install --index-url "$TORCH_ROCM_INDEX" /tmp/torch-wheels/torch-*.whl && \
     pip install fla-core==0.5.2 packaging && \
     pip uninstall -y torch
 COPY --link --from=rocm-lib-slim /opt/rocm-7.2.3/lib /opt/rocm-7.2.3/lib
@@ -171,9 +181,13 @@ FROM python-base AS torch-cuda
 ARG TARGETARCH
 ARG TORCH_CUDA=torch==2.10.0
 ARG TORCH_CUDA_INDEX=https://download.pytorch.org/whl/cu128
+# cuBLAS 12.8 has no NVFP4 product for GB10 (sm_121), so arm64 takes 12.9.
+# amd64 keeps the wheel's own cuBLAS, which its golden answers were recorded on.
+ARG CUBLAS_ARM64=nvidia-cublas-cu12==12.9.1.4
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && \
     rm -rf /var/lib/apt/lists/*
 RUN pip install --index-url "$TORCH_CUDA_INDEX" "$TORCH_CUDA" && \
+    if [ "$TARGETARCH" = arm64 ]; then pip install "$CUBLAS_ARM64"; fi && \
     pip install fla-core==0.5.2 packaging && \
     python -c "import torch, fla.ops.gated_delta_rule" && \
     printf '#include <Python.h>\n' | cc -fsyntax-only -x c -I "$(python -c 'import sysconfig; print(sysconfig.get_paths()["include"])')" -
@@ -185,7 +199,8 @@ RUN pip install --index-url "$TORCH_CUDA_INDEX" "$TORCH_CUDA" && \
 # runs on the native engine, so ONNX Runtime (the onnx extra) is not installed.
 # requirements-lock.txt pins every dependency except PyTorch and what only
 # PyTorch requires, which the accelerator stage owns, so every build of a
-# release installs the same versions.
+# release installs the same versions. PyTorch is left out of this install, so
+# pip does not reset what the accelerator stage changed under it.
 FROM torch-${ACCELERATOR} AS runtime
 ARG MODEL_RUNTIME_EXTRAS=multimodal
 RUN --mount=type=bind,source=src/model-runtime/pyproject.toml,target=/tmp/pyproject.toml \
@@ -196,7 +211,8 @@ RUN --mount=type=bind,source=src/model-runtime/pyproject.toml,target=/tmp/pyproj
 import sys, tomllib
 project = tomllib.load(open("/tmp/pyproject.toml", "rb"))["project"]
 extras = project.get("optional-dependencies", {})
-print("\n".join(project["dependencies"] + [dep for name in sys.argv[1:] for dep in extras[name]]))
+deps = [dep for dep in project["dependencies"] if not dep.startswith("torch")]
+print("\n".join(deps + [dep for name in sys.argv[1:] for dep in extras[name]]))
 EOF
 RUN --mount=type=bind,source=src/model-runtime,target=/tmp/model-runtime,rw \
     pip install --no-deps /tmp/model-runtime

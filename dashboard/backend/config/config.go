@@ -7,11 +7,19 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/dashboard/backend/basepath"
 )
 
 // Config holds all application configuration
 type Config struct {
-	Port                   string
+	Port string
+	// BindAddress is the address the dashboard listens on, such as 127.0.0.1
+	// behind a reverse proxy on the same host; "" for every interface.
+	BindAddress string
+	// BasePath is the path prefix the dashboard is served under, such as
+	// /vllm-sr behind a reverse proxy that passes it through; "" for the root.
+	BasePath               string
 	AuthDBPath             string
 	JWTSecret              string
 	JWTExpiryHours         int
@@ -159,6 +167,8 @@ func defaultPythonBinary() string {
 
 type parsedFlags struct {
 	port                   *string
+	basePath               *string
+	bindAddress            *string
 	staticDir              *string
 	configFile             *string
 	grafanaURL             *string
@@ -186,6 +196,7 @@ type parsedFlags struct {
 
 func applyCoreConfig(cfg *Config, flags parsedFlags) {
 	cfg.Port = *flags.port
+	cfg.BindAddress = strings.TrimSpace(*flags.bindAddress)
 	cfg.StaticDir = *flags.staticDir
 	cfg.ConfigFile = *flags.configFile
 	cfg.GrafanaURL = *flags.grafanaURL
@@ -266,7 +277,11 @@ func resolveConfigPaths(cfg *Config) error {
 
 func bindCoreFlags() parsedFlags {
 	return parsedFlags{
-		port:       flag.String("port", env("DASHBOARD_PORT", "8700"), "dashboard port"),
+		port: flag.String("port", env("DASHBOARD_PORT", "8700"), "dashboard port"),
+		bindAddress: flag.String("bind-address", env("DASHBOARD_BIND_ADDRESS", ""),
+			"address to listen on, e.g. 127.0.0.1 behind a reverse proxy on the same host (empty = every interface)"),
+		basePath: flag.String("base-path", env("DASHBOARD_BASE_PATH", ""),
+			"path prefix the dashboard is served under behind a reverse proxy that passes it through, e.g. /vllm-sr (empty = the root)"),
 		staticDir:  flag.String("static", env("DASHBOARD_STATIC_DIR", "../frontend"), "static assets directory"),
 		configFile: flag.String("config", env("ROUTER_CONFIG_PATH", "../../config/config.yaml"), "path to config.yaml"),
 		grafanaURL: flag.String("grafana", env("TARGET_GRAFANA_URL", ""), "Grafana base URL"),
@@ -329,6 +344,11 @@ func LoadConfig() (*Config, error) {
 	cfg.IgnoredOpenClawSettings = ignoredOpenClawSettings()
 
 	applyCoreConfig(cfg, flags)
+	basePath, err := basepath.Normalize(*flags.basePath)
+	if err != nil {
+		return nil, err
+	}
+	cfg.BasePath = basePath
 	if err := applyFeatureConfig(cfg, flags); err != nil {
 		return nil, err
 	}

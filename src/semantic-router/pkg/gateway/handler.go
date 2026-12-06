@@ -273,7 +273,7 @@ func (h *Handler) serveListing(w http.ResponseWriter, r *http.Request, serving S
 // request models in models (nil accepts every model) and routing any other
 // as route when one is set.
 func (h *Handler) serveRouted(w http.ResponseWriter, r *http.Request, serving Serving, x *exchange, models []string, route string) {
-	ctx := routing.WithUnservedModelRoute(routing.WithListenerModels(r.Context(), models), route)
+	ctx := routing.WithUnservedModelRoute(routing.WithAPIPath(routing.WithListenerModels(r.Context(), models), serving.APIPath), route)
 	x.record.RequestID = r.Header.Get(headers.RequestID)
 	body, err := readBody(r, h.opts.MaxRequestBodyBytes)
 	if err != nil {
@@ -438,6 +438,13 @@ func writeResponse(w http.ResponseWriter, resp *routing.Response) error {
 	}
 	w.WriteHeader(resp.Status)
 	if resp.Stream == nil {
+		// Go refuses any write after a status that carries no body, and wraps
+		// the refusal as a failure after the headers went out. A 204 or 304
+		// has no body to send, so stop at the status rather than reporting the
+		// refusal as a broken response.
+		if !statusAllowsBody(resp.Status) {
+			return nil
+		}
 		if _, err := w.Write(resp.Body); err != nil {
 			return errors.Join(errResponseStarted, err)
 		}
@@ -462,6 +469,13 @@ func writeResponse(w http.ResponseWriter, resp *routing.Response) error {
 			return errors.Join(errResponseStarted, err)
 		}
 	}
+}
+
+// statusAllowsBody reports whether a response status may carry a body. Go's
+// ResponseWriter rejects a write after 204 and 304, so writeResponse must stop
+// at the status for those rather than treat the refusal as a broken response.
+func statusAllowsBody(status int) bool {
+	return status != http.StatusNoContent && status != http.StatusNotModified
 }
 
 // transportError reports why the exchange ended early: the client's

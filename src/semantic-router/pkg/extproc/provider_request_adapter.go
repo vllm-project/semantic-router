@@ -23,6 +23,8 @@ import (
 // https://longcat.ai/platform/docs/api/chat
 var maxTokensChatProviders = []string{"ollama", "longcat"}
 
+const vllmProviderType = "vllm"
+
 // adaptProviderRequest applies backend-dialect extensions after the standard
 // wire codec has rendered the request. Official protocol semantics stay in
 // llmprotocol/protocolcodec; model-server extensions such as vLLM
@@ -37,6 +39,10 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	if err != nil {
 		return body, err
 	}
+	body, err = r.adaptChatReasoningBudget(body, dispatch)
+	if err != nil {
+		return nil, err
+	}
 	if explicitAnthropicReasoningDisabled(ctx, dispatch) &&
 		(mutation == nil || !mutation.reasoningApplied) {
 		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
@@ -44,7 +50,7 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	}
 	enabled := dispatch != nil && dispatch.useReasoning && !explicitAnthropicReasoningDisabled(ctx, dispatch)
 	if mutation != nil {
-		r.observeReasoningMutation(mutation, enabled)
+		ctx.observeProjection(func() { r.observeReasoningMutation(mutation, enabled) })
 	}
 	if dispatch != nil {
 		dispatch.reasoningMode = r.sentReasoningMode(dispatch, mutation, enabled)
@@ -114,6 +120,56 @@ func (r *OpenAIRouter) reportApproximatedReasoningDisplay(ctx *RequestContext, d
 	}
 }
 
+// adaptChatReasoningBudget projects the Router-neutral Chat budget to vLLM's
+// native field. Other providers should have been rejected or projected by the
+// shared request projection before encoding. A null budget is equivalent to
+// an omitted field. An existing non-null native budget in the provider-bound
+// body takes precedence; public Chat ingress rejects client-supplied
+// thinking_token_budget.
+func (r *OpenAIRouter) adaptChatReasoningBudget(body []byte, dispatch *providerDispatch) ([]byte, error) {
+	if dispatch == nil || dispatch.targetFormat != llmprotocol.OpenAIChatV1 {
+		return body, nil
+	}
+	neutralBudget := gjson.GetBytes(body, "reasoning_budget_tokens")
+	if !neutralBudget.Exists() {
+		return body, nil
+	}
+	if neutralBudget.Type == gjson.Null {
+		return sjson.DeleteBytes(body, "reasoning_budget_tokens")
+	}
+
+	providerType := ""
+	if dispatch.profile != nil {
+		providerType, _ = dispatch.profile.ProviderType()
+	}
+	if providerType == "" {
+		var err error
+		providerType, err = r.providerTypeForModel(dispatch.effectiveBackendModel())
+		if err != nil {
+			return nil, err
+		}
+	}
+	if providerType != vllmProviderType {
+		field := llmprotocol.LossyFieldReasoningBudget
+		return nil, llmprotocol.NewError(
+			llmprotocol.ErrorUnsupportedFeature,
+			"lossy_translation",
+			"translation would lose "+field+llmprotocol.OptInHint(field),
+			nil,
+		)
+	}
+
+	nativeBudget := gjson.GetBytes(body, "thinking_token_budget")
+	if nativeBudget.Exists() && nativeBudget.Type != gjson.Null {
+		return sjson.DeleteBytes(body, "reasoning_budget_tokens")
+	}
+	body, err := sjson.SetRawBytes(body, "thinking_token_budget", []byte(neutralBudget.Raw))
+	if err != nil {
+		return nil, err
+	}
+	return sjson.DeleteBytes(body, "reasoning_budget_tokens")
+}
+
 // reportDroppedReasoningSummary records a Responses summary request removed by
 // provider adaptation. A chat_template_kwargs backend has no summary control,
 // and fallback can adapt the same request more than once.
@@ -167,8 +223,14 @@ func (r *OpenAIRouter) projectProviderRequest(
 	if dispatch.decisionName == "" && !explicitDisable {
 		return body, nil, nil
 	}
+	model := dispatch.effectiveBackendModel()
+	if dispatch.targetFormat == llmprotocol.OpenAIChatV1 && !explicitDisable && model != "" {
+		if _, hasFamily := r.Config.GetModelReasoningFamilyName(model); !hasFamily {
+			return body, nil, nil
+		}
+	}
 	if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !explicitDisable {
-		family := r.getModelReasoningFamily(dispatch.effectiveBackendModel())
+		family := r.getModelReasoningFamily(model)
 		transport := resolveProviderReasoningTransport(dispatch.profile)
 		if dispatch.targetFormat != llmprotocol.OpenAIResponsesV1 || family == nil ||
 			transport != modelcatalog.ReasoningTransportChatTemplate {
@@ -177,7 +239,7 @@ func (r *OpenAIRouter) projectProviderRequest(
 	}
 	return r.projectReasoningRequest(
 		body,
-		dispatch.effectiveBackendModel(),
+		model,
 		dispatch.useReasoning && !explicitDisable,
 		ctx.decisionForBackend(dispatch.logicalModel),
 		dispatch.profile,

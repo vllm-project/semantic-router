@@ -12,18 +12,17 @@ adapters and the released ``render31.py``, which the family fingerprints as
 data to read described yes/no questions and never imports. Its pin includes
 that file.
 
-``vela3-fast-vision`` pins the ``vela3v-encoder/1`` image package: three
-UltraVBERT backbones (the raw image-hallucination/OCR backbone in
-``model.safetensors``, the decision-trained ``backbone_h2`` and
-``backbone_v2`` two tasks name as their ``backbone_file``) and the span,
-decision, box and OCR task adapters. The identity is the digest set of
-those seven weight files. The parameter count sums their safetensors
-headers and is provisional: the serving path's load count deduplicates the
-backbone tensors the span and box adapters overwrite, as ``vela3-fast``
-shows (1,518,582,809 loaded against 1,504,140,559 by headers). The
-``text/`` subtree is a nested text-encoder package with six more weight
-files and is not part of this pin; ``processor_config.json`` stays unpinned
-until the image serving path loads it.
+``vela3-fast-vision`` pins the ``vela3v-encoder/1`` image package for its
+decision task, the only one the runtime reads: the decision-trained
+UltraVBERT backbone ``backbone_h2.safetensors`` (254,088,960 parameters),
+the rank-0 decision head ``decision_adapter.safetensors`` (592,897), and the
+configs, processor and tokenizer files they are read with. The identity is
+the digest set of those two weight files. The parameter count is the
+engine's loaded count plus the head, which equals the sum of the two files'
+safetensors headers: the engine loads the SigLIP pooling head (7,087,104),
+as the release does, and never runs it. The package's other backbones and
+task adapters (span, box, OCR) and its nested ``text/`` package are not
+part of the pin.
 """
 
 from __future__ import annotations
@@ -106,21 +105,17 @@ MODELS: tuple[BuiltinModel, ...] = (
     _vela(
         "vela3-fast-vision",
         "1e13154c1c2137654c79c4a08b912f0085bf9fe8",
-        "bc533cd701b09cace4b44215831ff037049c4d25fe08bf3c1c7db8776508cc5c",
-        874_361_092,
+        "2ed592892d7403c1a751ec06670d4cbaf1da9c0d248c045aced2712d164c7709",
+        254_681_857,
         "ultravbert",
         6,
         {
             "backbone_h2.safetensors": "65e0c0284eb8c6e494c058d1988ad1b3d2eab60c368bb3d704e09174d1220bd5",
-            "backbone_v2.safetensors": "46e65f6e6b906a64e4ad57e2e76957522bd01e2eeb5d8467078b895410d1e0aa",
-            "box_adapter.safetensors": "62d05d58ddbb7f9248dff4e84dc4864c09c78a56e19088cae112ccbd9035fb6b",
             "config.json": "96c0a13f682092cb4b7289ec10d54179dd0085bbc988cba269a7b3d1ace1c079",
             "decision_adapter.safetensors": "8a8ddc13ccc09ebe41f4200b8685a72a7c19d4567c7c1a85f600b25dad53ae55",
-            "model.safetensors": "9387cfd5bc53082b6ff634453c6b0cb3123a67e4c197209e308ecfaf7a578900",
-            "ocr_adapter.safetensors": "882f2d71d6aee9d90f75b68d35c6eb74388fa96c1013d959b0ab18fe8b0f9719",
-            "router_questions.json": "f7bf64a8c5265a843372147aef70a8babaa584ea9b9e2e7751fa1138d656b10f",
-            "span_adapter.safetensors": "9cbfd04d5960818001c1b6ff7a3f02a5595dd73f3c5d32a256fbe1855f4055bd",
+            "processor_config.json": "0657d91d3b77ff66812ae4527aa0fad027dfd532df237e73c5b794cc2fcbac5c",
             "tokenizer.json": "bda9af747539d9444eca3fc9df922811ae318d93ced0b83ecf2001c77a925e8a",
+            "tokenizer_config.json": "5c983bf0fa140fd6005da8b8239df4de0c85243e08be553896be2527cad8186f",
             "vela3v_config.json": "f8d159468b49ee268c29d29c99ec488226ef7524fd967caa34d8d71f333f71f2",
         },
     ),
