@@ -192,6 +192,15 @@ func TestCompileKeepsTheConditionsOfAZeroRetryModel(t *testing.T) {
 			routing.Reliability{RetryCount: countOf(0)},
 			RetryPolicy{NumRetries: 0, On: RetryRetriableStatusCodes, RetriableStatusCodes: []int{429}},
 		},
+		{
+			// Behind Envoy such an override sends no retry header.
+			"a back-off alone starts no retries",
+			routing.Reliability{RetryBackOffBase: durationOf(time.Millisecond)},
+			RetryPolicy{
+				NumRetries: 0, On: RetryRetriableStatusCodes, RetriableStatusCodes: []int{429},
+				BackOffBase: time.Millisecond, routeless: true,
+			},
+		},
 	} {
 		merged := policy.merge(&tc.override)
 		if merged.Retry == nil || !reflect.DeepEqual(*merged.Retry, tc.want) {
@@ -210,6 +219,7 @@ func TestDoRetriesTheModels429UnderADecisionCount(t *testing.T) {
 		attempts int
 	}{
 		{"no override", nil, http.StatusTooManyRequests, 1},
+		{"decision back-off only", []*routing.Reliability{{RetryBackOffBase: durationOf(time.Millisecond)}}, http.StatusTooManyRequests, 1},
 		{"decision count", []*routing.Reliability{{RetryCount: countOf(1), RetryBackOffBase: durationOf(time.Millisecond)}}, http.StatusOK, 2},
 	} {
 		var calls atomic.Int32

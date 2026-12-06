@@ -91,10 +91,16 @@ func providerRetryWarnings(cfg *RouterConfig) []ConfigWarning {
 // RetryOnConditions are the retry_on names Envoy documents, the HTTP ones
 // and the gRPC ones. The standalone gateway (pkg/upstream) acts on the HTTP
 // conditions it implements and ignores the others.
-var RetryOnConditions = []string{
+var RetryOnConditions = append([]string{
 	"5xx", "gateway-error", "reset", "reset-before-request", "connect-failure",
 	"envoy-ratelimited", "retriable-4xx", "refused-stream", "retriable-status-codes",
 	"retriable-headers", "http3-post-connect-failure",
+}, GRPCRetryOnConditions...)
+
+// GRPCRetryOnConditions are the gRPC retry_on names. A route's retry_on takes
+// them with the HTTP ones, but per request Envoy reads them from
+// x-envoy-retry-grpc-on only.
+var GRPCRetryOnConditions = []string{
 	"cancelled", "deadline-exceeded", "internal", "resource-exhausted", "unavailable",
 }
 

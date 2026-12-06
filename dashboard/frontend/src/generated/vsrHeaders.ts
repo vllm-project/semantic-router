@@ -97,7 +97,7 @@ export const X_ENVOY_RETRIABLE_HEADER_NAMES = 'x-envoy-retriable-header-names'
 /** Retriable status codes the Router sets from the decision's `reliability` block. Surface: internal. */
 export const X_ENVOY_RETRIABLE_STATUS_CODES = 'x-envoy-retriable-status-codes'
 
-/** Envoy retry control; the edge drops it from client requests. Surface: internal. */
+/** gRPC retry conditions the Router sets from the decision's `reliability` block. Surface: internal. */
 export const X_ENVOY_RETRY_GRPC_ON = 'x-envoy-retry-grpc-on'
 
 /** Retry conditions the Router sets from the decision's `reliability` block. Surface: internal. */

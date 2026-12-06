@@ -16,6 +16,7 @@ var ReliabilityHeaders = []string{
 	headers.EnvoyUpstreamRqPerTryTimeoutMs,
 	headers.EnvoyMaxRetries,
 	headers.EnvoyRetryOn,
+	headers.EnvoyRetryGRPCOn,
 	headers.EnvoyRetriableStatusCodes,
 }
 

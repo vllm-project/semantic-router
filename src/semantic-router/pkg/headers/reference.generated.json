@@ -701,6 +701,18 @@
       "doc": "Retry conditions the Router sets from the decision's `reliability` block."
     },
     {
+      "name": "x-envoy-retry-grpc-on",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "internal",
+      "sensitivity": "none",
+      "owner": "reliability",
+      "version": "v0.5",
+      "doc": "gRPC retry conditions the Router sets from the decision's `reliability` block."
+    },
+    {
       "name": "x-envoy-retriable-status-codes",
       "direction": [
         "request",
@@ -737,17 +749,6 @@
     },
     {
       "name": "x-envoy-retriable-header-names",
-      "direction": [
-        "request"
-      ],
-      "surface": "internal",
-      "sensitivity": "none",
-      "owner": "ingress",
-      "version": "v0.5",
-      "doc": "Envoy retry control; the edge drops it from client requests."
-    },
-    {
-      "name": "x-envoy-retry-grpc-on",
       "direction": [
         "request"
       ],

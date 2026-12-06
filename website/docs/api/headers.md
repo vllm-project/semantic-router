@@ -252,11 +252,11 @@ Credentials, by name only. None reaches a client, and a provider receives only t
 | `x-envoy-upstream-rq-per-try-timeout-ms` | request, provider request | v0.5 | Per-try timeout the Router sets from the decision's `reliability` block. |
 | `x-envoy-max-retries` | request, provider request | v0.4 | Retry count the Router sets from the decision's `reliability` block, and `0` on evaluation requests. |
 | `x-envoy-retry-on` | request, provider request | v0.5 | Retry conditions the Router sets from the decision's `reliability` block. |
+| `x-envoy-retry-grpc-on` | request, provider request | v0.5 | gRPC retry conditions the Router sets from the decision's `reliability` block. |
 | `x-envoy-retriable-status-codes` | request, provider request | v0.5 | Retriable status codes the Router sets from the decision's `reliability` block. |
 | `x-envoy-hedge-on-per-try-timeout` | request, provider request | v0.4 | `false` on evaluation requests, so a per-try timeout never hedges. |
 | `x-envoy-internal` | request | v0.5 | Envoy's internal-request marker; the edge drops it from client requests. |
 | `x-envoy-retriable-header-names` | request | v0.5 | Envoy retry control; the edge drops it from client requests. |
-| `x-envoy-retry-grpc-on` | request | v0.5 | Envoy retry control; the edge drops it from client requests. |
 | `x-envoy-upstream-alt-stat-name` | request | v0.5 | Envoy stats control; the edge drops it from client requests. |
 | `x-envoy-upstream-rq-timeout-alt-response` | request | v0.5 | Envoy timeout control; the edge drops it from client requests. |
 | `x-envoy-expected-rq-timeout-ms` | request | v0.5 | Envoy timeout control; the edge drops it from client requests. |
