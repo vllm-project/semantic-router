@@ -317,3 +317,31 @@ func TestLadderTargetMovesOneRungAtATime(t *testing.T) {
 		}
 	}
 }
+
+// Under scope session the held model's shortcut keeps a session on its model,
+// but a move up to a model alone on its rung, whose failover lists the held
+// model, still routes to that rung; at the top the move holds.
+func TestARetentionMoveLeavesTheHeldModelUnderScopeSession(t *testing.T) {
+	router, _ := agentSessionRouter(t, ladderConfig("{enabled: true, scope: session}"), "start", "up", "up")
+	session := &ladderSession{t: t, router: router}
+	if turn := session.instruct("Plan the cache migration."); turn.model != "mid-b" {
+		t.Fatalf("start routes to %s", turn.model)
+	}
+	for index, step := range []struct {
+		model  string
+		action routerLearningAction
+	}{
+		{"top", routerLearningActionMoveUp},
+		{"top", routerLearningActionHoldCurrent},
+	} {
+		turn := session.instruct("Go on.")
+		policy, _ := turn.ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+		if turn.model != step.model || policy.Action != step.action {
+			t.Fatalf("move %d: %s by %s with failover %v, want %s by %s",
+				index+1, turn.model, policy.Action, eligibleModels(turn.ctx), step.model, step.action)
+		}
+		if index == 0 && !slices.Contains(eligibleModels(turn.ctx), "mid-b") {
+			t.Fatalf("the top rung's failover %v leaves out the held mid-b", eligibleModels(turn.ctx))
+		}
+	}
+}
