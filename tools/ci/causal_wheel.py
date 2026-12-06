@@ -70,7 +70,12 @@ def choose_or_build(cache, output, inputs, build):
 
 def fetch(output):
     # Use the same protected-branch and first-attempt policy as whole-image reuse.
-    from nightly_rocm_reuse import download, github_json, successful_main
+    # The BuildKit build subcommand runs with only this script mounted.
+    from nightly_rocm_reuse import (  # noqa: PLC0415
+        download,
+        github_json,
+        successful_main,
+    )
 
     runs = github_json(
         "actions/workflows/main.yml/runs?branch=main&event=push&status=success&per_page=5"
