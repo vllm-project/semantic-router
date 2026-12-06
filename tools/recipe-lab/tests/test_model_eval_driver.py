@@ -445,6 +445,46 @@ def test_run_arm_argv_outputs_and_missing_script(tmp_path, monkeypatch):
         )
 
 
+def test_run_arm_refuses_to_resume_records_from_different_inputs(tmp_path, monkeypatch):
+    model_eval_dir = tmp_path / "scripts"
+    model_eval_dir.mkdir()
+    (model_eval_dir / "multi_benchmark_eval.py").write_text("# gen\n")
+    (model_eval_dir / "mcq_judge.py").write_text("# judge\n")
+    tasks = tmp_path / "tasks.jsonl"
+    _write_tasks(tasks, n=2)
+    params = tmp_path / "generation.json"
+    params.write_text("{}", encoding="utf-8")
+
+    def fake_run(argv, *, timeout_s, what):
+        out = Path(argv[argv.index("--out") + 1])
+        out.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver._run", fake_run)
+    kwargs = {
+        "python_bin": "python",
+        "model_eval_dir": model_eval_dir,
+        "tasks_path": tasks,
+        "out_dir": tmp_path / "arm",
+        "endpoint": "http://ep/v1",
+        "model": "served",
+        "params_path": params,
+        "concurrency": 4,
+        "request_timeout": 30.0,
+        "timeout_s": 60.0,
+    }
+    run_arm(**kwargs)
+    # Same task ids, different generation params: the old answers are not
+    # evidence for the new request and must not be resumed silently.
+    params.write_text('{"max_tokens": 7}', encoding="utf-8")
+    with pytest.raises(ContractError, match="--force"):
+        run_arm(**kwargs)
+    run_arm(**kwargs, force=True)
+    # A changed served model is the same class of mismatch.
+    with pytest.raises(ContractError, match="--force"):
+        run_arm(**{**kwargs, "model": "served-v2"})
+    run_arm(**{**kwargs, "model": "served-v2"}, force=True)
+
+
 def test_verify_live_model_eval_end_to_end(tmp_path, monkeypatch):
     tasks_path = tmp_path / "tasks.jsonl"
     _write_tasks(tasks_path)

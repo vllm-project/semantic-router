@@ -2580,6 +2580,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 workload=workload,
                 candidate_management_endpoint=args.candidate_management_endpoint,
                 baseline_management_endpoint=args.baseline_management_endpoint,
+                force=args.force,
             )
         except (ContractError, RuntimeError) as exc:
             _fail(f"verify error: {exc}")

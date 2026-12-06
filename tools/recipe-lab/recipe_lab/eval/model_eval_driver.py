@@ -105,6 +105,21 @@ def _read_optional(path: Path) -> list[dict[str, Any]]:
     return _read_jsonl(path) if path.is_file() else []
 
 
+def _input_hash(path: str | Path) -> str:
+    path = Path(path)
+    return dataset_content_hash(path) if path.is_file() else "missing"
+
+
+def _read_marker(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return saved if isinstance(saved, dict) else None
+
+
 def run_arm(
     *,
     python_bin: str,
@@ -134,6 +149,25 @@ def run_arm(
     out.mkdir(parents=True, exist_ok=True)
     records_path = out / "records.jsonl"
     judged_path = out / "judged.jsonl"
+    marker_path = out / "inputs.json"
+    inputs = {
+        "schema": "recipe-lab-arm-inputs-v1",
+        "tasks_sha256": _input_hash(tasks_path),
+        "endpoint": str(endpoint),
+        "model": str(model),
+        "params_sha256": _input_hash(params_path),
+    }
+    if records_path.is_file() and not force and _read_marker(marker_path) != inputs:
+        raise ContractError(
+            f"{out}: records.jsonl was produced from different inputs "
+            "(tasks, endpoint, served model or generation params changed); "
+            "re-run with --force to discard the stale records instead of "
+            "resuming them"
+        )
+    if force and marker_path.is_file():
+        # Drop the certificate before replacing the records: an interrupted
+        # rerun must not leave another input set's records certified.
+        marker_path.unlink()
     gen_argv = [
         str(python_bin),
         str(scripts[_GEN_SCRIPT]),
@@ -158,6 +192,12 @@ def run_arm(
         gen_argv,
         timeout_s=timeout_s,
         what=f"multi_benchmark_eval for {model} on {endpoint}",
+    )
+    # The records now belong to exactly these inputs; a later resume can
+    # verify them before skipping completed task_ids.
+    marker_path.write_text(
+        json.dumps(inputs, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
     )
     _run(
         [

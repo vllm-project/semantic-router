@@ -391,7 +391,11 @@ def build_bundle(
     evidence cites (Y4), a failing config validate, or private content in
     any artifact. Nothing is written unless every check passes.
     """
-    records = Ledger(ledger_path).read()
+    ledger_file = Path(ledger_path)
+    # Snapshot the evidence file: the provenance hash must describe the same
+    # ledger bytes the excerpt was read from.
+    ledger_bytes = ledger_file.read_bytes()
+    records = Ledger(ledger_file).read()
     matches = [row for row in records if row.get("record_id") == record_id]
     if not matches:
         raise ContractError(f"record {record_id} not found in ledger {ledger_path}")
@@ -454,6 +458,11 @@ def build_bundle(
     template_mode = sidecar.get("schema") == "recipe-lab-bindings-v1"
     skeleton_file = Path(skeleton_path) if skeleton_path is not None else None
     bindings_file = Path(bindings_path) if bindings_path is not None else None
+    # Read every packaged input once: the bytes that are hashed and bound to
+    # the evidence are the bytes that land in the bundle.
+    profile_bytes = profile_file.read_bytes()
+    skeleton_bytes = skeleton_file.read_bytes() if skeleton_file is not None else None
+    bindings_bytes = bindings_file.read_bytes() if bindings_file is not None else None
     if template_mode:
         if bindings_file is None or skeleton_file is not None:
             raise ContractError(
@@ -470,9 +479,9 @@ def build_bundle(
             )
         # Y4 (legacy): the scaffold and profile are bound to the bootstrap
         # sidecar the candidate was generated with.
-        for flag, role, path in (
-            ("--skeleton", "scaffold", skeleton_file),
-            ("--profile", "profile", profile_file),
+        for flag, role, data in (
+            ("--skeleton", "scaffold", skeleton_bytes),
+            ("--profile", "profile", profile_bytes),
         ):
             cited = (sidecar.get(role) or {}).get("sha256")
             if not isinstance(cited, str) or not cited:
@@ -480,7 +489,7 @@ def build_bundle(
                     f"the candidate sidecar cites no {role} sha256; bundle cannot "
                     f"bind {flag} to the evidence"
                 )
-            packaged = _content_hash(path)
+            packaged = _bytes_hash(data or b"")
             if packaged != cited:
                 raise ContractError(
                     f"{flag} hashes to {packaged}, but the candidate sidecar cites {cited}"
@@ -489,9 +498,9 @@ def build_bundle(
         # Y4 (template): the bindings and the profile are bound to the
         # bindings sidecar; the config additionally to the sidecar's own
         # candidate hash (the ledger binding above already pinned it).
-        for flag, role, path in (
-            ("--bindings", "bindings", bindings_file),
-            ("--profile", "profile", profile_file),
+        for flag, role, data in (
+            ("--bindings", "bindings", bindings_bytes),
+            ("--profile", "profile", profile_bytes),
         ):
             cited = (sidecar.get(role) or {}).get("sha256")
             if not isinstance(cited, str) or not cited:
@@ -499,7 +508,7 @@ def build_bundle(
                     f"the bindings sidecar cites no {role} sha256; bundle cannot "
                     f"bind {flag} to the evidence"
                 )
-            packaged = _content_hash(path)
+            packaged = _bytes_hash(data or b"")
             if packaged != cited:
                 raise ContractError(
                     f"{flag} hashes to {packaged}, but the bindings sidecar cites {cited}"
@@ -541,12 +550,16 @@ def build_bundle(
             "--config changed during validation; refusing to package bytes "
             "the validator did not see"
         )
+    if ledger_file.read_bytes() != ledger_bytes:
+        raise ContractError(
+            "--ledger changed during bundling; refusing to cite evidence it "
+            "no longer holds"
+        )
 
-    profile_bytes = profile_file.read_bytes()
     if template_mode:
         diff_text = None
     else:
-        skeleton_text = skeleton_file.read_text(encoding="utf-8")
+        skeleton_text = (skeleton_bytes or b"").decode("utf-8")
         diff_text = "".join(
             difflib.unified_diff(
                 skeleton_text.splitlines(keepends=True),
@@ -586,7 +599,7 @@ def build_bundle(
             "skeleton": (
                 {
                     "name": skeleton_file.name,
-                    "sha256": _content_hash(skeleton_file),
+                    "sha256": _bytes_hash(skeleton_bytes or b""),
                 }
                 if skeleton_file is not None
                 else None
@@ -594,7 +607,7 @@ def build_bundle(
             "bindings": (
                 {
                     "name": bindings_file.name,
-                    "sha256": _content_hash(bindings_file),
+                    "sha256": _bytes_hash(bindings_bytes or b""),
                 }
                 if bindings_file is not None
                 else None
@@ -602,11 +615,11 @@ def build_bundle(
             "config": {"name": "config.yaml", "sha256": packaged_config_hash},
             "profile": {
                 "name": "profile.json",
-                "sha256": _content_hash(profile_file),
+                "sha256": _bytes_hash(profile_bytes),
             },
             "ledger": {
-                "name": Path(ledger_path).name,
-                "sha256": _content_hash(Path(ledger_path)),
+                "name": ledger_file.name,
+                "sha256": _bytes_hash(ledger_bytes),
             },
         },
         # Y2: hashes only - the projection this bundle verified the packaged
@@ -665,7 +678,7 @@ def build_bundle(
         "profile.json": "",
     }
     if template_mode:
-        artifacts["bindings.yaml"] = bindings_file.read_text(encoding="utf-8")
+        artifacts["bindings.yaml"] = (bindings_bytes or b"").decode("utf-8")
     else:
         artifacts["config.diff"] = diff_text
     artifacts["config.yaml"] = config_bytes.decode("utf-8")
@@ -677,7 +690,7 @@ def build_bundle(
     (out / "config.yaml").write_bytes(config_bytes)
     (out / "profile.json").write_bytes(profile_bytes)
     if template_mode:
-        (out / "bindings.yaml").write_bytes(bindings_file.read_bytes())
+        (out / "bindings.yaml").write_bytes(bindings_bytes or b"")
     written = [
         "validate.txt",
         "report.md",
