@@ -410,3 +410,28 @@ func TestAdminSignupTools(t *testing.T) {
 		t.Fatal("sign-up stayed open after an admin closed it")
 	}
 }
+
+// ClientNetwork names a network only behind trusted proxies, keyed, and the
+// same for two addresses of one block.
+func TestClientNetworkNeedsTrustedProxies(t *testing.T) {
+	request := func(forwarded string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/topology/test-query", nil)
+		r.RemoteAddr = "10.0.0.1:1"
+		r.Header.Set("X-Forwarded-For", forwarded)
+		return r
+	}
+	if network, ok := newSignupService(t, SignupConfig{}, "").ClientNetwork(request("198.51.100.7")); ok {
+		t.Fatalf("without trusted proxies ClientNetwork reported %q", network)
+	}
+	svc := newSignupService(t, SignupConfig{}, "private")
+	first, ok := svc.ClientNetwork(request("198.51.100.7"))
+	if !ok || first == "" || strings.Contains(first, "198.51.100") {
+		t.Fatalf("ClientNetwork = %q, %v; want a keyed name", first, ok)
+	}
+	if same, _ := svc.ClientNetwork(request("198.51.100.200")); same != first {
+		t.Fatalf("two addresses of one /24 got %q and %q", first, same)
+	}
+	if other, _ := svc.ClientNetwork(request("203.0.113.9")); other == first {
+		t.Fatal("two networks got one name")
+	}
+}

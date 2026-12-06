@@ -19,6 +19,23 @@ func (s *Service) clientAddr(r *http.Request) (netip.Addr, bool) {
 	return proxies.ClientAddr(r)
 }
 
+// ClientNetwork names the network a request comes from, keyed so that no
+// address is kept, for limits that count per network. Without trusted proxies
+// it reports false: behind an ingress every client would share one network.
+func (s *Service) ClientNetwork(r *http.Request) (string, bool) {
+	s.signup.mu.Lock()
+	proxies := s.signup.proxies
+	s.signup.mu.Unlock()
+	if !proxies.Configured() {
+		return "", false
+	}
+	addr, ok := proxies.ClientAddr(r)
+	if !ok {
+		return "", false
+	}
+	return s.networkHash(addr), true
+}
+
 func writeSignupError(w http.ResponseWriter, status int, code, message string) {
 	if status == http.StatusTooManyRequests {
 		w.Header().Set("Retry-After", "600")

@@ -320,7 +320,8 @@ the Playground and on Get started shows the signals, decision and model a
 prompt would get, and calls no model. A Playground chat and Get started's
 test request make a model answer and need `inference.run` (a model probe
 needs `evaluation.run`), so a viewer's Playground previews routes only.
-Previews are limited to 30 a minute per account.
+Previews are limited to 30 a minute per account and, behind
+`DASHBOARD_TRUSTED_PROXIES`, 120 a minute per network.
 
 ### Self-service sign-up
 
