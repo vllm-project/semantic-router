@@ -103,6 +103,12 @@ The Operator does not create those policies or an `HTTPRoute`. The Router `api`
 port (default **8080**) is for management requests, not an inference route
 backend.
 
+In extproc mode the Router serves ext_proc on `spec.service.grpc.targetPort`:
+the controller passes it as `-port` and uses it for the `grpc` container port
+and the probes. A `-port` in `spec.args` must match it. A port the Router cannot
+serve, such as its API or metrics port, leaves the Deployment unchanged and sets
+the `RouterPortConflict` condition.
+
 ### OpenShift Route
 
 `spec.openshift.routes.enabled` asks the controller to create an OpenShift
