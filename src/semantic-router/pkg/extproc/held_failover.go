@@ -15,20 +15,31 @@ import (
 // instruction starts again from the model the instruction was held on, so a
 // keep, a move or a fresh decision can route to it again.
 
-// routerHeldFailovers keeps, per session, the model an instruction was held
-// on before a fallback answered one of its requests.
+// routerHeldFailovers keeps, per protection owner, the model an instruction
+// was held on before a fallback answered one of its requests.
 var routerHeldFailovers = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
 
 const heldFailoverID = "held_failover"
 
+// heldFailover is the note of one instruction's failover: the user and the
+// decision that own it, the model the instruction was held on, and the model
+// the fallback handed the session to.
 type heldFailover struct {
-	Session      string          `json:"session"`
+	User         string          `json:"user"`
 	DecisionTurn int             `json:"decision_turn"`
 	Held         config.ModelRef `json:"held"`
+	Served       string          `json:"served"`
 }
 
 func resetHeldFailoversForTesting() {
 	routerHeldFailovers = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+}
+
+// heldFailoverKey is the note's key: the namespaced protection key that owns
+// the session's state, which keeps a subagent's or a side request's failover
+// apart from the main loop's.
+func heldFailoverKey(owner string) sessionMemoKey {
+	return sessionMemoKey{scope: owner, id: heldFailoverID}
 }
 
 func readHeldFailover(key sessionMemoKey, ttl time.Duration, now time.Time) (heldFailover, bool) {
@@ -44,18 +55,19 @@ func readHeldFailover(key sessionMemoKey, ttl time.Duration, now time.Time) (hel
 }
 
 // rememberHeldFailover notes held as the model the instruction of owner was
-// held on. A later failover of the same instruction keeps the first note.
-func (r *OpenAIRouter) rememberHeldFailover(ctx *RequestContext, owner *sessiontelemetry.SessionDecisionParams, held config.ModelRef) {
-	scope := sessionMemoScope(ctx)
-	if scope == "" {
+// held on, after a fallback that answered with served took the session over.
+// A later failover of the same instruction keeps the first held model and
+// notes the model it handed the session to.
+func (r *OpenAIRouter) rememberHeldFailover(owner *sessiontelemetry.SessionDecisionParams, held config.ModelRef, served string) {
+	if owner.SessionID == "" {
 		return
 	}
-	key := sessionMemoKey{scope: scope, id: heldFailoverID}
+	key := heldFailoverKey(owner.SessionID)
 	ttl, now := r.sessionMemoTTL(), time.Now()
-	if noted, ok := readHeldFailover(key, ttl, now); ok && noted.Session == owner.SessionID && noted.DecisionTurn == owner.DecisionTurn {
-		return
+	if noted, ok := readHeldFailover(key, ttl, now); ok && noted.User == owner.UserID && noted.DecisionTurn == owner.DecisionTurn {
+		held = noted.Held
 	}
-	value, err := json.Marshal(heldFailover{Session: owner.SessionID, DecisionTurn: owner.DecisionTurn, Held: held})
+	value, err := json.Marshal(heldFailover{User: owner.UserID, DecisionTurn: owner.DecisionTurn, Held: held, Served: served})
 	if err != nil {
 		return
 	}
@@ -64,20 +76,24 @@ func (r *OpenAIRouter) rememberHeldFailover(ctx *RequestContext, owner *sessiont
 
 // restoreHeldModel gives the session the model its last instruction was held
 // on again when a fallback moved that instruction to another model and the
-// request starts a new instruction.
+// request, of the same protection owner and user, starts a new instruction.
+// The session changes hands only from the model the fallback handed it to,
+// and only while the instruction's decision is still its last.
 func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classification.ConversationFacts) {
-	scope := sessionMemoScope(ctx)
-	if scope == "" || ctx.learningPreview != nil {
+	cfg := r.Config.RouterLearning.Protection
+	if ctx.learningPreview != nil || !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() {
 		return
 	}
-	key := sessionMemoKey{scope: scope, id: heldFailoverID}
-	now := time.Now()
-	noted, ok := readHeldFailover(key, r.sessionMemoTTL(), now)
-	if !ok || noted.DecisionTurn == facts.TurnIndex+1 {
+	identity, ok := r.protectionIdentity(ctx, cfg)
+	if !ok {
+		return
+	}
+	owner := config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey)
+	key := heldFailoverKey(owner)
+	noted, ok := readHeldFailover(key, r.sessionMemoTTL(), time.Now())
+	if !ok || noted.User != extractUserID(ctx) || noted.DecisionTurn == facts.TurnIndex+1 {
 		return
 	}
 	routerHeldFailovers.drop(key)
-	if snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(noted.Session, now); ok && snapshot.CurrentModel != noted.Held.Model {
-		sessiontelemetry.RecordSessionServedModel(noted.Session, snapshot.CurrentModel, noted.Held.Model, &noted.Held)
-	}
+	sessiontelemetry.RecordSessionServedModelForDecision(owner, noted.DecisionTurn, noted.Served, noted.Held.Model, &noted.Held)
 }
