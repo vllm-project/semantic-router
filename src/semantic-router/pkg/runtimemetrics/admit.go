@@ -50,6 +50,7 @@ const QueueAbsoluteHot uint64 = 8
 // Decision-grade rules only:
 //   - headroom vs TokensNeeded, when headroom is present and the request is large;
 //   - KV near-full, when KV is present and the request is large.
+//
 // Queue relativity needs peers and is applied by selection, not here.
 // Cache ratios and Program forecasts never enter Admit.
 func Admit(d Demand, p Pressure) (Verdict, string) {

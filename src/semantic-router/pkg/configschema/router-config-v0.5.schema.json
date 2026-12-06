@@ -4751,7 +4751,14 @@
     "MultiFactorSelectionConfig": {
       "properties": {
         "runtime_metrics": {
-          "$ref": "#/$defs/RuntimeMetricsConfig"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RuntimeMetricsConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "objective": {
           "$ref": "#/$defs/MultiFactorObjectiveConfig"

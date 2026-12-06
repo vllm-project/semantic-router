@@ -29,7 +29,12 @@ func (o owners) Set(value string) error {
 	o[model] = endpoint
 	return nil
 }
+
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	endpoint := flag.String("endpoint", "http://127.0.0.1:8000", "vllm-router base URL")
 	token := flag.String("token-env", "", "environment variable holding the API bearer token")
 	interval := flag.Duration("interval", time.Second, "observation interval")
@@ -40,7 +45,7 @@ func main() {
 	flag.Parse()
 	if *samples < 1 || *interval <= 0 || *timeout <= 0 {
 		fmt.Fprintln(os.Stderr, "invalid observation bounds")
-		os.Exit(2)
+		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -50,18 +55,19 @@ func main() {
 		snapshot, err := source.Snapshot(ctx)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return 1
 		}
 		if err := encoder.Encode(snapshot); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return 1
 		}
 		if i+1 < *samples {
 			select {
 			case <-ctx.Done():
-				return
+				return 0
 			case <-time.After(*interval):
 			}
 		}
 	}
+	return 0
 }

@@ -256,7 +256,6 @@ func TestPressureWeightsAreIgnoredByScoring(t *testing.T) {
 	}
 }
 
-
 func TestAdmitQueueHotAppliesWhenCapacityUnknown(t *testing.T) {
 	models := map[string]runtimemetrics.Model{
 		"hot":  {HealthyReplicas: 1, Inflight: 1, Load: 1, Pressure: runtimemetrics.Pressure{QueuedRequests: u64Ptr(10)}},

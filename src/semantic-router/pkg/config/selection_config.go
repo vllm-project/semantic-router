@@ -75,7 +75,7 @@ type RemainingTurnPriorOverride struct {
 type MultiFactorSelectionConfig struct {
 	// RuntimeMetrics supplies fleet-wide load and availability. Omission keeps
 	// the in-process signal sources. Quality and pricing keep their own evidence.
-	RuntimeMetrics *RuntimeMetricsConfig       `yaml:"runtime_metrics,omitempty"`
+	RuntimeMetrics *RuntimeMetricsConfig       `yaml:"runtime_metrics,omitempty" jsonschema:"nullable"`
 	Objective      *MultiFactorObjectiveConfig `yaml:"objective,omitempty"`
 	Weights        *MultiFactorWeightsConfig   `yaml:"weights,omitempty"`
 	SLO            *MultiFactorSLOConfig       `yaml:"slo,omitempty"`
