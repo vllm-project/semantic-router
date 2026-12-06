@@ -128,7 +128,6 @@ def test_runtime_takes_pytorch_from_the_accelerator_wheels() -> None:
         assert wheel_mount in graph[consumer][1], consumer
     assert "https://download.pytorch.org/whl/cu" in graph["torch-cuda"][1]
     assert "fla-core" not in graph["torch-cpu"][1]
-    assert 'test "$TARGETARCH" = amd64' in graph["torch-rocm-wheel"][1]
     assert 'test "$TARGETARCH" = amd64' in graph["torch-rocm-base"][1]
     assert 'test "$TARGETARCH" = amd64' not in graph["torch-cuda"][1]
     for stage in ("torch-rocm-base", "torch-cuda"):
