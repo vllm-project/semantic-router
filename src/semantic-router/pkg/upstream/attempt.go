@@ -188,7 +188,7 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 	}
 	resp, err := c.cluster.pool.transport.RoundTrip(out)
 	var head []byte
-	if err == nil && enabled(c.policy.Timeouts.FirstByte) {
+	if err == nil && enabled(c.policy.Timeouts.FirstByte) && !c.req.usePrimaryStatus(resp.StatusCode) {
 		head, err = firstChunk(resp.Body)
 	}
 	r.timers.stop()
