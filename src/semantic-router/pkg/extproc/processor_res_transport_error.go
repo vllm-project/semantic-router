@@ -27,7 +27,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	ctx *RequestContext,
 ) *ext_proc.ProcessingResponse {
 	if r.shouldAttemptFallback(ctx) {
-		if fallbackResp := r.maybeExecuteFallback(body, ctx); fallbackResp != nil {
+		if fallbackResp := r.maybeExecuteFallback(body, true, ctx); fallbackResp != nil {
 			return fallbackResp
 		}
 	}
