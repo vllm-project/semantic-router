@@ -2,6 +2,7 @@ package modelservice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -18,12 +19,40 @@ const (
 // unavailable if the failover chain has no eligible answerer.
 var ErrDecisionCircuitOpen = fmt.Errorf("%w: decision deployment circuit open", ErrUnavailable)
 
+// RemoteSystemOneOption configures the remote signal client.
+type RemoteSystemOneOption func(*RemoteSystemOne)
+
+// WithDecisionBreakerClock supplies the clock for circuit cooldowns.
+func WithDecisionBreakerClock(now func() time.Time) RemoteSystemOneOption {
+	return func(remote *RemoteSystemOne) { remote.breakerNow = now }
+}
+
 type decisionFailoverKey struct{}
 
 // WithDecisionFailover marks an attempt on the custom-signal failover path.
-// The chain context distinguishes a deployment timeout from caller expiry.
-func WithDecisionFailover(attempt, chain context.Context) context.Context {
-	return context.WithValue(attempt, decisionFailoverKey{}, chain)
+// ownDeadline is the attempt's deadline before any earlier caller cap.
+func WithDecisionFailover(attempt context.Context, ownDeadline time.Time) context.Context {
+	return context.WithValue(attempt, decisionFailoverKey{}, ownDeadline)
+}
+
+// callerEndedExchange uses the deadline that actually governed the wire
+// exchange. A fused exchange gets the latest caller's deadline, so an early
+// caller's expiry cannot hide another caller's full deployment timeout.
+func callerEndedExchange(ctx context.Context, task *bundleTask, err error) bool {
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return false
+	}
+	deadline, _ := ctx.Deadline()
+	for _, call := range task.calls {
+		if effective, ok := call.ctx.Deadline(); ok && effective.Equal(deadline) &&
+			!deadline.Before(call.decision.failoverDeadline) {
+			return false
+		}
+	}
+	return true
 }
 
 // State belongs to one remote deployment. A zero cooldown deadline means
@@ -62,8 +91,8 @@ func (b *systemOneDecisionBreaker) finish(attempt systemOneBreakerAttempt, now t
 	if attempt.probe {
 		b.probing = false
 		b.epoch++
-		if ignored {
-			return // allow another request to probe after caller cancellation
+		if ignored || (err != nil && !CanFailOverDecision(err)) {
+			return // let the next request probe without extending cooldown
 		}
 		if err != nil {
 			b.retryAfter = now.Add(systemOneProbeCooldown)

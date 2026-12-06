@@ -69,8 +69,9 @@ func TestSystemOneDecisionBreakerRemoteProbe(t *testing.T) {
 	remote := newSystemOne(t, systemOneConfig(t, "        endpoint: "+server.URL+"/v1/systemone\n        model: vllm-sr/d3-ultra\n"))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
 	ask := func(state string) error {
-		_, err := remote.Decide(WithDecisionFailover(ctx, ctx), "remote-d3", Request{
+		_, err := remote.Decide(WithDecisionFailover(ctx, deadline), "remote-d3", Request{
 			State: state, Questions: []Question{routeQuestion},
 		})
 		return err
@@ -121,5 +122,25 @@ func TestSystemOneDecisionBreakerRemoteProbe(t *testing.T) {
 	}
 	if got, want := calls.Load(), int32(systemOneFailureThreshold+4); got != want {
 		t.Fatalf("upstream POSTs = %d, want %d", got, want)
+	}
+}
+
+func TestSystemOneDecisionBreakerNonRetryableProbe(t *testing.T) {
+	var b systemOneDecisionBreaker
+	now := time.Now()
+	for range systemOneFailureThreshold {
+		attempt, _ := b.begin(now)
+		b.finish(attempt, now, ErrOverloaded, false)
+	}
+	now = now.Add(systemOneProbeCooldown)
+	for _, err := range []error{ErrRejected, ErrFailed} {
+		probe, allowed := b.begin(now)
+		if !allowed || !probe.probe {
+			t.Fatal("expected a recovery probe")
+		}
+		b.finish(probe, now, err, false)
+	}
+	if probe, allowed := b.begin(now); !allowed || !probe.probe {
+		t.Fatal("non-retryable error prolonged the cooldown or restored traffic")
 	}
 }

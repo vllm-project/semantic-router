@@ -16,7 +16,8 @@ import (
 // budget. Each deployment reads its own view of the same source state.
 // Attempt failures are not signal failures until the chain gives up.
 func (c *Classifier) sendSystemOneFailover(ctx context.Context, call *systemOneCall, request modelservice.Request) (systemOneCallResult, error) {
-	ctx, cancel := decisionFailoverContext(ctx, call.rules)
+	started := time.Now()
+	ctx, cancel := decisionFailoverContext(ctx, call.rules, started)
 	defer cancel()
 	var response modelservice.Response
 	var err error
@@ -24,7 +25,7 @@ func (c *Classifier) sendSystemOneFailover(ctx context.Context, call *systemOneC
 		if stopped := ctx.Err(); stopped != nil {
 			return systemOneCallResult{}, stopped
 		}
-		answer, attemptErr := c.sendFailoverAttempt(ctx, deployment, call, request, i > 0)
+		answer, attemptErr := c.sendFailoverAttempt(ctx, deployment, call, request, i > 0, started)
 		if errors.Is(attemptErr, modelservice.ErrDecisionCircuitOpen) {
 			if err == nil {
 				err = modelservice.ErrUnavailable
@@ -47,7 +48,7 @@ func (c *Classifier) sendSystemOneFailover(ctx context.Context, call *systemOneC
 
 // A rule timeout bounds the whole chain; the enclosing stage or request may
 // end it sooner. No rule timeout leaves the caller's deadline in effect.
-func decisionFailoverContext(ctx context.Context, rules []askedRule) (context.Context, context.CancelFunc) {
+func decisionFailoverContext(ctx context.Context, rules []askedRule, started time.Time) (context.Context, context.CancelFunc) {
 	var timeout time.Duration
 	for _, asked := range rules {
 		if t := time.Duration(asked.rule.TimeoutMs) * time.Millisecond; t > 0 && (timeout == 0 || t < timeout) {
@@ -57,10 +58,10 @@ func decisionFailoverContext(ctx context.Context, rules []askedRule) (context.Co
 	if timeout == 0 {
 		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(ctx, timeout)
+	return context.WithDeadline(ctx, started.Add(timeout))
 }
 
-func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string, call *systemOneCall, request modelservice.Request, backup bool) (modelservice.Response, error) {
+func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string, call *systemOneCall, request modelservice.Request, backup bool, started time.Time) (modelservice.Response, error) {
 	resource := c.Config.ModelDeployments[deployment]
 	if backup {
 		// The stage expects this participant to ask the primary only. Mark it
@@ -82,9 +83,15 @@ func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string,
 	if timeout == 0 {
 		timeout = config.DefaultSystemOneTimeoutMs * time.Millisecond
 	}
-	attempt, cancel := context.WithTimeout(modelservice.WithOwnDecisionDeadline(ctx), timeout)
+	// The primary and the rule budget share a start time. Equal configured
+	// timeouts are a full attempt, not a caller-imposed early cutoff.
+	if backup {
+		started = time.Now()
+	}
+	ownDeadline := started.Add(timeout)
+	attempt, cancel := context.WithDeadline(modelservice.WithOwnDecisionDeadline(ctx), ownDeadline)
 	defer cancel()
-	response, err := c.askDecisionDeployment(modelservice.WithDecisionFailover(attempt, ctx), deployment, request)
+	response, err := c.askDecisionDeployment(modelservice.WithDecisionFailover(attempt, ownDeadline), deployment, request)
 	if err == nil && attempt.Err() != nil {
 		return modelservice.Response{}, attempt.Err()
 	}

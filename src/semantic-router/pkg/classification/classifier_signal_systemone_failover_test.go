@@ -251,7 +251,12 @@ func writeFailoverTestAnswer(w http.ResponseWriter, r *http.Request, status int)
 
 func newFailoverTestClassifier(t *testing.T, primary, spare, cpu string) *Classifier {
 	t.Helper()
-	cfg, err := config.ParseYAMLBytes([]byte(fmt.Sprintf(decisionFailoverRouteConfig, primary, spare, cpu)))
+	return newFailoverClassifierFromConfig(t, fmt.Sprintf(decisionFailoverRouteConfig, primary, spare, cpu))
+}
+
+func newFailoverClassifierFromConfig(t *testing.T, document string, opts ...modelservice.RemoteSystemOneOption) *Classifier {
+	t.Helper()
+	cfg, err := config.ParseYAMLBytes([]byte(document))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,10 +267,12 @@ func newFailoverTestClassifier(t *testing.T, primary, spare, cpu string) *Classi
 	t.Cleanup(func() { _ = lease.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if _, cardErr := lease.Card(ctx, "cpu-backup"); cardErr != nil {
-		t.Fatalf("backup not in the runtime plan or not ready: %v", cardErr)
+	if _, attached := cfg.ModelDeployments["cpu-backup"]; attached {
+		if _, cardErr := lease.Card(ctx, "cpu-backup"); cardErr != nil {
+			t.Fatalf("backup not in the runtime plan or not ready: %v", cardErr)
+		}
 	}
-	remote, err := modelservice.NewRemoteSystemOne(cfg)
+	remote, err := modelservice.NewRemoteSystemOne(cfg, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

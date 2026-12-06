@@ -63,6 +63,7 @@ type Remote interface {
 // result cache.
 type RemoteSystemOne struct {
 	deployments map[string]*systemOneDeployment
+	breakerNow  func() time.Time
 	ctx         context.Context
 	cancel      context.CancelFunc
 }
@@ -76,6 +77,7 @@ type systemOneDeployment struct {
 	client     *connector.Client
 	cache      *resultCache
 	breaker    systemOneDecisionBreaker
+	breakerNow func() time.Time
 	started    atomic.Bool
 	prepared   sync.Once
 	listed     atomic.Pointer[ModelCard]
@@ -98,9 +100,12 @@ func (d *systemOneDeployment) native() bool {
 
 // NewRemoteSystemOne prepares a client for each systemone deployment of cfg.
 // Nothing is called until a question or a card needs it.
-func NewRemoteSystemOne(cfg *config.RouterConfig) (*RemoteSystemOne, error) {
+func NewRemoteSystemOne(cfg *config.RouterConfig, opts ...RemoteSystemOneOption) (*RemoteSystemOne, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	remote := &RemoteSystemOne{deployments: map[string]*systemOneDeployment{}, ctx: ctx, cancel: cancel}
+	remote := &RemoteSystemOne{deployments: map[string]*systemOneDeployment{}, ctx: ctx, cancel: cancel, breakerNow: time.Now}
+	for _, opt := range opts {
+		opt(remote)
+	}
 	if cfg == nil {
 		return remote, nil
 	}
@@ -134,7 +139,7 @@ func NewRemoteSystemOne(cfg *config.RouterConfig) (*RemoteSystemOne, error) {
 			return nil, fmt.Errorf("systemone deployment %q: %w", name, err)
 		}
 		entry := &systemOneDeployment{
-			name: name, model: deployment.Model,
+			name: name, model: deployment.Model, breakerNow: remote.breakerNow,
 			declared: deployment.DeclaredQuestionTypes(), presets: deployment.DeclaredPresets(),
 			modalities: deployment.DeclaredModalities(), client: client, cache: cache,
 			codec: codec, deviations: deviations, maxConcurrency: deployment.EffectiveMaxConcurrency(),
@@ -230,7 +235,7 @@ func (r *RemoteSystemOne) Empty() bool {
 // parks in the stage's bundle and travels with the stage's other questions
 // to name; alone it is one System One call. An answer the generation's cache
 // holds is not asked again.
-func (r *RemoteSystemOne) Decide(ctx context.Context, name string, request Request) (_ Response, err error) {
+func (r *RemoteSystemOne) Decide(ctx context.Context, name string, request Request) (Response, error) {
 	ctx = WithMeterDeployment(ctx, name)
 	d := r.deployment(name)
 	if d == nil {
@@ -244,36 +249,12 @@ func (r *RemoteSystemOne) Decide(ctx context.Context, name string, request Reque
 		return Response{}, err
 	}
 	decision := &decisionCall{request: request, cache: d.cache.active(), deployment: name}
-	if chain, ok := ctx.Value(decisionFailoverKey{}).(context.Context); ok {
-		if ctx.Err() != nil {
-			return Response{}, ctx.Err()
-		}
-		attempt, allowed := d.breaker.begin(time.Now())
-		if !allowed {
-			return Response{}, ErrDecisionCircuitOpen
-		}
-		defer func() {
-			outcome := err
-			if outcome == nil {
-				outcome = ctx.Err()
-			}
-			ignored := chain.Err() != nil || errors.Is(outcome, context.Canceled) || (outcome == nil && decision.cacheHit)
-			d.breaker.finish(attempt, time.Now(), outcome, ignored)
-		}()
-		if attempt.probe {
-			// Recovery must be a live attempt, not a cached answer or a
-			// fused exchange whose lifetime outlasts the probe's own.
-			done := Await(ctx)
-			defer done()
-			ctx = Unbundled(ctx)
-			decision.cache = nil
-		}
-	}
+	decision.failoverDeadline, _ = ctx.Value(decisionFailoverKey{}).(time.Time)
 	if bundle := bundleFrom(ctx); bundle != nil {
 		return bundle.decideRemote(ctx, d, decision, body)
 	}
 	call := &bundleCall{ctx: ctx, task: api.BundleTask{Decisions: &body}, done: make(chan struct{}), decision: decision}
-	for _, task := range answerCached(fuseDecisions(1, []*bundleCall{call})) {
+	for _, task := range fuseDecisions(1, []*bundleCall{call}) {
 		d.send(ctx, task)
 	}
 	<-call.done
@@ -332,11 +313,33 @@ func (d *systemOneDeployment) schemaID() systemonecodec.SchemaID {
 // vllm-sr/4.0 deployment (sendBatch), else through the deployment's codec
 // (sendCodec).
 func (d *systemOneDeployment) send(ctx context.Context, task *bundleTask) {
+	var finish func(error)
+	var probe bool
+	if !task.calls[0].decision.failoverDeadline.IsZero() {
+		if err := ctx.Err(); err != nil {
+			task.deliver(nil, err)
+			return
+		}
+		attempt, allowed := d.breaker.begin(d.breakerNow())
+		if !allowed {
+			task.deliver(nil, ErrDecisionCircuitOpen)
+			return
+		}
+		probe = attempt.probe
+		finish = func(err error) {
+			d.breaker.finish(attempt, d.breakerNow(), err, callerEndedExchange(ctx, task, err))
+		}
+	}
+	if probe {
+		task.decision.cache = nil
+	} else if len(answerCached([]*bundleTask{task})) == 0 {
+		return // Cached answers don't count as a deployment outcome.
+	}
 	if !d.native() {
-		d.sendCodec(ctx, task)
+		d.sendCodec(ctx, task, finish, probe)
 		return
 	}
-	d.sendBatch(ctx, task)
+	d.sendBatch(ctx, task, finish)
 }
 
 // sendBatch asks a fused task's questions in one System One call. A System
@@ -348,7 +351,7 @@ func (d *systemOneDeployment) send(ctx context.Context, task *bundleTask) {
 // same question about another entry, sendBatch asks once more without it
 // about every state. Any other failure leaves every question of the task
 // unknown.
-func (d *systemOneDeployment) sendBatch(ctx context.Context, task *bundleTask) {
+func (d *systemOneDeployment) sendBatch(ctx context.Context, task *bundleTask, finish func(error)) {
 	plan := sentAs(task)
 	status, data, err := d.post(ctx, *task.task.Decisions)
 	var failures []questionFailure
@@ -397,6 +400,9 @@ func (d *systemOneDeployment) sendBatch(ctx context.Context, task *bundleTask) {
 				task.decision.cache.put(task.decision.key, responses)
 			}
 		}
+	}
+	if finish != nil {
+		finish(err)
 	}
 	task.deliver(responses, err)
 }

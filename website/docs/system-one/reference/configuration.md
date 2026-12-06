@@ -67,12 +67,15 @@ chain cannot answer, the rule's normal error policy still applies.
 
 On this custom-signal failover path, a remote `provider: systemone`
 deployment opens its circuit after three consecutive retryable failures.
-Open deployments are skipped in order without adding a failover attempt to
-the metrics. After 30 seconds, one live probe per deployment is allowed
-while other requests continue through the chain. A successful probe restores
-traffic, and a failed probe restarts the cooldown. Caller cancellation or
-expiry does not count as a deployment failure. This does not eject
-`model_runtime` deployments or their replicas.
+A fused exchange counts once even when it answers several states. Open
+deployments are skipped in order and do not increment the failover attempt
+counter. After 30 seconds, one live exchange probes each deployment while
+other requests continue through the chain. A successful probe restores
+traffic, and a retryable failure restarts the cooldown. Cancellation, an
+earlier caller deadline, or a non-retryable error releases the probe without
+resetting the cooldown. A full deployment timeout counts even when it
+coincides with the rule deadline. This does not eject `model_runtime`
+deployments or their replicas.
 
 Each target receives the rule's input with that deployment's own schema,
 credentials and limits. Configure backups only where that input may be sent.
