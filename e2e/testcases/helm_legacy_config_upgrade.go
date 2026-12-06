@@ -93,7 +93,7 @@ func testHelmLegacyConfigUpgrade(ctx context.Context, client *kubernetes.Clients
 	}
 
 	release.Set["configMap.applyValuesRevision"] = "legacy-upgrade-control"
-	if installErr := deployer.Install(ctx, release); installErr != nil {
+	if installErr := upgradeStandaloneRouter(ctx, client, deployer, release); installErr != nil {
 		return fmt.Errorf("upgrade with an explicit config replacement: %w", installErr)
 	}
 	replacedConfig, err := configMaps.Get(ctx, beforeConfig.Name, metav1.GetOptions{})

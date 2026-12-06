@@ -297,6 +297,10 @@ PY
 log_success "Custom /app/models mount replaces the default model volume"
 echo ""
 
+log_info "Testing the Router HPA selector..."
+python3 -m unittest discover -s deploy/helm -p test_router_hpa_selector.py -v
+echo ""
+
 log_info "Testing where Router replicas keep their configuration history..."
 helm template no-persistence-release "$CHART_PATH" \
     --set persistence.enabled=false \
