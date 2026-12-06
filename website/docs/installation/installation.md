@@ -33,7 +33,7 @@ server or a hosted API. You connect them in the Dashboard.
 :::tip Only need typed decisions?
 To serve decision questions without a chat backend, follow the
 [System One quickstart](../model-runtime/get-started/quickstart.md) instead. Both paths
-use the same [frontend and model runtime](../overview/component-architecture).
+use the same [frontend and model runtime](../overview/component-architecture.md).
 :::
 
 :::note Release channel
@@ -41,7 +41,7 @@ These pages follow `main`, so the tabs below select the development channel:
 the curl installer uses `--channel dev`, and pip and uv allow prereleases. The
 stable `vllm-sr` 0.5.0 also runs standalone mode and the built-in model
 runtime. For stable-release upgrades, see
-[Upgrade and Rollback](upgrade-rollback).
+[Upgrade and Rollback](./upgrade-rollback.md).
 :::
 
 ## Requirements
@@ -54,7 +54,7 @@ runtime. For stable-release upgrades, see
 | NVIDIA | The NVIDIA Container Toolkit and `--platform cuda`. CUDA is validated (H200, A100, Tesla T4 records). Fused kernels without bit-exact evidence stay off the exact profile |
 
 On macOS the Docker target runs on the CPU only; see
-[Gateway Modes](gateway-modes#macos).
+[Gateway Modes](./gateway-modes.md#macos).
 
 :::tip Installer options
 Pass `--runtime podman` to the curl installer to force Podman, or
@@ -123,7 +123,7 @@ Open [http://localhost:8700](http://localhost:8700). The Dashboard listens on
    Compatible or Anthropic) and its address as the Router container sees it,
    for example `host.docker.internal:11434` for Ollama on the same host. The
    first model is the default. For a first local model, follow
-   [Configure models with Ollama](ollama).
+   [Configure models with Ollama](./ollama.md).
 3. **Choose routing:** **From scratch** makes one default route to that model.
 4. **Decision model:** keep the recommended model, which answers the Router's
    signal and decision questions.
@@ -161,7 +161,7 @@ chose:
 :::note
 No caller receives `x-vsr-trace` by default. On a local stack, set
 `global.router.headers.debug: any` to see it. See
-[Router headers](../api/headers).
+[Router headers](../api/headers.md).
 :::
 
 ## Operate the stack
@@ -176,11 +176,11 @@ Changes the Router can hot-reload apply at once. A change the running
 containers can't take, such as a listener's new port, is saved, and the
 Dashboard says "Restart required: run `vllm-sr serve` to apply.". Run
 `vllm-sr serve` to apply it; until then `vllm-sr status` reports it. See
-[Configuration Management](configuration-management).
+[Configuration Management](./configuration-management.md).
 
 `vllm-sr serve --gateway extproc` puts an Envoy container in front of the
 Router, as releases before standalone mode did.
-[Gateway Modes](gateway-modes) explains when you need it.
+[Gateway Modes](./gateway-modes.md) explains when you need it.
 
 ## What the installer leaves behind
 
@@ -192,7 +192,7 @@ Router, as releases before standalone mode did.
 | `~/.local/share/vllm-sr/runtime.env` | The container runtime chosen at install time. `CONTAINER_RUNTIME` overrides it for one run, and a runtime missing from `PATH` falls back to auto-detection with a warning. Delete the file to return to auto-detection. |
 | `~/.local/share/vllm-sr/first-run.log` | Kept only when the first `vllm-sr serve` waits for setup or fails. |
 | `~/.local/bin/vllm-sr` | The launcher, which pins `VLLM_SR_INSTALL_ROOT`. |
-| A line in `~/.bashrc` or `~/.zshrc`, or `~/.config/fish/completions/vllm-sr.fish` | Shell completion from `vllm-sr completion install`; see [Shell Completion](shell-completion). |
+| A line in `~/.bashrc` or `~/.zshrc`, or `~/.config/fish/completions/vllm-sr.fish` | Shell completion from `vllm-sr completion install`; see [Shell Completion](./shell-completion.md). |
 
 To uninstall, run `vllm-sr stop` while the CLI is still installed, which
 removes the stack's containers and networks. Then delete the paths above,
@@ -213,10 +213,10 @@ including the completion line, or every new shell reports the missing command.
 
 ## Next
 
-- [Connect an agent harness](agent-harness)
-- [Choose a deployment](deployment-options)
-- [Configure models](model-configuration)
-- [Configure routing](configuration)
+- [Connect an agent harness](./agent-harness.md)
+- [Choose a deployment](./deployment-options.md)
+- [Configure models](./model-configuration.md)
+- [Configure routing](./configuration.md)
 - [Use the built-in model runtime](../model-runtime/get-started/overview.md)
-- [Use the Router API](../api/router)
-- [Troubleshoot installation](../troubleshooting/common-errors)
+- [Use the Router API](../api/router.md)
+- [Troubleshoot installation](../troubleshooting/common-errors.md)

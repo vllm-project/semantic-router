@@ -10,7 +10,7 @@ translation:
 
 ## 概述 {#overview}
 
-`systemone` 向决策模型提出一个你编写的类型化问题，再把答案变成一个路由事实。你用自然语言写问题：从几个选项中选一个（`choice`）、是或否（`noul`）、刻度上的等级（`score`）、这些标签中哪些适用（`set`），或者每个标签出现在文本的什么位置（`span`）。它是[应用信号](./overview#application-signals)编译后的原语，[System One](../../system-one/overview) 一章介绍了背后的模型。
+`systemone` 向决策模型提出一个你编写的类型化问题，再把答案变成一个路由事实。你用自然语言写问题：从几个选项中选一个（`choice`）、是或否（`noul`）、刻度上的等级（`score`）、这些标签中哪些适用（`set`），或者每个标签出现在文本的什么位置（`span`）。它是[应用信号](./overview.md#application-signals)编译后的原语，[System One](../../system-one/get-started/overview.md) 一章介绍了背后的模型。
 
 ## 主要优势 {#key-advantages}
 
@@ -25,7 +25,7 @@ translation:
 
 ## 何时使用 {#when-to-use}
 
-当你需要对请求做出某种判断，而现有的[应用信号](./overview#application-signals)都不涵盖时使用它。长度、关键词、输入媒体、身份等结构性事实，优先使用启发式信号。[编写自定义问题](../../system-one/use/custom-questions)从一个想法一路讲到调优好的规则。
+当你需要对请求做出某种判断，而现有的[应用信号](./overview.md#application-signals)都不涵盖时使用它。长度、关键词、输入媒体、身份等结构性事实，优先使用启发式信号。[编写自定义问题](../../system-one/use/custom-questions.md)从一个想法一路讲到调优好的规则。
 
 ## 配置 {#configuration}
 
@@ -82,7 +82,7 @@ global:
         artifact: vllm-sr/Decision-2.0-Kai-0.6B
 ```
 
-没有 `deployment` 的规则询问决策模型 `global.model_catalog.system.decision_model`（除非另行选择，否则为 vela3-fast）；[选择部署](../../system-one/deploy/deployments)介绍了本地、挂接和远程模型。部署必须能回答规则的问题类型，否则配置加载时会被拒绝。vela3-fast 回答 `choice`、`noul` 和 `span` 问题，并把 `set` 问题拆成每个标签一个 `noul` 来回答，但不回答 `score` 问题，所以 `difficulty` 询问的是一个 Decision 2.0 部署。
+没有 `deployment` 的规则询问决策模型 `global.model_catalog.system.decision_model`（除非另行选择，否则为 vela3-fast）；[选择部署](../../system-one/deploy/deployments.md)介绍了本地、挂接和远程模型。部署必须能回答规则的问题类型，否则配置加载时会被拒绝。vela3-fast 回答 `choice`、`noul` 和 `span` 问题，并把 `set` 问题拆成每个标签一个 `noul` 来回答，但不回答 `score` 问题，所以 `difficulty` 询问的是一个 Decision 2.0 部署。
 
 为早期版本编写的配置把这个信号命名为 `decision`（`recipes[].signals.decision` 和 `type: decision` 条件）。它们仍能加载，但会给出 `renamed_signal_type` 警告，`vllm-sr config migrate` 会把它们改写为 `systemone`。
 
@@ -116,7 +116,7 @@ global:
 
 `set` 或 `span` 规则计入 `labels`（不写时为问题的所有标签），再减去 `ignore_labels`。条件可以加上自己的 `predicate`；带 `label` 的条件读取该标签的值。以下情况配置会被拒绝：`label`、`labels` 或 `ignore_labels` 中的某项不是问题的选项；条件指定了 `set` 或 `span` 规则不计入的标签（被忽略的标签，或不在其 `labels` 中的标签）；不带 label 的条件指定了没有 `labels` 的 `choice` 规则。
 
-规则发布以下值，供条件的 `predicate` 和[投影得分](../projection/scores)读取：
+规则发布以下值，供条件的 `predicate` 和[投影得分](../projection/scores.md)读取：
 
 | 问题类型 | `systemone:<name>` | `systemone:<name>:<key>` |
 | --- | --- | --- |
@@ -239,7 +239,7 @@ recipes:
 
 ### 关于答案的问题 {#questions-about-the-answer}
 
-`stage: response` 针对模型的答案提问，`input.answer` 和 `input.context` 指定它读取的内容。[`response_guard`](../plugin/response-guard) 等响应插件读取这类规则；决策的规则不能读取，因为决策在答案产生之前就完成了路由，读取它的配置会被拒绝。
+`stage: response` 针对模型的答案提问，`input.answer` 和 `input.context` 指定它读取的内容。[`response_guard`](../plugin/response-guard.md) 等响应插件读取这类规则；决策的规则不能读取，因为决策在答案产生之前就完成了路由，读取它的配置会被拒绝。
 
 ### Set 和 span 问题 {#set-and-span-questions}
 

@@ -16,7 +16,7 @@ alone. The Router must use that information when selecting a **logical model**
 without becoming an agent orchestrator.
 
 The [Agent Routing recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md)
-routes agentic **workloads to model lanes**. [Router Flow](./router-flow-workflows)
+routes agentic **workloads to model lanes**. [Router Flow](./router-flow-workflows.md)
 orchestrates bounded multi-**model** workflows. [Session-aware selection](https://github.com/vllm-project/semantic-router/blob/main/src/semantic-router/pkg/selection/session_aware.go) already
 applies tool-loop and handoff policy during model switches. None of these define
 the versioned, bounded facts and handoff contracts that cross the Router,
@@ -153,7 +153,7 @@ This proposal **does not** add:
 - unrestricted workflow graphs, full transcripts, credentials, or hidden reasoning
   in routing fields.
 
-[Router Flow](./router-flow-workflows) worker pools remain **model-only**
+[Router Flow](./router-flow-workflows.md) worker pools remain **model-only**
 `modelRefs`. Multi-model collaboration algorithms belong to
 [#3037](https://github.com/vllm-project/semantic-router/issues/3037), not this
 epic.
@@ -245,7 +245,7 @@ them silently:
 - [Epic #2546: Trusted gateway context envelope](https://github.com/vllm-project/semantic-router/issues/2546)
 - [Epic #3037: Bounded multi-model collaboration algorithms](https://github.com/vllm-project/semantic-router/issues/3037)
 - [Agentic & Context workgroup #2987](https://github.com/vllm-project/semantic-router/issues/2987)
-- [Unified Config Contract v0.3](./unified-config-contract-v0-3)
-- [Router Flow Workflows](./router-flow-workflows)
-- [Model Execution Fallback](./model-execution-fallback)
+- [Unified Config Contract v0.3](./unified-config-contract-v0-3.md)
+- [Router Flow Workflows](./router-flow-workflows.md)
+- [Model Execution Fallback](./model-execution-fallback.md)
 - [Agent Routing recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md)

@@ -88,10 +88,10 @@ vllm-sr config validate --config config.yaml
 
 ## 3. Deploy Semantic Router
 
-Use [Configuration Workflows](../configuration-workflows#helm) to deploy the
+Use [Configuration Workflows](../configuration-workflows.md#helm) to deploy the
 validated config with `configOverride`, then attach one of the supported
-[Kubernetes gateways](gateways), such as [Agent Router (formerly Envoy AI Gateway)](ai-gateway) or
-[agentgateway](agentgateway). Pin chart and image versions for production;
+[Kubernetes gateways](./gateways.md), such as [Agent Router (formerly Envoy AI Gateway)](./ai-gateway.md) or
+[agentgateway](./agentgateway.md). Pin chart and image versions for production;
 the development `0.0.0-latest` chart is for testing current main.
 
 When running `make helm-prod` from a source checkout, supply both image tags,
@@ -112,7 +112,7 @@ the current Production Stack release before applying them.
 4. Confirm Production Stack sent the request to a replica for the selected
    model pool.
 
-Use [Test a Kubernetes Gateway Deployment](gateway-testing) for the common
+Use [Test a Kubernetes Gateway Deployment](./gateway-testing.md) for the common
 Gateway checks. A successful semantic decision does not prove that the selected
 model is ready, so retain both direct and routed generation tests.
 

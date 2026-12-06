@@ -180,9 +180,9 @@ vllm-sr config validate --config config.yaml
 
 ## 参考 {#references}
 
-- [模型训练概览](./training-overview)
-- [当前模型目录](./model-catalog)
-- [模型性能评测](./model-performance-eval)
+- [模型训练概览](./training-overview.md)
+- [当前模型目录](./model-catalog.md)
+- [模型性能评测](./model-performance-eval.md)
 - [训练源和完整 CLI 选项](https://github.com/vllm-project/semantic-router/tree/main/src/training/model_selection/ml_model_selection)
 - [FusionFactory (arXiv:2507.10540)](https://arxiv.org/abs/2507.10540)
 - [Avengers-Pro (arXiv:2508.12631)](https://arxiv.org/abs/2508.12631)

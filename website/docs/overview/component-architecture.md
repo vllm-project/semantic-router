@@ -22,7 +22,7 @@ without any chat backend.
 
 :::note
 These diagrams show the native HTTP frontend's logical components, not a
-container layout. [Gateway Modes](../installation/gateway-modes) covers the
+container layout. [Gateway Modes](../installation/gateway-modes.md) covers the
 Envoy and ExtProc topology. Click a diagram to open its full-size SVG.
 :::
 
@@ -94,7 +94,7 @@ A routed request takes five steps:
 
 Plugins run at their request, execution or response hooks, not as one final
 step. A model-backed signal resolves its own deployment, independently of the
-chat backend it helps select. The [Routing Pipeline](signal-driven-decisions)
+chat backend it helps select. The [Routing Pipeline](./signal-driven-decisions.md)
 covers policy authoring.
 
 | Request | Handled by | Routing |
@@ -208,7 +208,7 @@ concrete models.
 
 ## Next
 
-- [System Overview](semantic-router-overview): configuration and deployment
+- [System Overview](./semantic-router-overview.md): configuration and deployment
   context.
 - [Quickstart](../installation/installation.md): send a routed chat request.
 - [Model runtime quickstart](../model-runtime/get-started/quickstart.md): ask typed

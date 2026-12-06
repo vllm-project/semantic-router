@@ -15,7 +15,7 @@ routing:
 global:
 ```
 
-The detailed background is in [Unified Config Contract v0.3](../proposals/unified-config-contract-v0-3). This page is the practical guide for using the contract.
+The detailed background is in [Unified Config Contract v0.3](../proposals/unified-config-contract-v0-3.md). This page is the practical guide for using the contract.
 
 ## Canonical contract
 
@@ -260,7 +260,7 @@ The dashboard mirrors the same contract:
 - `Config -> Decisions` can reference mapping outputs with condition type `projection`
 - `DSL -> Visual` manages `PROJECTION partition`, `PROJECTION score`, and `PROJECTION mapping` entities directly
 
-For a focused tutorial, read [Projections](../tutorials/projection/overview). For a maintained end-to-end example, use:
+For a focused tutorial, read [Projections](../tutorials/projection/overview.md). For a maintained end-to-end example, use:
 
 - [`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml)
 - [`config/recipes/balance/recipe.dsl`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/recipe.dsl)
@@ -343,7 +343,7 @@ The operator keeps the same logical contract, but it wraps it inside the CRD:
 
 `spec.vllmEndpoints` is still the Kubernetes-native backend discovery adapter. The controller projects that data into canonical `providers.models[].backend_refs[]` and `routing.modelCards` entries, including any declared `loras`, when it renders the router config.
 
-See [Kubernetes Operator](./k8s/operator).
+See [Kubernetes Operator](./k8s/operator.md).
 
 ### DSL
 

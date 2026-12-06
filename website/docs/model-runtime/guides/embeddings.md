@@ -27,7 +27,7 @@ pre-declared `vela-embedding` unless you change it. The deployment starts only
 when the response cache, memory or a vector store recalls with it; a
 configuration without recall never starts it. No decision reads embeddings: to
 route on what an image shows, ask the decision model a question that reads it
-([media inputs](../../system-one/get-started/concepts#media-inputs)).
+([media inputs](../../system-one/get-started/concepts.md#media-inputs)).
 
 ## Choose where it runs
 

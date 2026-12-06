@@ -130,10 +130,10 @@ function fragmentLink(path, kind) {
   return `${githubSourceRoot}/${target}/main/${path}`
 }
 
-function guideLink(repoRoot, path) {
+export function guideLink(repoRoot, path) {
   const docsRoot = join(repoRoot, 'website', 'docs')
-  const docPath = asPosix(relative(docsRoot, path)).replace(/\.md$/, '')
-  return `../${docPath}`
+  // Docs-root links resolve in every locale, even if zh-Hans falls back to English.
+  return asPosix(relative(docsRoot, path))
 }
 
 // The primitive's tutorial is signal/systemone.md; every other signal's lives

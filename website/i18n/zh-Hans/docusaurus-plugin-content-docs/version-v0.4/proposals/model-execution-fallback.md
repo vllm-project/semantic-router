@@ -66,6 +66,6 @@ translation:
 
 ## 参考资料 {#references}
 
-- [路由范围决策](./batch-and-capacity-aware-routing)
-- [路由学习](./router-learning-memory-and-adaptations)
-- [规范配置指南](../installation/configuration)
+- [路由范围决策](./batch-and-capacity-aware-routing.md)
+- [路由学习](./router-learning-memory-and-adaptations.md)
+- [规范配置指南](../installation/configuration.md)

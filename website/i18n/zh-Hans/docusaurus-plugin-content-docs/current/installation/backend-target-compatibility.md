@@ -18,9 +18,9 @@ Semantic Router 使用 `providers.models[].backend_refs[]` 作为逻辑模型名
 
 | 问题 | 事实来源 |
 | --- | --- |
-| 哪些客户端端点和后端线协议可以一起工作？ | [协议兼容性](protocol-compatibility) |
+| 哪些客户端端点和后端线协议可以一起工作？ | [协议兼容性](./protocol-compatibility.md) |
 | 哪些目标字段能在 CLI、Helm、Operator、控制面板和配方工作流中保留？ | 本页 |
-| 项目维护哪些部署栈和集成？ | [部署支持](support-matrix) |
+| 项目维护哪些部署栈和集成？ | [部署支持](./support-matrix.md) |
 
 同一份 canonical 文档可以在 CLI、Helm 和控制面板之间流转。Operator 则接受 Kubernetes 发现输入，并将其支持的子集翻译为 canonical 后端引用。
 
@@ -50,7 +50,7 @@ Semantic Router 使用 `providers.models[].backend_refs[]` 作为逻辑模型名
 
 URL 那一行是完整 URL 的目标形式：在 `endpoint` 中写完整 URL（[迁移模型资源](model-resource-migration.md#request-backends)展示了早期写法）。
 
-默认 standalone 前端直接使用后端池；`--gateway extproc` 则为每个逻辑模型生成一条 Envoy 路由。在 Envoy 路径中，请求标头、Host 重写和 TLS SNI 来自第一个 ref；只有所有 ref 的路径相同时才应用路径前缀。为保持部署方式之间的可移植性，请为同一逻辑模型使用兼容的传输元数据。这里的 Chat 后端池与[模型运行时副本池](../overview/component-architecture#scale-a-deployment-through-replicas)不同；基于 Chat 后端实时推理遥测的选择由 [#2332](https://github.com/vllm-project/semantic-router/issues/2332) 跟踪。
+默认 standalone 前端直接使用后端池；`--gateway extproc` 则为每个逻辑模型生成一条 Envoy 路由。在 Envoy 路径中，请求标头、Host 重写和 TLS SNI 来自第一个 ref；只有所有 ref 的路径相同时才应用路径前缀。为保持部署方式之间的可移植性，请为同一逻辑模型使用兼容的传输元数据。这里的 Chat 后端池与[模型运行时副本池](../overview/component-architecture.md#scale-a-deployment-through-replicas)不同；基于 Chat 后端实时推理遥测的选择由 [#2332](https://github.com/vllm-project/semantic-router/issues/2332) 跟踪。
 
 ## 可移植的目标形式
 
@@ -90,7 +90,7 @@ providers:
 
 `host[:port]` 形式的 `endpoint` 从 `protocol` 取得 scheme；完整 URL 自带 scheme 和路径，其路径就是完整的 API 根。`auth`、`headers` 和 `tls` 与部署的[连接块](model-catalog.md#connection-block)形式相同；后端从 `auth.api_key_env` 读取密钥，并且总是被验证（见[信任私有 CA](#trust-a-private-ca)）。
 
-`api_format` 属于模型，而不属于单个后端 ref。它选择后端请求和响应编解码器；后端 ref 上的 `protocol` 选择 HTTP 传输。在选择 `api_format` 之前，参见[协议兼容性](protocol-compatibility)。
+`api_format` 属于模型，而不属于单个后端 ref。它选择后端请求和响应编解码器；后端 ref 上的 `protocol` 选择 HTTP 传输。在选择 `api_format` 之前，参见[协议兼容性](./protocol-compatibility.md)。
 
 ## 信任私有 CA {#trust-a-private-ca}
 

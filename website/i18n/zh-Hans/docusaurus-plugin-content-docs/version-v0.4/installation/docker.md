@@ -50,7 +50,7 @@ vllm-sr serve --config config.yaml --startup-timeout 7200
 | 在同一网络的容器中 | 模型容器的 DNS 名称和服务端口。 |
 | 在另一主机或托管服务上 | 其可到达的 HTTPS base URL，以及由环境变量提供的凭据。 |
 
-对于小型本地模型，请遵循[使用 Ollama 配置模型](ollama)。对于 GPU 支持的 vLLM 服务器，在 **Hardware** 下选择指南。无论哪种情况，都要在调试路由之前直接验证模型端点。
+对于小型本地模型，请遵循[使用 Ollama 配置模型](./ollama.md)。对于 GPU 支持的 vLLM 服务器，在 **Hardware** 下选择指南。无论哪种情况，都要在调试路由之前直接验证模型端点。
 
 ## 运维本地栈
 
@@ -62,7 +62,7 @@ vllm-sr dashboard
 vllm-sr stop
 ```
 
-使用 `--minimal` 仅运行 Router 和 Envoy。使用 `--readonly` 保持控制面板可用但不允许更改配置。在将监听器暴露到受信任主机之外之前，固定镜像并复核[安全加固](security-hardening)。
+使用 `--minimal` 仅运行 Router 和 Envoy。使用 `--readonly` 保持控制面板可用但不允许更改配置。在将监听器暴露到受信任主机之外之前，固定镜像并复核[安全加固](./security-hardening.md)。
 
 Envoy 默认使用安全的 `info` 日志级别。若要临时排查问题，在启动栈之前设置 `VLLM_SR_ENVOY_LOG_LEVEL=debug`，完成后取消设置：debug 日志可能在日志中暴露转发的请求标头，包括 provider 的 `Authorization` 标头。
 

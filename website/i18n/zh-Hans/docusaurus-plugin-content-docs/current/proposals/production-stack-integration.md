@@ -91,7 +91,7 @@ Semantic Router 从配方中选择提供商模型。随后 Production Stack 选�
 
 ## 参考资料 {#references}
 
-- [当前 Production Stack 集成指南](../installation/k8s/production-stack)
+- [当前 Production Stack 集成指南](../installation/k8s/production-stack.md)
 - [vLLM Production Stack 文档](https://docs.vllm.ai/projects/production-stack/en/latest/)
 - [Production Stack 语义路由用例](https://docs.vllm.ai/projects/production-stack/en/latest/use_cases/semantic-router-integration.html)
-- [Semantic Router 系统概览](../overview/semantic-router-overview)
+- [Semantic Router 系统概览](../overview/semantic-router-overview.md)

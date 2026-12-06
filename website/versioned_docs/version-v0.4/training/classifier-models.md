@@ -23,7 +23,7 @@ To use the published models, start with
 | FactCheck | `FACT_CHECK_NEEDED`, `NO_FACT_CHECK_NEEDED` | Select an answer-verification path |
 | PII | Token labels for 17 entity types | Find personal information for redaction |
 
-[Safety and Hazard](./mmbert-safety-classifier) have a separate guide for
+[Safety and Hazard](./mmbert-safety-classifier.md) have a separate guide for
 content-risk detection. Guard's task is prompt-attack detection; ordinary
 harmful content belongs to Safety.
 

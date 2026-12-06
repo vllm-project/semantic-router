@@ -84,5 +84,5 @@ above; there is no published RISC-V tag promised by this guide. Native
 community CI and recurring publication require a native build worker and
 the normal project qualification process.
 
-See [Deployment Support](support-matrix) for the distinction between manual
+See [Deployment Support](installation/support-matrix.md) for the distinction between manual
 qualification and recurring project coverage.

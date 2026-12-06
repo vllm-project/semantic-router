@@ -30,7 +30,7 @@ Always choosing the strongest model wastes budget, while always choosing the che
 
 `automix` selects one model before the request is sent. It does not generate, verify, and then escalate to a larger model.
 
-For request-time generation, confidence verification (including AutoMix-style entailment verification), and escalation across models, use the [`confidence`](../looper/confidence) algorithm.
+For request-time generation, confidence verification (including AutoMix-style entailment verification), and escalation across models, use the [`confidence`](../looper/confidence.md) algorithm.
 
 ## Known Limitations
 

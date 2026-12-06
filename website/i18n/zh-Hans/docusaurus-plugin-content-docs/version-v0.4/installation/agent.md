@@ -60,7 +60,7 @@ Agent 使用的契约与 CLI 和控制面板相同。需要控制面板验证时
 - 路由预览执行路由信号推理，但不执行后端生成。route probe 是到达所选后端的端到端检查。
 - 以正在运行的 Router 的发现、schema 和 OpenAPI 响应作为其已安装版本的权威来源。
 
-更深入的配置工作，请继续阅读[配置契约](configuration-contract)和[配置工作流](configuration-workflows)。模型和 Mixture-of-Models 评估请使用 [Agent 评估循环](../benchmarking/agent-evaluation-loop)。
+更深入的配置工作，请继续阅读[配置契约](./configuration-contract.md)和[配置工作流](./configuration-workflows.md)。模型和 Mixture-of-Models 评估请使用 [Agent 评估循环](../benchmarking/agent-evaluation-loop.md)。
 
 ## 维护 Skill
 

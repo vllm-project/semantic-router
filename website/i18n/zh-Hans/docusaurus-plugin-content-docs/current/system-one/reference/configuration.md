@@ -140,4 +140,4 @@ match:
 | `uncalibrated_preset` | 警告 | 某个预设使用中性阈值 0.5 回答 |
 | `renamed_signal_type` | 警告 | `signals.decision` 或 `type: decision` 条件，按 `systemone` 加载 |
 | `renamed_algorithm_type` | 警告 | `algorithm.type: decision`，按 `systemone` 加载 |
-| `removed_signal_type`、`removed_field` 等 | 错误 | 已移除的形式；见[迁移指南](../../installation/migrate-to-v0-5) |
+| `removed_signal_type`、`removed_field` 等 | 错误 | 已移除的形式；见[迁移指南](../../installation/migrate-to-v0-5.md) |

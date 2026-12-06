@@ -15,7 +15,7 @@ Docker 是从 Semantic Router 配置到运行中服务的最短路径。它适�
 | 组件 | 由谁运行 |
 | --- | --- |
 | Router、Dashboard 以及配置所需的服务 | CLI |
-| Router 前面的 Envoy 容器 | CLI，使用 `--gateway extproc` 时（见[网关模式](gateway-modes)） |
+| Router 前面的 Envoy 容器 | CLI，使用 `--gateway extproc` 时（见[网关模式](./gateway-modes.md)） |
 | Router 的决策模型和嵌入模型 | [模型运行时](../model-runtime/get-started/overview.md)，由 Router 启动 |
 | 回答用户的模型服务器 | 你 |
 
@@ -85,7 +85,7 @@ vllm-sr serve --config config.yaml --startup-timeout 7200
 | 在同一网络的容器中 | 模型容器的 DNS 名称和服务端口。 |
 | 在另一主机或托管服务上 | 其可到达的 HTTPS base URL，以及由环境变量提供的凭据。 |
 
-对于小型本地模型，请按[使用 Ollama 配置模型](ollama)操作。对于 GPU 支持的 vLLM 服务器，在 **Hardware** 下选择指南。无论哪种情况，都要在调试路由之前直接验证模型端点。
+对于小型本地模型，请按[使用 Ollama 配置模型](./ollama.md)操作。对于 GPU 支持的 vLLM 服务器，在 **Hardware** 下选择指南。无论哪种情况，都要在调试路由之前直接验证模型端点。
 
 ## 运维本地服务 {#operate-a-local-stack}
 
@@ -98,7 +98,7 @@ vllm-sr stop
 
 使用 `--gateway extproc` 时，`vllm-sr logs envoy` 还能查看 Envoy 容器的日志；standalone 模式下没有 Envoy 容器，该命令会说明这一点。
 
-使用 `--minimal` 可以不启动 Dashboard 和可观测性栈（Jaeger、Prometheus、Grafana）。使用 `--readonly` 可以保留 Dashboard，但不允许更改配置。在把 listener 暴露到受信任主机之外之前，请固定镜像并复核[安全加固](security-hardening)。
+使用 `--minimal` 可以不启动 Dashboard 和可观测性栈（Jaeger、Prometheus、Grafana）。使用 `--readonly` 可以保留 Dashboard，但不允许更改配置。在把 listener 暴露到受信任主机之外之前，请固定镜像并复核[安全加固](./security-hardening.md)。
 
 ### 让服务在崩溃和重启后继续运行 {#keep-the-stack-running-across-crashes-and-reboots}
 

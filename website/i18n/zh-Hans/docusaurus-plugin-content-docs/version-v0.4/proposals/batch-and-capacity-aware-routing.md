@@ -66,6 +66,6 @@ Semantic Router 不能保证首选模型有即时容量。服务层可能排队�
 
 ## 参考资料 {#references}
 
-- [Fleet Simulator 概览](../fleet-sim/overview)
-- [延迟感知选择](../tutorials/algorithm/selection/latency-aware)
-- [模型执行回退](./model-execution-fallback)
+- [Fleet Simulator 概览](../fleet-sim/overview.md)
+- [延迟感知选择](../tutorials/algorithm/selection/latency-aware.md)
+- [模型执行回退](./model-execution-fallback.md)

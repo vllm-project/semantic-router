@@ -84,7 +84,7 @@ Operator 始终渲染规范的 v0.3 Router 文档。其配置表面分为两部�
 - `config.routing` 透传规范 routing 对象，包括 Model Card、信号、投影、决策、算法和路由插件；
 - 类型化适配器字段如 `response_cache`、`tools`、`prompt_guard`、`classifier`、`complexity_rules`、`reasoning_effort`、`api` 和 `observability` 会被转换到规范的 provider 或 `global` 位置。
 
-不要假设本地 `config.yaml` 中的任意键可以直接放在 `spec.config` 下。在本地 YAML 与 Operator 之间迁移时，使用 CRD schema 和[配置工作流](../installation/configuration-workflows)。
+不要假设本地 `config.yaml` 中的任意键可以直接放在 `spec.config` 下。在本地 YAML 与 Operator 之间迁移时，使用 CRD schema 和[配置工作流](../installation/configuration-workflows.md)。
 
 已弃用的 `semantic_cache` 适配器为兼容性保留；`response_cache` 是规范字段。不要同时设置两者。
 
@@ -99,6 +99,6 @@ kubectl get semanticrouter <name> -o jsonpath='{.status.observedGeneration}'
 
 ## 相关指南 {#related-guides}
 
-- [使用 Kubernetes Operator 部署](../installation/k8s/operator)
-- [运维 Operator 部署](../installation/k8s/operator-operations)
-- [配置](../installation/configuration)
+- [使用 Kubernetes Operator 部署](../installation/k8s/operator.md)
+- [运维 Operator 部署](../installation/k8s/operator-operations.md)
+- [配置](../installation/configuration.md)

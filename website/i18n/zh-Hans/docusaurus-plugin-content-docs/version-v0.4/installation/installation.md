@@ -92,8 +92,8 @@ curl http://localhost:8899/v1/chat/completions \
 
 ## 下一步
 
-- [选择部署方式](deployment-options)
-- [配置模型](model-configuration)
-- [配置路由](configuration)
-- [使用 Router API](../api/router)
-- [排查安装问题](../troubleshooting/common-errors)
+- [选择部署方式](./deployment-options.md)
+- [配置模型](./model-configuration.md)
+- [配置路由](./configuration.md)
+- [使用 Router API](../api/router.md)
+- [排查安装问题](../troubleshooting/common-errors.md)

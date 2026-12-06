@@ -13,11 +13,11 @@ Signals come in three layers:
   in plain language.
 - **Application signals** are eleven ready-made questions, each compiled
   into one `systemone` question of the Router's own
-  ([presets](../../system-one/get-started/concepts#presets)).
+  ([presets](../../system-one/get-started/concepts.md#presets)).
 - **Heuristic signals** are deterministic code: keywords, language, request
   shape, identity and metadata.
 
-Use [Projections](../projection/overview) when you need to combine several
+Use [Projections](../projection/overview.md) when you need to combine several
 signals into a score, partition or routing band before a decision runs.
 
 ## Key Advantages
@@ -94,7 +94,7 @@ A decision's condition names the rule by its condition type and name:
 
 | Signal | Condition type | Use it to |
 | ------ | -------------- | --------- |
-| [System One](./systemone) | `systemone` | ask the decision model your own `choice`, `noul`, `score`, `set` or `span` question |
+| [System One](./systemone.md) | `systemone` | ask the decision model your own `choice`, `noul`, `score`, `set` or `span` question |
 
 ### Application Signals
 
@@ -104,17 +104,17 @@ canonical question and override only what their type allows.
 
 | Signal | Condition type | Use it to |
 | ------ | -------------- | --------- |
-| [Domain](./application/domain) | `domain` | route on the request's subject area, one of 14 |
-| [Fact Check](./application/fact-check) | `fact_check` | detect requests whose answer relies on facts that should be checked |
-| [User Feedback](./application/user-feedback) | `user_feedback` | read what a turn says about the previous answer |
-| [Jailbreak](./application/jailbreak) | `jailbreak` | detect prompt-injection and jailbreak attempts, in the request or the answer |
-| [Safety](./application/safety) | `safety` | detect harmful content, optionally in named harm categories |
-| [PII](./application/pii) | `pii` | locate personal data in the request |
-| [Hallucination](./application/hallucination) | `hallucination` | find claims in the answer that its context does not support |
-| [Refusal](./application/refusal) | `refusal` | detect answers that decline the request |
-| [Turn Relation](./application/turn-relation) | `turn_relation` | tell a follow-up from a re-ask, a topic shift or a return |
-| [Complexity](./application/complexity) | `complexity` | rate a request easy, medium or hard |
-| [Modality](./application/modality) | `modality` | read which output the request asks for: text, an image, speech, video, ... |
+| [Domain](./application/domain.md) | `domain` | route on the request's subject area, one of 14 |
+| [Fact Check](./application/fact-check.md) | `fact_check` | detect requests whose answer relies on facts that should be checked |
+| [User Feedback](./application/user-feedback.md) | `user_feedback` | read what a turn says about the previous answer |
+| [Jailbreak](./application/jailbreak.md) | `jailbreak` | detect prompt-injection and jailbreak attempts, in the request or the answer |
+| [Safety](./application/safety.md) | `safety` | detect harmful content, optionally in named harm categories |
+| [PII](./application/pii.md) | `pii` | locate personal data in the request |
+| [Hallucination](./application/hallucination.md) | `hallucination` | find claims in the answer that its context does not support |
+| [Refusal](./application/refusal.md) | `refusal` | detect answers that decline the request |
+| [Turn Relation](./application/turn-relation.md) | `turn_relation` | tell a follow-up from a re-ask, a topic shift or a return |
+| [Complexity](./application/complexity.md) | `complexity` | rate a request easy, medium or hard |
+| [Modality](./application/modality.md) | `modality` | read which output the request asks for: text, an image, speech, video, ... |
 
 ### Heuristic Signals
 
@@ -123,14 +123,14 @@ metadata. They ask no model.
 
 | Signal | Condition type | Use it to |
 | ------ | -------------- | --------- |
-| [Agent](./heuristic/agent) | `agent` | route by the agent a request belongs to: main agent or subagent, harness and subagent type |
-| [Authz](./heuristic/authz) | `authz` | route from trusted identity, role or tenant policy |
-| [Context](./heuristic/context) | `context` | route by the request's estimated token count |
-| [Conversation](./heuristic/conversation) | `conversation` | detect multi-turn, tool-heavy or agentic request structure |
-| [Input Modality](./heuristic/input-modality) | `input_modality` | detect which input media (text, image, audio, video) are present |
-| [Keyword](./heuristic/keyword) | `keyword` | match words, phrases, BM25 terms or n-grams, or count how often they occur |
-| [Language](./heuristic/language) | `language` | route by detected request language |
-| [Metadata](./heuristic/metadata) | `metadata` | use bounded, caller-provided application hints |
+| [Agent](./heuristic/agent.md) | `agent` | route by the agent a request belongs to: main agent or subagent, harness and subagent type |
+| [Authz](./heuristic/authz.md) | `authz` | route from trusted identity, role or tenant policy |
+| [Context](./heuristic/context.md) | `context` | route by the request's estimated token count |
+| [Conversation](./heuristic/conversation.md) | `conversation` | detect multi-turn, tool-heavy or agentic request structure |
+| [Input Modality](./heuristic/input-modality.md) | `input_modality` | detect which input media (text, image, audio, video) are present |
+| [Keyword](./heuristic/keyword.md) | `keyword` | match words, phrases, BM25 terms or n-grams, or count how often they occur |
+| [Language](./heuristic/language.md) | `language` | route by detected request language |
+| [Metadata](./heuristic/metadata.md) | `metadata` | use bounded, caller-provided application hints |
 
 Keep these rules in mind:
 
@@ -227,21 +227,21 @@ model. On a routed response, the `signals` member of `x-vsr-trace` lists the
 matched rules as `type:name`, such as `domain:math` or `pii:contact`, for a
 caller `global.router.headers.debug` allows; a `response_guard` adds its codes,
 such as `hallucination`, to `x-vsr-warnings`. See
-[VSR routing headers](../../api/headers).
+[VSR routing headers](../../api/headers.md).
 
 :::note What a signal reads
 Depending on its type, a signal reads request text, conversation history,
 images, caller metadata or trusted identity. A model-judged signal sends what
 it reads to the deployment that answers it;
-[what leaves the host](../../system-one/deploy/deployments#what-leaves-the-host)
+[what leaves the host](../../system-one/deploy/deployments.md#what-leaves-the-host)
 lists the parts each one sends.
 :::
 
 ## Next Steps
 
-- Read [System One](../../system-one/overview) for how the decision model
+- Read [System One](../../system-one/get-started/overview.md) for how the decision model
   answers every model-judged signal, and which deployment answers each one.
-- Read [Projections](../projection/overview) when you need a partition,
+- Read [Projections](../projection/overview.md) when you need a partition,
   weighted score aggregation or named routing bands.
 - Start from [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml)
   for the exhaustive public contract.

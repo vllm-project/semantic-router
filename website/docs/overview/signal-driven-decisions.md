@@ -42,12 +42,12 @@ backend, so one signal can serve many decisions.
 
 :::tip One call per request
 The Router sends a request's model-judged signals to the decision model
-together, in one call per deployment. [System One](../system-one/overview)
+together, in one call per deployment. [System One](../system-one/get-started/overview.md)
 explains the questions and the models that answer them.
 :::
 
 Embeddings serve recall only, for the response cache, memory and RAG; no
-signal reads an embedding. See the [signal overview](../tutorials/signal/overview)
+signal reads an embedding. See the [signal overview](../tutorials/signal/overview.md)
 for every signal type.
 
 ## Projections: combine evidence
@@ -61,7 +61,7 @@ A projection turns several signal results into one reusable result:
 For example, domain evidence can form one exclusive partition, while
 complexity, context and verification evidence form a difficulty score.
 Decisions then reference the result instead of repeating the logic. See
-[Projections](../tutorials/projection/overview).
+[Projections](../tutorials/projection/overview.md).
 
 ## Decisions: apply policy
 
@@ -76,7 +76,7 @@ compatibility should make a route eligible or ineligible before any optimizer
 compares cost or latency.
 :::
 
-See [Decisions](../tutorials/decision/overview).
+See [Decisions](../tutorials/decision/overview.md).
 
 ## Algorithms: select or coordinate models
 
@@ -89,7 +89,7 @@ After a decision matches, its algorithm handles the candidates:
 
 With one candidate, `static` is usually right. Keep executors for tasks where
 their extra latency and compute have a measured payoff. See
-[Algorithms](../tutorials/algorithm/overview).
+[Algorithms](../tutorials/algorithm/overview.md).
 
 ## Plugins: act on the route
 
@@ -103,7 +103,7 @@ A `pii` signal only reports a match. The decision and its plugins decide
 whether to block, reroute, mask or just observe it.
 :::
 
-See [Plugins](../tutorials/plugin/overview).
+See [Plugins](../tutorials/plugin/overview.md).
 
 ## Model pools: run the request
 
@@ -115,7 +115,7 @@ places replicas.
 - **Capability first.** A fast backend is not eligible if it can't handle the
   request's modality, context, tools or locality.
 - **Separate pools.** The decision model has its own
-  [replica pool](component-architecture#scale-a-deployment-through-replicas),
+  [replica pool](./component-architecture.md#scale-a-deployment-through-replicas),
   which never chooses the chat backend.
 
 ## Recipes keep policies isolated
@@ -130,7 +130,7 @@ leaking into another.
 - **No match falls back.** If no decision in the recipe matches, the Router
   uses the configured default provider model.
 
-See [Entrypoints and Recipes](../tutorials/global/entrypoints-and-recipes)
+See [Entrypoints and Recipes](../tutorials/global/entrypoints-and-recipes.md)
 for the configuration contract.
 
 ## Example: a coding call with tools
@@ -148,7 +148,7 @@ for the configuration contract.
 Configure session identity and protection deliberately. An active tool loop
 or provider state that can't move can restrict model switches, but a model
 that policy excludes is never restored just for continuity. See the
-[agent harness guide](../installation/agent-harness).
+[agent harness guide](../installation/agent-harness.md).
 :::
 
 ## Workload, Router and pool

@@ -82,7 +82,7 @@ Replay and freshness, in every mode:
 ### Semantic reuse
 
 The semantic tier finds the cached requests a request may reuse with the
-[match block](./overview#match-block) in `semantic.match`. Without one it runs
+[match block](./overview.md#match-block) in `semantic.match`. Without one it runs
 the response cache's default, which recalls and confirms:
 
 ```yaml

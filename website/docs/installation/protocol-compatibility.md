@@ -19,13 +19,13 @@ client endpoint -> client codec -> routing -> backend codec -> model endpoint
 Protocol compatibility is separate from target configuration and deployment
 support:
 
-- use [Backend Target Compatibility](backend-target-compatibility) for URLs,
+- use [Backend Target Compatibility](./backend-target-compatibility.md) for URLs,
   weights, headers, discovery, and producer preservation; and
-- use [Deployment Support](support-matrix) for
+- use [Deployment Support](./support-matrix.md) for
   project-maintained stacks, integrations, and hardware profiles.
 
 For client connection settings, virtual model limits, and a tool-loop check,
-start with [Connect an agent harness](agent-harness).
+start with [Connect an agent harness](./agent-harness.md).
 
 ## Client-facing protocols
 
@@ -34,13 +34,13 @@ start with [Connect an agent harness](agent-harness).
 | OpenAI Chat Completions | `POST /v1/chat/completions` | Supported | Supported | Available on the public inference listener. |
 | OpenAI Responses | `POST /v1/responses` | Supported | Supported | Requires `global.services.response_api` and its store to be available. Router-owned object operations are not forwarded to a model backend. |
 | Anthropic Messages | `POST /v1/messages` | Supported | Supported | Send the Anthropic request shape and an appropriate `anthropic-version` header. Client authentication remains deployment-specific. |
-| OpenAI Images | `POST /v1/images/generations` | Supported | Not supported | Answered only by a decision whose `output` is an image. See [Images API](../api/router#images-api). |
-| OpenAI Speech | `POST /v1/audio/speech` | Supported | Not supported | Routed on the input text to a model with `api_format: speech`. The audio bytes are forwarded unchanged. See [Speech API](../api/router#speech-api). |
+| OpenAI Images | `POST /v1/images/generations` | Supported | Not supported | Answered only by a decision whose `output` is an image. See [Images API](../api/router.md#images-api). |
+| OpenAI Speech | `POST /v1/audio/speech` | Supported | Not supported | Routed on the input text to a model with `api_format: speech`. The audio bytes are forwarded unchanged. See [Speech API](../api/router.md#speech-api). |
 
 The public listener also serves `GET /v1/models` and Anthropic's
 `POST /v1/messages/count_tokens`, which coding agents use to size a file before
 reading it. See the
-[Router API](../api/router) for the complete method and path inventory,
+[Router API](../api/router.md) for the complete method and path inventory,
 Responses object operations, and request examples.
 
 System One is a separate typed API:
@@ -66,7 +66,7 @@ contract implemented by that model endpoint, not the provider brand.
 | `openai` | OpenAI Chat Completions | `/v1/chat/completions` | Default when `api_format` is omitted. `backend_refs[].chat_path` can override the Chat path. |
 | `responses` | OpenAI Responses | `/v1/responses` | The backend itself must implement the Responses wire contract; enabling the Router's Responses service does not add that API to a backend. |
 | `anthropic` | Anthropic Messages | `/v1/messages` | Configure provider authentication and required version headers on the backend ref. vLLM serves this API from 0.11.1, so a vLLM backend keeps `provider: vllm`, which sends the bearer token vLLM checks for `--api-key`. |
-| `images` | OpenAI Images | `/v1/images/generations` | Generates images only, for a decision whose [output](../tutorials/decision/output) is an image; it never streams. |
+| `images` | OpenAI Images | `/v1/images/generations` | Generates images only, for a decision whose [output](../tutorials/decision/output.md) is an image; it never streams. |
 | `speech` | OpenAI Speech | `/v1/audio/speech` | Speaks the input text. `stream: true` and `stream_format` are rejected. The response is the backend's audio, not a JSON completion, so response policy, the response cache, token limits and cost estimates do not apply. Request-text checks still run, on `input` only: `instructions`, `ref_text` and the other fields are forwarded unchecked. A model that cannot speak fails closed with `unsupported_capability`. |
 
 These fields are easy to confuse:
@@ -91,7 +91,7 @@ verifies both the server certificate chain and its DNS hostname:
   silently weakening hostname verification.
 - **A CA bundle.** A backend's `tls.ca_file`, else
   `providers.defaults.tls.ca_file`, names the bundle its certificate must
-  chain to; see [Trust a private CA](backend-target-compatibility#trust-a-private-ca).
+  chain to; see [Trust a private CA](./backend-target-compatibility.md#trust-a-private-ca).
   Without either, a custom Envoy image used with `vllm-sr serve` must provide
   the system CA bundle at `/etc/ssl/certs/ca-certificates.crt`. Startup
   validation fails when that trust store is missing, rather than silently
@@ -328,13 +328,13 @@ request without `thinking` whose decision turns reasoning on can spend a small
 `max_tokens` on thinking and come back without text. With
 `providers.defaults.reasoning_min_output_tokens` set, such a request below that
 limit reaches the backend with the model's reasoning off; see
-[Model reasoning](model-reasoning#turn-reasoning-off-for-small-output-limits).
+[Model reasoning](./model-reasoning.md#turn-reasoning-off-for-small-output-limits).
 
 A stop sequence can also end such a request before any text, because
 backends such as vLLM match `stop_sequences` against the thinking as well as
 the answer. Such a request that sets `stop_sequences` therefore reaches the
 backend with the model's reasoning off; see
-[Model reasoning](model-reasoning#turn-reasoning-off-for-requests-with-stop-sequences).
+[Model reasoning](./model-reasoning.md#turn-reasoning-off-for-requests-with-stop-sequences).
 
 Replies reach these clients in the shape an `anthropic` backend gives them:
 
@@ -533,7 +533,7 @@ The list accepts `sampling_min_p`, `sampling_logit_bias` and `developer_role`
 ([below](#developer-messages-a-backend-drops)); any other name fails at load. The gateway spreads a model's requests across its
 `backend_refs`, so list a control when any of them rejects it. To remove a
 control for every model a decision routes to, list it in the decision's
-[`request_params`](../tutorials/plugin/request-params) `blocked_params`
+[`request_params`](../tutorials/plugin/request-params.md) `blocked_params`
 instead.
 
 ### System messages a chat template refuses
@@ -627,7 +627,7 @@ typed `<|im_end|>` ends the user's turn.
 
 The Router keeps such text text. For a model whose own tokenizer it has
 (`providers.models[].tokenizer`, or the Hugging Face repo it counts with: see
-[Check prompts against the context window](model-configuration#check-prompts-against-the-context-window)),
+[Check prompts against the context window](./model-configuration.md#check-prompts-against-the-context-window)),
 it puts U+2060 WORD JOINER, a character with no width, after the first
 character of every added token's text in user and tool text before the
 request leaves:
@@ -914,7 +914,7 @@ tools or error translation.
   a `function_call_output` in the request's `input`.
 - A backend's `4xx` error reaches the client in the client's error format,
   with the Router's codes and the field names the client sent; see
-  [request budget errors](../api/router#request-budget-errors).
+  [request budget errors](../api/router.md#request-budget-errors).
 - Chat requests accept and don't forward the fields that client libraries add
   to the assistant messages they replay: LiteLLM's `provider_specific_fields`,
   which holds the reply fields its message type lacks, and `parsed` and
@@ -967,7 +967,7 @@ tools or error translation.
   above). Every other lossy translation still fails closed.
   An entrypoint's own `allow_lossy_translation` replaces the global list for
   the requests that name it, and `[]` accepts no loss; see
-  [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
+  [One gateway for Claude Code and Codex](./agent-harness.md#one-gateway-for-claude-code-and-codex).
 - The response keeps the client protocol's JSON or SSE shape. Provider
   transport errors and incomplete streams are translated separately from
   successful model responses.
@@ -1108,7 +1108,7 @@ tools or error translation.
   `stream_terminal_output_mismatch`.
 - `x-vsr-warnings` and the `client_protocol` and `upstream_protocol` members of
   `x-vsr-trace` expose translation details when applicable. See
-  [VSR routing headers](../api/headers).
+  [VSR routing headers](../api/headers.md).
   Diagnostics discovered after streaming headers have been sent are recorded
   in translation-warning metrics and structured debug logs; they cannot be
   added to the already-sent response header.
@@ -1116,7 +1116,7 @@ tools or error translation.
 The repository verifies all three protocols pairwise in codec tests, at the
 Envoy ExtProc boundary, and in an 18-cell deployment matrix: three client
 formats by three backend formats by buffered or streaming mode. See the
-[implemented codec design](../proposals/multi-protocol-adaptor) for the full
+[implemented codec design](../proposals/multi-protocol-adaptor.md) for the full
 verification and extension contract.
 
 ## Codex CLI
@@ -1195,7 +1195,7 @@ Point Codex at the Router through a model provider of your own, not
   `vllm-sr/auto`; a name that matches no entrypoint is sent to a backend model
   of that name.
 - **The catalog.** On a ChatGPT login (`requires_openai_auth = true`, see
-  [Agent Harness](agent-harness#codex-on-its-own-chatgpt-login)), Codex also
+  [Agent Harness](./agent-harness.md#codex-on-its-own-chatgpt-login)), Codex also
   asks for its own model catalog with `GET /v1/models?client_version=…`. The
   Router answers that request with an empty `models` catalog beside the model
   list, so Codex keeps its default model metadata instead of logging that it

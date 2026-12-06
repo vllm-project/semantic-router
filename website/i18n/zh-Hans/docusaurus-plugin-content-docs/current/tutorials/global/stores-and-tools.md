@@ -54,7 +54,7 @@ global:
             recall: {top_k: 1, min_similarity: 0.8}
 ```
 
-store 只提供缓存后端。[`response_cache` 插件](../plugin/response-cache)负责开启缓存：写在 `global.plugins` 中对每个请求生效，写在决策的插件中只对该决策的请求生效。
+store 只提供缓存后端。[`response_cache` 插件](../plugin/response-cache.md)负责开启缓存：写在 `global.plugins` 中对每个请求生效，写在决策的插件中只对该决策的请求生效。
 
 #### 否定防护 {#negation-guard}
 
@@ -72,7 +72,7 @@ store 只提供缓存后端。[`response_cache` 插件](../plugin/response-cache
 
 ### 记忆 {#memory}
 
-记忆存储支持三种后端：`milvus`（默认）、`valkey` 和 `qdrant`。带 `memory` 源的 [`context` 插件](../plugin/context#memory-sources)负责读写它：写在 `global.plugins` 中对每个请求生效，写在决策的插件中只对该决策的请求生效：
+记忆存储支持三种后端：`milvus`（默认）、`valkey` 和 `qdrant`。带 `memory` 源的 [`context` 插件](../plugin/context.md#memory-sources)负责读写它：写在 `global.plugins` 中对每个请求生效，写在决策的插件中只对该决策的请求生效：
 
 ```yaml
 global:
@@ -139,8 +139,8 @@ Qdrant 示例的 0.30 阈值基于原始余弦分数，只是起点，而不是�
 
 完整部署说明见：
 
-- [Valkey 智能体记忆](../../installation/valkey-memory) — Docker、Kubernetes、配置参考、调优和排障
-- [Qdrant](../../installation/qdrant) — Docker、Kubernetes、配置参考、调优和排障
+- [Valkey 智能体记忆](../../installation/valkey-memory.md) — Docker、Kubernetes、配置参考、调优和排障
+- [Qdrant](../../installation/qdrant.md) — Docker、Kubernetes、配置参考、调优和排障
 - `config/runtime/memory/` 提供后端专用配置参考
 
 `query_rewrite.deployment` 指定在记忆检索前结合对话改写查询的 `openai_chat` 部署；未配置时按原样检索查询。该部署的 `limits.max_response_bytes` 限制每次改写响应（默认 1 MiB）：
@@ -232,11 +232,11 @@ global:
 
 支持的后端：`memory`、`milvus`、`llama_stack`、`valkey`、`qdrant`。
 
-上传的文件本身保存在 Router 的磁盘上，位于 `file_storage_dir`（默认 `/var/lib/vsr/data`）。[Router 本地磁盘上的文件](../../installation/storage-overview#router-local-files)说明了每种部署方式如何让该目录可写，以及如何让它持久保存。
+上传的文件本身保存在 Router 的磁盘上，位于 `file_storage_dir`（默认 `/var/lib/vsr/data`）。[Router 本地磁盘上的文件](../../installation/storage-overview.md#router-local-files)说明了每种部署方式如何让该目录可写，以及如何让它持久保存。
 
 `metadata_store` 控制向量存储和已上传文件元数据的注册表。本地或类生产堆栈若需重启安全，请使用 `postgres`；CLI 本地运行时在设置 `metadata_store: postgres` 时会配置 Postgres 并填充 `metadata_postgres` 连接默认值。仅对短暂的本地实验使用 `memory`，因为存储和文件元数据会在路由器重启后丢失。
 
-使用来自[模型运行时](../../model-runtime/guides/embeddings)的嵌入（包括 Vela Embedding）时，每个新向量存储都会记录创建向量所用的表示身份：
+使用来自[模型运行时](../../model-runtime/guides/embeddings.md)的嵌入（包括 Vela Embedding）时，每个新向量存储都会记录创建向量所用的表示身份：
 
 - **已有的存储**仍然可见，上传的文件也会保留。
 - **不兼容或无身份标记的存储**在搜索或关联文件时返回 `409 EMBEDDING_REINDEX_REQUIRED`。请创建新向量存储，并重新关联原上传文件 ID，以生成兼容的向量。

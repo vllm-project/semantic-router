@@ -4,7 +4,7 @@
 
 Router Learning uses in-process online state on the hot path. Router Replay
 records routing data by default, in a file that
-[survives reloads and restarts](../plugin/router-replay#keep-records-across-restarts); records that keep request text
+[survives reloads and restarts](../plugin/router-replay.md#keep-records-across-restarts); records that keep request text
 need a durable backend to survive them. Request routing does not depend on
 synchronous replay-store reads.
 
@@ -62,7 +62,7 @@ global:
 
 This example uses Postgres for persistence. The default `file` backend keeps
 routing data only, as
-[Router Replay](../plugin/router-replay#keep-records-across-restarts)
+[Router Replay](../plugin/router-replay.md#keep-records-across-restarts)
 describes, and the `memory` backend loses records on configuration reload or
 restart, even when a reload keeps the router process running. Use durable
 storage to keep session traces available in the API and Dashboard while tuning

@@ -20,13 +20,13 @@ the OpenAI-compatible API on its own listeners.
 
 | Existing data plane | Start with | What it owns |
 | --- | --- | --- |
-| Agent Router (formerly Envoy AI Gateway) | [Agent Router](ai-gateway) | Provider translation, provider credentials, rate limits, and Gateway API traffic policy. |
-| agentgateway | [agentgateway](agentgateway) | Gateway API proxy, backend resources, and ExtProc phase policy. |
-| Istio | [Istio Gateway](istio) | Ingress, `HTTPRoute` processing, and the Envoy filter that calls Semantic Router. |
-| Gateway API Inference Extension | [GIE](gateway-api-inference-extension) | `InferencePool` endpoint selection after Semantic Router chooses a model pool. |
+| Agent Router (formerly Envoy AI Gateway) | [Agent Router](./ai-gateway.md) | Provider translation, provider credentials, rate limits, and Gateway API traffic policy. |
+| agentgateway | [agentgateway](./agentgateway.md) | Gateway API proxy, backend resources, and ExtProc phase policy. |
+| Istio | [Istio Gateway](./istio.md) | Ingress, `HTTPRoute` processing, and the Envoy filter that calls Semantic Router. |
+| Gateway API Inference Extension | [GIE](./gateway-api-inference-extension.md) | `InferencePool` endpoint selection after Semantic Router chooses a model pool. |
 
 Agent Router and agentgateway are the
-[AI Gateway](../../overview/semantic-router-overview#protocol-and-deployment-boundaries)
+[AI Gateway](../../overview/semantic-router-overview.md#protocol-and-deployment-boundaries)
 examples in this table. LiteLLM is also an AI Gateway, but this project does not
 have a LiteLLM guide.
 
@@ -52,7 +52,7 @@ plugin must enforce the intended action.
 
 Start with the processing mode required by the selected integration. Change it
 only when request size or immediate streamed responses require it. See
-[Streamed ExtProc](streamed-extproc) for body buffering, mode override, and
+[Streamed ExtProc](./streamed-extproc.md) for body buffering, mode override, and
 streaming constraints.
 
 ## Verify before production
@@ -63,5 +63,5 @@ streaming constraints.
 - confirm the gateway resolved the selected backend; and
 - test credentials, request limits, streaming, and failure behavior.
 
-[Test a Kubernetes Gateway Deployment](gateway-testing) provides a common
+[Test a Kubernetes Gateway Deployment](./gateway-testing.md) provides a common
 checklist without assuming cluster-assigned addresses.

@@ -182,7 +182,7 @@ true`.
 `algorithm.on_error`, beside the type, decides what a failed call does: `skip`
 (the default) continues with the responses that succeeded, `fail` ends the run.
 Like every executor, ReMoM also reads `algorithm.budget`; see
-[Executors](../overview#executors).
+[Executors](../overview.md#executors).
 
 Each round shares request-derived and intermediate text with its assigned
 models, and the synthesis model receives the collected results. Bound breadth,

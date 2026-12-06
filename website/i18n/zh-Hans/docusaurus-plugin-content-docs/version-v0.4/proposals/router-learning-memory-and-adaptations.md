@@ -110,8 +110,8 @@ matched decision and base selector
 
 ## 参考资料 {#references}
 
-- [路由学习概览](../tutorials/learning/overview)
-- [适配](../tutorials/learning/adaptations)
-- [保护](../tutorials/learning/protection)
-- [决策级控制](../tutorials/learning/decision-adaptations)
-- [记忆与回放](../tutorials/learning/memory-and-replay)
+- [路由学习概览](../tutorials/learning/overview.md)
+- [适配](../tutorials/learning/adaptations.md)
+- [保护](../tutorials/learning/protection.md)
+- [决策级控制](../tutorials/learning/decision-adaptations.md)
+- [记忆与回放](../tutorials/learning/memory-and-replay.md)

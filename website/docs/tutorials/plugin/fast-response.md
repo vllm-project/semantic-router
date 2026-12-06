@@ -67,5 +67,5 @@ plugins:
   and status `400`.
 
 No model is called either way. A decision's conditions say what to block, for
-example an [`agent`](../signal/heuristic/agent#block-a-request) rule with a
+example an [`agent`](../signal/heuristic/agent.md#block-a-request) rule with a
 `pii` rule, or a `safety` rule.

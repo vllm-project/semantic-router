@@ -15,10 +15,10 @@ Semantic Router 可以运行在多种基于 Envoy 的 Kubernetes 网关后面。
 
 | 现有数据面 | 从此开始 | 它负责什么 |
 | --- | --- | --- |
-| Envoy AI Gateway | [Envoy AI Gateway](ai-gateway) | 提供商转换、提供商凭证、速率限制和 Gateway API 流量策略。 |
-| agentgateway | [agentgateway](agentgateway) | Gateway API 代理、后端资源和 ExtProc 阶段策略。 |
-| Istio | [Istio Gateway](istio) | Ingress、`HTTPRoute` 处理，以及调用 Semantic Router 的 Envoy 过滤器。 |
-| Gateway API Inference Extension | [GIE](gateway-api-inference-extension) | Semantic Router 选择模型池之后的 `InferencePool` 端点选择。 |
+| Envoy AI Gateway | [Envoy AI Gateway](./ai-gateway.md) | 提供商转换、提供商凭证、速率限制和 Gateway API 流量策略。 |
+| agentgateway | [agentgateway](./agentgateway.md) | Gateway API 代理、后端资源和 ExtProc 阶段策略。 |
+| Istio | [Istio Gateway](./istio.md) | Ingress、`HTTPRoute` 处理，以及调用 Semantic Router 的 Envoy 过滤器。 |
+| Gateway API Inference Extension | [GIE](./gateway-api-inference-extension.md) | Semantic Router 选择模型池之后的 `InferencePool` 端点选择。 |
 
 使用平台已经运维的网关。不要仅为获得语义路由而安装第二个网关，除非你已经比较过所有权、安全策略和升级要求。
 
@@ -35,7 +35,7 @@ Semantic Router 可以运行在多种基于 Envoy 的 Kubernetes 网关后面。
 
 ## 请求缓冲与流式
 
-从所选集成要求的处理模式开始。仅在请求大小或立即流式响应需要时才更改。body 缓冲、模式覆盖和流式约束见 [Streamed ExtProc](streamed-extproc)。
+从所选集成要求的处理模式开始。仅在请求大小或立即流式响应需要时才更改。body 缓冲、模式覆盖和流式约束见 [Streamed ExtProc](./streamed-extproc.md)。
 
 ## 生产前验证
 
@@ -45,4 +45,4 @@ Semantic Router 可以运行在多种基于 Envoy 的 Kubernetes 网关后面。
 - 确认网关解析了所选后端；以及
 - 测试凭证、请求限制、流式和失败行为。
 
-[测试 Kubernetes Gateway 部署](gateway-testing) 提供通用清单，不假定集群分配的地址。
+[测试 Kubernetes Gateway 部署](./gateway-testing.md) 提供通用清单，不假定集群分配的地址。

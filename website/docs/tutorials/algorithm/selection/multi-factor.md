@@ -41,7 +41,7 @@ auditable decision policy.
 Use `multi_factor` when a decision has at least two candidate models and must
 optimize a quality/latency/cost/load trade-off. Use `static` when order alone is
 the policy. When latency is the only selection signal, weight `multi_factor` on
-latency alone, as [Latency-Aware Selection](./latency-aware) shows.
+latency alone, as [Latency-Aware Selection](./latency-aware.md) shows.
 
 ## Configuration
 
@@ -172,8 +172,8 @@ quality:
 - Selection diagnostics report the chosen intelligence score and coverage, or
   mark intelligence evidence unavailable; missing evidence is not shown as zero.
 
-See [Open Intelligence Index](../../../benchmarking/open-intelligence-index) for
-the built-in hierarchy and [Custom evaluations](../../../benchmarking/custom-evaluations)
+See [Open Intelligence Index](../../../benchmarking/open-intelligence-index.md) for
+the built-in hierarchy and [Custom evaluations](../../../benchmarking/custom-evaluations.md)
 for operator-defined evidence.
 
 ## Cost and SLOs
@@ -187,7 +187,7 @@ for operator-defined evidence.
 The same request mix feeds the cost factor, `max_cost_per_1m` and the
 `cheapest` fallback. A candidate without rates has no cost for any of them,
 but a Model without `pricing` may carry its catalog
-[list price](../../../installation/catalog-backed-models#list-prices), which
+[list price](../../../installation/catalog-backed-models.md#list-prices), which
 they read like any other rates.
 
 ```yaml
@@ -225,7 +225,7 @@ candidate that served the session's earlier turns:
 
 `estimates` asks the decision model, for each candidate within the SLO
 ceilings, how likely it is to answer the request and how long its answer will
-be. It follows [CONCUR strategy routing](../../../proposals/concur-strategy-routing).
+be. It follows [CONCUR strategy routing](../../../proposals/concur-strategy-routing.md).
 
 - **`observe`**: the estimates are recorded, and the selection, its scores and
   its objective stages are unchanged.

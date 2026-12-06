@@ -11,7 +11,7 @@ description: 经 Envoy 暴露的数据面 HTTP 接口与前后端路由行为说
 
 Router 是通常通过 Envoy 暴露的数据面 HTTP 接口。
 
-健康检查、配置与发现等控制面端点见 [Router Apiserver API](./apiserver)。
+健康检查、配置与发现等控制面端点见 [Router Apiserver API](./apiserver.md)。
 
 ## 入口
 

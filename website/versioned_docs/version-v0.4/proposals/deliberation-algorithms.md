@@ -81,7 +81,7 @@ composition, and raw outputs so the result can be reproduced.
 
 ## References
 
-- [Current Fusion guide](../tutorials/algorithm/looper/fusion)
-- [TruthLens proposal](./hallucination-mitigation-milestone)
+- [Current Fusion guide](../tutorials/algorithm/looper/fusion.md)
+- [TruthLens proposal](./hallucination-mitigation-milestone.md)
 - [SelfCheckGPT](https://arxiv.org/abs/2303.08896)
 - [Multiagent debate](https://arxiv.org/abs/2305.14325)

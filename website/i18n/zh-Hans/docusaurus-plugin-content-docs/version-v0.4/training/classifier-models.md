@@ -24,7 +24,7 @@ Vela 分类器将请求转换为路由信号。当应用需要更好地覆盖某
 | FactCheck | `FACT_CHECK_NEEDED`、`NO_FACT_CHECK_NEEDED` | 选择答案核查路径 |
 | PII | 17 类实体的 token 标签 | 定位需要脱敏的个人信息 |
 
-内容风险检测见 [Safety 和 Hazard](./mmbert-safety-classifier)。Guard 负责提示词攻击，普通有害内容由 Safety 处理。
+内容风险检测见 [Safety 和 Hazard](./mmbert-safety-classifier.md)。Guard 负责提示词攻击，普通有害内容由 Safety 处理。
 
 ### Domain {#domain}
 

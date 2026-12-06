@@ -211,7 +211,7 @@ kubectl apply -f config/samples/vllm_v1alpha1_semanticrouter.yaml
 - ✅ 集成监控和可观测性
 - ✅ 生命周期管理和升级
 
-详情请参阅 **[Kubernetes Operator 指南](k8s/operator)**。
+详情请参阅 **[Kubernetes Operator 指南](./k8s/operator.md)**。
 
 ### 其他 Kubernetes 部署选项
 

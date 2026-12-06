@@ -124,7 +124,7 @@ Router 让这些选择变得明确：
 | --- | --- | --- |
 | **能力路由** | 在比较成本或延迟之前，排除无法处理请求模态、上下文、工具或语言的模型。 | 候选要求、`input_modality`、`context` |
 | **专项路由** | 把代码、数学、研究或领域工作发往合适的模型池。 | `domain`、`systemone`、`keyword` 信号 |
-| **基于目标的虚拟模型** | 为均衡、快速、经济、精度优先或私有的行为提供稳定的公开名字。 | 入口、[MoM V1](mom-model-family#mom-v1) |
+| **基于目标的虚拟模型** | 为均衡、快速、经济、精度优先或私有的行为提供稳定的公开名字。 | 入口、[MoM V1](./mom-model-family.md#mom-v1) |
 | **有界的恢复与编排** | 在置信度低时升级、比较回答或运行工作流，只用在额外调用划算的地方。 | `escalate`、`fusion`、`remom`、`workflows` |
 | **策略优先路由** | 在任何优化器对候选排序之前，先应用授权、位置、数据处理和能力规则。 | `authz` 信号、决策 |
 
@@ -139,5 +139,5 @@ Router 让这些选择变得明确：
 
 ## 下一步 {#next}
 
-- [路由流水线](signal-driven-decisions)：各策略层如何配合。
+- [路由流水线](./signal-driven-decisions.md)：各策略层如何配合。
 - [配方 Model Card](https://github.com/vllm-project/semantic-router/tree/main/config/recipes)：完整示例。

@@ -8,7 +8,7 @@ choose a different address or port under `listeners`.
 
 Use the data plane for inference. Use the management API, normally bound to
 `127.0.0.1:8080`, for health checks, configuration, diagnostics, and replay
-queries. See [Router management API](./apiserver).
+queries. See [Router management API](./apiserver.md).
 
 ## Supported inference paths
 
@@ -161,7 +161,7 @@ reads, return `404`.
 Every `POST` path above requires a JSON request body. A request with an empty
 body returns `400` from the Router and is never forwarded to a backend.
 
-See [Protocol Compatibility](../installation/protocol-compatibility) for the
+See [Protocol Compatibility](../installation/protocol-compatibility.md) for the
 client-to-backend translation matrix, backend `api_format` values, and
 field-level portability boundaries.
 
@@ -223,7 +223,7 @@ whether it streams or not and whatever format the backend speaks. A stream
 whose backend names no model in its first event keeps the logical name. A
 reply the Router composes itself, from a Looper algorithm or its own refusal,
 names the logical model, the name `x-vsr-selected-model` reports. See
-[VSR routing headers](../api/headers) for the stable
+[VSR routing headers](./headers.md) for the stable
 observability contract.
 
 The model names accepted by the Router come from canonical provider entries.
@@ -282,7 +282,7 @@ extensions are rejected when the target protocol cannot represent them.
 `logit_bias`, which maps token IDs to a bias from -100 to 100, reaches Chat
 backends the same way and is rejected for Responses and Messages backends. A
 vLLM backend that runs speculative decoding rejects `min_p` and `logit_bias`;
-[list them in the model's `unsupported_capabilities`](../installation/protocol-compatibility#sampling-controls-a-backend-rejects)
+[list them in the model's `unsupported_capabilities`](../installation/protocol-compatibility.md#sampling-controls-a-backend-rejects)
 to send that model requests without them.
 
 ### Responses API
@@ -333,7 +333,7 @@ curl -sS http://localhost:8899/v1/images/generations \
 
 The Router routes an Images API request on its prompt, like any text request.
 The request must reach a decision whose
-[output contract](../tutorials/decision/output) is an image, such as
+[output contract](../tutorials/decision/output.md) is an image, such as
 `output: {kind: image, action: generate}`. That decision's model generates the
 image, whether it answers on the Images API (`api_format: images`) or on the
 Responses API with the hosted `image_generation` operation, and the client
@@ -354,7 +354,7 @@ Anthropic Messages request that reaches an image decision gets `400`
 API call generates one image, so `n` above 1 needs a decision with a model on
 the Images API; a decision whose models are all on the Responses API answers it
 with `400` `unsupported_capability` before any model is called, unless its
-[`request_params`](../tutorials/plugin/request-params) `max_n` caps `n` to 1
+[`request_params`](../tutorials/plugin/request-params.md) `max_n` caps `n` to 1
 or its `blocked_params` removes `n`.
 
 ### Speech API
@@ -512,11 +512,11 @@ decision, or request content:
 | Code | Status | `error.type` | Meaning |
 | --- | --- | --- | --- |
 | `model_not_found` | 404 | `invalid_request_error` | The request names a model this Router does not serve on any listener: no entrypoint name, provider model or LoRA adapter. The message is OpenAI's, ``The model `x` does not exist or you do not have access to it.``, which OpenAI SDKs read as an unknown model. Anthropic Messages clients get `not_found_error`. |
-| `model_not_allowed` | 403 | `permission_error` | The listener's [model allow-list](../installation/gateway-modes#model-allow-list) leaves out a model the Router serves on other listeners. The message names the model. |
+| `model_not_allowed` | 403 | `permission_error` | The listener's [model allow-list](../installation/gateway-modes.md#model-allow-list) leaves out a model the Router serves on other listeners. The message names the model. |
 | `no_route` | 400 | `invalid_request_error` | No decision matched, and no default model applies. A recipe entrypoint falls back to `providers.defaults.model` when it is configured. Looper entrypoints follow the same recipe rules; their names do not select an algorithm. |
-| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. See [the context window check](../installation/model-configuration#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
+| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. See [the context window check](../installation/model-configuration.md#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
 | `max_output_tokens_exceeded` | 400 | `invalid_request_error` | The requested output exceeds the configured model limit. See [request budget errors](#request-budget-errors). |
-| `overloaded` | 429 | `rate_limit_error` | The request's guard could not be read because its decision model was overloaded, and `global.model_catalog.on_signal_overload` is `retry`. Either only rules that failed closed on it refuse the request, or a rule it could not read would refuse it, even one that fails open. Anthropic Messages clients get `529` with `overloaded_error`. The response carries `Retry-After` and `x-vsr-warnings: guard_overloaded`. See [when the decision model is overloaded](../system-one/deploy/performance#when-the-decision-model-is-overloaded). |
+| `overloaded` | 429 | `rate_limit_error` | The request's guard could not be read because its decision model was overloaded, and `global.model_catalog.on_signal_overload` is `retry`. Either only rules that failed closed on it refuse the request, or a rule it could not read would refuse it, even one that fails open. Anthropic Messages clients get `529` with `overloaded_error`. The response carries `Retry-After` and `x-vsr-warnings: guard_overloaded`. See [when the decision model is overloaded](../system-one/deploy/performance.md#when-the-decision-model-is-overloaded). |
 | `decision_unresolved` | 503 | `server_error` | A decision could not be evaluated because a signal it needs was unavailable, and its `rules.on_unknown` is `fail_request`. The `on_unknown` member of `x-vsr-trace` names the decision. |
 | `no_eligible_model` | 503 | `server_error` | The selection policy rejected every candidate model of the matched decision. |
 | `image_route_required` | 400 | `invalid_request_error` | An [Images API](#images-api) request reached no decision whose output is an image. |
@@ -605,7 +605,7 @@ change routing merely because a record is read.
 
 Without a `router_replay` plugin, Replay records each request's routing data,
 and no request or response text, in the `file` store, which
-[keeps records across restarts](../tutorials/plugin/router-replay#keep-records-across-restarts). A `router_replay`
+[keeps records across restarts](../tutorials/plugin/router-replay.md#keep-records-across-restarts). A `router_replay`
 plugin in `global.plugins` replaces that default, and `enabled: false` turns
 Replay off:
 
@@ -640,8 +640,8 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 
 The runs list takes the list's filters, `limit` and `offset`; a run reads every
 recipe of its session. See
-[Agent runs](../tutorials/plugin/router-replay#agent-runs) for both responses
-and [Model labels](../tutorials/plugin/router-replay#model-labels) for the
+[Agent runs](../tutorials/plugin/router-replay.md#agent-runs) for both responses
+and [Model labels](../tutorials/plugin/router-replay.md#model-labels) for the
 labels.
 
 List and aggregate requests accept filters such as `recipe`, `decision`,
@@ -653,18 +653,18 @@ subagent calls it started. `has_session=true` keeps the records that belong to
 a session, the ones the runs list folds into agent runs, so totals can cover
 exactly what a sessions view lists. `since` keeps the records at or after an RFC 3339
 timestamp, such as `2026-11-15T15:00:00Z` (send an offset's `+` as `%2B`), so
-the list and the aggregate cover one window; [`vllm-sr usage`](../tutorials/plugin/router-replay#usage-in-the-terminal)
+the list and the aggregate cover one window; [`vllm-sr usage`](../tutorials/plugin/router-replay.md#usage-in-the-terminal)
 reads both that way. Pagination uses `limit`
 and `offset`; `limit` is capped at 100. `showDetails=true` requests large body
 fields, so use it only when those fields are needed. See
-[Agent approval reviews](../tutorials/plugin/router-replay#agent-approval-reviews)
+[Agent approval reviews](../tutorials/plugin/router-replay.md#agent-approval-reviews)
 for the review record and the aggregate's `reviews` summary.
 
 `harness` keeps the records sent by the harnesses it lists, comma-separated:
 `claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, and `api_client` for
 the requests no harness sent, such as a script calling the API directly; a
 record's harness is its `agent.harness`, described in
-[Agent runs](../tutorials/plugin/router-replay#agent-runs). The list response
+[Agent runs](../tutorials/plugin/router-replay.md#agent-runs). The list response
 carries `harness_counts`, the records every other filter selects counted by
 harness, such as `{"api_client": 51234, "claude_code": 1820, "codex": 977}`,
 so a page of one harness's records still shows how many each harness sent.
@@ -700,7 +700,7 @@ explicit conversation identity is available. Messages are grouped by conversatio
 and turn, so separate conversations in one session can each start at turn zero.
 The Dashboard's **Requests** page shows their boundaries and complete IDs. Records and trajectory routes
 also carry a Codex request's `turn_id` and `parent_turn_id`; see
-[Agent turns](../tutorials/plugin/router-replay#agent-turns).
+[Agent turns](../tutorials/plugin/router-replay.md#agent-turns).
 
 The Dashboard's **Requests** page shows these routes alongside recorded signals, projections,
 candidate scores, and session-switch reasons. In `observe` mode, candidate and
@@ -991,7 +991,7 @@ asked to omit.
 | `request_budget_exceeded` | The request does not fit the [request budget](#request-budget-errors) of any candidate. |
 | `budget_exceeded`, `budget_unpriced` | A [spend budget](../tutorials/global/api-and-observability.md#spend-budgets) refused the call before it was sent. |
 | `request_processing_failed` | The Router failed after routing. It answered with its own `5xx`, such as for a failed RAG retrieval, context compression that fails closed, a cached answer it cannot serve, a fast response it cannot encode, or a failed context recovery follow-up, or the request failed with an internal error. In standalone mode the record of such an error keeps the gateway's `500`. Behind Envoy, the ext_proc filter's `failure_mode_allow` decides what the client gets, so the record has no status. |
-| `upstream_invalid_response` | The Router cannot read or pass on the upstream answer, such as a cut body or one with no output whose stop does not explain it (an answer that ended its turn with nothing to say is an empty completion; see [Empty answers](../installation/protocol-compatibility#empty-answers)), and answers `502` in place of the upstream's `200`, also to a streaming client whose backend answered with one body instead of a stream. In standalone mode that includes a body the backend closes before its declared length; behind Envoy, Envoy answers such a body with its own `502` before the Router reads it, so that record ends `aborted`. A held stream it read to its end but could not rebuild an answer from ends this way too, under its `200`. |
+| `upstream_invalid_response` | The Router cannot read or pass on the upstream answer, such as a cut body or one with no output whose stop does not explain it (an answer that ended its turn with nothing to say is an empty completion; see [Empty answers](../installation/protocol-compatibility.md#empty-answers)), and answers `502` in place of the upstream's `200`, also to a streaming client whose backend answered with one body instead of a stream. In standalone mode that includes a body the backend closes before its declared length; behind Envoy, Envoy answers such a body with its own `502` before the Router reads it, so that record ends `aborted`. A held stream it read to its end but could not rebuild an answer from ends this way too, under its `200`. |
 | `upstream_error_response` | The upstream answered with an error status, or its stream carried an error event, which keeps the `200` the stream began with. A fallback chain that ends without a success keeps the answer of its last attempt, in both modes. |
 | `upstream_<failure>` | No backend answered: in standalone mode, the gateway's `503` or `504` local reply, such as `upstream_connect_failure` or `upstream_reset`, once the fallback chain has tried its candidates, and, in both modes, a fallback chain whose last candidate, which the Router calls itself, did not answer. In standalone mode a buffered answer that a timeout stops partway ends `upstream_timeout` with the Router's `504`. Behind Envoy no candidate follows a first attempt that got no answer: the client gets Envoy's local reply, which the Router never sees, and the record ends `aborted` with `stream_ended_before_terminal_response` and no status, as for a client that left before the answer began. |
 

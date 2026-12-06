@@ -227,6 +227,6 @@ plugins_applied:
 
 ## 下一步
 
-- [什么是信号驱动决策？](signal-driven-decisions) — 深入决策引擎
-- [配置指南](../installation/configuration) — 搭建自己的集体智能系统
-- [信号教程](../tutorials/signal/overview) — 学习配置信号与决策
+- [什么是信号驱动决策？](./signal-driven-decisions.md) — 深入决策引擎
+- [配置指南](../installation/configuration.md) — 搭建自己的集体智能系统
+- [信号教程](../tutorials/signal/overview.md) — 学习配置信号与决策

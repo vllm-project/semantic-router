@@ -5,7 +5,7 @@ inspection, model diagnostics, storage, and observability. It listens on port `8
 by default and the local stack binds it to `127.0.0.1`.
 
 For model traffic, use the configured Envoy listener described in
-[Router API](./router).
+[Router API](./router.md).
 
 ## Start with the live schema
 
@@ -31,7 +31,7 @@ curl -sS 'http://localhost:8080/openapi.json?path=/api/v1/config&method=PATCH'
 
 Agents should call these Router endpoints directly; the Dashboard is not part
 of the discovery path. The Website also renders the generated contract in the
-[searchable OpenAPI reference](./openapi).
+[searchable OpenAPI reference](./openapi.mdx).
 
 ## Resource boundaries
 
@@ -439,7 +439,7 @@ important traffic.
 ## Inspect replay and submit outcomes
 
 Router Replay is management-only. Its query endpoints and redaction model are
-described in [Router API](./router#router-replay).
+described in [Router API](./router.md#router-replay).
 
 Router Learning can ingest an outcome linked to an owned replay record:
 

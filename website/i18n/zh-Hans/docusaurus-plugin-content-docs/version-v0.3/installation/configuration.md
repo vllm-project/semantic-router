@@ -19,7 +19,7 @@ routing:
 global:
 ```
 
-背景说明见 [统一配置契约 v0.3](../proposals/unified-config-contract-v0-3)。本页为**如何实际使用该契约**的操作指南。
+背景说明见 [统一配置契约 v0.3](../proposals/unified-config-contract-v0-3.md)。本页为**如何实际使用该契约**的操作指南。
 
 ## Canonical 契约
 
@@ -234,7 +234,7 @@ global:
 - `Config -> Decisions` 可用条件类型 `projection` 引用映射输出
 - `DSL -> Visual` 直接管理 `PROJECTION partition`、`PROJECTION score`、`PROJECTION mapping` 实体
 
-专题教程见 [Projections](../tutorials/projection/overview)。端到端维护示例：
+专题教程见 [Projections](../tutorials/projection/overview.md)。端到端维护示例：
 
 - [`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml)
 - [`config/recipes/balance/recipe.dsl`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/recipe.dsl)
@@ -316,7 +316,7 @@ Operator 保持相同逻辑契约，但包在 CRD 内：
 
 `spec.vllmEndpoints` 仍是 Kubernetes 原生后端发现适配器。控制器在渲染路由器配置时，将该数据投影到 canonical `providers.models[].backend_refs[]` 与 `routing.modelCards`（含声明的 `loras`）。
 
-详见 [Kubernetes Operator](./k8s/operator)。
+详见 [Kubernetes Operator](installation/k8s/operator.md)。
 
 ### DSL
 

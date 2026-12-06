@@ -62,11 +62,11 @@ Use the case-shape catalog below in the same order as the fragment tree:
 
 | Decision shape | Fragment example | Best for | Tutorial |
 |----------------|------------------|----------|----------|
-| `single` | `config/fragments/decision/single/domain-business.yaml` | one decisive signal | [Single Condition](./single) |
-| `and` | `config/fragments/decision/and/urgent-business.yaml` | multiple required signals | [AND Decisions](./and) |
-| `or` | `config/fragments/decision/or/business-or-law.yaml` | shared route across alternatives | [OR Decisions](./or) |
-| `not` | `config/fragments/decision/not/exclude-jailbreak.yaml` | explicit exclusion or safety guard | [NOT Decisions](./not) |
-| `composite` | `config/fragments/decision/composite/priority-safe-escalation.yaml` | nested real-world policies | [Composite Decisions](./composite) |
-| `retention` | `routing.decisions[].emits[]` | post-decision cache/session side effects | [Retention Directives](./retention) |
+| `single` | `config/fragments/decision/single/domain-business.yaml` | one decisive signal | [Single Condition](./single.md) |
+| `and` | `config/fragments/decision/and/urgent-business.yaml` | multiple required signals | [AND Decisions](./and.md) |
+| `or` | `config/fragments/decision/or/business-or-law.yaml` | shared route across alternatives | [OR Decisions](./or.md) |
+| `not` | `config/fragments/decision/not/exclude-jailbreak.yaml` | explicit exclusion or safety guard | [NOT Decisions](./not.md) |
+| `composite` | `config/fragments/decision/composite/priority-safe-escalation.yaml` | nested real-world policies | [Composite Decisions](./composite.md) |
+| `retention` | `routing.decisions[].emits[]` | post-decision cache/session side effects | [Retention Directives](./retention.md) |
 
-Add [Algorithm](../algorithm/overview) when `modelRefs` contains more than one candidate, and add [Plugin](../plugin/overview) when the route needs post-selection behavior.
+Add [Algorithm](../algorithm/overview.md) when `modelRefs` contains more than one candidate, and add [Plugin](../plugin/overview.md) when the route needs post-selection behavior.

@@ -13,9 +13,9 @@ rules that keep the stacks from drifting into incompatible variants.
 
 - **How to run each stack:** the installation guides.
 - **Which stacks the project maintains,** and the evidence behind each claim:
-  [Deployment Support](support-matrix).
+  [Deployment Support](installation/support-matrix.md).
 - **How the serving path composes** (frontend, decision engine and model
-  runtime): [Component Architecture](../overview/component-architecture).
+  runtime): [Component Architecture](overview/component-architecture.md).
 
 ## Components and responsibilities
 
@@ -40,7 +40,7 @@ Two boundary rules follow from this table:
 - No deployment surface creates a second configuration schema. Helm values,
   the `SemanticRouter` spec, and the Dashboard are producers of — or views
   onto — the one canonical document defined by the
-  [Configuration Contract](configuration-contract).
+  [Configuration Contract](installation/configuration-contract.md).
 
 ## One canonical configuration, one source of truth per Router
 
@@ -64,13 +64,13 @@ CRs — is not supported. Choose the source when you choose the stack.
 Configuration references are environment-neutral: backends are named
 through canonical provider `backend_refs`, credentials are referenced
 (Secret names, environment-provided values) rather than embedded per
-environment, and [Backend Target Compatibility](backend-target-compatibility)
+environment, and [Backend Target Compatibility](installation/backend-target-compatibility.md)
 defines which target forms every producer must preserve.
 
 ## Supported topologies
 
 Topology is two independent choices, covered in
-[Gateway Modes](gateway-modes) and [Choose a Deployment](deployment-options):
+[Gateway Modes](installation/gateway-modes.md) and [Choose a Deployment](installation/deployment-options.md):
 
 - **Traffic entry:** `standalone`, where the Router serves the
   OpenAI-compatible API on its own listeners, or `extproc`, where an
@@ -80,7 +80,7 @@ Topology is two independent choices, covered in
   Helm chart or the Operator. OpenShift is the Operator path with
   platform-specific defaults and optional Route creation; the shipped
   OpenShift manifests remain an experimental example in the
-  [support matrix](support-matrix), not a separate topology.
+  [support matrix](installation/support-matrix.md), not a separate topology.
 
 Hardware never creates a topology. CPU, NVIDIA, and AMD support are
 profiles overlaid on these stacks; see
@@ -123,7 +123,7 @@ routing configuration it activates.
 - **Neither family translates the other,** and neither may silently drop
   fields the other produces. A target form with no handling path is
   documented as unsupported in
-  [Backend Target Compatibility](backend-target-compatibility) instead of
+  [Backend Target Compatibility](installation/backend-target-compatibility.md) instead of
   being lost.
 
 ## API versioning, compatibility, and deprecation
@@ -145,7 +145,7 @@ routing configuration it activates.
 - **Configuration versioning is separate.** The canonical document
   version (`v0.5`) evolves on its own cadence; its compatibility,
   migration, and retired-field rules are defined in the
-  [Configuration Contract](configuration-contract#add-or-change-a-field).
+  [Configuration Contract](installation/configuration-contract.md#add-or-change-a-field).
   A CRD version and a configuration version never substitute for each
   other.
 - **Management API.** The Router's management surface is versioned in
@@ -154,7 +154,7 @@ routing configuration it activates.
   contract rather than to a deployment stack.
 - **One release set.** Support covers artifacts taken from a single
   release — CLI, chart, CRDs, controller, and images together — as
-  stated in [Deployment Support](support-matrix#use-one-tested-version-set).
+  stated in [Deployment Support](installation/support-matrix.md#use-one-tested-version-set).
   Mixing versions across a stack is outside the maintained contract.
 - **Deprecation.** A deployment asset becomes **Deprecated** only with a
   documented replacement or removal path recorded in the support
@@ -173,8 +173,8 @@ The lifecycle terms mean the same thing on every maintained stack:
 | Rollback | Returns to the last known-good release set or configuration generation, using the stack's recorded state (`helm rollback`, the prior `SemanticRouter` spec, or the CLI's saved configuration) |
 | Recovery | A restarted Router or controller resumes from its source of truth (file, ConfigMap, CR spec, or pool/route pair) without manual reconstruction |
 
-The per-stack procedures live in [Upgrade and Rollback](upgrade-rollback)
-and [Operate an Operator Deployment](k8s/operator-operations). Mapping each
+The per-stack procedures live in [Upgrade and Rollback](installation/upgrade-rollback.md)
+and [Operate an Operator Deployment](installation/k8s/operator-operations.md). Mapping each
 maintained stack to reproducible install, upgrade, drain, rollback, and
 recovery evidence is tracked in
 [issue #3191](https://github.com/vllm-project/semantic-router/issues/3191);
@@ -189,14 +189,14 @@ fork it. A hardware profile may change image selection, device exposure,
 and Router-side model placement, but it must not change configuration
 semantics, CRD shapes, or lifecycle behavior. Profiles that cannot meet
 that rule stay experimental in the
-[support matrix](support-matrix#hardware-overlays) — currently the AMD AI
+[support matrix](installation/support-matrix.md#hardware-overlays) — currently the AMD AI
 PC/NPU and NVIDIA DGX Spark profiles — until they qualify against the same
 contract as the maintained stacks.
 
 ## Classification and review
 
 Every deployment asset carries exactly one classification, recorded in
-[Deployment Support](support-matrix): maintained reference stack, supported
+[Deployment Support](installation/support-matrix.md): maintained reference stack, supported
 integration, experimental example or deprecated. Repository validation
 (`tools/ci/check_deployment_support_matrix.py`) fails when a deployment
 surface is unclassified.

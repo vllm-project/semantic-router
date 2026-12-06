@@ -11,7 +11,7 @@ how to improve one using real Preview requests, routed responses, and session
 traces.
 
 Start with a running deployment and reachable model endpoints. Follow the
-[agent installation guide](../installation/agent) to set up a new deployment.
+[agent installation guide](../installation/agent.md) to set up a new deployment.
 Use the management origin for configuration and Preview, and the inference
 origin for real model requests.
 
@@ -151,7 +151,7 @@ completion budget that fits the actual input and leaves room for the final
 answer. When the request omits a limit, a configured
 `request_params.default_max_tokens` supplies the decision default; otherwise
 the backend default applies. For supported vLLM deployments,
-[`default_max_tokens: auto`](../installation/configuration#recipe-wide-candidate-and-replay-policies)
+[`default_max_tokens: auto`](../installation/configuration.md#recipe-wide-candidate-and-replay-policies)
 uses each model's remaining native capacity. Keep the selector's output cost
 forecast separate from this capacity and report the effective deployment limits.
 
@@ -166,20 +166,20 @@ stage actually ran.
 
 ## Test retrieval, risk handling, and agent continuity
 
-**Retrieval.** Attach [RAG and neural reranking](../tutorials/plugin/rag#neural-reranking)
+**Retrieval.** Attach [RAG and neural reranking](../tutorials/plugin/rag.md#neural-reranking)
 to a path with a real knowledge base. Retrieve a wider candidate set and use
 `rag.rerank` to retain the most relevant documents. Check document identities,
 retrieval coverage, ranking, grounded answers, and added latency. Preview selects
 the plugin; a routed request executes it. Start with a single-model path before
 adding retrieval to every stage of a multi-model workflow.
 
-**Risk handling.** [Guard](../tutorials/signal/learned/jailbreak) detects prompt
-attacks; [Safety and Hazard](../tutorials/signal/learned/safety) identify content
+**Risk handling.** [Guard](../tutorials/signal/learned/jailbreak.md) detects prompt
+attacks; [Safety and Hazard](../tutorials/signal/learned/safety.md) identify content
 risks and categories. Test harmful facilitation against help-seeking and benign
 analysis before choosing refusal rules. PII can select a restricted model pool;
 it does not redact content or establish a provider's retention policy.
 
-**Agent continuity.** Use [Router Learning protection](../tutorials/learning/protection)
+**Agent continuity.** Use [Router Learning protection](../tutorials/learning/protection.md)
 with stable session and conversation identities. Test a full tool cycle,
 continuation, explicit correction, backend failure, decision change, and a new
 conversation. Compare `apply`, `observe`, and `bypass`: an observed recommendation
@@ -207,7 +207,7 @@ language, input length, use case, and session stage. Keep the candidate when it
 improves the chosen outcome without violating the quality floor or hard
 constraints; otherwise restore the baseline and preserve the evidence.
 
-Use [sr-bench 1.0](sr-bench) for frozen development/holdout datasets and reusable
+Use [sr-bench 1.0](./sr-bench/index.md) for frozen development/holdout datasets and reusable
 single-model/MoM comparisons. `benchmark preview` records live routing choices;
 `benchmark replay` estimates eligible direct routing changes from saved answers.
 `benchmark run` measures actual model execution, and `benchmark compare` reports

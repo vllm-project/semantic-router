@@ -8,7 +8,7 @@ sidebar_label: Router Embeddings & Hugging Face
 vLLM Semantic Router uses dense embedding models for recall only: they find
 the candidates a feature then uses or judges, and no routing decision reads
 them. Routing questions go to the decision model; see
-[System One](../system-one/overview). Recall is where a domain-adapted
+[System One](system-one/get-started/overview.md). Recall is where a domain-adapted
 embedding model pays off:
 
 1. **Semantic Caching**: recalling the cached requests that may be safe paraphrases of an incoming query. The `same_request` judge then confirms each hit, so a recalled request with a different meaning still gets a fresh generation.
@@ -273,7 +273,7 @@ global:
       default: {deployment: financial-minilm}
 ```
 
-A store indexed with another model keeps its own `embedding: {deployment, dimension}` block, so only stores without one move to the new model. Vectors of different models are never compared: re-index a store after you change the model it embeds with (see [Embeddings](../model-runtime/guides/embeddings)).
+A store indexed with another model keeps its own `embedding: {deployment, dimension}` block, so only stores without one move to the new model. Vectors of different models are never compared: re-index a store after you change the model it embeds with (see [Embeddings](model-runtime/guides/embeddings.md)).
 
 ### 2. Direct Python & PEFT Inference
 

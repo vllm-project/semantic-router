@@ -271,7 +271,7 @@ agentgateway does not support `Streamed` mode; `FullDuplexStreamed` is its
 streaming option. The deployable policy is in
 `deploy/kubernetes/agentgateway/extproc-policy.yaml`, with the matching router
 configuration passed through the Helm command in Step 5. See
-[Streamed ExtProc and immediate responses](./streamed-extproc) for protocol
+[Streamed ExtProc and immediate responses](./streamed-extproc.md) for protocol
 behavior and the verification checklist.
 
 ## Testing the Deployment

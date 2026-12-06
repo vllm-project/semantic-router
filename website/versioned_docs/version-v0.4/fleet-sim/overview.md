@@ -70,10 +70,10 @@ inter-arrival times or per-request route labels. The Python library's
 
 | Goal | Start here |
 | --- | --- |
-| Run a first sizing study | [Getting started](./getting-started) |
-| Work through a planning decision | [Capacity-planning workflows](./use-cases) |
-| Understand equations and simulator behavior | [Simulation model](./sim-algorithms) |
-| Calibrate energy estimates | [Power model](./power-model) |
+| Run a first sizing study | [Getting started](./getting-started.md) |
+| Work through a planning decision | [Capacity-planning workflows](./use-cases.md) |
+| Understand equations and simulator behavior | [Simulation model](./sim-algorithms.md) |
+| Calibrate energy estimates | [Power model](./power-model.md) |
 
-The [research context](./related-work) explains how this planning tool
+The [research context](./related-work.md) explains how this planning tool
 relates to serving engines, high-fidelity simulators, and autoscaling systems.

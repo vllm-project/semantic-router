@@ -24,7 +24,7 @@ gateway 增加：借鉴 Envoy cluster/endpoint 的**上游层**；一等公民�
 执行 looper 算法、不再绕回 Envoy 的**请求图执行器**；以及基于不可变、版本化快照的**配置体系**，支持预热、原子
 切换、drain、历史和回滚。
 
-本提案取代 [独立 HTTP Gateway](./standalone-http-gateway)。那份设计把网关做成单独的实验性二进制；本设计让 Router
+本提案取代 [独立 HTTP Gateway](./standalone-http-gateway.md)。那份设计把网关做成单独的实验性二进制；本设计让 Router
 二进制同时承担两种角色，只保留一份配置文档，并把 standalone 设为默认模式。它对共享引擎、统一响应流水线和
 looper 执行器的分析继续适用。
 
@@ -555,12 +555,12 @@ looper 不再是“绕回 Envoy”的特殊流程，而是在 Router 内部执�
 
 ## 与其他提案的关系
 
-- [独立 HTTP Gateway](./standalone-http-gateway)：被本提案取代。它对共享引擎、单一中立响应流水线和进程内 looper
+- [独立 HTTP Gateway](./standalone-http-gateway.md)：被本提案取代。它对共享引擎、单一中立响应流水线和进程内 looper
   执行器的分析继续适用；单独的二进制、单独的 bootstrap 配置和“仅限实验”的范围不再沿用。
-- [模型执行回退](./model-execution-fallback)：这里的 fallback 链是那条边界的具体落地，每个请求只有一个
+- [模型执行回退](./model-execution-fallback.md)：这里的 fallback 链是那条边界的具体落地，每个请求只有一个
   fallback 权威。
-- [多协议适配器架构](./multi-protocol-adaptor)：两个适配器使用同一套中立编解码。
-- [Router Flow 工作流](./router-flow-workflows)：workflows 成为行为不变的请求图。
-- [统一配置契约 v0.3](./unified-config-contract-v0-3)：规范文档仍是唯一的作者格式，快照由它编译而来。
-- [vLLM Production Stack 集成](./production-stack-integration)：分层关系不变；standalone 模式负责某个逻辑模型的传输
+- [多协议适配器架构](./multi-protocol-adaptor.md)：两个适配器使用同一套中立编解码。
+- [Router Flow 工作流](./router-flow-workflows.md)：workflows 成为行为不变的请求图。
+- [统一配置契约 v0.3](./unified-config-contract-v0-3.md)：规范文档仍是唯一的作者格式，快照由它编译而来。
+- [vLLM Production Stack 集成](./production-stack-integration.md)：分层关系不变；standalone 模式负责某个逻辑模型的传输
   和后端选择，服务平台继续负责副本的生命周期。

@@ -46,7 +46,7 @@ deployment 及其状态：
 curl -s localhost:8080/startup-status
 ```
 
-离线的挂接运行时不会阻塞自定义 `systemone` 问题的准备；当前能力信息就绪且兼容之前，这些问题不可用。它作为决策模型回答的信号、或通过选择头的绑定回答的信号，仍可能需要在启动时读取模型元数据。见[部署就绪规则](./readiness-and-monitoring#when-a-model-is-not-ready)。
+离线的挂接运行时不会阻塞自定义 `systemone` 问题的准备；当前能力信息就绪且兼容之前，这些问题不可用。它作为决策模型回答的信号、或通过选择头的绑定回答的信号，仍可能需要在启动时读取模型元数据。见[部署就绪规则](./readiness-and-monitoring.md#when-a-model-is-not-ready)。
 
 首次启动要下载模型，因此比之后的启动更久。等待在 `VLLM_SRUN_READY_TIMEOUT`（默认 10 分钟）后结束，
 并报告 `did not become ready within 10m0s`；再次启动即可从缓存继续下载，或在路由器的环境中调大该超时。
@@ -212,7 +212,7 @@ global:
 ## 请求比预期慢 {#requests-are-slower-than-expected}
 
 - 对于路由器托管的运行时，对比路由器上较慢 deployment 的 `vsr_model_runtime_server_seconds`（按 `phase`）
-  和 `vsr_model_runtime_transport_seconds`（见[参考](../reference/metrics)）。时间大多在 `forward`
+  和 `vsr_model_runtime_transport_seconds`（见[参考](../reference/metrics.md)）。时间大多在 `forward`
   说明模型本身在该设备上就慢。时间在 `queue` 说明模型已饱和：增加 GPU、改用更小的模型或另起一个进程。
   传输占比大则指向宿主机（CPU 争用、远程 endpoint）。
 - 对于你自己启动的运行时，查看它 `/metrics` 上的 `vllm_srun_request_duration_seconds` 和
@@ -220,7 +220,7 @@ global:
 - 托管 CPU worker 默认使用路由器可用 CPU 预算的一半，向下取整，最少 1 个、最多 16 个线程。
   在 `vllm-sr serve` 启动前设置正整数 `VLLM_SRUN_CPU_THREADS`，即可指定每个 worker 的线程数，上限为完整 CPU 预算。
   用实际输入长度和并发量比较效果：多个模型同时忙碌时，减少线程可能降低争用；有专用核心时，长输入可能受益于更多线程。
-  参见 [CPU 线程](./placement-and-scaling#place-and-scale-replicas)。自行启动并通过 `endpoint` 挂载的运行时使用自己的
+  参见 [CPU 线程](./placement-and-scaling.md#place-and-scale-replicas)。自行启动并通过 `endpoint` 挂载的运行时使用自己的
   `--threads` 设置，同一进程中的模型共享这些线程。
 - 当其他工作占用了部分核心时，CPU 模型会明显变慢，因为每个线程都要等最慢的那个。使用 ROCm GPU
   的进程即使空闲也可能让一个 CPU 核心一直忙碌，同一主机上的 LLM 服务也一样：给 CPU 模型留出专用核心。
@@ -247,4 +247,4 @@ global:
 见[更换 embedding 模型时重新向量化](./migrate.md#re-embed-when-the-embedding-model-changes)。
 
 **模型存放在哪里？** 你自己启动的运行时存放在 Hugging Face 缓存（`HF_HUB_CACHE`）中，
-托管运行时存放在路由器的模型目录下；见[参考](../reference/configuration#router-managed-runtimes)。
+托管运行时存放在路由器的模型目录下；见[参考](../reference/configuration.md#router-managed-runtimes)。

@@ -132,7 +132,7 @@ policy allows. The Router reads the catalog again when it builds the
 configuration it serves, and refuses one it cannot read.
 
 Each selection is recorded in the request's
-[router replay](./router-replay) record: the tools it kept, P(`tool_need`)
+[router replay](./router-replay.md) record: the tools it kept, P(`tool_need`)
 and its outcome. Its judge is counted in `vsr_match_judge_total{feature="tools"}`.
 
 ### Migrating

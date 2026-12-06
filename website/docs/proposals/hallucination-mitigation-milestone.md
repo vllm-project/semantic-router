@@ -104,8 +104,8 @@ routing:
 ```
 
 The proposal does not require one detector architecture or one model vendor. The
-current [`response_guard`](../tutorials/plugin/response-guard) and
-[hallucination signal](../tutorials/signal/application/hallucination) documentation
+current [`response_guard`](../tutorials/plugin/response-guard.md) and
+[hallucination signal](../tutorials/signal/application/hallucination.md) documentation
 remains the source of truth for behavior that is actually implemented.
 
 ## Evaluation
@@ -133,7 +133,7 @@ model versions, prompt templates, and raw evaluation artifacts.
 
 ## References
 
-- [Current response guard guide](../tutorials/plugin/response-guard)
+- [Current response guard guide](../tutorials/plugin/response-guard.md)
 - [LettuceDetect](https://arxiv.org/abs/2502.17125)
 - [SelfCheckGPT](https://arxiv.org/abs/2303.08896)
 - [Self-Refine](https://arxiv.org/abs/2303.17651)

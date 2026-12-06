@@ -27,15 +27,15 @@ Semantic Router 可以在没有外部向量数据库的情况下运行，但若�
 
 ### Valkey
 
-[Valkey 智能体记忆](valkey-memory) 介绍了一种兼容 Redis、带向量搜索的单服务选项。它适用于较小部署，或已经在运维 Valkey 的团队。
+[Valkey 智能体记忆](./valkey-memory.md) 介绍了一种兼容 Redis、带向量搜索的单服务选项。它适用于较小部署，或已经在运维 Valkey 的团队。
 
 ### Qdrant 向量库
 
-[Qdrant](qdrant) 覆盖 Docker 和 Kubernetes 部署以及 Router 绑定。它可以支撑语义缓存、记忆、向量存储和回放配置。
+[Qdrant](./qdrant.md) 覆盖 Docker 和 Kubernetes 部署以及 Router 绑定。它可以支撑语义缓存、记忆、向量存储和回放配置。
 
 ### Milvus 向量库
 
-[Milvus](milvus) 覆盖持久向量存储、Kubernetes 部署、监控、迁移和恢复。它适合较大或共享的向量集合，但比单服务存储有更多运维依赖。
+[Milvus](./milvus.md) 覆盖持久向量存储、Kubernetes 部署、监控、迁移和恢复。它适合较大或共享的向量集合，但比单服务存储有更多运维依赖。
 
 ### 内存存储
 
@@ -52,4 +52,4 @@ Semantic Router 可以在没有外部向量数据库的情况下运行，但若�
 5. 保留、删除、加密和访问要求是什么？
 6. 谁负责备份和恢复该服务？
 
-然后在 `global.stores` 或相关服务块下配置共享存储，并仅启用需要它的路由插件。canonical 配置表面见[存储与工具](../tutorials/global/stores-and-tools)。
+然后在 `global.stores` 或相关服务块下配置共享存储，并仅启用需要它的路由插件。canonical 配置表面见[存储与工具](../tutorials/global/stores-and-tools.md)。

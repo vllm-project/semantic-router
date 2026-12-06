@@ -37,7 +37,7 @@ flowchart LR
 
 ## 保护公共监听器 {#protect-the-public-listener}
 
-standalone 前端会移除不受信任的身份和代理控制标头。请分别配置 listener API key、Chat 模型允许列表和原生模型访问权限，见 [Gateway 模式](gateway-modes)。Dashboard 登录凭据不能代替公网推理凭据。
+standalone 前端会移除不受信任的身份和代理控制标头。请分别配置 listener API key、Chat 模型允许列表和原生模型访问权限，见 [Gateway 模式](./gateway-modes.md)。Dashboard 登录凭据不能代替公网推理凭据。
 
 维护中的 Envoy 配置也会移除内部控制标头。自定义 Envoy 或网关配置应保持该边界，例如：
 
@@ -60,7 +60,7 @@ request_headers_to_remove:
 
 Router 管理 API 区分回放元数据和回放详情。控制面板服务可以检索完整记录，然后为没有配置写入权限的用户移除已捕获的正文和工具载荷。它没有权限揭示已存储的密钥值。
 
-端点和响应契约见[管理 API 参考](../api/apiserver)。
+端点和响应契约见[管理 API 参考](../api/apiserver.md)。
 
 ## 将凭据排除在配置之外 {#keep-credentials-out-of-configuration}
 
@@ -175,7 +175,7 @@ Dashboard 代理服务器配置的 sr-bench origin，并传递已认证的用户
 
 托管核心 worker 通过继承环境变量接收已登记模型的凭据和服务 token，密钥值不进入命令参数。私有 store 与相邻 token 文件位于 Router/Dashboard 共享挂载之外；worker 不挂载 Docker socket 或 GPU。Dashboard 只接收服务 token，不接收模型密钥。
 
-代码和 Agent 评估应使用单独准备的 worker 主机，并把 `SR_BENCH_URL` 设为 Dashboard 可以访问的已认证地址。独立服务默认监听回环，要监听其他地址必须设置服务 token；它的源码、沙箱和模型凭据都只留在该主机上。参阅 [sr-bench 1.0](../benchmarking/sr-bench) 的前置条件和限额说明。
+代码和 Agent 评估应使用单独准备的 worker 主机，并把 `SR_BENCH_URL` 设为 Dashboard 可以访问的已认证地址。独立服务默认监听回环，要监听其他地址必须设置服务 token；它的源码、沙箱和模型凭据都只留在该主机上。参阅 [sr-bench 1.0](../benchmarking/sr-bench/index.md) 的前置条件和限额说明。
 
 ## 保护本地栈的存储凭据
 
@@ -287,14 +287,14 @@ docker run --rm -v <volume>:/v:ro alpine ls /v
 - 使用与数据相称的加密和传输安全；以及
 - 在存储不可用时测试行为。
 
-配方 Model Card 描述每个维护中配方的签入回放和缓存行为。部署指南见[数据与存储](storage-overview)。
+配方 Model Card 描述每个维护中配方的签入回放和缓存行为。部署指南见[数据与存储](./storage-overview.md)。
 
 ## 复核决策模型读取的内容 {#review-what-the-decision-model-reads}
 
 每个路由判断都是向决策模型提出的问题，所以问题解析到的模型会看到该问题读取的请求部分：
 
 - **默认在本地。** 什么都不配置时，每个问题都询问本地的 `primary` 部署，个人数据规则也在那里运行。绑定或规则的 `deployment` 会把问题移到别处；决策模型在远程时，请显式绑定 `pii` 和 `hallucination`。
-- **远程模型会收到它评判的内容。** `systemone` 部署会收到其问题读取的状态部分：请求、之前的轮次、工具结果、模型的答案、候选，以及图片问题中的图片。[哪些数据会离开本机](../system-one/deploy/deployments#what-leaves-the-host)按信号列出了这些部分。远程嵌入提供方会收到它要嵌入的文本。
+- **远程模型会收到它评判的内容。** `systemone` 部署会收到其问题读取的状态部分：请求、之前的轮次、工具结果、模型的答案、候选，以及图片问题中的图片。[哪些数据会离开本机](../system-one/deploy/deployments.md#what-leaves-the-host)按信号列出了这些部分。远程嵌入提供方会收到它要嵌入的文本。
 - **防护默认失败即拦截。** 模型没有给出答案的请求阶段 `jailbreak` 或 `pii` 规则匹配，除非设置了 `on_unknown: no_match`。长输入分窗口读取；截止时间提前结束扫描时，规则根据已读窗口作出判断，除非设置了 `on_unscanned: match`。
 - **遮蔽覆盖最终请求。** `masking` 插件替换发往提供方的请求中每个文本位置的个人数据，包括检索到的文档和工具结果；拿不到 span 时以失败关闭。
 - **Router 自有的请求头受保护。** `header_mutation` 不能写入 Router 自有的请求头或路由键，客户端发送的内部请求头会被丢弃，调试细节只发给 `global.router.headers.debug` 允许的调用方。
@@ -316,11 +316,11 @@ docker run --rm -v <volume>:/v:ro alpine ls /v
 | 对公共推理监听器和管理表面进行身份验证 | listener API key；管理 API 上的 bearer 认证 | [保护公共监听器](#protect-the-public-listener) |
 | 在受信任代理处剥离内部控制和身份标头 | `request_headers_to_remove`；在 ext_proc 之前移除委托凭据 | [委托用户的凭据](#delegate-the-users-credential-to-an-upstream) |
 | 将 Router 管理、ExtProc、指标和存储端口绑定到私有接口 | 只暴露推理监听器 | [保护公共监听器](#protect-the-public-listener) |
-| 按角色或租户限制模型访问和速率限制 | Chat 模型允许列表、原生模型访问权限、`role_bindings` | [Gateway 模式](gateway-modes) |
+| 按角色或租户限制模型访问和速率限制 | Chat 模型允许列表、原生模型访问权限、`role_bindings` | [Gateway 模式](./gateway-modes.md) |
 | 将 provider 和存储凭据保留在密钥管理器或 Kubernetes Secret 中 | YAML 中使用 `${ENV}` 引用 | [将凭据排除在配置之外](#keep-credentials-out-of-configuration) |
 | 复核每条路由的 provider 本地性、工具和数据保留行为 | 每个问题的决策模型在哪里运行；每条路由写入哪些存储 | [复核决策模型读取的内容](#review-what-the-decision-model-reads)、[复核已存储的请求数据](#review-stored-request-data) |
 | 仅向受信任的运维人员授予回放详情、日志和配置写入权限 | `replay.read`、`logs.read`、配置写入权限 | [保护公共监听器](#protect-the-public-listener) |
 | 在绕过策略不可接受的地方设置严格的失败行为 | 在 `jailbreak` 和 `pii` 规则上设置 `on_unscanned: match`，并保留它们默认的 `on_unknown: match` | [复核决策模型读取的内容](#review-what-the-decision-model-reads) |
 | 按与其他凭据相同的计划轮换本地栈的存储凭据 | `vllm-sr storage rotate` | [轮换](#rotate) |
-| 测试备份、恢复、凭据轮换、升级和回滚 | 每次生产变更前先演练 | [升级与回滚](upgrade-rollback) |
+| 测试备份、恢复、凭据轮换、升级和回滚 | 每次生产变更前先演练 | [升级与回滚](./upgrade-rollback.md) |
 | 不要把容器运行时套接字挂载进任何栈容器 | 只有 `vllm-sr serve` 使用运行时 | [限制容器运行时访问](#limit-container-runtime-access) |

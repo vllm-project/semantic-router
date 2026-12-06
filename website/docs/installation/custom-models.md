@@ -68,7 +68,7 @@ evaluation:
 The result enters every compatible built-in index at the exact reasoning effort.
 For an organization-specific benchmark, first declare its metric and any index
 under `evaluation`. See
-[Custom evaluations](../benchmarking/custom-evaluations).
+[Custom evaluations](../benchmarking/custom-evaluations.md).
 
 ## Add custom reasoning
 
@@ -94,7 +94,7 @@ reasoning:
 
 Choose exactly one form. The previous global custom-family registry is not part
 of canonical v0.5; inline definitions live on the custom Model that uses them.
-See [Reasoning configuration](model-reasoning) for field semantics and
+See [Reasoning configuration](./model-reasoning.md) for field semantics and
 decision controls.
 
 ## Use replicas only for the same upstream contract

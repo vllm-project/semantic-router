@@ -15,10 +15,10 @@ translation:
 
 | 平台 | 从此开始 | 典型所有权 |
 | --- | --- | --- |
-| vLLM Production Stack | [Production Stack](production-stack) | vLLM 模型服务、发现和副本路由。 |
-| AIBrix | [AIBrix](aibrix) | 模型部署、自动扩缩容和副本级流量管理。 |
-| llm-d | [llm-d](llm-d) | `InferencePool` 端点选择和分布式推理模式。 |
-| NVIDIA Dynamo | [Dynamo](dynamo) | Dynamo 图、worker 和前端生命周期。 |
+| vLLM Production Stack | [Production Stack](./production-stack.md) | vLLM 模型服务、发现和副本路由。 |
+| AIBrix | [AIBrix](./aibrix.md) | 模型部署、自动扩缩容和副本级流量管理。 |
+| llm-d | [llm-d](./llm-d.md) | `InferencePool` 端点选择和分布式推理模式。 |
+| NVIDIA Dynamo | [Dynamo](./dynamo.md) | Dynamo 图、worker 和前端生命周期。 |
 
 使用基础设施团队已经支持的平台。这些指南不替代平台特定版本的安装、容量规划或升级文档。
 
@@ -41,4 +41,4 @@ translation:
 4. 同时确认语义选择和正在服务的副本。
 5. 明确演练模型不可用的行为；除非你已配置并测试跨模型回退，不要假定 Router 或平台会提供该能力。
 
-周围的部署选择见[选择部署方式](../deployment-options)。
+周围的部署选择见[选择部署方式](../deployment-options.md)。

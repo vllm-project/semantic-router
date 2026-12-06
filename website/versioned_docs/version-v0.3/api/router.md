@@ -2,7 +2,7 @@
 
 The router is the data-plane HTTP surface typically exposed through Envoy.
 
-For control-plane endpoints such as health, config, and discovery, see [Router Apiserver API](./apiserver).
+For control-plane endpoints such as health, config, and discovery, see [Router Apiserver API](./apiserver.md).
 
 ## Entry Points
 

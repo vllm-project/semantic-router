@@ -11,7 +11,7 @@ translation:
 
 ## 概览
 
-当 [路由回放](../../installation/configuration) 采集路由记录时，每条记录除了 `projections`（匹配的输出名）和 `projection_scores`（聚合数值分数）外，还可以包含结构化的 **`projection_trace`** 字段（JSON）。
+当 [路由回放](../../installation/configuration.md) 采集路由记录时，每条记录除了 `projections`（匹配的输出名）和 `projection_scores`（聚合数值分数）外，还可以包含结构化的 **`projection_trace`** 字段（JSON）。
 
 该 trace 解释该请求上分区归约、加权分数和映射阈值*如何*表现，因此运维人员和 dashboard 用户可以调试路由，而不必只从标量分数推断内部过程。
 
@@ -37,7 +37,7 @@ translation:
 
 评估投影时会发出可解释性载荷；存储取决于回放后端配置：
 
-- 使用 **[Router 回放配置](../../installation/configuration)** 中描述的持久化设置启用回放。
+- 使用 **[Router 回放配置](../../installation/configuration.md)** 中描述的持久化设置启用回放。
 - 对于 PostgreSQL，确保迁移包含 JSONB 列 **`projection_trace`**，以及 **`projections`** 和 **`projection_scores`**。
 
 没有单独的“trace 开/关”开关——只要投影运行且记录器持久化富化后的 `SignalResults`/`Record`，tracing 就是隐式的。

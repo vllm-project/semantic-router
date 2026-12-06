@@ -122,5 +122,5 @@ Do not use partitions when:
 
 ## Next Steps
 
-- Pair a winner with [Scores](./scores) when the resolved signal should still contribute to a weighted route score.
-- Use [Mappings](./mappings) when decisions should read named routing bands instead of raw signal winners.
+- Pair a winner with [Scores](./scores.md) when the resolved signal should still contribute to a weighted route score.
+- Use [Mappings](./mappings.md) when decisions should read named routing bands instead of raw signal winners.

@@ -71,7 +71,7 @@ plugins:
 
 ### 语义复用 {#semantic-reuse}
 
-语义层通过 `semantic.match` 中的 [match 块](./overview#match-block) 查找请求可以复用的缓存请求。不写时使用响应缓存的默认值，即先召回再确认：
+语义层通过 `semantic.match` 中的 [match 块](./overview.md#match-block) 查找请求可以复用的缓存请求。不写时使用响应缓存的默认值，即先召回再确认：
 
 ```yaml
 semantic:

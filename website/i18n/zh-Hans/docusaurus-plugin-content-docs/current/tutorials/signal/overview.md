@@ -15,10 +15,10 @@ translation:
 信号分为三层：
 
 - **`systemone` 原语**用你以自然语言编写的问题询问决策模型。
-- **应用信号**是十一个现成的问题，每个都编译成 Router 自有的一个 `systemone` 问题（[预设](../../system-one/get-started/concepts#presets)）。
+- **应用信号**是十一个现成的问题，每个都编译成 Router 自有的一个 `systemone` 问题（[预设](../../system-one/get-started/concepts.md#presets)）。
 - **启发式信号**是确定性的代码：关键词、语言、请求结构、身份和元数据。
 
-当你需要在决策运行之前把多个信号组合成得分、分区或路由区间时，使用[投影](../projection/overview)。
+当你需要在决策运行之前把多个信号组合成得分、分区或路由区间时，使用[投影](../projection/overview.md)。
 
 ## 主要优势 {#key-advantages}
 
@@ -88,7 +88,7 @@ recipes:
 
 | 信号 | 条件类型 | 用途 |
 | ------ | -------------- | --------- |
-| [System One](./systemone) | `systemone` | 向决策模型提出你自己的 `choice`、`noul`、`score`、`set` 或 `span` 问题 |
+| [System One](./systemone.md) | `systemone` | 向决策模型提出你自己的 `choice`、`noul`、`score`、`set` 或 `span` 问题 |
 
 ### 应用信号 {#application-signals}
 
@@ -96,17 +96,17 @@ recipes:
 
 | 信号 | 条件类型 | 用途 |
 | ------ | -------------- | --------- |
-| [Domain](./application/domain) | `domain` | 按请求所属的学科路由，共 14 个 |
-| [Fact Check](./application/fact-check) | `fact_check` | 识别答案依赖需要核查的事实的请求 |
-| [User Feedback](./application/user-feedback) | `user_feedback` | 读取一个轮次对上一个答案的反馈 |
-| [Jailbreak](./application/jailbreak) | `jailbreak` | 在请求或答案中检测提示注入和越狱企图 |
-| [Safety](./application/safety) | `safety` | 检测有害内容，可按指定的危害类别检测 |
-| [PII](./application/pii) | `pii` | 定位请求中的个人数据 |
-| [Hallucination](./application/hallucination) | `hallucination` | 找出答案中其上下文不支持的陈述 |
-| [Refusal](./application/refusal) | `refusal` | 识别拒绝请求的答案 |
-| [Turn Relation](./application/turn-relation) | `turn_relation` | 区分追问、重复提问、话题转换和回到旧话题 |
-| [Complexity](./application/complexity) | `complexity` | 把请求评为 easy、medium 或 hard |
-| [Modality](./application/modality) | `modality` | 读取请求要求的输出：文本、图片、语音、视频…… |
+| [Domain](./application/domain.md) | `domain` | 按请求所属的学科路由，共 14 个 |
+| [Fact Check](./application/fact-check.md) | `fact_check` | 识别答案依赖需要核查的事实的请求 |
+| [User Feedback](./application/user-feedback.md) | `user_feedback` | 读取一个轮次对上一个答案的反馈 |
+| [Jailbreak](./application/jailbreak.md) | `jailbreak` | 在请求或答案中检测提示注入和越狱企图 |
+| [Safety](./application/safety.md) | `safety` | 检测有害内容，可按指定的危害类别检测 |
+| [PII](./application/pii.md) | `pii` | 定位请求中的个人数据 |
+| [Hallucination](./application/hallucination.md) | `hallucination` | 找出答案中其上下文不支持的陈述 |
+| [Refusal](./application/refusal.md) | `refusal` | 识别拒绝请求的答案 |
+| [Turn Relation](./application/turn-relation.md) | `turn_relation` | 区分追问、重复提问、话题转换和回到旧话题 |
+| [Complexity](./application/complexity.md) | `complexity` | 把请求评为 easy、medium 或 hard |
+| [Modality](./application/modality.md) | `modality` | 读取请求要求的输出：文本、图片、语音、视频…… |
 
 ### 启发式信号 {#heuristic-signals}
 
@@ -114,13 +114,13 @@ recipes:
 
 | 信号 | 条件类型 | 用途 |
 | ------ | -------------- | --------- |
-| [Authz](./heuristic/authz) | `authz` | 按可信的身份、角色或租户策略路由 |
-| [Context](./heuristic/context) | `context` | 按请求的估算 token 数路由 |
-| [Conversation](./heuristic/conversation) | `conversation` | 识别多轮、大量使用工具或代理式的请求结构 |
-| [Input Modality](./heuristic/input-modality) | `input_modality` | 识别请求中出现了哪些输入媒体（文本、图片、音频、视频） |
-| [Keyword](./heuristic/keyword) | `keyword` | 匹配词语、短语、BM25 词项或 n-gram，或统计其出现次数 |
-| [Language](./heuristic/language) | `language` | 按检测到的请求语言路由 |
-| [Metadata](./heuristic/metadata) | `metadata` | 使用调用方提供的有界应用提示 |
+| [Authz](./heuristic/authz.md) | `authz` | 按可信的身份、角色或租户策略路由 |
+| [Context](./heuristic/context.md) | `context` | 按请求的估算 token 数路由 |
+| [Conversation](./heuristic/conversation.md) | `conversation` | 识别多轮、大量使用工具或代理式的请求结构 |
+| [Input Modality](./heuristic/input-modality.md) | `input_modality` | 识别请求中出现了哪些输入媒体（文本、图片、音频、视频） |
+| [Keyword](./heuristic/keyword.md) | `keyword` | 匹配词语、短语、BM25 词项或 n-gram，或统计其出现次数 |
+| [Language](./heuristic/language.md) | `language` | 按检测到的请求语言路由 |
+| [Metadata](./heuristic/metadata.md) | `metadata` | 使用调用方提供的有界应用提示 |
 
 请记住以下规则：
 
@@ -179,14 +179,14 @@ global:
 
 ## 查看匹配结果 {#see-what-matched}
 
-`POST /api/v1/routing/preview` 针对一个请求评估活动配方的每个信号，报告匹配的规则和决策，而不调用模型。在经过路由的响应上，`x-vsr-trace` 的 `signals` 成员以 `type:name` 列出匹配的规则，例如 `domain:math` 或 `pii:contact`，只发给 `global.router.headers.debug` 允许的调用方；`response_guard` 会把它的代码（例如 `hallucination`）加入 `x-vsr-warnings`。见 [VSR 路由头部](../../api/headers)。
+`POST /api/v1/routing/preview` 针对一个请求评估活动配方的每个信号，报告匹配的规则和决策，而不调用模型。在经过路由的响应上，`x-vsr-trace` 的 `signals` 成员以 `type:name` 列出匹配的规则，例如 `domain:math` 或 `pii:contact`，只发给 `global.router.headers.debug` 允许的调用方；`response_guard` 会把它的代码（例如 `hallucination`）加入 `x-vsr-warnings`。见 [VSR 路由头部](api/headers.md)。
 
 :::note 信号读取什么
-根据类型不同，信号读取请求文本、对话历史、图片、调用方元数据或可信身份。由模型判断的信号会把读取的内容发给回答它的部署；[哪些数据会离开本机](../../system-one/deploy/deployments#what-leaves-the-host)列出了每个信号发送的部分。
+根据类型不同，信号读取请求文本、对话历史、图片、调用方元数据或可信身份。由模型判断的信号会把读取的内容发给回答它的部署；[哪些数据会离开本机](../../system-one/deploy/deployments.md#what-leaves-the-host)列出了每个信号发送的部分。
 :::
 
 ## 后续步骤 {#next-steps}
 
-- 阅读 [System One](../../system-one/overview)，了解决策模型如何回答每个由模型判断的信号，以及每个信号由哪个部署回答。
-- 需要分区、加权得分聚合或命名路由区间时，阅读[投影](../projection/overview)。
+- 阅读 [System One](../../system-one/get-started/overview.md)，了解决策模型如何回答每个由模型判断的信号，以及每个信号由哪个部署回答。
+- 需要分区、加权得分聚合或命名路由区间时，阅读[投影](../projection/overview.md)。
 - 从 [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml) 开始了解完整的公开契约。

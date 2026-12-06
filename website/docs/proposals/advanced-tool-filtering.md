@@ -5,7 +5,7 @@ created: 2026-01-14
 status: Superseded
 ---
 
-> **Status:** Superseded by the `select` block of the [tools plugin](../tutorials/plugin/tools), where the decision model chooses the tools · **Created:** 2026-01-14
+> **Status:** Superseded by the `select` block of the [tools plugin](../tutorials/plugin/tools.md), where the decision model chooses the tools · **Created:** 2026-01-14
 
 ## Problem
 
@@ -75,5 +75,5 @@ require a reproducible dataset, baseline configuration, and evaluation artifact.
 
 ## References
 
-- [Tools plugin guide](../tutorials/plugin/tools)
+- [Tools plugin guide](../tutorials/plugin/tools.md)
 - [Related issue #1002](https://github.com/vllm-project/semantic-router/issues/1002)

@@ -163,6 +163,6 @@ an optimization algorithm ranks the remaining candidates.
 6. Validate representative requests with probes before changing production
    policy.
 
-Continue with the [Routing Pipeline](signal-driven-decisions), or browse the
+Continue with the [Routing Pipeline](./signal-driven-decisions.md), or browse the
 [recipe Model Cards](https://github.com/vllm-project/semantic-router/tree/main/config/recipes)
 for complete examples.

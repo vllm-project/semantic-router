@@ -22,7 +22,7 @@ vLLM-SR 由请求前端、决策引擎和模型运行时组成。可以把它们
 - **对话后端：** 你的 vLLM、Ollama 或托管模型。
 
 :::note
-这些图展示的是原生 HTTP 前端的逻辑组件，而不是容器布局。Envoy 与 ExtProc 拓扑见[网关模式](../installation/gateway-modes)。点击图示可打开完整尺寸的 SVG。
+这些图展示的是原生 HTTP 前端的逻辑组件，而不是容器布局。Envoy 与 ExtProc 拓扑见[网关模式](../installation/gateway-modes.md)。点击图示可打开完整尺寸的 SVG。
 :::
 
 ## 组合服务路径 {#compose-the-serving-path}
@@ -85,7 +85,7 @@ vllm-sr serve vllm-sr/d3-edge -e
 4. 运行它的 **algorithm（算法）**，选出一个后端或有界的多模型方案。
 5. 派发请求，并通过对应的协议适配器返回响应。
 
-插件在各自的请求、执行或响应钩子处运行，而不是统一放在最后一步。依赖模型的信号自行解析其部署，与它帮助选择的对话后端无关。策略编写见[路由流水线](signal-driven-decisions)。
+插件在各自的请求、执行或响应钩子处运行，而不是统一放在最后一步。依赖模型的信号自行解析其部署，与它帮助选择的对话后端无关。策略编写见[路由流水线](./signal-driven-decisions.md)。
 
 | 请求 | 处理方 | 路由 |
 | --- | --- | --- |
@@ -174,7 +174,7 @@ flowchart LR
 
 ## 下一步 {#next}
 
-- [系统概览](semantic-router-overview)：配置与部署背景。
+- [系统概览](./semantic-router-overview.md)：配置与部署背景。
 - [快速开始](../installation/installation.md)：发送一个经过路由的对话请求。
 - [模型运行时快速开始](../model-runtime/get-started/quickstart.md)：直接提出类型化问题。
 - [前端与运行时部署](../model-runtime/deploy/connect-the-router.md)：绑定、放置与就绪。

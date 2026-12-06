@@ -60,7 +60,7 @@ can read the history when it starts.
 All five built-in MoM recipes, including Vault, enable PostgreSQL Replay by
 default. Local `vllm-sr serve` manages PostgreSQL and its persistent volume.
 For another deployment method, configure the PostgreSQL connection in the
-[shared Replay service](../learning/memory-and-replay#configuration).
+[shared Replay service](../learning/memory-and-replay.md#configuration).
 
 The `memory` store keeps records in the Router process only and loses them
 when the Router restarts. A reload of the configuration file, such as a
@@ -371,7 +371,7 @@ there once. A hop's own record says so with `cost_accounting.unpriced_reason:
 counted_in_parent`, and its `original_model` names the algorithm that made the
 call, such as `Ratings`, `Escalate` or `ReMoM`, since no client asked for it.
 See the
-[aggregate fields](../../api/router#configured-rate-cost-estimates).
+[aggregate fields](../../api/router.md#configured-rate-cost-estimates).
 
 Set deployment rates under `global.model_catalog.deployments.<name>.pricing`,
 using the same per-million-token fields as `providers.models[].pricing`:
@@ -486,7 +486,7 @@ store.
 Request bodies, responses and tool traces can contain secrets or personal
 data. Capture only what you need, and restrict access with `replay.read` and
 `replay.detail`. See the
-[Replay API and privacy controls](../../api/router#router-replay).
+[Replay API and privacy controls](../../api/router.md#router-replay).
 :::
 
 ## Shadow
@@ -799,7 +799,7 @@ Keep datasets out of this repository.
 ## Read the results
 
 Open **Observe → Requests** in the Dashboard, or use the
-[Replay API](../../api/router#router-replay) to filter records and inspect a session.
+[Replay API](../../api/router.md#router-replay) to filter records and inspect a session.
 Each request names the coding-agent harness that sent it, its session, and
 whether the main agent or a subagent made the call.
 The **Client** filter keeps the requests of the harnesses you pick, or of
@@ -821,12 +821,12 @@ short hash of the agent id in the row's title, and the main conversation is
 thread, whose agent and session ids are equal, is `main`. A viewer without
 `replay.detail` gets no hash, as with the rest of the redacted session policy,
 so a subagent's call shows `hidden` there.
-Costs are [estimates from recorded tokens and configured rates](../../api/router#configured-rate-cost-estimates),
+Costs are [estimates from recorded tokens and configured rates](../../api/router.md#configured-rate-cost-estimates),
 not invoices. Missing prices and usage remain unknown.
 
 A record's `selected_model` is the model whose answer the request got, and
 `reasoning_mode` and `reasoning_effort` the reasoning it was sent with. When a
-[fallback](../../installation/model-configuration#fall-back-to-another-model)
+[fallback](../../installation/model-configuration.md#fall-back-to-another-model)
 candidate answers in place of the routed model, the record names the
 candidate, and its `fallback` outcome keeps every attempt with the routed model
 as `initial_model`. `reasoning_mode` is `on` or `off` where the Router wrote
@@ -863,7 +863,7 @@ Each record's `route_diagnostics` explains the route:
 | `prepared_dispatch` | Detail responses only: a versioned receipt for the exact provider-bound body of the primary dispatch, with its wire format, SHA-256 digest and byte length, but no copy of the body. Executor calls and fallback attempts are not part of it. |
 | `final_admission` | The backend model, context window, count or bound when available, output reserve, and verdict from final admission. Request-demand snapshots continue to show estimates at each request stage. |
 | `looper` | Executor requests that keep an execution trace, such as `escalate`: bounded attempts, token and cost accounting, timings, disposition reasons and the final attempt. |
-| `signal_deployments` | For each answered request-stage custom System One signal with [deployment failover](../../system-one/reference/configuration#decision-deployment-fallbacks), maps `systemone:<rule>` to the deployment that answered. |
+| `signal_deployments` | For each answered request-stage custom System One signal with [deployment failover](../../system-one/reference/configuration.md#decision-deployment-fallbacks), maps `systemone:<rule>` to the deployment that answered. |
 
 - `prepared_dispatch` is derived from content, so responses without
   `replay.detail` omit it.
@@ -954,7 +954,7 @@ routing, authorization or masking. The default record keeps each review's
 status, verdict, risk, tool and sessions; the action's summary, directory and
 arguments and the rationale need `prompt_capture: raw` with body capture on,
 on the recipe that answers reviews; see
-[Approve for me reviews](../../installation/agent-harness#approve-for-me-reviews).
+[Approve for me reviews](../../installation/agent-harness.md#approve-for-me-reviews).
 
 | Field | Holds |
 | --- | --- |
@@ -993,7 +993,7 @@ routing history marks the turn each review judged and counts its reviews in
 the summary. Past 2,000 reviews it keeps the newest and says that older reviews
 are not shown.
 
-The [Replay API](../../api/router#router-replay) filters with `request_kind`,
+The [Replay API](../../api/router.md#router-replay) filters with `request_kind`,
 `review_status`, `review_outcome` and `review_risk`. With reviews among the
 filtered records, the aggregate response carries a `reviews` summary over the
 whole filtered set: counts by result, `approval_rate` as allowed verdicts over
@@ -1013,7 +1013,7 @@ keeps three of its ids:
 | `turn_id` | The turn of that thread the request belongs to. |
 | `parent_turn_id` | The turn that started the thread, such as the turn an approval review judges or a subagent was spawned from. |
 
-The [Replay API](../../api/router#router-replay) filter `turn_id` matches
+The [Replay API](../../api/router.md#router-replay) filter `turn_id` matches
 `turn_id` or `parent_turn_id`, so one query returns a turn's calls, its
 approval reviews and the calls of subagents it spawned. The Codex plugin reads
 it at the end of each turn to name the models that served it. Every store
@@ -1057,7 +1057,7 @@ not send, is filed under its `session-id`. Each record keeps its agent in
 | `parent_id` | The hash of the agent that spawned it, empty when the main agent did. |
 | `kind` | The subagent kind the harness sends: Codex's `x-openai-subagent`, such as `collab_spawn` or `review`, or Claude Code's `x-claude-code-agent-type`, such as `Explore`. Kept unless `capture_tool_names: false`. |
 | `type` | The subagent type the harness names, such as Claude Code's `Explore` in `x-claude-code-agent-type`. |
-| `request_class` | The call's class as the [agent signal](../signal/heuristic/agent) reads it: Claude Code's `x-claude-code-request-class`, or `main`, `subagent`, `compaction` or `auxiliary` for an OpenCode call. |
+| `request_class` | The call's class as the [agent signal](../signal/heuristic/agent.md) reads it: Claude Code's `x-claude-code-request-class`, or `main`, `subagent`, `compaction` or `auxiliary` for an OpenCode call. |
 
 A Looper hop carries none of its client's headers. Its record is filed in the
 run of the request that made it, under that request's agent, with
@@ -1068,7 +1068,7 @@ the images of its request: `image_count` in its newest turn, after the last
 assistant message (a picture the user attached or a tool returned), and
 `history_image_count` before it, which later calls keep resending.
 
-Two [Replay API](../../api/router#router-replay) routes read runs. `GET /api/v1/observability/replays/runs`
+Two [Replay API](../../api/router.md#router-replay) routes read runs. `GET /api/v1/observability/replays/runs`
 takes the list's filters, `limit` and `offset`, and returns one summary per
 session over the records the filters keep, latest activity first.
 `GET /api/v1/observability/replays/run?session_id=...` returns one run across
@@ -1143,7 +1143,7 @@ and count the rest as unpriced in a hint whose tooltip says which. The
 **Breakdown** opens the requests by agent harness, model and decision as three
 cards; the summary row above it holds the totals.
 
-With [tracing](../global/api-and-observability#observability) on, the
+With [tracing](../global/api-and-observability.md#observability) on, the
 Router's request span carries `session.id`, `vsr.harness`, `vsr.agent.id`,
 `vsr.agent.parent_id` and `vsr.agent.kind`, and a run is one trace:
 
@@ -1207,7 +1207,7 @@ no later request carried has no `returned_at`.
 
 The vSR plugins for Claude Code and Codex report each tool call as the
 harness ran it to `POST /api/v1/observability/tool-events`
-([Tool timing in the run view](../../installation/agent-harness#tool-timing-in-the-run-view)).
+([Tool timing in the run view](../../installation/agent-harness.md#tool-timing-in-the-run-view)).
 A report joins the call of the same tool call id (Claude Code's `tool_use`
 id, Codex's `call_id`) in the run's session and sets `timing_source: plugin`
 with the plugin's times: `started_at` and `ended_at`, when the tool started

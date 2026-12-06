@@ -76,10 +76,10 @@ recipes:
 
 | 类型 | 状态 | 目标 | 主要依赖 | 指南 |
 |---|---|---|---|---|
-| `static` | supported | 使用声明的顺序或固定的领域分数 | 无 | [Static](./selection/static) |
-| `random` | supported | 在可用的声明候选中均匀随机选择 | 无 | [Random](./selection/random) |
-| `multi_factor` | supported | 在可选 SLO 过滤下平衡质量、延迟、成本和负载 | 模型元数据和本地实时指标 | [Multi Factor](./selection/multi-factor)，[按延迟](./selection/latency-aware) |
-| `systemone` | supported | 询问决策模型应由哪个候选作答 | 支持 Choice 的 System One 部署 | [System One](./selection/systemone) |
+| `static` | supported | 使用声明的顺序或固定的领域分数 | 无 | [Static](./selection/static.md) |
+| `random` | supported | 在可用的声明候选中均匀随机选择 | 无 | [Random](tutorials/algorithm/selection/random.md) |
+| `multi_factor` | supported | 在可选 SLO 过滤下平衡质量、延迟、成本和负载 | 模型元数据和本地实时指标 | [Multi Factor](./selection/multi-factor.md)，[按延迟](./selection/latency-aware.md) |
+| `systemone` | supported | 询问决策模型应由哪个候选作答 | 支持 Choice 的 System One 部署 | [System One](./selection/systemone.md) |
 
 ### 执行器 {#executors}
 
@@ -100,11 +100,11 @@ recipes:
 
 | 类型 | 状态 | 目标 | 指南 |
 |---|---|---|---|
-| `escalate` | supported | 按顺序调用候选，直到某个回答被接受；适用于 Chat 或 System One | [Escalate](./looper/escalate) |
-| `ratings` | supported | 在有界并发下从每个候选返回一个选择 | [Ratings](./looper/ratings) |
-| `remom` | supported | 多轮探索多条推理路径，然后合成 | [ReMoM](./looper/remom) |
-| `fusion` | experimental | 运行分析评审组和评审/合成步骤 | [Fusion](./looper/fusion) |
-| `workflows` | experimental | 执行有界的静态或由规划器生成的工作流 | [Router Flow](./looper/workflows) |
+| `escalate` | supported | 按顺序调用候选，直到某个回答被接受；适用于 Chat 或 System One | [Escalate](./looper/escalate.md) |
+| `ratings` | supported | 在有界并发下从每个候选返回一个选择 | [Ratings](./looper/ratings.md) |
+| `remom` | supported | 多轮探索多条推理路径，然后合成 | [ReMoM](./looper/remom.md) |
+| `fusion` | experimental | 运行分析评审组和评审/合成步骤 | [Fusion](./looper/fusion.md) |
+| `workflows` | experimental | 执行有界的静态或由规划器生成的工作流 | [Router Flow](./looper/workflows.md) |
 
 请把实验性算法视为评估功能：在用于生产路由之前，先在你的流量上验证它们。
 
@@ -135,7 +135,7 @@ recipes:
 
 - **候选是完整的引用。** 当算法接受重复的模型引用时，候选包含其 LoRA 和推理控制，而不仅仅是模型名。打分和分派都保留精确的胜出引用，与多个候选匹配的仅模型名结果会被拒绝。
 - **LoRA 候选。** 前端按基础模型路由，而发往提供方的请求使用适配器的名称。
-- **会话保护保持精确的选择。** Router Learning 记住所选候选的控制项，保护机制可以在工具循环中保持这一选择。如果它在循环中途，或在无法迁移的续接中被策略排除，请求会被拒绝，而不是换模型。见[保护](../learning/protection)。
+- **会话保护保持精确的选择。** Router Learning 记住所选候选的控制项，保护机制可以在工具循环中保持这一选择。如果它在循环中途，或在无法迁移的续接中被策略排除，请求会被拒绝，而不是换模型。见[保护](../learning/protection.md)。
 - 在完整配置中，候选模型名必须能通过 `providers.models` 解析。
 - 延迟和负载观测值只在单个 Router 进程内有效；它们不是集群级的调度器。
 - 执行器生成的规划、工作、校验、评审和合成提示词会在分派前对照每个目标模型的已知上下文窗口进行检查。缺少上下文元数据的模型仍保持兼容可用。

@@ -179,7 +179,7 @@ The Operator renders a canonical config from two Kubernetes-native inputs:
 
 - **The model catalog.** `spec.config.model_deployments`, `model_bindings` and
   `decision_model` carry it; see
-  [Model deployments and the decision model](../api/semantic-router-crd#model-deployments-and-the-decision-model).
+  [Model deployments and the decision model](../api/semantic-router-crd.md#model-deployments-and-the-decision-model).
 - **Typed adapters.** The other `spec.config` fields, such as the response
   cache, reasoning effort, API and observability settings, are typed Operator
   adapters. The Operator translates them into canonical `providers` and
@@ -204,8 +204,8 @@ spec:
 ```
 
 Do not copy arbitrary `providers` or `global` keys directly under `spec.config`;
-they are not CRD fields. See [Kubernetes Operator](k8s/operator) and the
-[SemanticRouter CRD reference](../api/semantic-router-crd).
+they are not CRD fields. See [Kubernetes Operator](./k8s/operator.md) and the
+[SemanticRouter CRD reference](../api/semantic-router-crd.md).
 
 ## Routing DSL
 
@@ -226,4 +226,4 @@ Use canonical YAML as the complete deployment artifact.
 - Preview and validate a complete change before applying it to a live stack.
 
 For management endpoints and concurrency contracts, see the
-[management API reference](../api/apiserver).
+[management API reference](../api/apiserver.md).

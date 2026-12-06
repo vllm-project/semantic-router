@@ -27,18 +27,18 @@ unapproved shared store.
 
 ### Valkey
 
-[Valkey Agentic Memory](valkey-memory) describes a Redis-compatible,
+[Valkey Agentic Memory](./valkey-memory.md) describes a Redis-compatible,
 single-service option with vector search. It is useful for smaller deployments
 or teams that already operate Valkey.
 
 ### Qdrant
 
-[Qdrant](qdrant) covers Docker and Kubernetes deployment plus Router bindings.
+[Qdrant](./qdrant.md) covers Docker and Kubernetes deployment plus Router bindings.
 It can back semantic cache, memory, vector-store, and replay configurations.
 
 ### Milvus
 
-[Milvus](milvus) covers persistent vector storage, Kubernetes deployment,
+[Milvus](./milvus.md) covers persistent vector storage, Kubernetes deployment,
 monitoring, migration, and recovery. It is suited to larger or shared vector
 collections, but has more operational dependencies than a single-service
 store.
@@ -63,5 +63,5 @@ Before enabling a store, decide:
 
 Then configure the shared store under `global.stores` or the relevant service
 block, and enable only the route plugins that need it. See
-[Stores and Tools](../tutorials/global/stores-and-tools) for the canonical
+[Stores and Tools](../tutorials/global/stores-and-tools.md) for the canonical
 configuration surface.

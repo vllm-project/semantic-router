@@ -35,7 +35,7 @@ translation:
 - **Valkey** — 使用 Search 模块的轻量单二进制选项，最适合开发/测试或已有 Valkey 基础设施
 - **Qdrant** — 带 gRPC 的单二进制，运维比 Milvus 更简单，适合小到大规模工作负载
 
-全局 memory 配置见[存储与工具](../global/stores-and-tools)教程，Valkey 专用设置见 [Valkey 记忆部署指南](../../installation/valkey-memory)，Qdrant 专用设置见 [Qdrant 部署指南](../../installation/qdrant)。
+全局 memory 配置见[存储与工具](../global/stores-and-tools.md)教程，Valkey 专用设置见 [Valkey 记忆部署指南](../../installation/valkey-memory.md)，Qdrant 专用设置见 [Qdrant 部署指南](../../installation/qdrant.md)。
 
 在 `routing.decisions[].plugins` 下添加该插件：
 

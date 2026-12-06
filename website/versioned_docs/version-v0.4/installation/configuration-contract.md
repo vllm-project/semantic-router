@@ -70,7 +70,7 @@ falls back to the schema embedded in the Dashboard build and marks the response
 with `X-Vllm-Sr-Schema-Source: bundled`. The
 **Operate → Platform & Access → Schema Reference** page shows this source and
 warns when the deployed and bundled contracts differ. The Website
-[Configuration Schema Reference](../api/configuration-schema) visualizes the
+[Configuration Schema Reference](../api/configuration-schema.mdx) visualizes the
 current documentation release instead of claiming to represent a deployment.
 
 An Agent does not need the Dashboard. Query `GET /api/v1` on the Router for the

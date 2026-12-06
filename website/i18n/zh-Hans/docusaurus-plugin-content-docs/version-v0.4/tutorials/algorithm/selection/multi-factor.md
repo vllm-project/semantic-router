@@ -130,7 +130,7 @@ quality:
 - `exclude` 会移除没有合格的精确 effort 证据的候选。
 - `disable_quality` 保留池，但一个缺失候选会禁用整次比较的质量。它从不为单个模型改权重。
 
-内置层级见 [Open Intelligence Index](../../../benchmarking/open-intelligence-index)，运维人员定义的证据见 [Custom evaluations](../../../benchmarking/custom-evaluations)。
+内置层级见 [Open Intelligence Index](../../../benchmarking/open-intelligence-index.md)，运维人员定义的证据见 [Custom evaluations](../../../benchmarking/custom-evaluations.md)。
 
 ## 成本与 SLO
 

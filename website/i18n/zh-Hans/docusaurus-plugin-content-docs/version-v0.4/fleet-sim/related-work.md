@@ -56,7 +56,7 @@ Fleet Sim 不实现其中任何控制循环。其 `whatif` 输出可以帮助识
 
 功耗感知服务工作（包括 [GPU-to-Grid](https://arxiv.org/abs/2602.05116)）促使研究并发上限对延迟的影响。Fleet Sim 的 `grid-flex` 命令将其表示为拟合或估计的批次与板级功耗曲线，再加上解析延迟和可选 DES 延迟。
 
-它不测量机房功耗，也不实现需求响应。校准和报告边界见[功耗模型](./power-model)。
+它不测量机房功耗，也不实现需求响应。校准和报告边界见[功耗模型](./power-model.md)。
 
 ## 排队基础 {#queueing-foundation}
 

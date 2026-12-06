@@ -52,19 +52,19 @@ recipes:
 
 | Type | Goal | Shared dependency | Guide |
 |---|---|---|---|
-| `fast_response` | Return a configured response without calling a model | None | [Fast Response](./fast-response) |
-| `system_prompt` | Insert or replace route-specific instructions | None | [System Prompt](./system-prompt) |
-| `header_mutation` | Add, update, or delete provider-bound headers the Router does not own | None | [Header Mutation](./header-mutation) |
-| `request_params` | Enforce request parameter limits | None | [Request Parameters](./request-params) |
-| `tools` | Allow, block or remove tools and tool history; let the decision model filter or add the tools a request needs | Decision model for `select`; a tool catalog for `add` | [Tools](./tools) |
-| `response_cache` | Reuse compatible prior responses | `global.stores.response_cache` | [Response Cache](./response-cache) |
-| `prompt_cache` | Insert Anthropic prompt-cache breakpoints on instructions and tools | None | [Prompt Cache](./prompt-cache) |
-| `context` | Retrieve documents and memories, compress the request within a budget, and store memories after the response | A RAG backend, `global.stores.memory`, the decision model for the relevance judge | [Context](./context) |
-| `router_replay` | Override replay capture for one route, and shadow a sampled copy to a candidate model | `global.services.router_replay` | [Router Replay](./router-replay) |
-| `response_guard` | Block or annotate an answer on the signals it is checked with | The response-stage signals its rules read | [Response Guard](./response-guard) |
-| `masking` | Replace the personal data a named `pii` rule finds in the provider-bound request with placeholders | A `pii` rule on a deployment that answers span questions | [Masking](./masking) |
+| `fast_response` | Return a configured response without calling a model | None | [Fast Response](./fast-response.md) |
+| `system_prompt` | Insert or replace route-specific instructions | None | [System Prompt](./system-prompt.md) |
+| `header_mutation` | Add, update, or delete provider-bound headers the Router does not own | None | [Header Mutation](./header-mutation.md) |
+| `request_params` | Enforce request parameter limits | None | [Request Parameters](./request-params.md) |
+| `tools` | Allow, block or remove tools and tool history; let the decision model filter or add the tools a request needs | Decision model for `select`; a tool catalog for `add` | [Tools](./tools.md) |
+| `response_cache` | Reuse compatible prior responses | `global.stores.response_cache` | [Response Cache](./response-cache.md) |
+| `prompt_cache` | Insert Anthropic prompt-cache breakpoints on instructions and tools | None | [Prompt Cache](./prompt-cache.md) |
+| `context` | Retrieve documents and memories, compress the request within a budget, and store memories after the response | A RAG backend, `global.stores.memory`, the decision model for the relevance judge | [Context](./context.md) |
+| `router_replay` | Override replay capture for one route, and shadow a sampled copy to a candidate model | `global.services.router_replay` | [Router Replay](./router-replay.md) |
+| `response_guard` | Block or annotate an answer on the signals it is checked with | The response-stage signals its rules read | [Response Guard](./response-guard.md) |
+| `masking` | Replace the personal data a named `pii` rule finds in the provider-bound request with placeholders | A `pii` rule on a deployment that answers span questions | [Masking](./masking.md) |
 
-[Content Safety](./content-safety) bundles three supported
+[Content Safety](./content-safety.md) bundles three supported
 plugins, not an additional plugin type.
 
 ## Capability Gating
@@ -77,7 +77,7 @@ content and the selected model can take it:
   to take text, so a model card never gates it.
 - **Other modalities.** A plugin that acts on, say, images is skipped when the
   model card declares capabilities and omits that modality. A model with no
-  recognized declaration is not gated. [Shadow dispatch](./router-replay#shadow)
+  recognized declaration is not gated. [Shadow dispatch](./router-replay.md#shadow)
   applies the same rule to the shadow model, so media never reaches a model
   whose card omits it.
 - **Everything else.** Other plugin types are not gated, and run on

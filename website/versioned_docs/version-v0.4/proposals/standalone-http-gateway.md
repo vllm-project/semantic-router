@@ -1119,13 +1119,13 @@ until a stable native worker protocol exists.
 
 ## Relationship to existing proposals
 
-- [Production Stack Integration](./production-stack-integration): the
+- [Production Stack Integration](./production-stack-integration.md): the
   boundary stands - the gateway process owns transport and physical backend
   traffic; the engine owns entrypoints, signals, decisions, logical model
   selection, and recipe-scoped plugins. The shared engine makes the split
   concrete: semantic selection is transport-neutral; only the gateway
   composition owns sockets.
-- [Multi-Protocol Adapter Architecture](./multi-protocol-adaptor): both
+- [Multi-Protocol Adapter Architecture](./multi-protocol-adaptor.md): both
   adapters consume the same neutral codecs; no second protocol layer.
 
 ## Acceptance criteria
@@ -1285,9 +1285,9 @@ streaming activation instead of silently buffering.
 
 ## References
 
-- [Multi-Protocol Adapter Architecture](./multi-protocol-adaptor) - neutral
+- [Multi-Protocol Adapter Architecture](./multi-protocol-adaptor.md) - neutral
   protocol model reused by both adapters.
-- [Production Stack Integration](./production-stack-integration) - the
+- [Production Stack Integration](./production-stack-integration.md) - the
   responsibility boundary the standalone gateway preserves.
 - Epic [#1138](https://github.com/vllm-project/semantic-router/issues/1138) -
   adapter contract requirements.

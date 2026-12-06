@@ -18,11 +18,11 @@ translation:
 
 早期版本在路由器内部用三种后端运行模型：candle、ONNX Runtime（`ort`）和 OpenVINO。
 这些本地绑定已经由[模型运行时](../get-started/overview.md)替代；显式配置的外部服务仍单独调用。
-设备由 deployment 和启动时的平台选择决定。该版本的全部破坏性变更见[发布说明](../../release-notes/built-in-model-runtime)。
+设备由 deployment 和启动时的平台选择决定。该版本的全部破坏性变更见[发布说明](release-notes/built-in-model-runtime.md)。
 
 **升级后请重新验证路由结果。** 每个路由信号现在都询问决策模型，除非你另行选择，否则为 vela3-fast；
 依赖 Vela 1.0 分类器的历史配置即使迁移顺利，答案也会变化。检查[默认模型与阈值](../get-started/choose-a-model.md#built-in-signals)，
-用自己的请求验证阈值和准确度。[迁移到 v0.5](../../installation/migrate-to-v0-5) 介绍了当前版本的配置变化。
+用自己的请求验证阈值和准确度。[迁移到 v0.5](../../installation/migrate-to-v0-5.md) 介绍了当前版本的配置变化。
 
 如果你的配置包含以下任何一项，就需要迁移：
 
@@ -85,7 +85,7 @@ Changes to review
 
 ### 更名的模型 {#model-names-that-changed}
 
-Router 不再运行任务分类器：早期版本中的领域、PII、越狱、事实核查、反馈、模态或幻觉模型，无论是 `mom-domain-classifier` 这样的旧名称还是 Vela 1.0 任务模型，都由[决策模型](../../system-one/overview)替代，由它提出该信号的问题。它的标签就是你的规则已经在用的标签。embedding 模型按下表替换：
+Router 不再运行任务分类器：早期版本中的领域、PII、越狱、事实核查、反馈、模态或幻觉模型，无论是 `mom-domain-classifier` 这样的旧名称还是 Vela 1.0 任务模型，都由[决策模型](../../system-one/get-started/overview.md)替代，由它提出该信号的问题。它的标签就是你的规则已经在用的标签。embedding 模型按下表替换：
 
 | 旧模型 | 新模型 | 变化 |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ vllm-sr serve --config legacy.migrated.yaml
 Dashboard 修改合并到 `legacy.migrated.yaml`，再加上 `--replace-active-config` 重新运行，
 明确应用这份文件。如果已有活动的 Recipe 包，请先通过 Recipe 工作流更换或停用它。
 
-首次启动时，运行时会下载尚未拥有的模型。[与路由器一起运行](./readiness-and-monitoring#check-what-is-running)
+首次启动时，运行时会下载尚未拥有的模型。[与路由器一起运行](./readiness-and-monitoring.md#check-what-is-running)
 介绍如何查看每个 deployment 何时就绪。
 
 ## 完整示例 {#a-complete-example}
@@ -246,7 +246,7 @@ deployment 已设置的引擎参数会保留。命令行参数和请求选项也
 
 路由器镜像不再包含原生库。它们包含 CPU 运行时，因此托管模型开箱即用。
 请删除仅为 candle、ONNX Runtime 或 OpenVINO 存在的环境变量、init 容器或卷。
-需要 GPU 时，运行 GPU 运行时并让路由器连接它；见[与路由器一起运行](./kubernetes)。
+需要 GPU 时，运行 GPU 运行时并让路由器连接它；见[与路由器一起运行](./kubernetes.md)。
 
 如果使用 operator 部署，请在升级前从 `SemanticRouter` 资源中删除 `embedding_models`。
 operator 会拒绝仍设置它的资源；其路由器用 `embeddings.default` 向量化，除非资源的配置指定了别的部署，否则就是 Vela Embedding。

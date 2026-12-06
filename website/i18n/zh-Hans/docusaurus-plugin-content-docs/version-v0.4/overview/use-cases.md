@@ -119,4 +119,4 @@ Router 补充身份、网络分段、密钥管理、留存策略和提供方治�
 5. 仅在信号或算法会改变已观察到的路由结果时再添加它们。
 6. 在变更生产策略之前，用探针验证代表性请求。
 
-继续阅读[路由流水线](signal-driven-decisions)，或浏览[配方 Model Card](https://github.com/vllm-project/semantic-router/tree/main/config/recipes)查看完整示例。
+继续阅读[路由流水线](./signal-driven-decisions.md)，或浏览[配方 Model Card](https://github.com/vllm-project/semantic-router/tree/main/config/recipes)查看完整示例。

@@ -47,7 +47,7 @@ translation:
 - **不是安全边界。** 它在由网络、身份和数据治理控制构成的整体架构中执行路由策略。
 
 :::tip 不接对话后端也能提供决策
-应用也可以通过 [System One](../system-one/overview) API 直接向决策模型提问。
+应用也可以通过 [System One](../system-one/get-started/overview.md) API 直接向决策模型提问。
 :::
 
 ## 下一步 {#next}

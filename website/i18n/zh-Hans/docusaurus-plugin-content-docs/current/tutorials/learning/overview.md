@@ -54,7 +54,7 @@ translation:
 
 使用 `vllm-sr recipe builtin init` 初始化内置配方时，会开启 conversation protection，并关闭在线 adaptation；基础配置中已有的设置优先。显式的 `false`、自定义身份请求头和调优参数都会保留。这些默认值作用于整份配置，decision 级别的 `bypass` 仍然有效。
 
-客户端需要提供稳定的 session 标识，防护才能保持模型；在 `scope: conversation` 下，没有 conversation 标识的请求会按对话开头命名并分别保持。缺少 session 标识时，路由不会获得会话防护，并会记录诊断。详见[会话标识](../../api/session-identification)。
+客户端需要提供稳定的 session 标识，防护才能保持模型；在 `scope: conversation` 下，没有 conversation 标识的请求会按对话开头命名并分别保持。缺少 session 标识时，路由不会获得会话防护，并会记录诊断。详见[会话标识](../../api/session-identification.md)。
 
 参考配置 `config/config.yaml` 启用了两个组件。若还需要开启在线 adaptation，并在多个副本间共享防护状态，可以配置：
 
@@ -132,10 +132,10 @@ x-vsr-trace: learning=(adaptation;action=propose_switch;reason=sampled_win prote
 
 ## 相关页面 {#related-pages}
 
-- [自适应](./adaptations) 解释 `routing_sampling` 和候选集。
-- [防护](./protection) 解释对话和会话稳定性。
-- [决策自适应](./decision-adaptations) 解释决策局部控制。
-- [记忆与回放](./memory-and-replay) 解释诊断和结果。
+- [自适应](./adaptations.md) 解释 `routing_sampling` 和候选集。
+- [防护](./protection.md) 解释对话和会话稳定性。
+- [决策自适应](./decision-adaptations.md) 解释决策局部控制。
+- [记忆与回放](./memory-and-replay.md) 解释诊断和结果。
 
 ## 离线评估配方变更 {#evaluate-recipe-changes-offline}
 

@@ -35,9 +35,9 @@ name its `provider_model_id`.
 | Private or unlisted model with unique controls | Omit `catalog`; define `reasoning` inline. | Uses the model-local contract you define. |
 | Custom pass-through model | Omit both `catalog` and `reasoning`. | Router does not synthesize reasoning controls. |
 
-See [Catalog-backed models](catalog-backed-models),
-[Custom models](custom-models), and [Reasoning configuration](model-reasoning)
-for each path. [Model configuration patterns](model-configuration-patterns)
+See [Catalog-backed models](./catalog-backed-models.md),
+[Custom models](./custom-models.md), and [Reasoning configuration](./model-reasoning.md)
+for each path. [Model configuration patterns](./model-configuration-patterns.md)
 shows the supported combinations and invalid mixtures.
 
 ## Start with one custom model
@@ -98,7 +98,7 @@ Open **Build → Models → Add Model**. You can then:
 
 The Dashboard edits the same v0.3 document as YAML. Use one authoring owner for
 a deployment and review the exported YAML before serving it. See
-[Configuration workflows](configuration-workflows).
+[Configuration workflows](./configuration-workflows.md).
 
 ## Routing capabilities
 
@@ -158,5 +158,5 @@ Model Card identities, and backend-pool compatibility before startup.
 ## Configure models used by Router tasks
 
 For classifiers, safety checks, and embeddings used inside the Router, start
-with [Router Runtime](native-backends). It covers in-process and external
+with [Router Runtime](./native-backends.md). It covers in-process and external
 models, their configuration, and operations.

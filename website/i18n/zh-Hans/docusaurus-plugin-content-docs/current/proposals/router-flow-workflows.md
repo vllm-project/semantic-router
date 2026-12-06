@@ -99,6 +99,6 @@ flowchart LR
 
 ## 参考资料 {#references}
 
-- [当前工作流指南](../tutorials/algorithm/looper/workflows)
-- [算法概览](../tutorials/algorithm/overview)
-- [Fusion](../tutorials/algorithm/looper/fusion)
+- [当前工作流指南](../tutorials/algorithm/looper/workflows.md)
+- [算法概览](../tutorials/algorithm/overview.md)
+- [Fusion](../tutorials/algorithm/looper/fusion.md)

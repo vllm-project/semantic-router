@@ -120,8 +120,8 @@ DSL 是路由语义的编写视图。它不拥有提供商凭证、监听器、�
 
 ## 参考资料 {#references}
 
-- [当前配置指南](../installation/configuration)
-- [配置工作流](../installation/configuration-workflows)
-- [信号、决策与模型选择](../overview/signal-driven-decisions)
-- [虚拟模型](../tutorials/global/entrypoints-and-recipes)
+- [当前配置指南](../installation/configuration.md)
+- [配置工作流](../installation/configuration-workflows.md)
+- [信号、决策与模型选择](../overview/signal-driven-decisions.md)
+- [虚拟模型](../tutorials/global/entrypoints-and-recipes.md)
 - [相关议题 #1505](https://github.com/vllm-project/semantic-router/issues/1505)

@@ -113,9 +113,9 @@ providers:
 This is a provider fragment, not a complete Router config. Add the matching
 model card and route to your existing recipe, or configure the endpoint in the
 Dashboard. The `provider_model_id` must match a model returned by vLLM's
-`/v1/models` endpoint. See [Configuration](configuration) for a complete
+`/v1/models` endpoint. See [Configuration](./configuration.md) for a complete
 minimal document and
-[Models, Entrypoints, and Serving](../tutorials/global/models-entrypoints-serving)
+[Models, Entrypoints, and Serving](../tutorials/global/models-entrypoints-serving.md)
 for backend binding and routing policy.
 
 The example publishes port `8000` on the host for direct testing. Restrict that
@@ -232,5 +232,5 @@ service address.
 `--platform nvidia` is a local-container shortcut. For Kubernetes, choose the
 CUDA image and configure GPU resources, the NVIDIA device plugin, and node
 placement through Helm values or the Operator. See
-[Configuration Workflows](configuration-workflows#helm) for the deployment
+[Configuration Workflows](./configuration-workflows.md#helm) for the deployment
 boundary.

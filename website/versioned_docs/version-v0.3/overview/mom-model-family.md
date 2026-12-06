@@ -197,7 +197,7 @@ Newer models use ModernBERT for better performance:
 
 ## Next Steps
 
-- **[Signal-Driven Decisions](./signal-driven-decisions)** - Learn how MoM models power routing decisions
-- **[Domain](../tutorials/signal/learned/domain)** - Use mmbert32k-intent-classifier-merged for routing
-- **[PII](../tutorials/signal/learned/pii)** - Configure mmbert32k-pii-detector-merged
-- **[RAG](../tutorials/plugin/rag)** - Use MoM embedding models for route-local retrieval
+- **[Signal-Driven Decisions](./signal-driven-decisions.md)** - Learn how MoM models power routing decisions
+- **[Domain](../tutorials/signal/learned/domain.md)** - Use mmbert32k-intent-classifier-merged for routing
+- **[PII](../tutorials/signal/learned/pii.md)** - Configure mmbert32k-pii-detector-merged
+- **[RAG](../tutorials/plugin/rag.md)** - Use MoM embedding models for route-local retrieval

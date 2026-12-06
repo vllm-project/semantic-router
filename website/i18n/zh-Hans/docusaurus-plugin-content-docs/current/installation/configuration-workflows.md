@@ -130,7 +130,7 @@ Operator 从两个 Kubernetes 原生输入渲染 canonical 配置：
 - `spec.vllmEndpoints` 发现模型服务，并创建 provider 绑定；以及
 - `spec.config.recipes`、`spec.config.entrypoints`、`spec.config.plugins` 和 `spec.config.models` 接受 canonical 配方、入口点、默认插件和模型事实。
 
-- **模型目录。** 由 `spec.config.model_deployments`、`model_bindings` 和 `decision_model` 承载；见[模型部署与决策模型](../api/semantic-router-crd#model-deployments-and-the-decision-model)。
+- **模型目录。** 由 `spec.config.model_deployments`、`model_bindings` 和 `decision_model` 承载；见[模型部署与决策模型](../api/semantic-router-crd.md#model-deployments-and-the-decision-model)。
 - **类型化适配器。** 其他 `spec.config` 字段（例如响应缓存、推理强度、API 和可观测性设置）是类型化的 Operator 适配器，Operator 会把它们翻译为 canonical 的 `providers` 和 `global` 节。
 - **被拒绝的字段。** `spec.config.routing` 以及已移除功能的字段（例如 `classifier` 和 `prompt_guard`）会被拒绝。
 
@@ -150,7 +150,7 @@ spec:
         strategy: priority
 ```
 
-不要将任意 `providers` 或 `global` 键直接复制到 `spec.config` 下；它们不是 CRD 字段。参见 [Kubernetes Operator](k8s/operator) 和 [SemanticRouter CRD 参考](../api/semantic-router-crd)。
+不要将任意 `providers` 或 `global` 键直接复制到 `spec.config` 下；它们不是 CRD 字段。参见 [Kubernetes Operator](./k8s/operator.md) 和 [SemanticRouter CRD 参考](../api/semantic-router-crd.md)。
 
 ## 路由 DSL
 
@@ -166,4 +166,4 @@ DSL 是用于模型事实、信号、投影、决策、算法、插件、入口�
 - 不要假设已评估的路由能证明后端就绪；请验证生成。
 - 在将完整变更应用到实时栈之前，先预览并校验。
 
-管理端点和并发契约见[管理 API 参考](../api/apiserver)。
+管理端点和并发契约见[管理 API 参考](../api/apiserver.md)。

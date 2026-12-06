@@ -37,7 +37,7 @@ domains:
       - README.md
       - CONTRIBUTING.md
       - website/**
-    checks: [make docs-check-translation-coverage, make docs-i18n-shell-test]
+    checks: [make docs-check-translation-coverage, make docs-i18n-shell-test, make docs-links-check, make docs-links-test]
     verifications: []
 
   generated-model-catalog:

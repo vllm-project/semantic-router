@@ -8,7 +8,7 @@ description: Choose where client traffic enters the Router, standalone or behind
 Gateway mode chooses where client traffic enters; the target chooses where
 the stack runs. These are separate from `--engine`, which serves native
 judgment requests without Chat routing. Omitting `--engine` starts Router
-mode. See [component architecture](../overview/component-architecture) for
+mode. See [component architecture](../overview/component-architecture.md) for
 the shared frontend and model runtime.
 
 | Mode | Client traffic enters at | Use it for |
@@ -35,13 +35,13 @@ standalone mode there is no Envoy container, so `vllm-sr logs envoy` and the
 
 Both modes run the same routing core, so a request gets the same decision, the
 same upstream request and the same response transformations in either. The
-[design](../proposals/standalone-mode#differences-from-envoy-mode) lists the few
+[design](../proposals/standalone-mode.md#differences-from-envoy-mode) lists the few
 deliberate differences, such as the `x-envoy-*` headers that only Envoy adds.
 
 :::note Upgrading
 Earlier releases always put Envoy in front of the Router. Standalone is now the
 default; `vllm-sr serve --gateway extproc` restores Envoy ingress.
-See the [release note](../release-notes/standalone-mode).
+See the [release note](../release-notes/standalone-mode.md).
 :::
 
 ## What a standalone Router does
@@ -60,7 +60,7 @@ See the [release note](../release-notes/standalone-mode).
   provider. An `api_keys` entry written as `"${NAME}"` reads the key from the
   environment, and each `api_key_files` file holds one key, read at every load
   (see
-  [Keep credentials out of configuration](security-hardening#keep-credentials-out-of-configuration)).
+  [Keep credentials out of configuration](./security-hardening.md#keep-credentials-out-of-configuration)).
   `--gateway extproc` refuses `api_key_files`: the CLI writes the keys into the
   Envoy configuration, reading each `"${NAME}"` key from its environment.
 - **Model allow-list:** with `models` set, the listener accepts only those
@@ -359,7 +359,7 @@ Without the CLI, the Helm chart takes the same value, `gateway.mode` (default
 `standalone`), and the Operator runs the Router standalone unless
 `spec.gateway` names a Gateway, which selects extproc. To move a release that
 an Envoy-based gateway calls, see
-[Upgrade and Rollback](upgrade-rollback#2a-helm-chart-upgrade).
+[Upgrade and Rollback](./upgrade-rollback.md#2a-helm-chart-upgrade).
 
 ### macOS
 
@@ -375,7 +375,7 @@ message. GPU support through the host is tracked in
 - **Larger models:** a model needs about 4 bytes per parameter on the CPU, so a
   2B decision model needs about 8 GB. Raise the memory of Docker's VM (Docker
   Desktop: Settings, Resources) above what the config's models need, or pick a
-  smaller model. See [Choose a model](../model-runtime/get-started/choose-a-model).
+  smaller model. See [Choose a model](../model-runtime/get-started/choose-a-model.md).
 
 ## Options of `vllm-sr serve`
 

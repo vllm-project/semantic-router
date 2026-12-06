@@ -67,7 +67,7 @@ make check BASE_REF=origin/main
 | 参考 | 权威源 | 重新生成 | 检查 |
 | --- | --- | --- | --- |
 | Model Hub 与内置 catalog | `config/catalog/` 和内置 recipe bundles | `make model-catalog-generate` | `make model-catalog-generated-check` |
-| [CLI 命令](../api/cli) | `src/vllm-sr/cli/` 中注册的 Click 命令 | `make docs-cli` | `make docs-cli-check` |
+| [CLI 命令](api/cli.md) | `src/vllm-sr/cli/` 中注册的 Click 命令 | `make docs-cli` | `make docs-cli-check` |
 | 配置目录 | `config/fragments/` 与能力指南的 **Overview** | `make docs-config` | `make docs-config-check` |
 | OpenAPI 与端点索引 | Go API 路由目录与配置 schema | `make api-docs-generate` | `make api-docs-check` |
 | Operator 字段参考 | Operator Go API 类型及注释 | `make docs-crd` | `make docs-crd-check` |

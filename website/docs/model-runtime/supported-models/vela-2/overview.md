@@ -21,10 +21,10 @@ vllm-sr serve vllm-sr/Vela-2.0-0.3B --platform cpu
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
-| [Vela-2.0-0.3B](./vela-2-0-3b) | 0.309B | choice, noul, score, set, span | router | text | 4 GiB |
-| [Vela-2.0-0.8B](./vela-2-0-8b) | 0.756B | choice, noul, score, set, span | router, broad | text | 4 GiB |
-| [Vela-2.0-4B](./vela-2-4b) | 4.21B | choice, noul, score, set, span | router, broad | text | 16 GiB |
-| [Vela-2.0-9B](./vela-2-9b) | 7.95B | choice, noul, score, set, span | router, broad | text | 24 GiB |
+| [Vela-2.0-0.3B](model-runtime/supported-models/vela-2/vela-2-0-3b.md) | 0.309B | choice, noul, score, set, span | router | text | 4 GiB |
+| [Vela-2.0-0.8B](model-runtime/supported-models/vela-2/vela-2-0-8b.md) | 0.756B | choice, noul, score, set, span | router, broad | text | 4 GiB |
+| [Vela-2.0-4B](model-runtime/supported-models/vela-2/vela-2-4b.md) | 4.21B | choice, noul, score, set, span | router, broad | text | 16 GiB |
+| [Vela-2.0-9B](model-runtime/supported-models/vela-2/vela-2-9b.md) | 7.95B | choice, noul, score, set, span | router, broad | text | 24 GiB |
 
 <!-- END GENERATED MODEL TABLE -->
 

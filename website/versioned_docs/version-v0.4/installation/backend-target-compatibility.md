@@ -17,9 +17,9 @@ model protocol.
 
 | Question | Source of truth |
 | --- | --- |
-| Which client endpoints and backend wire protocols work together? | [Protocol Compatibility](protocol-compatibility) |
+| Which client endpoints and backend wire protocols work together? | [Protocol Compatibility](./protocol-compatibility.md) |
 | Which target fields survive CLI, Helm, Operator, Dashboard, and recipe workflows? | This page |
-| Which deployment stacks and integrations does the project maintain? | [Deployment Support](support-matrix) |
+| Which deployment stacks and integrations does the project maintain? | [Deployment Support](./support-matrix.md) |
 
 The same canonical document can move through the CLI, Helm, and Dashboard. The
 Operator instead accepts Kubernetes discovery inputs and translates its
@@ -103,7 +103,7 @@ producer agrees on their meaning. `base_url` is the canonical URL form.
 
 `api_format` belongs to the model, not to an individual backend ref. It selects
 the backend request and response codec; `protocol` on a backend ref selects the
-HTTP transport. See [Protocol Compatibility](protocol-compatibility) before
+HTTP transport. See [Protocol Compatibility](./protocol-compatibility.md) before
 choosing `api_format`.
 
 ## Producer behavior

@@ -160,8 +160,8 @@ quality:
 - Selection diagnostics report the chosen intelligence score and coverage, or
   mark intelligence evidence unavailable; missing evidence is not shown as zero.
 
-See [Open Intelligence Index](../../../benchmarking/open-intelligence-index) for
-the built-in hierarchy and [Custom evaluations](../../../benchmarking/custom-evaluations)
+See [Open Intelligence Index](../../../benchmarking/open-intelligence-index.md) for
+the built-in hierarchy and [Custom evaluations](../../../benchmarking/custom-evaluations.md)
 for operator-defined evidence.
 
 ## Cost and SLOs

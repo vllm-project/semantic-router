@@ -11,7 +11,7 @@ request's meaning or run only as an ExtProc service for OpenAI Responses state
 and protocol conversion. Envoy AI Gateway remains responsible for Gateway API
 resources, provider credentials, rate limits, and traffic policy.
 
-For large request bodies or streamed immediate responses from Semantic Router, also see [Streamed ExtProc and immediate responses](./streamed-extproc). That guide shows how to switch the ExtProc filter from `BUFFERED` to `STREAMED` request bodies and how streamed Chat Completions clients receive looper or `fast_response` immediate responses.
+For large request bodies or streamed immediate responses from Semantic Router, also see [Streamed ExtProc and immediate responses](./streamed-extproc.md). That guide shows how to switch the ExtProc filter from `BUFFERED` to `STREAMED` request bodies and how streamed Chat Completions clients receive looper or `fast_response` immediate responses.
 
 ## Responsibility split
 

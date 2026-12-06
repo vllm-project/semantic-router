@@ -26,7 +26,7 @@ generates the request backends (`providers.models`) the Router uses.
 - standalone mode, where the Router serves its own listener, or integration with an existing Gateway
 
 For the top-level field families and links to the installed schema, see the
-[SemanticRouter CRD reference](../../api/semantic-router-crd).
+[SemanticRouter CRD reference](../../api/semantic-router-crd.md).
 
 ## Prerequisites
 
@@ -285,13 +285,13 @@ the Router Service's **gRPC port 50051** (or your configured
 `service.grpc.port`), plus routes to the actual model backends that honor the
 Router's selection. Referencing a Gateway alone does not install those policies
 or routes. Follow the matching
-[Kubernetes Gateway integration guide](gateways) for its processing modes and
+[Kubernetes Gateway integration guide](./gateways.md) for its processing modes and
 backend selection contract. Do not point an inference `HTTPRoute` at the Router
 management API; it does not implement `/v1/chat/completions`.
 
 When that ExtProc policy sends request bodies in `STREAMED` or
 `FullDuplexStreamed` mode, also set `spec.config.streamed_body.enabled: true`,
-as described in [Streamed ExtProc](streamed-extproc).
+as described in [Streamed ExtProc](./streamed-extproc.md).
 
 ### OpenShift Route
 
@@ -333,7 +333,7 @@ spec:
 
 Apply least-privilege RBAC and restrict who can read the generated ConfigMaps,
 Secrets, logs, and custom resources. See
-[Security Hardening](../security-hardening).
+[Security Hardening](../security-hardening.md).
 
 ## Verify the deployment
 
@@ -354,8 +354,8 @@ Check both reconciliation and data-plane behavior:
 
 ## Next
 
-- [Operate an Operator deployment](operator-operations)
-- [SemanticRouter CRD reference](../../api/semantic-router-crd)
-- [Configuration Workflows](../configuration-workflows)
-- [Kubernetes Gateway API](gateway-api-inference-extension)
-- [Storage options](../storage-overview)
+- [Operate an Operator deployment](./operator-operations.md)
+- [SemanticRouter CRD reference](../../api/semantic-router-crd.md)
+- [Configuration Workflows](../configuration-workflows.md)
+- [Kubernetes Gateway API](./gateway-api-inference-extension.md)
+- [Storage options](../storage-overview.md)

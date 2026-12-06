@@ -85,7 +85,7 @@ recipes:
 | `turn_index` | — | Zero-based user turn index within the session. Tool continuations (tool results, including tool-result text the client sent as user content) are grouped with the user message that started them, matching the router-replay turn semantics. Resolves to 0 when no user history is visible. |
 | `session_history_tokens` | — | Estimated token size of the conversation history the request carries, excluding the current user message. Resolves to 0 when no history is visible. |
 
-To route on images in the request, use an [`input_modality`](./input-modality)
+To route on images in the request, use an [`input_modality`](./input-modality.md)
 rule with `modality: image`.
 
 ### Session-position example

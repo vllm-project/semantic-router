@@ -31,7 +31,7 @@ Router operation.
 
 This specification describes the Router **management listener**. Routed model
 traffic goes through Envoy and follows the separate
-[inference API contract](./router). Storage routes therefore appear only as
+[inference API contract](./router.md). Storage routes therefore appear only as
 `/api/v1/storage/files` and `/api/v1/storage/vector-stores`; the Router does not
 publish `/v1/files` or `/v1/vector_stores` aliases.
 
@@ -42,7 +42,7 @@ disabled, non-health operations also accept anonymous access; when it is set to
 
 JSON request fields are generated from the Go request type decoded by each
 handler. Configuration values inside the `yaml` field are defined by the
-[Configuration Schema](./configuration-schema), which is independently
+[Configuration Schema](./configuration-schema.mdx), which is independently
 available from the Router at `GET /api/v1/config/schema`.
 
 Configuration mutation requests are YAML-only and require the current ETag in

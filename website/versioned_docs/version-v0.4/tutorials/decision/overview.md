@@ -82,14 +82,14 @@ Choose the smallest shape that expresses the policy clearly:
 
 | Decision shape | Best for | Guide |
 |----------------|----------|-------|
-| Single condition | One decisive signal | [Single Condition](./single) |
-| `AND` | Several conditions that must all match | [AND Decisions](./and) |
-| `OR` | One route shared by several alternative conditions | [OR Decisions](./or) |
-| `NOT` | An explicit exclusion or safety guard | [NOT Decisions](./not) |
-| Composite | Nested combinations of `AND`, `OR`, and `NOT` | [Composite Decisions](./composite) |
-| Retention directives | Cache or session side effects after a decision matches | [Retention Directives](./retention) |
+| Single condition | One decisive signal | [Single Condition](./single.md) |
+| `AND` | Several conditions that must all match | [AND Decisions](./and.md) |
+| `OR` | One route shared by several alternative conditions | [OR Decisions](./or.md) |
+| `NOT` | An explicit exclusion or safety guard | [NOT Decisions](./not.md) |
+| Composite | Nested combinations of `AND`, `OR`, and `NOT` | [Composite Decisions](./composite.md) |
+| Retention directives | Cache or session side effects after a decision matches | [Retention Directives](./retention.md) |
 
-Add [Algorithm](../algorithm/overview) when `modelRefs` contains more than one candidate, and add [Plugin](../plugin/overview) when the route needs post-selection behavior.
+Add [Algorithm](../algorithm/overview.md) when `modelRefs` contains more than one candidate, and add [Plugin](../plugin/overview.md) when the route needs post-selection behavior.
 
 ## Selection Order
 
@@ -140,7 +140,7 @@ the winner from the decision behind it.
 
 A catch-all ranks after every real match under either strategy, whatever
 priority it carries, so an unconditional fallback stays a fallback. The
-[Decision Ranking Semantics](../../proposals/decision-ranking-semantics)
+[Decision Ranking Semantics](../../proposals/decision-ranking-semantics.md)
 proposal records how this contract was settled.
 
 ## Operational Boundaries

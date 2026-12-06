@@ -156,11 +156,11 @@ By default, the Router skips a candidate whose declared context window is
 smaller than the estimated input, or whose declared capabilities lack a
 required input such as images. It does not check output limits, so a request
 for 16,384 output tokens can still reach `local-coder`. With
-[`candidate_requirements`](../../installation/configuration#recipe-wide-candidate-and-replay-policies)
+[`candidate_requirements`](../../installation/configuration.md#recipe-wide-candidate-and-replay-policies)
 on the recipe, the Router also checks output limits and tool, reasoning, and
 structured-output declarations before scoring. A request that fits only some
 candidates goes to one of them, and one that fits none is rejected before
-dispatch; see [Request budget errors](../../api/router#request-budget-errors).
+dispatch; see [Request budget errors](../../api/router.md#request-budget-errors).
 A client configured with the intersection keeps every candidate available to
 every request.
 
@@ -173,9 +173,9 @@ auto-model flow needs no extra configuration.
 
 Continue with:
 
-- [Entrypoints](entrypoints) for naming, request resolution, discovery, and
+- [Entrypoints](./entrypoints.md) for naming, request resolution, discovery, and
   validation rules.
-- [Recipes](recipes) for policy isolation, shared infrastructure, lifecycle
+- [Recipes](./recipes.md) for policy isolation, shared infrastructure, lifecycle
   APIs, and limitations.
-- [Models, Entrypoints, and Serving](models-entrypoints-serving) for the
+- [Models, Entrypoints, and Serving](./models-entrypoints-serving.md) for the
   end-to-end catalog, CLI, backend binding, serving, and operations workflow.

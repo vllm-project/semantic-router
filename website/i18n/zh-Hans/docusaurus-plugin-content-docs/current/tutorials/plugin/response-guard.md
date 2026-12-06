@@ -98,7 +98,7 @@ recipes:
 
 在 Envoy 之后，Router 只为这些请求要求缓冲响应体；独立运行时，Router 自行缓冲响应体。代价是首 token 时间：模型完成之前客户端收不到任何内容，因此长回答必须在客户端和所有代理的空闲超时之内完成。被扣住的回答上限为 64 MiB，即 Router 接受任何模型响应的大小，Envoy 自身的缓冲上限先于它生效。更大的回答不经读取即以同样的流错误拒绝；没有得到完整回答就结束的流只发送它的失败信息：守卫没有读过的内容不会到达客户端。
 
-规则只做不带 `details` 的 `annotate` 或只记录（`none`）的守卫保持真正的流式传输：客户端在生成过程中即收到回答，守卫在流结束后读取它并把结果记录在 [Router Replay](./router-replay) 中，但它的警告码无法进入 `x-vsr-warnings`，因为响应头已随第一个 token 发出。
+规则只做不带 `details` 的 `annotate` 或只记录（`none`）的守卫保持真正的流式传输：客户端在生成过程中即收到回答，守卫在流结束后读取它并把结果记录在 [Router Replay](./router-replay.md) 中，但它的警告码无法进入 `x-vsr-warnings`，因为响应头已随第一个 token 发出。
 
 Router Replay 用 `stream: buffered` 或 `stream: unbuffered` 记录流式回答的结果。`x-vsr-trace` 以 `response_guard` 携带守卫的结果，被扣住的流还带有 `buffered`；`llm_response_guard_buffered_total` 按决策和结果统计被扣住的流：`passed`、`annotated`、`blocked`、`over_limit` 或 `incomplete`。
 

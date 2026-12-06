@@ -208,11 +208,11 @@ choose the models, prompt mode, category mapping, or thresholds. Report:
 
 The MMLU-Pro generator ranks evaluated answers; it does not test the complete
 Router data path. Run an end-to-end benchmark after integrating the scaffold.
-See [Benchmarking](../benchmarking/overview) for the available suites.
+See [Benchmarking](../benchmarking/overview.md) for the available suites.
 
 ## Source
 
 - [`src/training/model_eval`](https://github.com/vllm-project/semantic-router/tree/main/src/training/model_eval)
-- [Model training overview](./training-overview)
-- [Current model catalog](./model-catalog)
-- [ML-Based Model Selection](./ml-model-selection)
+- [Model training overview](./training-overview.md)
+- [Current model catalog](./model-catalog.md)
+- [ML-Based Model Selection](./ml-model-selection.md)

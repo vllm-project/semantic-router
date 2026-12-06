@@ -34,7 +34,7 @@ translation:
 | 具有独特控制的私有或未列出模型 | 省略 `catalog`；内联定义 `reasoning`。 | 使用你定义的模型本地契约。 |
 | 自定义透传模型 | 同时省略 `catalog` 和 `reasoning`。 | Router 不会合成推理控制。 |
 
-各路径见[目录支持的模型](catalog-backed-models)、[自定义模型](custom-models)和[推理配置](model-reasoning)。[模型配置模式](model-configuration-patterns)展示受支持的组合和无效混合。
+各路径见[目录支持的模型](./catalog-backed-models.md)、[自定义模型](./custom-models.md)和[推理配置](./model-reasoning.md)。[模型配置模式](./model-configuration-patterns.md)展示受支持的组合和无效混合。
 
 ## 从一个自定义模型开始
 
@@ -75,7 +75,7 @@ Model Card 能力元数据接受 `image_input` 和 `image_generation` 等协议�
 3. 使用 **Advanced settings** 设置名称前缀、内置推理家族、路由元数据、定价和交付设置。
 4. 从 Provider 选择器使用 **Manual setup**，以完全控制 `catalog`、内联推理字段、`provider_model_id`、`api_format` 和后端引用。
 
-控制面板编辑的是与 YAML 相同的 v0.3 文档。为部署使用一个编写所有者，并在 serve 之前复核导出的 YAML。参见[配置工作流](configuration-workflows)。
+控制面板编辑的是与 YAML 相同的 v0.3 文档。为部署使用一个编写所有者，并在 serve 之前复核导出的 YAML。参见[配置工作流](./configuration-workflows.md)。
 
 ## 校验结果
 
@@ -88,4 +88,4 @@ vllm-sr serve --config config.yaml
 
 ## 配置 Router 任务使用的模型
 
-对于 Router 内部使用的分类器、安全检查和嵌入，从 [Router Runtime](native-backends) 开始。它覆盖进程内和外部模型、其配置以及运维。
+对于 Router 内部使用的分类器、安全检查和嵌入，从 [Router Runtime](./native-backends.md) 开始。它覆盖进程内和外部模型、其配置以及运维。

@@ -12,7 +12,7 @@ translation:
 
 Milvus 是一个分布式向量数据库，Semantic Router 可以将其用于持久响应缓存和其他向量支持的功能。当数据集必须超出单个 Router 进程、在重启后保留，或由多个 Router 副本共享时，选择它。
 
-对于小型本地部署，内存缓存更简单。当团队已经在运维其向量搜索扩展时，Valkey 或 Redis 可能更合适。Qdrant 是另一个专用向量存储选项。在选择后端之前，参见[数据与存储](storage-overview)。
+对于小型本地部署，内存缓存更简单。当团队已经在运维其向量搜索扩展时，Valkey 或 Redis 可能更合适。Qdrant 是另一个专用向量存储选项。在选择后端之前，参见[数据与存储](./storage-overview.md)。
 
 ## 本页配置的内容
 
@@ -186,5 +186,5 @@ kubectl get networkpolicy -A
 ## 参考
 
 - [Milvus 文档](https://milvus.io/docs)
-- [Response Cache 插件](../tutorials/plugin/response-cache)
-- [数据与存储](storage-overview)
+- [Response Cache 插件](../tutorials/plugin/response-cache.md)
+- [数据与存储](./storage-overview.md)

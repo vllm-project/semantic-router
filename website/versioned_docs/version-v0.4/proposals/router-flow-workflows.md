@@ -107,6 +107,6 @@ calls, plan-validation failures, tool-loop failures, and trace completeness.
 
 ## References
 
-- [Current workflows guide](../tutorials/algorithm/looper/workflows)
-- [Algorithm overview](../tutorials/algorithm/overview)
-- [Fusion](../tutorials/algorithm/looper/fusion)
+- [Current workflows guide](../tutorials/algorithm/looper/workflows.md)
+- [Algorithm overview](../tutorials/algorithm/overview.md)
+- [Fusion](../tutorials/algorithm/looper/fusion.md)

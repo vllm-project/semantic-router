@@ -236,4 +236,4 @@ Use the simulator to compare explicit assumptions. Use production-shaped load
 tests to accept a deployment.
 
 For energy calculations built on top of this performance model, continue with
-the [power model](./power-model).
+the [power model](./power-model.md).

@@ -1843,7 +1843,7 @@ kubectl apply -f config/samples/vllm_v1alpha1_semanticrouter.yaml
 
 ## Next Steps
 
-- [Configure semantic router features](../configuration)
-- [Set up monitoring and observability](../../tutorials/global/api-and-observability)
+- [Configure semantic router features](installation/configuration.md)
+- [Set up monitoring and observability](tutorials/global/api-and-observability.md)
 - [Explore other deployment options](/docs/v0.4/installation)
-- [Join the community](../../community/overview)
+- [Join the community](community/overview.md)

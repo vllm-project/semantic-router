@@ -14,7 +14,7 @@ It is a **content- and policy-aware control plane** for Mixture-of-Models servin
 
 That makes it a decision layer above a gateway rather than a gateway itself: it does not terminate TLS, does not load-balance providers, and does not schedule pods. An AI gateway answers "how do I reach N backends"; Semantic Router answers "which model, recipe and policy should serve this request" — and then runs through whatever gateway or listener you already have.
 
-See the [System Overview](overview/semantic-router-overview) for the component layout and [Mixture of Models](overview/mom-model-family) for the serving model behind it.
+See the [System Overview](overview/semantic-router-overview.md) for the component layout and [Mixture of Models](overview/mom-model-family.md) for the serving model behind it.
 
 ## How do we measure routing accuracy and business value?
 
@@ -25,7 +25,7 @@ The repository's answer is **sr-bench**: freeze the cases, grader versions, requ
 - the baseline is the best observed single **on the same cases**, not a per-question oracle, and quality ties resolve to the lower total cost;
 - coverage is reported with the score — missing or ungraded results are not zeros, and a small dev win or a zero observed difference does not establish equivalence.
 
-[sr-bench 1.0](benchmarking/sr-bench) defines the full measurement protocol, from freezing cases to reading the outcome.
+[sr-bench 1.0](benchmarking/sr-bench/index.md) defines the full measurement protocol, from freezing cases to reading the outcome.
 
 ## Why Semantic Router and not just llm-d?
 
@@ -39,7 +39,7 @@ Because the two systems answer different questions.
 
 llm-d should not decide business policy, and Semantic Router is not meant to choose a Pod. The project states the rule directly: *"Do not configure both systems to make the same decision."*
 
-The [llm-d integration guide](installation/k8s/llm-d) states this boundary in its deployment context.
+The [llm-d integration guide](installation/k8s/llm-d.md) states this boundary in its deployment context.
 
 ## How do we avoid conflicts with llm-d?
 
@@ -50,7 +50,7 @@ Two operational rules follow from that shape:
 - **Deploy and verify llm-d independently before adding Semantic Router**, and use one supported llm-d release rather than mixing copied manifests.
 - **Make the final decision visible.** The Router writes `x-vsr-selected-model` as its receipt and `x-selected-model` as the value a gateway matches on; `vllm-sr route probe --expect-selected-model` asserts the receipt. Read the decision from those rather than inferring it after the fact.
 
-See [Integrate with llm-d](installation/k8s/llm-d) for the shared deployment and decision rules.
+See [Integrate with llm-d](installation/k8s/llm-d.md) for the shared deployment and decision rules.
 
 ## How do we avoid hurting multi-turn / agentic workloads?
 
@@ -60,7 +60,7 @@ Switching models mid-conversation has a real cost — prefix-cache loss, tool dr
 - **Switch only on an explicit escalation policy.** "Cheaper" is not by itself a reason to move a conversation.
 - **Verify continuity, not just delivery.** Check the model actually used on continuation, tool completion, correction, model failure and conversation reset — an observed recommendation is not an applied hold.
 
-[Session identification](api/session-identification) defines the header contract, and [Recipes](tutorials/global/recipes) shows where protection and escalation are configured.
+[Session identification](api/session-identification.md) defines the header contract, and [Recipes](tutorials/global/recipes.md) shows where protection and escalation are configured.
 
 ## How do operators debug a bad outcome?
 
@@ -77,4 +77,4 @@ signal → policy / decision → algorithm / model → plugin → endpoint sched
 
 Delivery, route correctness and answer quality are three separate outcomes; qualify the ones you did not measure instead of inferring success.
 
-The [CLI reference](api/cli) documents every flag shown here, [VSR headers](troubleshooting/vsr-headers) lists the receipt headers, and [API and Observability](tutorials/global/api-and-observability) covers the telemetry surfaces.
+The [CLI reference](./api/cli.md) documents every flag shown here, [VSR headers](troubleshooting/vsr-headers.md) lists the receipt headers, and [API and Observability](tutorials/global/api-and-observability.md) covers the telemetry surfaces.

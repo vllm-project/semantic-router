@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import {
   extractOverviewGoal,
   findSingleTutorial,
+  guideLink,
   GENERATED_CATALOG_END,
   GENERATED_CATALOG_START,
   replaceGeneratedCatalog,
@@ -90,7 +91,7 @@ test('publishes selectors and executors as separate tables', () => {
     goal: 'Call the candidates in order until one answer is accepted.',
     fragmentPath: 'config/fragments/algorithm/looper/escalate.yaml',
     fragmentKind: 'file',
-    guide: '../tutorials/algorithm/looper/escalate',
+    guide: 'tutorials/algorithm/looper/escalate.md',
   }
   const catalog = renderConfigurationCatalog({
     signals: [], selectors: [], executors: [entry], plugins: [],
@@ -98,4 +99,11 @@ test('publishes selectors and executors as separate tables', () => {
   assert.match(catalog, /### Selectors/)
   assert.match(catalog, /### Executors\n\n.*\n.*\n\| `escalate` — executor/)
   assert.doesNotMatch(catalog, /Native System One/)
+})
+
+test('preserves the .md extension on generated guide links', () => {
+  assert.equal(
+    guideLink('/repo', '/repo/website/docs/tutorials/signal/heuristic/keyword.md'),
+    'tutorials/signal/heuristic/keyword.md',
+  )
 })
