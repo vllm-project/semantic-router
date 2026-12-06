@@ -3,6 +3,7 @@
 import json
 import os
 
+from cli.apple_runtime import TOKEN_ENV as HOST_RUNTIME_TOKEN_ENV
 from cli.commands.runtime_management_credentials import (
     management_credential_env_names,
 )
@@ -556,7 +557,9 @@ def _build_router_runtime_command(
         # exists. `router_data_network_commands` supplies the connect and the
         # start that follow, in that order.
         start_immediately=False,
-        inherited_env_keys=inherited_sensitive_env | set(secret_names),
+        inherited_env_keys=inherited_sensitive_env
+        | set(secret_names)
+        | ({HOST_RUNTIME_TOKEN_ENV} if normalized_platform == "apple" else set()),
     )
 
 
@@ -696,6 +699,7 @@ def _build_dashboard_runtime_command(
     # the command that creates the container.
     for name in secret_names:
         dashboard_env[name] = ""
+    dashboard_env.pop(HOST_RUNTIME_TOKEN_ENV, None)
     dashboard_mount_specs = _runtime_mount_specs(
         runtime_paths, include_dashboard_data=True
     )
@@ -818,6 +822,7 @@ def _sensitive_runtime_env_names(
 
     names = set(sensitive_env_names(runtime_paths.get("source_config_path")))
     names.update(_recipe_env_binding_names(common_env))
+    names.discard(HOST_RUNTIME_TOKEN_ENV)
     return (names & set(common_env)) | set(STORAGE_SECRET_ENV_NAMES)
 
 
