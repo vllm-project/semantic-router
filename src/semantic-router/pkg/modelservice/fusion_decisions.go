@@ -332,6 +332,7 @@ func answerCached(tasks []*bundleTask) []*bundleTask {
 		if task.decision != nil && task.decision.cache != nil {
 			if cached, ok := task.decision.cache.get(task.decision.key); ok {
 				for _, call := range task.calls {
+					call.decision.cacheHit = true
 					cacheTotal.WithLabelValues(call.decision.deployment, "hit").Inc()
 				}
 				task.deliver(cachedResponses(cached), nil)

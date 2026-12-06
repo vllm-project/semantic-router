@@ -65,6 +65,15 @@ own `timeout_ms` (1000 ms when unset), bounded by the time left. An opted-in
 signal tries the next target rather than waiting for capacity on a 429. If the
 chain cannot answer, the rule's normal error policy still applies.
 
+On this custom-signal failover path, a remote `provider: systemone`
+deployment opens its circuit after three consecutive retryable failures.
+Open deployments are skipped in order without adding a failover attempt to
+the metrics. After 30 seconds, one live probe per deployment is allowed
+while other requests continue through the chain. A successful probe restores
+traffic, and a failed probe restarts the cooldown. Caller cancellation or
+expiry does not count as a deployment failure. This does not eject
+`model_runtime` deployments or their replicas.
+
 Each target receives the rule's input with that deployment's own schema,
 credentials and limits. Configure backups only where that input may be sent.
 The rule's thresholds do not change: check that the backup's scores work with

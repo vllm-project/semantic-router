@@ -2,6 +2,7 @@ package classification
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -23,7 +24,14 @@ func (c *Classifier) sendSystemOneFailover(ctx context.Context, call *systemOneC
 		if stopped := ctx.Err(); stopped != nil {
 			return systemOneCallResult{}, stopped
 		}
-		response, err = c.sendFailoverAttempt(ctx, deployment, call, request, i > 0)
+		answer, attemptErr := c.sendFailoverAttempt(ctx, deployment, call, request, i > 0)
+		if errors.Is(attemptErr, modelservice.ErrDecisionCircuitOpen) {
+			if err == nil {
+				err = modelservice.ErrUnavailable
+			}
+			continue
+		}
+		response, err = answer, attemptErr
 		if !answersGivenUp(ctx) {
 			metrics.RecordSystemOneSignalFailoverAttempt(deployment, call.rules[0].rule.EffectiveStage(), i > 0, modelservice.ErrorReason(err))
 		}
@@ -76,7 +84,7 @@ func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string,
 	}
 	attempt, cancel := context.WithTimeout(modelservice.WithOwnDecisionDeadline(ctx), timeout)
 	defer cancel()
-	response, err := c.askDecisionDeployment(attempt, deployment, request)
+	response, err := c.askDecisionDeployment(modelservice.WithDecisionFailover(attempt, ctx), deployment, request)
 	if err == nil && attempt.Err() != nil {
 		return modelservice.Response{}, attempt.Err()
 	}

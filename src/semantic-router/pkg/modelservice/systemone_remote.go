@@ -75,6 +75,7 @@ type systemOneDeployment struct {
 	modalities []string
 	client     *connector.Client
 	cache      *resultCache
+	breaker    systemOneDecisionBreaker
 	started    atomic.Bool
 	prepared   sync.Once
 	listed     atomic.Pointer[ModelCard]
@@ -229,7 +230,7 @@ func (r *RemoteSystemOne) Empty() bool {
 // parks in the stage's bundle and travels with the stage's other questions
 // to name; alone it is one System One call. An answer the generation's cache
 // holds is not asked again.
-func (r *RemoteSystemOne) Decide(ctx context.Context, name string, request Request) (Response, error) {
+func (r *RemoteSystemOne) Decide(ctx context.Context, name string, request Request) (_ Response, err error) {
 	ctx = WithMeterDeployment(ctx, name)
 	d := r.deployment(name)
 	if d == nil {
@@ -243,6 +244,31 @@ func (r *RemoteSystemOne) Decide(ctx context.Context, name string, request Reque
 		return Response{}, err
 	}
 	decision := &decisionCall{request: request, cache: d.cache.active(), deployment: name}
+	if chain, ok := ctx.Value(decisionFailoverKey{}).(context.Context); ok {
+		if ctx.Err() != nil {
+			return Response{}, ctx.Err()
+		}
+		attempt, allowed := d.breaker.begin(time.Now())
+		if !allowed {
+			return Response{}, ErrDecisionCircuitOpen
+		}
+		defer func() {
+			outcome := err
+			if outcome == nil {
+				outcome = ctx.Err()
+			}
+			ignored := chain.Err() != nil || errors.Is(outcome, context.Canceled) || (outcome == nil && decision.cacheHit)
+			d.breaker.finish(attempt, time.Now(), outcome, ignored)
+		}()
+		if attempt.probe {
+			// Recovery must be a live attempt, not a cached answer or a
+			// fused exchange whose lifetime outlasts the probe's own.
+			done := Await(ctx)
+			defer done()
+			ctx = Unbundled(ctx)
+			decision.cache = nil
+		}
+	}
 	if bundle := bundleFrom(ctx); bundle != nil {
 		return bundle.decideRemote(ctx, d, decision, body)
 	}

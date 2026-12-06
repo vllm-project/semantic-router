@@ -126,7 +126,6 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 	})
-	classifier := newFailoverTestClassifier(t, primary.URL, spare.URL, cpu.URL)
 	for _, test := range []struct {
 		name, route, signalError, state string
 		status, backupStatus            int32
@@ -144,6 +143,7 @@ func TestSystemOneSignalFailoverRoutesThroughAttachedRuntime(t *testing.T) {
 		{name: "malformed answer", status: -1, route: "ordinary", signalError: "systemone_failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			classifier := newFailoverTestClassifier(t, primary.URL, spare.URL, cpu.URL)
 			unknownBefore := systemOneFailoverUnknownCounts(t)
 			mu.Lock()
 			order = nil
