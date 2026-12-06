@@ -472,6 +472,50 @@ def test_run_profile_stub_end_to_end(tmp_path):
     assert (tc / "plainmodel.json").is_file()
 
 
+def test_profile_refuses_to_resume_a_reused_task_id_with_new_prompt(tmp_path):
+    spec_path = _write_profile_spec(tmp_path, {"calib": CALIB_CASES, "dev": DEV_CASES})
+    labels_dir = _write_labels(
+        tmp_path / "labels",
+        {
+            "calib": {"m1": "math", "l1": "law", "r1": "other"},
+            "dev": {"d1": "math"},
+        },
+    )
+    stub_dir = _write_stub_scripts(tmp_path)
+    from recipe_lab.core.contract import ExperimentSpec
+
+    spec = ExperimentSpec.from_yaml(spec_path)
+    cases_paths = {
+        "calib": tmp_path / "calib.jsonl",
+        "dev": tmp_path / "dev.jsonl",
+    }
+    cases_hashes = {
+        "calib": spec.verify_workload(split="calib"),
+        "dev": spec.verify_workload(split="dev"),
+    }
+    kwargs = {
+        "spec": spec,
+        "cases_paths": cases_paths,
+        "cases_hashes": cases_hashes,
+        "labels_dir": labels_dir,
+        "splits": ["calib", "dev"],
+        "out_dir": tmp_path / "profile",
+        "model_eval_dir": stub_dir,
+        "python_bin": sys.executable,
+    }
+    run_profile(**kwargs)
+    # Same task_id, new prompt: the old answer must not be resumed silently.
+    (tmp_path / "dev.jsonl").write_text(
+        DEV_CASES.replace('"pd"', '"changed"'), encoding="utf-8"
+    )
+    with pytest.raises(ContractError, match="--force"):
+        run_profile(**kwargs)
+    run_profile(**kwargs, force=True)
+    records = tmp_path / "profile" / "dev" / "results" / "Qwen_Qwen3.5-4B_direct"
+    assert (records / "records.jsonl").is_file()
+    assert (records / "inputs.json").is_file()
+
+
 def test_run_profile_refuses_missing_generation(tmp_path):
     spec_path = _write_profile_spec(
         tmp_path,
