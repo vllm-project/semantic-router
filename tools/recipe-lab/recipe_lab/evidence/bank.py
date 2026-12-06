@@ -203,16 +203,17 @@ def load_bank(path: str | Path) -> dict[tuple[str, str], BankEntry]:
                 raise ContractError(
                     f"answer bank line {lineno}: duplicate entry for {key}"
                 )
+            answer_ok = raw["answer_ok"]
+            if answer_ok is not None and not isinstance(answer_ok, bool):
+                raise ContractError(
+                    f"answer bank line {lineno}: answer_ok must be true, false or null, "
+                    f"got {answer_ok!r}"
+                )
             bank[key] = BankEntry(
                 case_id=raw["case_id"],
                 model=raw["model"],
                 answer=str(raw["answer"]),
-                answer_ok=(
-                    raw["answer_ok"]
-                    if raw["answer_ok"] is None
-                    else bool(raw["answer_ok"])
-                ),
-                tokens=tokens,
+                answer_ok=answer_ok,
             )
     return bank
 

@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 
@@ -33,6 +34,14 @@ func NewResponseAPIFilter(store responsestore.ResponseStore) *ResponseAPIFilter 
 // IsEnabled returns whether Response API is enabled.
 func (f *ResponseAPIFilter) IsEnabled() bool {
 	return f.enabled
+}
+
+func (f *ResponseAPIFilter) storeReady(ctx context.Context) bool {
+	if f == nil {
+		return false
+	}
+	redis, ok := f.store.(*responsestore.RedisStore)
+	return !ok || redis.StartupReady(ctx)
 }
 
 // Close releases the response store.
