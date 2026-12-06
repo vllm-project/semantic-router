@@ -18,7 +18,7 @@ import (
 
 func init() {
 	pkgtestcases.Register("standalone-h2c-body-limit", pkgtestcases.TestCase{
-		Description: "An oversized h2c Upgrade declaration is refused before reading the body or switching protocols",
+		Description: "A request declaring Upgrade: h2c falls back to HTTP/1.1 without switching protocols and refuses an oversized body before buffering",
 		Tags:        []string{"standalone", "gateway", "h2c", "kubernetes"},
 		Priority:    pkgtestcases.P0,
 		Fn:          testStandaloneH2CBodyLimit,
@@ -54,11 +54,11 @@ func testStandaloneH2CBodyLimit(ctx context.Context, client *kubernetes.Clientse
 	}
 	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
-		return fmt.Errorf("h2c upgrade was not refused within the five-second probe budget: %w", err)
+		return fmt.Errorf("request carrying Upgrade: h2c was not refused within the five-second probe budget: %w", err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusRequestEntityTooLarge || !response.Close {
-		return fmt.Errorf("h2c upgrade response = %d, close=%t; want 413 and connection close before 101", response.StatusCode, response.Close)
+	if response.StatusCode != http.StatusRequestEntityTooLarge || !response.Close || response.Proto != "HTTP/1.1" {
+		return fmt.Errorf("Upgrade: h2c response = %s %d, close=%t; want HTTP/1.1 413 and connection close without switching protocols", response.Proto, response.StatusCode, response.Close)
 	}
 	var payload struct {
 		Error struct {
@@ -66,10 +66,10 @@ func testStandaloneH2CBodyLimit(ctx context.Context, client *kubernetes.Clientse
 		} `json:"error"`
 	}
 	if decodeErr := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&payload); decodeErr != nil {
-		return fmt.Errorf("decode Upgrade refusal: %w", decodeErr)
+		return fmt.Errorf("decode Upgrade: h2c refusal: %w", decodeErr)
 	}
 	if payload.Error.Code != "request_too_large" {
-		return fmt.Errorf("h2c upgrade error code = %q, want request_too_large", payload.Error.Code)
+		return fmt.Errorf("Upgrade: h2c error code = %q, want request_too_large", payload.Error.Code)
 	}
 	return nil
 }
