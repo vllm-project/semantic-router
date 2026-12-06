@@ -29,9 +29,15 @@ const (
 func init() {
 	runtimemetrics.RegisterAdapter(Type, func(options runtimemetrics.Options) runtimemetrics.Source {
 		return &VLLMRouter{
-			URL: options.Endpoint, TokenEnv: options.TokenEnv, SchedulingEndpoints: options.SchedulingEndpoints,
-			Client: &http.Client{Timeout: options.Timeout,
-				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+			URL:                 options.Endpoint,
+			TokenEnv:            options.TokenEnv,
+			SchedulingEndpoints: options.SchedulingEndpoints,
+			Client: &http.Client{
+				Timeout: options.Timeout,
+				CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			},
 		}
 	})
 }
@@ -72,8 +78,12 @@ func (s *VLLMRouter) readJSON(ctx context.Context, endpoint, path string) ([]byt
 	observed := time.Now()
 	client := s.Client
 	if client == nil {
-		client = &http.Client{Timeout: 500 * time.Millisecond,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client = &http.Client{
+			Timeout: 500 * time.Millisecond,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 	response, err := client.Do(request)
 	if err != nil {
