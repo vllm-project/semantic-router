@@ -168,6 +168,11 @@ class TestK8sBackend:
         monkeypatch.setattr(backend, "_log_k8s_summary", lambda *_a: None)
 
         captured_cmds: list[list[str]] = []
+        monkeypatch.setattr(
+            backend,
+            "_validate_preserved_config_credentials",
+            lambda **_kwargs: None,
+        )
         monkeypatch.setattr(backend, "_run", captured_cmds.append)
 
         backend.deploy(config_file=str(config), startup_timeout=startup_timeout)
@@ -498,6 +503,15 @@ class TestK8sBackend:
         backend.context = None
         backend.chart_dir = str(tmp_path)
         backend.release_name = "sr"
+        monkeypatch.setattr(
+            backend,
+            "_resolve_config_map_settings",
+            lambda values: (
+                "sr-semantic-router-config",
+                str((values.get("configMap") or {}).get("applyValuesRevision") or ""),
+                set(),
+            ),
+        )
         backend.profile = None
 
         monkeypatch.setattr(backend, "_require_tool", lambda _: None)
@@ -508,7 +522,25 @@ class TestK8sBackend:
         monkeypatch.setattr(
             backend, "_cleanup_obsolete_env_secrets", lambda **_kwargs: None
         )
-        monkeypatch.setattr(backend, "_run", lambda *a, **kw: None)
+
+        def fake_run(cmd, **kwargs):
+            if len(cmd) > 2 and cmd[2] == "configmap":
+                return subprocess.CompletedProcess(
+                    args=cmd,
+                    returncode=0,
+                    stdout="",
+                    stderr="",
+                )
+
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=1,
+                stdout="",
+                stderr="",
+            )
+
+        monkeypatch.setattr(backend, "_run", fake_run)
+
         monkeypatch.setattr(backend, "_wait_for_pods", lambda: None)
         monkeypatch.setattr(backend, "_log_k8s_summary", lambda _port: None)
         monkeypatch.setattr(
@@ -666,7 +698,11 @@ class TestCLITargetRouting:
 
         monkeypatch.setattr(K8sBackend, "_require_tool", lambda *_args: None)
         monkeypatch.setattr(K8sBackend, "_deploy_helm_values", capture_helm_values)
-
+        monkeypatch.setattr(
+            K8sBackend,
+            "_validate_preserved_config_credentials",
+            lambda *_args, **_kwargs: None,
+        )
         result = CliRunner().invoke(main, args)
 
         assert result.exit_code == 0, result.output
