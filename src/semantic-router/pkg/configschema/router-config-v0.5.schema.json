@@ -4750,6 +4750,16 @@
     },
     "MultiFactorSelectionConfig": {
       "properties": {
+        "runtime_metrics": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RuntimeMetricsConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "objective": {
           "$ref": "#/$defs/MultiFactorObjectiveConfig"
         },
@@ -4798,6 +4808,18 @@
           "type": "number"
         },
         "load": {
+          "type": "number"
+        },
+        "kv_pressure": {
+          "type": "number"
+        },
+        "headroom": {
+          "type": "number"
+        },
+        "queue": {
+          "type": "number"
+        },
+        "cache_affinity": {
           "type": "number"
         }
       },
@@ -6783,6 +6805,53 @@
       "required": [
         "limit"
       ]
+    },
+    "RuntimeMetricsConfig": {
+      "properties": {
+        "scheduling_endpoints": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "model_ids": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "vllm_router"
+          ]
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "bearer_token_env": {
+          "type": "string"
+        },
+        "timeout_millis": {
+          "type": "integer",
+          "maximum": 60000,
+          "minimum": 1
+        },
+        "refresh_millis": {
+          "type": "integer",
+          "maximum": 60000,
+          "minimum": 1
+        },
+        "on_error": {
+          "type": "string",
+          "enum": [
+            "fail",
+            "local"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     },
     "SafetyRule": {
       "properties": {
