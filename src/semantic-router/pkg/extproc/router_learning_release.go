@@ -33,15 +33,23 @@ type protectionReleaseVerdict struct {
 }
 
 // requestedProtectionRelease returns the unresolved verdict for a request that
-// carries the release header.
+// carries the release header with a value that requests a release.
 func requestedProtectionRelease(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (protectionReleaseVerdict, bool) {
 	header := cfg.Release.EffectiveHeader()
 	// Looper hops re-enter with the client's headers; one release must not
 	// fire once per hop.
-	if ctx == nil || ctx.Hop != nil || strings.TrimSpace(headerValueCI(ctx, header)) == "" {
+	if ctx == nil || ctx.Hop != nil || !protectionReleaseValueRequested(headerValueCI(ctx, header)) {
 		return protectionReleaseVerdict{}, false
 	}
 	return protectionReleaseVerdict{requested: true, header: header}, true
+}
+
+// protectionReleaseValueRequested accepts only "true" (any case) and "1", so a
+// header such as "false" or "0" never releases a hold. The Router removes the
+// header whatever its value.
+func protectionReleaseValueRequested(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "1" || strings.EqualFold(value, "true")
 }
 
 // unavailableProtectionRelease refuses a release on a request that protection
@@ -115,13 +123,13 @@ func (r *OpenAIRouter) protectionReleaseHeaderForRemoval() []string {
 	return []string{header}
 }
 
+// recordProtectionReleaseWarning lists a refused release for x-vsr-warnings,
+// which renders only its action, reason and field.
 func recordProtectionReleaseWarning(ctx *RequestContext, verdict protectionReleaseVerdict) {
 	if ctx == nil || !verdict.requested || verdict.honored {
 		return
 	}
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, llmprotocol.Diagnostic{
-		Source: ctx.SourceFormat,
-		Target: ctx.TargetFormat,
+	ctx.protectionReleaseWarnings = append(ctx.protectionReleaseWarnings, llmprotocol.Diagnostic{
 		Field:  verdict.header,
 		Action: llmprotocol.DiagnosticDropped,
 		Reason: verdict.reason,
@@ -169,8 +177,13 @@ func applyProtectionReleasePolicy(ctx *RequestContext, decision *routerLearningD
 			recordProtectionReleaseWarning(ctx, verdict)
 		}
 	}
-	if decision.policy.Details.Protection == nil {
-		decision.policy.Details.Protection = newRouterLearningProtectionDiagnostics(nil, routerLearningIdentityDiagnostics{})
+	// On the bypass and disabled paths the policy is a copy of the preflight's
+	// and shares its diagnostics; copy them so the release is recorded only
+	// under protection, not also under protection_preflight.
+	var protection routerLearningProtectionDiagnostics
+	if decision.policy.Details.Protection != nil {
+		protection = *decision.policy.Details.Protection
 	}
-	decision.policy.Details.Protection.release = &verdict
+	protection.release = &verdict
+	decision.policy.Details.Protection = &protection
 }
