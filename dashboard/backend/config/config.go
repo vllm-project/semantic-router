@@ -361,11 +361,9 @@ func LoadConfig() (*Config, error) {
 	if err := resolveConfigPaths(cfg); err != nil {
 		return nil, err
 	}
-	signup, err := loadSignupConfig()
-	if err != nil {
+	if err := applySignupConfig(cfg); err != nil {
 		return nil, err
 	}
-	cfg.Signup = signup
 	if strings.TrimSpace(cfg.StatusDBPath) == "" {
 		cfg.StatusDBPath = filepath.Join(filepath.Dir(cfg.AuthDBPath), "status.sqlite")
 	}

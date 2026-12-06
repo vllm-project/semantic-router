@@ -32,6 +32,15 @@ func envInt(key string, def int) (int, error) {
 	return value, nil
 }
 
+func applySignupConfig(cfg *Config) error {
+	signup, err := loadSignupConfig()
+	if err != nil {
+		return err
+	}
+	cfg.Signup = signup
+	return nil
+}
+
 func loadSignupConfig() (SignupConfig, error) {
 	cfg := SignupConfig{TrustedProxies: env("DASHBOARD_TRUSTED_PROXIES", "")}
 	switch mode := strings.ToLower(strings.TrimSpace(env("DASHBOARD_SIGNUP", "closed"))); mode {
