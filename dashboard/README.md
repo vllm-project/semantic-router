@@ -302,6 +302,26 @@ Set a stable `DASHBOARD_JWT_SECRET` and provision the first administrator with
 `DASHBOARD_ADMIN_NAME`. Public web-form bootstrap is disabled by default; only
 set `DASHBOARD_ALLOW_OPEN_BOOTSTRAP=true` in a controlled first-run environment.
 
+### Roles and request content
+
+Four roles ship by default: **Admin** (`admin`), **Builder** (`write`),
+**Read** (`read`) and **Viewer** (`viewer`). Only admins and builders hold
+`requests.content.read`, the right to see what requests carried: prompts,
+answers, tool arguments and results, and log or trace lines that may quote
+them. The server enforces it on every route that can answer with such text:
+Router Replay (records, lists, runs, trajectories) answers everyone else with
+that text removed and the record's structure intact; Logs, traces, and
+sr-bench cases, calls, results and comparisons refuse them. A viewer only
+looks: configuration, routing, topology and Replay's structure, with no
+chat, tools, tests, feedback or evaluation.
+
+Every role holds `routing.preview`: a dry-run route preview on Topology, in
+the Playground and on Get started shows the signals, decision and model a
+prompt would get, and calls no model. A Playground chat and Get started's
+test request make a model answer and need `inference.run` (a model probe
+needs `evaluation.run`), so a viewer's Playground previews routes only.
+Previews are limited to 30 a minute per account.
+
 To keep local Docker or Podman sessions valid when recreating the stack:
 
 1. Load the same `DASHBOARD_JWT_SECRET` into the host environment before every

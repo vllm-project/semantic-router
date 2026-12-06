@@ -316,13 +316,13 @@ func registerJaegerRoutes(
 	cfg *config.Config,
 ) (*httputil.ReverseProxy, *httputil.ReverseProxy) {
 	registerRouteFunc(mux,
-		auth.ProtectedRoute(observability.TraceSummariesPath, auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).
+		auth.ProtectedRoute(observability.TraceSummariesPath, auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead).
 			Describe(http.MethodGet, traceSummariesOperation),
 		handlers.TraceSummariesHandler(cfg.JaegerURL),
 	)
 	if cfg.JaegerURL == "" {
 		registerRouteFunc(mux,
-			auth.ProtectedRoute("/embedded/jaeger/", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet),
+			auth.ProtectedRoute("/embedded/jaeger/", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead),
 			serviceUnavailableHTMLHandler("Jaeger", "TARGET_JAEGER_URL", "http://localhost:16686"),
 		)
 		log.Printf("Info: Jaeger URL not configured (optional)")
@@ -344,13 +344,13 @@ func registerJaegerRoutes(
 	if err != nil {
 		log.Fatalf("jaeger proxy error: %v", err)
 	}
-	registerRouteFunc(mux, auth.ProtectedRoute("/embedded/jaeger", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet), func(w http.ResponseWriter, r *http.Request) {
+	registerRouteFunc(mux, auth.ProtectedRoute("/embedded/jaeger", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead), func(w http.ResponseWriter, r *http.Request) {
 		if middleware.HandleCORSPreflight(w, r) {
 			return
 		}
 		jaegerProxy.ServeHTTP(w, r)
 	})
-	registerRouteFunc(mux, auth.ProtectedRoute("/embedded/jaeger/", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet), func(w http.ResponseWriter, r *http.Request) {
+	registerRouteFunc(mux, auth.ProtectedRoute("/embedded/jaeger/", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead), func(w http.ResponseWriter, r *http.Request) {
 		if middleware.HandleCORSPreflight(w, r) {
 			return
 		}
@@ -391,7 +391,7 @@ func registerSmartAPIRouter(mux routeRegistrar, proxies dashboardProxySet) {
 	})
 	for _, prefix := range []string{"/api/services", "/api/traces", "/api/operations", "/api/dependencies"} {
 		for _, path := range []string{prefix, prefix + "/"} {
-			registerRouteFunc(mux, auth.ProtectedRoute(path, auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet), func(w http.ResponseWriter, r *http.Request) {
+			registerRouteFunc(mux, auth.ProtectedRoute(path, auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead), func(w http.ResponseWriter, r *http.Request) {
 				if middleware.HandleCORSPreflight(w, r) {
 					return
 				}
