@@ -211,17 +211,28 @@ def _asset(reference: str, entry: Any) -> Asset:
     )
 
 
+def animated(data: bytes) -> str | None:
+    """The format (PNG or WebP) of an animated image file, from its bytes without decoding it; None for any other file."""
+    if _png(data) and _png_animated(data):
+        return "PNG"
+    if (
+        data[:4] == b"RIFF"
+        and data[8:16] == b"WEBPVP8X"
+        and len(data) >= WEBP_VP8_HEADER
+        and data[20] & 0x02
+    ):
+        return "WebP"
+    return None
+
+
 def sniff(data: bytes, where: str) -> tuple[str, int, int]:
     """The format (from the bytes) and size of an image file, without decoding it; animated images are refused."""
-    if (
-        data.startswith(b"\x89PNG\r\n\x1a\n")
-        and len(data) >= PNG_HEADER
-        and data[12:16] == b"IHDR"
-    ):
-        if _png_animated(data):
-            raise MediaError(
-                "image_format", f"{where} is an animated PNG; send one frame"
-            )
+    kind = animated(data)
+    if kind:
+        raise MediaError(
+            "image_format", f"{where} is an animated {kind}; send one frame"
+        )
+    if _png(data):
         return (
             "png",
             int.from_bytes(data[16:20], "big"),
@@ -231,15 +242,19 @@ def sniff(data: bytes, where: str) -> tuple[str, int, int]:
         width, height = _jpeg_size(data, where)
         return "jpeg", width, height
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        width, height, animated = _webp_size(data, where)
-        if animated:
-            raise MediaError(
-                "image_format", f"{where} is an animated WebP; send one frame"
-            )
+        width, height = _webp_size(data, where)
         return "webp", width, height
     raise MediaError(
         "image_format",
         f"{where} is not a PNG, JPEG or WebP image (detected from its bytes)",
+    )
+
+
+def _png(data: bytes) -> bool:
+    return (
+        data.startswith(b"\x89PNG\r\n\x1a\n")
+        and len(data) >= PNG_HEADER
+        and data[12:16] == b"IHDR"
     )
 
 
@@ -277,22 +292,20 @@ def _jpeg_size(data: bytes, where: str) -> tuple[int, int]:
     raise MediaError("image_malformed", f"{where} is a JPEG without a frame header")
 
 
-def _webp_size(data: bytes, where: str) -> tuple[int, int, bool]:
+def _webp_size(data: bytes, where: str) -> tuple[int, int]:
     chunk = data[12:16]
     if chunk == b"VP8X" and len(data) >= WEBP_VP8_HEADER:
-        animated = bool(data[20] & 0x02)
         width = 1 + int.from_bytes(data[24:27], "little")
         height = 1 + int.from_bytes(data[27:30], "little")
-        return width, height, animated
+        return width, height
     if chunk == b"VP8 " and len(data) >= WEBP_VP8_HEADER:
         return (
             int.from_bytes(data[26:28], "little") & 0x3FFF,
             int.from_bytes(data[28:30], "little") & 0x3FFF,
-            False,
         )
     if chunk == b"VP8L" and len(data) >= WEBP_VP8L_HEADER:
         bits = int.from_bytes(data[21:25], "little")
-        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1, False
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
     raise MediaError("image_malformed", f"{where} is a WebP without a size header")
 
 
