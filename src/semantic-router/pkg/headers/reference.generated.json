@@ -320,6 +320,18 @@
       "doc": "Conversation id Claude Code sends, which `session_id_headers` accepts by default after `x-session-id`; providers receive it."
     },
     {
+      "name": "x-litellm-session-id",
+      "direction": [
+        "request",
+        "provider request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "session",
+      "version": "v0.5",
+      "doc": "Conversation id LiteLLM-compatible clients send, which `session_id_headers` accepts by default after `x-claude-code-session-id`; providers receive it."
+    },
+    {
       "name": "x-claude-code-agent-id",
       "direction": [
         "request",
