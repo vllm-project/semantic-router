@@ -374,10 +374,13 @@ func (s *Service) Signup(ctx context.Context, request SignupRequest, addr netip.
 }
 
 // allowLogin reports whether email and the network of addr may try a
-// password now.
+// password now. The network counts only behind trusted proxies: without
+// them, a Dashboard behind an ingress sees every client as the ingress, and
+// one guesser would lock everyone out.
 func (s *Service) allowLogin(email string, addr netip.Addr, ok bool) bool {
 	s.signup.mu.Lock()
 	defer s.signup.mu.Unlock()
+	ok = ok && s.signup.proxies.Configured()
 	since := s.signup.now().Add(-loginFailWindow)
 	if len(recentEvents(s.signup.loginFails["email:"+strings.ToLower(email)], since)) >= loginFailsPerEmail {
 		return false
@@ -388,6 +391,7 @@ func (s *Service) allowLogin(email string, addr netip.Addr, ok bool) bool {
 func (s *Service) failLogin(email string, addr netip.Addr, ok bool) {
 	s.signup.mu.Lock()
 	defer s.signup.mu.Unlock()
+	ok = ok && s.signup.proxies.Configured()
 	now := s.signup.now()
 	keys := []string{"email:" + strings.ToLower(email)}
 	if ok {

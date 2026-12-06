@@ -21,7 +21,8 @@ var privateProxyPrefixes = []string{
 }
 
 // ParseTrustedProxies reads a comma-separated list of CIDRs or addresses,
-// "private" for the loopback, private, shared and link-local ranges, or "all".
+// "private" for the loopback, private, shared and link-local ranges, or "all"
+// for a peer that is always the one proxy in front.
 func ParseTrustedProxies(raw string) (TrustedProxies, error) {
 	var proxies TrustedProxies
 	for _, item := range strings.Split(raw, ",") {
@@ -51,6 +52,11 @@ func ParseTrustedProxies(raw string) (TrustedProxies, error) {
 	return proxies, nil
 }
 
+// Configured reports whether any peer is trusted to name the client.
+func (p TrustedProxies) Configured() bool {
+	return p.all || len(p.prefixes) > 0
+}
+
 func (p TrustedProxies) trusts(addr netip.Addr) bool {
 	if p.all {
 		return true
@@ -66,6 +72,8 @@ func (p TrustedProxies) trusts(addr netip.Addr) bool {
 
 // ClientAddr is the request's client: the connection's peer, or, while the
 // peer is a trusted proxy, the nearest X-Forwarded-For entry that is not one.
+// With "all" only the last entry, the one the peer itself added, names the
+// client: every entry before it is the client's own to write.
 func (p TrustedProxies) ClientAddr(r *http.Request) (netip.Addr, bool) {
 	peer, ok := parseHostAddr(r.RemoteAddr)
 	if !ok {
@@ -75,6 +83,12 @@ func (p TrustedProxies) ClientAddr(r *http.Request) (netip.Addr, bool) {
 		return peer, true
 	}
 	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	if p.all {
+		if last, ok := parseHostAddr(strings.TrimSpace(hops[len(hops)-1])); ok {
+			return last, true
+		}
+		return peer, true
+	}
 	for index := len(hops) - 1; index >= 0; index-- {
 		hop, ok := parseHostAddr(strings.TrimSpace(hops[index]))
 		if !ok {

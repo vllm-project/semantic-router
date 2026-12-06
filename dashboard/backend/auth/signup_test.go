@@ -293,6 +293,78 @@ func TestLoginThrottle(t *testing.T) {
 	}
 }
 
+// With "all", only the last X-Forwarded-For entry, the one the peer added,
+// names the client: a client cannot pick a fresh network by writing entries
+// of its own in front of it.
+func TestTrustAllTakesOnlyTheEntryThePeerAdded(t *testing.T) {
+	proxies, err := ParseTrustedProxies("all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct{ peer, forwarded, want string }{
+		{"198.51.100.9:80", "192.0.2.77, 203.0.113.8", "203.0.113.8"},
+		{"198.51.100.9:80", "203.0.113.8", "203.0.113.8"},
+		{"198.51.100.9:80", "not-an-address", "198.51.100.9"},
+		{"198.51.100.9:80", "", "198.51.100.9"},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.RemoteAddr = check.peer
+		if check.forwarded != "" {
+			request.Header.Set("X-Forwarded-For", check.forwarded)
+		}
+		got, ok := proxies.ClientAddr(request)
+		if !ok || got != netip.MustParseAddr(check.want) {
+			t.Errorf("forwarded %q: client %v, want %s", check.forwarded, got, check.want)
+		}
+	}
+	svc := newSignupService(t, SignupConfig{Open: true, PerNetworkHour: 1}, "all")
+	if got := signUp(t, svc, "a@example.test", "198.51.100.9:1", "X-Forwarded-For", "192.0.2.1, 203.0.113.8"); got.Code != http.StatusCreated {
+		t.Fatalf("first sign-up answered %d", got.Code)
+	}
+	if got := signUp(t, svc, "b@example.test", "198.51.100.9:1", "X-Forwarded-For", "192.0.2.200, 203.0.113.8"); got.Code != http.StatusTooManyRequests {
+		t.Fatalf("a sign-up that only changed its own X-Forwarded-For entry answered %d", got.Code)
+	}
+}
+
+// The per-network sign-in throttle counts only behind trusted proxies:
+// without them every client of a Dashboard behind an ingress shares the
+// ingress's address, and one guesser must not lock everyone out. The
+// per-email throttle holds either way.
+func TestSignInNetworkThrottleNeedsTrustedProxies(t *testing.T) {
+	for _, test := range []struct {
+		proxies, forwarded string
+		throttled          bool
+	}{
+		{proxies: "", throttled: false},
+		{proxies: "private", forwarded: "198.51.100.7", throttled: true},
+	} {
+		svc := newSignupService(t, SignupConfig{}, test.proxies)
+		newTestUser(t, svc, "admin@example.test", RoleAdmin, "active")
+		login := func(email, password string) int {
+			request := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"email":"`+email+`","password":"`+password+`"}`))
+			request.RemoteAddr = "10.0.0.1:1"
+			if test.forwarded != "" {
+				request.Header.Set("X-Forwarded-For", test.forwarded)
+			}
+			recorder := httptest.NewRecorder()
+			AuthRoutes(svc).ServeHTTP(recorder, request)
+			return recorder.Code
+		}
+		for attempt := 0; attempt < loginFailsPerNetwork; attempt++ {
+			if code := login("guess"+strconv.Itoa(attempt)+"@example.test", "wrong-password"); code != http.StatusUnauthorized {
+				t.Fatalf("proxies %q: failed sign-in %d answered %d", test.proxies, attempt, code)
+			}
+		}
+		want := http.StatusOK
+		if test.throttled {
+			want = http.StatusTooManyRequests
+		}
+		if code := login("admin@example.test", "secret-password"); code != want {
+			t.Fatalf("proxies %q: the admin's sign-in after %d failures from the same address answered %d, want %d", test.proxies, loginFailsPerNetwork, code, want)
+		}
+	}
+}
+
 // Admins list sign-ups, remove them, and open or close sign-up at runtime;
 // the removal tool touches only accounts sign-up created.
 func TestAdminSignupTools(t *testing.T) {
