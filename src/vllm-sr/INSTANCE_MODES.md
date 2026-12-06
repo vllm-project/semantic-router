@@ -120,6 +120,38 @@ message, such as `video longer than 300 s`, `image exceeds 8 MB` or
 `request_too_large`. The runtime's model card lists the `modalities` a model
 reads and its image and video `limits`.
 
+`vllm-sr/vela3-fast-vision` answers choice and noul questions about a state and
+up to three images on a CPU. It needs PyTorch 2.12 or newer, which the CPU
+image has:
+
+```bash
+vllm-sr serve vllm-sr/vela3-fast-vision --engine --platform cpu
+```
+
+Place each image in the state as an asset; every question reads the images in
+front of the state's text:
+
+```bash
+curl -s localhost:8899/v1/systemone -H 'content-type: application/json' --data-binary @- <<EOF
+{
+  "model": "vllm-sr/vela3-fast-vision",
+  "state": "<scan> Scanned page from the finance team.",
+  "assets": {"<scan>": {"type": "image", "data_base64": "$(base64 < scan.png | tr -d '\n')"}},
+  "questions": {
+    "document": {"type": "choice", "instructions": "Which document type does this show?",
+                 "criteria": {"invoice": "A bill to pay", "contract": "An agreement", "other": "Anything else"}},
+    "table": {"type": "noul", "instructions": "Does the image contain a table?"}
+  }
+}
+EOF
+```
+
+Each image may have up to 16 MiB and 16,000,000 pixels. A request with more
+than three images, its assets included, is answered 400 `invalid_request`
+(`more than 3 images`), and one with a video `model does not read videos`. An
+image in a question's instructions or criteria fails that question
+(`question_images_unsupported`), and the model answers no other question type.
+
 ## Find things in images and videos
 
 `vllm-sr/d3-turbo` reads a request's state (its text, images and videos) once

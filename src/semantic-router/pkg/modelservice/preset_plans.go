@@ -11,7 +11,8 @@ import (
 // trained on the preset answers it on a trained adapter only when it goes out
 // the way it was trained (presets.Trained): under the trained ID and with the
 // trained options, as one native Set, as the model's own preset question, or
-// as one trained Noul per label. Every other family answers the canonical
+// as one trained Noul per label. A model of such a family without its adapters
+// (withoutAdapters) and every other family answer the canonical
 // question zero-shot under the Router's own ID, which always contains a ':'
 // and so never equals a trained ID; a preset's question to a family that
 // answers it with its base (presets.BaseOnly) also goes without the opt-in
@@ -70,6 +71,9 @@ func presetPlan(definition TaskDefinition, question Question, card ModelCard) (t
 	if !ok {
 		return trainedForm{}, false
 	}
+	if withoutAdapters(card) {
+		return trainedForm{}, false
+	}
 	if presets.BaseOnly(card.Family, definition.Preset, definition.Stage) {
 		if !asksPreset(question, preset) || !card.Answers(question.Type) {
 			return trainedForm{}, false
@@ -116,6 +120,14 @@ func presetPlan(definition TaskDefinition, question Question, card ModelCard) (t
 	}
 	form.questions = []Question{trained}
 	return form, true
+}
+
+// withoutAdapters reports a model of a trained family that has none of the
+// family's adapters, so it answers every preset as written: vela3-fast-vision,
+// the one vela3 model that reads images, answers Choice and Noul with its
+// decision head alone and has no trained ID, option set or Set.
+func withoutAdapters(card ModelCard) bool {
+	return card.Family == presets.FamilyVela3 && slices.Contains(card.ReadModalities(), "image")
 }
 
 // trainedForm is how a family is asked a preset: the questions on the wire,
