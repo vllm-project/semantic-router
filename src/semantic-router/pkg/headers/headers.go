@@ -96,8 +96,10 @@ const (
 	VSRDebug = "x-vsr-debug"
 
 	// VSRProtectionRelease asks router-learning protection for a fresh
-	// decision on the request's protection key. Any non-empty value requests
-	// it; global.router.learning.protection.release.header can rename it.
+	// decision on the request's protection key. Only true or 1
+	// (case-insensitive) requests it, and the Router removes the header
+	// whatever its value; global.router.learning.protection.release.header
+	// can rename it.
 	VSRProtectionRelease = "x-vsr-protection-release"
 
 	// VSRCacheControl is the default header of the response_cache plugin's
@@ -157,8 +159,8 @@ const (
 	// VSRWarnings lists, as an RFC 8941 list, the warnings about the response:
 	// scan_partial when a request-stage guard rule read only part of a long
 	// input, the codes of the response_guard rules that annotated the answer,
-	// in rule order, then the protocol translation losses. Detail stays in the
-	// replay record.
+	// in rule order, then the protocol translation losses and last any refused
+	// protection release. Detail stays in the replay record.
 	VSRWarnings = "x-vsr-warnings"
 
 	// VSRCost is the response's usage priced with the served model's configured
@@ -196,9 +198,9 @@ const (
 // a forward that rules unread on an overloaded decision runtime decide; a
 // response_guard rule over a hallucination signal (unverified_factual when
 // the answer could not be checked), over a response-stage jailbreak signal,
-// or over any other signal; a protocol translation loss, with its action,
-// reason and field; and the marker of warnings left out to keep the header
-// bounded, with their count.
+// or over any other signal; a protocol translation loss or a refused
+// protection release, with its action, reason and field; and the marker of
+// warnings left out to keep the header bounded, with their count.
 const (
 	WarningScanPartial       = "scan_partial"
 	WarningGuardOverloaded   = "guard_overloaded"
@@ -228,7 +230,7 @@ var warningCodes = []WarningCode{
 	{WarningUnverifiedFactual, "The answer was factual, but a `hallucination` rule had no context to check it against."},
 	{WarningJailbreak, "A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer."},
 	{WarningGuard, "A `response_guard` rule over any other signal flagged the answer."},
-	{WarningProtocol, "Protocol translation changed or dropped part of the request, with its `action`, `reason` and `field`."},
+	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},
 }
 
