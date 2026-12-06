@@ -40,7 +40,6 @@ type ValkeyStore struct {
 type valkeyMemoryClient interface {
 	CustomCommand(ctx context.Context, args []string) (any, error)
 	HGetAll(ctx context.Context, key string) (map[string]string, error)
-	HSet(ctx context.Context, key string, fields map[string]string) (int64, error)
 	Del(ctx context.Context, keys []string) (int64, error)
 }
 
@@ -267,7 +266,7 @@ func (v *ValkeyStore) Store(ctx context.Context, memory *Memory) error {
 		status = "error"
 		return fmt.Errorf("failed to build hash fields: %w", err)
 	}
-	operationID, err := valkeyNewStoreOperationID()
+	operationID, err := valkeyNewOperationID()
 	if err != nil {
 		status = "error"
 		return fmt.Errorf("failed to generate store operation ID: %w", err)
@@ -470,110 +469,27 @@ func (v *ValkeyStore) Get(ctx context.Context, id string) (*Memory, error) {
 		return nil, fmt.Errorf("memory ID is required")
 	}
 
-	logging.Debugf("ValkeyStore.Get: retrieving memory id=%s", id)
+	fields, err := v.readMemoryHash(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return valkeyFieldsToMemory(fields), nil
+}
 
-	key := v.hashKey(id)
-
+func (v *ValkeyStore) readMemoryHash(ctx context.Context, id string) (map[string]string, error) {
 	var fields map[string]string
 	err := v.retryWithBackoff(ctx, func() error {
-		var retryErr error
-		fields, retryErr = v.client.HGetAll(ctx, key)
-		return retryErr
+		var readErr error
+		fields, readErr = v.client.HGetAll(ctx, v.hashKey(id))
+		return readErr
 	})
 	if err != nil {
 		return nil, fmt.Errorf("valkey HGETALL failed for memory id=%s: %w", id, err)
 	}
-
-	if len(fields) == 0 {
+	if fields["id"] == "" {
 		return nil, fmt.Errorf("memory not found: %s", id)
 	}
-
-	mem := valkeyFieldsToMemory(fields)
-	if mem.ID == "" {
-		return nil, fmt.Errorf("memory not found: %s", id)
-	}
-
-	logging.Debugf("ValkeyStore.Get: found memory id=%s, user_id=%s", mem.ID, mem.UserID)
-	return mem, nil
-}
-
-// Update modifies an existing memory in Valkey using HSET (atomic overwrite).
-// Preserves CreatedAt from the existing row and sets UpdatedAt to now.
-func (v *ValkeyStore) Update(ctx context.Context, id string, memory *Memory) error {
-	startTime := time.Now()
-	backend := "valkey"
-	operation := "update"
-	status := "success"
-
-	defer func() {
-		duration := time.Since(startTime).Seconds()
-		RecordMemoryStoreOperation(backend, operation, status, duration)
-	}()
-
-	if !v.enabled {
-		status = "error"
-		return fmt.Errorf("valkey store is not enabled")
-	}
-
-	if id == "" {
-		status = "error"
-		return fmt.Errorf("memory ID is required")
-	}
-
-	logging.Debugf("ValkeyStore.Update: updating memory id=%s", id)
-
-	// HSET would also create a missing hash, even when all fields are supplied.
-	existing, err := v.Get(ctx, id)
-	if err != nil {
-		status = "error"
-		return err
-	}
-	memory.ID = id
-	memory.UpdatedAt = time.Now()
-	if memory.CreatedAt.IsZero() {
-		memory.CreatedAt = existing.CreatedAt
-	}
-	embedding, err := memoryUpdateEmbedding(ctx, memory, existing, v.embeddingConfig)
-	if err != nil {
-		status = "error"
-		return err
-	}
-	writeMemory := *memory
-	writeMemory.Embedding = embedding
-
-	err = v.upsert(ctx, &writeMemory)
-	if err != nil {
-		status = "error"
-		return err
-	}
-	return nil
-}
-
-// upsert atomically replaces a memory in Valkey by HSET on its hash key.
-// The memory must be fully populated (including Embedding, timestamps, etc.).
-// Reuses valkeyBuildHashFields to avoid duplicating field-building logic.
-func (v *ValkeyStore) upsert(ctx context.Context, memory *Memory) error {
-	if len(memory.Embedding) == 0 {
-		return fmt.Errorf("embedding is required for upsert")
-	}
-
-	fields, err := valkeyBuildHashFields(memory, memory.Embedding)
-	if err != nil {
-		return fmt.Errorf("failed to build hash fields: %w", err)
-	}
-
-	key := v.hashKey(memory.ID)
-
-	err = v.retryWithBackoff(ctx, func() error {
-		_, hsetErr := v.client.HSet(ctx, key, fields)
-		return hsetErr
-	})
-	if err != nil {
-		return fmt.Errorf("valkey HSET upsert failed for memory id=%s: %w", memory.ID, err)
-	}
-
-	logging.Debugf("ValkeyStore.upsert: successfully upserted memory id=%s", memory.ID)
-	return nil
+	return fields, nil
 }
 
 // List returns memories matching the filter criteria with pagination.

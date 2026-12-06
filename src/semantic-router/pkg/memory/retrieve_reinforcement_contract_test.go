@@ -172,7 +172,7 @@ func reinforcementEmbeddingConfig() *EmbeddingConfig {
 	}
 }
 
-func setupQdrantReinforcementStore(t *testing.T) Store {
+func setupQdrantReinforcementStore(t *testing.T) *QdrantStore {
 	t.Helper()
 	host := os.Getenv("QDRANT_HOST")
 	if host == "" {
