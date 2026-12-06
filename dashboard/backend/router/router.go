@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
+	"github.com/vllm-project/semantic-router/dashboard/backend/basepath"
 	"github.com/vllm-project/semantic-router/dashboard/backend/config"
 	"github.com/vllm-project/semantic-router/dashboard/backend/configprojection"
 	"github.com/vllm-project/semantic-router/dashboard/backend/handlers"
@@ -82,8 +83,12 @@ func Setup(cfg *config.Config, setupResolver *setupmode.Resolver) *Server {
 	// Static frontend must be registered last.
 	mux.HandleFallback("/", handlers.StaticFileServer(cfg.StaticDir))
 	mux.Seal()
+	handler := handlers.TrainingErrorEnvelope(wrapWithAuth(mux, authSvc, mux))
+	if cfg.ReadonlyMode {
+		handler = readonlyGuard(handler, mux)
+	}
 	return &Server{
-		Handler:       handlers.TrainingErrorEnvelope(wrapWithAuth(mux, authSvc, mux)),
+		Handler:       basepath.Mount(cfg.BasePath, handler),
 		routePolicies: mux,
 		mcpManager:    mcpManager,
 		Close: func() error {

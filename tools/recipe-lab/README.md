@@ -91,9 +91,11 @@ reimplementation, and no generation is invoked. The workflow:
    / attribute refuse to touch it) and reserved for the live verdict.
 3. **Answer bank.** `bank build` asks each candidate model directly for every
    case once, offline; `bank apply` joins correctness onto replay records by
-   (case, routed model). Cases routed to a model without a saved answer are
-   no-evidence, never wrong; a candidate above the coverage threshold is
-   flagged with `coverage_warning`.
+   (case, routed model). Each bank row must set `answer_ok` to JSON `true`,
+   `false`, or `null` (ungraded). A quoted value such as `"false"` raises
+   an error with the JSONL line number. Cases routed to a model without a
+   saved answer are no-evidence, never wrong; a candidate above the coverage
+   threshold is flagged with `coverage_warning`.
 4. **Proposals.** `propose-thresholds` perturbs a single decision-signal
    threshold (bounded, clamped, baseline dropped); `propose-rule-thresholds`
    moves all predicate sites of one signal within a decision rule in one
