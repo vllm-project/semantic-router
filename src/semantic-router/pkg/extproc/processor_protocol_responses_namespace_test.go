@@ -1,13 +1,18 @@
 package extproc
 
 import (
+	"encoding/json"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
 
 // The tools Codex CLI 0.166.0 sends with an MCP server, here the Agent tool
@@ -58,6 +63,65 @@ func TestResponsesNamespacesReachAnOpenAIHostedBackend(t *testing.T) {
 			require.Contains(t, string(body), `"name":"mcp__claude__Agent"`)
 		})
 	}
+}
+
+func TestResponsesNamespacesReachFallbackAndShadow(t *testing.T) {
+	const candidate = "model-fallback-1"
+	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), "model-primary", candidate)
+	router, ctx := session.router, session.ctx
+	params := router.Config.ModelConfig[candidate]
+	params.APIFormat = config.APIFormatResponses
+	router.Config.ModelConfig[candidate] = params
+	router.Config.ProviderProfiles["hosted"] = config.ProviderProfile{Type: "openai", BaseURL: "https://api.openai.com/v1"}
+	router.Config.VLLMEndpoints[1].ProviderProfileName = "hosted"
+
+	engine := protocolcodec.NewBuiltinEngine()
+	request, envelope, _, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIResponsesV1, []byte(codexMCPAgentRequest))
+	require.NoError(t, err)
+	snapshot, err := cloneSemanticRequestForReplay(&request)
+	require.NoError(t, err)
+
+	t.Run("fallback", func(t *testing.T) {
+		ctx.SourceFormat = llmprotocol.OpenAIResponsesV1
+		ctx.ProtocolEnvelope = envelope
+		ctx.SemanticRequest = &request
+		ctx.FallbackRequest = snapshot
+		step, err := session.Fallback().Next(t.Context(), failedWith(http.StatusServiceUnavailable, "unavailable"))
+		require.NoError(t, err)
+		require.NotNil(t, step.Call)
+		assertNamespacedResponsesHistory(t, step.Call.Request.Body)
+	})
+
+	t.Run("shadow", func(t *testing.T) {
+		shadowCtx := routingTestContext(llmprotocol.OpenAIResponsesV1, &request)
+		shadowCtx.ProtocolEnvelope = envelope
+		dispatcher := newShadowDispatcher()
+		t.Cleanup(func() { require.NoError(t, dispatcher.Close()) })
+		call, reason, err := dispatcher.prepareShadowCall(&shadowJob{
+			model:         candidate,
+			routerConfig:  router.Config,
+			encode:        router.shadowRequestEncoder(shadowCtx, &providerDispatch{}, engine),
+			request:       *snapshot,
+			responseLimit: 4096,
+			timeout:       time.Second,
+		})
+		require.NoError(t, err, "prepare shadow call (%s)", reason)
+		assertNamespacedResponsesHistory(t, call.body)
+	})
+}
+
+func assertNamespacedResponsesHistory(t *testing.T, body []byte) {
+	t.Helper()
+	var request struct {
+		Input []responseapi.InputItem `json:"input"`
+	}
+	require.NoError(t, json.Unmarshal(body, &request))
+	require.Len(t, request.Input, 3)
+	call := request.Input[1]
+	require.Equal(t, "function_call", call.Type)
+	require.Equal(t, "call_1", call.CallID)
+	require.Equal(t, "mcp__claude", call.Namespace)
+	require.Equal(t, "Agent", call.Name)
 }
 
 // ChatGPT's Codex backend answers a request that carries namespace tools with

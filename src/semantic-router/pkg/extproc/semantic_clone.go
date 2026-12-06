@@ -3,6 +3,7 @@ package extproc
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -23,6 +24,8 @@ func cloneSemanticRequestForReplay(request *llmprotocol.Request) (*llmprotocol.R
 	if err := json.Unmarshal(encoded, &cloned); err != nil {
 		return nil, fmt.Errorf("clone semantic request: %w", err)
 	}
+	// JSON omits the unexported origin fields needed to restore namespaces in history.
+	cloned.ToolNameOrigins = maps.Clone(request.ToolNameOrigins)
 	// A nil json.RawMessage marshals as JSON null, then unmarshals as the
 	// non-nil byte slice "null". Preserve absence explicitly: protocol
 	// validation treats a present raw field as caller-provided data.
