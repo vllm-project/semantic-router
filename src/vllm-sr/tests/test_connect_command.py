@@ -517,6 +517,73 @@ def test_codex_findings_cover_only_the_models_the_entrypoint_reaches():
     assert not signature("vllm-sr/chat")
 
 
+def test_router_check_reads_the_connected_entrypoints_own_identity():
+    claude = {"session": "x-claude-code-session-id", "agent": "x-claude-code-agent-id"}
+    session = {
+        "enabled": True,
+        "adaptation": {"enabled": False},
+        "protection": {
+            "enabled": True,
+            "scope": "session",
+            "identity": {"headers": claude},
+        },
+    }
+    doc = _router(["tools.defer_loading"], session)
+    doc["recipes"][0]["name"] = "default"
+    doc["entrypoints"] = [
+        {"model_names": ["vllm-sr/claude-code"], "recipe": "default", "default": True},
+        {"model_names": ["vllm-sr/codex"], "recipe": "default"},
+    ]
+
+    def needs(harness, model):
+        return [
+            f
+            for f in rc.check_router_config(doc, harness, model)
+            if f.need == rc.IDENTITY_NEED
+        ]
+
+    assert needs("claude-code", "vllm-sr/claude-code") == []
+    # global names Claude Code's headers, so the advice for Codex is its own
+    # entrypoint's identity, which leaves Claude Code's alone
+    (finding,) = needs("codex", "vllm-sr/codex")
+    assert finding.snippet.endswith(
+        "entrypoints:\n  - model_names: [vllm-sr/codex]\n"
+        "    protection:\n      identity: {}"
+    )
+    doc["entrypoints"][1]["protection"] = {"identity": {}}
+    assert needs("codex", "vllm-sr/codex") == []
+    assert needs("claude-code", "vllm-sr/claude-code") == []
+
+
+def test_router_check_names_headers_the_defaults_do_not_read():
+    session = {
+        "enabled": True,
+        "adaptation": {"enabled": False},
+        "protection": {
+            "enabled": True,
+            "scope": "session",
+            "identity": {"headers": {"session": "x-e2e-session"}},
+        },
+    }
+    doc = _router([], session)
+    doc["recipes"][0]["name"] = "default"
+    doc["global"]["router"]["headers"] = {"session_id_headers": ["x-gateway-session"]}
+    doc["entrypoints"] = [
+        {"model_names": ["vllm-sr/pi"], "recipe": "default", "default": True}
+    ]
+    # the Router's defaults read x-session-id only when session_id_headers
+    # lists it, so the advice names Pi's header
+    (finding,) = [
+        f
+        for f in rc.check_router_config(doc, "pi", "vllm-sr/pi")
+        if f.need == rc.IDENTITY_NEED
+    ]
+    assert finding.snippet.endswith(
+        "entrypoints:\n  - model_names: [vllm-sr/pi]\n    protection:\n"
+        "      identity:\n        headers:\n          session: x-session-id"
+    )
+
+
 def test_router_check_reads_the_connected_entrypoints_own_losses():
     session = {
         "enabled": True,

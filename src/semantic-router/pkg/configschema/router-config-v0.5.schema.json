@@ -616,6 +616,9 @@
             ]
           },
           "type": "array"
+        },
+        "protection": {
+          "$ref": "#/$defs/EntrypointProtection"
         }
       },
       "additionalProperties": false,
@@ -2636,6 +2639,15 @@
       "required": [
         "deployment"
       ]
+    },
+    "EntrypointProtection": {
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/RouterLearningIdentityConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     },
     "EscalateAccept": {
       "properties": {

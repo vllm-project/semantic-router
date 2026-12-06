@@ -74,6 +74,9 @@ func writeEntrypoints(sb *strings.Builder, entrypoints []config.EntrypointMappin
 		if entrypoint.AllowLossyTranslation != nil {
 			fmt.Fprintf(sb, "  allow_lossy_translation: %s\n", formatStringArray(*entrypoint.AllowLossyTranslation))
 		}
+		if entrypoint.Protection != nil {
+			fmt.Fprintf(sb, "  protection: %s\n", formatPluginConfigValue(entrypointProtectionValue(entrypoint.Protection)))
+		}
 		if entrypoint.Default {
 			sb.WriteString("  default: true\n")
 		}
@@ -146,6 +149,7 @@ func appendConfigScopesToAST(prog *Program, cfg *config.RouterConfig) {
 			MemoryModel: entrypoint.MemoryModel,
 
 			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
+			Protection:            entrypoint.Protection.Clone(),
 		})
 	}
 	for i := range cfg.Recipes {
@@ -160,4 +164,27 @@ func appendConfigScopesToAST(prog *Program, cfg *config.RouterConfig) {
 			Program:     DecompileRoutingToAST(scoped),
 		})
 	}
+}
+
+func entrypointProtectionValue(protection *config.EntrypointProtection) map[string]interface{} {
+	value := map[string]interface{}{}
+	if protection.Identity == nil {
+		return value
+	}
+	headers := map[string]interface{}{}
+	for key, header := range map[string]*string{
+		"session":      protection.Identity.Headers.Session,
+		"conversation": protection.Identity.Headers.Conversation,
+		"agent":        protection.Identity.Headers.Agent,
+	} {
+		if header != nil {
+			headers[key] = *header
+		}
+	}
+	identity := map[string]interface{}{}
+	if len(headers) > 0 {
+		identity["headers"] = headers
+	}
+	value["identity"] = identity
+	return value
 }

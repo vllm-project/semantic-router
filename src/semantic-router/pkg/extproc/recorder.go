@@ -163,10 +163,7 @@ func (r *OpenAIRouter) populateReplayIdentity(record *routerreplay.RoutingRecord
 	if r == nil || ctx == nil || record == nil {
 		return false
 	}
-	cfg := config.RouterLearningProtectionConfig{}
-	if r.Config != nil {
-		cfg = r.Config.RouterLearning.Protection
-	}
+	cfg := r.requestProtection(ctx)
 	record.Agent = harnessRunAgent(ctx, cfg)
 	if record.Agent != nil && ctx.RouterReplayPluginConfig != nil && !ctx.RouterReplayPluginConfig.KeepsToolNames() {
 		// A subagent's kind is part of the tool history the policy keeps.

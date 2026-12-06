@@ -108,6 +108,7 @@ export function fromCanonicalLayout(config: ConfigData): ConfigData {
           !entrypoint.review_model &&
           !entrypoint.memory_model &&
           entrypoint.allow_lossy_translation === undefined &&
+          entrypoint.protection === undefined &&
           entrypoint.recipe === name &&
           entrypoint.model_names.length === 1 &&
           entrypoint.model_names[0] === DEFAULT_ENTRYPOINT_MODEL

@@ -368,6 +368,8 @@ type EntrypointDecl struct {
 	// AllowLossyTranslation is nil when the entrypoint takes the global
 	// accepted losses.
 	AllowLossyTranslation *[]string
+	// Protection is nil when the entrypoint takes global protection.
+	Protection *config.EntrypointProtection
 }
 
 // RecipeDecl is an isolated routing scope. Program contains only recipe-local

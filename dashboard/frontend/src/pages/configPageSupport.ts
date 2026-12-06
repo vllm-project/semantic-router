@@ -296,6 +296,12 @@ export interface RoutingConfig {
   strategy?: RoutingStrategy
 }
 
+export interface EntrypointProtectionConfig {
+  identity?: {
+    headers?: { session?: string; conversation?: string; agent?: string }
+  }
+}
+
 export interface EntrypointConfig {
   /** Another entrypoint model used for agent approval reviews. */
   review_model?: string
@@ -303,6 +309,8 @@ export interface EntrypointConfig {
   memory_model?: string
   /** Replaces global.router.allow_lossy_translation for this entrypoint; [] accepts no loss. */
   allow_lossy_translation?: string[]
+  /** Replaces global protection identity for this entrypoint; identity: {} reads the harnesses' own headers. */
+  protection?: EntrypointProtectionConfig
   model_names: string[]
   recipe: string
   api?: 'chat' | 'systemone'

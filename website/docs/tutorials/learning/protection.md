@@ -132,6 +132,11 @@ These headers were checked with Codex CLI 0.167.0 and 0.166.0, Claude Code
 [protocol compatibility guide](../../installation/protocol-compatibility)
 requires.
 
+One gateway can name each harness's headers on its own entrypoint:
+`entrypoints[].protection.identity` replaces this identity for the requests
+that name the entrypoint. See
+[One gateway for Claude Code and Codex](../../installation/agent-harness#one-gateway-for-claude-code-and-codex).
+
 To choose a subagent's model and effort by its kind, for example exploration
 subagents on a small model at low effort and reviews on a strong model at high
 effort, route on the [`agent`](../signal/heuristic/agent) signal. It reads the
