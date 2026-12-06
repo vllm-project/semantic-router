@@ -47,6 +47,17 @@ type ChatUsageStreamFilter struct {
 	// same read. Keep the prior frames available until the caller decides
 	// which output to send.
 	heldBeforeRead [][]byte
+	// toolCallID gives the id the client receives for a provider's tool-call
+	// id; nil leaves every id as the provider sent it.
+	toolCallID func(string) string
+}
+
+// SetToolCallIDMapper rewrites each streamed tool-call id to the one mapper
+// gives, such as a short id for a provider id too long for clients to keep.
+func (filter *ChatUsageStreamFilter) SetToolCallIDMapper(mapper func(string) string) {
+	if filter != nil {
+		filter.toolCallID = mapper
+	}
 }
 
 // heldChatFinish holds a frame that ends the choice for its tool calls and the
@@ -193,7 +204,7 @@ func (filter *ChatUsageStreamFilter) filterFrames(frames [][]byte) ([]byte, erro
 			evidence = &chatFrameEvidence{}
 		}
 		filtered, keep, hasData, terminal, choices, err := filterChatUsageFrame(
-			frame, filter.framer.limit, first, filter.stripUsage, filter.seenFinish, filter.publicModel, evidence,
+			frame, filter.framer.limit, first, filter.stripUsage, filter.seenFinish, filter.publicModel, evidence, filter.toolCallID,
 		)
 		filter.frames++
 		if errors.Is(err, errChatUpstreamErrorFrame) {
@@ -588,6 +599,7 @@ func chatUsageCompletionTokens(raw json.RawMessage) *int64 {
 
 func filterChatUsageFrame(
 	frame []byte, limit int, first, stripUsage bool, seenFinish map[int]bool, publicModel string, evidence *chatFrameEvidence,
+	toolCallID func(string) string,
 ) ([]byte, bool, bool, bool, []json.RawMessage, error) {
 	parsed, err := parseSSEFrameAtPosition(frame, limit, first)
 	if err != nil {
@@ -641,6 +653,17 @@ func filterChatUsageFrame(
 			return nil, false, true, false, nil, normErr
 		}
 		if removed || normalized {
+			choices[index] = choice
+			changed = true
+		}
+		if toolCallID == nil {
+			continue
+		}
+		choice, renamed, choiceErr := renameChatChoiceToolCallIDs(choices[index], toolCallID)
+		if choiceErr != nil {
+			return nil, false, true, false, nil, choiceErr
+		}
+		if renamed {
 			choices[index] = choice
 			changed = true
 		}
@@ -893,4 +916,59 @@ func normalizeChatMistralDeltaChoice(rawChoice json.RawMessage, policy llmprotoc
 		return nil, false, err
 	}
 	return encodedChoice, true, nil
+}
+
+// renameChatChoiceToolCallIDs gives each tool call of a stream choice's delta
+// the id rename returns. The choice's other members keep their values.
+func renameChatChoiceToolCallIDs(rawChoice json.RawMessage, rename func(string) string) (json.RawMessage, bool, error) {
+	invalid := func(err error) error {
+		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_chat_stream", "Chat stream choices are invalid", err)
+	}
+	var choice map[string]json.RawMessage
+	if err := json.Unmarshal(rawChoice, &choice); err != nil {
+		return nil, false, invalid(err)
+	}
+	rawDelta, ok := choice["delta"]
+	if !ok || bytes.Equal(bytes.TrimSpace(rawDelta), []byte("null")) {
+		return rawChoice, false, nil
+	}
+	var delta map[string]json.RawMessage
+	if err := json.Unmarshal(rawDelta, &delta); err != nil {
+		return nil, false, invalid(err)
+	}
+	rawCalls, ok := delta["tool_calls"]
+	if !ok || bytes.Equal(bytes.TrimSpace(rawCalls), []byte("null")) {
+		return rawChoice, false, nil
+	}
+	var calls []map[string]json.RawMessage
+	if err := json.Unmarshal(rawCalls, &calls); err != nil {
+		return nil, false, invalid(err)
+	}
+	renamed := false
+	for _, call := range calls {
+		var id string
+		if rawID, ok := call["id"]; !ok || json.Unmarshal(rawID, &id) != nil || id == "" {
+			continue
+		}
+		if next := rename(id); next != id {
+			encoded, err := json.Marshal(next)
+			if err != nil {
+				return nil, false, err
+			}
+			call["id"] = encoded
+			renamed = true
+		}
+	}
+	if !renamed {
+		return rawChoice, false, nil
+	}
+	var err error
+	if delta["tool_calls"], err = json.Marshal(calls); err != nil {
+		return nil, false, err
+	}
+	if choice["delta"], err = json.Marshal(delta); err != nil {
+		return nil, false, err
+	}
+	encoded, err := json.Marshal(choice)
+	return encoded, err == nil, err
 }

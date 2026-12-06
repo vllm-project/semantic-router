@@ -161,6 +161,112 @@ mode and effort choices from its effective family and disables controls that
 the Model or Provider cannot support. A custom Model without a family stays a
 pass-through model and has no Dashboard reasoning controls.
 
+## Replace or keep a client's effort
+
+A decision's `use_reasoning` and `reasoning_effort` apply to every request it
+routes, including one whose client sets its own effort, as coding agents send
+one on every request. Clients that should keep theirs can, for every request
+or for one entrypoint:
+
+```yaml
+providers:
+  defaults:
+    reasoning_effort_policy: always # the default; or when_client_unset, or never
+entrypoints:
+  - model_names: [vllm-sr/own-effort]
+    recipe: default
+    reasoning_effort_policy: when_client_unset
+```
+
+- **What sets an effort.** A Chat `reasoning_effort` or
+  `chat_template_kwargs.reasoning_effort`, a Responses `reasoning.effort`, a
+  Messages `output_config.effort`, a thinking budget (Messages
+  `thinking.budget_tokens`, Chat `reasoning_budget_tokens`), or thinking turned
+  off (Messages `thinking.type: disabled`).
+- **`always`, the default.** Every request gets the decision's reasoning, the
+  client's effort replaced.
+- **`when_client_unset`.** A request whose client sets an effort reaches its
+  model with the reasoning its client sent. Every other request gets the
+  decision's. A fallback candidate follows the same rule.
+- **`never`.** Every request reaches its model with the reasoning its client
+  sent, as to a model without a reasoning family: no decision's reasoning, no
+  clamp to the family's levels and no effort step past a ladder's ends. Routes
+  that should keep today's pass-through can share models whose families other
+  routes use.
+- **An entrypoint's policy** replaces the `providers.defaults` one for the
+  requests to its model names.
+- **An effort the model accepts.** A client's effort that a request keeps and
+  the model's family does not list goes as the family's highest level below
+  it, or its lowest level when none is below, since a model can refuse an
+  effort it does not take: a model that lists `low` and `medium` gets `medium`
+  for `high`. A decision's effort must be one its model's family lists.
+- **Reported.** The `reasoning` member of `x-vsr-trace` names the effort the
+  request was sent with and where it came from, such as
+  `on;effort=high;source=route` or `on;effort=low;source=client`, and Router
+  Replay records the effort.
+
+## Raise the effort before the model
+
+A `retention.move` ladder places a model once at each reasoning setting, so a
+rung can raise the effort on the model the session holds before the next rung
+changes the model:
+
+```yaml
+modelRefs:
+  - {model: claude-sonnet, use_reasoning: true, reasoning_effort: medium}
+  - {model: claude-sonnet, use_reasoning: true, reasoning_effort: high, rung: 1}
+  - {model: claude-opus, use_reasoning: true, reasoning_effort: high, rung: 2}
+retention:
+  move: up
+```
+
+`move: up` from the first rung keeps Claude Sonnet and sends it the request at
+`high`: the session holds the same model, counts no model switch and keeps
+its prompt cache, and protection records the move. The next `move: up` goes
+to Claude Opus, and past the top rung Opus steps on to the next effort its
+family accepts. `move: down` lowers the effort before it changes model,
+`move: next_model` goes to the next model directly, and a keep holds the
+model at the effort the session holds; see
+[Move along a ladder](../tutorials/decision/retention#move-along-a-ladder).
+
+## See the effort a request ran at
+
+Every response names the effort its model was sent with, and the Router
+reports the reasoning tokens the provider's usage counts:
+
+| Where | What |
+| --- | --- |
+| `x-vsr-selected-reasoning-effort` | The effort the request was sent to the selected model with, such as `high` |
+| `x-vsr-ladder-move` | Under Router Learning protection, what the request did along its ladder: `effort_up`, `effort_down`, `model_up`, `model_down`, `keep`, `end`, `hold` or `fresh` |
+| `x-vsr-reasoning-tokens` | On a buffered response, the output tokens that went to reasoning: OpenAI's `completion_tokens_details.reasoning_tokens` or `output_tokens_details.reasoning_tokens`, Anthropic's `output_tokens_details.thinking_tokens` |
+| Router Replay | `reasoning_effort`, `reasoning_effort_source` (`route` or `client`), `ladder_move` and `cost_accounting.reasoning_tokens` |
+
+A streamed response's client reads the reasoning tokens in the stream's
+usage, where its format carries them.
+
+## Send the effort through a gateway
+
+The Router writes the effort where the backend's provider reads it: the
+top-level `reasoning_effort` for OpenAI, `output_config.effort` with adaptive
+thinking for Anthropic, and `chat_template_kwargs` for a model server such as
+vLLM, which is also what an `openai-compatible` backend gets. A gateway in
+front of hosted models usually reads OpenAI's field instead; name its
+transport on the backend:
+
+```yaml
+backend_refs:
+  - name: gateway
+    endpoint: https://gateway.example.com/v1
+    provider: openai-compatible
+    reasoning_transport: top_level_effort
+```
+
+`reasoning_transport` replaces the provider's own and takes the model
+catalog's transports: `chat_template_kwargs`, `top_level_effort`,
+`top_level_boolean`, `top_level_effort_template_switch`,
+`top_level_effort_boolean_switch`, `reasoning_object`, `thinking_object`,
+`thinking_object_effort`, `output_config_effort` and `deepseek_thinking`.
+
 ## Turn reasoning off for small output limits
 
 A backend counts reasoning against the request's output limit. When a decision

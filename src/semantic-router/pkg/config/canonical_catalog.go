@@ -335,6 +335,9 @@ func materializedProviderProfile(
 	if effective.CatalogBinding != nil && effective.CatalogBinding.ReasoningTransport != "" {
 		reasoningTransport = effective.CatalogBinding.ReasoningTransport
 	}
+	if provider.Instance.ReasoningTransport != "" {
+		reasoningTransport = provider.Instance.ReasoningTransport
+	}
 	if effective.CatalogBinding != nil {
 		reasoningModes = append([]string(nil), effective.CatalogBinding.ReasoningModes...)
 		reasoningEfforts = append([]string(nil), effective.CatalogBinding.ReasoningEfforts...)

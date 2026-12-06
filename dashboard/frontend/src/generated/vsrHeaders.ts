@@ -19,7 +19,7 @@ export const OCP_APIM_SUBSCRIPTION_KEY = 'ocp-apim-subscription-key'
 /** Session id Codex sends on every call, which protection and Router Replay read when `identity.headers.session` is unset and the request pins no session; providers receive it. Surface: control. */
 export const SESSION_ID = 'session-id'
 
-/** Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`; providers receive it. Surface: control. */
+/** Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`, and protection reads as the conversation under `scope: conversation` when the request carries no conversation header; providers receive it. Surface: control. */
 export const THREAD_ID = 'thread-id'
 
 /** Provider credential of Anthropic-style APIs. Surface: internal. */
@@ -202,17 +202,23 @@ export const X_VSR_CONFIG_TAG = 'x-vsr-config-tag'
 /** Version of the configuration snapshot that served the request. Surface: public. */
 export const X_VSR_CONFIG_VERSION = 'x-vsr-config-version'
 
-/** Usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. Surface: public. */
+/** The provider's own charge for the call when its usage reports one (`total_cost`), else the usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. Surface: public. */
 export const X_VSR_COST = 'x-vsr-cost'
 
-/** Currency of `x-vsr-cost`, from `pricing.currency`. Surface: public. */
+/** Currency of `x-vsr-cost`, from `pricing.currency` (USD when unset); a billed cost is read in that currency. Surface: public. */
 export const X_VSR_COST_CURRENCY = 'x-vsr-cost-currency'
+
+/** Where `x-vsr-cost` came from: `billed`, the provider's charge its usage reported, or `priced`, the usage at the model's pricing. Not sent on a Looper answer, whose calls may differ. Surface: public. */
+export const X_VSR_COST_SOURCE = 'x-vsr-cost-source'
 
 /** `true` asks for `x-vsr-trace` on the response; honored only for a caller `global.router.headers.debug` allows. Surface: control. */
 export const X_VSR_DEBUG = 'x-vsr-debug'
 
 /** The requesting user's credential the authenticator attaches; only an upstream with `auth.credential: delegated` receives its value, under its own auth header, and `delegated_credential.header` names another header. Surface: internal. */
 export const X_VSR_DELEGATED_CREDENTIAL = 'x-vsr-delegated-credential'
+
+/** Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing. Surface: control. */
+export const X_VSR_EARLY_HINTS = 'x-vsr-early-hints'
 
 /** In-process request authentication; the Router drops it from every client request. Surface: internal. */
 export const X_VSR_INTERNAL_AUTH = 'x-vsr-internal-auth'
@@ -225,6 +231,9 @@ export const X_VSR_KV_MAPPER_ID = 'x-vsr-kv-mapper-id'
 
 /** Address of the pod that holds the source model's KV cache. Surface: internal. */
 export const X_VSR_KV_SOURCE_POD = 'x-vsr-kv-source-pod'
+
+/** What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn held on its instruction's step) or `fresh` (a fresh choice of the decision that matched). Surface: public. */
+export const X_VSR_LADDER_MOVE = 'x-vsr-ladder-move'
 
 /** Listener an Envoy gateway received the request on; the generated Envoy listener sets it ahead of ext_proc, replacing a client's value, and the Router applies that listener's `apis`. The standalone gateway ignores it. Surface: internal. */
 export const X_VSR_LISTENER = 'x-vsr-listener'
@@ -244,6 +253,9 @@ export const X_VSR_PROBE = 'x-vsr-probe'
 /** Any non-empty value asks router-learning protection for a fresh decision on the request's protection key; `global.router.learning.protection.release.header` can rename it. Surface: control. */
 export const X_VSR_PROTECTION_RELEASE = 'x-vsr-protection-release'
 
+/** How many of the output tokens went to reasoning, as the provider's usage reported them (`completion_tokens_details.reasoning_tokens`, `output_tokens_details.reasoning_tokens` or `thinking_tokens`); buffered responses only, omitted when the usage reports none. Surface: public. */
+export const X_VSR_REASONING_TOKENS = 'x-vsr-reasoning-tokens'
+
 /** Router Replay record id, when the record was persisted. Surface: public. */
 export const X_VSR_REPLAY_ID = 'x-vsr-replay-id'
 
@@ -261,6 +273,9 @@ export const X_VSR_SELECTED_DECISION = 'x-vsr-selected-decision'
 
 /** Model alias the Router selected. Surface: public. */
 export const X_VSR_SELECTED_MODEL = 'x-vsr-selected-model'
+
+/** Reasoning effort the request was sent to the selected model with, such as `high`: the decision's after `reasoning_effort_policy` and the model's accepted levels, or the client's where it passes through; omitted when the request carries none, as with reasoning off. Surface: public. */
+export const X_VSR_SELECTED_REASONING_EFFORT = 'x-vsr-selected-reasoning-effort'
 
 /** Recipe the effective entrypoint selected; omitted for concrete backend models. Surface: public. */
 export const X_VSR_SELECTED_RECIPE = 'x-vsr-selected-recipe'
@@ -280,7 +295,7 @@ export const X_VSR_TRACE = 'x-vsr-trace'
 /** Endpoint Envoy reports on the provider response for KV registry writes; removed before the client. Surface: internal. */
 export const X_VSR_UPSTREAM_HOST = 'x-vsr-upstream-host'
 
-/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`. Surface: public. */
+/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`. Surface: public. */
 export const X_VSR_WARNINGS = 'x-vsr-warnings'
 
 // The members of x-vsr-trace, from src/semantic-router/pkg/headers/trace.go.
@@ -305,6 +320,9 @@ export const TRACE_ROUTING_LATENCY_MS = 'routing_latency_ms'
 
 /** Attempts cross-model fallback made, the primary included, when a fallback candidate served the response. */
 export const TRACE_FALLBACK_ATTEMPTS = 'fallback_attempts'
+
+/** The models that failed before the fallback candidate that served the response, in order, each with its HTTP `status`. */
+export const TRACE_FALLBACK_FROM = 'fallback_from'
 
 /** Decisions whose unknown result `rules.on_unknown` resolved, each with its `policy`. */
 export const TRACE_ON_UNKNOWN = 'on_unknown'
@@ -336,7 +354,7 @@ export const TRACE_CONTEXT_TOKENS = 'context_tokens'
 /** Domain category the classifier chose, such as `math`. */
 export const TRACE_CATEGORY = 'category'
 
-/** Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. */
+/** Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. With reasoning on, `effort` is the effort the request was sent with and `source` where it came from: `route` for the decision's, `client` for the client's own (see `reasoning_effort_policy`). */
 export const TRACE_REASONING = 'reasoning'
 
 /** Output kinds of the selected decision's output contract, such as `(image)` or `(text image)`; omitted for a decision that declares none. */
@@ -348,7 +366,7 @@ export const TRACE_SYSTEM_PROMPT = 'system_prompt'
 /** Similarity score of the response-cache lookup. */
 export const TRACE_CACHE_SIMILARITY = 'cache_similarity'
 
-/** The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model` and `prefer_prefix` it sets. */
+/** The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets. */
 export const TRACE_RETENTION = 'retention'
 
 /** Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts. */
@@ -384,6 +402,7 @@ export const TRACE_MEMBERS = [
   TRACE_ALGORITHM,
   TRACE_ROUTING_LATENCY_MS,
   TRACE_FALLBACK_ATTEMPTS,
+  TRACE_FALLBACK_FROM,
   TRACE_ON_UNKNOWN,
   TRACE_CLIENT_PROTOCOL,
   TRACE_UPSTREAM_PROTOCOL,
