@@ -854,7 +854,7 @@ test('does not navigate a new account from a prior account delayed submission', 
   await expect(page).toHaveURL(/\/login/)
   await page.getByLabel('Email', { exact: true }).fill('second@example.com')
   await page.getByLabel('Password', { exact: true }).fill('fixture-password')
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.getByRole('button', { name: /Second account/ })).toBeVisible()
   await page.evaluate(() => {
     history.pushState({}, '', '/observe/evaluations?view=new')
@@ -1895,7 +1895,7 @@ test('isolates recovery intent across logout and ignores the old account respons
   await expect(page).toHaveURL(/\/login/)
   await page.getByLabel('Email', { exact: true }).fill('second@example.com')
   await page.getByLabel('Password', { exact: true }).fill('fixture-password')
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.getByRole('button', { name: /Second account/ })).toBeVisible()
   await openParentInSameDocument(page)
   await expect(

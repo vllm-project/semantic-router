@@ -139,8 +139,8 @@ func anthropicServerToolStream(text string) [][]byte {
 }
 
 // A held stream is read the same way: its server tool blocks are output the
-// guard did not read, so a rule that must read the whole answer refuses it in
-// stream form, and the same rule passes the stream of text alone.
+// guard did not read. With on_unscanned set to match, the guard sends its
+// block message as a finished answer and lets a text-only stream pass.
 func TestHeldStreamDoesNotPassOutputThatIsNotTextAsFullyRead(t *testing.T) {
 	format := llmprotocol.AnthropicMessagesV1
 	router, ctx := newResponseStageRouter(t, newJailbreakDecider(0.01), "", config.ResponseGuardBlock, strictResponseJailbreakRule())
@@ -149,7 +149,7 @@ func TestHeldStreamDoesNotPassOutputThatIsNotTextAsFullyRead(t *testing.T) {
 
 	client, _ := answerBody(t, router, ctx, anthropicServerToolStream(benignAnswer))
 
-	assertRefusedStream(t, format, client, "Response blocked: jailbreak content detected in LLM output", benignAnswer)
+	assertBlockedStream(t, format, client, "Response blocked: jailbreak content detected in LLM output", benignAnswer)
 
 	router, ctx = newResponseStageRouter(t, newJailbreakDecider(0.01), "", config.ResponseGuardBlock, strictResponseJailbreakRule())
 	streamingClient(ctx, format)

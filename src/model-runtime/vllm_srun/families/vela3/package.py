@@ -50,8 +50,7 @@ LORA_TARGETS = (
     "down_proj",
 )
 # The vela3-fast-vision image package: a sibling format with its own config
-# file, recognized so pointing the runtime at its snapshot reports the missing
-# serving path instead of an unknown package.
+# file, which the family serves for its decision task (``vision_model``).
 VELA3V_ENCODER = "vela3v-encoder/1"
 VELA3V_CONFIG_FILE = "vela3v_config.json"
 

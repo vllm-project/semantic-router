@@ -158,15 +158,17 @@ protection:
     min_user_turns_between: 2            # default; 0 removes the limit
 ```
 
-Any non-empty value requests a release. It applies only to the request's
+Only `true` or `1` (case-insensitive) requests a release; the Router ignores
+other values, such as `false` or `0`. A release applies only to the request's
 protection key: with an `agent` header configured, releasing one subagent
 leaves the main agent and the other subagents held.
 
-The Router removes the header before the request reaches a backend, whether or
-not release is enabled. Config load therefore accepts only an `x-` header name,
-and rejects:
+The Router removes the header before the request reaches a backend, whatever its
+value and whether or not release is enabled. Config load therefore accepts only
+an `x-` header name, and rejects:
 
-- an identity header;
+- an identity header, including `user_id_header` and `user_groups_header` under
+  `global.services.authz.identity`;
 - a credential header, such as `x-api-key` or `x-goog-api-key`;
 - a gateway header: `x-envoy-*`, `x-authz-*`, `x-forwarded-*`, `x-request-id`;
 - another `x-vsr-` control header.
@@ -187,8 +189,12 @@ a tool loop; tool hops do not count.
 
 What a release does:
 
-- **Refused:** the current hold stays, the reason appears in `x-vsr-warnings`,
-  and the interval is not used up.
+- **Refused:** the current hold stays, and the interval is not used up. The
+  reason appears in `x-vsr-warnings` as a `protocol` member after any
+  translation warnings, and `llm_translation_lossy_total` does not count it.
+  Because it is listed last, a header truncated at its 4 KB limit drops it
+  before any translation warning and counts it in `truncated;count=N`. Replay
+  records the reason when protection evaluated the request.
 - **Honored:** it skips the held-model shortcut and rescue. Hard candidate
   eligibility still applies, and Replay records `release_switch` with the
   previous and selected model.

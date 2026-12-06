@@ -196,6 +196,9 @@ export const X_VSR_COMPRESSION_CONTROL = 'x-vsr-compression-control'
 /** SHA-256 of the active runtime document, on routing previews and `GET /api/v1/config`. Surface: public. */
 export const X_VSR_CONFIG_HASH = 'x-vsr-config-hash'
 
+/** Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none. Surface: public. */
+export const X_VSR_CONFIG_TAG = 'x-vsr-config-tag'
+
 /** Version of the configuration snapshot that served the request. Surface: public. */
 export const X_VSR_CONFIG_VERSION = 'x-vsr-config-version'
 
@@ -235,7 +238,10 @@ export const X_VSR_OUTCOME_PRINCIPAL = 'x-vsr-outcome-principal'
 /** Outcome provenance a trusted control plane attests to the management API. Surface: internal. */
 export const X_VSR_OUTCOME_SOURCE = 'x-vsr-outcome-source'
 
-/** Any non-empty value asks router-learning protection for a fresh decision on the request's protection key; `global.router.learning.protection.release.header` can rename it. Surface: control. */
+/** Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list. Surface: control. */
+export const X_VSR_PROBE = 'x-vsr-probe'
+
+/** `true` or `1` (case-insensitive) asks router-learning protection for a fresh decision on the request's protection key; other values are ignored, and the Router removes the header whatever its value. `global.router.learning.protection.release.header` can rename it. Surface: control. */
 export const X_VSR_PROTECTION_RELEASE = 'x-vsr-protection-release'
 
 /** Router Replay record id, when the record was persisted. Surface: public. */
@@ -274,7 +280,7 @@ export const X_VSR_TRACE = 'x-vsr-trace'
 /** Endpoint Envoy reports on the provider response for KV registry writes; removed before the client. Surface: internal. */
 export const X_VSR_UPSTREAM_HOST = 'x-vsr-upstream-host'
 
-/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`. Surface: public. */
+/** Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. Surface: public. */
 export const X_VSR_WARNINGS = 'x-vsr-warnings'
 
 // The members of x-vsr-trace, from src/semantic-router/pkg/headers/trace.go.
