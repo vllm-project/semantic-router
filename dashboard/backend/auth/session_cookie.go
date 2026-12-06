@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/vllm-project/semantic-router/dashboard/backend/basepath"
 )
 
 const defaultAuthSessionCookieTTL = 12 * time.Hour
@@ -37,7 +39,7 @@ func setAuthSessionCookie(w http.ResponseWriter, r *http.Request, token string, 
 	http.SetCookie(w, &http.Cookie{
 		Name:     authSessionCookieName,
 		Value:    token,
-		Path:     "/",
+		Path:     basepath.CookiePath(r.Context()),
 		MaxAge:   int(effectiveTTL.Seconds()),
 		Expires:  time.Now().Add(effectiveTTL),
 		HttpOnly: true,
@@ -50,7 +52,7 @@ func clearAuthSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     authSessionCookieName,
 		Value:    "",
-		Path:     "/",
+		Path:     basepath.CookiePath(r.Context()),
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
 		HttpOnly: true,
@@ -86,7 +88,7 @@ func setCSRFCookie(w http.ResponseWriter, r *http.Request, sessionID string, sec
 	http.SetCookie(w, &http.Cookie{
 		Name:     csrfCookieName,
 		Value:    value,
-		Path:     "/",
+		Path:     basepath.CookiePath(r.Context()),
 		MaxAge:   int(effectiveTTL.Seconds()),
 		Expires:  time.Now().Add(effectiveTTL),
 		HttpOnly: false,
@@ -99,7 +101,7 @@ func clearCSRFCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     csrfCookieName,
 		Value:    "",
-		Path:     "/",
+		Path:     basepath.CookiePath(r.Context()),
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
 		HttpOnly: false,

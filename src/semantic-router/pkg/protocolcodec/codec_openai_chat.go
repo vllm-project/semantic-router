@@ -502,7 +502,9 @@ func assembleChatMessage(
 	if reasoning == nil {
 		reasoning = wire.AlternateReasoning
 	}
-	if reasoning != nil && keepReasoningText {
+	// LM Studio sends "reasoning_content":"" with a message that carries no
+	// reasoning. That empty string is not reasoning, so it makes no part.
+	if reasoning != nil && *reasoning != "" && keepReasoningText {
 		message.Content = append(message.Content, llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: *reasoning, Reasoning: llmprotocol.ReasoningScopeText,
 		})
