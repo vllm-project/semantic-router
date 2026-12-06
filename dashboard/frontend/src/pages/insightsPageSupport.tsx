@@ -30,6 +30,7 @@ import {
   describeRouterCalls,
   isLooperRecord,
 } from './insightsCostAccounting'
+import { withBasePath } from '../utils/basePath'
 
 export { filterInsightsRecords } from './insightsPageFilters'
 export { collectSignals } from './insightsRecordSignals'
@@ -304,7 +305,7 @@ export function buildInsightsRecordSections(
         label: 'Current pricing',
         value: (
           <>
-            <a className="text-primary hover:underline" href="/models/backends">
+            <a className="text-primary hover:underline" href={withBasePath('/models/backends')}>
               View current configured model rates
             </a>
             . Current rates may differ from this record; historical records are not repriced.

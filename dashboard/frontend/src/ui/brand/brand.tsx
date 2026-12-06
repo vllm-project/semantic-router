@@ -1,5 +1,6 @@
 import { modelProviderIconAssets } from '../../pages/modelProviderIcons'
 import { cn } from '../lib/cn'
+import { withBasePath } from '../../utils/basePath'
 
 /** The vLLM Semantic Router mark: the gold and blue strokes of the vLLM "v". */
 export function LogoMark({
@@ -74,7 +75,7 @@ export function BrandLockup({
       data-testid="brand-lockup"
     >
       <img
-        src="/brand/vllm-sr-logo-black.png"
+        src={withBasePath('/brand/vllm-sr-logo-black.png')}
         alt="vLLM Semantic Router"
         width={WORDMARK.width}
         height={WORDMARK.height}
@@ -82,7 +83,7 @@ export function BrandLockup({
         draggable={false}
       />
       <img
-        src="/brand/vllm-sr-logo-white.png"
+        src={withBasePath('/brand/vllm-sr-logo-white.png')}
         alt="vLLM Semantic Router"
         width={WORDMARK.width}
         height={WORDMARK.height}
