@@ -748,8 +748,8 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		view := *ctx
 		view.SemanticRequest = reqCopy
 		if preparationErr := r.compressAndMaskDispatch(&view, dispatch); preparationErr != nil {
-			var maskingErr *maskingDispatchError
-			return nil, fallback.EvaluationResult{CanFallback: !errors.As(preparationErr, &maskingErr) && !isContextExpired(callCtx)}, preparationErr
+			var refused dispatchRefusal
+			return nil, fallback.EvaluationResult{CanFallback: !errors.As(preparationErr, &refused) && !isContextExpired(callCtx)}, preparationErr
 		}
 	}
 

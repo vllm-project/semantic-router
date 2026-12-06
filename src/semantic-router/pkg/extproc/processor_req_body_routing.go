@@ -506,7 +506,12 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	return response, nil
 }
 
+// maskProviderRequest is the last content rewrite of every request a provider
+// receives: the withhold plugin's check of its tool results, then masking.
 func (r *OpenAIRouter) maskProviderRequest(ctx *RequestContext, model string) error {
+	if err := r.checkedWithholdToolResults(ctx, model); err != nil {
+		return err
+	}
 	err := r.applyMaskingBeforeDispatch(ctx)
 	if err != nil {
 		metrics.RecordRequestError(model, "masking_error")

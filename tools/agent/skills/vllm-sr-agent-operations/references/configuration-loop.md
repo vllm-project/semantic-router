@@ -158,8 +158,8 @@ shared by every executor.
 
 Plugins act on the signals they name: `response_cache`, `context` (RAG
 sources, memory, compression), `tools`, `response_guard`, `masking`,
-`router_replay`, `system_prompt`, `header_mutation`, `request_params`,
-`fast_response`. Discover one with
+`withhold`, `router_replay`, `system_prompt`, `header_mutation`,
+`request_params`, `fast_response`. Discover one with
 `vllm-sr config schema --surface plugin:response_cache`.
 
 - **Compression for routing** is `compress.signals` of the `context` plugin,

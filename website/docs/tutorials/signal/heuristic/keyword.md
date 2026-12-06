@@ -243,6 +243,14 @@ An `OR` rule of literal keywords or `method: regex`, without `fuzzy_match`,
 it finds before the request reaches the provider. Name it in the plugin's
 `rules` as `{type: keyword, name: <rule>}`.
 
+## Withholding a Tool Result a Rule Matches
+
+The same kind of rule, when it reads tool results, can be named by the
+[withhold plugin](../../plugin/withhold), which replaces every tool result
+the rule matches with a fixed notice before the request is sent. That keeps
+a credential the rule detects out of the model's context without stopping the
+agent or moving its run to another model.
+
 ## Dependencies and Limitations
 
 Keyword rules require no model, but they are sensitive to wording and can be

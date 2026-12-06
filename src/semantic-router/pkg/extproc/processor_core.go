@@ -453,22 +453,22 @@ func (r *OpenAIRouter) sendRequestBodyResult(
 // mismatches (a request requiring capabilities the chosen backend wire cannot
 // express, e.g. image output on chat completions) are client errors, not
 // server failures; every other error keeps the caller's generic path, except
-// a masking failure, which is answered with 503.
+// a masking or withhold failure, which is answered with 503.
 func (r *OpenAIRouter) processBodyRoutingError(err error, ctx *RequestContext) (*ext_proc.ProcessingResponse, bool) {
 	if err == nil {
 		return nil, false
 	}
-	var maskingErr *maskingDispatchError
-	if errors.As(err, &maskingErr) {
+	var refused dispatchRefusal
+	if errors.As(err, &refused) {
 		// A stream error would let failure_mode_allow forward the unmasked
-		// body upstream, so a masking failure always answers here (#3566),
-		// and the client's protocol carries this message, not a generic one.
+		// body upstream, so a masking or withhold failure always answers here
+		// (#3566, #5539), and the client's protocol carries this message, not
+		// a generic one.
+		code, message := refused.refusal()
 		if ctx != nil {
-			ctx.ImmediateProtocolError = llmprotocol.NewError(
-				llmprotocol.ErrorUpstreamUnavailable, "masking_unavailable", maskingUnavailableMessage, nil,
-			)
+			ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, code, message, nil)
 		}
-		return r.createErrorResponse(http.StatusServiceUnavailable, maskingUnavailableMessage), true
+		return r.createErrorResponse(http.StatusServiceUnavailable, message), true
 	}
 	var protocolError *llmprotocol.ProtocolError
 	if !errors.As(err, &protocolError) {

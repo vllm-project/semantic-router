@@ -22480,6 +22480,16 @@
                                 "additionalProperties": {
                                   "type": "string"
                                 }
+                              },
+                              "tool_results_withheld": {
+                                "type": "integer"
+                              },
+                              "withheld_rules": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             }
                           },
@@ -30587,6 +30597,16 @@
                           "nullable": true,
                           "type": "object",
                           "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "tool_results_withheld": {
+                          "type": "integer"
+                        },
+                        "withheld_rules": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
                             "type": "string"
                           }
                         }

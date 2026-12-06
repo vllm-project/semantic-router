@@ -49,6 +49,7 @@ var pluginTutorialBuckets = map[string]string{
 	"response-cache":  "retrieval-and-memory",
 	"system-prompt":   "response-and-mutation",
 	"tools":           "response-and-mutation",
+	"withhold":        "response-and-mutation",
 }
 
 var retiredPluginTutorialDocs = []string{
