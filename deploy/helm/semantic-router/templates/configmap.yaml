@@ -46,6 +46,33 @@
 {{- $_ := set $responseCache "milvus" $cacheMilvus -}}
 {{- end -}}
 
+{{- if and $responseEnabled .Values.dependencies.responseApi.redis.enabled (eq $responseBackend "redis") -}}
+{{- $responseRedis := (get $responseAPI "redis") | default (dict) -}}
+{{- $responseRedisValues := .Values.dependencies.responseApi.redis -}}
+{{- if not (or (get $responseRedis "address") (get $responseRedis "cluster_addresses") (get $responseRedis "config_path")) -}}
+{{- $_ := set $responseRedis "address" (include "semantic-router.responseApi.redisAddress" .) -}}
+{{- if not (hasKey $responseRedis "db") -}}
+{{- $_ := set $responseRedis "db" (int ($responseRedisValues.database | default 0)) -}}
+{{- end -}}
+{{- if and $responseRedisValues.password (not (get $responseRedis "password")) -}}
+{{- $_ := set $responseRedis "password" $responseRedisValues.password -}}
+{{- end -}}
+{{- $dependencyTLS := dig "tls" "enabled" false $responseRedisValues -}}
+{{- $redisTLS := $dependencyTLS -}}
+{{- if not $responseRedisValues.host -}}
+{{- /* The bundled subchart decides whether Redis serves TLS; the Router side must match it. */ -}}
+{{- $redisTLS = dig "tls" "enabled" false ((index .Values "response-api-redis") | default (dict)) -}}
+{{- if and (not $redisTLS) (or $dependencyTLS (get $responseRedis "tls_enabled")) -}}
+{{- fail "Responses API Redis TLS settings disagree: the Router config asks for TLS (dependencies.responseApi.redis.tls.enabled or config.global.services.response_api.redis.tls_enabled), but the bundled Redis has response-api-redis.tls.enabled unset, so it serves plaintext (REDIS_TLS_ENABLED=no). Set response-api-redis.tls.enabled=true with its certificates, or drop the Router TLS settings." -}}
+{{- end -}}
+{{- end -}}
+{{- if and $redisTLS (not (and (get $responseRedis "tls_enabled") (get $responseRedis "tls_cert_path") (get $responseRedis "tls_key_path"))) -}}
+{{- fail "Responses API Redis is set up for TLS only (response-api-redis.tls.enabled or dependencies.responseApi.redis.tls.enabled), but the generated Router config has no client TLS settings and would connect in plaintext. Set config.global.services.response_api.redis.tls_enabled, tls_cert_path and tls_key_path (and tls_ca_path for a private CA), and mount the certificate into the Router." -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $responseAPI "redis" $responseRedis -}}
+{{- end -}}
+
 {{- if and $responseEnabled .Values.dependencies.responseApi.milvus.enabled (eq $responseBackend "milvus") -}}
 {{- $milvus := (get $responseAPI "milvus") | default (dict) -}}
 {{- $_ := set $milvus "address" (include "semantic-router.responseApi.milvusAddress" .) -}}
