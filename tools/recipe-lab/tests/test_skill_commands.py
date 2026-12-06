@@ -12,6 +12,7 @@ import shlex
 from pathlib import Path
 
 from recipe_lab.cli import build_parser
+from recipe_lab.loop import build_parser as build_loop_parser
 
 SKILL = (
     Path(__file__).resolve().parents[3]
@@ -41,13 +42,25 @@ def _inline_commands() -> list[str]:
     return commands
 
 
+def _parser_for(argv: list[str]):
+    """The parser that owns the command's surface.
+
+    `recipe-lab loop` dispatches to its own argparse surface
+    (recipe_lab.loop.main), so it is audited against that parser instead of
+    the top-level stub, which owns no arguments.
+    """
+    if argv[:1] == ["loop"]:
+        return build_loop_parser(), argv[1:]
+    return build_parser(), argv
+
+
 def test_skill_inline_commands_parse():
     commands = _inline_commands()
     assert commands, "the skill must show runnable recipe-lab commands"
-    parser = build_parser()
     for command in commands:
+        parser, argv = _parser_for(shlex.split(command)[1:])
         try:
-            parser.parse_args(shlex.split(command)[1:])
+            parser.parse_args(argv)
         except SystemExit as exc:
             raise AssertionError(
                 f"skill command is not runnable as written: {command}"
