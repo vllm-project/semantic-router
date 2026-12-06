@@ -6,10 +6,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // failingTurnMarker in the last message makes model answer an empty 500, as a
@@ -146,18 +149,63 @@ func TestASecondFailoverKeepsTheInstructionsHeldModel(t *testing.T) {
 	require.Equal(t, []string{"flaky-model"}, send(history).called)
 }
 
+// A side request of the session, such as a title request, has a protection
+// owner of its own: between the main loop's tool turns it neither restores
+// the model the loop was held on nor takes the loop's failover note.
+func TestASideRequestLeavesTheMainLoopsFailover(t *testing.T) {
+	send, history := keptOnTheTopRung(t)
+	history = append(history, agentToolCall("t1", "Read"), agentToolResult("t1", failingTurnMarker("flaky-model")))
+	require.Equal(t, []string{"flaky-model", "astra-model"}, send(history).called)
+
+	side := send([]map[string]any{agentUserText("TOPASTRA write a five-word title for this session")},
+		routing.HeaderField{Name: "x-claude-code-request-class", Value: "auxiliary"})
+	require.Equal(t, []string{"astra-model"}, side.called)
+
+	history = append(history, agentToolCall("t2", "Grep"), agentToolResult("t2", "3 matches"))
+	require.Equal(t, []string{"astra-model"}, send(history).called, "the loop stays on the model that answered its failed turn")
+	history = append(history, agentAssistantText("Done."), agentUserText("KEEPGOING with the tests"))
+	require.Equal(t, []string{"flaky-model"}, send(history).called, "the next instruction still starts from the model the last one was held on")
+}
+
+// A fallback that answers an instruction's request after the session's next
+// instruction was decided leaves that decision's model, even the same model,
+// and notes no failover that a later request could restore.
+func TestALateFallbackLeavesANewerDecision(t *testing.T) {
+	for _, newer := range []string{"top-c", "top-a"} {
+		sessiontelemetry.ResetRouterSessionMemoryForTesting()
+		resetHeldFailoversForTesting()
+		now := time.Now()
+		owner := sessiontelemetry.SessionDecisionParams{SessionID: "owner", UserID: "u", SelectedModel: "top-a", DecisionTurn: 1, Timestamp: now}
+		sessiontelemetry.RecordSessionDecision(owner)
+		sessiontelemetry.RecordSessionDecision(sessiontelemetry.SessionDecisionParams{
+			SessionID: "owner", UserID: "u", SelectedModel: newer, TurnIndex: 2, DecisionTurn: 3, UserTurn: true, Timestamp: now,
+		})
+
+		r := &OpenAIRouter{}
+		ctx := &RequestContext{committedSessionDecision: &owner, toolTurnHold: &toolTurnHold{candidate: config.ModelRef{Model: "top-a"}}}
+		r.recordServedFallback(ctx, &fallbackCandidate{model: "top-b", ref: &config.ModelRef{Model: "top-b"}, dispatch: &providerDispatch{}})
+
+		snapshot, _ := sessiontelemetry.GetRouterSessionSnapshot("owner", now)
+		require.Equal(t, newer, snapshot.CurrentModel, "newer decision on %s", newer)
+		_, noted := readHeldFailover(heldFailoverKey("owner"), time.Hour, now)
+		require.False(t, noted, "a late fallback notes no failover (newer decision on %s)", newer)
+	}
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	resetHeldFailoversForTesting()
+}
+
 // keptOnTheTopRung starts a Claude Code session whose instruction is kept on
 // the ladder's top model and returns its sender and history.
-func keptOnTheTopRung(t *testing.T) (func([]map[string]any) servedCall, []map[string]any) {
+func keptOnTheTopRung(t *testing.T) (func([]map[string]any, ...routing.HeaderField) servedCall, []map[string]any) {
 	t.Helper()
 	resetHeldFailoversForTesting()
 	t.Cleanup(resetHeldFailoversForTesting)
 	h := newServedModelHarness(t, withHeldLadder)
 	session := routing.HeaderField{Name: "x-claude-code-session-id", Value: "held-ladder"}
-	send := func(messages []map[string]any) servedCall {
+	send := func(messages []map[string]any, extra ...routing.HeaderField) servedCall {
 		body, err := json.Marshal(map[string]any{"model": "vllm-sr/auto", "max_tokens": 50, "messages": messages})
 		require.NoError(t, err)
-		return h.send(t, "/v1/messages", string(body), session)
+		return h.send(t, "/v1/messages", string(body), append([]routing.HeaderField{session}, extra...)...)
 	}
 	history := []map[string]any{agentUserText("TOPTASK plan the migration")}
 	require.Equal(t, []string{"flaky-model"}, send(history).called)
