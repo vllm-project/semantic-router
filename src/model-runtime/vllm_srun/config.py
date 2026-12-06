@@ -60,7 +60,10 @@ class EngineArgs:
     model's family. ``max_model_len`` is the most input tokens one question of
     a Decision model may have: it lowers the package's limit, never raises it,
     and a longer question fails with ``max_length_exceeded`` before any
-    forward; None keeps the package's limit.
+    forward; None keeps the package's limit. ``layer_yield_tokens`` lets a batch of
+    more tokens than that pause between its backbone layers, so waiting
+    batches within it whose requests are expected to finish first run before
+    it continues (``scheduler.yielding``); 0 never pauses.
     """
 
     max_num_seqs: int | None = None
@@ -69,6 +72,7 @@ class EngineArgs:
     dtype: str = "auto"
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    layer_yield_tokens: int = 0
 
     def __post_init__(self) -> None:
         if self.max_num_seqs is not None:
@@ -108,6 +112,12 @@ class EngineArgs:
                 raise ValueError("max_model_len must be an integer")
             if self.max_model_len < 1:
                 raise ValueError("max_model_len must be at least 1")
+        if isinstance(self.layer_yield_tokens, bool) or not isinstance(
+            self.layer_yield_tokens, int
+        ):
+            raise ValueError("layer_yield_tokens must be an integer")
+        if self.layer_yield_tokens < 0:
+            raise ValueError("layer_yield_tokens must be at least 0")
 
     def describe(self, shared_context: bool) -> dict[str, Any]:
         """The arguments as ``/v1/models`` reports them, with shared context resolved."""
@@ -118,6 +128,7 @@ class EngineArgs:
             "dtype": self.dtype,
             "enable_shared_context": shared_context,
             "max_model_len": self.max_model_len,
+            "layer_yield_tokens": self.layer_yield_tokens,
         }
 
 
@@ -156,6 +167,7 @@ class ModelConfig:
     dtype: str | None = None
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    layer_yield_tokens: int | None = None
 
     def engine_args(self, defaults: EngineArgs) -> EngineArgs:
         """This model's engine arguments: its own where it sets them, else ``defaults``."""

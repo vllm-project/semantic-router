@@ -840,6 +840,10 @@ type EngineArgs struct {
 	// EnableSharedContext Whether a multi-question decision request computes its shared state once.
 	EnableSharedContext bool `json:"enable_shared_context"`
 
+	// LayerYieldTokens A batch of more tokens than this pauses between its backbone layers, so waiting batches within it whose
+	// requests are expected to finish first run before it continues; 0 never pauses.
+	LayerYieldTokens *int `json:"layer_yield_tokens,omitempty"`
+
 	// MaxModelLen The most input tokens one question of a Decision model may have, as configured; null keeps the
 	// package's limit. The limit the model applies is the card's `limits.max_input_tokens`.
 	MaxModelLen *int `json:"max_model_len"`
