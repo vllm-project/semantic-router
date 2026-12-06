@@ -24,6 +24,7 @@ var signalRoutingContracts = []struct {
 	{profile: "signal-routing", testCase: "fact-check-routing"},
 	{profile: "signal-routing", testCase: "safety-routing"},
 	{profile: "envoy-ai-gateway", testCase: "context-safety-overlap"},
+	{profile: "envoy-ai-gateway", testCase: "reliability-timeouts"},
 }
 
 func TestProfilesSelectSignalRoutingContracts(t *testing.T) {
