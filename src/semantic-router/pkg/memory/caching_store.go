@@ -111,13 +111,17 @@ func (c *CachingStore) Get(ctx context.Context, id string) (*Memory, error) {
 	return c.store.Get(ctx, id)
 }
 
-// Update implements Store; delegates then invalidates cache for the memory's user.
+// Update invalidates the cache for the stored owner after the write commits.
 func (c *CachingStore) Update(ctx context.Context, id string, memory *Memory) error {
-	err := c.store.Update(ctx, id, memory)
-	if err == nil && memory != nil {
-		c.invalidate(ctx, memory.UserID)
+	owner := c.storedOwner(ctx, id)
+	if err := c.store.Update(ctx, id, memory); err != nil {
+		return err
 	}
-	return err
+	if owner == "" {
+		owner = c.storedOwner(ctx, id)
+	}
+	c.invalidate(ctx, owner)
+	return nil
 }
 
 // List implements Store.
@@ -131,22 +135,25 @@ func (c *CachingStore) List(ctx context.Context, opts ListOptions) (*ListResult,
 // before a successful delete. If the lookup fails anyway, cached entries may
 // remain readable until TTL.
 func (c *CachingStore) Forget(ctx context.Context, id string) error {
-	var owner string
-	if c.cache != nil {
-		lookup, cancel := context.WithTimeout(
-			context.WithoutCancel(ctx), cacheOwnerLookupTimeout,
-		)
-		mem, err := c.store.Get(lookup, id)
-		cancel()
-		if err == nil && mem != nil {
-			owner = mem.UserID
-		}
-	}
+	owner := c.storedOwner(ctx, id)
 	err := c.store.Forget(ctx, id)
 	if err == nil {
 		c.invalidate(ctx, owner)
 	}
 	return err
+}
+
+func (c *CachingStore) storedOwner(ctx context.Context, id string) string {
+	if c.cache == nil {
+		return ""
+	}
+	lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cacheOwnerLookupTimeout)
+	defer cancel()
+	mem, err := c.store.Get(lookup, id)
+	if err != nil || mem == nil {
+		return ""
+	}
+	return mem.UserID
 }
 
 // ForgetByScope implements Store; delegates then invalidates cache for the scope's user.
