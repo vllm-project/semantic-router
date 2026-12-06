@@ -58,7 +58,7 @@ func testStandaloneH2CBodyLimit(ctx context.Context, client *kubernetes.Clientse
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusRequestEntityTooLarge || !response.Close || response.Proto != "HTTP/1.1" {
-		return fmt.Errorf("Upgrade: h2c response = %s %d, close=%t; want HTTP/1.1 413 and connection close without switching protocols", response.Proto, response.StatusCode, response.Close)
+		return fmt.Errorf("h2c upgrade response = %s %d, close=%t; want HTTP/1.1 413 and connection close without switching protocols", response.Proto, response.StatusCode, response.Close)
 	}
 	var payload struct {
 		Error struct {
@@ -69,7 +69,7 @@ func testStandaloneH2CBodyLimit(ctx context.Context, client *kubernetes.Clientse
 		return fmt.Errorf("decode Upgrade: h2c refusal: %w", decodeErr)
 	}
 	if payload.Error.Code != "request_too_large" {
-		return fmt.Errorf("Upgrade: h2c error code = %q, want request_too_large", payload.Error.Code)
+		return fmt.Errorf("h2c upgrade error code = %q, want request_too_large", payload.Error.Code)
 	}
 	return nil
 }

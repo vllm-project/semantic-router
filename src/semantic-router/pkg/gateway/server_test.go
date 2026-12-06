@@ -307,7 +307,14 @@ func TestListenBoundsConcurrentConnections(t *testing.T) {
 	}
 }
 
-func sendRawRequest(t *testing.T, addr, raw string) (*http.Response, string) {
+type rawResponse struct {
+	proto  string
+	status int
+	close  bool
+	body   string
+}
+
+func sendRawRequest(t *testing.T, addr, raw string) rawResponse {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
 	if err != nil {
@@ -327,7 +334,12 @@ func sendRawRequest(t *testing.T, addr, raw string) (*http.Response, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp, string(body)
+	return rawResponse{
+		proto:  resp.Proto,
+		status: resp.StatusCode,
+		close:  resp.Close,
+		body:   string(body),
+	}
 }
 
 func TestServerFallsBackToHTTP1ForH2CUpgrade(t *testing.T) {
@@ -344,19 +356,19 @@ func TestServerFallsBackToHTTP1ForH2CUpgrade(t *testing.T) {
 		}), ServerOptions{})
 		defer stop()
 
-		resp, body := sendRawRequest(t, addr, "GET / HTTP/1.1\r\nHost: localhost\r\n"+upgradeHeaders+"\r\n")
-		if resp.StatusCode != http.StatusOK || resp.Proto != "HTTP/1.1" || body != "HTTP/1.1 GET " {
-			t.Fatalf("GET upgrade fallback = %s %d %q", resp.Proto, resp.StatusCode, body)
+		res := sendRawRequest(t, addr, "GET / HTTP/1.1\r\nHost: localhost\r\n"+upgradeHeaders+"\r\n")
+		if res.status != http.StatusOK || res.proto != "HTTP/1.1" || res.body != "HTTP/1.1 GET " {
+			t.Fatalf("GET upgrade fallback = %s %d %q", res.proto, res.status, res.body)
 		}
 
 		const payload = `{"model":"m","input":"hello"}`
 		postReq := "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n" +
 			upgradeHeaders +
 			"Content-Type: application/json\r\n" +
-			"Content-Length: " + "29" + "\r\n\r\n" + payload
-		resp, body = sendRawRequest(t, addr, postReq)
-		if resp.StatusCode != http.StatusOK || resp.Proto != "HTTP/1.1" || body != "HTTP/1.1 POST "+payload {
-			t.Fatalf("POST upgrade fallback = %s %d %q", resp.Proto, resp.StatusCode, body)
+			"Content-Length: 29\r\n\r\n" + payload
+		res = sendRawRequest(t, addr, postReq)
+		if res.status != http.StatusOK || res.proto != "HTTP/1.1" || res.body != "HTTP/1.1 POST "+payload {
+			t.Fatalf("POST upgrade fallback = %s %d %q", res.proto, res.status, res.body)
 		}
 	})
 
@@ -368,16 +380,16 @@ func TestServerFallsBackToHTTP1ForH2CUpgrade(t *testing.T) {
 
 		unauthReq := "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n" +
 			upgradeHeaders + "Content-Length: 13\r\n\r\n" + `{"model":"m"}`
-		resp, _ := sendRawRequest(t, addr, unauthReq)
-		if resp.StatusCode != http.StatusUnauthorized || resp.Proto != "HTTP/1.1" {
-			t.Fatalf("unauthenticated upgrade = %s %d, want HTTP/1.1 401", resp.Proto, resp.StatusCode)
+		res := sendRawRequest(t, addr, unauthReq)
+		if res.status != http.StatusUnauthorized || res.proto != "HTTP/1.1" {
+			t.Fatalf("unauthenticated upgrade = %s %d, want HTTP/1.1 401", res.proto, res.status)
 		}
 
 		authReq := "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n" +
 			upgradeHeaders + "Authorization: Bearer secret-key\r\nContent-Length: 13\r\n\r\n" + `{"model":"m"}`
-		resp, body := sendRawRequest(t, addr, authReq)
-		if resp.StatusCode != http.StatusOK || resp.Proto != "HTTP/1.1" || body != `{"ok":true}` {
-			t.Fatalf("authenticated upgrade = %s %d %q", resp.Proto, resp.StatusCode, body)
+		res = sendRawRequest(t, addr, authReq)
+		if res.status != http.StatusOK || res.proto != "HTTP/1.1" || res.body != `{"ok":true}` {
+			t.Fatalf("authenticated upgrade = %s %d %q", res.proto, res.status, res.body)
 		}
 	})
 
@@ -404,17 +416,17 @@ func TestServerFallsBackToHTTP1ForH2CUpgrade(t *testing.T) {
 
 				req := "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n" +
 					tc.extra + "Content-Length: 524288001\r\n\r\n{"
-				resp, body := sendRawRequest(t, addr, req)
-				if resp.StatusCode != http.StatusRequestEntityTooLarge || resp.Proto != "HTTP/1.1" || !resp.Close {
-					t.Fatalf("oversized response = %s %d close=%t, want HTTP/1.1 413 close=true", resp.Proto, resp.StatusCode, resp.Close)
+				res := sendRawRequest(t, addr, req)
+				if res.status != http.StatusRequestEntityTooLarge || res.proto != "HTTP/1.1" || !res.close {
+					t.Fatalf("oversized response = %s %d close=%t, want HTTP/1.1 413 close=true", res.proto, res.status, res.close)
 				}
 				var payload struct {
 					Error struct {
 						Code string `json:"code"`
 					} `json:"error"`
 				}
-				if err := json.Unmarshal([]byte(body), &payload); err != nil || payload.Error.Code != "request_too_large" {
-					t.Fatalf("oversized body = %q, err = %v", body, err)
+				if err := json.Unmarshal([]byte(res.body), &payload); err != nil || payload.Error.Code != "request_too_large" {
+					t.Fatalf("oversized body = %q, err = %v", res.body, err)
 				}
 			})
 		}
@@ -436,16 +448,16 @@ func TestServerFallsBackToHTTP1ForH2CUpgrade(t *testing.T) {
 
 		stalledReq := "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n" +
 			upgradeHeaders + "Content-Length: 100\r\n\r\n{\"model\":"
-		resp, body := sendRawRequest(t, addr, stalledReq)
-		if resp.StatusCode != http.StatusRequestTimeout || resp.Proto != "HTTP/1.1" || !resp.Close || !strings.Contains(body, `"request_timeout"`) {
-			t.Fatalf("stalled body = %s %d close=%t %q, want HTTP/1.1 408 request_timeout", resp.Proto, resp.StatusCode, resp.Close, body)
+		res := sendRawRequest(t, addr, stalledReq)
+		if res.status != http.StatusRequestTimeout || res.proto != "HTTP/1.1" || !res.close || !strings.Contains(res.body, `"request_timeout"`) {
+			t.Fatalf("stalled body = %s %d close=%t %q, want HTTP/1.1 408 request_timeout", res.proto, res.status, res.close, res.body)
 		}
 
 		validReq := "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n" +
 			upgradeHeaders + "Content-Length: 13\r\n\r\n" + `{"model":"m"}`
-		resp, body = sendRawRequest(t, addr, validReq)
-		if resp.StatusCode != http.StatusOK || resp.Proto != "HTTP/1.1" || body != "{}" {
-			t.Fatalf("slow response after body = %s %d %q, want HTTP/1.1 200 {}", resp.Proto, resp.StatusCode, body)
+		res = sendRawRequest(t, addr, validReq)
+		if res.status != http.StatusOK || res.proto != "HTTP/1.1" || res.body != "{}" {
+			t.Fatalf("slow response after body = %s %d %q, want HTTP/1.1 200 {}", res.proto, res.status, res.body)
 		}
 	})
 }
