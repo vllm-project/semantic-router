@@ -270,6 +270,7 @@
         "queue_time",
         "server_tool_use",
         "service_tier",
+        "total_cost",
         "total_time"
       ]
     },
@@ -465,6 +466,9 @@
         "output_tokens",
         "output_tokens_details",
         "total_tokens"
+      ],
+      "extension_usage_fields": [
+        "total_cost"
       ]
     },
     "anthropic_messages": {
@@ -525,6 +529,9 @@
         "server_tool_use",
         "service_tier",
         "speed"
+      ],
+      "extension_usage_fields": [
+        "total_cost"
       ]
     },
     "openai_images": {

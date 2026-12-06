@@ -43,6 +43,10 @@ type Plan struct {
 	Call     *Call
 	Budget   Budget
 	Evidence Evidence
+	// EarlyHints are the routing facts a session reports once it has routed
+	// the request, for a gateway to send before the upstream call; empty when
+	// the client did not ask.
+	EarlyHints Header
 
 	session Session
 	finish  sync.Once
@@ -203,6 +207,9 @@ func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 			if override := reliabilitySession.Reliability(); override != nil {
 				plan.Call.Reliability = []*Reliability{override}
 			}
+		}
+		if hintsSession, ok := session.(EarlyHintsSession); ok {
+			plan.EarlyHints = hintsSession.EarlyHints()
 		}
 	}
 	return plan, nil

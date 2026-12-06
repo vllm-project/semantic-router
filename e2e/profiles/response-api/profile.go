@@ -120,6 +120,7 @@ func (p *Profile) GetTestCases() []string {
 		"protocol-codec-responses-backend-buffered-matrix",
 		"protocol-codec-responses-backend-streaming-matrix",
 		"protocol-codec-responses-provider-decorations",
+		"protocol-codec-chat-backend-billed-cost",
 		"protocol-codec-chat-backend-tool-lifecycle",
 		"protocol-codec-anthropic-cache-tool-loop-chat",
 		"protocol-codec-anthropic-adaptive-chat",

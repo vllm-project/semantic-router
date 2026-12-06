@@ -99,13 +99,13 @@ verifies both the server certificate chain and its DNS hostname:
 
 ### Response fields the Router does not model
 
-Providers and gateways add fields of their own to replies: a gateway's cost or
-trace ID, provider metadata, or a field a provider ships before the Router
-models it. Any backend can send them, and no setting is needed. These two
-backends, one serving the Anthropic Messages format through a gateway and one
-serving Chat Completions through a relay, need nothing beyond their addresses,
-even when every reply carries a field such as `"total_cost": 3e-05` inside
-`usage`:
+Providers and gateways add fields of their own to replies: a gateway's trace
+ID or credits, provider metadata, or a field a provider ships before the
+Router models it. Any backend can send them, and no setting is needed. These
+two backends, one serving the Anthropic Messages format through a gateway and
+one serving Chat Completions through a relay, need nothing beyond their
+addresses, even when every reply carries a field such as `"credits_used": 7`
+inside `usage`:
 
 ```yaml
 providers:
@@ -149,6 +149,33 @@ providers:
 
 This applies to the first attempt and to native fallback, and to buffered,
 streamed, and gzip-compressed replies.
+
+### A gateway's charge for a call
+
+A gateway that bills per call can report its charge in the reply's usage as
+`total_cost`, such as `"total_cost": 3e-05`, on Chat Completions, Responses
+and Messages: in a buffered reply, and in a stream's usage, Chat's final usage
+chunk, Responses' `response.completed`, or Messages' `message_start` and
+`message_delta`, where the last one stands. The Router reads it as the call's
+billed cost:
+
+- `x-vsr-cost` reports it in place of the usage at the model's pricing, and
+  `x-vsr-cost-source` says `billed`. Without a charge the usage is priced as
+  before, cache reads and writes at their own rates, and the source is
+  `priced`. A stream sends its headers before its usage exists, so it carries
+  neither header.
+- Router Replay records it as the call's `actual_cost`, with
+  `cost_accounting.cost_source: billed`. Spend budgets, session telemetry, and
+  the `llm_usage` log event count the same figure.
+- It is read in the model's `pricing.currency`, USD when the model has no
+  pricing.
+- A client of any format receives it as `total_cost` in its own usage
+  object, so a client that reads a stream's usage finds the charge beside the
+  tokens.
+- A negative charge is ignored. A Looper answer, whose usage spans several
+  calls, takes no billed cost. A response cache hit made no call, so the
+  Router counts no cost for it, although the stored reply's usage still shows
+  the original call's tokens and charge.
 
 The backend-ref setting `compat_gateway`, also spelled
 `openai_compat_gateway`, no longer exists. A configuration that still sets
