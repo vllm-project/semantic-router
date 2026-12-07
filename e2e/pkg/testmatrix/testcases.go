@@ -56,6 +56,10 @@ var BaselineRouterContract = []string{
 	// recipe, decision, and backend, lands identical plugin effects at the
 	// provider, and short-circuits identically on a guardrail (issue #3182)
 	"protocol-translation-routing-parity",
+	// An upstream error keeps the keystone pair and the recorded routing
+	// facts on every protocol; a request refused before routing carries the
+	// error keystones, no routing fact, and no dispatch (issue #3182)
+	"non-success-response-headers",
 	// Session observability
 	"session-pricing-chat-completions",
 	// Keyword routing of event payloads (issue #3178)
