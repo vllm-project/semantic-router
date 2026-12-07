@@ -70,8 +70,13 @@ func Parse(configPath string) (*RouterConfig, error) {
 		"resolved":   resolved,
 		"size_bytes": len(data),
 	})
+	return ParseFileBytes(data, resolved)
+}
 
-	baseDir, err := configBaseDir(filepath.Dir(resolved))
+// ParseFileBytes parses an already read configuration using the resolved file
+// path to locate relative configuration assets.
+func ParseFileBytes(data []byte, resolvedPath string) (*RouterConfig, error) {
+	baseDir, err := configBaseDir(filepath.Dir(resolvedPath))
 	if err != nil {
 		return nil, err
 	}
@@ -535,7 +540,7 @@ func rejectUnsupportedGlobalRouterLearningFields(raw map[string]interface{}) err
 	if err := rejectUnsupportedProtectionLearningFields(
 		"global.router.learning.protection",
 		nestedStringMap(learning["protection"]),
-		[]string{"enabled", "scope", "identity", "tuning", "release"},
+		[]string{"enabled", "scope", "identity", "tuning", "release", "hold_decision_on_tool_turns"},
 	); err != nil {
 		return err
 	}

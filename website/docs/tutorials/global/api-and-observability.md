@@ -165,8 +165,8 @@ global:
   model's `max_output_tokens`, else `output_reserve_tokens`, at its output rate.
   The call goes out only when that fits every budget. Calls in flight together
   each hold their reservation, so they cannot together spend past a budget.
-- **After the reply**, its priced usage (`x-vsr-cost`) replaces the
-  reservation. Each Looper call is charged its own usage at its model's price,
+- **After the reply**, its cost (`x-vsr-cost`) replaces the reservation:
+  the provider's charge when its usage reports one, else its priced usage. Each Looper call is charged its own usage at its model's price,
   as the request's record prices it, so a run spends what Insights and
   `vllm-sr usage` report for it. A reply without usage that can be priced is
   charged its estimate, a stream cut short, such as by its client, is charged
@@ -203,7 +203,10 @@ global:
 - **Held by calls in flight** means the spend alone leaves room, but the
   reservations of other calls in flight do not. The message says so and asks
   for a retry once they finish, with `Retry-After: 5` and
-  `x-should-retry: true`.
+  `x-should-retry: true`. A Looper run that fails because one of its calls
+  was held out reads that refusal again once its other calls settle: it
+  answers out of budget if what they spent leaves no room, and otherwise asks
+  for a retry with what the budget has left then.
 - **A model with no price** in `currency` is refused with `403`
   `budget_unpriced` under `unpriced: refuse`, the default. `unpriced: allow`
   sends the call, spends nothing for it, and counts it in Replay.
@@ -559,7 +562,7 @@ The `store_backend` field controls where routing-decision replay records are per
 | `redis` | Survives router restart, shared across replicas | Lightweight deployments already running Redis |
 | `milvus` | Vector-searchable replay records | Semantic replay search |
 | `qdrant` | Vector-searchable replay records | Semantic replay search in a Qdrant deployment |
-| `file` | Survives router restart on one Router; routing data only | The default for local and single-Router deployments |
+| `file` | Survives router restart on one Router; routing data, run names and tool names only | The default for local and single-Router deployments |
 | `memory` | Lost on router restart, kept across a configuration reload that leaves `ttl_seconds` as it was | Local development only |
 
 Any other `store_backend` fails validation, in `vllm-sr config validate` as

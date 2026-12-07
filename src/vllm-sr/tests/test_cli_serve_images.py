@@ -143,14 +143,19 @@ def test_serve_rejects_invalid_startup_timeout_before_mutation(monkeypatch, seco
     assert "--startup-timeout" in result.output
 
 
-def test_serve_rejects_startup_timeout_for_kubernetes_before_mutation(monkeypatch):
-    def unexpected(*args, **kwargs):
-        pytest.fail("unsupported timeout reached workspace or backend mutation")
-
-    monkeypatch.setattr(runtime_commands, "_resolve_serve_config", unexpected)
-    monkeypatch.setattr(runtime_commands, "_build_backend", unexpected)
+def test_serve_forwards_startup_timeout_for_kubernetes(monkeypatch, tmp_path):
+    config_path, captured = _capture_serve_deployment(monkeypatch, tmp_path)
     result = CliRunner().invoke(
-        main, ["serve", "--target", "k8s", "--startup-timeout", "7200"]
+        main,
+        [
+            "serve",
+            "--config",
+            str(config_path),
+            "--target",
+            "k8s",
+            "--startup-timeout",
+            "7200",
+        ],
     )
-    assert result.exit_code == 2
-    assert "--startup-timeout applies to the docker target" in result.output
+    assert result.exit_code == 0, result.output
+    assert captured.get("startup_timeout") == 7200

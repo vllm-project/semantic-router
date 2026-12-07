@@ -245,7 +245,7 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 	originalBody []byte,
 ) (*ext_proc.ProcessingResponse, []byte) {
 	response := buildResponseBodyContinueResponse(nil, nil)
-	changed := r.applyResponseGuardNotes(ctx.ResponseGuard, semanticResponse)
+	changed, noteCodes := ctx.ResponseGuard.prependNotes(semanticResponse)
 	addResponseStageTrace(ctx, response)
 	if !changed {
 		return response, originalBody
@@ -265,6 +265,7 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 		ctx.ProtocolDiagnostics, 0, diagnosticsBeforeEncode,
 	)
 	setResponseBodyMutation(response, encoded)
+	ctx.ResponseGuard.bodyNoteCodes = noteCodes
 	return response, encoded
 }
 
@@ -283,8 +284,9 @@ func addResponseStageTrace(ctx *RequestContext, response *ext_proc.ProcessingRes
 	}
 }
 
-// addResponseCostHeaders reports the priced cost of a buffered response. A
-// streamed response has already sent its headers by the time usage arrives.
+// addResponseCostHeaders reports the cost of a buffered response, billed or
+// priced. A streamed response has already sent its headers by the time usage
+// arrives; its client reads a billed cost in the stream's usage.
 func addResponseCostHeaders(ctx *RequestContext, response *ext_proc.ProcessingResponse) {
 	if ctx == nil {
 		return
@@ -296,6 +298,9 @@ func addResponseCostHeaders(ctx *RequestContext, response *ext_proc.ProcessingRe
 	setResponseBodyHeader(response, headers.VSRCost, strconv.FormatFloat(ctx.RequestCost, 'f', -1, 64))
 	if ctx.RequestCostCurrency != "" {
 		setResponseBodyHeader(response, headers.VSRCostCurrency, ctx.RequestCostCurrency)
+	}
+	if ctx.RequestCostSource != "" {
+		setResponseBodyHeader(response, headers.VSRCostSource, ctx.RequestCostSource)
 	}
 }
 

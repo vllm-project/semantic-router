@@ -73,6 +73,32 @@ response-stage evaluation of custom signals. Application signals, standalone
 plugin reads, selectors, judges, and public inference and generation backends
 keep their configured targets.
 
+For each usable answer from a failover-enabled signal, the Router records the
+deployment key that answered, including when the primary answered or the
+answer did not match. OpenTelemetry's `routing.signal.deployments` attribute
+is a JSON map from `systemone:<rule>` to deployment key, on the signal evaluation
+span for request-stage answers and the request span for response-stage answers.
+Router Replay stores request-stage answers in `route_diagnostics.signal_deployments`
+and response-stage answers in the corresponding outcome's `metadata.deployment`.
+If no deployment answered a rule, it has no deployment entry.
+
+`sr_systemone_signal_failover_attempts_total` counts deployment attempts with
+`deployment`, `stage` (`request` or `response`), `role` (`primary` or `backup`),
+and `outcome` labels. For example, a primary returning HTTP 503 increments
+`outcome="unavailable"`, and a backup returning a response increments its own
+`outcome="ok"`. The counter records logical attempts, not HTTP retries or
+individual answers within a batch; a successful call can still omit a rule's answer.
+
+For failover-enabled signals, `vsr_model_runtime_unknown_answers_total{deployment,reason}`
+attributes a rule left unknown by a missing answer, answer error or unknown input
+coverage to the deployment that returned the response, including a backup. This
+intentionally changes the previous primary-only attribution for incomplete backup responses.
+If the chain ends with a call error instead of an answer response, each unanswered
+rule is still counted once under its configured primary, with the final failure
+reason. Recovered attempt failures do not increment this counter. Fail-closed
+logs use the same deployment attribution. Use the attempt counter above to inspect
+individual deployment failures, rather than interpreting unknowns as attempt failures.
+
 ## Signals
 
 A `systemone` rule, under `recipes[].signals.systemone`:

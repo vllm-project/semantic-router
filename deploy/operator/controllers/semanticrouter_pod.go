@@ -187,7 +187,9 @@ func semanticRouterImage(sr *vllmv1alpha1.SemanticRouter) string {
 	image := DefaultImage
 	if sr.Spec.Image.Repository != "" {
 		image = sr.Spec.Image.Repository
-		if sr.Spec.Image.Tag != "" {
+		// A digest (including tag@digest) already identifies the image;
+		// appending the CRD's default tag would make the reference invalid.
+		if sr.Spec.Image.Tag != "" && !strings.Contains(image, "@") {
 			image = image + ":" + sr.Spec.Image.Tag
 		}
 	}
@@ -245,10 +247,11 @@ func routerUsesGRPCTLS(args []string) bool {
 func (r *SemanticRouterReconciler) applySemanticRouterProbes(container *corev1.Container, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) {
 	if sr.Spec.StartupProbe != nil && (sr.Spec.StartupProbe.Enabled == nil || *sr.Spec.StartupProbe.Enabled) {
 		container.StartupProbe = &corev1.Probe{
-			ProbeHandler:     routerProbeHandler(gatewayMode, "/ready", sr.Spec.Args),
-			PeriodSeconds:    r.getInt32OrDefault(sr.Spec.StartupProbe.PeriodSeconds, DefaultStartupProbePeriod),
-			TimeoutSeconds:   r.getInt32OrDefault(sr.Spec.StartupProbe.TimeoutSeconds, DefaultStartupProbeTimeout),
-			FailureThreshold: r.getInt32OrDefault(sr.Spec.StartupProbe.FailureThreshold, DefaultStartupProbeFailureThreshold),
+			ProbeHandler:        routerProbeHandler(gatewayMode, "/ready", sr.Spec.Args),
+			InitialDelaySeconds: r.getInt32OrDefault(sr.Spec.StartupProbe.InitialDelaySeconds, 0),
+			PeriodSeconds:       r.getInt32OrDefault(sr.Spec.StartupProbe.PeriodSeconds, DefaultStartupProbePeriod),
+			TimeoutSeconds:      r.getInt32OrDefault(sr.Spec.StartupProbe.TimeoutSeconds, DefaultStartupProbeTimeout),
+			FailureThreshold:    r.getInt32OrDefault(sr.Spec.StartupProbe.FailureThreshold, DefaultStartupProbeFailureThreshold),
 		}
 	}
 

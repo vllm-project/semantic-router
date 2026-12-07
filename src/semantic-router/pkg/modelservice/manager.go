@@ -33,6 +33,7 @@ type Manager struct {
 	mu              sync.Mutex
 	groups          map[string]*group
 	attachedClients map[string]*Client
+	attachedRefs    map[string]int
 	published       *Lease
 	runtimeDir      string
 	command         []string
@@ -59,7 +60,7 @@ func NewManager() *Manager {
 	if runtimeDir == "" {
 		runtimeDir = filepath.Join(os.TempDir(), fmt.Sprintf("vllm-srun-%d", os.Getpid()))
 	}
-	return &Manager{groups: make(map[string]*group), runtimeDir: runtimeDir, command: command, cacheDir: os.Getenv(RuntimeCacheEnv), cores: cpuCores()}
+	return &Manager{groups: make(map[string]*group), attachedRefs: make(map[string]int), runtimeDir: runtimeDir, command: command, cacheDir: os.Getenv(RuntimeCacheEnv), cores: cpuCores()}
 }
 
 // Acquire returns a lease on the model_runtime deployments the configuration
@@ -87,8 +88,8 @@ func (m *Manager) AcquireDeployments(deployments map[string]config.ModelDeployme
 		if g == nil {
 			started, err := m.startGroupLocked(plan)
 			if err != nil {
-				stopped := m.releaseLocked(lease.groups)
-				go stopGroups(stopped)
+				stopped, clients := m.releaseLocked(lease.groups)
+				go stopGroupsAndClose(stopped, clients)
 				return nil, fmt.Errorf("model runtime process %s: %w", plan.name, err)
 			}
 			g = started
@@ -164,6 +165,9 @@ func (m *Manager) startGroupLocked(plan *processPlan) (*group, error) {
 		if m.attachedClients == nil {
 			m.attachedClients = make(map[string]*Client)
 		}
+		if m.attachedRefs == nil {
+			m.attachedRefs = make(map[string]int)
+		}
 		key := plan.attachedClientKey()
 		client := m.attachedClients[key]
 		if client == nil {
@@ -174,6 +178,7 @@ func (m *Manager) startGroupLocked(plan *processPlan) (*group, error) {
 			}
 			m.attachedClients[key] = client
 		}
+		m.attachedRefs[key]++
 		g := newGroup(plan, client, false)
 		g.start()
 		return g, nil
@@ -209,21 +214,35 @@ func (m *Manager) startGroupLocked(plan *processPlan) (*group, error) {
 // release drops a lease's references and stops the processes nobody uses.
 func (m *Manager) release(groups []*group) {
 	m.mu.Lock()
-	stopped := m.releaseLocked(groups)
+	stopped, clients := m.releaseLocked(groups)
 	m.mu.Unlock()
 	stopGroups(stopped)
+	closeClients(clients)
 }
 
-func (m *Manager) releaseLocked(groups []*group) []*group {
+func (m *Manager) releaseLocked(groups []*group) ([]*group, []*Client) {
 	var stopped []*group
+	var clients []*Client
 	for _, g := range groups {
 		g.refs--
 		if g.refs == 0 {
 			delete(m.groups, g.plan.key)
 			stopped = append(stopped, g)
+			if g.plan.endpoint != "" {
+				key := g.plan.attachedClientKey()
+				if refs := m.attachedRefs[key] - 1; refs <= 0 {
+					delete(m.attachedRefs, key)
+					if client := m.attachedClients[key]; client != nil {
+						clients = append(clients, client)
+					}
+					delete(m.attachedClients, key)
+				} else {
+					m.attachedRefs[key] = refs
+				}
+			}
 		}
 	}
-	return stopped
+	return stopped, clients
 }
 
 func stopGroups(groups []*group) {
@@ -236,6 +255,17 @@ func stopGroups(groups []*group) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func stopGroupsAndClose(groups []*group, clients []*Client) {
+	stopGroups(groups)
+	closeClients(clients)
+}
+
+func closeClients(clients []*Client) {
+	for _, client := range clients {
+		_ = client.Close()
+	}
 }
 
 // Reconcile keeps a lease on the published configuration's deployments for
@@ -278,17 +308,24 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
 	m.closed = true
 	groups := make([]*group, 0, len(m.groups))
+	clients := make([]*Client, 0, len(m.attachedClients))
+	for _, client := range m.attachedClients {
+		clients = append(clients, client)
+	}
 	for _, g := range m.groups {
 		// Leases closed after shutdown must not stop a group again.
 		g.refs = 0
 		groups = append(groups, g)
 	}
 	m.groups = map[string]*group{}
+	m.attachedClients = map[string]*Client{}
+	m.attachedRefs = map[string]int{}
 	m.published = nil
 	m.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		stopGroups(groups)
+		closeClients(clients)
 		close(done)
 	}()
 	select {

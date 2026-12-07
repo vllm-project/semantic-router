@@ -626,7 +626,7 @@ export default function ConfigPageSignalSheet({
         <DetailSheetFooter highlight={dirty}>
           <span className="min-w-0 truncate text-xs text-muted-foreground">
             {readOnly
-              ? 'Read-only: your account can view this configuration.'
+              ? 'View only'
               : dirty
                 ? 'Unsaved changes'
                 : 'The Router validates every change when you save.'}
@@ -683,6 +683,7 @@ export default function ConfigPageSignalSheet({
         onCancel={() => setConfirmDiscard(false)}
         onConfirm={() => {
           setConfirmDiscard(false)
+          setDraft(JSON.parse(JSON.stringify(target.draft)))
           onOpenChange(false)
         }}
       />

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -32,6 +33,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -150,6 +152,10 @@ func deferLegacyPodSpec(found *appsv1.Deployment, sr *vllmv1alpha1.SemanticRoute
 func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
 	deployment := r.generateDeployment(sr, gatewayMode)
 	hpaEnabled := sr.Spec.Autoscaling.Enabled != nil && *sr.Spec.Autoscaling.Enabled
+	if err := r.setDeploymentStrategyForClaims(ctx, deployment); err != nil {
+		return err
+	}
+	updateModelStorageCondition(sr, deployment, hpaEnabled)
 	if err := r.annotateDeploymentConfig(ctx, sr, deployment); err != nil {
 		return err
 	}
@@ -211,6 +217,46 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	}
 
 	return nil
+}
+
+func (r *SemanticRouterReconciler) setDeploymentStrategyForClaims(ctx context.Context, deployment *appsv1.Deployment) error {
+	for _, volume := range deployment.Spec.Template.Spec.Volumes {
+		if volume.PersistentVolumeClaim == nil {
+			continue
+		}
+		key := types.NamespacedName{Namespace: deployment.Namespace, Name: volume.PersistentVolumeClaim.ClaimName}
+		var claim corev1.PersistentVolumeClaim
+		if err := r.Get(ctx, key, &claim); err != nil {
+			if errors.IsNotFound(err) {
+				// A referenced claim may be provisioned after the Deployment.
+				continue
+			}
+			return fmt.Errorf("read PVC %s for Deployment strategy: %w", key, err)
+		}
+		if slices.Contains(claim.Spec.AccessModes, corev1.ReadWriteOncePod) {
+			// The old Pod must release this claim before the replacement starts.
+			deployment.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
+			break
+		}
+	}
+	return nil
+}
+
+func updateModelStorageCondition(sr *vllmv1alpha1.SemanticRouter, deployment *appsv1.Deployment, hpaEnabled bool) {
+	// The strategy above is Recreate when the Deployment mounts a ReadWriteOncePod claim.
+	exceedsClaimLimit := ptr.Deref(deployment.Spec.Replicas, DefaultReplicas) > 1 ||
+		(hpaEnabled && ptr.Deref(sr.Spec.Autoscaling.MaxReplicas, DefaultHPAMaxReplicas) > 1)
+	if deployment.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType || !exceedsClaimLimit {
+		meta.RemoveStatusCondition(&sr.Status.Conditions, typeModelStorageConflict)
+		return
+	}
+	meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+		ObservedGeneration: sr.Generation,
+		Type:               typeModelStorageConflict,
+		Status:             metav1.ConditionTrue,
+		Reason:             "ReadWriteOncePodReplicaLimit",
+		Message:            "A ReadWriteOncePod model claim can be mounted by only one Pod. Limit replicas and the HPA maximum to one, or use shared model storage.",
+	})
 }
 
 // keepOtherPodAnnotations sets the desired Deployment's pod annotations to the
@@ -380,10 +426,15 @@ func (r *SemanticRouterReconciler) reconcileIngress(ctx context.Context, sr *vll
 	if sr.Spec.Ingress.Enabled == nil || !*sr.Spec.Ingress.Enabled {
 		ing := &networkingv1.Ingress{}
 		err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, ing)
-		if err == nil {
-			return r.Delete(ctx, ing)
+		if err != nil || !metav1.IsControlledBy(ing, sr) {
+			return nil
 		}
-		return nil
+		// If the cached Ingress was replaced or changed, the API server returns
+		// a conflict and the next reconcile checks ownership again.
+		return client.IgnoreNotFound(r.Delete(ctx, ing, client.Preconditions{
+			UID:             &ing.UID,
+			ResourceVersion: &ing.ResourceVersion,
+		}))
 	}
 
 	ing := r.generateIngress(sr, gatewayMode)
@@ -469,7 +520,6 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Message:            fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
 			})
 		} else {
-			sr.Status.Phase = "Running"
 			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
 				ObservedGeneration: sr.Generation,
 				Type:               typeAvailableSemanticRouter,
@@ -477,11 +527,78 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Reason:             "AllReplicasReady",
 				Message:            "All replicas are ready",
 			})
-			meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			// Ready replicas can all belong to the previous revision, for
+			// example when a quota blocks the new Pod. Availability stays
+			// true, but the current generation has not rolled out yet.
+			if rollout := deploymentRolloutState(deployment); rollout != nil {
+				sr.Status.Phase = "Progressing"
+				meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+					ObservedGeneration: sr.Generation,
+					Type:               typeProgressingSemanticRouter,
+					Status:             rollout.status,
+					Reason:             rollout.reason,
+					Message:            rollout.message,
+				})
+			} else {
+				sr.Status.Phase = "Running"
+				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			}
 		}
 
 		return r.Status().Patch(ctx, sr, client.MergeFrom(baseSR))
 	})
+}
+
+// deploymentRollout describes a Deployment whose current revision has not
+// finished rolling out.
+type deploymentRollout struct {
+	status  metav1.ConditionStatus
+	reason  string
+	message string
+}
+
+// deploymentRolloutState applies the checks of kubectl rollout status to the
+// Deployment and returns nil once its current revision has fully rolled out.
+func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
+	if deployment.Generation > deployment.Status.ObservedGeneration {
+		return &deploymentRollout{
+			status:  metav1.ConditionTrue,
+			reason:  "RolloutInProgress",
+			message: "Waiting for the Deployment controller to observe the latest spec",
+		}
+	}
+	for _, c := range deployment.Status.Conditions {
+		if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" {
+			return &deploymentRollout{
+				status:  metav1.ConditionFalse,
+				reason:  "ProgressDeadlineExceeded",
+				message: c.Message,
+			}
+		}
+	}
+	status := deployment.Status
+	if deployment.Spec.Replicas != nil && status.UpdatedReplicas < *deployment.Spec.Replicas {
+		return &deploymentRollout{
+			status:  metav1.ConditionTrue,
+			reason:  "RolloutInProgress",
+			message: fmt.Sprintf("%d out of %d new replicas have been updated", status.UpdatedReplicas, *deployment.Spec.Replicas),
+		}
+	}
+	if status.Replicas > status.UpdatedReplicas {
+		return &deploymentRollout{
+			status:  metav1.ConditionTrue,
+			reason:  "RolloutInProgress",
+			message: fmt.Sprintf("%d old replicas are pending termination", status.Replicas-status.UpdatedReplicas),
+		}
+	}
+	if status.AvailableReplicas < status.UpdatedReplicas {
+		return &deploymentRollout{
+			status:  metav1.ConditionTrue,
+			reason:  "RolloutInProgress",
+			message: fmt.Sprintf("%d of %d updated replicas are available", status.AvailableReplicas, status.UpdatedReplicas),
+		}
+	}
+	return nil
 }
 
 func (r *SemanticRouterReconciler) finalizeSemanticRouter(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
@@ -514,9 +631,16 @@ func (r *SemanticRouterReconciler) deleteOwnedPVCIfPresent(ctx context.Context, 
 	if err != nil {
 		return err
 	}
+	if !metav1.IsControlledBy(pvc, sr) {
+		return nil
+	}
 
 	logger.Info("Deleting PVC", "name", pvcName)
-	if err := r.Delete(ctx, pvc); err != nil {
+	// The cached claim may have changed or been replaced since the ownership check.
+	if err := client.IgnoreNotFound(r.Delete(ctx, pvc, client.Preconditions{
+		UID:             &pvc.UID,
+		ResourceVersion: &pvc.ResourceVersion,
+	})); err != nil {
 		logger.Error(err, "Failed to delete PVC", "name", pvcName)
 		return err
 	}

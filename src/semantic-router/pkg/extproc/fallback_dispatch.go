@@ -111,6 +111,21 @@ func (r *OpenAIRouter) shouldAttemptFallback(ctx *RequestContext) bool {
 	return len(ctx.VSREligibleModelRefs) > 1
 }
 
+func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, model string) *fallback.ExecutionRecord {
+	if ctx.FallbackRecord == nil {
+		record := orch.NewExecutionRecord(ctx.RequestID, ctx.VSRSelectedDecisionName, model)
+		record.SessionID = ctx.SessionID
+		if ctx.SemanticRequest != nil {
+			record.ConversationID = ctx.SemanticRequest.ConversationID
+		}
+		if record.ConversationID == "" && ctx.ResponseObjectState != nil {
+			record.ConversationID = ctx.ResponseObjectState.ConversationID
+		}
+		ctx.FallbackRecord = record
+	}
+	return ctx.FallbackRecord
+}
+
 // maybeExecuteFallback evaluates the upstream failure and, if eligible, coordinates
 // bounded fallback across candidate models from the decision's hard-eligible list.
 func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *ext_proc.ProcessingResponse {
@@ -128,16 +143,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *e
 	}
 	backendName := r.primaryBackendForAccounting(ctx, primaryModel)
 
-	if ctx.FallbackRecord == nil {
-		ctx.FallbackRecord = orch.NewExecutionRecord(ctx.RequestID, ctx.VSRSelectedDecisionName, primaryModel)
-		ctx.FallbackRecord.SessionID = ctx.SessionID
-		if ctx.SemanticRequest != nil {
-			ctx.FallbackRecord.ConversationID = ctx.SemanticRequest.ConversationID
-		}
-		if ctx.FallbackRecord.ConversationID == "" && ctx.ResponseObjectState != nil {
-			ctx.FallbackRecord.ConversationID = ctx.ResponseObjectState.ConversationID
-		}
-	}
+	ensureFallbackRecord(orch, ctx, primaryModel)
 	defer r.recordFallbackExecution(ctx)
 
 	var primaryDuration time.Duration
@@ -306,6 +312,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	origTraceContext := ctx.TraceContext
 	ctx.TraceContext = attemptCtx
 	origSemanticRequest := ctx.SemanticRequest
+	origGroundingRequest := ctx.responseGroundingRequest
 	origRateLimitCtx := ctx.RateLimitCtx
 	origDiags := ctx.ProtocolDiagnostics
 	origTargetFormat := ctx.TargetFormat
@@ -315,6 +322,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		if !candidateSucceeded {
 			ctx.VSRSelectedCandidate = origSelectedCandidate
 			ctx.SemanticRequest = origSemanticRequest
+			ctx.responseGroundingRequest = origGroundingRequest
 			ctx.RateLimitCtx = origRateLimitCtx
 			ctx.ProtocolDiagnostics = origDiags
 		}
@@ -401,7 +409,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return r.buildFallbackImmediateResponse(resBody, protocolcodec.SpeechResponseMediaType(reqCopy), ctx), evalResult, nil
 	}
 
-	responseEngine, engineErr := r.protocolEngineForReply(resolveResponseVendor(dispatch.profile), reqCopy)
+	responseEngine, engineErr := r.protocolEngineForReply(ctx, resolveResponseVendor(dispatch.profile), reqCopy)
 	if engineErr != nil {
 		attemptOutcome.Error = engineErr
 		attemptOutcome.Discarded = true
@@ -409,7 +417,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return nil, evalResult, engineErr
 	}
 
-	mutation := clientResponseMutation(ctx, dispatch.targetFormat)
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return candidateModel }))
 	translated, translateErr := responseEngine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, resBody, mutation)
 	if translateErr != nil {
 		attemptOutcome.Error = translateErr
@@ -506,10 +514,12 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	ctx.TargetFormat = dispatch.targetFormat
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	ctx.SemanticResponse = &candidateResponse
+	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
 	// The call was buffered, but the client still reads its own stream, which
 	// is rendered with its own stream options.
 	reqCopy.Stream, reqCopy.StreamOptions = origSemanticRequest.Stream, origSemanticRequest.StreamOptions
 	ctx.SemanticRequest = reqCopy
+	ctx.responseGroundingRequest = candidate.projectedRequest
 	ctx.ResponseEnvelope = translated.Envelope
 	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(translated.Diagnostics)
 
@@ -657,12 +667,13 @@ func logSkippedFallbackCandidate(
 // fallbackCandidate is a fallback candidate's request, prepared the way the
 // primary dispatch was prepared.
 type fallbackCandidate struct {
-	model    string
-	ref      *config.ModelRef
-	dispatch *providerDispatch
-	request  *llmprotocol.Request
-	body     []byte
-	engine   *protocolcodec.Engine
+	model            string
+	ref              *config.ModelRef
+	dispatch         *providerDispatch
+	request          *llmprotocol.Request
+	projectedRequest *llmprotocol.Request
+	body             []byte
+	engine           *protocolcodec.Engine
 }
 
 // prepareFallbackCandidate resolves a candidate's provider dispatch and
@@ -730,51 +741,31 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		}
 	}
 
-	if err := r.prepareAutomaticDispatch(ctx, reqCopy, dispatch); err != nil {
-		if isContextExpired(callCtx) {
-			return nil, fallback.EvaluationResult{CanFallback: false}, err
+	previous := ctx.projectionObservations
+	var observations []func()
+	ctx.projectionObservations = &observations
+	defer func() { ctx.projectionObservations = previous }()
+	if ctx.fallbackNeedsCompression {
+		view := *ctx
+		view.SemanticRequest = reqCopy
+		if preparationErr := r.compressAndMaskDispatch(&view, dispatch); preparationErr != nil {
+			var maskingErr *maskingDispatchError
+			return nil, fallback.EvaluationResult{CanFallback: !errors.As(preparationErr, &maskingErr) && !isContextExpired(callCtx)}, preparationErr
 		}
-		return nil, fallback.EvaluationResult{CanFallback: true}, err
-	}
-	if protocolErr := r.rejectDispatchCapabilityMismatch(reqCopy, dispatch, ctx); protocolErr != nil {
-		if isContextExpired(callCtx) {
-			return nil, fallback.EvaluationResult{CanFallback: false}, protocolErr
-		}
-		return nil, fallback.EvaluationResult{CanFallback: true}, protocolErr
 	}
 
-	engine, engineErr := r.protocolEngine()
+	engine, engineErr := r.protocolEngine(ctx)
 	if engineErr != nil {
 		return nil, fallback.EvaluationResult{CanFallback: true}, engineErr
 	}
 
-	// As for the primary, prompt-cache markers go on the provider-bound copy only.
-	dispatchRequest := *reqCopy
-	if policyErr := r.applyPromptCachePolicy(&dispatchRequest, ctx, dispatch.targetFormat); policyErr != nil {
-		return nil, fallback.EvaluationResult{CanFallback: true}, policyErr
+	requestBody, projected, err := r.prepareFallbackCandidateBody(engine, reqCopy, dispatch, ctx)
+	if err == nil {
+		err = r.rejectDispatchCapabilityMismatch(reqCopy, dispatch, ctx)
 	}
-	projected, projectionDiagnostics, projectionErr := r.projectRequestForBackendWithDiagnostics(dispatchRequest, dispatch.effectiveBackendModel(), dispatch.targetFormat)
-	if projectionErr != nil {
-		return nil, fallback.EvaluationResult{CanFallback: true}, projectionErr
+	if err != nil {
+		return nil, fallback.EvaluationResult{CanFallback: !isContextExpired(callCtx)}, err
 	}
-	requestBackendStreamUsage(dispatch.targetFormat, &projected)
-	r.requestUnstoredOnCallerLogin(dispatch.targetFormat, &projected)
-	encoded, encodeErr := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
-	if encodeErr != nil {
-		return nil, fallback.EvaluationResult{CanFallback: true}, encodeErr
-	}
-	appendRequestProjectionDiagnostics(ctx, projectionDiagnostics)
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
-
-	requestBody := encoded.Body
-	adaptedBody, adaptErr := r.adaptProviderRequest(encoded.Body, dispatch, ctx)
-	if adaptErr != nil {
-		return nil, fallback.EvaluationResult{CanFallback: true}, adaptErr
-	}
-	if len(adaptedBody) > 0 {
-		requestBody = adaptedBody
-	}
-
 	if rateLimitResponse := r.applyRateLimit(ctx, candidateModel); rateLimitResponse != nil {
 		logging.ComponentEvent("extproc", "fallback_candidate_rate_limited", map[string]interface{}{
 			"request_id":      ctx.RequestID,
@@ -794,10 +785,64 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		}, fmt.Errorf("fallback candidate %q refused by the spend budget: %s", candidateModel, refusal.message)
 	}
 
+	ctx.projectionObservations = previous
+	for _, record := range observations {
+		ctx.observeProjection(record)
+	}
+
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
-		engine: engine,
+		engine: engine, projectedRequest: projected,
 	}, fallback.EvaluationResult{CanFallback: true}, nil
+}
+
+// prepareFallbackCandidateBody returns the candidate's admitted body and the
+// projected request it encodes, which grounds the candidate's response guard.
+func (r *OpenAIRouter) prepareFallbackCandidateBody(engine *protocolcodec.Engine, request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) ([]byte, *llmprotocol.Request, error) {
+	diagnostics := len(ctx.ProtocolDiagnostics)
+	observations := len(*ctx.projectionObservations)
+	body, projected, admission, err := r.encodeAndAdmitFallbackBody(engine, request, dispatch, ctx)
+	if request.Sampling.AutomaticOutput && isFinalContextOverflow(err) {
+		ctx.ProtocolDiagnostics = ctx.ProtocolDiagnostics[:diagnostics]
+		*ctx.projectionObservations = (*ctx.projectionObservations)[:observations]
+		err = r.compressAutomaticOverflow(ctx, request, dispatch, err)
+		if err == nil {
+			body, projected, admission, err = r.encodeAndAdmitFallbackBody(engine, request, dispatch, ctx)
+		}
+	}
+	if admission.Source != "" {
+		metrics.RecordFinalAdmission(admission.Source, admission.Verdict)
+	}
+	return body, projected, err
+}
+
+func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) ([]byte, *llmprotocol.Request, dispatchAdmission, error) {
+	dispatchRequest := *request
+	if err := r.applyPromptCachePolicy(&dispatchRequest, ctx, dispatch.targetFormat); err != nil {
+		return nil, nil, dispatchAdmission{}, err
+	}
+	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, dispatch.effectiveBackendModel(), dispatch.targetFormat)
+	if err != nil {
+		return nil, nil, dispatchAdmission{}, err
+	}
+	requestBackendStreamUsage(dispatch.targetFormat, &projected)
+	r.requestUnstoredOnCallerLogin(dispatch.targetFormat, &projected)
+	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
+	if err != nil {
+		return nil, nil, dispatchAdmission{}, err
+	}
+	appendRequestProjectionDiagnostics(ctx, diagnostics)
+	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
+
+	body, err := r.adaptProviderRequest(encoded.Body, dispatch, ctx)
+	if err != nil {
+		return nil, nil, dispatchAdmission{}, err
+	}
+	if len(body) == 0 {
+		body = encoded.Body
+	}
+	body, admission, err := r.admitProviderBody(body, request, dispatch, ctx)
+	return body, &projected, admission, err
 }
 
 func (r *OpenAIRouter) settleFallbackCandidateUsage(ctx *RequestContext, attemptDuration time.Duration) {
@@ -1034,6 +1079,14 @@ func (r *OpenAIRouter) buildFallbackImmediateResponse(
 					},
 				})
 			}
+			if ctx.RequestCostSource != "" {
+				setHeaders = append(setHeaders, &core.HeaderValueOption{
+					Header: &core.HeaderValue{
+						Key:      headers.VSRCostSource,
+						RawValue: []byte(ctx.RequestCostSource),
+					},
+				})
+			}
 		}
 	}
 
@@ -1184,9 +1237,11 @@ func (r *OpenAIRouter) rollbackFallbackContext(
 	ctx.RequestCostPriced = false
 	ctx.RequestCost = 0
 	ctx.RequestCostCurrency = ""
+	ctx.RequestCostSource = ""
 	ctx.ResponseGuard = nil
 	ctx.PrimaryOutputDigest = ""
 	ctx.PrimaryOutputChars = 0
+	ctx.PrimaryOutputStop = ""
 	r.updateRouterReplayStatus(ctx, primaryStatusCode, wasStreaming)
 }
 
