@@ -37,8 +37,9 @@ Every response of the routing pipeline carries the headers that apply to it: ans
 | `x-vsr-selected-decision` | v0.1 | Decision the decision engine selected; omitted when no decision matched. |
 | `x-vsr-selected-model` | v0.1 | Model alias the Router selected. |
 | `x-vsr-replay-id` | v0.2 | Router Replay record id, when the record was persisted. |
-| `x-vsr-cost` | v0.4 | Usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. |
-| `x-vsr-cost-currency` | v0.4 | Currency of `x-vsr-cost`, from `pricing.currency`. |
+| `x-vsr-cost` | v0.4 | The provider's own charge for the call when its usage reports one (`total_cost`), else the usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. |
+| `x-vsr-cost-currency` | v0.4 | Currency of `x-vsr-cost`, from `pricing.currency` (USD when unset); a billed cost is read in that currency. |
+| `x-vsr-cost-source` | v0.5 | Where `x-vsr-cost` came from: `billed`, the provider's charge its usage reported, or `priced`, the usage at the model's pricing. Not sent on a Looper answer, whose calls may differ. |
 | `x-vsr-budget-remaining` | v0.5 | What the tightest spend budget of the request has left, in `global.services.budgets.currency`, on every reply to a request a budget covers: after the call's actual cost on a buffered response and a Looper answer, after a failed call's reservation ends, and after its reservation on a stream and on a `budget_exceeded` refusal. |
 | `x-vsr-budget-scope` | v0.5 | The spend budget `x-vsr-budget-remaining` reports: `run`, or `user/<rule name>`. |
 | `x-should-retry` | v0.5 | On a spend budget refusal, whether a retry may succeed: `false` on `budget_unpriced` and on a `budget_exceeded` no retry before the budget's window starts again can clear, `true` on one only calls in flight cause. OpenAI and Anthropic SDKs, Claude Code and Pi follow it. |
@@ -131,7 +132,7 @@ Highest priority first:
 | `modality` | routing | Output kinds of the selected decision's output contract, such as `(image)` or `(text image)`; omitted for a decision that declares none. |
 | `system_prompt` | system_prompt | Present when a `system_prompt` plugin injected text into the request. |
 | `cache_similarity` | response_cache | Similarity score of the response-cache lookup. |
-| `retention` | retention | The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model` and `prefer_prefix` it sets. |
+| `retention` | retention | The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets. |
 | `prompt_cache` | prompt_cache | Outcome of the `prompt_cache` plugin, with its `reason` and the `inserted` and `preserved` marker counts. |
 | `tools` | tools | Outcome of the `tools` plugin's selection, with its `candidates`, `kept` and `latency_ms`. |
 | `response_guard` | response_guard | Outcome of the selected decision's `response_guard`, such as `blocked`, with `buffered` when the Router held a streamed answer until the guard read it. |
@@ -179,7 +180,7 @@ Clients send these to steer or identify a request. See [Session identification](
 | `x-claude-code-agent-type` | yes | v0.5 | Subagent type Claude Code sends on a subagent's own turns when `CLAUDE_CODE_GATEWAY_HINT_HEADERS` is set: a built-in agent's name such as `Explore`, `Plan` or `general-purpose`, or `custom`, `teammate` or `fork`; `agent` signal rules match it as a type, and providers receive it. |
 | `x-claude-code-request-class` | yes | v0.5 | Class Claude Code gives every request when `CLAUDE_CODE_GATEWAY_HINT_HEADERS` is set: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`; `agent` signal rules match it as a request class, protection holds a request of any class but `main`, `subagent` and `workflow` under a key of its class beside its agent's, Router Replay reads an `auxiliary` call asking for a JSON object of one `title` field as the session's title request and names its run with the answer, and providers receive it. |
 | `session-id` | yes | v0.5 | Session id Codex sends on every call, which protection and Router Replay read when `identity.headers.session` is unset and the request pins no session; providers receive it. |
-| `thread-id` | yes | v0.5 | Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`; providers receive it. |
+| `thread-id` | yes | v0.5 | Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`, and protection reads as the conversation under `scope: conversation` when the request carries no conversation header; providers receive it. |
 | `x-openai-subagent` | yes | v0.5 | Kind of child thread Codex sends a request for, `collab_spawn` for a `spawn_agent` child whatever its role and `review` for a review child, which `agent` signal rules match as a type and Router Replay records with the agent; providers receive it. |
 | `x-codex-turn-metadata` | yes | v0.5 | Turn metadata Codex sends with each call, its session, thread and turn ids, also in a Responses request's `client_metadata`; Router Replay records each request's thread and turn from it and files an approval review under the session it judged, protection reads its session and thread when `identity.headers` names none and no header carries them, and providers receive it. |
 | `x-codex-parent-thread-id` | yes | v0.5 | Thread that spawned a Codex subagent's thread, which Router Replay records as the agent's parent in its run unless it is the root thread; providers receive it. |
@@ -188,6 +189,7 @@ Clients send these to steer or identify a request. See [Session identification](
 | `x-vsr-memory` | no | v0.5 | `off` keeps Router-managed memory out of the request. |
 | `x-vsr-skip-processing` | no | v0.3 | `true` opts the request out of Router processing when `global.router.skip_processing.enabled` is set. |
 | `x-vsr-debug` | no | v0.4 | `true` asks for `x-vsr-trace` on the response; honored only for a caller `global.router.headers.debug` allows. |
+| `x-vsr-early-hints` | no | v0.5 | Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing. |
 | `x-vsr-cache-control` | no | v0.4 | Response-cache directives for the request, when the plugin's `request_controls` allow them. |
 | `x-vsr-probe` | no | v0.5 | Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list. |
 | `x-vsr-compression-control` | no | v0.4 | Context-compression directives for the request, when the plugin's `request_controls` allow them. |

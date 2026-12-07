@@ -117,7 +117,9 @@ See the [release note](../release-notes/standalone-mode).
   the Router's reliability policy the one retry and timeout authority.
 - **Probes:** `GET /health` answers while the process runs, and `GET /ready` once
   the routing core can take traffic. Prometheus metrics stay on the Router's
-  metrics port (9190).
+  metrics port (9190, `-metrics-port`), on every interface unless
+  `-metrics-bind` names one address, such as `127.0.0.1` for scrapes from the
+  same host only.
 - **Reloads:** the Router reloads its config in place. A change to a listener's
   address, port, timeout or `tls` paths, or a new or removed listener, is
   rejected as `restart_required` until the Router restarts; API keys, `apis`
