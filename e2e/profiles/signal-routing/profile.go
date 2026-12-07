@@ -62,7 +62,7 @@ func (p *Profile) Teardown(ctx context.Context, opts *framework.TeardownOptions)
 
 // GetTestCases returns the list of test cases for this profile.
 func (p *Profile) GetTestCases() []string {
-	return []string{"structure-routing", "context-routing", "conversation-routing", "complexity-routing", "preference-routing", "user-feedback-routing", "fact-check-routing", "safety-routing"}
+	return []string{"structure-routing", "context-routing", "conversation-routing", "complexity-routing", "preference-routing", "user-feedback-routing", "fact-check-routing", "safety-routing", "systemone-text-state-routing"}
 }
 
 // GetServiceConfig returns the service configuration for accessing the deployed service.

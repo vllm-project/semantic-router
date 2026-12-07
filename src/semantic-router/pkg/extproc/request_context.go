@@ -126,6 +126,8 @@ type RequestContext struct {
 	RequestCost                  float64
 	RequestCostCurrency          string
 	RequestCostPriced            bool
+	// RequestCostSource is where RequestCost came from: billed or priced.
+	RequestCostSource string
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -339,6 +341,12 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
+	// toolTurnHold is the decision and model a tool-loop continuation reuses
+	// instead of evaluating signals (hold_decision_on_tool_turns).
+	toolTurnHold *toolTurnHold
+	// retentionMoves are where the retention.move decisions the request can
+	// take route it, by decision name.
+	retentionMoves map[string]retentionMove
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool
