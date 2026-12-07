@@ -8,6 +8,7 @@ from recipe_lab.evidence import signal_evidence
 
 def record(**overrides):
     base = {
+        "id": "replay-1",
         "request_id": "req-1",
         "decision": "code",
         "decision_priority": 450,
@@ -36,7 +37,10 @@ def test_packet_keeps_observed_signal_values():
     assert row["signal_values"]["systemone:task:code"] == 0.82
     assert row["signals"] == {"context": ["long_input"], "decision": ["code"]}
     assert row["projection_scores"] == {"effort": 0.91}
+    assert row["replay_id"] == "replay-1"
     assert packet["coverage"] == {"records": 1, "included": 1, "excluded": {}}
+    without = signal_evidence.normalize([record(request_id="req-2", id=None)])
+    assert without["requests"][0]["replay_id"] is None
 
 
 def test_records_without_routing_facts_are_reported_not_dropped():

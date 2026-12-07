@@ -122,6 +122,11 @@ def normalize(records):
         rows.append(
             {
                 "request_id": request_id,
+                "replay_id": (
+                    record["id"]
+                    if isinstance(record.get("id"), str) and record["id"]
+                    else None
+                ),
                 "decision": record["decision"],
                 "decision_priority": record.get("decision_priority"),
                 "selected_model": record["selected_model"],

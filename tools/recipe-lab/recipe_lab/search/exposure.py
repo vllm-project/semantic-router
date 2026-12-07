@@ -55,6 +55,12 @@ def load(path):
     return raw, rows
 
 
+def _row_key(row):
+    """The router-replay identity the harness log records, when available."""
+    replay_id = row.get("replay_id")
+    return replay_id if isinstance(replay_id, str) and replay_id else row["request_id"]
+
+
 def _request_ids(path, task):
     """Read one evidence request file and its adjacent harness request log."""
     scope = {}
@@ -73,6 +79,9 @@ def _request_ids(path, task):
             request_id = row.get("request_id")
             if isinstance(request_id, str) and request_id:
                 scope[request_id] = task
+            replay_id = (row.get("response_headers") or {}).get("x-vsr-replay-id")
+            if isinstance(replay_id, str) and replay_id:
+                scope[replay_id] = task
     if scope:
         return scope
     check(path.is_file(), f"measurement request file is missing: {path}")
@@ -440,7 +449,7 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
             ),
             "request scope must map request IDs to task names",
         )
-        rows = [row for row in rows if row["request_id"] in scope]
+        rows = [row for row in rows if _row_key(row) in scope]
     inventory = space["inventory"]
     parent = route_target(doc, public)
     unknown = {}
@@ -500,7 +509,7 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
         if scope is not None:
             by_task = {}
             for row, _, _ in changed_rows:
-                task = scope[row["request_id"]]
+                task = scope[_row_key(row)]
                 stats = by_task.setdefault(
                     task, {"changed_requests": 0, "exposure_seconds": 0.0}
                 )
@@ -596,7 +605,7 @@ def changed_requests(
             ),
             "request scope must map request IDs to task names",
         )
-        rows = [row for row in rows if row["request_id"] in scope]
+        rows = [row for row in rows if _row_key(row) in scope]
     space = json.loads(raw_space) if isinstance(raw_space, (bytes, str)) else raw_space
     decision_name = space.get("decision")
     parent = route_target(doc, public)
@@ -616,7 +625,7 @@ def changed_requests(
                 "exposure_seconds": 0.0,
             }
     for row in rows:
-        task = scope[row["request_id"]] if scope is not None else None
+        task = scope[_row_key(row)] if scope is not None else None
         if task is not None:
             by_task[task]["dispatches"] += 1
         decision = rule_replay.select(parent, row, unknown)
@@ -674,7 +683,7 @@ def changed_requests(
         "changed_rows": [
             {
                 "request_id": row["request_id"],
-                "task": scope[row["request_id"]] if scope is not None else None,
+                "task": scope[_row_key(row)] if scope is not None else None,
                 "before_decision": before[0],
                 "before_model": before[1],
                 "after_decision": after[0],

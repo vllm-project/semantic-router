@@ -953,6 +953,8 @@ def build(
             continue
         state = json.loads(state_path.read_text(encoding="utf-8"))
         for attempt in state.get("attempts") or []:
+            if attempt.get("role") != "baseline":
+                continue
             measurement = (attempt.get("evidence") or {}).get("measurement")
             if isinstance(measurement, str) and measurement:
                 scoped_measurements.append(ledger.measure(measurement))

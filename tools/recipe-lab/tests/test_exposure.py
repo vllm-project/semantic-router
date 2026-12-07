@@ -179,6 +179,38 @@ def test_exposure_scope_binds_changed_requests_to_tasks(tmp_path):
     }
 
 
+def test_exposure_scope_can_match_router_replay_ids(tmp_path):
+    doc = fixture()
+    observed = rows()
+    for row in observed:
+        row["replay_id"] = "rp-" + row["request_id"]
+    path = tmp_path / "packet.json"
+    path.write_text(
+        json.dumps({"schema": "recipe-lab-signal-evidence-v1", "requests": observed}),
+        encoding="utf-8",
+    )
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        path,
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        scope={"rp-r1": "task-a", "rp-r2": "task-b"},
+    )
+    assert result["rows"] == 2
+    assert result["evaluated_requests"] == 2
+    choice = {
+        (item["decision"], item["class"]): item
+        for item in by_family(result, "choice_label")
+    }
+    assert choice[("agentic", "other")]["signature"] == ["r2"]
+    assert choice[("agentic", "other")]["by_task"] == {
+        "task-b": {"changed_requests": 1, "exposure_seconds": 0.02}
+    }
+
+
 def test_changed_requests_scoped_to_one_priority_class(tmp_path):
     doc = fixture()
     recipe = build_space(doc, **ARGS)["inventory"]["recipe"]
