@@ -1,6 +1,12 @@
+import json
 from types import SimpleNamespace
 
-from bench.reasoning.canonical_patch import generate_vsr_canonical_patch
+from bench.reasoning import reasoning_mode_eval as module
+from bench.reasoning.canonical_patch import (
+    VSR_CANONICAL_PATCH_JSON,
+    VSR_CANONICAL_PATCH_YAML,
+    generate_vsr_canonical_patch,
+)
 
 
 def make_comparison() -> SimpleNamespace:
@@ -51,3 +57,35 @@ def test_generate_vsr_canonical_patch_requires_follow_up_for_unknown_family() ->
         "providers": {"models": [{"name": "custom-model"}]},
     }
     assert "manual_follow_up" in recommendation
+
+
+def test_failed_run_replaces_previous_canonical_outputs(tmp_path, monkeypatch) -> None:
+    for name in (
+        VSR_CANONICAL_PATCH_YAML,
+        VSR_CANONICAL_PATCH_JSON,
+        "reasoning_mode_eval_summary.json",
+    ):
+        (tmp_path / name).write_text("stale from a successful run")
+
+    args = SimpleNamespace(
+        list_datasets=False,
+        seed=1,
+        model="model-x",
+        reasoning_family=None,
+        output_dir=str(tmp_path),
+    )
+    monkeypatch.setattr(module, "parse_args", lambda: args)
+    monkeypatch.setattr(module, "_print_benchmark_header", lambda *_: None)
+    monkeypatch.setattr(module, "_evaluate_requested_datasets", lambda *_: ([], [], []))
+
+    module.main()
+
+    assert not (tmp_path / VSR_CANONICAL_PATCH_YAML).exists()
+    for name in (VSR_CANONICAL_PATCH_JSON, "reasoning_mode_eval_summary.json"):
+        text = (tmp_path / name).read_text()
+        assert "stale" not in text
+        assert json.loads(text)
+    recorded = json.loads((tmp_path / VSR_CANONICAL_PATCH_JSON).read_text())
+    assert recorded["status"] == "no_data"
+    summary = json.loads((tmp_path / "reasoning_mode_eval_summary.json").read_text())
+    assert summary["vsr_canonical_patch_recommendation"]["status"] == "no_data"
