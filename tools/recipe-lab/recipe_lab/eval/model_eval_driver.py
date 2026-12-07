@@ -54,6 +54,7 @@ unevaluable with a reason - never guessed.
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 import random
 import statistics
@@ -104,6 +105,21 @@ def _read_optional(path: Path) -> list[dict[str, Any]]:
     return _read_jsonl(path) if path.is_file() else []
 
 
+def _input_hash(path: str | Path) -> str:
+    path = Path(path)
+    return dataset_content_hash(path) if path.is_file() else "missing"
+
+
+def _read_marker(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return saved if isinstance(saved, dict) else None
+
+
 def run_arm(
     *,
     python_bin: str,
@@ -133,6 +149,25 @@ def run_arm(
     out.mkdir(parents=True, exist_ok=True)
     records_path = out / "records.jsonl"
     judged_path = out / "judged.jsonl"
+    marker_path = out / "inputs.json"
+    inputs = {
+        "schema": "recipe-lab-arm-inputs-v1",
+        "tasks_sha256": _input_hash(tasks_path),
+        "endpoint": str(endpoint),
+        "model": str(model),
+        "params_sha256": _input_hash(params_path),
+    }
+    if records_path.is_file() and not force and _read_marker(marker_path) != inputs:
+        raise ContractError(
+            f"{out}: records.jsonl was produced from different inputs "
+            "(tasks, endpoint, served model or generation params changed); "
+            "re-run with --force to discard the stale records instead of "
+            "resuming them"
+        )
+    if force and marker_path.is_file():
+        # Drop the certificate before replacing the records: an interrupted
+        # rerun must not leave another input set's records certified.
+        marker_path.unlink()
     gen_argv = [
         str(python_bin),
         str(scripts[_GEN_SCRIPT]),
@@ -157,6 +192,12 @@ def run_arm(
         gen_argv,
         timeout_s=timeout_s,
         what=f"multi_benchmark_eval for {model} on {endpoint}",
+    )
+    # The records now belong to exactly these inputs; a later resume can
+    # verify them before skipping completed task_ids.
+    marker_path.write_text(
+        json.dumps(inputs, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
     )
     _run(
         [
@@ -803,12 +844,22 @@ def verify_live_model_eval(
             pricing_by_alias = dict(spec.cost_basis.assumed_pricing or {})
         for role in ("strong", "weak"):
             alias = getattr(spec.references, role)
+            model = models_by_name.get(alias)
             entry: dict[str, Any] = {"alias": alias, "cached": False}
-            key = f"{labeled_tasks_hash}:{alias}"
-            judged_str = cache.get(key)
+            identity = (
+                hashlib.sha256(
+                    f"{model.endpoint}\n{model.served_name}".encode()
+                ).hexdigest()
+                if model is not None
+                else "missing"
+            )
+            # M4: the cache is keyed by the backend identity too - the same
+            # alias on a different endpoint or served model is different
+            # evidence. --force ignores a matching entry as well.
+            key = f"{labeled_tasks_hash}:{alias}:{identity}"
+            judged_str = None if force else cache.get(key)
             judged_path = Path(judged_str) if judged_str else None
             if judged_path is None or not judged_path.is_file():
-                model = models_by_name.get(alias)
                 if model is None:
                     incomplete.append(
                         f"reference arm {role!r}: model {alias!r} is not "
@@ -818,6 +869,8 @@ def verify_live_model_eval(
                     continue
                 ref_dir = work_dir / f"reference-{role}"
                 try:
+                    # A cache miss discards whatever a previous backend left
+                    # in this role's fixed work directory.
                     judged_path = run_arm(
                         python_bin=python_bin,
                         model_eval_dir=model_eval_dir,
@@ -829,7 +882,7 @@ def verify_live_model_eval(
                         concurrency=concurrency,
                         request_timeout=request_timeout,
                         timeout_s=timeout_s,
-                        force=force,
+                        force=True,
                     )
                 except ContractError as exc:
                     incomplete.append(f"reference arm {role!r}: {exc}")
