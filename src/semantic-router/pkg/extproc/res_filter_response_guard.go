@@ -52,9 +52,11 @@ type responseGuardRuleRun struct {
 
 // runResponseGuard reads the response_guard rules of the plugins the request
 // runs over answer, in order, until one blocks, and returns nil when it runs
-// no guard. Without the recipe's classifier no rule can be read, so every
-// rule is unknown.
-func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string) *responseGuardRun {
+// no guard. answerIncomplete marks an answer that also carried output that is
+// not text, such as a generated image, which answer leaves out: a rule that
+// must read the whole answer resolves it as its on_unscanned says. Without
+// the recipe's classifier no rule can be read, so every rule is unknown.
+func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string, answerIncomplete bool) *responseGuardRun {
 	if ctx == nil {
 		return nil
 	}
@@ -65,7 +67,7 @@ func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string) *res
 	run := &responseGuardRun{}
 	classifier := r.classifierForRequest(ctx)
 	if classifier != nil {
-		run.conditions = classifier.NewResponseConditions(selectionRequestContext(ctx), ctx.RoutedSignals, ctx.responseInput(answer))
+		run.conditions = classifier.NewResponseConditions(selectionRequestContext(ctx), ctx.RoutedSignals, ctx.responseInput(answer, answerIncomplete))
 	}
 	cfg := classifierConfig(classifier)
 	if cfg == nil {
@@ -105,9 +107,10 @@ func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string) *res
 // responseInput is what response-stage rules read about the request and its
 // answer: the grounding context is the retrieved documents and memories, in
 // whichever injection mode, and the tool results of the request as it was sent.
-func (ctx *RequestContext) responseInput(answer string) classification.ResponseInput {
+// answerIncomplete marks an answer with output that is not text.
+func (ctx *RequestContext) responseInput(answer string, answerIncomplete bool) classification.ResponseInput {
 	input := ctx.ResponseStage
-	input.Answer = answer
+	input.Answer, input.AnswerIncomplete = answer, answerIncomplete
 	input.ContextIncomplete = false
 	var grounding []string
 	for _, retrieved := range []string{ctx.RAGRetrievedContext, ctx.MemoryContext} {

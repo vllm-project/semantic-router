@@ -104,10 +104,24 @@ func TestASystemOneRuleMissingPartOfItsToolResultsResolvesAsOnUnscanned(t *testi
 		rule("best_effort", "", config.SystemOneCoverageFull, config.SystemOneUnscannedBestEffort),
 		rule("truncated", "", "", ""),
 		rule("answer", config.SystemOneStageResponse, config.SystemOneCoverageFull, config.SystemOneUnscannedMatch),
+		{
+			Name: "partial_span", Deployment: "kai",
+			Question: config.SystemOneQuestion{
+				Type: config.SystemOneQuestionSpan, Instructions: "Find the tag.",
+				Labels: []config.SystemOneOption{{Key: "tag"}},
+			},
+			Input: config.SystemOneInput{ToolResults: true}, Labels: []string{"tag"},
+			Coverage: config.SystemOneCoverageFull, OnUnscanned: config.SystemOneUnscannedNoMatch,
+		},
 	}
 	answers := map[string]modelservice.Answer{}
 	for _, rule := range rules {
 		answers[SystemOneQuestionID(rule.Name)] = modelservice.Answer{Type: "noul", Noul: 0.1}
+	}
+	// A custom request rule with a match still follows its unread-input policy.
+	answers[SystemOneQuestionID("partial_span")] = modelservice.Answer{
+		Type: "span", InputCoverage: "complete",
+		Spans: []modelservice.Span{{Label: "tag", Text: "ok", Start: 0, End: 2, Probability: 0.9}},
 	}
 	classifier := newSystemOneTestClassifier(newFakeDecider(answers), rules...)
 	results := newSignalResults()
@@ -115,7 +129,7 @@ func TestASystemOneRuleMissingPartOfItsToolResultsResolvesAsOnUnscanned(t *testi
 	classifier.evaluateSystemOneSignals(context.Background(), results, &sync.Mutex{}, reading, usedRules(rules))
 
 	if !sameMembers(results.MatchedSystemOneRules, []string{"strict"}) {
-		t.Fatalf("on_unscanned: match matches: %v", results.MatchedSystemOneRules)
+		t.Fatalf("only on_unscanned: match matches, including when a no_match rule found a span: %v", results.MatchedSystemOneRules)
 	}
 	if len(results.SignalErrors) != 2 || results.SignalErrors["systemone:default"] != "systemone_unreadable_tool_result" ||
 		results.SignalErrors["systemone:best_effort"] != "systemone_unreadable_tool_result" {
