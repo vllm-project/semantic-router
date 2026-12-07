@@ -161,7 +161,7 @@ def _fake_run_arm(correct_by_arm: dict[str, set[str]]):
         timeout_s,
         force=False,
     ):
-        calls.append({"endpoint": endpoint, "model": model})
+        calls.append({"endpoint": endpoint, "model": model, "force": force})
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
         tasks = [
@@ -445,6 +445,46 @@ def test_run_arm_argv_outputs_and_missing_script(tmp_path, monkeypatch):
         )
 
 
+def test_run_arm_refuses_to_resume_records_from_different_inputs(tmp_path, monkeypatch):
+    model_eval_dir = tmp_path / "scripts"
+    model_eval_dir.mkdir()
+    (model_eval_dir / "multi_benchmark_eval.py").write_text("# gen\n")
+    (model_eval_dir / "mcq_judge.py").write_text("# judge\n")
+    tasks = tmp_path / "tasks.jsonl"
+    _write_tasks(tasks, n=2)
+    params = tmp_path / "generation.json"
+    params.write_text("{}", encoding="utf-8")
+
+    def fake_run(argv, *, timeout_s, what):
+        out = Path(argv[argv.index("--out") + 1])
+        out.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver._run", fake_run)
+    kwargs = {
+        "python_bin": "python",
+        "model_eval_dir": model_eval_dir,
+        "tasks_path": tasks,
+        "out_dir": tmp_path / "arm",
+        "endpoint": "http://ep/v1",
+        "model": "served",
+        "params_path": params,
+        "concurrency": 4,
+        "request_timeout": 30.0,
+        "timeout_s": 60.0,
+    }
+    run_arm(**kwargs)
+    # Same task ids, different generation params: the old answers are not
+    # evidence for the new request and must not be resumed silently.
+    params.write_text('{"max_tokens": 7}', encoding="utf-8")
+    with pytest.raises(ContractError, match="--force"):
+        run_arm(**kwargs)
+    run_arm(**kwargs, force=True)
+    # A changed served model is the same class of mismatch.
+    with pytest.raises(ContractError, match="--force"):
+        run_arm(**{**kwargs, "model": "served-v2"})
+    run_arm(**{**kwargs, "model": "served-v2"}, force=True)
+
+
 def test_verify_live_model_eval_end_to_end(tmp_path, monkeypatch):
     tasks_path = tmp_path / "tasks.jsonl"
     _write_tasks(tasks_path)
@@ -581,6 +621,60 @@ def test_verify_live_model_eval_end_to_end(tmp_path, monkeypatch):
     assert result2["verdict"] == "PASS"
     ref_calls = [c for c in calls if c["model"] != ROUTER_MODEL]
     assert len(ref_calls) == 2  # not re-run
+
+
+def test_reference_cache_binds_backend_identity_and_honors_force(tmp_path, monkeypatch):
+    tasks_path = tmp_path / "tasks.jsonl"
+    _write_tasks(tasks_path)
+    labels_path = tmp_path / "labels.jsonl"
+    _write_labels(labels_path)
+    _, plan = _golden_plan()
+    fake, calls = _fake_run_arm(plan)
+    monkeypatch.setattr("recipe_lab.eval.model_eval_driver.run_arm", fake)
+    monkeypatch.setattr(
+        "recipe_lab.eval.model_eval_driver.fetch_replays", lambda url: []
+    )
+    run_cache = tmp_path / "run-cache.json"
+
+    def verify(spec, work_dir, force=False):
+        return verify_live_model_eval(
+            spec=spec,
+            tasks_path=tasks_path,
+            labels_path=labels_path,
+            candidate_config=tmp_path / "candidate-config.yaml",
+            baseline_endpoint=BASE_ENDPOINT,
+            candidate_endpoint=CAND_ENDPOINT,
+            router_model=ROUTER_MODEL,
+            repetitions=1,
+            measurements=[],
+            model_eval_dir=tmp_path / "scripts",
+            python_bin="python",
+            management_endpoint="http://127.0.0.1:8080",
+            work_dir=work_dir,
+            run_cache=run_cache,
+            force=force,
+        )
+
+    first = verify(ExperimentSpec.from_dict(_spec_dict()), tmp_path / "work1")
+    assert first["references"]["strong"]["cached"] is False
+
+    # Same alias, different served model: the cached direct-model result is
+    # not evidence for the new backend.
+    changed = _spec_dict()
+    changed["models"][0]["served_name"] = "strong-v2"
+    calls.clear()
+    second = verify(ExperimentSpec.from_dict(changed), tmp_path / "work2")
+    assert second["references"]["strong"]["cached"] is False
+    assert second["references"]["weak"]["cached"] is True
+    assert [c["model"] for c in calls if c["model"] != ROUTER_MODEL] == ["strong-v2"]
+    # --force ignores even a matching cache entry.
+    calls.clear()
+    third = verify(ExperimentSpec.from_dict(changed), tmp_path / "work3", force=True)
+    assert third["references"]["strong"]["cached"] is False
+    assert [c["model"] for c in calls if c["model"] != ROUTER_MODEL] == [
+        "strong-v2",
+        "plain-served",
+    ]
 
 
 def test_verify_live_model_eval_random_mix(tmp_path, monkeypatch):

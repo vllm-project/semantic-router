@@ -56,6 +56,9 @@
 #                   the long-lived mock backend            (required)
 #   MOCK_PORT       port for the long-lived mock backend (default: ephemeral);
 #                   the SPEC's models[].endpoint must point at this port
+#   BASELINE_MOCK   1 rewrites every baseline backend to MOCK_PORT before
+#                   verify; smoke stacks set it, measured runs keep the
+#                   baseline config's configured endpoints (default: 0)
 #   ROUTER_MODEL    model name sent by replay and verify (default: MODEL_NAME
 #                   for template mode, vllm-sr/auto for legacy)
 #   VERIFY_REPETITIONS  verify AB/BA pairs               (default: 1)
@@ -110,6 +113,22 @@ trap cleanup EXIT
 
 free_port() {
   "$PYBIN" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+}
+
+prepare_baseline() { # source config, output config, listener port, mock port, mock flag
+  "$PYBIN" - "$@" <<'EOF'
+import sys, yaml
+
+source, output, listener, mock, mock_mode = sys.argv[1:]
+config = yaml.safe_load(open(source, encoding="utf-8"))
+config["listeners"][0]["port"] = int(listener)
+if mock_mode == "1":
+    for model in config["providers"]["models"]:
+        for ref in model["backend_refs"]:
+            ref["endpoint"] = f"127.0.0.1:{int(mock)}"
+with open(output, "w", encoding="utf-8") as fh:
+    yaml.safe_dump(config, fh, sort_keys=False)
+EOF
 }
 
 wait_router_ready() { # management url, listener port, spawned PID and its log
@@ -397,16 +416,8 @@ if [ "$DRIVER" = "model_eval" ]; then
     "$VERIFY_DIR/candidate.ports" || exit 1
   read -r CANDIDATE_LISTENER CANDIDATE_MGMT < "$VERIFY_DIR/candidate.ports"
   BASELINE_PORT=$(free_port)
-  if ! "$PYBIN" - "$BASELINE_SRC" "$VERIFY_DIR/baseline.yaml" "$BASELINE_PORT" "$MOCK_PORT" <<'EOF'
-import sys, yaml
-config = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
-config["listeners"][0]["port"] = int(sys.argv[3])
-for model in config["providers"]["models"]:
-    for ref in model["backend_refs"]:
-        ref["endpoint"] = f"127.0.0.1:{int(sys.argv[4])}"
-with open(sys.argv[2], "w", encoding="utf-8") as fh:
-    yaml.safe_dump(config, fh, sort_keys=False)
-EOF
+  if ! prepare_baseline "$BASELINE_SRC" "$VERIFY_DIR/baseline.yaml" \
+    "$BASELINE_PORT" "$MOCK_PORT" "${BASELINE_MOCK:-0}"
   then
     exit 1
   fi

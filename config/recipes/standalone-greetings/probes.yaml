@@ -1,0 +1,238 @@
+schema_version: v1
+name: standalone-greetings
+description: Standalone greeting eligibility and baseline routing.
+routing_assets:
+  yaml: config/recipes/standalone-greetings/config.yaml
+  dsl: config/recipes/standalone-greetings/recipe.dsl
+fixtures:
+  images:
+    routing_pixel:
+      description: Minimal PNG fixture used to exercise image-bearing request routing.
+      media_type: image/png
+      sha256: sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460
+      data_base64: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=
+router_eval_endpoint: /api/v1/routing/preview
+acceptance:
+  min_probe_pass_rate: 100.0
+  min_decision_pass_rate: 100.0
+coverage:
+  min_algorithm_assertion_percent: 100.0
+  required_request_shapes:
+    - text
+    - messages
+    - tools
+  min_signal_assertion_percent: 100.0
+  min_projection_assertion_percent: 0.0
+  min_plugin_assertion_percent: 0.0
+  min_tag_counts:
+    language: 2
+  min_tag_pass_rate:
+    language: 100.0
+decisions:
+  - id: standalone_greeting
+    expected_decision: standalone_greeting
+    expected_algorithm: static
+    expected_alias: greeting-model
+    expected_signals:
+      keywords:
+        - standalone_greeting
+      context:
+        - greeting_short_request
+      conversation:
+        - greeting_one_user
+      input_modality:
+        - greeting_text
+    variants:
+      - id: hi
+        query: Hi!
+        tags:
+          - language:en
+      - id: hello_case
+        tags:
+          - language:en
+        messages:
+          - role: user
+            content: '  HELLO!!  '
+      - id: morning
+        query: Good morning
+        tags:
+          - language:en
+      - id: chinese
+        query: 你好
+        tags:
+          - language:zh
+      - id: chinese_morning
+        query: 早上好！
+        tags:
+          - language:zh
+      - id: unicode_space
+        tags:
+          - language:zh
+        messages:
+          - role: user
+            content: 　您好。　
+      - id: padding
+        messages:
+          - role: user
+            content: '                 Hi'
+  - id: general
+    expected_decision: general
+    expected_algorithm: static
+    expected_alias: general-model
+    variants:
+      - id: task_en
+        query: Hi, can you review this function?
+        expected_signals:
+          input_modality:
+            - greeting_text
+      - id: task_zh
+        query: 你好，请翻译这段话
+        expected_signals:
+          input_modality:
+            - greeting_text
+      - id: quotation
+        query: What does “hello” mean?
+        expected_signals:
+          input_modality:
+            - greeting_text
+      - id: quoted_greeting
+        query: '"hello"'
+        expected_signals:
+          input_modality:
+            - greeting_text
+      - id: acknowledgement
+        query: thanks
+        expected_signals:
+          input_modality:
+            - greeting_text
+      - id: unsupported_language
+        query: bonjour
+        expected_signals:
+          input_modality:
+            - greeting_text
+      - id: internal_padding
+        query: Good    morning
+        expected_signals:
+          input_modality:
+            - greeting_text
+      - id: punctuation
+        query: Hi!!!!
+        expected_signals:
+          input_modality:
+            - greeting_text
+      - id: prior_turn
+        messages:
+          - role: user
+            content: Help me debug.
+          - role: assistant
+            content: What failed?
+          - role: user
+            content: Hi!
+        expected_signals:
+          conversation:
+            - greeting_non_user
+      - id: tools
+        query: Hi!
+        tools:
+          - type: function
+            function:
+              name: lookup
+              parameters:
+                type: object
+                properties: {}
+        expected_signals:
+          conversation:
+            - greeting_tools
+      - id: tool_required
+        query: Hi!
+        tools:
+          - type: function
+            function:
+              name: lookup
+              parameters:
+                type: object
+                properties: {}
+        tool_choice: required
+        expected_signals:
+          conversation:
+            - greeting_tool_required
+      - id: tool_history
+        messages:
+          - role: assistant
+            content: ''
+            tool_calls:
+              - id: call-1
+                type: function
+                function:
+                  name: lookup
+                  arguments: '{}'
+          - role: tool
+            tool_call_id: call-1
+            content: Found.
+          - role: user
+            content: Hi!
+        expected_signals:
+          conversation:
+            - greeting_tool_calls
+            - greeting_tool_results
+      - id: image
+        messages:
+          - role: user
+            content:
+              - type: text
+                text: Hi!
+              - type: image_fixture
+                fixture: routing_pixel
+        expected_signals:
+          input_modality:
+            - greeting_image
+      - id: audio
+        messages:
+          - role: user
+            content:
+              - type: text
+                text: Hi!
+              - type: input_audio
+                input_audio:
+                  data: aGVsbG8=
+                  format: wav
+        expected_signals:
+          input_modality:
+            - greeting_audio
+      - id: video
+        messages:
+          - role: user
+            content:
+              - type: text
+                text: Hi!
+              - type: video_url
+                video_url:
+                  url: https://example.com/video.mp4
+        expected_signals:
+          input_modality:
+            - greeting_video
+      - id: inline-file
+        messages:
+          - role: user
+            content:
+              - type: text
+                text: Hi!
+              - type: file
+                file:
+                  filename: question.txt
+                  file_data: data:text/plain;base64,MisyPT8=
+        expected_signals:
+          input_modality:
+            - greeting_file
+      - id: file-id
+        messages:
+          - role: user
+            content:
+              - type: text
+                text: Hi!
+              - type: file
+                file:
+                  file_id: file-1
+        expected_signals:
+          input_modality:
+            - greeting_file

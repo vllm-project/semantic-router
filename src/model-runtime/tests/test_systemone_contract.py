@@ -991,3 +991,49 @@ def test_an_unknown_model_names_the_served_ones(client):
     )
     assert answer.status_code == 404
     assert "unserved-model" in answer.json()["error"]["message"]
+
+
+def animated_image(fmt):
+    from PIL import Image
+
+    red, blue = (Image.new("RGB", (64, 48), color) for color in ("red", "blue"))
+    buffer = io.BytesIO()
+    red.save(buffer, fmt, save_all=True, append_images=[blue], duration=100)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("fmt, name", [("PNG", "PNG"), ("WEBP", "WebP")])
+@pytest.mark.parametrize(
+    "carried", ["as an image", "in front of the state", "inside text"]
+)
+def test_an_animated_image_is_refused_however_the_request_carries_it(
+    d3_runtime, fmt, name, carried
+):
+    from starlette.testclient import TestClient
+    from vllm_srun.api.app import create_app
+
+    encoded = base64.b64encode(animated_image(fmt)).decode()
+    assets = {"<p>": {"type": "image", "data_base64": encoded}}
+    path, body = {
+        "as an image": (
+            "/v1/decisions",
+            {
+                "state": "Is it?",
+                "images": [f"data:image/{fmt.lower()};base64,{encoded}"],
+            },
+        ),
+        "in front of the state": (
+            "/v1/systemone",
+            {"state": ["<p>", "Is it?"], "assets": assets},
+        ),
+        "inside text": ("/v1/systemone", {"state": "Look: <p>", "assets": assets}),
+    }[carried]
+    with TestClient(
+        create_app(d3_runtime, systemone_schema="vllm-sr/5.0")
+    ) as test_client:
+        refused = test_client.post(path, json={**body, "questions": {"q": NOUL}})
+    answer = refused.json()
+    assert refused.status_code == 400, refused.text
+    assert (answer["code"], answer["reason"]) == ("invalid_request", "image_format")
+    assert f"an animated {name}" in answer["detail"]
+    assert "send one frame" in answer["detail"]
