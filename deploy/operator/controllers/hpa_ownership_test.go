@@ -266,7 +266,12 @@ func TestReconcileContinuesPastForeignHPAAndSchedulesRetry(t *testing.T) {
 	foreign := hpaOwnershipForeign()
 	deployment := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
-		Status:     appsv1.DeploymentStatus{Replicas: 2, ReadyReplicas: 2},
+		Status: appsv1.DeploymentStatus{
+			Replicas:          2,
+			ReadyReplicas:     2,
+			UpdatedReplicas:   2,
+			AvailableReplicas: 2,
+		},
 	}
 	cl := fake.NewClientBuilder().WithScheme(s).
 		WithObjects(sr, foreign, deployment).
