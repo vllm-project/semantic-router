@@ -581,6 +581,16 @@ type RequestContext struct {
 	Masking      *masking.Allocator
 	maskingScans maskingScanCache
 
+	// WithheldToolResults are the tool results of this request the withhold
+	// plugin replaced with its notice, by call id, and WithheldRules the
+	// rules that matched them. Never a tool result's text.
+	WithheldToolResults []string
+	WithheldRules       []string
+	// withholdChecked is set once the withhold plugin has checked the
+	// request as it stands. Until then, and for a request it could not
+	// check, the tool results stay out of Replay.
+	withholdChecked bool
+
 	// RAG (Retrieval-Augmented Generation) tracking
 	RAGRetrievedContext string  // Retrieved context of the context plugin's rag source
 	RAGBackend          string  // Backend used for retrieval ("milvus", "external_api", "hybrid", ...)

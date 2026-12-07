@@ -403,7 +403,7 @@ type ModelRef struct {
 type DecisionPlugin struct {
 	// Type is the plugin type.
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Enum=context;fast_response;header_mutation;masking;prompt_cache;request_params;response_cache;response_guard;router_replay;system_prompt;tools
+	// +kubebuilder:validation:Enum=context;fast_response;header_mutation;masking;prompt_cache;request_params;response_cache;response_guard;router_replay;system_prompt;tools;withhold
 	Type string `json:"type" yaml:"type"`
 
 	// Configuration is the plugin-specific configuration as a raw JSON object

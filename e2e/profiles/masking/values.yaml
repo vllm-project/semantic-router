@@ -38,6 +38,12 @@ config:
       recipe: masking-rules
     - model_names: ["vllm-sr/agent-session"]
       recipe: agent-session
+    - model_names: ["vllm-sr/credentials"]
+      recipe: credentials
+    - model_names: ["vllm-sr/credentials-route"]
+      recipe: credentials-route
+    - model_names: ["vllm-sr/credentials-block"]
+      recipe: credentials-block
   recipes:
     - name: default
       decisions:
@@ -145,6 +151,89 @@ config:
           priority: 100
           rules: {operator: AND, conditions: [{type: keyword, name: session_edit}]}
           modelRefs: [{model: openai/mock-model-b}, {model: openai/mock-model}]
+    # Credentials in an agent's tool results (#5539). The recipe's withhold
+    # plugin applies to every decision, so the run stays on the model routing
+    # chose and that model receives the notice in place of the tool result.
+    - name: credentials
+      plugins:
+        - type: withhold
+          configuration:
+            enabled: true
+            rules:
+              - {type: keyword, name: credential_cloud_keys}
+              - {type: keyword, name: credential_private_keys}
+            notice: "The router withheld this tool result because it contains a credential. Tell the user."
+      signals:
+        keywords:
+          - name: credential_cloud_keys
+            operator: OR
+            method: regex
+            case_sensitive: true
+            keywords: ['\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b']
+            input: {tool_results: true, request: false}
+          - name: credential_private_keys
+            operator: OR
+            method: regex
+            case_sensitive: true
+            keywords: ['(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----']
+            input: {tool_results: true, request: false}
+      decisions:
+        - name: credentials_general
+          priority: 1
+          rules: {operator: AND, conditions: []}
+          modelRefs: [{model: openai/mock-model, use_reasoning: false}]
+    # The opt-in route: a bypass decision moves a run whose tool result holds
+    # a credential to the second model, also inside the tool loop protection
+    # would hold on the first, and turns the recipe's withhold off for itself.
+    - name: credentials-route
+      plugins:
+        - type: withhold
+          configuration:
+            enabled: true
+            rules: [{type: keyword, name: credential_cloud_keys}]
+      signals:
+        keywords:
+          - name: credential_cloud_keys
+            operator: OR
+            method: regex
+            case_sensitive: true
+            keywords: ['\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b']
+            input: {tool_results: true, request: false}
+      decisions:
+        - name: credentials_self_hosted
+          priority: 300
+          rules: {type: keyword, name: credential_cloud_keys}
+          adaptations: {mode: bypass}
+          modelRefs: [{model: openai/mock-model-b, use_reasoning: false}]
+          plugins:
+            - type: withhold
+              configuration: {enabled: false}
+        - name: credentials_general
+          priority: 1
+          rules: {operator: AND, conditions: []}
+          modelRefs: [{model: openai/mock-model, use_reasoning: false}]
+    # The opt-in block: the turn is answered with the message, no model called.
+    - name: credentials-block
+      signals:
+        keywords:
+          - name: credential_cloud_keys
+            operator: OR
+            method: regex
+            case_sensitive: true
+            keywords: ['\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b']
+            input: {tool_results: true, request: false}
+      decisions:
+        - name: credentials_blocked
+          priority: 300
+          rules: {type: keyword, name: credential_cloud_keys}
+          plugins:
+            - type: fast_response
+              configuration:
+                message: "A credential is in this conversation. Rewind past the command that printed it, or start a new session."
+        - name: credentials_general
+          priority: 1
+          rules: {operator: AND, conditions: []}
+          modelRefs: [{model: openai/mock-model, use_reasoning: false}]
   global:
     router:
       strategy: priority

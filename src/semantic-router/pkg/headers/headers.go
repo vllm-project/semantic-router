@@ -158,7 +158,8 @@ const (
 
 	// VSRWarnings lists, as an RFC 8941 list, the warnings about the response:
 	// scan_partial when a request-stage guard rule read only part of a long
-	// input, the codes of the response_guard rules that annotated the answer,
+	// input, tool_result_withheld when the withhold plugin replaced a tool
+	// result, the codes of the response_guard rules that annotated the answer,
 	// in rule order, then the protocol translation losses and last any refused
 	// protection release. Detail stays in the replay record.
 	VSRWarnings = "x-vsr-warnings"
@@ -196,6 +197,7 @@ const (
 // Warning codes in VSRWarnings: a request-stage guard rule that read only
 // part of a long input; a retryable error answered instead of a refusal or
 // a forward that rules unread on an overloaded decision runtime decide; a
+// tool result the withhold plugin replaced with its notice; a
 // response_guard rule over a hallucination signal (unverified_factual when
 // the answer could not be checked), over a response-stage jailbreak signal,
 // or over any other signal; a protocol translation loss or a refused
@@ -204,6 +206,7 @@ const (
 const (
 	WarningScanPartial       = "scan_partial"
 	WarningGuardOverloaded   = "guard_overloaded"
+	WarningWithheld          = "tool_result_withheld"
 	WarningHallucination     = "hallucination"
 	WarningUnverifiedFactual = "unverified_factual"
 	WarningJailbreak         = "response_jailbreak"
@@ -219,13 +222,14 @@ type WarningCode struct {
 	Doc string `json:"doc"`
 }
 
-// WarningCodes lists the codes of x-vsr-warnings: the request's scan
-// warning, the response_guard codes, then the protocol and truncation
-// members.
+// WarningCodes lists the codes of x-vsr-warnings: the request's scan and
+// withhold warnings, the response_guard codes, then the protocol and
+// truncation members.
 func WarningCodes() []WarningCode { return slices.Clone(warningCodes) }
 
 var warningCodes = []WarningCode{
 	{WarningScanPartial, "A request-stage guard rule (`jailbreak`, `safety` or `pii`) read only some of a long input's windows, or none, and the request was routed on what it read."},
+	{WarningWithheld, "A `withhold` plugin replaced a tool result of the request with its notice before the request was sent."},
 	{WarningHallucination, "A `response_guard` rule over a `hallucination` signal flagged the answer."},
 	{WarningUnverifiedFactual, "The answer was factual, but a `hallucination` rule had no context to check it against."},
 	{WarningJailbreak, "A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer."},

@@ -104,6 +104,9 @@ func responseWarnings(ctx *RequestContext) string {
 	if ctx.guardOverloadAnswered {
 		warnings = append(warnings, headers.WarningGuardOverloaded)
 	}
+	if len(ctx.WithheldToolResults) > 0 {
+		warnings = append(warnings, headers.WarningWithheld)
+	}
 	diagnostics := append(slices.Clip(ctx.ProtocolDiagnostics), ctx.protectionReleaseWarnings...)
 	// Reserve the truncated member for the translation diagnostics alone, so
 	// a refusal never changes which of them fit. At least len-1 keeps the

@@ -117,6 +117,9 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 		r.recordFastResponse(ctx, resp, originalModel, selectedModel, decisionName)
 		return requestDecisionState{}, resp
 	}
+	if resp := r.withholdBeforeRouting(ctx, selectedModel); resp != nil {
+		return requestDecisionState{}, r.recordRejection(ctx, originalModel, selectedModel, http.StatusServiceUnavailable, resp, withholdUnavailableCode)
+	}
 	metrics.RecordModelRequest(selectedModel)
 	ctx.InflightModel = selectedModel
 	ctx.InflightToken = inflight.Begin(selectedModel)

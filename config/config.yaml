@@ -1952,6 +1952,27 @@ recipes:
         modelRefs:
           - model: qwen3-8b
             use_reasoning: false
+        plugins:
+          # withhold replaces every tool result that one of its rules matches
+          # with the notice before the request is sent, on every turn that
+          # carries it: the whole result, never only the match, with the tool
+          # call and its id left in place. The decision's rules and model are
+          # its own; the plugin does not choose a model. Its rules are keyword
+          # rules that read tool results (input.tool_results), and a tool
+          # result the Router cannot read as text is withheld when the rule
+          # says on_unscanned: match. A check that fails refuses the request
+          # with 503. The x-vsr-warnings header carries tool_result_withheld
+          # and Router Replay the count and rule names. Under a recipe's
+          # plugins the same block applies to every decision of the recipe.
+          - type: withhold
+            configuration:
+              enabled: true
+              rules:
+                - {type: keyword, name: credential_cloud_keys}
+              notice: >-
+                The router withheld this tool result because it contains a
+                credential. Tell the user that the output of this tool call
+                was withheld, and continue without it.
 
       - name: classifier_band_route
         description: Route a bounded generic classifier score to a local model.

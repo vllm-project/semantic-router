@@ -48,23 +48,32 @@ func extractToolResultTexts(req *llmprotocol.Request) toolResultTextExtraction {
 				continue
 			}
 
-			var blocks []string
-			for _, resultContent := range content.ToolResult.Content {
-				switch resultContent.Kind {
-				case llmprotocol.ContentText, llmprotocol.ContentRefusal, llmprotocol.ContentReasoning:
-					if resultContent.Text != "" {
-						blocks = append(blocks, resultContent.Text)
-					}
-				default:
-					extraction.incomplete = true
-					extraction.skippedBlocks++
-				}
+			blocks, skipped := toolResultTextBlocks(content.ToolResult)
+			if skipped > 0 {
+				extraction.incomplete = true
+				extraction.skippedBlocks += skipped
 			}
 			extraction.addResult(blocks)
 		}
 	}
 
 	return extraction
+}
+
+// toolResultTextBlocks returns the text blocks of one tool result the
+// text-only readers inspect, and how many of its blocks they cannot.
+func toolResultTextBlocks(result *llmprotocol.ToolResult) (blocks []string, skipped int) {
+	for _, content := range result.Content {
+		switch content.Kind {
+		case llmprotocol.ContentText, llmprotocol.ContentRefusal, llmprotocol.ContentReasoning:
+			if content.Text != "" {
+				blocks = append(blocks, content.Text)
+			}
+		default:
+			skipped++
+		}
+	}
+	return blocks, skipped
 }
 
 // serverToolResultMetadata are the fields of an Anthropic server tool block
