@@ -23,7 +23,18 @@ model said. `response_guard` is the step after the answer: it reads the
 response-stage signals over the answer and the request-stage ones over the
 request, and refuses, flags or passes the answer accordingly. From the primary
 answer it reads assistant text, refusals, and the name and arguments of each
-function or custom tool call sent to the client. Hidden reasoning stays separate.
+function or custom tool call sent to the client. Reasoning and user-facing
+reasoning summaries stay outside that projection.
+
+Other client-visible output, such as generated images, audio, files, and
+provider server-tool blocks, counts as unread. A response-stage rule with
+`coverage: full` follows its `on_unscanned` policy when the readable text
+leaves the rule undecided. A detected jailbreak or unsupported claim in
+that text still matches. Jailbreak and safety rules with `best_effort`
+decide on the available text. A hallucination rule with unread output and
+no decisive match stays unknown, so the guard applies `on_unknown`.
+An answer made entirely of unread output takes the policy path without a
+detector call.
 
 ## When to Use
 
@@ -75,7 +86,7 @@ recipes:
 | `rules[].when` | A condition tree over named signals, as in `decisions[].rules`. Jailbreak, safety and `systemone` rules with `stage: response`, and every hallucination and refusal rule, read the answer; every other signal reads the request. `on_error` and `on_unknown` are not accepted on its nodes: the guard's `on_unknown` decides. |
 | `rules[].action` | `block` refuses the answer: with HTTP 400, an `invalid_request_error` with code `response_blocked` in the client's protocol, or, for a streamed answer, with the block's message as the answer the stream ends with; `annotate` delivers it with the rule's warning codes in `x-vsr-warnings`; `none` only records the outcome. |
 | `rules[].details` | With `annotate`, also writes a note at the head of the answer. The hallucination note names the unsupported spans. |
-| `on_unknown` | What a rule does when a response-stage signal it reads could not be read: the detector failed or timed out, the answer had no text, or there was no grounding context to check it against. `block`, `annotate` (the default) or `none`. |
+| `on_unknown` | What a rule does when a response-stage signal it reads could not be read: the detector failed or timed out, the answer had no text, it carried output that is not text and the rule must read the whole answer, or there was no grounding context to check it against. `block`, `annotate` (the default) or `none`. |
 | `enabled` | `false` turns off the guard a decision inherits from `global.plugins` or its recipe's plugins; `rules` is then not required. |
 
 Rules are read in order, and the first rule that blocks ends the read. A
@@ -195,8 +206,9 @@ A tool-call-only reply has no text block for an inline note. With `annotate`
 and `details: true`, the router delivers the warning in `x-vsr-warnings` and
 skips the cache write.
 
-Changing the guard or upgrading to a new guard evaluation version, such as one
-that inspects tool-call arguments, starts the decision's cache fresh. Changing a
-signal it reads, such as a jailbreak rule's `predicate`, does not: set a new
-`revision.policy_revision` in the decision's `response_cache` configuration.
+Changing the guard or upgrading its evaluation starts the decision's cache fresh.
+This applies to changes in tool-call argument inspection and coverage of
+assistant output and grounding. After changing a signal the guard reads, such
+as a jailbreak rule's `predicate`, set a new `revision.policy_revision` in the
+decision's `response_cache` configuration.
 See [With a response guard](./response-cache.md#with-a-response-guard).
