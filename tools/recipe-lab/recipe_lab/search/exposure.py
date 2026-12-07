@@ -55,6 +55,67 @@ def load(path):
     return raw, rows
 
 
+def _request_ids(path, task):
+    """Read one evidence request file and its adjacent harness request log."""
+    scope = {}
+    seen = set()
+    for depth in (6, 5, 4, 7):
+        if len(path.parents) <= depth:
+            continue
+        log = path.parents[depth] / "requests.jsonl"
+        if not log.is_file() or log.resolve() == path.resolve() or log in seen:
+            continue
+        seen.add(log)
+        for line in log.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            request_id = row.get("request_id")
+            if isinstance(request_id, str) and request_id:
+                scope[request_id] = task
+    if scope:
+        return scope
+    check(path.is_file(), f"measurement request file is missing: {path}")
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        request_id = row.get("request_id")
+        if isinstance(request_id, str) and request_id:
+            scope[request_id] = task
+    return scope
+
+
+def request_scope(measurement):
+    """Map the observed request IDs of one development measurement to its tasks.
+
+    The DSH evidence receipt does not carry the router request ID. The harness
+    request log next to the episode root does; it is read from the pinned
+    evidence path when available.
+    """
+    scope = {}
+    cases = measurement.get("cases") or {}
+    for name in (measurement.get("evidence") or {}):
+        path = Path(name)
+        if path.name != "requests.jsonl" or len(path.parents) < 3:
+            continue
+        task = path.parents[2].name
+        if task not in cases:
+            continue
+        for request_id, task_name in _request_ids(path, task).items():
+            scope.setdefault(request_id, task_name)
+    return scope
+
+
+def request_scope_many(measurements):
+    """Merge the request scopes of several measurements without guessing."""
+    scope = {}
+    for measurement in measurements:
+        for request_id, task in request_scope(measurement).items():
+            scope.setdefault(request_id, task)
+    return scope
+
+
 def _space(action, schema, base_sha, public, recipe_name, **fields):
     return json.dumps(
         {
@@ -359,10 +420,27 @@ def _directions(changed, strong, fast):
     return counts
 
 
-def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()):
-    """Count changed routes for every re-playable edit class on this parent."""
+def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=(), scope=None):
+    """Count changed routes for every re-playable edit class on this parent.
+
+    ``scope`` maps observed request IDs to development tasks. When supplied,
+    only requests belonging to those tasks are replayed, so a class whose
+    behaviour exists only in unrelated smoke traffic is reported as zero.
+    """
     check(strong != fast, "distinct planning models are required")
     raw_packet, rows = load(path)
+    if scope is not None:
+        check(
+            all(
+                isinstance(key, str)
+                and key
+                and isinstance(value, str)
+                and value
+                for key, value in scope.items()
+            ),
+            "request scope must map request IDs to task names",
+        )
+        rows = [row for row in rows if row["request_id"] in scope]
     inventory = space["inventory"]
     parent = route_target(doc, public)
     unknown = {}
@@ -419,6 +497,22 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
             "directions": _directions(changed_rows, strong, fast),
             "unknown_conditions": dict(sorted(child_unknown.items())),
         }
+        if scope is not None:
+            by_task = {}
+            for row, _, _ in changed_rows:
+                task = scope[row["request_id"]]
+                stats = by_task.setdefault(
+                    task, {"changed_requests": 0, "exposure_seconds": 0.0}
+                )
+                stats["changed_requests"] += 1
+                stats["exposure_seconds"] += (row.get("duration_ms") or 0) / 1000
+            summary["by_task"] = {
+                task: {
+                    "changed_requests": stats["changed_requests"],
+                    "exposure_seconds": round(stats["exposure_seconds"], 3),
+                }
+                for task, stats in sorted(by_task.items())
+            }
         if action == "projection_boundary":
             unscored = len(parent_routes) - scored
             summary["rows_with_score"] = scored
@@ -453,7 +547,7 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
             elif child_unknown:
                 summary["partial"] = True
         entries.append(summary)
-    return {
+    result = {
         "schema": SCHEMA,
         "packet_sha256": digest(raw_packet),
         "rows": len(rows),
@@ -462,3 +556,141 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
         "unknown_conditions": dict(sorted(unknown.items())),
         "entries": entries,
     }
+    if scope is not None:
+        result["scope"] = {
+            "requests": len(scope),
+            "tasks": sorted(set(scope.values())),
+        }
+    return result
+
+
+def changed_requests(
+    doc,
+    action,
+    raw_space,
+    value,
+    path,
+    *,
+    public,
+    strong,
+    fast,
+    base_sha,
+    scope=None,
+):
+    """Replay one declared edit and report its changed development requests.
+
+    This is the single-class form used by a structural edit signature. The
+    per-task split comes from ``scope`` so a class that only changes smoke
+    traffic cannot justify a development card.
+    """
+    check(strong != fast, "distinct planning models are required")
+    raw_packet, rows = load(path)
+    if scope is not None:
+        check(
+            all(
+                isinstance(key, str)
+                and key
+                and isinstance(value, str)
+                and value
+                for key, value in scope.items()
+            ),
+            "request scope must map request IDs to task names",
+        )
+        rows = [row for row in rows if row["request_id"] in scope]
+    space = json.loads(raw_space) if isinstance(raw_space, (bytes, str)) else raw_space
+    decision_name = space.get("decision")
+    parent = route_target(doc, public)
+    unknown = {}
+    parent_routes = []
+    mismatches = 0
+    by_task = {}
+    if scope is not None:
+        for task in sorted(set(scope.values())):
+            by_task[task] = {
+                "dispatches": 0,
+                "observed": 0,
+                "unknown": 0,
+                "changed": 0,
+                "before_hits": 0,
+                "after_hits": 0,
+                "exposure_seconds": 0.0,
+            }
+    for row in rows:
+        task = scope[row["request_id"]] if scope is not None else None
+        if task is not None:
+            by_task[task]["dispatches"] += 1
+        decision = rule_replay.select(parent, row, unknown)
+        if (decision or {}).get("name") != row["decision"]:
+            mismatches += 1
+            if task is not None:
+                by_task[task]["unknown"] += 1
+            continue
+        before = rule_replay.route(decision)
+        parent_routes.append((row, before, task))
+        if task is not None:
+            by_task[task]["observed"] += 1
+    changed_doc = _materialize(
+        doc, action, raw_space, value, base_sha=base_sha, public=public
+    )
+    child = route_target(changed_doc, public)
+    child_unknown = {}
+    changed_rows = []
+    before_hits = after_hits = 0
+    for row, before, task in parent_routes:
+        probe = row
+        if action == "projection_boundary":
+            probe = _projection_row(child, {"mapping": space["mapping"]}, row)
+            if probe is None:
+                continue
+        after = rule_replay.route(rule_replay.select(child, probe, child_unknown))
+        if decision_name and before[0] == decision_name:
+            before_hits += 1
+            if task is not None:
+                by_task[task]["before_hits"] += 1
+        if decision_name and after[0] == decision_name:
+            after_hits += 1
+            if task is not None:
+                by_task[task]["after_hits"] += 1
+        if after != before:
+            changed_rows.append((row, before, after))
+            if task is not None:
+                by_task[task]["changed"] += 1
+                by_task[task]["exposure_seconds"] += (row.get("duration_ms") or 0) / 1000
+    summary = {
+        "schema": "recipe-lab-edit-changes-v1",
+        "changed_requests": len(changed_rows),
+        "signature": sorted(row["request_id"] for row, _, _ in changed_rows),
+        "exposure_seconds": round(
+            sum(row.get("duration_ms") or 0 for row, _, _ in changed_rows) / 1000,
+            3,
+        ),
+        "directions": _directions(changed_rows, strong, fast),
+        "dispatches": len(rows),
+        "observed": len(parent_routes),
+        "unknown": len(rows) - len(parent_routes),
+        "parent_mismatches": mismatches,
+        "before_hits": before_hits,
+        "after_hits": after_hits,
+        "changed_rows": [
+            {
+                "request_id": row["request_id"],
+                "task": scope[row["request_id"]] if scope is not None else None,
+                "before_decision": before[0],
+                "before_model": before[1],
+                "after_decision": after[0],
+                "after_model": after[1],
+                "duration_ms": row.get("duration_ms"),
+            }
+            for row, before, after in changed_rows
+        ],
+        "signal_evidence_sha256": digest(raw_packet),
+    }
+    if scope is not None:
+        summary["by_task"] = {
+            task: {
+                **stats,
+                "exposure_seconds": round(stats["exposure_seconds"], 3),
+            }
+            for task, stats in sorted(by_task.items())
+        }
+    return summary

@@ -285,6 +285,49 @@ def _protocol(ledger, path):
         digest(report_raw) == sha(card["signature_sha256"]), "signature receipt changed"
     )
     report = parse(report_raw)
+    if report.get("schema") == "recipe-lab-edit-signature-v1":
+        check(meaningful(card.get("space")), "structural card needs space")
+        check(
+            meaningful(card.get("signal_evidence")),
+            "structural card needs signal_evidence",
+        )
+        releases = []
+        for ref in report.get("release_cards", []):
+            release = Path(ref["file"])
+            check(
+                digest(release.read_bytes()) == sha(ref["sha256"]),
+                "development release card changed",
+            )
+            releases.append(release)
+        actual = signature(
+            ledger,
+            SimpleNamespace(
+                base=card["based_on"],
+                prefixes=report["prefixes"],
+                candidate=path.parent / card["candidate"],
+                space=path.parent / card["space"],
+                upper=None,
+                value=str(report["value"]),
+                signal_evidence=path.parent / card["signal_evidence"],
+                fast=report["fast"],
+                schedule_card=releases,
+            ),
+        )
+        check(
+            same_receipt(actual, report),
+            "signature differs from verified development evidence",
+        )
+        parent = ledger.measure(card["based_on"])
+        target, guard = card["target_task"], card["guard_task"]
+        check(
+            target != guard and {target, guard} <= set(report["by_task"]),
+            "need distinct development target and guard",
+        )
+        check(
+            parent["cases"][guard]["correct"] is True,
+            "the guard needs a baseline strict success",
+        )
+        return card, digest(raw), report, parent
     if card["schema"] in (
         "recipe-lab-schedule-v2",
         "recipe-lab-schedule-v3",

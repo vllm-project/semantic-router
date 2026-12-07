@@ -3,6 +3,7 @@
 import shutil
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import test_loop as fixtures
 import test_signature
@@ -380,3 +381,31 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(decision(self.protocol, self.report, pair)["status"], "drop")
         self.report["by_task"]["task"]["changed"] = 0
         self.assertEqual(decision(self.protocol, self.report, [])["status"], "defer")
+
+    def test_structural_card_recomputes_scoped_signature(self):
+        structural = {
+            **self.report,
+            "schema": "recipe-lab-edit-signature-v1",
+            "value": 8,
+            "fast": "B",
+            "signal_evidence_sha256": digest(b"packet"),
+        }
+        report = self.root / "structural.json"
+        fixtures.put(report, structural)
+        packet = self.root / "packet.json"
+        packet.write_text("{}", encoding="utf-8")
+        fixtures.put(
+            self.card,
+            {
+                **self.protocol,
+                "signature": report.name,
+                "signature_sha256": digest(report.read_bytes()),
+                "signal_evidence": packet.name,
+            },
+        )
+        with patch(
+            "recipe_lab.evidence.schedule.signature", return_value=structural
+        ) as verify:
+            plan = self.poll()
+        verify.assert_called_once()
+        self.assertEqual(plan["status"], "run")

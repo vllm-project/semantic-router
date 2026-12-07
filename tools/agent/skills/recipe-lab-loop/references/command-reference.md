@@ -466,7 +466,7 @@ file to `record --config` and `plan-space --config`.
   allocate a candidate or dispatch work.
 - `recipe-lab loop plan-space --config C --public-model M --strong S
   --fast F [--anchor A] [--reference R] [--edit-space FILE]
-  [--signal-evidence PACKET]`
+  [--signal-evidence PACKET] [--prefixes ID]`
   Inventory the deployed recipe, provider limits, active routing and the
   supported bounded edits (tool-result window, first-tool model, direct or
   ordered SystemOne depth, decision rank, choice label, projection boundary),
@@ -477,7 +477,8 @@ file to `record --config` and `plan-space --config`.
   for that signal; its classes are cutoffs between adjacent scores. The flag
   replays each editable rank, choice, first-tool, projection-boundary and
   direct-cutoff class over the recorded requests and reports
-  `changed_requests` with `parent_mismatches`.
+  `changed_requests` with `parent_mismatches`. `--prefixes ID` restricts the
+  replay to that development measurement's tasks.
 - `recipe-lab loop plan-dev --base ID --fast F [--anchor A] [--prefixes ID]
   [--comparison ID] [--depth-evidence FILE] [--out-candidate C]
   [--probe-receipt R] [--probe-config C]`
@@ -496,16 +497,22 @@ file to `record --config` and `plan-space --config`.
   pinned edit-space action (tool-result window, first-tool destination,
   decision rank, choice label or projection boundary).
   Sibling recipes, providers and entrypoints are preserved.
-- `recipe-lab loop signature --base ID --prefixes ID --space S --upper N
-  --candidate C`
-  Measure a window edit on the observed request prefixes of exactly one dev
-  measurement: old/new predicate hits and changed calls per task, with both
-  config identities pinned.
+- `recipe-lab loop signature --base ID --prefixes ID --space S
+  (--upper N | --value V --signal-evidence PACKET --fast F) --candidate C`
+  Measure a declared edit on the observed request prefixes of exactly one dev
+  measurement: old/new hits and changed calls per task, with both config
+  identities pinned. `--upper` produces the window signature; `--value`
+  produces a structural signature for decision rank, choice label, projection,
+  semantic cutoff, conversation condition and first-tool edits. A structural
+  v1 card also sets `signal_evidence`, and its `by_task` counts only requests
+  that belong to the prefix measurement's tasks.
 - `recipe-lab loop schedule --card CARD [--attempt ATTEMPT]`
   Run and resume the paired whole-task study: verify the card's signature
   report, enroll with a prospective `assignment_id`, import each graded
   attempt (idempotent re-delivery; invalid runs consume a slot) and return
-  the next slot or the terminal decision.
+  the next slot or the terminal decision. A v1 card for a structural edit
+  also names its `signal_evidence` packet; `schedule` re-runs the scoped replay
+  before enrolling.
 - `recipe-lab loop decision-summary --card CARD`
   Read the verified decision without dispatching work: per-task strict
   passes, joint-success seconds, invalid-attempt cost and the parent/candidate

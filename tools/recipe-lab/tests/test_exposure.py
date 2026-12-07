@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 import yaml
 from recipe_lab import loop
 from recipe_lab.planning.planning_space import build_space
-from recipe_lab.search.exposure import annotate
+from recipe_lab.search.exposure import annotate, changed_requests
 from test_planning_space import balance_like
 
 ARGS = {"public_model": "public", "strong": "a", "fast": "b"}
@@ -149,6 +149,67 @@ def test_exposure_is_deterministic(tmp_path):
         base_sha=SHA,
     )
     assert first == second
+
+
+def test_exposure_scope_binds_changed_requests_to_tasks(tmp_path):
+    doc = fixture()
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        packet(tmp_path),
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        scope={"r1": "task-a", "r2": "task-b"},
+    )
+    assert result["rows"] == 2
+    assert result["evaluated_requests"] == 2
+    assert result["parent_mismatches"] == 0
+    assert result["scope"] == {"requests": 2, "tasks": ["task-a", "task-b"]}
+    choice = {
+        (item["decision"], item["class"]): item
+        for item in by_family(result, "choice_label")
+    }
+    other = choice[("agentic", "other")]
+    assert other["changed_requests"] == 1
+    assert other["signature"] == ["r2"]
+    assert other["by_task"] == {
+        "task-b": {"changed_requests": 1, "exposure_seconds": 0.02}
+    }
+
+
+def test_changed_requests_scoped_to_one_priority_class(tmp_path):
+    doc = fixture()
+    recipe = build_space(doc, **ARGS)["inventory"]["recipe"]
+    space = json.dumps(
+        {
+            "schema": "recipe-lab-priority-space-v1",
+            "action": "decision_priority",
+            "base_config_sha256": SHA,
+            "public_model": "public",
+            "recipe": recipe,
+            "decision": "agentic",
+            "allowed_priorities": [801],
+        }
+    ).encode()
+    result = changed_requests(
+        doc,
+        "decision_priority",
+        space,
+        801,
+        packet(tmp_path),
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        scope={"r1": "task-a", "r2": "task-b"},
+    )
+    assert result["changed_requests"] == 1
+    assert result["signature"] == ["r1"]
+    assert result["by_task"]["task-a"]["changed"] == 1
+    assert result["by_task"]["task-a"]["exposure_seconds"] == 0.01
+    assert result["by_task"]["task-b"]["changed"] == 0
 
 
 def projection_fixture():

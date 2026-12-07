@@ -39,6 +39,11 @@ def add_arguments(subs):
         type=Path,
         help="signal-evidence packet used to count re-routed requests per edit class",
     )
+    inventory.add_argument(
+        "--prefixes",
+        metavar="ID",
+        help="development measurement scoping exposure to its tasks",
+    )
     dev = subs.add_parser(
         "plan-dev", help="rank candidate probes using verified development requests"
     )
@@ -241,7 +246,7 @@ def reference_candidate(
     }
 
 
-def inventory_for(doc, source_sha, public, strong, args):
+def inventory_for(doc, source_sha, public, strong, args, scope=None):
     fast = args.fast
     packet = getattr(args, "signal_evidence", None)
     scores = semantic_space.read_scores(packet) if packet else None
@@ -259,6 +264,7 @@ def inventory_for(doc, source_sha, public, strong, args):
             strong=strong,
             fast=fast,
             base_sha=source_sha,
+            scope=scope,
         )
     cards = model_cards(doc)
     recipe = require_isolated(doc, public)
@@ -1133,9 +1139,19 @@ def run(ledger, args):
     )
 
     if args.cmd == "plan-space":
+        scope = None
+        if getattr(args, "prefixes", None):
+            from recipe_lab.search.exposure import request_scope  # noqa: PLC0415
+
+            scope = request_scope(ledger.measure(args.prefixes)) or None
         raw = args.config.read_bytes()
         space, _ = inventory_for(
-            yaml.safe_load(raw), digest(raw), args.public_model, args.strong, args
+            yaml.safe_load(raw),
+            digest(raw),
+            args.public_model,
+            args.strong,
+            args,
+            scope=scope,
         )
         return space
     if not isinstance(ledger, DevelopmentSnapshot):

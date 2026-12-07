@@ -294,7 +294,9 @@ with the matching `--decision-priority`, `--choice-label`,
 `--projection-band`, `--semantic-cutoff` or `--condition` value.
 
 Add `--signal-evidence PACKET` to `plan-space` to count how many recorded
-requests each edit class would re-route. The packet is the deterministic output
+requests each edit class would re-route. Add `--prefixes ID` to restrict those
+counts to the tasks of one development measurement; without it the replay is
+global and a class observed only in unrelated smoke traffic can look active. The packet is the deterministic output
 of `signal-evidence`. Decision rank, choice label, first-tool, projection,
 direct-semantic and condition classes are replayed against the observed decision
 and signal values; a row whose parent replay disagrees with its recorded decision
@@ -696,7 +698,24 @@ on the installed CLI and Router, then probe with and without tools, explicit
 tool disabling and existing assistant history. A smaller destination can be
 ineligible for a long request or a large output allowance. Include such a
 request when checking the deployment's rejection or fallback behavior.
-`signature` and v1 schedule cards verify a tool-result window edit.
+`signature` and v1 schedule cards verify a tool-result window edit. A structural
+edit (decision rank, choice label, projection boundary, direct cutoff,
+conversation condition or first-tool destination) uses the same v1 card with a
+`recipe-lab-edit-signature-v1` report:
+
+```bash
+python recipe_lab/loop.py --workspace "$WORK" signature --base "$PARENT" \
+  --prefixes "$TRAFFIC" --space priority-space.json --value 319 \
+  --signal-evidence packet.json --fast "$FAST" --candidate candidate.yaml \
+  > signature.json
+```
+
+The report pins the space, candidate and signal-evidence packet. Its `by_task`
+counts only requests that belong to the prefix measurement's tasks; the harness
+request log next to the episode supplies the router request IDs that the DSH
+receipt omits. Add `"signal_evidence": "packet.json"` to the v1 card so
+`schedule` can re-run the same replay. Use `plan-space --prefixes ID` to apply
+the same task scoping to the exposure report.
 For a candidate supported by `plan-dev`, use its verified report and
 a v2 card as described in [planning](#choose-a-configuration-and-development-task-before-starting-dsh).
 
@@ -714,6 +733,7 @@ and signature are relative to the card. Use real measurement IDs and hashes.
   "signature_sha256": "<SHA-256 of signature.json>",
   "space": "space.yaml",
   "candidate": "candidate.yaml",
+  "signal_evidence": "packet.json",
   "hypotheses": ["Earlier handoffs reduce elapsed time.", "Handoffs add repair turns."],
   "prediction": "The wider window preserves the solved storage task and helps the planning task.",
   "guard_task": "mvcc-lsm-compaction",

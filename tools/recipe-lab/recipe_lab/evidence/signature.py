@@ -28,7 +28,22 @@ def add_arguments(parser):
         help="completed development study releasing assigned evidence",
     )
     parser.add_argument(
-        "--upper", type=int, required=True, help="candidate inclusive upper bound"
+        "--upper",
+        type=int,
+        help="candidate inclusive upper bound (window edit)",
+    )
+    parser.add_argument(
+        "--value",
+        help="declared class for a structural edit",
+    )
+    parser.add_argument(
+        "--signal-evidence",
+        type=Path,
+        help="signal-evidence packet for a structural edit",
+    )
+    parser.add_argument(
+        "--fast",
+        help="fast provider model binding for a structural edit",
     )
     parser.add_argument(
         "--candidate",
@@ -165,12 +180,173 @@ def prefix_receipts(prefixes):
     check(seen == prefixes["cases"].keys(), "missing prefix task receipts")
 
 
+def _declared_value(space, raw):
+    action = space["action"]
+    if action == "decision_priority":
+        return int(raw)
+    if action in ("projection_boundary", "semantic_cutoff"):
+        return float(raw)
+    if action == "toggle_conversation_condition":
+        check(raw in ("on", "off", "true", "false", "True", "False", "1", "0"),
+              "condition value must be on/off")
+        return raw in ("on", "true", "True", "1")
+    return raw
+
+
+def _apply_structural(doc, action, raw, value, *, public_model, config_sha256):
+    from recipe_lab.actions import condition_action  # noqa: PLC0415
+    from recipe_lab.actions.choice_action import apply_choice  # noqa: PLC0415
+    from recipe_lab.actions.first_tool_action import first_tool_edit  # noqa: PLC0415
+    from recipe_lab.actions.priority_action import apply_priority  # noqa: PLC0415
+    from recipe_lab.actions.projection_action import apply_projection  # noqa: PLC0415
+    from recipe_lab.actions.semantic_space import apply_semantic  # noqa: PLC0415
+
+    kwargs = {"public_model": public_model, "config_sha256": config_sha256}
+    if action == "decision_priority":
+        return apply_priority(doc, raw, priority=value, **kwargs)
+    if action == "choice_label":
+        return apply_choice(doc, raw, label=value, **kwargs)
+    if action == "projection_boundary":
+        return apply_projection(doc, raw, value=value, **kwargs)
+    if action == "semantic_cutoff":
+        return apply_semantic(doc, raw, cutoff=value, **kwargs)
+    if action == "toggle_conversation_condition":
+        return condition_action.apply_condition(doc, raw, present=value, **kwargs)
+    if action == "first_tool_model":
+        return first_tool_edit(doc, raw, model=value, **kwargs)
+    raise ValueError(f"unsupported structural edit action: {action}")
+
+
+def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
+    """Measure one structural edit on the fixed prefixes of one development arm."""
+    from recipe_lab.loop import (  # noqa: PLC0415
+        baseline_config,
+        released_assignments,
+    )
+    from recipe_lab.planning.planner import independent_dev_row  # noqa: PLC0415
+    from recipe_lab.search import exposure  # noqa: PLC0415
+
+    check(args.value is not None, "a structural signature requires --value")
+    check(args.signal_evidence is not None,
+          "a structural signature requires --signal-evidence")
+    check(args.fast, "a structural signature requires --fast")
+    release_cards = getattr(args, "schedule_card", ())
+    released = released_assignments(ledger, release_cards)
+    independent_dev_row(base, released)
+    if args.base != args.prefixes:
+        independent_dev_row(prefixes, released)
+    value = _declared_value(declared, args.value)
+    candidate, action = _apply_structural(
+        baseline_config(base),
+        declared["action"],
+        space_bytes,
+        value,
+        public_model=base["public_model"],
+        config_sha256=base["config_sha256"],
+    )
+    raw_candidate = args.candidate.read_bytes()
+    expected = yaml.safe_dump(candidate, sort_keys=False, allow_unicode=True).encode(
+        "utf-8"
+    )
+    check(
+        raw_candidate == expected, "candidate bytes do not match the declared proposal"
+    )
+    scope = exposure.request_scope(prefixes) or None
+    check(scope, "prefix measurement has no request receipts to scope")
+    changed = exposure.changed_requests(
+        baseline_config(base),
+        declared["action"],
+        space_bytes,
+        value,
+        args.signal_evidence,
+        public=base["public_model"],
+        strong=base["strong_model"],
+        fast=args.fast,
+        base_sha=base["config_sha256"],
+        scope=scope,
+    )
+    receipts = {
+        task: fingerprint for task, _, fingerprint in prefix_receipts(prefixes)
+    }
+    by_task = {}
+    for task in sorted(prefixes["cases"]):
+        stats = (changed.get("by_task") or {}).get(task) or {}
+        by_task[task] = {
+            "requests_sha256": receipts[task],
+            "dispatches": stats.get("dispatches", 0),
+            "observed": stats.get("observed", 0),
+            "unknown": stats.get("unknown", 0),
+            "changed": stats.get("changed", 0),
+            "before_hits": stats.get("before_hits", 0),
+            "after_hits": stats.get("after_hits", 0),
+            "added": stats.get("changed", 0),
+            "removed": 0,
+            "exposure_seconds": stats.get("exposure_seconds", 0.0),
+            "changed_calls": [
+                row
+                for row in changed.get("changed_rows") or []
+                if row.get("task") == task
+            ],
+        }
+    totals = {
+        key: sum(task[key] for task in by_task.values())
+        for key in (
+            "dispatches",
+            "observed",
+            "unknown",
+            "changed",
+            "before_hits",
+            "after_hits",
+            "added",
+            "removed",
+            "exposure_seconds",
+        )
+    }
+    return {
+        "schema": "recipe-lab-edit-signature-v1",
+        "based_on": base["record_id"],
+        "prefixes": prefixes["record_id"],
+        "prefix_arm": prefixes["arm"],
+        "base_config_sha256": base["config_sha256"],
+        "prefix_config_sha256": prefixes["config_sha256"],
+        "candidate_sha256": digest(raw_candidate),
+        "space_sha256": digest(space_bytes),
+        "signal_evidence_sha256": changed["signal_evidence_sha256"],
+        "value": value,
+        "action": action,
+        "fast": args.fast,
+        **(
+            {
+                "release_cards": [
+                    {"file": str(path.resolve()), "sha256": digest(path.read_bytes())}
+                    for path in release_cards
+                ]
+            }
+            if release_cards
+            else {}
+        ),
+        "by_task": by_task,
+        "total": totals,
+        "observed_behavior": "structural_edit_on_fixed_development_requests",
+        "candidate_route_evidence": {
+            "status": "unobserved",
+            "requires": [
+                "other rule conditions and priorities",
+                "request and backend eligibility",
+                "effective generation and session settings",
+                "actual gateway decision and response",
+            ],
+        },
+    }
+
+
 def signature(ledger, args):
     # The CLI imports this module to register arguments. Resolve its evidence
     # helpers when handling the command, after the loop module is initialized.
     from recipe_lab.actions.window_action import (  # noqa: PLC0415
         apply_window,
         load_space,
+        space_mapping,
     )
     from recipe_lab.loop import (  # noqa: PLC0415
         baseline_config,
@@ -192,12 +368,17 @@ def signature(ledger, args):
         independent_dev_row(prefixes, released)
     comparable(base, prefixes)
     space_bytes = args.space.read_bytes()
+    declared = space_mapping(space_bytes)
+    if declared.get("schema") != "recipe-lab-window-space-v1":
+        return structural_signature(ledger, args, base, prefixes, declared, space_bytes)
+    upper = args.upper if args.upper is not None else int(args.value)
+    check(upper is not None, "a window signature requires --upper")
     candidate, action = apply_window(
         baseline_config(base),
         load_space(space_bytes),
         public_model=base["public_model"],
         config_sha256=base["config_sha256"],
-        upper=args.upper,
+        upper=upper,
     )
     raw_candidate = args.candidate.read_bytes()
     expected = yaml.safe_dump(candidate, sort_keys=False, allow_unicode=True).encode(

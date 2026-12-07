@@ -942,6 +942,20 @@ def build(
     parent_warnings = [str(error) for error in loop.history_warnings(parent)]
     paths = [Path(path) for path in cards]
     loop.check_visible([parent], loop.released_assignments(ledger, paths))
+    scoped_measurements = [parent]
+    for card_path in paths:
+        card = json.loads(card_path.read_text(encoding="utf-8"))
+        study = card.get("study") if isinstance(card, dict) else None
+        if not isinstance(study, str) or not study:
+            continue
+        state_path = ledger.path.parent / "schedules" / study / "state.json"
+        if not state_path.is_file():
+            continue
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        for attempt in state.get("attempts") or []:
+            measurement = (attempt.get("evidence") or {}).get("measurement")
+            if isinstance(measurement, str) and measurement:
+                scoped_measurements.append(ledger.measure(measurement))
     controls, control_sha = control_map.load()
     doc = loop.baseline_config(parent)
     public, strong = parent["public_model"], parent["strong_model"]
@@ -1058,6 +1072,7 @@ def build(
         node["untried"] = not node["trials"]
 
     if signal_evidence is not None:
+        scope = exposure.request_scope_many(scoped_measurements) or None
         result = exposure.annotate(
             doc,
             space,
@@ -1067,6 +1082,7 @@ def build(
             fast=fast,
             base_sha=parent["config_sha256"],
             edit_spaces=edit_spaces,
+            scope=scope,
         )
         for entry in result["entries"]:
             node = by_id.get(_exposure_class(entry))
@@ -1090,7 +1106,9 @@ def build(
                 "evaluated_requests",
                 "parent_mismatches",
                 "unknown_conditions",
+                "scope",
             )
+            if key in result
         }
     else:
         packet_sha, exposure_summary = None, None
