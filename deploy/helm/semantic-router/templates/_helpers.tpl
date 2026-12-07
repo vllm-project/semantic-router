@@ -273,6 +273,36 @@ Resolve semantic cache Milvus host for dependency-based deployments.
 {{- end }}
 
 {{/*
+Resolve Response API Redis address for dependency-based deployments. Without
+an explicit host this is the bundled response-api-redis master Service, named
+the way the Redis subchart names it (fullnameOverride, then nameOverride or
+the alias, folded into the release name when the release already contains it)
+and using the subchart's Service port.
+*/}}
+{{- define "semantic-router.responseApi.redisAddress" -}}
+{{- $redis := .Values.dependencies.responseApi.redis -}}
+{{- if $redis.host -}}
+{{- printf "%s:%d" $redis.host (int $redis.port) -}}
+{{- else -}}
+{{- $sub := (index .Values "response-api-redis") | default (dict) -}}
+{{- $fullname := "" -}}
+{{- if $sub.fullnameOverride -}}
+{{- $fullname = $sub.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := $sub.nameOverride | default "response-api-redis" -}}
+{{- $releaseName := regexReplaceAll "(-?[^a-z\\d\\-])+-?" (lower .Release.Name) "-" -}}
+{{- if contains $name $releaseName -}}
+{{- $fullname = $releaseName | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $fullname = printf "%s-%s" $releaseName $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- $port := dig "master" "service" "ports" "redis" 6379 $sub -}}
+{{- printf "%s-master:%d" $fullname (int $port) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Resolve Response API Milvus address for dependency-based deployments.
 */}}
 {{- define "semantic-router.responseApi.milvusAddress" -}}

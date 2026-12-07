@@ -242,6 +242,10 @@ log_info "Testing Router Service port conflicts..."
 python3 -m unittest discover -s deploy/helm -p test_service_ports.py -v
 echo ""
 
+log_info "Testing the bundled Responses API Redis address..."
+python3 -m unittest discover -s deploy/helm -p test_response_api_redis.py -v
+echo ""
+
 log_info "Testing Service names stay within 63 characters..."
 python3 -m unittest discover -s deploy/helm -p test_service_names.py -v
 echo ""
