@@ -174,7 +174,6 @@ Freeze and import the parent with `record` (or the matrix) before planning.
 hand-edited candidate. A comparison requires the same deployment outside the
 target recipe; `same_deployment` rejects sibling, provider or entrypoint drift.
 
-
 ### Speed depth evidence for the development ledger
 
 The [sr-bench walkthrough](SCENARIOS.md#tune-speed-using-an-existing-sr-bench-development-run) consumes a native run directly. Use the ledger path below when your runner already exports graded development measurements and per-call observations, including turns after the opening request.
