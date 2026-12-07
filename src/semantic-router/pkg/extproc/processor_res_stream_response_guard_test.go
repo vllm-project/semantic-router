@@ -700,9 +700,9 @@ func TestHoldStreamOptInLetsAnnotateOnlyCodesReachWarnings(t *testing.T) {
 
 // An annotate-only guard that opts into holding a stream cannot deliver its
 // codes for an answer it never finished reading, so an over-limit answer is
-// refused unread just like any other held stream. This documents the
+// blocked unread just like any other held stream. This documents the
 // all-or-nothing bound of hold_stream (see the docs' Streamed Answers).
-func TestHoldStreamOptInAnnotateOnlyRefusesOverLimit(t *testing.T) {
+func TestHoldStreamOptInAnnotateOnlyBlocksOverLimit(t *testing.T) {
 	limit := responseGuardHoldLimit
 	t.Cleanup(func() { responseGuardHoldLimit = limit })
 	cfg := &config.RouterConfig{}
@@ -725,7 +725,7 @@ func TestHoldStreamOptInAnnotateOnlyRefusesOverLimit(t *testing.T) {
 	answerHeaders(t, router, ctx, "text/event-stream")
 	client, replies := answerBody(t, router, ctx, whole(parts))
 
-	assertRefusedStream(t, llmprotocol.OpenAIChatV1, client, "larger than the response guard can check", unsafeAnswer)
+	assertBlockedStream(t, llmprotocol.OpenAIChatV1, client, "larger than the response guard can check", unsafeAnswer)
 	blocked := false
 	for _, reply := range replies {
 		blocked = blocked || bodyPhaseHeader(reply, headers.VSRResponsePath) == headers.ResponsePathBlocked
