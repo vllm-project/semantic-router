@@ -496,6 +496,7 @@ func (rs *RouterService) swapSnapshot(r *OpenAIRouter, snapshot *configsnapshot.
 	generation.service = rs
 	if previous := rs.current.Load(); previous != nil {
 		nextResponseCache.AdoptEpochs(previous.router.loadedResponseCacheService())
+		r.inheritResponseMemory(previous.router)
 	}
 	old := rs.current.Swap(generation)
 	r.commitReplayFileRetention()

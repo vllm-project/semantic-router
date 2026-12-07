@@ -146,6 +146,27 @@ func TestRefusalTellsInFlightReservationsFromSpend(t *testing.T) {
 	busy.Release()
 }
 
+// A call refused only while another held the room, which fits once that
+// call settles below its estimate, still asks for a retry, with what the
+// budget has left after the settlement.
+func TestRecheckReportsWhatIsLeftForACallThatFitsNow(t *testing.T) {
+	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
+	ledger := testLedger(&now)
+	limits := []Limit{run(1.5)}
+	held, _ := ledger.Reserve(limits, 1)
+	if _, refusal := ledger.Reserve(limits, 1); refusal == nil || !refusal.InFlight {
+		t.Fatalf("1 fits the 1.5 left once 1 in flight settles: %+v", refusal)
+	}
+	held.Settle(0.25)
+	again := ledger.Recheck(limits, 1)
+	if again == nil || !again.InFlight || again.Remaining != 1.25 || again.Reserved != 0 {
+		t.Fatalf("1 fits the 1.25 left after 0.25 settled: %+v", again)
+	}
+	if want := "the run spend budget of 1.500000 has 1.250000 left (0.250000 spent), and this call is estimated at 1.000000: retry"; again.Error() != want {
+		t.Fatalf("refusal %q, want %q", again.Error(), want)
+	}
+}
+
 func TestCheckRefusesOnlyAnExhaustedBudget(t *testing.T) {
 	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
 	ledger := testLedger(&now)
@@ -234,6 +255,109 @@ func TestIdleTimeoutHoldsAtTheNextCall(t *testing.T) {
 	held.Settle(0.5)
 	if status, _ := ledger.Tightest(limits); status.Remaining != 0.5 {
 		t.Fatalf("a call in flight past the timeout settles into its run: remaining %v", status.Remaining)
+	}
+}
+
+func TestIdleRunResetsAfterOverlappingHolds(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	ledger := testLedger(&now)
+	limits := []Limit{{Key: "run|alice|session", Scope: "run", Amount: 1, Idle: 10 * time.Second}}
+	first, refusal := ledger.Reserve(limits, 0.1)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	second, refusal := ledger.Reserve(limits, 0.2)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	first.Settle(0.1)
+	if status, _ := ledger.Tightest(limits); status.Spent != 0.1 || status.Reserved != 0.2 {
+		t.Fatalf("after settling the first of two calls: %+v", status)
+	}
+	second.Settle(0.2)
+
+	now = now.Add(11 * time.Second)
+	status, ok := ledger.Tightest(limits)
+	if !ok || status.Spent != 0 || status.Reserved != 0 || status.Remaining != 1 {
+		t.Fatalf("idle run status = %+v, found = %v, want a fresh budget of 1", status, ok)
+	}
+}
+
+func TestIdleRunResetsAfterSequentialHolds(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	ledger := testLedger(&now)
+	limits := []Limit{{Key: "run|alice|session", Scope: "run", Amount: 1, Idle: 10 * time.Second}}
+	for _, estimate := range []float64{0.1, 0.2} {
+		hold, refusal := ledger.Reserve(limits, estimate)
+		if refusal != nil {
+			t.Fatal(refusal)
+		}
+		hold.Settle(estimate)
+	}
+
+	now = now.Add(11 * time.Second)
+	if status, _ := ledger.Tightest(limits); status.Remaining != 1 {
+		t.Fatalf("an idle run keeps its spend: %+v", status)
+	}
+}
+
+func TestPruneDropsIdleRunAfterOverlappingHolds(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	ledger := testLedger(&now)
+	limit := run(1)
+	limits := []Limit{limit}
+	first, refusal := ledger.Reserve(limits, 0.1)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	second, refusal := ledger.Reserve(limits, 0.2)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	if _, refusal = ledger.Reserve(limits, 1); refusal == nil {
+		t.Fatal("a third reservation of 1 fit alongside two open holds")
+	}
+	first.Settle(0.1)
+	second.Release()
+	reserved := ledger.accounts[limit.Key].reserved
+
+	now = now.Add(2 * time.Hour)
+	other := Limit{Key: "run|bob|s2", Scope: "run", Amount: 1, Idle: time.Hour}
+	if refusal = ledger.Check([]Limit{other}); refusal != nil {
+		t.Fatal(refusal)
+	}
+	if _, kept := ledger.accounts[limit.Key]; kept {
+		t.Error("an idle run with no holds survived pruning")
+	}
+	if reserved != 0 {
+		t.Errorf("reserved %g after both holds finished, want exactly 0", reserved)
+	}
+}
+
+func TestZeroEstimateHoldKeepsItsRunUntilReleased(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	ledger := testLedger(&now)
+	limits := []Limit{{Key: "run|alice|session", Scope: "run", Amount: 1, Idle: 10 * time.Second}}
+	priced, refusal := ledger.Reserve(limits, 0.5)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	open, refusal := ledger.Reserve(limits, 0)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	priced.Settle(0.5)
+	priced.Release() // the already finished hold cannot finish again
+
+	now = now.Add(time.Minute)
+	if status, _ := ledger.Tightest(limits); status.Spent != 0.5 || status.Reserved != 0 {
+		t.Fatalf("a run with a zero-estimate call in flight: %+v", status)
+	}
+	open.Release()
+
+	now = now.Add(11 * time.Second)
+	if status, _ := ledger.Tightest(limits); status.Remaining != 1 {
+		t.Fatalf("an idle run keeps its spend after releasing its zero-estimate hold: %+v", status)
 	}
 }
 

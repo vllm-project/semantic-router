@@ -12,6 +12,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
@@ -55,6 +56,11 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	}
 
 	detectSourceFormat(path, ctx)
+	// With Router-owned Responses, even a public request may name retained
+	// history belonging to another alias. Its object operation needs admission.
+	if ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 && (r.ResponseAPIFilter != nil || (r.Config != nil && r.Config.ResponseAPI.Enabled)) {
+		ctx.SkipProcessing = false
+	}
 	applyHeaderPassThroughPolicy(ctx)
 
 	// Router Replay contains captured request, response, and tool data. It is a
@@ -99,6 +105,10 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		return modelsResp, err
 	}
 	if responseAPIResp, err := r.handleResponseAPIRequestHeaders(method, path, ctx); err != nil || responseAPIResp != nil {
+		if method == "GET" || method == "DELETE" {
+			// A cached object would outlive key rotation or removal of its alias.
+			appendImmediateResponseHeader(responseAPIResp, "cache-control", "no-store")
+		}
 		return responseAPIResp, err
 	}
 	validationResp, requiresBody := r.classifyRequestHeaders(method, path)
@@ -123,14 +133,22 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 }
 
 // apiRequestTarget is path as the API the request asks for answers it: under
-// the prefixes of the listener the request arrived on where the session knows
-// them, else under any listener's.
+// the prefixes of the listener the request arrived on. A standalone session
+// knows them, and an Envoy gateway names the listener in x-vsr-listener. A
+// request with neither is read under any listener's, so a client that an
+// Envoy lets name the listener can only narrow the prefixes it is read under.
 func (r *OpenAIRouter) apiRequestTarget(ctx *RequestContext, path string) string {
 	if ctx != nil && ctx.APIPath != nil {
 		return config.PrefixedRequestTarget(path, ctx.APIPath)
 	}
 	if r.Config == nil {
 		return path
+	}
+	if ctx != nil && ctx.GatewayListener != "" {
+		// A name the configuration does not have mounts no prefix; the
+		// listener's grant answers it 503 (listenerPathRejection).
+		listener, _ := r.Config.ListenerByName(ctx.GatewayListener)
+		return config.PrefixedRequestTarget(path, listener.APIPath)
 	}
 	return r.Config.APIRequestTarget(path)
 }
