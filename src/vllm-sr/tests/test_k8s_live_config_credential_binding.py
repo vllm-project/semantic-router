@@ -2,8 +2,8 @@ import json
 import subprocess
 
 import pytest
-from cli.k8s_backend import K8sBackend, _kubectl_json_or_raise
 from cli.config_translator import _environment_reference_names
+from cli.k8s_backend import K8sBackend, _kubectl_json_or_raise
 from cli.k8s_env_secret import (
     LEGACY_ENV_SECRET_NAME,
     EnvSecretPlan,
