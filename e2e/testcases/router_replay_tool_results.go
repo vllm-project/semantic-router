@@ -24,6 +24,7 @@ const (
 	replayWithholdModel = "vllm-sr/replay-withhold"
 	// AKIAIOSFODNN7EXAMPLE is the example access key id from the AWS
 	// documentation, not a live credential.
+	//nolint:gosec // G101: a documentation example, not a credential.
 	replayWithheldKey    = "AKIAIOSFODNN7EXAMPLE"
 	replayWithheldRule   = "credential_cloud_keys"
 	replayWithholdNotice = "The router withheld this tool result because it contains a credential. Tell the user."
