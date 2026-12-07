@@ -315,21 +315,23 @@ function getAlgorithmSpecificFieldSchema(algoType: string): FieldSchema[] {
           label: 'Runtime Metrics (Admit)',
           type: 'object',
           description:
-            'Fleet observation for Validity→Admit before Rank; omit to keep in-process load signals only',
+            'Fleet observation for Validity→Admit before Rank; Sources self-register under type (extensible). Omit to keep in-process load signals only',
           fields: [
             {
               key: 'type',
-              label: 'Adapter',
+              label: 'Source',
               type: 'select',
               required: true,
               options: ['vllm_router'],
+              description:
+                'Registered runtime_metrics Source name; more adapters can register alongside the built-in vllm_router',
             },
             {
               key: 'endpoint',
               label: 'Endpoint',
               type: 'string',
               required: true,
-              placeholder: 'http://router-gateway:8000',
+              placeholder: 'http://fleet-observer:8000',
             },
             {
               key: 'timeout_millis',

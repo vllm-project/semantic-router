@@ -243,8 +243,15 @@ multi_factor:
 ```yaml
 multi_factor:
   runtime_metrics:
-    type: vllm_router
-    endpoint: http://router-gateway:8000
+    # 绑定任意已注册 Source（适配器通过 runtime_metrics.type 自注册，可扩展）。
+    # 内置示例：
+    #   type: vllm_router
+    #   endpoint: http://fleet-observer:8000
+    #   scheduling_endpoints:
+    #     model-a: http://scheduler-a:8100
+    #     model-b: http://scheduler-b:8200
+    type: YOUR_SOURCE
+    endpoint: http://fleet-observer:8000
     timeout_millis: 500
     refresh_millis: 1500
     on_error: fail
