@@ -1075,14 +1075,13 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
             if not indices:
                 continue
             rows = [items[i] for i in indices]
-            pauses = yielding.pauses()
+            paused = yielding.paused()
             started = time.perf_counter()
             for index, value in zip(indices, run(rows), strict=True):
                 out[index] = value
-            # A pass that paused (``scheduler.yielding``) ran other work too.
-            if yielding.pauses() != pauses:
-                continue
-            sample = (time.perf_counter() - started) / sum(len(i.ids) for i in rows)
+            # A pass that paused (``scheduler.yielding``) counts its own time.
+            seconds = time.perf_counter() - started - (yielding.paused() - paused)
+            sample = seconds / sum(len(i.ids) for i in rows)
             self._token_seconds[lane] += COST_SMOOTHING * (
                 sample - self._token_seconds[lane]
             )

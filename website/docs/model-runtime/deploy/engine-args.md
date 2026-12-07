@@ -268,7 +268,13 @@ deployments do not take it yet, so a Router-managed runtime runs without it.
 - **Which forwards pause.** A batch of more tokens than the setting may pause
   after each of its layers. It then runs the waiting batches whose requests are
   expected to finish before it, and continues. Work queued after its expected
-  finish waits for it, so it is never held back for long.
+  finish waits for it.
+- **The long requests pay for it.** On a GB10 serving d3-ultra-NVFP4 at 0.95
+  requests a second, 90% one-question requests (266 tokens) and 10% 3.7K-token
+  states, `--layer-yield-tokens 1024` took the short requests' p50 from 1,783
+  to 440 ms and p90 from 4,007 to 2,769 ms, and the long requests' p50 from
+  4,192 to 6,131 ms. Short p99 stayed near 5.1 s: those requests arrive behind
+  a second long forward, which they may not overtake. Device time is unchanged.
 - **Set it above the size of the requests that should go first.** A batch of
   more tokens than the setting never runs inside a pause. The setting counts
   tokens, not time, so the same value holds on every device: a one-question
@@ -283,13 +289,14 @@ deployments do not take it yet, so a Router-managed runtime runs without it.
   batch that runs out of device memory beside a paused forward answers
   `overloaded` (HTTP 429), and that forward runs to its end without pausing again.
 - **Its own time.** The forward's `forward` phase (`Server-Timing`) and the
-  cost per token the scheduler learns exclude the work it ran while paused;
+  costs per token the scheduler and Decision 3.0's batch budget learn exclude
+  the work it ran while paused;
   that time counts as the request's `queue`. In a JSON answer's `meta`,
   `queue_ms` ends when the request reaches the scheduler and `compute_ms` runs
   from there to its answer, so it includes the work a paused forward ran.
   `vllm_srun_layer_yields` counts the pauses.
-- **Decision 3.0's state-once text forward pauses.** Other models and forwards
-  run as before.
+- **Decision 3.0's state-once forwards pause**, with or without images and
+  readouts. Other models and forwards run as before.
 - **CUDA only for now.** Any other device refuses a nonzero setting at
   startup until a run of its own passes.
 

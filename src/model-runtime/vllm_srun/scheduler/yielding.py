@@ -16,6 +16,7 @@ thread runs the forward.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 
@@ -23,7 +24,7 @@ from contextlib import AbstractContextManager, contextmanager
 # and answers whether it ran other work.
 Hook = Callable[[Callable[[], None] | None], bool]
 
-__all__ = ["active", "between_layers", "pauses", "suspended", "yielding"]
+__all__ = ["active", "between_layers", "paused", "suspended", "yielding"]
 
 _local = threading.local()
 
@@ -65,11 +66,24 @@ def between_layers(settle: Callable[[], None] | None = None) -> None:
     work it runs apart from them; None when nothing runs asynchronously.
     """
     hook = _hook()
-    if hook is not None and hook(settle):
-        _local.pauses = pauses() + 1
+    if hook is None:
+        return
+    settled = time.perf_counter()
+
+    def settled_then_timed() -> None:
+        nonlocal settled
+        if settle is not None:
+            settle()
+        settled = time.perf_counter()
+
+    if hook(settled_then_timed):
+        _local.paused = paused() + time.perf_counter() - settled
 
 
-def pauses() -> int:
-    """How many pauses on this thread ran other work: a forward whose count moved timed that work too."""
-    count: int = getattr(_local, "pauses", 0)
-    return count
+def paused() -> float:
+    """Seconds this thread's forwards spent running other work in their pauses.
+
+    A forward subtracts the change over its run from its time to get its own.
+    """
+    seconds: float = getattr(_local, "paused", 0.0)
+    return seconds

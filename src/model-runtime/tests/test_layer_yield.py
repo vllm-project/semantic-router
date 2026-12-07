@@ -410,13 +410,21 @@ def test_after_a_nested_out_of_memory_the_turns_other_batches_wait():
         scheduler.stop()
 
 
-def test_pauses_count_only_the_ones_that_ran_work():
-    ran = iter([False, True, False])
-    before = yielding.pauses()
-    with yielding.yielding(lambda settle: next(ran)):
-        for _ in range(3):
-            yielding.between_layers()
-    assert yielding.pauses() == before + 1
+def test_paused_counts_the_work_a_pause_ran_after_settling():
+    def hook(settle, ran):
+        settle()
+        if ran:
+            time.sleep(0.03)
+        return ran
+
+    before = yielding.paused()
+    with yielding.yielding(lambda settle: hook(settle, False)):
+        yielding.between_layers(lambda: time.sleep(0.03))
+    assert yielding.paused() == before
+    with yielding.yielding(lambda settle: hook(settle, True)):
+        # The settle is the forward's own layers, not the pause's work.
+        yielding.between_layers(lambda: time.sleep(0.2))
+    assert 0.03 <= yielding.paused() - before < 0.2
 
 
 def test_a_lane_batch_is_overtaken_up_to_its_own_jobs_expected_finish():
