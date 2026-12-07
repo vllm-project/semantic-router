@@ -474,6 +474,29 @@ def summarize_judged(
     return {"labels": by_label, "total": block(judged_rows)}
 
 
+def _recorded_inputs(
+    tasks_sha256: str, model: Any, params_sha256: str
+) -> dict[str, Any]:
+    """Inputs whose change makes a previously recorded answer unusable."""
+    return {
+        "schema": "recipe-lab-profile-inputs-v1",
+        "tasks_sha256": tasks_sha256,
+        "endpoint": model.endpoint,
+        "served_name": model.served_name,
+        "params_sha256": params_sha256,
+    }
+
+
+def _read_inputs(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return saved if isinstance(saved, dict) else None
+
+
 def run_profile(
     *,
     spec: ExperimentSpec,
@@ -528,6 +551,7 @@ def run_profile(
         + "\n",
         encoding="utf-8",
     )
+    params_hash = dataset_content_hash(params_path)
 
     models = {model.name: model for model in spec.models}
     aliases = [model.name for model in spec.models]
@@ -612,10 +636,32 @@ def run_profile(
             ]
             if force:
                 gen_argv.append("--force")
+            inputs = _recorded_inputs(tasks_hashes[split], model, params_hash)
+            marker_path = rdir / "inputs.json"
+            if records_path.is_file() and not force:
+                saved = _read_inputs(marker_path)
+                if saved != inputs:
+                    raise ContractError(
+                        f"profile {alias} on {split}: {records_path} was produced "
+                        "from different inputs (tasks, endpoint, served name or "
+                        "generation params changed); re-run with --force to "
+                        "discard the stale records instead of resuming them"
+                    )
+            if force and marker_path.is_file():
+                # The forced run replaces records.jsonl. Drop the old marker
+                # first: an interrupted rerun must not leave one input set's
+                # partial records certified by another input set's marker.
+                marker_path.unlink()
             _run(
                 gen_argv,
                 timeout_s=timeout_s,
                 what=f"multi_benchmark_eval for {alias} on {split}",
+            )
+            # The records now belong to exactly these inputs, so a later
+            # resume can verify them before skipping completed task_ids.
+            marker_path.write_text(
+                json.dumps(inputs, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                encoding="utf-8",
             )
             judge_argv = [
                 str(python_bin),

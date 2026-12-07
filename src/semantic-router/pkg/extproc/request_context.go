@@ -77,6 +77,10 @@ type RequestContext struct {
 	// protocolDiagnosticsReported counts the ProtocolDiagnostics an
 	// x-vsr-warnings header already carried, which metrics counted.
 	protocolDiagnosticsReported int
+	// protectionReleaseWarnings are refused protection releases. They ride in
+	// x-vsr-warnings after ProtocolDiagnostics but are not translation losses,
+	// so llm_translation_lossy_total does not count them.
+	protectionReleaseWarnings llmprotocol.Diagnostics
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
@@ -122,6 +126,8 @@ type RequestContext struct {
 	RequestCost                  float64
 	RequestCostCurrency          string
 	RequestCostPriced            bool
+	// RequestCostSource is where RequestCost came from: billed or priced.
+	RequestCostSource string
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -335,6 +341,12 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
+	// toolTurnHold is the decision and model a tool-loop continuation reuses
+	// instead of evaluating signals (hold_decision_on_tool_turns).
+	toolTurnHold *toolTurnHold
+	// retentionMoves are where the retention.move decisions the request can
+	// take route it, by decision name.
+	retentionMoves map[string]retentionMove
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool

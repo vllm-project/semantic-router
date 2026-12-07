@@ -269,3 +269,27 @@ func TestRoutingInputDrivesCacheMemoryAndReplay(t *testing.T) {
 		t.Fatalf("without routing_input the replay prompt = %q", got)
 	}
 }
+
+// OpenClaw puts a timestamp before every user message and ends every turn
+// with a runtime-context message. With the skip pattern and a strip pattern
+// for the timestamp, the turn-relation and feedback questions read the
+// user's words: the current turn and the turns before it.
+func TestRoutingInputNormalizesOpenClawTurnsForTheDecisionModel(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{RouterOptions: config.RouterOptions{RoutingInput: config.RoutingInputConfig{
+		SkipUserMessagesMatching: []string{`(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$`},
+		StripMatching:            []string{`^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*`},
+	}}}}
+	conversation := &llmprotocol.Request{Messages: []llmprotocol.Message{
+		neutralTextMessage(llmprotocol.RoleUser, "[Mon 2026-11-30 09:15 GMT+1] Summarize the supplier contracts."),
+		neutralTextMessage(llmprotocol.RoleUser, routingInputContext),
+		neutralTextMessage(llmprotocol.RoleAssistant, "Here is the summary."),
+		neutralTextMessage(llmprotocol.RoleUser, "[Mon 2026-11-30 09:17 GMT+1] That is wrong, the dates are off."),
+		neutralTextMessage(llmprotocol.RoleUser, routingInputContext),
+	}}
+	routed := router.prepareSignalEvaluationInput(extractSignalConversationHistoryWith(conversation, router.routingInputSelector()))
+	if routed.currentUserText != "That is wrong, the dates are off." ||
+		!slices.Equal(routed.priorUserMessages, []string{"Summarize the supplier contracts."}) ||
+		!routed.hasAssistantReply || routed.conversationFacts.UserMessageCount != 2 {
+		t.Fatalf("OpenClaw turns routed as %+v", routed)
+	}
+}

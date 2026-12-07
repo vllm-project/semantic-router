@@ -11,6 +11,18 @@ from pathlib import Path
 
 import yaml
 
+# A default output budget must leave usable room for the prompt in the same
+# context window: ``context - 1`` leaves exactly one token for input, so a
+# request without an explicit ``max_tokens`` fails the Router context check.
+_INPUT_HEADROOM_TOKENS = 1024
+
+
+def _output_ceiling(card):
+    """Largest default output that still leaves prompt headroom in the window."""
+    context = card["context_window_size"]
+    headroom = min(_INPUT_HEADROOM_TOKENS, max(context // 2, 1))
+    return min(card["max_output_tokens"], max(context - headroom, 1))
+
 
 def _hash(path):
     digest = hashlib.sha256()
@@ -181,10 +193,7 @@ def specialize(
                 if "default_max_tokens" in params:
                     params["default_max_tokens"] = min(
                         params["default_max_tokens"],
-                        *(
-                            min(c["max_output_tokens"], c["context_window_size"] - 1)
-                            for c in cards
-                        ),
+                        *(_output_ceiling(c) for c in cards),
                     )
     return result
 

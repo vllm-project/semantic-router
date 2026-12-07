@@ -12,6 +12,7 @@ var retentionFieldTypes = map[string]string{
 	"ttl_turns":               "int",
 	"keep_current_model":      "bool",
 	"prefer_prefix_retention": "bool",
+	"move":                    "string",
 }
 
 type retentionFieldDiagnostic struct {
@@ -43,6 +44,8 @@ func rawToRetentionDecl(r *rawRetentionDecl) *RetentionDecl {
 			decl.KeepCurrentModel = boolEntry(e)
 		case "prefer_prefix_retention":
 			decl.PreferPrefixRetention = boolEntry(e)
+		case "move":
+			decl.Move = stringEntry(e)
 		}
 	}
 	return decl
@@ -56,13 +59,24 @@ func boolEntry(e *FieldEntry) *bool {
 	return &b
 }
 
+// stringEntry is a field's string, quoted or bare.
+func stringEntry(e *FieldEntry) string {
+	switch {
+	case e.Value.Str != nil:
+		return unquote(*e.Value.Str)
+	case e.Value.BareStr != nil:
+		return *e.Value.BareStr
+	}
+	return ""
+}
+
 func (r *RetentionDecl) empty() bool {
-	return r.Drop == nil && r.TTLTurns == nil && r.KeepCurrentModel == nil && r.PreferPrefixRetention == nil
+	return r.Drop == nil && r.TTLTurns == nil && r.KeepCurrentModel == nil && r.PreferPrefixRetention == nil && r.Move == ""
 }
 
 // retentionErrors are a RETENTION block's hard errors: unknown or
-// wrong-typed fields, a negative ttl_turns, and drop with a positive
-// ttl_turns.
+// wrong-typed fields, a negative ttl_turns, drop with a positive
+// ttl_turns, an unknown move, and move with keep_current_model.
 func retentionErrors(r *RetentionDecl, context string) []retentionFieldDiagnostic {
 	issues := retentionRawFieldDiagnostics(r, context)
 	if r.TTLTurns != nil && *r.TTLTurns < 0 {
@@ -70,6 +84,14 @@ func retentionErrors(r *RetentionDecl, context string) []retentionFieldDiagnosti
 	}
 	if r.Drop != nil && *r.Drop && r.TTLTurns != nil && *r.TTLTurns > 0 {
 		issues = append(issues, retentionFieldDiagnostic{r.Pos, fmt.Sprintf("%s: drop=true conflicts with ttl_turns=%d. Use one or the other", context, *r.TTLTurns)})
+	}
+	switch r.Move {
+	case "", config.RetentionMoveUp, config.RetentionMoveDown, config.RetentionMoveKeep:
+	default:
+		issues = append(issues, retentionFieldDiagnostic{r.Pos, fmt.Sprintf("%s: move must be %s, %s or %s, got %q", context, config.RetentionMoveUp, config.RetentionMoveDown, config.RetentionMoveKeep, r.Move)})
+	}
+	if r.Move != "" && r.KeepCurrentModel != nil && *r.KeepCurrentModel {
+		issues = append(issues, retentionFieldDiagnostic{r.Pos, fmt.Sprintf("%s: keep_current_model and move both route from the model protection holds. Use move: %s", context, config.RetentionMoveKeep)})
 	}
 	return issues
 }
@@ -88,7 +110,7 @@ func (v *Validator) checkRouteRetention(r *RouteDecl) {
 	switch {
 	case retention.empty() && len(retention.RawFields) == 0:
 		v.addDiag(DiagWarning, retention.Pos,
-			fmt.Sprintf("%s: empty block has no effect. Set drop, ttl_turns, keep_current_model, or prefer_prefix_retention", context), nil)
+			fmt.Sprintf("%s: empty block has no effect. Set drop, ttl_turns, keep_current_model, prefer_prefix_retention, or move", context), nil)
 	case retention.TTLTurns != nil && *retention.TTLTurns == 0 && retention.Drop == nil:
 		v.addDiag(DiagWarning, retention.Pos,
 			fmt.Sprintf("%s: ttl_turns=0 without drop is likely a no-op. Add drop: true to evict, or remove ttl_turns", context), nil)
@@ -114,6 +136,7 @@ func (c *Compiler) compileRouteRetention(r *RouteDecl, decision *config.Decision
 		TTLTurns:              clonePtrInt(retention.TTLTurns),
 		KeepCurrentModel:      clonePtrBool(retention.KeepCurrentModel),
 		PreferPrefixRetention: clonePtrBool(retention.PreferPrefixRetention),
+		Move:                  retention.Move,
 	}
 }
 
@@ -127,7 +150,7 @@ func retentionRawFieldDiagnostics(r *RetentionDecl, context string) []retentionF
 		if !ok {
 			issues = append(issues, retentionFieldDiagnostic{
 				pos:     retentionFieldPosition(field, r.Pos),
-				message: fmt.Sprintf("%s: unknown field %q. Supported fields: drop, ttl_turns, keep_current_model, prefer_prefix_retention", context, field.Key),
+				message: fmt.Sprintf("%s: unknown field %q. Supported fields: drop, ttl_turns, keep_current_model, prefer_prefix_retention, move", context, field.Key),
 			})
 			continue
 		}
@@ -150,6 +173,8 @@ func retentionFieldHasType(field *FieldEntry, want string) bool {
 		return field.Value.Bool != nil
 	case "int":
 		return field.Value.Int != nil
+	case "string":
+		return field.Value.Str != nil || field.Value.BareStr != nil
 	default:
 		return false
 	}
@@ -205,6 +230,9 @@ func (d *decompiler) decompileRetention(retention *config.DecisionRetention) {
 	if retention.PreferPrefixRetention != nil {
 		lines = append(lines, fmt.Sprintf("    prefer_prefix_retention: %v", *retention.PreferPrefixRetention))
 	}
+	if retention.Move != "" {
+		lines = append(lines, fmt.Sprintf("    move: %q", retention.Move))
+	}
 	if len(lines) == 0 {
 		d.write("  RETENTION {}\n")
 		return
@@ -227,5 +255,6 @@ func retentionToDecl(retention *config.DecisionRetention) *RetentionDecl {
 		TTLTurns:              clonePtrInt(retention.TTLTurns),
 		KeepCurrentModel:      clonePtrBool(retention.KeepCurrentModel),
 		PreferPrefixRetention: clonePtrBool(retention.PreferPrefixRetention),
+		Move:                  retention.Move,
 	}
 }

@@ -20,6 +20,10 @@ to the fixture and an unmarked text answers the same way on every run.
                                   fails with max_length_exceeded
     __SYSTEMONE_UNAVAILABLE__     the call fails with 503
 
+/v1/systemone/text serves the same model behind a gateway that takes text
+states only: a request with a state that is not a string fails with
+invalid_request.
+
 A state's images carry markers in their PNG text chunks, which every question
 of the state reads with its text; the Router sends a request's images only to
 the questions whose rules read them (input.image).
@@ -70,8 +74,22 @@ async def systemone_models():
     }
 
 
+@router.get("/v1/systemone/text/models")
+async def text_systemone_models():
+    return await systemone_models()
+
+
 @router.post("/v1/systemone")
 async def systemone_decisions(request: Request):
+    return await decide(request, text_only=False)
+
+
+@router.post("/v1/systemone/text")
+async def text_systemone_decisions(request: Request):
+    return await decide(request, text_only=True)
+
+
+async def decide(request: Request, text_only: bool):
     try:
         body = await request.json()
     except ValueError:
@@ -85,6 +103,10 @@ async def systemone_decisions(request: Request):
         )
     if body.get("model", MODEL) != MODEL:
         return error(404, "model_not_found", f"this API serves {MODEL}")
+    if text_only and not all(
+        isinstance(entry["state"], str) for entry in entries.values()
+    ):
+        return error(400, "invalid_request", "this deployment takes text states only")
     if any(UNAVAILABLE_MARKER in as_text(entry["state"]) for entry in entries.values()):
         return error(503, "unavailable", "model unavailable")
     if "states" not in body:

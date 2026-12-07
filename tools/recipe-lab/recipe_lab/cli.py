@@ -2327,6 +2327,54 @@ def cmd_live_verdict(args: argparse.Namespace) -> int:
     return verdict_exit_code(result["verdict"])
 
 
+def _final_evidence_gate(result: dict) -> None:
+    """Y4: a final PASS needs the control comparisons the bundle cites.
+
+    The model_eval promotion verdict must carry both direct-model reference
+    arms, an evaluable same-share random mix and a mix cost below the
+    all-strong reference; a missing comparison downgrades PASS to
+    INCONCLUSIVE (the C9 bundle then refuses it) instead of claiming a win.
+    """
+    if result.get("driver") != "model_eval" or result.get("verdict") != "PASS":
+        return
+    reasons: list[str] = []
+    references = result.get("references")
+    references = references if isinstance(references, dict) else {}
+    for role in ("strong", "weak"):
+        entry = references.get(role)
+        if not isinstance(entry, dict) or entry.get("metric") is None:
+            reasons.append(
+                f"final verdict: direct-model control {role!r} is missing; "
+                "declare spec.references and measure both arms"
+            )
+    random_mix = result.get("random_mix")
+    random_mix = random_mix if isinstance(random_mix, dict) else {}
+    if not random_mix.get("evaluable"):
+        reasons.append("final verdict: the same-share random baseline is not evaluable")
+    else:
+        mix_accuracy = random_mix.get("expected_accuracy")
+        candidate_metric = (result.get("metrics") or {}).get("candidate")
+        if (
+            mix_accuracy is None
+            or candidate_metric is None
+            or not candidate_metric > mix_accuracy
+        ):
+            reasons.append(
+                "final verdict: no evidence that the candidate beats the "
+                "same-share random baseline"
+            )
+    strong = references.get("strong")
+    strong_cost = strong.get("cost_usd") if isinstance(strong, dict) else None
+    mix_cost = random_mix.get("expected_cost")
+    if strong_cost is None or mix_cost is None or not mix_cost < strong_cost:
+        reasons.append(
+            "final verdict: no evidence that the candidate costs less than all-strong"
+        )
+    if reasons:
+        result["verdict"] = "INCONCLUSIVE"
+        result["reasons"] = reasons + list(result.get("reasons") or [])
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     """Drive sr-bench end to end for one candidate (I).
 
@@ -2534,9 +2582,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 workload=workload,
                 candidate_management_endpoint=args.candidate_management_endpoint,
                 baseline_management_endpoint=args.baseline_management_endpoint,
+                force=args.force,
             )
         except (ContractError, RuntimeError) as exc:
             _fail(f"verify error: {exc}")
+
+    if args.final:
+        _final_evidence_gate(result)
 
     if args.ledger:
         preview = result.get("preview") or {}
