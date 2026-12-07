@@ -19,6 +19,9 @@ export interface RoutingEntrypointLike {
   review_model?: string
   memory_model?: string
   allow_lossy_translation?: string[]
+  protection?: {
+    identity?: { headers?: { session?: string; conversation?: string; agent?: string } }
+  }
   api?: 'chat' | 'systemone'
   model_names: string[]
   recipe: string

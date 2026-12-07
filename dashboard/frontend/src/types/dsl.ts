@@ -183,6 +183,9 @@ export interface ASTEntrypointDecl {
   reviewModel?: string
   memoryModel?: string
   allowLossyTranslation?: string[]
+  protection?: {
+    identity?: { headers: { session?: string; conversation?: string; agent?: string } }
+  }
   modelNames: string[]
   recipe: string
   pos: ASTPosition

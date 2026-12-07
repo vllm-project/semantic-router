@@ -129,11 +129,28 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
     )
     if reads:
         return RouterFinding(PROTECTION_NEED, snippet)
+    if OWN_IDENTITY in router:
+        return RouterFinding(
+            IDENTITY_NEED,
+            snippet + "\n" + _entrypoint_identity_snippet(router, headers),
+        )
     lines = "\n".join(f"            {k}: {v}" for k, v in headers.items())
     return RouterFinding(
         IDENTITY_NEED,
         snippet + "\n        identity:\n          headers:\n" + lines,
     )
+
+
+def _entrypoint_identity_snippet(router: dict, headers: dict[str, str]) -> str:
+    """The connected entrypoint's own protection identity: {} when the Router's
+    defaults read the harness's headers, else the headers themselves."""
+    names = ", ".join(router[OWN_IDENTITY])
+    snippet = f"entrypoints:\n  - model_names: [{names}]\n    protection:\n"
+    defaults = {**router, "learning": {"protection": {"identity": {}}}}
+    if _reads_identity(defaults, headers):
+        return snippet + "      identity: {}"
+    lines = "\n".join(f"          {k}: {v}" for k, v in headers.items())
+    return snippet + "      identity:\n        headers:\n" + lines
 
 
 def _adaptation_finding(learning: dict) -> RouterFinding | None:
@@ -152,6 +169,10 @@ def _adaptation_finding(learning: dict) -> RouterFinding | None:
 # connected entrypoint sets its own allow_lossy_translation: that entrypoint's
 # model_names, which the advice then names instead of global.router.
 OWN_LOSSES = "entrypoint_model_names"
+# The key check_router_config adds when the connected model is a Chat
+# entrypoint's: its model_names, which identity advice then names, since that
+# entrypoint's protection.identity replaces the global one for its requests.
+OWN_IDENTITY = "identity_entrypoint_model_names"
 
 
 def _lossy_snippet(router: dict, fields: list[str]) -> str:
@@ -333,6 +354,29 @@ def _own_losses(doc: dict, router: dict, model: str | None) -> dict:
                 "allow_lossy_translation": entrypoint["allow_lossy_translation"],
                 OWN_LOSSES: entrypoint["model_names"],
             }
+    return router
+
+
+def _own_identity(doc: dict, router: dict, model: str | None) -> dict:
+    """global.router as a request for model sees it: an entrypoint's own
+    protection.identity replaces the global identity for its requests, and {}
+    names no headers."""
+    for entrypoint in doc.get("entrypoints") or []:
+        if (
+            isinstance(entrypoint, dict)
+            and entrypoint.get("api") in (None, "", "chat")
+            and model in (entrypoint.get("model_names") or [])
+        ):
+            view = {**router, OWN_IDENTITY: entrypoint["model_names"]}
+            identity = (entrypoint.get("protection") or {}).get("identity")
+            if identity is not None:
+                learning = dict(router.get("learning") or {})
+                learning["protection"] = {
+                    **(learning.get("protection") or {}),
+                    "identity": identity,
+                }
+                view["learning"] = learning
+            return view
     return router
 
 
@@ -710,6 +754,7 @@ def check_router_config(
     for the models a request for model can reach (all of them when model is None
     or maps nowhere)."""
     router = _own_losses(doc, _get(doc, "global", "router") or {}, model)
+    router = _own_identity(doc, router, model)
     reachable = entrypoint_models(doc, model) if model else None
     reach = (lambda _: True) if reachable is None else set(reachable).__contains__
     findings = {"claude-code": _claude_findings, "pi": _pi_findings}

@@ -118,7 +118,8 @@ func harnessRunAgent(ctx *RequestContext, cfg config.RouterLearningProtectionCon
 
 // requestTraceRun is the run a request's spans join when its harness sent
 // no trace context: the session and agent its record is filed under, read
-// from the headers alone.
+// from the headers alone. It is chosen before the body names an entrypoint,
+// so it reads global protection identity, not an entrypoint's.
 func (r *OpenAIRouter) requestTraceRun(ctx *RequestContext) tracing.Run {
 	cfg := config.RouterLearningProtectionConfig{}
 	if r.Config != nil {

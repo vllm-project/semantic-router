@@ -496,6 +496,9 @@ export interface ConfigData {
     review_model?: string
     memory_model?: string
     allow_lossy_translation?: string[]
+    protection?: {
+      identity?: { headers?: { session?: string; conversation?: string; agent?: string } }
+    }
     model_names: string[]
     recipe: string
   }>

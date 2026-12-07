@@ -1729,6 +1729,15 @@ class RouterLearningIdentityConfig(BaseModel):
     headers: Optional[RouterLearningIdentityHeadersConfig] = None
 
 
+class EntrypointProtection(BaseModel):
+    """An entrypoint's protection override: identity, when set, replaces the
+    global identity, and an empty identity reads the harnesses' own headers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    identity: Optional[RouterLearningIdentityConfig] = None
+
+
 class RouterLearningProtectionTuningConfig(BaseModel):
     """Global Router Learning protection tuning."""
 
@@ -3120,6 +3129,8 @@ class Entrypoint(BaseModel):
     # Replaces global.router.allow_lossy_translation for this entrypoint; an
     # empty list accepts no loss. The Router validates the entries.
     allow_lossy_translation: Optional[List[str]] = None
+    # Overrides global.router.learning.protection for this entrypoint.
+    protection: Optional[EntrypointProtection] = None
 
     @field_validator("model_names", mode="before")
     @classmethod

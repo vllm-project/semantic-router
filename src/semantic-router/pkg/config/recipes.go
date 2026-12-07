@@ -82,6 +82,9 @@ type EntrypointMapping struct {
 	// AllowLossyTranslation, when set, replaces the global accepted losses for
 	// requests to this entrypoint. RouterConfig.AcceptedLosses reads it.
 	AllowLossyTranslation *[]string
+	// Protection, when set, overrides global protection settings for requests
+	// to this entrypoint. RouterConfig.ProtectionFor reads it.
+	Protection *EntrypointProtection
 }
 
 // RoutingDecisionRef identifies a decision inside its owning recipe. The

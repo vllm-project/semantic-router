@@ -26,7 +26,7 @@ func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.Sel
 		!r.Config.RouterLearning.Enabled || protectionMode(ctx) != config.DecisionAdaptationModeApply {
 		return nil
 	}
-	cfg := r.Config.RouterLearning.Protection
+	cfg := r.requestProtection(ctx)
 	if !cfg.EffectiveEnabled() {
 		return nil
 	}

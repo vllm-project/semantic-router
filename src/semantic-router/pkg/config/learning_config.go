@@ -94,6 +94,41 @@ type RouterLearningIdentityConfig struct {
 	Headers RouterLearningIdentityHeadersConfig `yaml:"headers,omitempty"`
 }
 
+// EntrypointProtection overrides protection settings for the requests to one
+// entrypoint.
+type EntrypointProtection struct {
+	// Identity, when set, replaces global protection identity as a whole. An
+	// empty identity names no headers, so protection reads the headers the
+	// supported harnesses send.
+	Identity *RouterLearningIdentityConfig `yaml:"identity,omitempty"`
+}
+
+// Clone copies an optional override, keeping an empty identity apart from an
+// unset one.
+func (p *EntrypointProtection) Clone() *EntrypointProtection {
+	if p == nil {
+		return nil
+	}
+	clone := EntrypointProtection{}
+	if p.Identity != nil {
+		identity := RouterLearningIdentityConfig{Headers: RouterLearningIdentityHeadersConfig{
+			Session:      cloneOptionalString(p.Identity.Headers.Session),
+			Conversation: cloneOptionalString(p.Identity.Headers.Conversation),
+			Agent:        cloneOptionalString(p.Identity.Headers.Agent),
+		}}
+		clone.Identity = &identity
+	}
+	return &clone
+}
+
+func cloneOptionalString(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	return &clone
+}
+
 // RouterLearningIdentityHeadersConfig is intentionally typed. The public
 // protection identity shape supports only the headers used by the protection
 // runtime; future identity needs should add typed fields instead of accepting

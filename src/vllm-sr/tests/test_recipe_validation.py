@@ -15,6 +15,7 @@ from cli.models import (
     DecisionAdaptationsConfig,
     Domain,
     Entrypoint,
+    EntrypointProtection,
     EvaluationRecord,
     KeywordSignal,
     Listener,
@@ -1115,6 +1116,28 @@ def test_entrypoint_allow_lossy_translation_contract(api, losses, message):
         assert not found
         dumped = config.model_dump(exclude_none=True)["entrypoints"][1]
         assert dumped.get("allow_lossy_translation") == losses
+
+
+@pytest.mark.parametrize(
+    "api, protection, message",
+    [
+        (None, {"identity": {}}, None),
+        (None, {"identity": {"headers": {"session": "x-gw-session"}}}, None),
+        ("systemone", {"identity": {}}, "keeps no protection state"),
+    ],
+)
+def test_entrypoint_protection_contract(api, protection, message):
+    config = recipe_config()
+    config.entrypoints[1].api = api
+    config.entrypoints[1].protection = EntrypointProtection.model_validate(protection)
+    errors = validate_user_config(config, log_summary=False)
+    found = [e for e in errors if e.field == "entrypoints[1].protection"]
+    if message:
+        assert any(message in error.message for error in found)
+    else:
+        assert not found
+        dumped = config.model_dump(exclude_none=True)["entrypoints"][1]
+        assert dumped["protection"] == protection
 
 
 def test_entrypoint_takes_reviews_and_memories_to_one_target():

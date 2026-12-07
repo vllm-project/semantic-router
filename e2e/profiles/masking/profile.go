@@ -69,6 +69,7 @@ func (p *Profile) GetTestCases() []string {
 		"masking-own-rules",
 		"masking-placeholder-collisions",
 		"agent-session-holds-model",
+		"agent-session-entrypoint-identity",
 	}
 }
 

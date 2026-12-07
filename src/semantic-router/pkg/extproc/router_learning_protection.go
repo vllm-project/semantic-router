@@ -433,7 +433,7 @@ func (r *OpenAIRouter) protectionConfig(
 		return config.RouterLearningProtectionConfig{}, false
 	}
 	learningCfg := r.Config.RouterLearning
-	cfg := learningCfg.Protection
+	cfg := r.requestProtection(ctx)
 	if ctx.VSRSelectedDecision != nil {
 		cfg.Tuning = ctx.VSRSelectedDecision.Adaptations.ApplyProtectionTuning(cfg.Tuning)
 	}

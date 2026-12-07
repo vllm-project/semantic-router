@@ -1,6 +1,7 @@
 package dsl
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -268,5 +269,65 @@ func TestEntrypointAllowLossyTranslationRoundTrip(t *testing.T) {
 				t.Fatalf("AST allowLossyTranslation = %v", ast)
 			}
 		})
+	}
+}
+
+func TestEntrypointProtectionRoundTrip(t *testing.T) {
+	gw := "x-gw-session"
+	for _, tc := range []struct {
+		name, line string
+		want       *config.RouterLearningIdentityConfig
+	}{
+		{"harness defaults", `protection: { identity: {} }`, &config.RouterLearningIdentityConfig{}},
+		{
+			"headers", `protection: { identity: { headers: { session: "x-gw-session" } } }`,
+			&config.RouterLearningIdentityConfig{Headers: config.RouterLearningIdentityHeadersConfig{Session: &gw}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := strings.Replace(scopedRoutingDSL, "recipe: \"alpha\"", "recipe: \"alpha\"\n  "+tc.line, 1)
+			cfg, errs := Compile(source)
+			if len(errs) > 0 {
+				t.Fatalf("compile: %v", errs)
+			}
+			alpha, _ := cfg.ResolveEntrypoint(config.ChatAPI, "router/alpha")
+			if alpha.Protection == nil || !reflect.DeepEqual(alpha.Protection.Identity, tc.want) {
+				t.Fatalf("compiled protection = %+v, want identity %+v", alpha.Protection, tc.want)
+			}
+			if beta, _ := cfg.ResolveEntrypoint(config.ChatAPI, "router/beta"); beta.Protection != nil {
+				t.Fatalf("an entrypoint without the field got %+v", beta.Protection)
+			}
+			text, err := Decompile(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, errs := Compile(text)
+			if len(errs) > 0 {
+				t.Fatalf("recompile: %v\n%s", errs, text)
+			}
+			if !reflect.DeepEqual(cfg.Entrypoints, next.Entrypoints) {
+				t.Fatalf("entrypoints changed: %+v => %+v\n%s", cfg.Entrypoints, next.Entrypoints, text)
+			}
+			prog, parseErrs := Parse(source)
+			if len(parseErrs) > 0 {
+				t.Fatalf("parse: %v", parseErrs)
+			}
+			if ast := ProgramToJSON(prog).Entrypoints[0].Protection; ast == nil || ast.Identity == nil {
+				t.Fatalf("AST protection = %+v", ast)
+			}
+		})
+	}
+}
+
+func TestEntrypointProtectionRejectsUnknownFields(t *testing.T) {
+	for line, want := range map[string]string{
+		`protection: { scope: "session" }`:                      `unknown field "scope"`,
+		`protection: { identity: { headers: { user: "x" } } }`:  `identity.headers: unknown field "user"`,
+		`protection: { identity: { headers: { session: 1 } } }`: `identity.headers.session must be a string`,
+	} {
+		source := strings.Replace(scopedRoutingDSL, "recipe: \"alpha\"", "recipe: \"alpha\"\n  "+line, 1)
+		if _, errs := Compile(source); len(errs) == 0 || !strings.Contains(fmt.Sprint(errs), want) {
+			t.Errorf("%s: errors %v, want %q", line, errs, want)
+		}
 	}
 }

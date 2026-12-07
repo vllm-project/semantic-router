@@ -365,6 +365,10 @@ entrypoints:
     allow_lossy_translation: [tools.defer_loading]
   - model_names: ["vllm-sr/exhaustive-privacy"]
     recipe: privacy-first
+    # Replaces global.router.learning.protection.identity for this
+    # entrypoint; {} reads the session and agent headers the harnesses send.
+    protection:
+      identity: {}
   - api: systemone
     model_names: ["vllm-sr/auto"]
     recipe: native-handwritten

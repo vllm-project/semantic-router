@@ -28,6 +28,9 @@ type CanonicalEntrypoint struct {
 	// for requests to this entrypoint. Unset, the global list applies; an
 	// empty list accepts no loss.
 	AllowLossyTranslation *[]string `yaml:"allow_lossy_translation,omitempty"`
+	// Protection overrides global.router.learning.protection for requests
+	// to this entrypoint. Unset, the global settings apply.
+	Protection *EntrypointProtection `yaml:"protection,omitempty"`
 }
 
 // CanonicalRecipe is a named routing profile: its signals, projections and
@@ -253,6 +256,7 @@ func normalizeCanonicalEntrypoints(cfg *RouterConfig, canonical *CanonicalConfig
 			MemoryModel: strings.TrimSpace(entrypoint.MemoryModel),
 
 			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
+			Protection:            entrypoint.Protection.Clone(),
 		})
 	}
 	view := *cfg
@@ -370,6 +374,7 @@ func canonicalEntrypointsFromRouterConfig(cfg *RouterConfig) []CanonicalEntrypoi
 			MemoryModel: strings.TrimSpace(entrypoint.MemoryModel),
 
 			AllowLossyTranslation: cloneStringListPtr(entrypoint.AllowLossyTranslation),
+			Protection:            entrypoint.Protection.Clone(),
 		})
 	}
 	return entrypoints

@@ -125,6 +125,17 @@ describe('manager load and save', () => {
     },
   )
 
+  it.each([[{ identity: {} }], [{ identity: { headers: { session: 'x-gw-session' } } }]])(
+    'retains the default entrypoint when it sets protection %j',
+    (protection) => {
+      const original = v05Config()
+      original.entrypoints![0].protection = protection
+      const view = projectCanonicalConfigForManager(original)
+      expect(view.entrypoints?.[0].protection).toEqual(protection)
+      expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
+    },
+  )
+
   it('saves the edited signals and decisions of the default recipe', () => {
     const view = projectCanonicalConfigForManager(v05Config())
     view.decisions![0].priority = 300

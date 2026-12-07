@@ -89,6 +89,9 @@ configured, because protection reads what they send:
 - **A configured header replaces the defaults** for its part: set
   `identity.headers.agent` to a header your harness does not send to hold its
   subagents on their parent's model.
+- **An entrypoint's own identity** replaces the global one for its requests:
+  `entrypoints[].protection.identity`, where `{}` reads the defaults above.
+  See [One gateway for Claude Code and Codex](../installation/agent-harness#one-gateway-for-claude-code-and-codex).
 
 Replay records the session and conversation protection reads, from the
 configured headers or the defaults above, when that identity is available.
