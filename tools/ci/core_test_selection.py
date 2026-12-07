@@ -24,6 +24,8 @@ INPUTS = {
         "pkg/k8s/configwriter",
     ),
     "config/config.yaml": ("cmd",),
+    # The gateway-parity greeting test reads this maintained recipe fixture.
+    "config/recipes/standalone-greetings/": ("internal/gatewayparity",),
     "website/": ("pkg/config", "pkg/apiserver", "pkg/catalog", "cmd", "pkg/extproc"),
     "dashboard/frontend/src/generated/": ("pkg/configschema",),
     "src/vllm-sr/cli/config_schema/": ("pkg/configschema",),
