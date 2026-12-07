@@ -248,18 +248,7 @@ ROUTE ai_route (description = "AI-related requests") {
   MODEL "qwen2.5:3b" (reasoning = false)
 
   ALGORITHM multi_factor {
-    # runtime_metrics optional: bind any registered Source (extensible).
-    # Built-in example: type "vllm_router", endpoint "http://fleet-observer:8000"
-    runtime_metrics: {
-      type: "YOUR_SOURCE",
-      endpoint: "http://fleet-observer:8000",
-      timeout_millis: 500,
-      refresh_millis: 1500,
-      on_error: "fail"
-    }
-    objective: { strategy: "utility", value_per_success: 0.01 }
-    estimates: { mode: "apply", timeout_ms: 2500 }
-    weights: { quality: 0.4, latency: 0.2, cost: 0.2, load: 0.2 }
+    weights: { quality: 0.6, cost: 0.4 }
   }
 
   PLUGIN replay
@@ -286,9 +275,7 @@ const ROUTE_SNIPPET = `ROUTE my_route (description = "Description") {
   MODEL "qwen2.5:3b" (reasoning = false)
 
   ALGORITHM multi_factor {
-    objective: { strategy: "utility", value_per_success: 0.01 }
-    estimates: { mode: "apply", timeout_ms: 2500 }
-    weights: { quality: 0.4, latency: 0.2, cost: 0.2, load: 0.2 }
+    weights: { quality: 0.6, cost: 0.4 }
   }
 }`
 

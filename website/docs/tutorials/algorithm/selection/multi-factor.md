@@ -47,9 +47,8 @@ latency alone, as [Latency-Aware Selection](./latency-aware) shows.
 
 ### Balanced
 
-The fragment default is Admit + `utility` (see Compose below). When strategy is
-omitted, or estimates are unavailable, selection uses `weighted`. That strategy
-min-max normalizes each available factor over the surviving pool and computes:
+The default `weighted` strategy min-max normalizes each available factor over
+the surviving pool and computes:
 
 $$
 S(m)=w_Q\hat Q(m)+w_T(1-\hat T(m))+w_C(1-\hat C(m))+w_L(1-\hat L(m))
@@ -234,10 +233,11 @@ multi_factor:
   on_no_candidates: fail
 ```
 
-This is the capacity-aware default in
-[`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml)
-when fleet pressure matters and you still want decision-model estimates on the
-survivors. Short prompts (`TokensNeeded < 512`) bypass Admit.
+Use this optional compose when fleet pressure matters and you still want
+decision-model estimates on Admit survivors. The fragment default remains
+`weighted` in
+[`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml).
+Short prompts (`TokensNeeded < 512`) bypass Admit.
 
 ### Utility only (decision-model estimates)
 

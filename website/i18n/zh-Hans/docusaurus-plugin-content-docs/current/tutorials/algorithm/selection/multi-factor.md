@@ -39,7 +39,7 @@ translation:
 
 ### 均衡
 
-片段默认是 Admit + `utility`（见下文组合）。未写 strategy、或估计不可用时，仍走 `weighted`。该策略对幸存池中每个可用因素做 min-max 归一化，并计算：
+默认的 `weighted` 策略对幸存池中每个可用因素做 min-max 归一化，并计算：
 
 $$
 S(m)=w_Q\hat Q(m)+w_T(1-\hat T(m))+w_C(1-\hat C(m))+w_L(1-\hat L(m))
@@ -264,7 +264,7 @@ multi_factor:
   on_no_candidates: fail
 ```
 
-这是有机队压力、仍希望在幸存者上使用决策模型估计时的容量感知默认，见
+有机队压力、仍希望在 Admit 幸存者上使用决策模型估计时，可采用该可选组合。片段默认仍是 `weighted`，见
 [`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml)。
 短请求（Demand &lt; 512）会绕过 Admit。
 
