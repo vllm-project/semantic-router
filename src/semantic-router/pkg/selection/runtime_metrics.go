@@ -39,7 +39,7 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 		}
 		// Fail closed for routing: a plain error would be swallowed upstream as
 		// "use the decision's first candidate" without admission.
-		return nil, nil, "", fmt.Errorf("%w: runtime metrics unavailable: %v", ErrNoEligibleCandidates, err)
+		return nil, nil, "", fmt.Errorf("%w: runtime metrics unavailable: %w", ErrNoEligibleCandidates, err)
 	}
 	if snapshot.ObservedAt.IsZero() || snapshot.ObservedAt.After(time.Now()) {
 		return nil, nil, "", fmt.Errorf("%w: invalid runtime metrics observation time", ErrNoEligibleCandidates)
