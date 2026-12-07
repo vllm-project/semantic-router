@@ -273,11 +273,23 @@ func TestReconcileContinuesPastForeignHPAAndSchedulesRetry(t *testing.T) {
 		Build()
 	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
 
-	result, err := r.Reconcile(context.Background(), reconcile.Request{
+	request := reconcile.Request{
 		NamespacedName: types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace},
-	})
+	}
+
+	// The first pass only initializes the Progressing status and requeues
+	// immediately; the resources are reconciled on the next pass.
+	first, err := r.Reconcile(context.Background(), request)
 	if err != nil {
-		t.Fatalf("Reconcile() failed: %v", err)
+		t.Fatalf("first Reconcile() failed: %v", err)
+	}
+	if !first.Requeue {
+		t.Fatalf("first Reconcile() = %+v, want an immediate requeue to initialize status", first)
+	}
+
+	result, err := r.Reconcile(context.Background(), request)
+	if err != nil {
+		t.Fatalf("second Reconcile() failed: %v", err)
 	}
 	if result.RequeueAfter != foreignHPARetryDelay {
 		t.Fatalf("RequeueAfter = %v, want %v", result.RequeueAfter, foreignHPARetryDelay)

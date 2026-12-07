@@ -205,10 +205,10 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 		return 0, err
 	}
 
-	gatewayMode, err := reconcileGatewayIntegration(ctx, r.Client, semanticrouter)
-	if err != nil {
-		logger.Error(err, "Gateway integration failed")
-		return 0, err
+	gatewayMode, progressErr := reconcileGatewayIntegration(ctx, r.Client, semanticrouter)
+	if progressErr != nil {
+		logger.Error(progressErr, "Gateway integration failed")
+		return 0, progressErr
 	}
 	semanticrouter.Status.GatewayMode = gatewayMode
 	logger.Info("Gateway mode determined", "mode", gatewayMode)
