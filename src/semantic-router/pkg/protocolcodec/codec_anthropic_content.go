@@ -651,8 +651,13 @@ func encodeAnthropicBaseRequest(request llmprotocol.Request) (anthropicRequestWi
 		}
 		wire.Thinking = &anthropicThinkingWire{Type: "enabled", BudgetTokens: llmprotocol.Int64(*request.ReasoningBudgetTokens), Display: request.ReasoningDisplay}
 	default:
-		if request.ReasoningBudgetTokens != nil {
-			wire.Thinking = &anthropicThinkingWire{Type: "enabled", BudgetTokens: llmprotocol.Int64(*request.ReasoningBudgetTokens)}
+		switch {
+		case request.ReasoningBudgetTokens != nil:
+			wire.Thinking = &anthropicThinkingWire{Type: "enabled", BudgetTokens: llmprotocol.Int64(*request.ReasoningBudgetTokens), Display: request.ReasoningDisplay}
+		case request.ReasoningDisplay != "":
+			// A display from a protocol without a reasoning switch leaves how
+			// much to think to the model.
+			wire.Thinking = &anthropicThinkingWire{Type: "adaptive", Display: request.ReasoningDisplay}
 		}
 	}
 	if userID := request.EndUserID; userID != "" {

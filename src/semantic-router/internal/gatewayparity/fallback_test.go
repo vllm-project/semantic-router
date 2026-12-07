@@ -308,6 +308,61 @@ func TestNativeFallbackDeadlineCoversProviderRetries(t *testing.T) {
 	}
 }
 
+func TestNativeFallbackDispatchesBeforePrimaryErrorBodyFinishes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prefix string
+	}{
+		{"headers only", ""},
+		{"partial error body", `{"error":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configYAML := strings.NewReplacer(
+				"    - name: primary-model\n", "    - name: primary-model\n      reliability:\n        first_byte_timeout: 5s\n",
+				"      max_attempts: 3\n", "      max_attempts: 2\n      total_timeout: 1s\n      per_attempt_timeout: 500ms\n",
+			).Replace(fallbackConfig)
+			backupStarted := make(chan struct{})
+			primary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, tc.prefix)
+				w.(http.Flusher).Flush()
+				select {
+				case <-backupStarted:
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+			})
+			secondary := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				close(backupStarted)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, `data: {"id":"chatcmpl-backup","object":"chat.completion.chunk","created":1,"model":"fallback-model","choices":[{"index":0,"delta":{"role":"assistant","content":"from backup"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+			})
+			frontend := gatewayOver(t, configYAML, map[string]http.Handler{"PRIMARY": primary, "SECONDARY": secondary}, true)
+			payload := strings.Replace(fallbackRequest, "{", `{"stream":true,`, 1)
+			resp, err := frontend.Client().Post(frontend.URL+"/v1/chat/completions", "application/json", strings.NewReader(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "from backup") || !strings.Contains(string(body), "data: [DONE]") {
+				t.Fatalf("status=%d body=%q err=%v, want the backup stream", resp.StatusCode, body, err)
+			}
+		})
+	}
+}
+
+func TestNativeFallbackPreservesPrimaryBodyWhenNoRetryIsSent(t *testing.T) {
+	configYAML := strings.Replace(fallbackConfig, "max_attempts: 3", "max_attempts: 1", 1)
+	primary := &scriptedBackend{status: http.StatusServiceUnavailable, body: openAIError("primary diagnostic")}
+	secondary := &scriptedBackend{status: http.StatusOK, body: chatCompletion("unused")}
+	got := postChat(t, gatewayOver(t, configYAML, map[string]http.Handler{"PRIMARY": primary, "SECONDARY": secondary}, true))
+	if got.status != http.StatusServiceUnavailable || !strings.Contains(got.body, "primary diagnostic") || secondary.hits.Load() != 0 {
+		t.Fatalf("response = %s after %d backup calls, want the primary error", got, secondary.hits.Load())
+	}
+}
+
 func TestNativeFallbackDeadlineBoundsFailedCandidateBody(t *testing.T) {
 	for _, tc := range []struct {
 		name                        string
