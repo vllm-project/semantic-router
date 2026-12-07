@@ -128,6 +128,11 @@ func (r *OpenAIRouter) modelSelectorForRequest(ctx *RequestContext) *selection.R
 
 func (r *OpenAIRouter) newDecisionMultiFactorSelector(decisionCfg *config.MultiFactorSelectionConfig) selection.Selector {
 	selectorCfg := buildMultiFactorSelectionConfig(decisionCfg)
+	if r != nil && decisionCfg != nil && decisionCfg.RuntimeMetrics != nil {
+		selectorCfg.RuntimeMetrics = r.runtimeMetricsSource(*decisionCfg.RuntimeMetrics)
+		selectorCfg.RuntimeMetricsOnError = decisionCfg.RuntimeMetrics.OnError
+		selectorCfg.RuntimeModelIDs = decisionCfg.RuntimeMetrics.ModelIDs
+	}
 	if r != nil && r.Config != nil && decisionCfg != nil && decisionCfg.Estimates != nil {
 		selectorCfg.Estimates = r.multiFactorEstimates(*decisionCfg.Estimates)
 	}
