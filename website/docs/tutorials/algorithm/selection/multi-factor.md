@@ -170,38 +170,77 @@ window means are not TTFT/TPOT percentiles; existing Programs' forecasts are
 not forecasts for a new request. Program/session/request identities are omitted
 from these analysis projections.
 
-Four opt-in weights score the adapter's capacity evidence. They default to 0,
-so omitting them keeps the original ranking:
+Capacity evidence feeds **Validity → Admit → Rank**, not the weighted score.
+`weights.kv_pressure`, `headroom`, `queue`, and `cache_affinity` remain accepted
+for config compatibility and are ignored by scoring.
 
-```yaml
-weights:
-  load: 0.4
-  kv_pressure: 0.3   # highest fresh-rank KV usage; squared, so near-full dominates
-  headroom: 0.2      # tightest fresh-rank estimated token headroom (higher is better)
-  queue: 0.1         # deepest fresh-rank router plus backend queue
-  cache_affinity: 0  # pool-wide cached-prompt mean; not request-specific affinity
-```
-
-The adapter reduces ranks to the worst fresh rank and never sums them. A rank
-whose backend observation is stale contributes nothing, and a missing value is
-unavailable rather than zero. A pressure factor scores only when every
-surviving candidate has that observation, so an unobserved model cannot win by
-lacking a measurement. `cache_affinity` needs at least three rolling samples per
-rank and describes the pool, not the incoming request.
+1. **Validity** keeps only models with healthy regular replicas in the fleet
+   snapshot.
+2. **Admit** refuses infeasible pools for large requests
+   (`InputTokens + ExpectedOutputTokens >= 512`) when fresh KV is near-full
+   (`>= 0.75`), headroom is below demand, or the queue is a decision-grade
+   hotspot. Short requests stay on the workers/load path.
+3. **Rank** compares Admit survivors with `weighted`, `lexicographic`, or
+   `utility` (and optional candidate `estimates`).
 
 Program forecasts, rolling latency means and per-Program state stay
-**analysis-only**: they describe existing Programs, not the new request, so
-selection does not rank models by them. `bench/runtime_metrics` collects them
-for controlled experiments. Collecting a field does not establish a
-performance improvement; each factor needs its own ablation.
+**analysis-only**: they describe existing Programs, not the new request.
+`bench/runtime_metrics` can still collect them for controlled experiments.
+Collecting a field does not establish a performance improvement.
 
 The selector depends on the `runtimemetrics.Source` interface and its normalized
 `Model` and `Pressure`. Backend JSON decoding, authentication, freshness and
 caching live in the adapter package (`runtimemetrics/vllmrouter`), which
-registers itself under `runtime_metrics.type`. Adding another backend means
-adding another adapter package, not changing the scoring policy. Metrics
-describe an observation, not a reservation: concurrent selectors can make the
-same choice, and replica admission remains the backend router's responsibility.
+registers itself under `runtime_metrics.type`. Metrics describe an observation,
+not a reservation: concurrent selectors can make the same choice, and replica
+admission remains the backend router's responsibility.
+
+### Compose Admit with estimates / utility
+
+`runtime_metrics` and `estimates` compose on the same `multi_factor` decision:
+Admit filters first; `estimates.apply` + `objective.strategy: utility` then
+ranks the survivors.
+
+```yaml
+multi_factor:
+  runtime_metrics:
+    type: vllm_router
+    endpoint: http://router-gateway:8000
+    timeout_millis: 500
+    refresh_millis: 1500
+    on_error: fail
+    scheduling_endpoints:
+      Qwen2.5-7B-Instruct: http://economy-scheduler:8100
+      Qwen2.5-32B-Instruct: http://reasoning-scheduler:8200
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
+
+**Lab result (local multi-model fleet).** On a full-blood vllm-router +
+vllm-sr stack (`enable-igw` + `cache_aware` + program-scheduling owners), with
+vLLM **0.11.0**, two replicas each of Qwen2.5-32B / Qwen2.5-7B /
+Llama3.1-8B, fat prompts (`prompt_tokens` ≈ 1325, `max_tokens=768` so Admit's
+512-token gate applies), 12 pressure clients on 32B, and **60 requests per
+arm** (math/code/chat, concurrency 8):
+
+| Arm | ok | p50 (s) | p95 (s) | mean (s) | 32B / 7B / Llama |
+| --- | --- | --- | --- | --- | --- |
+| Admit + utility | 60/60 | **9.66** | **30.04** | **13.08** | 20 / 40 / 0 |
+| Admit + estimates.observe | 60/60 | 10.37 | 30.22 | 13.85 | 20 / 40 / 0 |
+| Admit + weighted | 60/60 | 9.77 | 30.54 | 13.37 | 20 / 40 / 0 |
+| weighted only | 60/60 | 12.50 | 32.06 | 15.32 | 23 / 25 / 12 |
+| utility only (no Admit) | 60/60 | 10.82 | 35.67 | 15.96 | 20 / 33 / 7 |
+
+**Admit + utility** was best on p50/p95/mean under this load. Admit family arms
+sent fewer requests to the pressurized 32B pool than plain weighted. Utility
+without Admit was worst on p95. Short prompts (`TokensNeeded < 512`) bypass
+Admit and make ablations look identical—use large demand when measuring
+capacity-aware routing.
 
 ### Accuracy-first
 

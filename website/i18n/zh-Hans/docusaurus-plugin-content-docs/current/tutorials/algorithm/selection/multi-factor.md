@@ -236,6 +236,29 @@ multi_factor:
 
 **Utility** 选择 `value_per_success * success_probability - estimated_cost` 最高的候选，这是 CONCUR 在准确率和成本之间权衡的规则。它比较原始值，因此一个候选的 utility 与池中还有哪些候选无关。没有应用估计时，utility 目标像 `weighted` 一样按 `weights` 比较。缓存亲和性不作用于它。
 
+### 与 Admit（runtime_metrics）组合
+
+`runtime_metrics` 与 `estimates` 可在同一 `multi_factor` 决策中组合：先 Validity→Admit 过滤健康且容量可行的池，再对幸存者做 `estimates.apply` + `utility` 排序。`weights.kv_pressure` / `headroom` / `queue` / `cache_affinity` 仅为兼容保留，不再参与打分。
+
+```yaml
+multi_factor:
+  runtime_metrics:
+    type: vllm_router
+    endpoint: http://router-gateway:8000
+    timeout_millis: 500
+    refresh_millis: 1500
+    on_error: fail
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
+
+本地满血机队实验（vLLM 0.11.0；32B/7B/Llama 各 2 副本；胖请求约 1325 prompt tokens、`max_tokens=768`；每臂 60 请求）中，**Admit + utility** 的 p50/p95/mean 最好；无 Admit 的纯 utility p95 最差；短请求（Demand &lt; 512）会绕过 Admit，消融结果会看起来一样。
+
 **估计成本上限**在目标运行前移除 `estimated_cost` 超过上限的候选。配合第一优先级为质量的字典序目标，它会在预算内选出最可能答对的候选。没有候选满足上限时按 `on_no_candidates` 处理：`cheapest` 选估计成本最低的候选，它仍可能超过上限，所以绝不能超出上限的决策应设置 `fail`。
 
 **回退。** 估计值和目录值绝不会在同一个池中混用。只要 SLO 上限内有任何候选缺少可用估计，或者在 utility 或上限场景下缺少估计成本（没有费率的模型），决策就完全按不用估计时的方式选择。此时估计成本上限不生效，`max_cost_per_1m` 仍然生效。
