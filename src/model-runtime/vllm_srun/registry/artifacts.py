@@ -41,12 +41,25 @@ _COUNTS_LOCK = threading.Lock()
 
 
 def use_digest_cache(directory: str | None) -> Path | None:
-    """Reuse a file's verified digest from ``directory`` while its stat is unchanged; None hashes every file."""
+    """Reuse a file's verified digest from ``directory`` while its stat is unchanged; None hashes every file.
+
+    A directory that cannot be created, or that another user can write, is not
+    used: the runtime warns and hashes every file.
+    """
     _DIGESTS.clear()
     if not directory:
         return None
     path = Path(directory).expanduser().resolve()
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        unsafe = _writable_by_others(path.stat())
+    except OSError as exc:
+        unsafe = str(exc)
+    if unsafe:
+        log.warning(
+            "not using the digest cache %s: %s; every file is hashed", path, unsafe
+        )
+        return None
     _DIGESTS["directory"] = path
     return path
 
@@ -64,10 +77,7 @@ def sha256_file(path: Path) -> str:
     resolved = Path(path).resolve()
     before = _identity(resolved)
     record = directory / f"{hashlib.sha256(os.fsencode(resolved)).hexdigest()}.json"
-    try:
-        entry = json.loads(record.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        entry = None
+    entry = _read_record(record)
     known = entry.get("sha256") if isinstance(entry, dict) else None
     if (
         isinstance(known, str)
@@ -101,6 +111,30 @@ def _identity(path: Path) -> list[int]:
 def _count(name: str) -> None:
     with _COUNTS_LOCK:
         _COUNTS[name] += 1
+
+
+def _writable_by_others(stat: os.stat_result) -> str | None:
+    """Why another user could write a cache entry with this stat, or None; Windows is not checked."""
+    if not hasattr(os, "geteuid"):
+        return None
+    if stat.st_uid != os.geteuid():
+        return "it is owned by another user"
+    if stat.st_mode & 0o022:
+        return "other users can write it"
+    return None
+
+
+def _read_record(record: Path) -> Any:
+    """The record's JSON; None when it is missing, malformed or another user could have written it."""
+    try:
+        with record.open(encoding="utf-8") as stream:
+            unsafe = _writable_by_others(os.fstat(stream.fileno()))
+            if unsafe:
+                log.warning("ignoring the digest record %s: %s", record, unsafe)
+                return None
+            return json.load(stream)
+    except (OSError, ValueError):
+        return None
 
 
 def _record(record: Path, entry: dict[str, Any]) -> None:

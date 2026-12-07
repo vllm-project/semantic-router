@@ -16,6 +16,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.errors import PackageError
 from vllm_srun.plugins import registry
 from vllm_srun.plugins.base import PackageRef, RegistryOptions
@@ -26,11 +27,21 @@ from vllm_srun.registry.artifacts import (
     sha256_files,
     use_digest_cache,
 )
+from vllm_srun.runtime import Runtime
 from vllm_srun.testing.fixtures import write_fixture
 
 from .conftest import start_runtime
 
 pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
+posix = pytest.mark.skipif(
+    not hasattr(os, "geteuid"), reason="Windows files have no POSIX owner and mode"
+)
+# Cache entries another user could write: (mode, how far the owner is from us, why).
+UNSAFE = {
+    "group-writable": (0o770, 0, "other users can write it"),
+    "others-writable": (0o702, 0, "other users can write it"),
+    "another-owner": (0o700, 1, "it is owned by another user"),
+}
 
 
 @pytest.fixture(autouse=True)
@@ -203,6 +214,58 @@ def test_a_cache_that_cannot_be_written_warns_once_and_still_hashes(
     ]
 
 
+@pytest.mark.parametrize("where", ["a-file", "under-a-file"])
+def test_a_cache_directory_that_cannot_be_created_is_not_used(tmp_path, caplog, where):
+    blocker = tmp_path / "blocker"
+    blocker.write_bytes(b"")
+    directory = blocker if where == "a-file" else blocker / "digests"
+    with caplog.at_level(logging.WARNING, logger="vllm_srun"):
+        assert use_digest_cache(str(directory)) is None
+    (message,) = [r.getMessage() for r in caplog.records]
+    assert message.startswith(f"not using the digest cache {directory.resolve()}: ")
+    assert message.endswith("; every file is hashed")
+    path = tmp_path / "weights.bin"
+    path.write_bytes(b"weights")
+    for _ in range(2):
+        assert counted(partial(sha256_file, path)) == (digest(path), 1, 0)
+
+
+@posix
+@pytest.mark.parametrize(("mode", "shift", "reason"), UNSAFE.values(), ids=UNSAFE)
+def test_a_cache_directory_other_users_can_write_is_not_used(
+    tmp_path, monkeypatch, caplog, mode, shift, reason
+):
+    directory = tmp_path / "digests"
+    directory.mkdir()
+    directory.chmod(mode)
+    owner = directory.stat().st_uid
+    monkeypatch.setattr(os, "geteuid", lambda: owner + shift)
+    with caplog.at_level(logging.WARNING, logger="vllm_srun"):
+        assert use_digest_cache(str(directory)) is None
+    assert [r.getMessage() for r in caplog.records] == [
+        f"not using the digest cache {directory.resolve()}: {reason}; every file is hashed"
+    ]
+
+
+@posix
+@pytest.mark.parametrize(("mode", "shift", "reason"), UNSAFE.values(), ids=UNSAFE)
+def test_a_record_other_users_can_write_is_not_reused(
+    cache, tmp_path, monkeypatch, caplog, mode, shift, reason
+):
+    path = tmp_path / "weights.bin"
+    path.write_bytes(b"weights")
+    sha256_file(path)
+    (stored,) = cache.iterdir()
+    stored.chmod(mode)
+    owner = stored.stat().st_uid
+    monkeypatch.setattr(os, "geteuid", lambda: owner + shift)
+    with caplog.at_level(logging.WARNING, logger="vllm_srun"):
+        assert counted(partial(sha256_file, path)) == (digest(path), 1, 0)
+    assert [r.getMessage() for r in caplog.records] == [
+        f"ignoring the digest record {stored}: {reason}"
+    ]
+
+
 def family_fixtures() -> list:
     """Every installed family's fixture variants; a family without a writer is a named skip."""
     params = []
@@ -272,3 +335,23 @@ def test_the_runtime_logs_each_verification(tmp_path, monkeypatch, caplog):
     hashed = int(first.split("(")[1].split()[0])
     assert hashed > 0 and first.endswith(f"({hashed} files hashed, 0 digests reused)")
     assert second.endswith(f"(0 files hashed, {hashed} digests reused)")
+
+
+def test_a_cache_that_cannot_be_used_does_not_stop_a_background_load(tmp_path, caplog):
+    root = write_fixture(tmp_path / "package", family="vela3_pico")
+    blocker = tmp_path / "digests"
+    blocker.write_bytes(b"")
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(root), device="cpu"),),
+            digest_cache=str(blocker),
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="vllm_srun"):
+        runtime.start(background=True)
+        runtime.wait(timeout=60)
+    try:
+        assert runtime.health.ready
+    finally:
+        runtime.stop()
+    assert f"not using the digest cache {blocker.resolve()}: " in caplog.text
