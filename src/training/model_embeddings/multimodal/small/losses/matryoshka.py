@@ -2,12 +2,27 @@
 
 import logging
 from collections.abc import Callable
+from operator import itemgetter
 
 import torch
 from torch import nn
 from torch.nn import functional
 
 logger = logging.getLogger(__name__)
+
+
+def _sort_weighted_schedule(
+    schedule: list[int],
+    weights: list[float] | None,
+    *,
+    weight_name: str,
+) -> tuple[list[int], list[float] | None]:
+    if weights is None:
+        return sorted(schedule), None
+    if len(weights) != len(schedule):
+        raise ValueError(f"{weight_name} must have one weight per schedule entry")
+    pairs = sorted(zip(schedule, weights, strict=True), key=itemgetter(0))
+    return [entry for entry, _ in pairs], [weight for _, weight in pairs]
 
 
 class MatryoshkaLoss(nn.Module):
@@ -28,12 +43,14 @@ class MatryoshkaLoss(nn.Module):
         Args:
             dim_schedule: List of dimensions to train [64, 128, 256, 512, 1024]
             base_loss_fn: Base contrastive loss function
-            dim_weights: Weights for each dimension (default: equal)
+            dim_weights: Weights in dim_schedule input order (default: equal)
             temperature: Temperature for default InfoNCE loss
         """
         super().__init__()
 
-        self.dim_schedule = sorted(dim_schedule)
+        self.dim_schedule, dim_weights = _sort_weighted_schedule(
+            dim_schedule, dim_weights, weight_name="dim_weights"
+        )
         self.temperature = temperature
 
         if base_loss_fn is None:
@@ -44,7 +61,6 @@ class MatryoshkaLoss(nn.Module):
         if dim_weights is None:
             self.dim_weights = [1.0] * len(dim_schedule)
         else:
-            assert len(dim_weights) == len(dim_schedule)
             self.dim_weights = dim_weights
 
     def _infonce_loss(
@@ -122,13 +138,19 @@ class TwoDMSELoss(nn.Module):
             temperature: Contrastive loss temperature
             kl_weight: Weight for KL divergence alignment
             contrastive_weight: Weight for contrastive loss
-            layer_weights: Per-layer weights (deeper layers weighted more)
-            dim_weights: Per-dimension weights
+            layer_weights: Weights in layer_schedule input order. Defaults favor
+                deeper layers.
+            dim_weights: Weights in dim_schedule input order. Defaults favor
+                larger dimensions.
         """
         super().__init__()
 
-        self.layer_schedule = sorted(layer_schedule)
-        self.dim_schedule = sorted(dim_schedule)
+        self.layer_schedule, layer_weights = _sort_weighted_schedule(
+            layer_schedule, layer_weights, weight_name="layer_weights"
+        )
+        self.dim_schedule, dim_weights = _sort_weighted_schedule(
+            dim_schedule, dim_weights, weight_name="dim_weights"
+        )
         self.temperature = temperature
         self.kl_weight = kl_weight
         self.contrastive_weight = contrastive_weight

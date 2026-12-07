@@ -540,7 +540,7 @@ func rejectUnsupportedGlobalRouterLearningFields(raw map[string]interface{}) err
 	if err := rejectUnsupportedProtectionLearningFields(
 		"global.router.learning.protection",
 		nestedStringMap(learning["protection"]),
-		[]string{"enabled", "scope", "identity", "tuning", "release"},
+		[]string{"enabled", "scope", "identity", "tuning", "release", "hold_decision_on_tool_turns"},
 	); err != nil {
 		return err
 	}
