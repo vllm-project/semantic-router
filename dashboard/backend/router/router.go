@@ -66,10 +66,15 @@ func Setup(cfg *config.Config, setupResolver *setupmode.Resolver) *Server {
 	statusMonitor := handlers.NewStatusMonitor(cfg.RouterAPIURL, cfg.EnvoyURL, cfg.ConfigDir, stackState(cfg, setupResolver), statusHistory, recipeStore)
 	statusMonitor.Start()
 
+	var clientNetworks handlers.ClientNetworkResolver
+	if authSvc != nil {
+		clientNetworks = authSvc
+	}
 	registerCoreRoutes(mux, cfg, setupResolver, coreRouteOptions{
 		recipeStore:              recipeStore,
 		modelVerificationAuditor: authSvc,
 		statusHandler:            statusMonitor.Handler(),
+		clientNetworks:           clientNetworks,
 	})
 	registerSRBenchRoutes(mux, cfg)
 	mcpManager := SetupMCP(mux, cfg, wf)

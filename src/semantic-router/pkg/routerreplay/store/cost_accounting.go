@@ -27,6 +27,15 @@ const (
 	PricingSourceCatalogList = "catalog_list_price"
 )
 
+// Where a record's ActualCost came from.
+const (
+	// CostSourceBilled is the provider's own charge for the call, as its usage
+	// reported it.
+	CostSourceBilled = "billed"
+	// CostSourcePriced is the call's usage at the selected model's rates.
+	CostSourcePriced = "priced"
+)
+
 // How a record's baseline model was chosen.
 const (
 	// BaselineSourceConfigured is router_replay's cost_baseline_model.
@@ -71,6 +80,9 @@ type CostAccounting struct {
 	// PricingSource is where the selected model's rates came from, empty
 	// when the model has none.
 	PricingSource string `json:"pricing_source,omitempty"`
+	// CostSource is where ActualCost came from, billed or priced; empty when
+	// the call has no cost of its own, as a response cache hit.
+	CostSource string `json:"cost_source,omitempty"`
 	// CallerLogin marks a model served on the client's own provider login
 	// (auth.credential: caller): its cost is what the same tokens cost at API
 	// prices, not what the client's plan charges.
