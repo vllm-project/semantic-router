@@ -17,6 +17,7 @@ limitations under the License.
 package controllers
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -34,7 +35,7 @@ import (
 // value wins, matching the Router's flag parsing and the convention that
 // spec.args overrides operator-generated arguments.
 func effectiveMetricsPort(sr *vllmv1alpha1.SemanticRouter) int32 {
-	if port, ok := routerMetricsPortArg(sr.Spec.Args); ok {
+	if port, ok := routerPortArg(sr.Spec.Args, "metrics-port"); ok {
 		return port
 	}
 	return servicePortOrDefault(sr.Spec.Service.Metrics.TargetPort, DefaultMetricsPort)
@@ -51,11 +52,56 @@ func routerMetricsArgs(sr *vllmv1alpha1.SemanticRouter) []string {
 	return []string{"-metrics-port=" + strconv.Itoa(int(target))}
 }
 
-// routerMetricsPortArg reads an explicit -metrics-port from spec.args the way
-// the Router's flag package does: the -metrics-port=N and -metrics-port N
-// forms, last occurrence wins, and parsing stops at "--". A value the Router
-// would reject at startup is left to it rather than guessed at here.
-func routerMetricsPortArg(args []string) (int32, bool) {
+func validateMetricsPort(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
+	metricsPort := effectiveMetricsPort(sr)
+	apiPort := DefaultAPIPort
+	if port, ok := routerPortArg(sr.Spec.Args, "api-port"); ok {
+		apiPort = servicePortOrDefault(port, DefaultAPIPort)
+	}
+	if routerAPIEnabled(sr.Spec.Args) && metricsPort == apiPort {
+		return fmt.Errorf("metrics port %d conflicts with management API; choose a different spec.service.metrics.targetPort or -metrics-port", metricsPort)
+	}
+	if gatewayMode == GatewayModeStandalone {
+		if metricsPort == DefaultListenerPort {
+			return fmt.Errorf("metrics port %d conflicts with standalone inference listener", metricsPort)
+		}
+	} else {
+		grpcPort := DefaultGRPCPort
+		if port, ok := routerPortArg(sr.Spec.Args, "port"); ok {
+			grpcPort = port
+		}
+		if metricsPort == grpcPort {
+			return fmt.Errorf("metrics port %d conflicts with gRPC ExtProc listener", metricsPort)
+		}
+	}
+	return nil
+}
+
+func routerAPIEnabled(args []string) bool {
+	enabled := true
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		name, value, hasValue := strings.Cut(arg, "=")
+		if name != "-enable-api" && name != "--enable-api" {
+			continue
+		}
+		if !hasValue {
+			enabled = true
+		} else if parsed, err := strconv.ParseBool(value); err == nil {
+			enabled = parsed
+		}
+	}
+	return enabled
+}
+
+func routerPortArg(args []string, flagName string) (int32, bool) {
+	minimum := int64(1)
+	if flagName == "api-port" {
+		// Zero restores the configured management API port in the Router.
+		minimum = 0
+	}
 	port := int32(0)
 	found := false
 	for i := 0; i < len(args); i++ {
@@ -64,7 +110,7 @@ func routerMetricsPortArg(args []string) (int32, bool) {
 			break
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
-		if name != "-metrics-port" && name != "--metrics-port" {
+		if name != "-"+flagName && name != "--"+flagName {
 			continue
 		}
 		if !hasValue {
@@ -74,8 +120,8 @@ func routerMetricsPortArg(args []string) (int32, bool) {
 			i++
 			value = args[i]
 		}
-		parsed, err := strconv.ParseInt(value, 10, 32)
-		if err != nil || parsed < 1 || parsed > 65535 {
+		parsed, err := strconv.ParseInt(value, 0, 32)
+		if err != nil || parsed < minimum || parsed > 65535 {
 			continue
 		}
 		port = int32(parsed)
