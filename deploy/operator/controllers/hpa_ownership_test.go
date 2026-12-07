@@ -24,6 +24,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -315,7 +316,10 @@ func TestReconcileContinuesPastForeignHPAAndSchedulesRetry(t *testing.T) {
 	if err := cl.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, gotSR); err != nil {
 		t.Fatal(err)
 	}
-	if gotSR.Status.ReadyReplicas != 2 || gotSR.Status.Phase != "Running" {
-		t.Fatalf("Router status = phase %q, %d ready replicas; want Running, 2", gotSR.Status.Phase, gotSR.Status.ReadyReplicas)
+	if gotSR.Status.Replicas != 2 || gotSR.Status.ReadyReplicas != 2 {
+		t.Fatalf("Router status = %+v, want 2 replicas and 2 ready", gotSR.Status)
+	}
+	if condition := meta.FindStatusCondition(gotSR.Status.Conditions, typeProgressingSemanticRouter); condition != nil {
+		t.Fatalf("Progressing condition survived a ready Deployment: %+v (status %+v)", condition, gotSR.Status)
 	}
 }
