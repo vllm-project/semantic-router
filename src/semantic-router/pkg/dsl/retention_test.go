@@ -60,6 +60,50 @@ func TestCompileRetentionRoundTrip(t *testing.T) {
 	}
 }
 
+const ladderRoundtripDSL = `SIGNAL user_feedback wrong { labels: ["WRONG_ANSWER"] }
+
+ROUTE escalate {
+  PRIORITY 100
+  WHEN user_feedback("wrong")
+  MODEL "fast-a" (rung = 0), "fast-b" (rung = 0), "strong-a" (rung = 1, reasoning = true)
+  RETENTION {
+    move: up
+  }
+}
+`
+
+// A route's ladder (MODEL rung) and its RETENTION move compile to the
+// decision's modelRefs and retention, and decompile back to them.
+func TestCompileLadderRoundTrip(t *testing.T) {
+	cfg, errs := Compile(ladderRoundtripDSL)
+	if len(errs) > 0 {
+		t.Fatalf("compile errors: %v", errs)
+	}
+	decision := cfg.Decisions[0]
+	if decision.Retention == nil || decision.Retention.Move != "up" {
+		t.Fatalf("retention %+v", decision.Retention)
+	}
+	rungs := []int{decision.ModelRefs[0].Rung, decision.ModelRefs[1].Rung, decision.ModelRefs[2].Rung}
+	if fmt.Sprint(rungs) != "[0 0 1]" {
+		t.Fatalf("rungs %v of %+v", rungs, decision.ModelRefs)
+	}
+	out, err := Decompile(cfg)
+	if err != nil {
+		t.Fatalf("decompile: %v", err)
+	}
+	if !strings.Contains(out, `move: "up"`) || !strings.Contains(out, "rung = 1") || strings.Contains(out, "rung = 0") {
+		t.Fatalf("decompiled DSL:\n%s", out)
+	}
+	again, errs := Compile(out)
+	if len(errs) > 0 || again.Decisions[0].Retention.Move != "up" || again.Decisions[0].ModelRefs[2].Rung != 1 {
+		t.Fatalf("round trip: %v %+v", errs, again.Decisions[0])
+	}
+	yamlBytes, errs := EmitRoutingYAML(ladderRoundtripDSL)
+	if len(errs) > 0 || !strings.Contains(string(yamlBytes), "move: up") || !strings.Contains(string(yamlBytes), "rung: 1") {
+		t.Fatalf("routing YAML %v:\n%s", errs, yamlBytes)
+	}
+}
+
 func TestDecisionTreeRetention(t *testing.T) {
 	input := `SIGNAL keyword fast { keywords: ["fast"] }
 
@@ -137,6 +181,8 @@ func TestRetentionRules(t *testing.T) {
 		{name: "ttl as a string", block: `RETENTION { ttl_turns: "2" }`, wantLevel: DiagError, wantSub: `field "ttl_turns" must be int, got string`},
 		{name: "empty", block: "RETENTION {}", wantLevel: DiagWarning, wantSub: "empty block has no effect", compiles: true},
 		{name: "zero ttl without drop", block: "RETENTION { ttl_turns: 0 }", wantLevel: DiagWarning, wantSub: "likely a no-op", compiles: true},
+		{name: "unknown move", block: "RETENTION { move: sideways }", wantLevel: DiagError, wantSub: `move must be up, down or keep, got "sideways"`},
+		{name: "move with keep_current_model", block: "RETENTION { move: keep, keep_current_model: true }", wantLevel: DiagError, wantSub: "Use move: keep"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

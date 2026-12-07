@@ -35,6 +35,30 @@ func TestIntentRequestResolveSignalInput_CollectsInputModalityFacts(t *testing.T
 	}, input.requestFacts.InputModality)
 }
 
+func TestIntentRequestResolveSignalInput_CountsFileParts(t *testing.T) {
+	req := IntentRequest{
+		Messages: []IntentMessage{
+			{
+				Role: "user",
+				Content: mustMessageContent(t, []map[string]interface{}{
+					{"type": "text", "text": "Hi!"},
+					{"type": "file", "file": map[string]string{"filename": "question.txt", "file_data": "data:text/plain;base64,MisyPT8="}},
+					{"type": "input_file", "file_id": "file_1"},
+					{"type": "document", "source": map[string]string{"type": "file", "file_id": "file_2"}},
+				}),
+			},
+		},
+	}
+
+	input, err := req.resolveSignalInput()
+	require.NoError(t, err)
+
+	assert.Equal(t, classification.InputModalityFacts{
+		TextContentCount: 1,
+		FileContentCount: 3,
+	}, input.requestFacts.InputModality)
+}
+
 func TestIntentRequestResolveSignalInput_TextOnlyFallbackSetsTextFact(t *testing.T) {
 	req := IntentRequest{Text: "just plain text"}
 

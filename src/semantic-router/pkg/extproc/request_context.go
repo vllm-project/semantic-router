@@ -77,12 +77,19 @@ type RequestContext struct {
 	// protocolDiagnosticsReported counts the ProtocolDiagnostics an
 	// x-vsr-warnings header already carried, which metrics counted.
 	protocolDiagnosticsReported int
+	// protectionReleaseWarnings are refused protection releases. They ride in
+	// x-vsr-warnings after ProtocolDiagnostics but are not translation losses,
+	// so llm_translation_lossy_total does not count them.
+	protectionReleaseWarnings llmprotocol.Diagnostics
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
 	ConfigVersion uint64
-	Headers       map[string]string
-	RequestID     string
+	// ConfigTag is the operator-chosen tag of the document that
+	// serves the request; "" when it sets none.
+	ConfigTag string
+	Headers   map[string]string
+	RequestID string
 	// IngressBodyBytes records only transport size. Source bytes live in the
 	// bounded, ephemeral protocol envelope and are never general-purpose state.
 	IngressBodyBytes  int
@@ -119,6 +126,8 @@ type RequestContext struct {
 	RequestCost                  float64
 	RequestCostCurrency          string
 	RequestCostPriced            bool
+	// RequestCostSource is where RequestCost came from: billed or priced.
+	RequestCostSource string
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -242,6 +251,10 @@ type RequestContext struct {
 	// Routing is the single source of truth for entrypoint resolution. A
 	// resolved context with no recipe represents concrete-model passthrough.
 	Routing RequestRoutingContext
+	// entrypoint is the entrypoint the request's model names, resolved before
+	// the ingress decode; nil for a concrete model. A hop takes its client
+	// request's. Its accepted losses are the request's (acceptedLosses).
+	entrypoint *config.EntrypointMapping
 
 	// VSR decision tracking
 	VSRSelectedCategory                 string                               // The category from domain classification (MMLU category)
@@ -328,6 +341,12 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
+	// toolTurnHold is the decision and model a tool-loop continuation reuses
+	// instead of evaluating signals (hold_decision_on_tool_turns).
+	toolTurnHold *toolTurnHold
+	// retentionMoves are where the retention.move decisions the request can
+	// take route it, by decision name.
+	retentionMoves map[string]retentionMove
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool
@@ -378,6 +397,7 @@ type RequestContext struct {
 	VSRProjectionScores       map[string]float64
 	VSRSignalConfidences      map[string]float64
 	VSRSignalValues           map[string]float64
+	VSRSignalDeployments      map[string]string
 	VSRSignalErrors           map[string]string
 	VSRSignalErrorMatches     map[string]bool
 	// VSRGuardOverload are the rules ("type:name") unread on an overloaded
@@ -488,6 +508,9 @@ type RequestContext struct {
 	// only, like ApprovalReview.
 	SessionTitleRequest bool
 	sessionName         string
+	// titleSession is the run a Codex title thread was matched to, whose
+	// first prompt it titles.
+	titleSession string
 	// cancelAbandonedWork stops request-scoped background work if the response
 	// ends early. Completed responses allow that work to finish on its own.
 	cancelAbandonedWork      context.CancelFunc
@@ -551,6 +574,7 @@ type RequestContext struct {
 	// shadow arm's.
 	PrimaryOutputDigest      string
 	PrimaryOutputChars       int
+	PrimaryOutputStop        llmprotocol.StopReason
 	ProtocolEnvelope         llmprotocol.Envelope
 	ResponseEnvelope         llmprotocol.Envelope
 	ResponseBodyNeedsRewrite bool // The decoded client wire differs from the provider body.

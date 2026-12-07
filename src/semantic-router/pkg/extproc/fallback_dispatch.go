@@ -409,7 +409,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return r.buildFallbackImmediateResponse(resBody, protocolcodec.SpeechResponseMediaType(reqCopy), ctx), evalResult, nil
 	}
 
-	responseEngine, engineErr := r.protocolEngineForReply(resolveResponseVendor(dispatch.profile), reqCopy)
+	responseEngine, engineErr := r.protocolEngineForReply(ctx, resolveResponseVendor(dispatch.profile), reqCopy)
 	if engineErr != nil {
 		attemptOutcome.Error = engineErr
 		attemptOutcome.Discarded = true
@@ -417,7 +417,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return nil, evalResult, engineErr
 	}
 
-	mutation := clientResponseMutation(ctx, dispatch.targetFormat)
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return candidateModel }))
 	translated, translateErr := responseEngine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, resBody, mutation)
 	if translateErr != nil {
 		attemptOutcome.Error = translateErr
@@ -514,6 +514,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	ctx.TargetFormat = dispatch.targetFormat
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	ctx.SemanticResponse = &candidateResponse
+	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
 	// The call was buffered, but the client still reads its own stream, which
 	// is rendered with its own stream options.
 	reqCopy.Stream, reqCopy.StreamOptions = origSemanticRequest.Stream, origSemanticRequest.StreamOptions
@@ -753,7 +754,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		}
 	}
 
-	engine, engineErr := r.protocolEngine()
+	engine, engineErr := r.protocolEngine(ctx)
 	if engineErr != nil {
 		return nil, fallback.EvaluationResult{CanFallback: true}, engineErr
 	}
@@ -820,7 +821,7 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	if err := r.applyPromptCachePolicy(&dispatchRequest, ctx, dispatch.targetFormat); err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}
-	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(dispatchRequest, dispatch.effectiveBackendModel(), dispatch.targetFormat)
+	projected, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, dispatchRequest, dispatch.effectiveBackendModel(), dispatch.targetFormat)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}
@@ -1078,6 +1079,14 @@ func (r *OpenAIRouter) buildFallbackImmediateResponse(
 					},
 				})
 			}
+			if ctx.RequestCostSource != "" {
+				setHeaders = append(setHeaders, &core.HeaderValueOption{
+					Header: &core.HeaderValue{
+						Key:      headers.VSRCostSource,
+						RawValue: []byte(ctx.RequestCostSource),
+					},
+				})
+			}
 		}
 	}
 
@@ -1228,9 +1237,11 @@ func (r *OpenAIRouter) rollbackFallbackContext(
 	ctx.RequestCostPriced = false
 	ctx.RequestCost = 0
 	ctx.RequestCostCurrency = ""
+	ctx.RequestCostSource = ""
 	ctx.ResponseGuard = nil
 	ctx.PrimaryOutputDigest = ""
 	ctx.PrimaryOutputChars = 0
+	ctx.PrimaryOutputStop = ""
 	r.updateRouterReplayStatus(ctx, primaryStatusCode, wasStreaming)
 }
 

@@ -226,6 +226,14 @@ names the logical model, the name `x-vsr-selected-model` reports. See
 [VSR routing headers](../api/headers) for the stable
 observability contract.
 
+A client can learn the route before the model answers. With
+`x-vsr-early-hints: 1` on the request, the native gateway sends a
+`103 Early Hints` response once it has routed the request and before it calls
+the provider. That response carries `x-vsr-selected-recipe`,
+`x-vsr-selected-decision` and `x-vsr-selected-model`, and `x-vsr-trace` for a
+caller allowed it. The final response still names the model that served,
+which a fallback can change. Behind Envoy the header changes nothing.
+
 The model names accepted by the Router come from canonical provider entries.
 `name` is the logical alias used by decisions and clients,
 `provider_model_id` is sent to the upstream provider, and
@@ -276,12 +284,17 @@ these fields through routing and request edits:
 
 `cache_salt` selects a backend prefix-cache namespace without changing the
 prompt. Reuse a salt for requests that may share cached prefixes. The Router
-also preserves `chat_template_kwargs`, such as `enable_thinking`. These
-extensions are rejected when the target protocol cannot represent them.
+also preserves `chat_template_kwargs`, such as `enable_thinking`. These two
+are rejected when the target protocol cannot represent them.
 
 `logit_bias`, which maps token IDs to a bias from -100 to 100, reaches Chat
-backends the same way and is rejected for Responses and Messages backends. A
-vLLM backend that runs speculative decoding rejects `min_p` and `logit_bias`;
+backends the same way. `top_k`, `min_p`, `repetition_penalty` and
+`logit_bias`, like `seed` and the frequency and presence penalties, are
+[optional sampling controls](../installation/protocol-compatibility#optional-sampling-controls):
+toward a Responses or Messages backend, which cannot carry them, the Router
+leaves them out and reports each as `dropped` in `x-vsr-warnings` (Messages
+carries `top_k` except `-1`). A vLLM backend that runs speculative decoding
+rejects `min_p` and `logit_bias`;
 [list them in the model's `unsupported_capabilities`](../installation/protocol-compatibility#sampling-controls-a-backend-rejects)
 to send that model requests without them.
 
@@ -487,6 +500,15 @@ those calls rather than send them without the blocks. A Looper decision returns
 returns 502, and `fail_open`, the default, returns the original reply without
 its retrieval calls.
 
+Chat Completions also accepts Mistral's structured reasoning response
+content arrays (`thinking` and `text` blocks) on buffered assistant replies
+and streaming deltas. Both buffered replies and streams normalize those blocks
+into plain-string `content` and separate `reasoning_content` for Chat clients,
+and into native reasoning and answer items or blocks for Responses and Messages
+clients. Buffered content arrays without a `thinking` block remain rejected, and
+multi-turn client requests that replay Mistral `thinking` blocks in
+`messages[].content` are not accepted.
+
 ## Routing errors
 
 When the Router cannot route a request, it answers the request itself and calls
@@ -627,7 +649,7 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 | `GET` | `/api/v1/observability/replays/trajectory?session_id=...&recipe=...` | Reconstruct one recipe's session trajectory |
 | `GET` | `/api/v1/observability/replays/runs` | List agent runs, one summary per session |
 | `GET` | `/api/v1/observability/replays/run?session_id=...` | Read one agent run as a tree of its agents and calls |
-| `GET` | `/api/v1/observability/replays/models` | List the configured models with the label the Dashboard's **Requests** page shows for each |
+| `GET` | `/api/v1/observability/replays/models` | List the configured models with the label the Dashboard's **Requests** page shows for each, no two alike |
 
 The runs list takes the list's filters, `limit` and `offset`; a run reads every
 recipe of its session. See
@@ -750,11 +772,12 @@ as the record's `route_diagnostics` do.
 
 The Dashboard's **Requests** page uses recorded token usage and configured input, cached-input,
 cache-write, and output rates. These are estimates, not invoices or GPU running
-costs; infrastructure charges and billing adjustments are excluded.
+costs; infrastructure charges and billing adjustments are excluded. A call
+whose provider reported its own charge is recorded at that charge instead.
 
 | Field | Meaning |
 | --- | --- |
-| `actual_cost` | Estimated cost of the selected model for the recorded usage. |
+| `actual_cost` | The call's cost: the provider's own charge when its usage reported one, else the selected model's estimate for the recorded usage (`cost_accounting.cost_source`). |
 | `baseline_cost` | The baseline model's estimate for that same usage: `cost_baseline_model` when the request's `router_replay` plugin sets one, else the highest same-currency estimate in the selected recipe's model pool. |
 | `baseline_model` | The model used for that comparison. Equal costs use model-name order. |
 | `cost_savings` | The difference between the baseline and actual estimate. It is negative when the baseline costs less. |
@@ -766,6 +789,7 @@ costs; infrastructure charges and billing adjustments are excluded.
 | Field | Meaning |
 | --- | --- |
 | `pricing_source` | `configured` for the model's `providers.models[].pricing`, or `catalog_list_price` when none is set and the built-in catalog lists a price for the model's provider. A list price is an estimate. |
+| `cost_source` | `billed` when `actual_cost` is what the provider charged for the call, as its usage's `total_cost` reported it, read in the model's pricing currency (USD when the model has no pricing); `priced` when it is the recorded usage at the model's rates. Absent on a response cache hit, which made no call. |
 | `caller_login` | The model's backends take the client's own login (`auth.credential: caller`). Its cost is what the tokens would cost at API prices, not what the client's plan charges. |
 | `unpriced_reason` | Why `actual_cost` is missing: `no_usage`, `pricing_not_configured`, or `counted_in_parent` for a Looper hop's own record. |
 | `partial_usage` | The usage is what a stream reported before it was cut short, by its client or its backend: the prompt in full, as Anthropic counts it in `message_start`, and the output only as far as the stream had counted it. `actual_cost` prices that much, the record counts as priced in `summary.coverage` and in the run view, and a spend budget charges that price (`settlement: partial_usage`). A stream that reported no usage before its end, as an OpenAI stream sends it last, keeps none. |
@@ -792,7 +816,10 @@ questions and selections, `systemone` for remote System One exchanges, and
 `embeddings`, `classify` or `rerank` for other model tasks. These entries include
 `model`, input (`prompt_tokens`) and output (`completion_tokens`) usage. Each
 dispatched task counts once, including fused tasks; result-cache hits, startup,
-warmup and background work do not add request spend. Usage returned with a
+warmup and background work do not add request spend. A call no deployment
+answered, whose connection failed, was reset or timed out before any reply,
+charged nothing and is left out, as a request no provider answered is left
+out of the priced and unpriced counts (`unanswered_records`). Usage returned with a
 failed decision is retained. Aggregate router call spend and coverage include
 these calls even when the request fails. Aggregate savings are net of the
 calls made for the completed requests they compare (below); a record's own
@@ -903,11 +930,13 @@ request lacks pricing.
 | `priced_records` | Records whose every cost has a price. |
 | `partly_priced_records` | Records with some costs priced, such as a Looper request with an unpriced call. |
 | `unpriced_records` | Records with no price at all. |
-| `unpriced_reasons` | The partly priced and unpriced records by the reason of their first missing price, for example `pricing_not_configured`, `no_usage`, `not_completed` for a request that failed or has not finished, which is never fully priced unless it is a stream cut short whose usage is priced (`cost_accounting.partial_usage`), or `price_not_recorded` for a record written before the Router recorded why. |
+| `unpriced_reasons` | The partly priced and unpriced records by the reason of their first missing price, for example `pricing_not_configured`, `no_usage`, `not_completed` for a request that failed after a provider answered or has not finished, which is never fully priced unless the Router refused the answer of a priced call or it is a stream cut short whose usage is priced (`cost_accounting.partial_usage`), or `price_not_recorded` for a record written before the Router recorded why. |
 | `looper_hop_records` | Records of Looper hops, left out of the three counts because the record of the request that made each hop counts its call. |
+| `refused_records` | Records whose `disposition` is `refused`: the Router refused the request itself before any model answered it, such as a block, also one a stream carries as an error event under its `200`, a `4xx` the Router wrote, or a spend budget's refusal, left out of the three counts because they cost nothing. |
+| `unanswered_records` | Records whose `disposition` is `unanswered`, requests no provider answered: the upstream connection failed, was reset or timed out before any response (`terminal_reason` `upstream_reset`, `upstream_connect_failure`, `upstream_timeout` and the like, with no usage), left out of the three counts because nothing was charged. A provider's own error reply (`upstream_error_response`), and a stream cut after its `200` began, got a response and stay unpriced. |
 | `list_price_records` | Priced records whose rate is a catalog list price. |
 | `caller_login_records` | Records served on a client's own login, priced or not. |
-| `router_calls`, `unpriced_router_calls` | Calls the Router made itself, and how many have no price. |
+| `router_calls`, `unpriced_router_calls` | Calls the Router made itself, and how many have no price. A call no deployment answered is none. |
 | `baseline_sources` | The records compared with a baseline, by `baseline_source` (`unrecorded` for older records). |
 | `baseline_unavailable` | Priced completed records without a baseline, by why. |
 | `netted_router_calls` | The Router calls netted out of savings, by `kind`. |
@@ -956,6 +985,16 @@ Replay lifecycle values describe what the recorder observed:
   after a disconnect or timeout, or, behind Envoy, after a local reply of
   Envoy's own, which the Router never sees.
 
+Every settled record the list and the record endpoints return carries its
+`disposition`, which the aggregate's counts, the run view's block marker,
+`vllm-sr usage` and the Codex plugin all read: `refused` when the Router
+refused the request itself before any model answered it (a `terminal_reason`
+of `request_rejected` or a spend budget, a guard that blocked it or answered
+with its fast response, or a `4xx` the Router wrote, whose reason is not an
+`upstream_` one), `unanswered` when no provider answered it, and `answered`
+otherwise, a provider's own error reply included. A record in progress has
+none. The Router reads it when it serves the record; storage does not keep it.
+
 An HTTP `200` response header alone does not make a streaming record
 `completed`. A stream that reached its terminal frame does, even when the
 record cannot keep its answer, such as one that was all thinking the client
@@ -963,7 +1002,7 @@ asked to omit.
 
 | `terminal_reason` of a `failed` record | When |
 | --- | --- |
-| `request_rejected` | The Router refused the request after routing it, with a `4xx`: before it sent the request to a backend, such as for a capability the selected model's wire format lacks or a `fast_response` that sets `block: true`, or in place of the answer, such as a `response_guard` block. A stream's refusal, held or of a Looper answer, arrives as its error event and keeps the `200`. A guard overload is a refusal its client retries, whether as `429` or as `529`, and so is a fallback candidate that needs a delegated credential the request does not carry. |
+| `request_rejected` | The Router refused the request after routing it, with a `4xx`: before it sent the request to a backend, such as for a capability the selected model's wire format lacks or a `fast_response` that sets `block: true`, or in place of the answer, such as a `response_guard` block. A block of a streamed request or answer arrives as an answer whose text is the block's message, and another refusal of a held stream or of a Looper answer as its error event, and both keep the `200`. A guard overload is a refusal its client retries, whether as `429` or as `529`, and so is a fallback candidate that needs a delegated credential the request does not carry. |
 | `request_budget_exceeded` | The request does not fit the [request budget](#request-budget-errors) of any candidate. |
 | `budget_exceeded`, `budget_unpriced` | A [spend budget](../tutorials/global/api-and-observability.md#spend-budgets) refused the call before it was sent. |
 | `request_processing_failed` | The Router failed after routing. It answered with its own `5xx`, such as for a failed RAG retrieval, context compression that fails closed, a cached answer it cannot serve, a fast response it cannot encode, or a failed context recovery follow-up, or the request failed with an internal error. In standalone mode the record of such an error keeps the gateway's `500`. Behind Envoy, the ext_proc filter's `failure_mode_allow` decides what the client gets, so the record has no status. |

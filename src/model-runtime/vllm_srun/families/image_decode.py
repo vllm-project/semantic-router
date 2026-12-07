@@ -3,7 +3,8 @@
 A request's images are base64 PNG, JPEG or WebP data URLs of at most 16 MiB
 (System One's limit) and 16,000,000 pixels (Decision 3.0's released server's
 strict loading); PIL decodes each and converts it to RGB, nothing else. Each
-family then resizes it with its own processor.
+family then resizes it with its own processor. An animated PNG or WebP is
+refused, as an asset's is: PIL would read its first frame only.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import hashlib
 import io
 from typing import Any
 
+from ..assets import animated
 from ..errors import MediaError
 
 MAX_IMAGE_BYTES = 16 << 20
@@ -27,6 +29,14 @@ def _too_large() -> MediaError:
         "image_too_large",
         f"each image must be at most {MAX_IMAGE_BYTES:,} bytes",
         MAX_IMAGE_BYTES,
+    )
+
+
+def _too_many_pixels() -> MediaError:
+    return MediaError(
+        "image_pixels",
+        f"each image must have at most {MAX_SOURCE_PIXELS:,} pixels",
+        MAX_SOURCE_PIXELS,
     )
 
 
@@ -65,25 +75,24 @@ def decode(value: Any) -> tuple[Any, str]:
     from PIL import Image, UnidentifiedImageError
 
     payload = _payload(value)
+    kind = animated(payload)
+    if kind:
+        raise MediaError(
+            "image_format", f"an animated {kind} is refused; send one frame"
+        )
     try:
         with Image.open(io.BytesIO(payload)) as image:
             if image.format not in IMAGE_FORMATS:
                 raise MediaError("image_format", "images must be PNG, JPEG or WebP")
             if image.width * image.height > MAX_SOURCE_PIXELS:
-                raise MediaError(
-                    "image_pixels",
-                    f"each image must have at most {MAX_SOURCE_PIXELS:,} pixels",
-                    MAX_SOURCE_PIXELS,
-                )
+                raise _too_many_pixels()
             image.verify()
         with Image.open(io.BytesIO(payload)) as image:
             return image.convert("RGB"), hashlib.sha256(payload).hexdigest()
-    except (
-        OSError,
-        SyntaxError,
-        UnidentifiedImageError,
-        Image.DecompressionBombError,
-    ) as exc:
+    except Image.DecompressionBombError as exc:
+        # PIL refuses to open an image over its own pixel limit, which is above this one.
+        raise _too_many_pixels() from exc
+    except (OSError, SyntaxError, UnidentifiedImageError) as exc:
         raise MediaError(
             "image_malformed", f"invalid image data ({type(exc).__name__})"
         ) from exc

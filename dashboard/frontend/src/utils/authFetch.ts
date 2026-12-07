@@ -3,6 +3,8 @@
 // wrapper only attaches the CSRF token to writes and turns a 401 into an app-wide logout.
 // #2465 removed the localStorage copy, the ?authToken= rewriting and four global patches.
 
+import { withBasePath } from './basePath'
+
 const UNAUTHORIZED_EVENT = 'vsr-auth-unauthorized'
 const MAX_AUTH_TOKEN_LENGTH = 8192
 const UNSAFE_AUTH_TOKEN_CHARS = /[\s;]/
@@ -124,6 +126,25 @@ export function notifyUnauthorized(): void {
   window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
 }
 
+// underBasePath sends a same-origin request made by root-relative path to
+// the dashboard's base path, so every API call stays under the dashboard when
+// it is served behind a reverse proxy at a prefix.
+function underBasePath(input: RequestInfo | URL): RequestInfo | URL {
+  if (typeof input === 'string') {
+    return withBasePath(input)
+  }
+  const url = getRequestUrl(input)
+  if (!url || url.origin !== window.location.origin) {
+    return input
+  }
+  const path = withBasePath(url.pathname)
+  if (path === url.pathname) {
+    return input
+  }
+  const target = new URL(`${path}${url.search}${url.hash}`, url.origin)
+  return input instanceof Request ? new Request(target, input) : target
+}
+
 export function installAuthenticatedFetch(): void {
   if (typeof window === 'undefined' || typeof window.fetch !== 'function') {
     return
@@ -155,7 +176,7 @@ export function installAuthenticatedFetch(): void {
       }
     }
 
-    const response = await originalFetch(input, { ...init, headers })
+    const response = await originalFetch(underBasePath(input), { ...init, headers })
     if (protectedPath && response.status === 401) {
       notifyUnauthorized()
     }

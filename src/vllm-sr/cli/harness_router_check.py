@@ -85,6 +85,11 @@ def _get(doc: Any, *keys: str) -> Any:
 
 
 PROTECTION_NEED = "session protection, so each session and subagent keeps its model"
+ADAPTATION_NEED = (
+    "learning.adaptation set either way: left out, it is on and samples a decision's"
+    " models on a session's first calls, so the main agent can start on another of"
+    " its models; false keeps the decision's own choice"
+)
 IDENTITY_NEED = (
     "session protection on this harness's identity headers, which the configuration"
     " names otherwise, so each session and subagent keeps its model"
@@ -116,9 +121,10 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
         and protection.get("scope") == "session"
         and reads
     ):
-        return None
+        return _adaptation_finding(learning)
     snippet = (
-        "global:\n  router:\n    learning:\n      enabled: true\n      protection:\n"
+        "global:\n  router:\n    learning:\n      enabled: true\n"
+        "      adaptation:\n        enabled: false\n      protection:\n"
         "        enabled: true\n        scope: session"
     )
     if reads:
@@ -130,12 +136,39 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
     )
 
 
+def _adaptation_finding(learning: dict) -> RouterFinding | None:
+    """Learning turns adaptation on unless the configuration says otherwise, and
+    adaptation samples a decision's models on a session's first calls, so the
+    main agent can start on another of its models."""
+    if "enabled" in (learning.get("adaptation") or {}):
+        return None
+    return RouterFinding(
+        ADAPTATION_NEED,
+        "global:\n  router:\n    learning:\n      adaptation:\n        enabled: false",
+    )
+
+
+# The key check_router_config adds to its view of global.router when the
+# connected entrypoint sets its own allow_lossy_translation: that entrypoint's
+# model_names, which the advice then names instead of global.router.
+OWN_LOSSES = "entrypoint_model_names"
+
+
+def _lossy_snippet(router: dict, fields: list[str]) -> str:
+    listed = ", ".join(fields)
+    if OWN_LOSSES in router:
+        names = ", ".join(router[OWN_LOSSES])
+        return (
+            f"entrypoints:\n  - model_names: [{names}]\n"
+            f"    allow_lossy_translation: [{listed}]"
+        )
+    return f"global:\n  router:\n    allow_lossy_translation: [{listed}]"
+
+
 def _lossy_finding(router: dict, field_name: str, why: str) -> RouterFinding | None:
     if field_name in (router.get("allow_lossy_translation") or []):
         return None
-    return RouterFinding(
-        why, f"global:\n  router:\n    allow_lossy_translation: [{field_name}]"
-    )
+    return RouterFinding(why, _lossy_snippet(router, [field_name]))
 
 
 def _model_formats(doc: dict) -> dict[str, str]:
@@ -180,7 +213,7 @@ def _claude_findings(
                 f"{', '.join(missing)}, or the Router refuses Claude Code's error tool results,"
                 " system turns and files toward an openai backend"
                 + ("" if formats & OPENAI_FORMATS else MAYBE_OPENAI),
-                f"global:\n  router:\n    allow_lossy_translation: [{', '.join(missing)}]",
+                _lossy_snippet(router, missing),
             )
         )
     return findings
@@ -283,6 +316,24 @@ def entrypoint_models(doc: dict, model: str) -> list[str] | None:
     if groups is None:
         return None
     return list(dict.fromkeys(name for names, _ in groups for name in names))
+
+
+def _own_losses(doc: dict, router: dict, model: str | None) -> dict:
+    """global.router as a request for model sees it: an entrypoint's own
+    allow_lossy_translation replaces the global list for its requests."""
+    for entrypoint in doc.get("entrypoints") or []:
+        if (
+            isinstance(entrypoint, dict)
+            and entrypoint.get("api") in (None, "", "chat")
+            and model in (entrypoint.get("model_names") or [])
+            and entrypoint.get("allow_lossy_translation") is not None
+        ):
+            return {
+                **router,
+                "allow_lossy_translation": entrypoint["allow_lossy_translation"],
+                OWN_LOSSES: entrypoint["model_names"],
+            }
+    return router
 
 
 def _entrypoint_recipe(doc: dict, model: str) -> dict | None:
@@ -543,6 +594,10 @@ def _fallback_findings(doc: dict, decisions) -> list[RouterFinding]:
     fixes: dict[tuple[str, bool], list[str]] = {}
     one_model = []
     for recipe, decision in decisions:
+        models = list(dict.fromkeys(_decision_models(decision)))
+        if not models:
+            # a decision that answers itself, such as a block, calls no model
+            continue
         name = str(decision.get("name"))
         places = [
             (f"decision {name}'s own fallback", decision.get("fallback")),
@@ -554,8 +609,7 @@ def _fallback_findings(doc: dict, decisions) -> list[RouterFinding]:
         if fix is not None:
             fixes.setdefault((places[fix[0]][0], fix[1]), []).append(name)
             continue
-        models = list(dict.fromkeys(_decision_models(decision)))
-        if len(models) <= 1:
+        if len(models) == 1:
             one_model.append(
                 RouterFinding(
                     f"a second model on decision {name}: fallback moves only to the"
@@ -655,7 +709,7 @@ def check_router_config(
     """What this harness needs from a v0.5 Router configuration and does not find,
     for the models a request for model can reach (all of them when model is None
     or maps nowhere)."""
-    router = _get(doc, "global", "router") or {}
+    router = _own_losses(doc, _get(doc, "global", "router") or {}, model)
     reachable = entrypoint_models(doc, model) if model else None
     reach = (lambda _: True) if reachable is None else set(reachable).__contains__
     findings = {"claude-code": _claude_findings, "pi": _pi_findings}
@@ -690,6 +744,9 @@ def output_limit(doc: dict | None, entrypoint: str) -> int:
 
 # Room for a model that thinks before it calls the tool or answers its result.
 PROBE_TOKENS = 1024
+# Router Replay records a request with this header as a check and lists no run
+# for a session of only checks: the probes here and the check's harness run.
+PROBE_HEADER, PROBE_VALUE = "x-vsr-probe", "connect"
 
 
 def _probe_request(harness: str, model: str) -> tuple[str, dict, dict]:
@@ -1038,6 +1095,7 @@ def _probe_target(harness: str, model: str, gateway: str, token: str):
     headers = {
         "content-type": "application/json",
         "authorization": f"Bearer {token}",
+        PROBE_HEADER: PROBE_VALUE,
         **extra,
     }
     return gateway.rstrip("/") + path, headers, call
