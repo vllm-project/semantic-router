@@ -39,6 +39,36 @@ export function algorithmFields(value: unknown): AlgorithmRecord {
   return fields
 }
 
+/** Seeded fields when the user picks an algorithm type in the decision editor. */
+export function defaultAlgorithmFields(type: AlgorithmType): AlgorithmRecord {
+  if (type !== 'multi_factor') return {}
+  return {
+    runtime_metrics: {
+      type: 'vllm_router',
+      endpoint: 'http://router-gateway:8000',
+      timeout_millis: 500,
+      refresh_millis: 1500,
+      on_error: 'fail',
+    },
+    objective: {
+      strategy: 'utility',
+      value_per_success: 0.01,
+    },
+    estimates: {
+      mode: 'apply',
+      timeout_ms: 2500,
+    },
+    weights: {
+      quality: 0.4,
+      latency: 0.2,
+      cost: 0.2,
+      load: 0.2,
+    },
+    latency_percentile: 95,
+    on_no_candidates: 'fail',
+  }
+}
+
 export function mergeAlgorithmFields(
   existing: unknown,
   type: AlgorithmType,

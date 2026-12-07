@@ -8,6 +8,7 @@ import ConfigPageSchemaFieldsEditor from './ConfigPageSchemaFieldsEditor'
 import {
   algorithmFields,
   algorithmType,
+  defaultAlgorithmFields,
   mergeAlgorithmFields,
 } from './configPageDecisionAlgorithmSupport'
 import { ALGORITHMS, algorithmMeta } from './configPageDecisionPresentation'
@@ -117,7 +118,10 @@ export default function ConfigPageDecisionAlgorithmEditor({
               }
               onSelect={() => {
                 if (configured && type === algorithm.type) return
-                onChange?.(mergeAlgorithmFields(undefined, algorithm.type as AlgorithmType, {}))
+                const nextType = algorithm.type as AlgorithmType
+                onChange?.(
+                  mergeAlgorithmFields(undefined, nextType, defaultAlgorithmFields(nextType)),
+                )
               }}
             />
           ))}

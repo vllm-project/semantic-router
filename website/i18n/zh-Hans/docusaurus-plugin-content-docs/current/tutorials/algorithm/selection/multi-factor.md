@@ -39,7 +39,7 @@ translation:
 
 ### 均衡
 
-默认的 `weighted` 策略对幸存池中每个可用因素做 min-max 归一化，并计算：
+片段默认是 Admit + `utility`（见下文组合）。未写 strategy、或估计不可用时，仍走 `weighted`。该策略对幸存池中每个可用因素做 min-max 归一化，并计算：
 
 $$
 S(m)=w_Q\hat Q(m)+w_T(1-\hat T(m))+w_C(1-\hat C(m))+w_L(1-\hat L(m))
@@ -257,7 +257,9 @@ multi_factor:
   on_no_candidates: fail
 ```
 
-本地满血机队实验（vLLM 0.11.0；32B/7B/Llama 各 2 副本；胖请求约 1325 prompt tokens、`max_tokens=768`；每臂 60 请求）中，**Admit + utility** 的 p50/p95/mean 最好；无 Admit 的纯 utility p95 最差；短请求（Demand &lt; 512）会绕过 Admit，消融结果会看起来一样。
+这是产品推荐默认，见
+[`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml)。
+短请求（Demand &lt; 512）会绕过 Admit。
 
 **估计成本上限**在目标运行前移除 `estimated_cost` 超过上限的候选。配合第一优先级为质量的字典序目标，它会在预算内选出最可能答对的候选。没有候选满足上限时按 `on_no_candidates` 处理：`cheapest` 选估计成本最低的候选，它仍可能超过上限，所以绝不能超出上限的决策应设置 `fail`。
 

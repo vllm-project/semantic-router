@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { algorithmFields, mergeAlgorithmFields } from './configPageDecisionAlgorithmSupport'
+import {
+  algorithmFields,
+  defaultAlgorithmFields,
+  mergeAlgorithmFields,
+} from './configPageDecisionAlgorithmSupport'
 
 describe('decision algorithm manager mapping', () => {
   it('keeps executor settings beside type and the rest under the type key', () => {
@@ -41,6 +45,29 @@ describe('decision algorithm manager mapping', () => {
         weights: { quality: 0.6, cost: 0.4 },
       }),
     ).toEqual({ type: 'multi_factor', multi_factor: { weights: { quality: 0.6, cost: 0.4 } } })
+  })
+
+  it('seeds Admit + utility when selecting multi_factor', () => {
+    expect(defaultAlgorithmFields('static')).toEqual({})
+    expect(mergeAlgorithmFields(undefined, 'multi_factor', defaultAlgorithmFields('multi_factor'))).toEqual(
+      {
+        type: 'multi_factor',
+        multi_factor: {
+          runtime_metrics: {
+            type: 'vllm_router',
+            endpoint: 'http://router-gateway:8000',
+            timeout_millis: 500,
+            refresh_millis: 1500,
+            on_error: 'fail',
+          },
+          objective: { strategy: 'utility', value_per_success: 0.01 },
+          estimates: { mode: 'apply', timeout_ms: 2500 },
+          weights: { quality: 0.4, latency: 0.2, cost: 0.2, load: 0.2 },
+          latency_percentile: 95,
+          on_no_candidates: 'fail',
+        },
+      },
+    )
   })
 })
 

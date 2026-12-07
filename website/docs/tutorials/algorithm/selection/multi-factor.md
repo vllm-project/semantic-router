@@ -47,8 +47,9 @@ latency alone, as [Latency-Aware Selection](./latency-aware) shows.
 
 ### Balanced
 
-The default `weighted` strategy min-max normalizes each available factor over
-the surviving pool and computes:
+The fragment default is Admit + `utility` (see Compose below). When strategy is
+omitted, or estimates are unavailable, selection uses `weighted`. That strategy
+min-max normalizes each available factor over the surviving pool and computes:
 
 $$
 S(m)=w_Q\hat Q(m)+w_T(1-\hat T(m))+w_C(1-\hat C(m))+w_L(1-\hat L(m))
@@ -221,26 +222,9 @@ multi_factor:
   on_no_candidates: fail
 ```
 
-**Lab result (local multi-model fleet).** On a full-blood vllm-router +
-vllm-sr stack (`enable-igw` + `cache_aware` + program-scheduling owners), with
-vLLM **0.11.0**, two replicas each of Qwen2.5-32B / Qwen2.5-7B /
-Llama3.1-8B, fat prompts (`prompt_tokens` ≈ 1325, `max_tokens=768` so Admit's
-512-token gate applies), 12 pressure clients on 32B, and **60 requests per
-arm** (math/code/chat, concurrency 8):
-
-| Arm | ok | p50 (s) | p95 (s) | mean (s) | 32B / 7B / Llama |
-| --- | --- | --- | --- | --- | --- |
-| Admit + utility | 60/60 | **9.66** | **30.04** | **13.08** | 20 / 40 / 0 |
-| Admit + estimates.observe | 60/60 | 10.37 | 30.22 | 13.85 | 20 / 40 / 0 |
-| Admit + weighted | 60/60 | 9.77 | 30.54 | 13.37 | 20 / 40 / 0 |
-| weighted only | 60/60 | 12.50 | 32.06 | 15.32 | 23 / 25 / 12 |
-| utility only (no Admit) | 60/60 | 10.82 | 35.67 | 15.96 | 20 / 33 / 7 |
-
-**Admit + utility** was best on p50/p95/mean under this load. Admit family arms
-sent fewer requests to the pressurized 32B pool than plain weighted. Utility
-without Admit was worst on p95. Short prompts (`TokensNeeded < 512`) bypass
-Admit and make ablations look identical—use large demand when measuring
-capacity-aware routing.
+This is the recommended product default in
+[`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml).
+Short prompts (`TokensNeeded < 512`) bypass Admit.
 
 ### Accuracy-first
 

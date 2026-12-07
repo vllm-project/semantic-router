@@ -2,13 +2,25 @@ algorithm:
   type: multi_factor
   minimum_candidates: 2
   multi_factor:
+    # Validity → Admit (runtime_metrics) then Rank (utility + estimates.apply).
+    runtime_metrics:
+      type: vllm_router
+      endpoint: http://router-gateway:8000
+      timeout_millis: 500
+      refresh_millis: 1500
+      on_error: fail
     objective:
-      strategy: weighted
+      strategy: utility
+      value_per_success: 0.01
+    estimates:
+      mode: apply
+      timeout_ms: 2500
     quality:
       index: vllm-sr/coding@1.0.0
       on_missing: exclude
       min_coverage: 1.0
       min_score: 0.0
+    # Used when estimates are unavailable (utility falls back to weighted).
     weights:
       quality: 0.4
       latency: 0.2
@@ -20,4 +32,4 @@ algorithm:
       max_cost_per_1m: 5.0
       max_inflight: 50
     latency_percentile: 95
-    on_no_candidates: cheapest
+    on_no_candidates: fail

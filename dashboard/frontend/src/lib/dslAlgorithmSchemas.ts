@@ -311,23 +311,77 @@ function getAlgorithmSpecificFieldSchema(algoType: string): FieldSchema[] {
     case 'multi_factor':
       return [
         {
+          key: 'runtime_metrics',
+          label: 'Runtime Metrics (Admit)',
+          type: 'object',
+          description:
+            'Fleet observation for Validity→Admit before Rank; omit to keep in-process load signals only',
+          fields: [
+            {
+              key: 'type',
+              label: 'Adapter',
+              type: 'select',
+              required: true,
+              options: ['vllm_router'],
+            },
+            {
+              key: 'endpoint',
+              label: 'Endpoint',
+              type: 'string',
+              required: true,
+              placeholder: 'http://router-gateway:8000',
+            },
+            {
+              key: 'timeout_millis',
+              label: 'Timeout (ms)',
+              type: 'number',
+              min: 1,
+              max: 60000,
+              placeholder: '500',
+            },
+            {
+              key: 'refresh_millis',
+              label: 'Refresh (ms)',
+              type: 'number',
+              min: 1,
+              max: 60000,
+              placeholder: '1500',
+              description: 'Must be at least 2× timeout_millis',
+            },
+            {
+              key: 'on_error',
+              label: 'On Error',
+              type: 'select',
+              options: ['fail', 'local'],
+              description: 'fail refuses selection; local falls back to in-process signals',
+            },
+            {
+              key: 'bearer_token_env',
+              label: 'Bearer Token Env',
+              type: 'string',
+              placeholder: 'VLLM_ROUTER_TOKEN',
+            },
+          ],
+        },
+        {
           key: 'objective',
           label: 'Objective',
           type: 'object',
           description:
-            'Use weighted for balance, ordered priorities for quality/cost first, or utility over candidate estimates',
+            'Recommended default: utility with estimates.apply after Admit; weighted balances factors; lexicographic orders quality/cost first',
           fields: [
             {
               key: 'strategy',
               label: 'Strategy',
               type: 'select',
-              options: ['weighted', 'lexicographic', 'utility'],
+              options: ['utility', 'weighted', 'lexicographic'],
             },
             {
               key: 'value_per_success',
               label: 'Value per Success',
               type: 'number',
               min: 0,
+              placeholder: '0.01',
               description:
                 'Utility only: the value of one correct answer, in the pricing currency; requires candidate estimates',
             },
@@ -453,14 +507,14 @@ function getAlgorithmSpecificFieldSchema(algoType: string): FieldSchema[] {
           label: 'Candidate Estimates',
           type: 'object',
           description:
-            'Ask the decision model, per candidate, for its success probability and output length; observe records them in Router Replay, apply (experimental) chooses with them',
+            'Ask System One / the decision model, per candidate, for success probability and output length; apply chooses with them (recommended with utility), observe only records in Router Replay',
           fields: [
             {
               key: 'mode',
               label: 'Mode',
               type: 'select',
               required: true,
-              options: ['observe', 'apply'],
+              options: ['apply', 'observe'],
             },
             {
               key: 'deployment',
@@ -468,7 +522,7 @@ function getAlgorithmSpecificFieldSchema(algoType: string): FieldSchema[] {
               type: 'string',
               description: 'Defaults to the decision model',
             },
-            { key: 'timeout_ms', label: 'Timeout (ms)', type: 'number', placeholder: '1000' },
+            { key: 'timeout_ms', label: 'Timeout (ms)', type: 'number', placeholder: '2500' },
           ],
         },
       ]
