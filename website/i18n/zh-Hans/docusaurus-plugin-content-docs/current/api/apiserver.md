@@ -190,7 +190,7 @@ curl -i http://localhost:8080/api/v1/config \
 | `PUT` | `/api/v1/config/recipes/{name}` | 创建或替换单个配方 |
 | `DELETE` | `/api/v1/config/recipes/{name}` | 删除未被引用的命名配方 |
 
-每一次配置变更（包括回滚和配方 `PUT`/`DELETE`）都要求在 `If-Match` 中提供精确的当前 `ETag`。Router 不接受无保护的写入。变更响应和 `GET /api/v1/config/hash` 使用相同的显式运行时身份字段：`source_config_hash`、`generated_runtime_hash`、`active_runtime_hash` 和 `activation_status`。配置变更会校验、创建备份并触发重载；生效的配置仍不能证明上游模型后端健康。变更后请检查 `/ready` 并发送代表性请求。
+每一次配置变更（包括回滚和配方 `PUT`/`DELETE`）都要求在 `If-Match` 中提供精确的当前 `ETag`。Router 不接受无保护的写入。变更响应和 `GET /api/v1/config/hash` 使用相同的显式运行时身份字段：`source_config_hash`、`generated_runtime_hash`、`active_runtime_hash` 和 `activation_status`。配置变更会校验、创建备份并触发重载；生效的配置仍不能证明上游模型后端健康。变更后请检查 `/ready` 并发送代表性请求。同一时间只运行一个变更；其间的其他变更返回 `409 DEPLOY_IN_PROGRESS`。客户端在新文档通过校验之前断开连接的 `/api/v1/config` `PUT` 或 `PATCH`（例如请求中途进程重启）不会改变任何内容，并立即释放锁。
 
 对于文件配置，路径不含符号链接时，Router 会优先使用文件系统通知。如果配置文件或任一父目录是符号链接，Router 每三秒检查一次解析后的路径和文件内容。整目录挂载的 ConfigMap 更新 `..data` 链接后，即使 YAML 字节完全相同，也可能触发重载，因为相对路径引用的资源可能会从另一个目录解析。
 

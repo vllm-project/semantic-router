@@ -130,7 +130,7 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 				result.PriorUserMessages = append(result.PriorUserMessages, result.UserContent)
 			}
 			result.UserContent = text
-			result.Turns = append(result.Turns, classification.ConversationTurn{Role: role, Text: text})
+			result.Turns = append(result.Turns, classification.ConversationTurn{Role: role, Text: text, WithToolResults: message.WithToolResults})
 		}
 	case llmprotocol.RoleAssistant:
 		result.AssistantMessageCount++

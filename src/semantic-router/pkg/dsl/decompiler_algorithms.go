@@ -176,6 +176,9 @@ func multiFactorAlgorithmToFields(m *config.MultiFactorSelectionConfig, fields m
 	if m == nil {
 		return
 	}
+	if m.RuntimeMetrics != nil {
+		fields["runtime_metrics"] = runtimeMetricsValue(m.RuntimeMetrics)
+	}
 	if m.Weights != nil {
 		fields["weights"] = multiFactorWeightsValue(m.Weights)
 	}
@@ -265,6 +268,38 @@ func multiFactorWeightsValue(weights *config.MultiFactorWeightsConfig) ObjectVal
 	setFloatValue(fields, "latency", weights.Latency)
 	setFloatValue(fields, "cost", weights.Cost)
 	setFloatValue(fields, "load", weights.Load)
+	setFloatValue(fields, "kv_pressure", weights.KVPressure)
+	setFloatValue(fields, "headroom", weights.Headroom)
+	setFloatValue(fields, "queue", weights.Queue)
+	setFloatValue(fields, "cache_affinity", weights.CacheAffinity)
+	return ObjectValue{Fields: fields}
+}
+
+func runtimeMetricsValue(metrics *config.RuntimeMetricsConfig) ObjectValue {
+	fields := map[string]Value{}
+	if metrics == nil {
+		return ObjectValue{Fields: fields}
+	}
+	setStringValue(fields, "type", metrics.Type)
+	setStringValue(fields, "endpoint", metrics.Endpoint)
+	setStringValue(fields, "bearer_token_env", metrics.BearerTokenEnv)
+	setStringValue(fields, "on_error", metrics.OnError)
+	setIntValue(fields, "timeout_millis", metrics.TimeoutMillis)
+	setIntValue(fields, "refresh_millis", metrics.RefreshMillis)
+	if len(metrics.SchedulingEndpoints) > 0 {
+		fields["scheduling_endpoints"] = stringMapObjectValue(metrics.SchedulingEndpoints)
+	}
+	if len(metrics.ModelIDs) > 0 {
+		fields["model_ids"] = stringMapObjectValue(metrics.ModelIDs)
+	}
+	return ObjectValue{Fields: fields}
+}
+
+func stringMapObjectValue(values map[string]string) ObjectValue {
+	fields := make(map[string]Value, len(values))
+	for key, value := range values {
+		fields[key] = StringValue{V: value}
+	}
 	return ObjectValue{Fields: fields}
 }
 

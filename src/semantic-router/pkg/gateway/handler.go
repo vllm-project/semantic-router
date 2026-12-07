@@ -303,11 +303,27 @@ func (h *Handler) serveRouted(w http.ResponseWriter, r *http.Request, serving Se
 
 var errResponseStarted = errors.New("the response failed after it started")
 
+// writeEarlyHints sends hints as a 103 Early Hints response, then takes them
+// off the header map the final response starts from.
+func writeEarlyHints(w http.ResponseWriter, hints routing.Header) {
+	header := w.Header()
+	for _, field := range hints {
+		header.Add(field.Name, field.Value)
+	}
+	w.WriteHeader(http.StatusEarlyHints)
+	for _, field := range hints {
+		header.Del(field.Name)
+	}
+}
+
 // serve answers a plan and returns why the exchange ended early, the local
 // reply it answered with, or nil.
 func (h *Handler) serve(ctx context.Context, w http.ResponseWriter, serving Serving, plan *routing.Plan, x *exchange) error {
 	if plan.Immediate != nil {
 		return transportError(ctx, writeResponse(w, plan.Immediate))
+	}
+	if len(plan.EarlyHints) > 0 {
+		writeEarlyHints(w, plan.EarlyHints)
 	}
 	resp, closeBody, err := h.forward(ctx, serving, plan, x)
 	if err != nil {
