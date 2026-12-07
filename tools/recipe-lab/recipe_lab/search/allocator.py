@@ -180,9 +180,12 @@ def _partition(tree, classes, mode, adjacent, capped):
             reason is None
             and node.get("changed_requests") is None
             and tree["evidence"].get("signal_evidence_sha256") is not None
-            and node["family"] == "condition"
         ):
-            reason = "condition_signal_not_recorded"
+            reason = (
+                "condition_signal_not_recorded"
+                if node["family"] == "condition"
+                else "behavior_not_recorded"
+            )
         if reason is not None:
             excluded.append({"class_id": node["class_id"], "reason": reason})
             continue

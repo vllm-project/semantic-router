@@ -98,6 +98,33 @@ class AllocatorTest(unittest.TestCase):
         self.assertIn("window:1:12", ids)
         self.assertIn("condition:fast:assistant_messages:negated", ids)
 
+    def test_unrecorded_exposure_is_not_a_candidate(self):
+        unrecorded = [
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=None),
+            cls(
+                "condition",
+                "condition:fast:assistant_messages:negated",
+                "present",
+                ordered=False,
+                exposure=None,
+            ),
+        ]
+        evidence = tree(unrecorded)
+        evidence["evidence"]["signal_evidence_sha256"] = "a" * 64
+        receipt = allocator.select(evidence, state(), mode("EXPLORE"))
+        self.assertIsNone(receipt["selected"])
+        self.assertIn(
+            {"class_id": "window:1:8", "reason": "behavior_not_recorded"},
+            receipt["excluded"],
+        )
+        self.assertIn(
+            {
+                "class_id": "condition:fast:assistant_messages:negated",
+                "reason": "condition_signal_not_recorded",
+            },
+            receipt["excluded"],
+        )
+
     def test_mechanism_pruning_downweights_instead_of_hiding(self):
         classes = [
             cls(
