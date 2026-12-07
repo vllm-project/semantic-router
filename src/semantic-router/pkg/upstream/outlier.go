@@ -80,7 +80,9 @@ func (c *cluster) observeLocked(ep *endpoint, code int) {
 }
 
 // ejectLocked takes an endpoint out of rotation unless that would exceed the
-// cluster's maximum ejection percentage.
+// cluster's maximum ejection percentage. As in Envoy, at least one endpoint is
+// always ejected regardless of the percentage: otherwise a low cap on a small
+// cluster would silently disable outlier detection entirely.
 func (c *cluster) ejectLocked(ep *endpoint, reason string) {
 	spec := c.outlier.spec
 	ejected := 0
@@ -89,7 +91,7 @@ func (c *cluster) ejectLocked(ep *endpoint, reason string) {
 			ejected++
 		}
 	}
-	if 100*float64(ejected+1)/float64(len(c.endpoints)) > float64(spec.MaxEjectionPercent) {
+	if ejected > 0 && 100*float64(ejected+1)/float64(len(c.endpoints)) > float64(spec.MaxEjectionPercent) {
 		return
 	}
 	o := &ep.outlier

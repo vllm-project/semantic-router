@@ -1,0 +1,109 @@
+TLC2 Version 2026.12.06.053005 (rev: ee917f6)
+Warning: Please run the Java VM, which executes TLC with a throughput optimized garbage collector, by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 46 and seed 4507595499800970215 with 1 worker on 10 cores with 8192MB heap and 64MB offheap memory [pid: 95415] (Mac OS X 26.5.2 aarch64, Homebrew 21.0.6 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file /private/tmp/vsr-pr/src/semantic-router/docs/verification/tla/specs/CircuitBreaker.tla (file:/tmp/vsr-pr/src/semantic-router/docs/verification/tla/specs/CircuitBreaker.tla)
+Parsing file /private/var/folders/vd/hmsw7wcn6jgf3lfq2sglmzfm0000gn/T/tlc-227592641797674326/Naturals.tla (jar:file:/private/tmp/tla2tools.jar!/tla2sany/StandardModules/Naturals.tla)
+Parsing file /private/var/folders/vd/hmsw7wcn6jgf3lfq2sglmzfm0000gn/T/tlc-227592641797674326/FiniteSets.tla (jar:file:/private/tmp/tla2tools.jar!/tla2sany/StandardModules/FiniteSets.tla)
+Parsing file /private/var/folders/vd/hmsw7wcn6jgf3lfq2sglmzfm0000gn/T/tlc-227592641797674326/TLC.tla (jar:file:/private/tmp/tla2tools.jar!/tla2sany/StandardModules/TLC.tla)
+Parsing file /private/var/folders/vd/hmsw7wcn6jgf3lfq2sglmzfm0000gn/T/tlc-227592641797674326/_TLCTrace.tla (jar:file:/private/tmp/tla2tools.jar!/tla2sany/StandardModules/_TLCTrace.tla)
+Parsing file /private/var/folders/vd/hmsw7wcn6jgf3lfq2sglmzfm0000gn/T/tlc-227592641797674326/Sequences.tla (jar:file:/private/tmp/tla2tools.jar!/tla2sany/StandardModules/Sequences.tla)
+Parsing file /private/var/folders/vd/hmsw7wcn6jgf3lfq2sglmzfm0000gn/T/tlc-227592641797674326/TLCExt.tla (jar:file:/private/tmp/tla2tools.jar!/tla2sany/StandardModules/TLCExt.tla)
+Parsing file /private/var/folders/vd/hmsw7wcn6jgf3lfq2sglmzfm0000gn/T/tlc-227592641797674326/Integers.tla (jar:file:/private/tmp/tla2tools.jar!/tla2sany/StandardModules/Integers.tla)
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Integers
+Semantic processing of module TLCExt
+Semantic processing of module _TLCTrace
+Semantic processing of module CircuitBreaker
+Linting of module TLCExt
+Linting of module _TLCTrace
+Linting of module CircuitBreaker
+Starting... (2026-12-07 14:32:10)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-07 14:32:10.
+Error: Invariant ClosedImpliesProbe is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ lastProbeEpoch = 0
+/\ lastFailure = 0
+/\ inflight = {}
+/\ now = 0
+/\ fails = 0
+/\ probes = 0
+/\ cbState = "closed"
+/\ lastProbe = 0
+/\ openedEpoch = 0
+
+State 2: <Admit line 67, col 5 to line 92, col 17 of module CircuitBreaker>
+/\ lastProbeEpoch = 0
+/\ lastFailure = 0
+/\ inflight = {1}
+/\ now = 0
+/\ fails = 0
+/\ probes = 0
+/\ cbState = "closed"
+/\ lastProbe = 0
+/\ openedEpoch = 0
+
+State 3: <Admit line 67, col 5 to line 92, col 17 of module CircuitBreaker>
+/\ lastProbeEpoch = 0
+/\ lastFailure = 0
+/\ inflight = {1, 2}
+/\ now = 0
+/\ fails = 0
+/\ probes = 0
+/\ cbState = "closed"
+/\ lastProbe = 0
+/\ openedEpoch = 0
+
+State 4: <Admit line 67, col 5 to line 92, col 17 of module CircuitBreaker>
+/\ lastProbeEpoch = 0
+/\ lastFailure = 0
+/\ inflight = {1, 2, 3}
+/\ now = 0
+/\ fails = 0
+/\ probes = 0
+/\ cbState = "closed"
+/\ lastProbe = 0
+/\ openedEpoch = 0
+
+State 5: <Failure line 118, col 3 to line 129, col 42 of module CircuitBreaker>
+/\ lastProbeEpoch = 0
+/\ lastFailure = 0
+/\ inflight = {2, 3}
+/\ now = 0
+/\ fails = 1
+/\ probes = 0
+/\ cbState = "closed"
+/\ lastProbe = 0
+/\ openedEpoch = 0
+
+State 6: <Failure line 118, col 3 to line 129, col 42 of module CircuitBreaker>
+/\ lastProbeEpoch = 0
+/\ lastFailure = 0
+/\ inflight = {3}
+/\ now = 0
+/\ fails = 2
+/\ probes = 0
+/\ cbState = "open"
+/\ lastProbe = 0
+/\ openedEpoch = 1
+
+State 7: <Success line 110, col 3 to line 113, col 24 of module CircuitBreaker>
+/\ lastProbeEpoch = 0
+/\ lastFailure = 0
+/\ inflight = {}
+/\ now = 0
+/\ fails = 0
+/\ probes = 0
+/\ cbState = "closed"
+/\ lastProbe = 0
+/\ openedEpoch = 1
+
+361 states generated, 126 distinct states found, 53 states left on queue.
+The depth of the complete state graph search is 7.
+Finished in 00s at (2026-12-07 14:32:10)
+Trace exploration spec path: /tmp/vsr-pr/src/semantic-router/docs/verification/tla/specs/CircuitBreaker_TTrace_1796625130.tla
