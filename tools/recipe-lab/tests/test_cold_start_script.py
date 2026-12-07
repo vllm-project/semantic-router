@@ -18,7 +18,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from recipe_lab.cli import build_parser
+import yaml
+from recipe_lab.cli import _final_evidence_gate, build_parser
 from recipe_lab.evidence.bundle import scan_private_content
 
 SCRIPT = Path(__file__).resolve().parents[1] / "examples/cold-start/cold-start.sh"
@@ -26,6 +27,11 @@ SCRIPT = Path(__file__).resolve().parents[1] / "examples/cold-start/cold-start.s
 
 def _script_text() -> str:
     return SCRIPT.read_text(encoding="utf-8")
+
+
+def _prepare_baseline_function() -> str:
+    body = _script_text().split("prepare_baseline() {", 1)[1].split("\n}\n", 1)[0]
+    return "prepare_baseline() {" + body + "\n}\n"
 
 
 def _parser_map() -> dict:
@@ -130,6 +136,115 @@ def test_script_has_no_private_content():
     scan_private_content({"cold-start.sh": text}, [])
     # beyond the bundle's own patterns: no Windows drive-letter path at all
     scan_private_content({"cold-start.sh": text}, [r"[A-Za-z]:\\"])
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda result: result["references"].pop("strong"),
+        lambda result: result["references"].pop("weak"),
+        lambda result: result["random_mix"].update(evaluable=False),
+        lambda result: result["random_mix"].update(expected_accuracy=0.9),
+        lambda result: result["random_mix"].pop("expected_accuracy"),
+        lambda result: result["random_mix"].update(expected_cost=10.0),
+    ],
+)
+def test_final_pass_needs_controls_random_mix_and_all_strong_cost(mutate):
+    result = {
+        "driver": "model_eval",
+        "verdict": "PASS",
+        "reasons": ["improvement 3.00% >= min 1.00%"],
+        "metrics": {"baseline": 0.5, "candidate": 0.85},
+        "references": {
+            "strong": {"metric": 0.9, "cost_usd": 10.0},
+            "weak": {"metric": 0.5, "cost_usd": 2.0},
+        },
+        "random_mix": {
+            "evaluable": True,
+            "expected_accuracy": 0.8,
+            "expected_cost": 6.0,
+        },
+    }
+    mutate(result)
+    _final_evidence_gate(result)
+    assert result["verdict"] == "INCONCLUSIVE"
+    assert result["reasons"][-1] == "improvement 3.00% >= min 1.00%"
+
+
+def test_final_pass_with_complete_evidence_is_kept():
+    result = {
+        "driver": "model_eval",
+        "verdict": "PASS",
+        "reasons": [],
+        "metrics": {"baseline": 0.5, "candidate": 0.85},
+        "references": {
+            "strong": {"metric": 0.9, "cost_usd": 10.0},
+            "weak": {"metric": 0.5, "cost_usd": 2.0},
+        },
+        "random_mix": {
+            "evaluable": True,
+            "expected_accuracy": 0.8,
+            "expected_cost": 6.0,
+        },
+    }
+    _final_evidence_gate(result)
+    assert result["verdict"] == "PASS"
+
+
+def test_final_gate_ignores_the_srbench_driver():
+    result = {"verdict": "PASS", "reasons": [], "references": {}, "random_mix": {}}
+    _final_evidence_gate(result)
+    assert result["verdict"] == "PASS"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="uses a Bash executable")
+def test_prepare_baseline_keeps_measured_endpoints_unless_mock(tmp_path):
+    """BASELINE_MOCK=1 is a smoke-only rewrite; measured runs keep endpoints."""
+    if shutil.which("bash") is None:
+        pytest.skip("bash is not available")
+    source = tmp_path / "source.yaml"
+    source.write_text(
+        yaml.safe_dump(
+            {
+                "listeners": [{"port": 8899}],
+                "providers": {
+                    "models": [
+                        {
+                            "name": "m",
+                            "backend_refs": [{"endpoint": "measured.example:443"}],
+                        }
+                    ]
+                },
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    for mock_mode, endpoint in ((0, "measured.example:443"), (1, "127.0.0.1:18100")):
+        output = tmp_path / f"baseline-{mock_mode}.yaml"
+        proc = subprocess.run(
+            [
+                "bash",
+                "-c",
+                _prepare_baseline_function()
+                + '\nprepare_baseline "$1" "$2" 18001 18100 "$3"',
+                "test",
+                str(source),
+                str(output),
+                str(mock_mode),
+            ],
+            env={**os.environ, "PYBIN": sys.executable},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        config = yaml.safe_load(output.read_text(encoding="utf-8"))
+        assert config["listeners"][0]["port"] == 18001
+        assert (
+            config["providers"]["models"][0]["backend_refs"][0]["endpoint"] == endpoint
+        )
 
 
 def test_script_covers_y1_model_eval_chain():

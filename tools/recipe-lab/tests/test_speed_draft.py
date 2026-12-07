@@ -141,6 +141,20 @@ def test_omitted_output_default_fits_the_tool_candidate_in_the_fast_lane():
     ]
 
 
+def test_omitted_output_default_leaves_prompt_room_in_a_full_window():
+    # With output == context, ``context - 1`` would leave one input token and
+    # fail the Router's context check for any prompt without explicit max_tokens.
+    doc = compiled()
+    for card in doc["providers"]["models"]:
+        card["context_window_size"] = 4096
+        card["max_output_tokens"] = 4096
+    result = speed_draft.specialize(doc, PUBLIC, STRONG, FAST, STRONG)
+    fast = next(d for d in result["recipes"][1]["decisions"] if d["name"] == "fast")
+    assert fast["plugins"] == [
+        {"type": "request_params", "configuration": {"default_max_tokens": 3072}}
+    ]
+
+
 def test_agent_streaming_removes_only_the_selected_decisions_total_timeout():
     doc = compiled()
     doc["listeners"][0]["timeout"] = "300s"

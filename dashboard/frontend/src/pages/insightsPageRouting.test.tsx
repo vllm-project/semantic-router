@@ -302,7 +302,7 @@ describe('recorded routing explanation', () => {
     // from the first start to the last end, not the three durations added up
     expect(html).toContain('>1m 2s<')
     expect(html).toContain('>hidden<')
-    expect(html).toContain('Hidden from this viewer')
+    expect(html).toContain('Content hidden')
     expect(html).not.toContain('>subagent 1<')
     expect(html).toMatch(
       /data-record-id="c" data-current="true" data-switch="true" aria-current="true"/,
