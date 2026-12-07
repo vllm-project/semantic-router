@@ -30,6 +30,7 @@ var (
 		validateRouterHeadersContracts,
 		validateDrainTimeoutContract,
 		validateBudgetsContract,
+		validateRateLimitContracts,
 		validateFlowContracts,
 		validateModelAdmissionContracts,
 		validateModelSignalTimeoutContracts,
@@ -40,7 +41,9 @@ var (
 		validateForwardedIdentityHeaders,
 		validateGlobalModelBindingContracts,
 		validateGlobalToolSessionsContracts,
+		validateGuardVerdictStore,
 		validateGlobalRouterReplayCaptureContracts,
+		validateGlobalRouterReplayStoreBackend,
 		validateGlobalPluginContracts,
 		validateMaskingIdentity,
 	}

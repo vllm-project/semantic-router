@@ -7,6 +7,53 @@ from cli import execution_platform as platform
 from cli.config_translator import _apply_gateway_and_platform
 
 read_cluster_devices = platform._cluster_devices
+read_host_devices = platform._host_devices
+
+
+def kfd_host(monkeypatch, tmp_path, *versions):
+    """A local host whose KFD topology lists a CPU node, then one GPU node per version."""
+    nodes = tmp_path / "nodes"
+    for index, version in enumerate((0, *versions)):
+        node = nodes / str(index)
+        node.mkdir(parents=True)
+        (node / "properties").write_text(
+            f"cpu_cores_count {16 if not version else 0}\n"
+            f"gfx_target_version {version}\n"
+        )
+    device = tmp_path / "kfd"
+    device.touch()
+    monkeypatch.setattr(platform, "KFD_DEVICE", device)
+    monkeypatch.setattr(platform, "KFD_TOPOLOGY_NODES", nodes)
+    monkeypatch.setattr(platform, "_local_container_host", lambda: True)
+    monkeypatch.setattr(platform.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(platform, "_host_devices", read_host_devices)
+
+
+def test_auto_leaves_an_amd_gpu_the_rocm_image_does_not_serve_on_cpu(
+    monkeypatch, tmp_path
+):
+    # A Ryzen 7040 laptop's Radeon 780M (gfx1103) has /dev/kfd, but the ROCm
+    # image carries no code for it, so a first serve must not pull that image.
+    kfd_host(monkeypatch, tmp_path, 110003)
+    assert platform._amd_gpu_archs() == ["gfx1103"]
+    assert platform.resolve_execution_platform("auto") == "cpu"
+
+
+@pytest.mark.parametrize(
+    "version,arch",
+    [(90010, "gfx90a"), (90402, "gfx942"), (90500, "gfx950"), (110501, "gfx1151")],
+)
+def test_auto_selects_rocm_for_each_gpu_the_image_serves(
+    monkeypatch, tmp_path, version, arch
+):
+    kfd_host(monkeypatch, tmp_path, version)
+    assert platform._amd_gpu_archs() == [arch]
+    assert platform.resolve_execution_platform("auto") == "rocm"
+
+
+def test_rocm_device_ids_keep_rocm_order_and_skip_unserved_gpus(monkeypatch, tmp_path):
+    kfd_host(monkeypatch, tmp_path, 110003, 90402, 90402)
+    assert platform.placement_devices("rocm") == (1, 2)
 
 
 @pytest.mark.parametrize("value", ["cpu", "cuda", "rocm"])

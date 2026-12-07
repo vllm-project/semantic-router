@@ -4,6 +4,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from cli.execution_platform import ROCM_IMAGE_GPU_ARCHS
+
 try:
     import tomllib
 except ImportError:  #  Python 3.10: tomllib was added in 3.11
@@ -18,6 +20,7 @@ STAGES = (
     "router-build",
     "python-base",
     "torch-cpu",
+    "torch-rocm-wheel",
     "torch-rocm-base",
     "causal-conv1d-rocm",
     "rocm-torch-release",
@@ -58,7 +61,7 @@ def test_every_router_image_comes_from_one_stage_graph() -> None:
     # vllm-sr is the only image stage, and the default target of every build.
     assert tuple(graph) == STAGES
     assert graph["runtime"][0] == "torch-${ACCELERATOR}"
-    for stage in ("torch-cpu", "torch-rocm-base", "torch-cuda"):
+    for stage in ("torch-cpu", "torch-rocm-wheel", "torch-rocm-base", "torch-cuda"):
         assert graph[stage][0] == "python-base", stage
     assert graph["causal-conv1d-rocm"][0] == "torch-rocm-base"
     assert graph["rocm-torch-release"][0] == "${IMAGE_REGISTRY}${ROCM_TORCH_IMAGE}"
@@ -113,7 +116,16 @@ def test_runtime_takes_pytorch_from_the_accelerator_wheels() -> None:
     graph = stages()
 
     assert "https://download.pytorch.org/whl/cpu" in graph["torch-cpu"][1]
-    assert "https://download.pytorch.org/whl/rocm7.2" in graph["torch-rocm-base"][1]
+    assert (
+        "ARG TORCH_ROCM_INDEX=https://download.pytorch.org/whl/rocm7.2"
+        in router_dockerfile()
+    )
+    rocm_wheel = graph["torch-rocm-wheel"][1]
+    assert "pip download" in rocm_wheel
+    assert '--index-url "$TORCH_ROCM_INDEX"' in rocm_wheel
+    wheel_mount = "from=torch-rocm-wheel,source=/wheels"
+    for consumer in ("torch-rocm-base", "torch-rocm"):
+        assert wheel_mount in graph[consumer][1], consumer
     assert "https://download.pytorch.org/whl/cu" in graph["torch-cuda"][1]
     assert "fla-core" not in graph["torch-cpu"][1]
     assert 'test "$TARGETARCH" = amd64' in graph["torch-rocm-base"][1]
@@ -320,6 +332,8 @@ def test_rocm_image_keeps_the_gemm_kernels_of_every_gpu_it_serves() -> None:
     conv = re.search(r"^ARG CAUSAL_CONV1D_ARCHS=(\S+)$", dockerfile, re.M)
     assert archs and conv
     assert set(archs.group(1).split(",")) == set(conv.group(1).split(","))
+    # --platform auto picks this image only for a GPU it serves.
+    assert set(ROCM_IMAGE_GPU_ARCHS) == set(archs.group(1).split(","))
     for kept in ("lib/rocblas/library", "lib/hipblaslt/library", "share/miopen/db"):
         assert kept in slim
     assert "find lib -xtype l -delete" in slim

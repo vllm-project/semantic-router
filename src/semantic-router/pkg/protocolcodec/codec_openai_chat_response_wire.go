@@ -252,6 +252,9 @@ type chatUsageWire struct {
 	// usage object.
 	PromptCacheHitTokens  *int64 `json:"prompt_cache_hit_tokens,omitempty"`
 	PromptCacheMissTokens *int64 `json:"prompt_cache_miss_tokens,omitempty"`
+	// A gateway that bills per call reports its charge for the call; the
+	// Router carries it as the call's billed cost on every protocol.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type chatOpenRouterCostDetailsWire struct {

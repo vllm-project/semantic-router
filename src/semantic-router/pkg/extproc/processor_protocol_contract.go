@@ -31,26 +31,8 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	if format == "" {
 		format = llmprotocol.OpenAIChatV1
 	}
-	responseID := "resp_" + ctx.RequestID
-	itemID := "item_" + ctx.RequestID
-	if publicID := responseObjectPublicID(ctx); publicID != "" {
-		responseID = publicID
-		itemID = llmprotocol.StableID(publicID, "0")
-	}
-	usage := authoritativeZeroUsage()
-	response := &llmprotocol.Response{
-		Generation: 1,
-		ID:         responseID,
-		CreatedAt:  time.Now().UTC(),
-		Model:      ctx.RequestModel,
-		Output: []llmprotocol.OutputItem{{
-			ID: itemID, Role: llmprotocol.RoleAssistant,
-			Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}},
-		}},
-		StopReason: llmprotocol.StopEndTurn,
-		Usage:      usage,
-	}
-	engine, err := r.protocolEngine()
+	response := syntheticTextResponse(ctx, text)
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -78,6 +60,24 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	return body, "text/event-stream", response, nil
 }
 
+// syntheticTextResponse is a finished answer of the Router's own whose text
+// is text, with no model call behind it.
+func syntheticTextResponse(ctx *RequestContext, text string) *llmprotocol.Response {
+	responseID := routerResponseID(ctx, "synthetic-response")
+	return &llmprotocol.Response{
+		Generation: 1,
+		ID:         responseID,
+		CreatedAt:  time.Now().UTC(),
+		Model:      ctx.RequestModel,
+		Output: []llmprotocol.OutputItem{{
+			ID: llmprotocol.StableID(responseID, "0"), Role: llmprotocol.RoleAssistant,
+			Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}},
+		}},
+		StopReason: llmprotocol.StopEndTurn,
+		Usage:      authoritativeZeroUsage(),
+	}
+}
+
 func authoritativeZeroUsage() llmprotocol.Usage {
 	zero := int64(0)
 	authoritative := func() llmprotocol.TokenCount {
@@ -90,8 +90,10 @@ func authoritativeZeroUsage() llmprotocol.Usage {
 	}
 }
 
-func (r *OpenAIRouter) protocolEngine() (*protocolcodec.Engine, error) {
-	return r.protocolEngineForReply("", nil)
+// protocolEngine is the codec for ctx's request, with the losses its
+// entrypoint accepts. A nil ctx takes the global losses.
+func (r *OpenAIRouter) protocolEngine(ctx *RequestContext) (*protocolcodec.Engine, error) {
+	return r.protocolEngineForReply(ctx, "", nil)
 }
 
 // protocolEngineFor serves callers that hold only the registry and the
@@ -108,7 +110,7 @@ func protocolEngineFor(registry *protocolcodec.Registry, allowedLossyFields []st
 // protocolEngineForReply decodes a backend's reply to request, the request as
 // the backend received it: vendor selects the backend's failure envelope, and
 // the request's output limit is the one a tool-call stop may have reached.
-func (r *OpenAIRouter) protocolEngineForReply(vendor llmprotocol.ResponseVendor, request *llmprotocol.Request) (*protocolcodec.Engine, error) {
+func (r *OpenAIRouter) protocolEngineForReply(ctx *RequestContext, vendor llmprotocol.ResponseVendor, request *llmprotocol.Request) (*protocolcodec.Engine, error) {
 	if r == nil {
 		return nil, fmt.Errorf("protocol runtime is unavailable")
 	}
@@ -121,8 +123,9 @@ func (r *OpenAIRouter) protocolEngineForReply(vendor llmprotocol.ResponseVendor,
 	if request != nil && request.Sampling.MaxOutputTokens != nil && *request.Sampling.MaxOutputTokens > 0 {
 		policy.RequestOutputLimit = *request.Sampling.MaxOutputTokens
 	}
+	policy.AllowedLossyFields = r.acceptedLosses(ctx)
 	if r.Config != nil {
-		policy.AllowedLossyFields = r.Config.AllowLossyTranslation
+		policy.AllowedRequestExtensions = r.Config.AllowRequestExtensionFields
 	}
 	return protocolcodec.NewEngine(registry, policy)
 }
@@ -134,7 +137,7 @@ func (r *OpenAIRouter) protocolEngineForBackend(ctx *RequestContext) (*protocolc
 	if ctx != nil {
 		vendor, request = ctx.ResponseVendor, ctx.SemanticRequest
 	}
-	return r.protocolEngineForReply(vendor, request)
+	return r.protocolEngineForReply(ctx, vendor, request)
 }
 
 // prepareProtocolRequest decodes every public wire format exactly once. The
@@ -147,7 +150,8 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 		ctx.SourceFormat = llmprotocol.OpenAIChatV1
 	}
 	body = withAzureDeploymentModel(body, ctx.Headers[":path"])
-	engine, err := r.protocolEngine()
+	r.resolveIngressEntrypoint(body, ctx)
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, r.createErrorResponse(503, "protocol runtime unavailable")
 	}
@@ -157,6 +161,22 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	}
 	if err != nil {
 		return nil, r.ingressDecodeErrorResponse(ctx, err)
+	}
+	// Admit the requested name before any observer, stored object or session
+	// reads the request.
+	if refused := r.clientAdmissionRefusal(ctx, request.Model); refused != nil {
+		return nil, refused
+	}
+	if ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 {
+		state, stateErr := r.prepareResponseObjectState(ctx, request, body)
+		if stateErr != nil {
+			var protocolError *llmprotocol.ProtocolError
+			if errors.As(stateErr, &protocolError) {
+				return nil, r.responseObjectProtocolError(ctx, protocolError)
+			}
+			return nil, r.createErrorResponse(503, "retained response history is unavailable")
+		}
+		ctx.ResponseObjectState = state
 	}
 	request.Trusted.SourceFormat = ctx.SourceFormat
 	request.Trusted.CorrelationID = ctx.RequestID
@@ -171,19 +191,6 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
-	if ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 {
-		state, stateErr := r.ResponseAPIFilter.PrepareObjectState(ctx.TraceContext, request, body)
-		if stateErr != nil {
-			var protocolError *llmprotocol.ProtocolError
-			if errors.As(stateErr, &protocolError) {
-				copy := *protocolError
-				ctx.ImmediateProtocolError = &copy
-				return nil, r.createErrorResponse(responseObjectStateHTTPStatus(protocolError), protocolError.Message)
-			}
-			return nil, r.createErrorResponse(503, "retained response history is unavailable")
-		}
-		ctx.ResponseObjectState = state
-	}
 	populateSessionTransitionFields(ctx)
 	return &request, nil
 }
@@ -198,6 +205,16 @@ func (r *OpenAIRouter) ingressDecodeErrorResponse(ctx *RequestContext, err error
 		ctx.ImmediateProtocolError = &copy
 	}
 	return r.createErrorResponse(400, "invalid inference request")
+}
+
+func (r *OpenAIRouter) responseObjectProtocolError(ctx *RequestContext, protocolError *llmprotocol.ProtocolError) *ext_proc.ProcessingResponse {
+	ctx.ImmediateProtocolError = protocolError
+	if protocolError.Category == llmprotocol.ErrorAuthentication {
+		response := r.createErrorResponse(401, protocolError.Message)
+		appendImmediateResponseHeader(response, "WWW-Authenticate", clientKeyChallenge)
+		return response
+	}
+	return r.createErrorResponse(responseObjectStateHTTPStatus(protocolError), protocolError.Message)
 }
 
 func responseObjectStateHTTPStatus(protocolError *llmprotocol.ProtocolError) int {
@@ -233,7 +250,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 	if ctx == nil || ctx.SemanticRequest == nil {
 		return nil, fmt.Errorf("neutral inference request is unavailable")
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +272,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 		return nil, policyErr
 	}
 	dispatchRequest, projectionDiagnostics, err := r.projectRequestForBackendWithDiagnostics(
-		dispatchRequest, ctx.backendModelForCandidate(ctx.RequestModel), format,
+		ctx, dispatchRequest, ctx.backendModelForCandidate(ctx.RequestModel), format,
 	)
 	if err != nil {
 		return nil, err
@@ -266,13 +283,18 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, projectionDiagnostics...)
+	appendRequestProjectionDiagnostics(ctx, projectionDiagnostics)
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
 	body, err := r.encodeKVHandoff(encoded.Body, format, ctx)
 	if err != nil {
 		return nil, err
 	}
-	return encodeLooperEvidence(body, format, ctx)
+	body, err = encodeLooperEvidence(body, format, ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctx.responseGroundingRequest = &dispatchRequest
+	return body, nil
 }
 
 // appendUnheldDiagnostics adds the losses another encode of the request
@@ -333,14 +355,16 @@ func (r *OpenAIRouter) decodeClientResponse(
 		return nil, err
 	}
 	source, target := responseWireFormats(ctx)
-	mutation := clientResponseMutation(ctx, source)
+	mutation := clientResponseMutationWithIDs(ctx, source, r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }))
 	decoded, err := engine.TranslateResponse(source, target, body, mutation)
 	if err != nil {
 		return nil, err
 	}
 	ctx.SemanticResponse = &decoded.Response
+	r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
 	ctx.ResponseEnvelope = decoded.Envelope
-	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body)
+	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body) ||
+		decoded.Envelope.Generation != 0 && decoded.Response.Generation != decoded.Envelope.Generation // the mutation changed the reply
 	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(decoded.Diagnostics)
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, decoded.Diagnostics...)
 	return ctx.SemanticResponse, nil
@@ -357,7 +381,7 @@ func (r *OpenAIRouter) decodeCachedClientResponse(
 	if ctx == nil {
 		return nil, fmt.Errorf("request context is unavailable")
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +421,7 @@ func (r *OpenAIRouter) encodeClientResponseWithReplay(
 	ctx *RequestContext,
 	replay bool,
 ) ([]byte, error) {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -444,6 +468,8 @@ func requestWireProtocol(format llmprotocol.WireFormat) string {
 		return "anthropic/messages@1"
 	case llmprotocol.OpenAIImagesV1:
 		return "openai/images@1"
+	case llmprotocol.OpenAISpeechV1:
+		return "openai/audio-speech@1"
 	default:
 		return "openai/chat-completions@1"
 	}
@@ -465,7 +491,7 @@ func (r *OpenAIRouter) encodeImmediateResponseForClient(
 	if format == "" {
 		format = llmprotocol.OpenAIChatV1
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return response
 	}

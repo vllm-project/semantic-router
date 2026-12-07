@@ -65,7 +65,9 @@ func protectionProgressGateTuning(gate *protectionProgressGate) *config.Progress
 func protectionScenarioInput(router *OpenAIRouter, scenario protectionScenario, step protectionStep, turn int, request *llmprotocol.Request) routerLearningInput {
 	ctx := routerLearningRequestContext(scenario.ID, step.Conversation)
 	if step.MissingIdentity {
+		// Under scope conversation a conversation id alone is an identity.
 		delete(ctx.Headers, "x-session-id")
+		delete(ctx.Headers, "x-conversation-id")
 	}
 	ctx.TurnIndex = turn
 	ctx.PreviousResponseID = step.PreviousResponseID

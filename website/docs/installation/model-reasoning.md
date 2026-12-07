@@ -139,11 +139,22 @@ fields, sends no control, and the backend runs the model's default mode
 whatever `use_reasoning` says. A pass-through Model keeps the client's
 reasoning fields as sent, and the routing log, metrics and trace report no
 effort for it: its `routing_decision` log line says `reasoning_projected: false`.
+Its Router Replay record has no `reasoning_mode` and keeps an effort only when
+the client sent one.
 
 On an `api_format: anthropic` backend, `enabled` thinking needs a
 `budget_tokens` value. When the client sent none, an `enabled` mode reaches the
 backend as `thinking.type: adaptive` with `output_config.effort` set to the
 selected effort.
+
+A decision that turns thinking off on an `api_format: anthropic` backend sends
+`thinking.type: disabled` and no effort. That covers the per-message effort
+changes of a Messages client too: a `system` message in `messages` that carries
+its own `output_config.effort`. The Router removes that field, and removes the
+message when it holds nothing else. With thinking off the backend takes one
+effort level for the whole request, and Claude Haiku 5.5 rejects a request that
+changes it. When the decision keeps thinking on, per-message effort changes
+reach the backend as the client sent them.
 
 In the Dashboard decision editor, select the Model first. The UI derives the
 mode and effort choices from its effective family and disables controls that

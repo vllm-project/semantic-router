@@ -11,7 +11,6 @@ import {
   homeSnapshotKey,
   homeTrafficView,
   latencyStats,
-  moreCurrenciesLabel,
   needsTrafficWindow,
   parseHomeSnapshot,
   percentile,
@@ -25,6 +24,8 @@ import {
   trafficFromSeries,
   trafficFromWindow,
   untitledSessions,
+  unpricedHint,
+  unpricedNote,
   type HomeAggregate,
   type HomeSnapshot,
 } from './homeSupport'
@@ -75,17 +76,29 @@ describe('home traffic helpers', () => {
       record(5.5, { duration_ms: 100, lifecycle_state: 'failed' }),
       record(30),
     ]
-    const view = trafficFromWindow(records, '24h', records.length, now)
+    const view = trafficFromWindow(records, '24h', records.length, now, 'USD')
     expect(view?.coversRange).toBe(true)
     expect(view?.points).toHaveLength(24)
     expect(view?.points[23]).toMatchObject({ requests: 2, cached: 1, p95: 400 })
-    expect(view?.points[23].cost).toBeCloseTo(0.03)
-    expect(view?.points[23].baseline).toBeCloseTo(0.07)
+    // a record without a currency is not in the Spend figure's currency
+    expect(view?.points[23].cost).toBeCloseTo(0.01)
+    expect(view?.points[23].baseline).toBeCloseTo(0.05)
+    expect(view?.currency).toBe('USD')
     expect(view?.points[18]).toMatchObject({ requests: 1, failed: 1 })
     expect(view?.points.reduce((sum, point) => sum + point.requests, 0)).toBe(3)
     expect(view?.hasBaseline).toBe(true)
     expect(carriedP95(view?.points ?? []).slice(17, 20)).toEqual([0, 100, 100])
     expect(carriedP95(view?.points ?? [])[23]).toBe(400)
+  })
+
+  it("charts cost in the Spend figure's currency, not the first record's", () => {
+    const records = [
+      record(0.5, { actual_cost: 5, currency: 'XXX' }),
+      record(0.6, { actual_cost: 0.02, currency: 'USD' }),
+    ]
+    const view = trafficFromWindow(records, '1h', records.length, now, 'USD')
+    expect(view.currency).toBe('USD')
+    expect(view.points.reduce((sum, point) => sum + point.cost, 0)).toBeCloseTo(0.02)
   })
 
   it('draws an empty range when the newest records hold none', () => {
@@ -185,39 +198,89 @@ describe('home traffic helpers', () => {
       currency: 'USD',
       spend: 2.6,
       saved: 1.5,
+      actual: 2.5,
       baseline: 4,
-      otherCurrencies: 0,
+      routerCalls: 0,
+      otherCurrencies: [],
+      noPrice: 0,
     })
     expect(
       spendSummary({
         summary: { ...aggregate.summary, cost_record_count: 0, total_spend: undefined },
       } as InsightsAggregateResponse),
-    ).toMatchObject({ spend: 2.5, saved: undefined, baseline: undefined })
+    ).toMatchObject({ spend: 2.5, saved: undefined, actual: undefined, baseline: undefined })
   })
 
-  it('leads with the currency that carries the spend and counts only charged ones', () => {
-    const group = (currency: string, spend: number) => ({
+  it('reads the saving before the Router’s own calls, which it keeps apart', () => {
+    const aggregate = {
+      summary: {
+        total_saved: 3.25,
+        gross_saved: 4,
+        netted_router_call_spend: 0.75,
+        baseline_spend: 6,
+        actual_spend: 2,
+        router_call_spend: 0.875,
+        total_spend: 4.875,
+        currency: 'USD',
+        cost_record_count: 2,
+        excluded_record_count: 0,
+      },
+    } as InsightsAggregateResponse
+    expect(spendSummary(aggregate)).toMatchObject({
+      saved: 4,
+      actual: 2,
+      baseline: 6,
+      routerCalls: 0.875,
+    })
+    // a router without gross_saved has the same difference in its two spends
+    const older = { ...aggregate.summary, gross_saved: undefined }
+    expect(spendSummary({ summary: older } as InsightsAggregateResponse).saved).toBe(4)
+  })
+
+  it('reads money in one currency: a real one before plain units, the rest counted, never added', () => {
+    const group = (currency: string, spend: number, calls = spend > 0 ? 1 : 0) => ({
       currency,
       total_saved: 0,
       baseline_spend: 0,
       actual_spend: spend,
       total_spend: spend,
-      cost_record_count: spend > 0 ? 1 : 0,
+      cost_record_count: calls,
     })
     const aggregate = (...groups: ReturnType<typeof group>[]) =>
       ({
-        summary: { ...groups[0], excluded_record_count: 0, by_currency: groups },
+        summary: {
+          ...groups[0],
+          excluded_record_count: 0,
+          by_currency: groups,
+          coverage: { unpriced_records: 93 },
+        },
       }) as InsightsAggregateResponse
+    // plain units lead only where nothing else priced a call
     expect(spendSummary(aggregate(group('USD', 0), group('XXX', 0.29)))).toMatchObject({
       currency: 'XXX',
       spend: 0.29,
-      otherCurrencies: 0,
+      otherCurrencies: [],
     })
+    // USD leads over a larger plain-unit spend: the older prices are counted, not added
+    const mixed = spendSummary(aggregate(group('USD', 28.27, 11465), group('XXX', 144.2, 56397)))
+    expect(mixed).toMatchObject({
+      currency: 'USD',
+      spend: 28.27,
+      otherCurrencies: [{ currency: 'XXX', calls: 56397 }],
+      noPrice: 93,
+    })
+    expect(unpricedHint(mixed)).toBe('56,490 calls unpriced')
+    expect(unpricedNote(mixed)).toBe(
+      'The total is in USD only. Not added: 56,397 calls priced in plain units, by rates set without a currency; 93 without a price.',
+    )
+    // the reasons are the aggregate's, most common first
+    expect(
+      unpricedNote({ ...mixed, noPriceReasons: { not_completed: 3, pricing_not_configured: 90 } }),
+    ).toContain('93 without a price (no price configured, not completed).')
     expect(
       spendSummary(aggregate(group('USD', 1), group('EUR', 3), group('XXX', 0))),
-    ).toMatchObject({ currency: 'EUR', otherCurrencies: 1 })
-    expect(moreCurrenciesLabel(0)).toBeUndefined()
-    expect(moreCurrenciesLabel(2)).toBe('+2 more currencies')
+    ).toMatchObject({ currency: 'EUR', otherCurrencies: [{ currency: 'USD', calls: 1 }] })
+    expect(unpricedHint({ otherCurrencies: [], noPrice: 0 })).toBeUndefined()
   })
 
   it('charts the aggregate series when the router has one, else the newest records', () => {
