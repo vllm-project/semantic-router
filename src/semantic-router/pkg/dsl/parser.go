@@ -562,6 +562,10 @@ func rawToModelRef(r *rawModelRef) *ModelRef {
 			} else if v.Float != nil {
 				m.Weight = *v.Float
 			}
+		case "rung":
+			if v.Int != nil {
+				m.Rung = *v.Int
+			}
 		}
 	}
 	return m
