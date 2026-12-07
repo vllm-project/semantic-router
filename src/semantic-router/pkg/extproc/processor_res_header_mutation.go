@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -84,8 +85,8 @@ func (builder *responseHeaderMutationBuilder) addPublicRoutingHeaders(ctx *Reque
 	builder.addString(headers.RouterReplayID, ctx.RouterReplayID)
 }
 
-// addWarnings encodes the response_guard codes and the protocol diagnostics
-// known so far into x-vsr-warnings.
+// addWarnings encodes the response_guard codes, the protocol diagnostics known
+// so far and any refused protection release into x-vsr-warnings.
 func (builder *responseHeaderMutationBuilder) addWarnings(ctx *RequestContext) {
 	builder.addString(headers.VSRWarnings, responseWarnings(ctx))
 }
@@ -96,7 +97,8 @@ func (builder *responseHeaderMutationBuilder) addTrace(ctx *RequestContext) {
 }
 
 // responseWarnings encodes x-vsr-warnings and counts and logs, once per
-// request, each diagnostic it carries.
+// request, each translation diagnostic it carries. Refused protection
+// releases follow the translation diagnostics and are not counted.
 func responseWarnings(ctx *RequestContext) string {
 	warnings := scanWarnings(ctx.VSRScanCoverage)
 	if ctx.guardOverloadAnswered {
@@ -105,10 +107,16 @@ func responseWarnings(ctx *RequestContext) string {
 	if len(ctx.WithheldToolResults) > 0 {
 		warnings = append(warnings, headers.WarningWithheld)
 	}
-	value, included := formatWarnings(append(warnings, ctx.ResponseGuard.warnings()...), ctx.ProtocolDiagnostics)
-	if reported := min(ctx.protocolDiagnosticsReported, included); included > reported {
-		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:included])
-		ctx.protocolDiagnosticsReported = included
+	diagnostics := append(slices.Clip(ctx.ProtocolDiagnostics), ctx.protectionReleaseWarnings...)
+	// Reserve the truncated member for the translation diagnostics alone, so
+	// a refusal never changes which of them fit. At least len-1 keeps the
+	// bound with several refusals.
+	reserve := max(len(ctx.ProtocolDiagnostics), len(diagnostics)-1)
+	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...), diagnostics, reserve)
+	translated := min(included, len(ctx.ProtocolDiagnostics))
+	if reported := min(ctx.protocolDiagnosticsReported, translated); translated > reported {
+		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:translated])
+		ctx.protocolDiagnosticsReported = translated
 	}
 	return value
 }
@@ -145,13 +153,21 @@ func bufferedWarnings(ctx *RequestContext) (string, bool) {
 // then a truncated member counting the diagnostics left out. It returns the
 // value and how many diagnostics it carries.
 func formatWarnings(codes []string, diagnostics llmprotocol.Diagnostics) (string, int) {
+	return formatWarningsReserving(codes, diagnostics, len(diagnostics))
+}
+
+// formatWarningsReserving is formatWarnings with room reserved for a
+// truncated member counting reserve diagnostics. Any reserve of at least
+// len(diagnostics)-1 keeps the bound: once a member is included, at most
+// that many are left out.
+func formatWarningsReserving(codes []string, diagnostics llmprotocol.Diagnostics, reserve int) (string, int) {
 	members := make([]string, 0, len(codes)+len(diagnostics))
 	for _, code := range codes {
 		members = append(members, headers.Token(code).String())
 	}
-	// Reserve the largest possible truncation member before adding entries,
-	// so one diagnostic obeys the same bound as a long list.
-	trailer := headers.Token(headers.WarningTruncated).With("count", headers.Integer(int64(len(diagnostics)))).String()
+	// Reserve the truncation member before adding entries, so one diagnostic
+	// obeys the same bound as a long list.
+	trailer := headers.Token(headers.WarningTruncated).With("count", headers.Integer(int64(reserve))).String()
 	size := len(strings.Join(members, ", "))
 	included := 0
 	for _, diagnostic := range diagnostics {

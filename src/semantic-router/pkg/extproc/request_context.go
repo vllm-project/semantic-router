@@ -77,6 +77,10 @@ type RequestContext struct {
 	// protocolDiagnosticsReported counts the ProtocolDiagnostics an
 	// x-vsr-warnings header already carried, which metrics counted.
 	protocolDiagnosticsReported int
+	// protectionReleaseWarnings are refused protection releases. They ride in
+	// x-vsr-warnings after ProtocolDiagnostics but are not translation losses,
+	// so llm_translation_lossy_total does not count them.
+	protectionReleaseWarnings llmprotocol.Diagnostics
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.

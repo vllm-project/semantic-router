@@ -435,14 +435,19 @@ class VideoInputs:
 
 @dataclass
 class ImageInputs:
-    """The images of a decoder batch, for a model whose ``ModelSpec.towers`` holds a vision tower.
+    """The images of a decoder or encoder batch, for a model whose ``ModelSpec.towers`` holds a vision tower.
 
     ``pixel_values`` holds the patch rows of every image of every row, rows in
     order and each row's images in order; ``grids`` each image's (t, h, w)
     patch grid in the same order. The tower's features replace the batch's
-    ``token_id`` placeholders, in the same order. ``features``, when given, are
+    ``token_id`` placeholders, in the same order: an input's ``t * h * w``
+    patches give ``t * h * w / merge**2`` features, ``merge`` being the
+    tower's. A tower that reads fixed-size tiles (UltraVBERT) takes
+    ``pixel_values`` as ``[frames, C, S, S]`` and one grid ``(1, S/patch,
+    S/patch)`` per frame (tile or global view). ``features``, when given, are
     those features already computed (``EngineModel.tower_features``) and
-    ``pixel_values`` is not read; ``videos`` are the rows' video inputs.
+    ``pixel_values`` is not read; ``videos`` are the rows' video inputs
+    (decoder batches only).
     """
 
     pixel_values: torch.Tensor | None
@@ -516,6 +521,11 @@ class EncoderBatch:
     (``ModelSpec.towers``) on ``graph_inputs`` instead of the backbone, and
     returns its named outputs. ``reduced`` runs the reduced-precision copy
     when the engine loaded one (approximate batches only), else the exact weights.
+    ``images`` are the rows' image inputs, for a backbone that reads them
+    (``ModelSpec.towers``): their features replace the ``token_id``
+    placeholders before the first layer. Such a batch runs padded rows on the
+    backbone's own exact stack, eagerly: never packed, branched, reduced or
+    through graphs.
     """
 
     input_ids: torch.Tensor
@@ -529,6 +539,7 @@ class EncoderBatch:
     branch: str | None = None
     reduced: bool = False
     tower: str | None = None
+    images: ImageInputs | None = None
 
 
 @dataclass
