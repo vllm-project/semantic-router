@@ -369,8 +369,14 @@ class K8sBackend:
             if isinstance(entry, dict)
             and isinstance(entry.get("name"), str)
             and entry["name"]
+            and (
+                (isinstance(entry.get("value"), str) and entry["value"] != "")
+                or (
+                    isinstance(entry.get("valueFrom"), dict)
+                    and bool(entry["valueFrom"])
+                )
+            )
         }
-
         return name, revision, additional_env_names
 
     def _resolve_config_map_name(self, values: dict[str, Any]) -> str:
@@ -451,19 +457,54 @@ class K8sBackend:
         # The legacy Secret predates revisioned ownership labels.
         legacy_secret_refs = current_secret_refs & {LEGACY_ENV_SECRET_NAME}
 
-        # A referenced revisioned Secret missing from the managed inventory
-        # cannot safely be treated as an external Secret.
         missing_managed_refs = (
             current_secret_refs - managed_secret_names - legacy_secret_refs
         )
-        if missing_managed_refs:
-            names = ", ".join(sorted(missing_managed_refs))
+
+        missing_managed_secret_refs: set[str] = set()
+        untracked_managed_refs: set[str] = set()
+
+        for secret_name in sorted(missing_managed_refs):
+            secret_result = self._run(
+                [
+                    *self._kubectl_base_cmd(),
+                    "get",
+                    "secret",
+                    secret_name,
+                    "--namespace",
+                    self.namespace,
+                    "-o",
+                    "json",
+                    "--ignore-not-found=true",
+                ],
+                check=False,
+                capture_output=True,
+            )
+
+            secret_payload = _kubectl_json_or_raise(
+                secret_result,
+                resource=f"Secret {secret_name}",
+            )
+
+            if secret_payload is None:
+                missing_managed_secret_refs.add(secret_name)
+            else:
+                untracked_managed_refs.add(secret_name)
+
+        if untracked_managed_refs:
+            names = ", ".join(sorted(untracked_managed_refs))
             raise RuntimeError(
                 "Cannot validate preserved Router ConfigMap credentials: "
                 f"referenced managed Secret(s) are missing from the inventory: {names}."
             )
 
         previous_managed_keys: set[str] = set()
+
+        if missing_managed_secret_refs:
+            # The deleted Secret's contents are unavailable.
+            # Conservatively require replacement coverage for every
+            # environment variable referenced by the preserved ConfigMap.
+            previous_managed_keys.update(required_env_names)
 
         secrets_to_inspect = managed_secret_names & current_secret_refs
         secrets_to_inspect |= legacy_secret_refs

@@ -3,6 +3,7 @@ import subprocess
 
 import pytest
 from cli.k8s_backend import K8sBackend, _kubectl_json_or_raise
+from cli.config_translator import _environment_reference_names
 from cli.k8s_env_secret import (
     LEGACY_ENV_SECRET_NAME,
     EnvSecretPlan,
@@ -382,6 +383,114 @@ def test_rejects_referenced_secret_missing_from_managed_inventory(
         )
 
 
+@pytest.mark.parametrize(
+    ("replacement_keys", "expect_error"),
+    [
+        pytest.param({"OLD_PROVIDER_KEY"}, False, id="complete-replacement"),
+        pytest.param({"NEW_PROVIDER_KEY"}, True, id="incomplete-replacement"),
+    ],
+)
+def test_recovers_when_referenced_managed_secret_was_deleted(
+    credential_validation_backend,
+    monkeypatch,
+    replacement_keys,
+    expect_error,
+):
+    backend, _ = credential_validation_backend
+    original_run = backend._run
+
+    monkeypatch.setattr(
+        backend,
+        "_list_managed_env_secrets",
+        set,
+    )
+
+    def fake_run(cmd, **kwargs):
+        if cmd[2] == "secret":
+            return subprocess.CompletedProcess(
+                cmd,
+                returncode=0,
+                stdout="",
+                stderr="",
+            )
+
+        return original_run(cmd, **kwargs)
+
+    monkeypatch.setattr(backend, "_run", fake_run)
+
+    replacement_plan = EnvSecretPlan(
+        owner="test-release",
+        name="vllm-sr-env-new",
+        manifest="",
+        key_count=len(replacement_keys),
+        keys=frozenset(replacement_keys),
+    )
+
+    if expect_error:
+        with pytest.raises(RuntimeError, match="OLD_PROVIDER_KEY"):
+            backend._validate_preserved_config_credentials(
+                values={"configMap": {"applyValuesRevision": "revision-1"}},
+                replacement_secret_plan=replacement_plan,
+            )
+    else:
+        backend._validate_preserved_config_credentials(
+            values={"configMap": {"applyValuesRevision": "revision-1"}},
+            replacement_secret_plan=replacement_plan,
+        )
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "Error from server (Forbidden): secrets is forbidden",
+        "The connection to the server was refused",
+    ],
+)
+def test_fails_closed_when_missing_inventory_secret_lookup_fails(
+    credential_validation_backend,
+    monkeypatch,
+    stderr,
+):
+    backend, _ = credential_validation_backend
+    original_run = backend._run
+
+    monkeypatch.setattr(
+        backend,
+        "_list_managed_env_secrets",
+        set,
+    )
+
+    def fake_run(cmd, **kwargs):
+        if cmd[2] == "secret":
+            return subprocess.CompletedProcess(
+                cmd,
+                returncode=1,
+                stdout="",
+                stderr=stderr,
+            )
+
+        return original_run(cmd, **kwargs)
+
+    monkeypatch.setattr(backend, "_run", fake_run)
+
+    replacement_plan = EnvSecretPlan(
+        owner="test-release",
+        name="vllm-sr-env-new",
+        manifest="",
+        key_count=1,
+        keys=frozenset({"OLD_PROVIDER_KEY"}),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Failed to inspect Kubernetes Secret",
+    ):
+        backend._validate_preserved_config_credentials(
+            values={"configMap": {"applyValuesRevision": "revision-1"}},
+            replacement_secret_plan=replacement_plan,
+        )
+
+
 def test_inspects_legacy_secret_during_preserved_config_validation(
     credential_validation_backend,
     monkeypatch,
@@ -479,3 +588,27 @@ def test_inventory_failures_raise_clear_validation_errors(
 
     assert "Forbidden" in str(exc_info.value)
     assert exc_info.value.__cause__ is failure
+
+
+def test_environment_reference_names_match_router_expansion_rules():
+    config = {
+        "braced": "${BRACED_KEY}",
+        "unbraced": "$UNBRACED_KEY",
+        "colon_default": "${COLON_DEFAULT_KEY:-fallback}",
+        "dash_default": "${DASH_DEFAULT_KEY-fallback}",
+        "escaped": "$${ESCAPED_KEY}",
+        "lowercase": "${user_content}",
+        "price": "$100",
+        "template": "{{range $i, $resp := .Items}}",
+        "providers": [
+            {"auth": {"api_key_env": "EXPLICIT_API_KEY"}},
+        ],
+    }
+
+    assert _environment_reference_names(config) == {
+        "BRACED_KEY",
+        "UNBRACED_KEY",
+        "COLON_DEFAULT_KEY",
+        "DASH_DEFAULT_KEY",
+        "EXPLICIT_API_KEY",
+    }

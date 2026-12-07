@@ -309,9 +309,39 @@ def test_preflight_uses_chart_default_config_revision(
         )
 
 
+@pytest.mark.parametrize(
+    ("extra_env_entry", "expect_missing"),
+    [
+        pytest.param(
+            {"name": "OLD_PROVIDER_KEY", "value": "chart-default"},
+            False,
+            id="non-empty-value",
+        ),
+        pytest.param(
+            {"name": "OLD_PROVIDER_KEY", "value": ""},
+            True,
+            id="empty-value",
+        ),
+        pytest.param(
+            {
+                "name": "OLD_PROVIDER_KEY",
+                "valueFrom": {
+                    "secretKeyRef": {
+                        "name": "external-provider-secret",
+                        "key": "OLD_PROVIDER_KEY",
+                    }
+                },
+            },
+            False,
+            id="value-from",
+        ),
+    ],
+)
 def test_preflight_recognizes_chart_default_extra_env(
     dependency_free_chart,
     monkeypatch,
+    extra_env_entry,
+    expect_missing,
 ):
     if shutil.which("helm") is None:
         pytest.skip("Helm is required for this regression test")
@@ -321,7 +351,7 @@ def test_preflight_recognizes_chart_default_extra_env(
     chart_values_path = dependency_free_chart / "values.yaml"
     chart_values = yaml.safe_load(chart_values_path.read_text(encoding="utf-8"))
     chart_values["configMap"]["applyValuesRevision"] = "revision-1"
-    chart_values["extraEnv"] = [{"name": "OLD_PROVIDER_KEY", "value": "chart-default"}]
+    chart_values["extraEnv"] = [extra_env_entry]
     chart_values_path.write_text(
         yaml.safe_dump(chart_values, sort_keys=False),
         encoding="utf-8",
@@ -393,12 +423,17 @@ def test_preflight_recognizes_chart_default_extra_env(
         keys=frozenset({"NEW_PROVIDER_KEY"}),
     )
 
-    # OLD_PROVIDER_KEY remains available through chart-default extraEnv.
-    # The upgrade should therefore pass validation.
-    backend._validate_preserved_config_credentials(
-        values={},
-        replacement_secret_plan=replacement_plan,
-    )
+    if expect_missing:
+        with pytest.raises(RuntimeError, match="OLD_PROVIDER_KEY"):
+            backend._validate_preserved_config_credentials(
+                values={},
+                replacement_secret_plan=replacement_plan,
+            )
+    else:
+        backend._validate_preserved_config_credentials(
+            values={},
+            replacement_secret_plan=replacement_plan,
+        )
 
 
 def test_upgrade_preserves_live_http_listener_when_candidate_adds_tls(

@@ -30,7 +30,7 @@ from cli.utils import get_logger, load_config
 log = get_logger(__name__)
 
 _PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
-_ENV_REFERENCE_NAME = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
+_ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 _PURE_ENV_REFERENCE = re.compile(r"^\$\{[A-Z_][A-Z0-9_]*\}$")
 _SENSITIVE_ENV_NAME = re.compile(
     r"(?:API_?KEY|ACCESS_?KEY|CLIENT_?SECRET|PASSWORD|SECRET|TOKEN|PRIVATE_?KEY)$",
@@ -449,8 +449,71 @@ def _validated_env_entries(
     return entries
 
 
+def _router_environment_reference_names(value: str) -> set[str]:
+    """Extract environment references using the Router's expansion rules."""
+
+    names: set[str] = set()
+    index = 0
+
+    while index < len(value):
+        if value[index] != "$":
+            index += 1
+            continue
+
+        if index + 1 >= len(value):
+            index += 1
+            continue
+
+        # $$ represents a literal dollar sign.
+        if value[index + 1] == "$":
+            index += 2
+            continue
+
+        # Braced references: ${NAME}, ${NAME:-default}, ${NAME-default}.
+        if value[index + 1] == "{":
+            closing = value.find("}", index + 2)
+
+            if closing < 0:
+                index += 1
+                continue
+
+            inner = value[index + 2 : closing]
+            name, separator, _default = inner.partition("-")
+
+            if separator and name.endswith(":"):
+                name = name[:-1]
+
+            if _ENV_NAME.fullmatch(name):
+                names.add(name)
+
+            index = closing + 1
+            continue
+
+        # Unbraced references: $NAME.
+        end = index + 1
+        while end < len(value):
+            char = value[end]
+            if not (
+                char == "_"
+                or "A" <= char <= "Z"
+                or "a" <= char <= "z"
+                or "0" <= char <= "9"
+            ):
+                break
+            end += 1
+
+        name = value[index + 1 : end]
+
+        if _ENV_NAME.fullmatch(name):
+            names.add(name)
+
+        index = end
+
+    return names
+
+
 def _environment_reference_names(value: object) -> set[str]:
-    """Collect exact braced environment references from in-memory Helm values."""
+    """Collect Router environment references from in-memory Helm values."""
 
     names: set[str] = set()
     pending = [value]
@@ -464,7 +527,7 @@ def _environment_reference_names(value: object) -> set[str]:
         elif isinstance(node, list):
             pending.extend(node)
         elif isinstance(node, str):
-            names.update(_ENV_REFERENCE_NAME.findall(node))
+            names.update(_router_environment_reference_names(node))
     return names
 
 
