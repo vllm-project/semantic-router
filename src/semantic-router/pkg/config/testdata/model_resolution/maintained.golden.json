@@ -399,6 +399,9 @@
   "config/recipes/privacy/metadata.yaml": {
     "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
   },
+  "config/recipes/standalone-greetings/metadata.yaml": {
+    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+  },
   "config/recipes/vela-amd/config.yaml": {
     "signals": {
       "default/domain.biology": "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 rocm:0 replicas=0",
