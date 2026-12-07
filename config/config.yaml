@@ -257,6 +257,9 @@ providers:
       # Request capabilities the backends reject, as vLLM rejects min_p and
       # logit_bias under speculative decoding: the Router sends this model
       # requests without those fields and reports each in x-vsr-warnings.
+      # sampling_seed, sampling_top_k, sampling_penalties and
+      # repetition_penalty are declared the same way; a sampling control the
+      # model's API cannot carry is left out without a declaration.
       # developer_role, for a model that drops developer messages as DeepSeek V4
       # does, sends them to it as system messages instead.
       unsupported_capabilities: [sampling_min_p, sampling_logit_bias]
@@ -560,6 +563,11 @@ recipes:
           labels: [NEED_CLARIFICATION]
           predicate:
             gte: 0.55
+          # The previous instruction beside the answer, as one labelled text.
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
           deployment: primary
           timeout_ms: 300
       language:
@@ -891,6 +899,20 @@ recipes:
           input:
             tool_results: true
             request: false
+        # The previous instruction, a short previous answer and the current
+        # instruction go as one labelled text, for a deployment whose gateway
+        # takes text states only. Rules asking one deployment with the same
+        # input share that text: one state of the stage's one call.
+        - name: instruction_follow_up
+          description: Whether the instruction follows up on the previous instruction.
+          deployment: decision-gateway
+          question:
+            type: noul
+            instructions: Does the current instruction follow up on the previous instruction?
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
         # Image and video parts of the current turn go to a deployment that
         # declares the input modality (input.audio is refused until one can).
         - name: chart_request
@@ -995,6 +1017,14 @@ recipes:
             previous_turns: 8
           deployment: primary
           timeout_ms: 300
+        # The last instruction in place of the previous turns, as one text.
+        - name: continues_instruction
+          description: Whether the instruction continues the previous instruction's task.
+          labels: [continue]
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
     projections:
       # A partition keeps the highest-scoring member of a group of domain rules.
       partitions:
@@ -1987,6 +2017,9 @@ recipes:
           type: multi_factor
           multi_factor:
             expected_output_tokens: 4096
+            # Optional fleet adapter; null keeps the process-local signals.
+            # See tutorials/algorithm/selection/multi-factor for vllm_router.
+            runtime_metrics: null
             objective:
               strategy: weighted
             quality:
@@ -2136,6 +2169,28 @@ recipes:
               add:
                 - name: x-escalation-reason
                   value: repeated-question
+
+      # retention.move routes from the model Router Learning protection holds
+      # for the conversation: up to the rung above it on this ladder (the top
+      # rung stays), down to the rung below, keep to its own rung. The models
+      # of one rung are one step, the first its primary and the others its
+      # failover. With nothing held, or a held model off the ladder, the
+      # decision does not apply and the next matching decision routes.
+      - name: wrong_answer_escalation
+        description: Move one rung up from the held model when the user says the answer was wrong.
+        priority: 113
+        rules:
+          operator: AND
+          conditions:
+            - type: user_feedback
+              name: wrong_answer
+        modelRefs:
+          - model: qwen3-8b
+            rung: 0
+          - model: qwen3-32b
+            rung: 1
+        retention:
+          move: up
 
       # A route action sends every request matching this decision to
       # action.destination, overriding a caller-pinned model, so a detected
@@ -2422,16 +2477,20 @@ global:
     allow_lossy_translation: []
     allow_request_extension_fields: []
     # The user text that routing reads. A user message whose text matches a
-    # skip pattern (RE2) is never routing text, and each strip block cuts its
-    # literal start...end spans from the routing text. Jailbreak, PII and
-    # content-safety signals still scan both; the request sent to the model is
-    # unchanged. Empty lists route on the last user message that has text.
+    # skip pattern (RE2) is never routing text, each strip block cuts its
+    # literal start...end spans from the routing text, and each strip pattern
+    # (RE2) then cuts its matches, such as a client's timestamp. Jailbreak,
+    # PII and content-safety signals still scan all of it; the request sent to
+    # the model is unchanged. Empty lists route on the last user message that
+    # has text.
     routing_input:
       skip_user_messages_matching:
         - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
       strip_blocks:
         - start: '<relevant-memories>'
           end: '</relevant-memories>'
+      strip_matching:
+        - '^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*'
     # The check of a prompt against the context windows of the models that
     # can serve it, counted beside the signals. A count with a model's own
     # tokenizer within margin of a window (3%) is left to the backend; beyond
@@ -2496,6 +2555,9 @@ global:
           enabled: true
           header: x-vsr-protection-release
           min_user_turns_between: 2
+        # A request that continues an active tool loop reuses the decision and
+        # model of the instruction it serves, without evaluating signals.
+        hold_decision_on_tool_turns: false
       state_store:
         backend: redis
         ttl_seconds: 86400

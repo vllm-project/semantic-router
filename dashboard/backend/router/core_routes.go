@@ -17,6 +17,7 @@ type coreRouteOptions struct {
 	recipeStore              *recipe.Store
 	modelVerificationAuditor handlers.ModelVerificationAuditor
 	statusHandler            http.HandlerFunc
+	clientNetworks           handlers.ClientNetworkResolver
 }
 
 type configRouteOptions struct {
@@ -42,7 +43,7 @@ func registerCoreRoutes(mux routeRegistrar, cfg *config.Config, setupResolver *s
 		registerRouteFunc(mux, auth.ProtectedBoundedRoute("/api/dsl/"+operation, auth.PermConfigRead, auth.SensitivitySensitive, auth.ResourceOwnerConfig, 2<<20, http.MethodPost), handlers.DSLEditorHandler(operation))
 	}
 	registerStatusRoutes(mux, cfg, options.statusHandler, stackState(cfg, setupResolver), store)
-	registerTopologyRoutes(mux, cfg, store)
+	registerTopologyRoutes(mux, cfg, options.clientNetworks, store)
 	registerRecipeRoutes(mux, cfg, store)
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/instance", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet), handlers.InstanceHandler())
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/instance/models", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet), handlers.InstanceHandler())
@@ -233,7 +234,7 @@ func registerStatusRoutes(mux routeRegistrar, cfg *config.Config, statusHandler 
 	registerRouteFunc(mux, auth.PublicRoute("/api/status", http.MethodGet), statusHandler)
 	log.Printf("Status API endpoint registered: /api/status")
 
-	registerRouteFunc(mux, auth.ProtectedRoute("/api/logs", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet), handlers.LogsHandler(cfg.RouterAPIURL))
+	registerRouteFunc(mux, auth.ProtectedRoute("/api/logs", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead), handlers.LogsHandler(cfg.RouterAPIURL))
 	log.Printf("Logs API endpoint registered: /api/logs")
 }
 
@@ -241,8 +242,11 @@ func stackState(cfg *config.Config, setupResolver *setupmode.Resolver) handlers.
 	return handlers.StackState{ConfigPath: cfg.AbsConfigPath, Setup: setupResolver}
 }
 
-func registerTopologyRoutes(mux routeRegistrar, cfg *config.Config, credentialProvider ...*recipe.Store) {
+// registerTopologyRoutes registers the routing preview. It needs
+// routing.preview, not inference.run: a dry run calls no model, and the
+// handler refuses every other mode to a caller without inference.run.
+func registerTopologyRoutes(mux routeRegistrar, cfg *config.Config, networks handlers.ClientNetworkResolver, credentialProvider ...*recipe.Store) {
 	store := selectedRecipeStore(cfg, credentialProvider)
-	registerRouteFunc(mux, auth.ProtectedMutationRoute("/api/topology/test-query", auth.PermTopologyRead, "topology.test_query", auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 2<<20, http.MethodPost), handlers.TopologyTestQueryHandler(cfg.AbsConfigPath, cfg.RouterAPIURL, store))
+	registerRouteFunc(mux, auth.ProtectedMutationRoute("/api/topology/test-query", auth.PermTopologyRead, "topology.test_query", auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 2<<20, http.MethodPost).Requiring(auth.PermRoutingPreview), handlers.GuardRoutingPreview(networks, handlers.TopologyTestQueryHandler(cfg.AbsConfigPath, cfg.RouterAPIURL, store)))
 	log.Printf("Topology Test Query API endpoint registered: /api/topology/test-query (Router API: %s)", cfg.RouterAPIURL)
 }

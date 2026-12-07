@@ -165,8 +165,8 @@ global:
   model's `max_output_tokens`, else `output_reserve_tokens`, at its output rate.
   The call goes out only when that fits every budget. Calls in flight together
   each hold their reservation, so they cannot together spend past a budget.
-- **After the reply**, its priced usage (`x-vsr-cost`) replaces the
-  reservation. Each Looper call is charged its own usage at its model's price,
+- **After the reply**, its cost (`x-vsr-cost`) replaces the reservation:
+  the provider's charge when its usage reports one, else its priced usage. Each Looper call is charged its own usage at its model's price,
   as the request's record prices it, so a run spends what Insights and
   `vllm-sr usage` report for it. A reply without usage that can be priced is
   charged its estimate, a stream cut short, such as by its client, is charged
