@@ -36,7 +36,9 @@ from the repository root. Use a separate directory for data, reports, and weight
 entry=src.training.model_experiment.vela3_factcheck
 mkdir -p "$OUT"
 python -m "$entry.data" --suite "$SUITE" --augmentation "$AUGMENT" --probes "$PROBES" \
-  --clean-train "$OUT/train.jsonl" --out "$OUT/audit.json"
+  --clean-train "$OUT/train.jsonl" --out "$OUT/audit-before-cleaning.json"
+python -m "$entry.data" --suite "$SUITE" --augmentation "$AUGMENT" --probes "$PROBES" \
+  --train "$OUT/train.jsonl" --out "$OUT/audit.json"
 python -m "$entry.train" --model "$BASE" --train "$OUT/train.jsonl" \
   --augmentation "$AUGMENT" --device cuda:0 --seed 42 --out "$OUT/run"
 python -m "$entry.package" --base "$BASE" \
@@ -64,8 +66,11 @@ package using `python -m "$entry.serve_check" capture "$ENDPOINT"`. Run
 `python -m "$entry.serve_check" compare released.json candidate.json rollback.json`
 to verify FactCheck changes and domain, feedback, PII, and unsupported-claim
 responses stay equal. This comparison also reports HTTP latency for the same
-requests. Record the run with `python -m "$entry.record" --help`, using the
-immutable input and artifact receipt revisions, and validate the bundle.
+requests. When running `python -m "$entry.record"`, pass
+`--audit "$OUT/audit.json"` from the second audit. This report verifies that
+the training file has no held-out overlaps and records the digest of the file
+used for training. See `python -m "$entry.record" --help` for the remaining
+arguments, then validate the bundle.
 
 ```sh
 PYTHONPATH=src/training/model_eval python -m provenance.cli validate "$BUNDLE"
@@ -94,6 +99,14 @@ sets of evidence probes against the training input.
 | New evidence pairs ordered correctly | 1/8 | 7/8 |
 | Both labels correct on the new pairs at 0.5 | 0/8 | 3/8 |
 | Local `/v1/decisions` replay p95 | 86.5 ms | 86.1 ms |
+
+On `hold-shipped-factcheck`, each adapter used its own threshold selected on
+`dev`. The candidate recovered more positives and flagged more negatives.
+
+| Adapter | Dev-selected threshold | Recall | False-positive rate |
+| --- | ---: | ---: | ---: |
+| Released | 0.999953 | 45.0% (450/1,000) | 8.0% (80/1,000) |
+| Candidate | 0.248443 | 91.3% (913/1,000) | 31.7% (317/1,000) |
 
 The HTTP replay used the same CUDA device and settings, with 80 timed requests
 per package after warmup. The multi-question requests covered FactCheck,
