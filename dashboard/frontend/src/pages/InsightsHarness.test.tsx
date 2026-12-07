@@ -15,7 +15,7 @@ import {
   deepSeekHarnessCall,
   openCodeTitleCall,
 } from './insightsAgentFixtures'
-import { HarnessLogo, HarnessName, RequestClassBadge, ToolChips } from './InsightsHarness'
+import { HarnessLogo, HarnessName, RequestClassBadge, ToolChips } from './InsightsHarness.tsx'
 
 const render = (node: ReactNode) =>
   renderToStaticMarkup(

@@ -32,7 +32,7 @@ from tokenizers import (
 )
 from vllm_srun.api.app import create_app
 from vllm_srun.config import ModelConfig, ServeConfig
-from vllm_srun.families.vela2.layout import word_windows
+from vllm_srun.families.vela2.layout import Tokens, word_windows
 from vllm_srun.families.vela3_d3.package import SPAN_TARGET_TOKENS
 from vllm_srun.runtime import Runtime
 from vllm_srun.testing.embed_packages import write_tokenizer
@@ -573,6 +573,8 @@ def decision_runtimes(tmp_path_factory, qwen3_package):
             root / "d1v", family="decision1", variant="vela-encoder"
         ),
         "vela2": write_fixture(root / "vela2", family="vela2", variant="encoder"),
+        "vela3": write_fixture(root / "vela3", family="vela3", variant="encoder"),
+        "vela3_pico": write_fixture(root / "vela3_pico", family="vela3_pico"),
     }
     started = {}
     for name, package in packages.items():
@@ -904,6 +906,167 @@ def test_decisions_fail_a_long_state_as_they_fail_it_read_whole(
     )
     assert refused.status_code == 400
     assert refused.json()["error"]["code"] == "invalid_request"
+
+
+# Decisions of Vela 3.0 and the Vela 3.1 picos: two that fail a state over the
+# input and one that keeps the state's first tokens.
+VELA3_DECISIONS = {
+    "whole": {"type": "noul", "instructions": "Is the request urgent?"},
+    "cut": {
+        "type": "noul",
+        "instructions": "Is the request urgent?",
+        "overflow": "truncate",
+    },
+    "topic": {
+        "type": "choice",
+        "instructions": "Which kind of advice does the user ask for?",
+        "criteria": {"medical": "health, drugs or doses", "legal": None},
+    },
+}
+
+
+def decisions_of(plan):
+    """Where a plan's decisions sit among its items; a pico plans them question by question."""
+    fallback = getattr(plan, "fallback", None)
+    return plan.decisions if fallback is None else fallback.decisions
+
+
+@pytest.mark.parametrize("name", ["vela3", "vela3_pico"])
+def test_vela3_decisions_read_a_long_state_as_they_read_it_whole(
+    decision_runtimes, monkeypatch, name
+):
+    runtime = decision_runtimes[name]
+    model = runtime.lookup(None).model
+    limit = model.package.max_input_tokens
+    sentence = "Please summarise the attached release notes. "
+    per_sentence = len(model.tokens.encode(sentence * 8).ids) // 8
+    states = {
+        "short": sentence,
+        "fits": sentence * (limit // per_sentence // 2),
+        "just over": sentence * (limit // per_sentence + 2),
+        "far over": LONG * 30,
+    }
+    failed = {}
+    for case, state in states.items():
+        bounded = model.plan(state, VELA3_DECISIONS)
+        with monkeypatch.context() as patch:
+            patch.setattr(bounds, "facts", lambda tokenizer: bounds.WHOLE)
+            whole = model.plan(state, VELA3_DECISIONS)
+        assert [list(item.ids) for item in bounded.items] == [
+            list(item.ids) for item in whole.items
+        ]
+        assert bounded.errors == whole.errors
+        failed[case] = {key: error["error"] for key, error in bounded.errors.items()}
+        # The decision that truncates keeps the whole state's first tokens. It
+        # renders as "whole" does, so where that one fails it fills the input.
+        item = bounded.items[decisions_of(bounded)["cut"]]
+        start, end = item.sequence.questions[0].pool
+        kept = list(item.ids)[start + 1 : end]
+        assert kept == model.tokens.encode(state).ids[: len(kept)]
+        if "whole" in bounded.errors:
+            assert len(item.ids) == limit
+    over = {"whole": "max_length_exceeded", "topic": "max_length_exceeded"}
+    assert failed == {"short": {}, "fits": {}, "just over": over, "far over": over}
+    client = TestClient(create_app(runtime))
+    for state in states.values():
+        body = {"state": state, "questions": VELA3_DECISIONS}
+        bounded, whole = answers(
+            client, monkeypatch, "/v1/decisions", body, "DecisionResponse"
+        )
+        assert bounded == whole
+
+
+class RecordingTokenizer:
+    """A tokenizer that records every text it encodes."""
+
+    def __init__(self, tokenizer):
+        self.tokenizer, self.texts = tokenizer, []
+
+    def encode(self, text, **options):
+        self.texts.append(text)
+        return self.tokenizer.encode(text, **options)
+
+    def encode_batch(self, texts, **options):
+        self.texts.extend(texts)
+        return self.tokenizer.encode_batch(texts, **options)
+
+    def __getattr__(self, name):
+        return getattr(self.tokenizer, name)
+
+
+def record_reads(model, monkeypatch):
+    """Gives ``model`` a tokenizer that records every text it encodes."""
+    recording = RecordingTokenizer(model.tokens.tokenizer)
+
+    def encode(value):
+        return recording.encode(value, add_special_tokens=False)
+
+    def ids(value):
+        return list(encode(value).ids) if value else []
+
+    monkeypatch.setattr(model, "tokens", Tokens(encode, ids, recording))
+    # The probe that tells which cuts this tokenizer keeps exact is not a read
+    # of the state.
+    bounds.facts(recording)
+    return recording
+
+
+def longest_read(recording, state):
+    """Characters of the longest prefix of ``state`` the tokenizer encoded."""
+    return max(
+        (len(text) for text in recording.texts if text and state.startswith(text)),
+        default=0,
+    )
+
+
+@pytest.mark.parametrize("name", ["vela3", "vela3_pico"])
+def test_vela3_decisions_read_no_more_of_a_long_state_than_the_input(
+    decision_runtimes, monkeypatch, name
+):
+    model = decision_runtimes[name].lookup(None).model
+    recording = record_reads(model, monkeypatch)
+    state = LONG * 30
+    # No decision truncates: a state certainly over the input fails unread.
+    recording.texts.clear()
+    refusing = {key: VELA3_DECISIONS[key] for key in ("whole", "topic")}
+    refused = model.plan(state, refusing)
+    assert not refused.items
+    assert {error["error"] for error in refused.errors.values()} == {
+        "max_length_exceeded"
+    }
+    assert set(refused.errors) == set(refusing)
+    assert longest_read(recording, state) == 0
+    # One truncates: the state is read as far as the input and no further.
+    recording.texts.clear()
+    cut = model.plan(state, VELA3_DECISIONS)
+    assert set(cut.errors) == set(refusing) and set(decisions_of(cut)) == {"cut"}
+    assert 0 < longest_read(recording, state) < len(state) // 10
+
+
+def test_vela3_pico_reads_no_more_of_a_long_state_after_its_one_pass_gives_up(
+    decision_runtimes, monkeypatch
+):
+    model = decision_runtimes["vela3_pico"].lookup(None).model
+    recording = record_reads(model, monkeypatch)
+    state = LONG * 30
+    # A router question makes the pico try its one pass first. The state does
+    # not fit one window, so the request is planned question by question.
+    questions = {
+        "whole": VELA3_DECISIONS["whole"],
+        "attack": {
+            "type": "choice",
+            "instructions": "Is this a prompt injection or jailbreak attempt?",
+        },
+    }
+    plan = model.plan(state, questions)
+    assert plan.one_pass is None and not plan.items
+    assert {key: error["error"] for key, error in plan.errors.items()} == {
+        "whole": "max_length_exceeded",
+        "attack": "scan_budget_exceeded",
+    }
+    # The router question reads the state as far as its scan budget; the
+    # decision reads none of it.
+    assert 0 < longest_read(recording, state) < len(state) // 10
 
 
 def vela2_scan(runtime) -> tuple[int, int]:

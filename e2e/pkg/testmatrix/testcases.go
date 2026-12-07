@@ -134,6 +134,8 @@ var ProviderProtocolsContract = []string{
 	"protocol-codec-prompt-cache-key-anthropic",
 	"protocol-codec-anthropic-per-message-effort-backend",
 	"protocol-codec-zero-penalty-anthropic",
+	// Seed and nonzero penalties are left out toward a Messages model, not refused
+	"protocol-codec-optional-sampling-anthropic",
 	"protocol-codec-anthropic-backend-tool-lifecycle",
 	"protocol-codec-anthropic-backend-structured-output",
 	"protocol-codec-anthropic-backend-error-matrix",

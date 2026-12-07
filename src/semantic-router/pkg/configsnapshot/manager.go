@@ -572,6 +572,9 @@ func (c *Candidate) Current() error {
 	return c.current()
 }
 
+// HasCurrentCheck reports whether the update supplied a freshness check.
+func (c *Candidate) HasCurrentCheck() bool { return c.current != nil }
+
 // Step reports the runtime's progress within the current stage.
 func (c *Candidate) Step(step string) {
 	if c.attempt != nil {

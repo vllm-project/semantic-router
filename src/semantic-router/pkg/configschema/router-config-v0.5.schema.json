@@ -644,6 +644,21 @@
         },
         "memory_model": {
           "type": "string"
+        },
+        "allow_lossy_translation": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "tool_result.is_error",
+              "messages[].role",
+              "content.file",
+              "tools.defer_loading",
+              "reasoning.signature",
+              "reasoning_budget_tokens",
+              "store"
+            ]
+          },
+          "type": "array"
         }
       },
       "additionalProperties": false,
@@ -979,6 +994,10 @@
           "items": {
             "type": "string",
             "enum": [
+              "sampling_seed",
+              "sampling_top_k",
+              "sampling_penalties",
+              "repetition_penalty",
               "sampling_min_p",
               "sampling_logit_bias",
               "developer_role"
@@ -1233,6 +1252,9 @@
     },
     "CanonicalRouterGlobal": {
       "properties": {
+        "entrypoints_only": {
+          "type": "boolean"
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -1276,6 +1298,7 @@
               "content.file",
               "tools.defer_loading",
               "reasoning.signature",
+              "reasoning_budget_tokens",
               "store"
             ]
           },
@@ -1480,6 +1503,9 @@
         },
         "tool_sessions": {
           "$ref": "#/$defs/ToolSessionStoreConfig"
+        },
+        "guard_verdicts": {
+          "$ref": "#/$defs/GuardVerdictStoreConfig"
         }
       },
       "additionalProperties": false,
@@ -2456,6 +2482,14 @@
         },
         "prefer_prefix_retention": {
           "type": "boolean"
+        },
+        "move": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "keep"
+          ]
         }
       },
       "additionalProperties": false,
@@ -3078,6 +3112,54 @@
         "use_reasoning"
       ]
     },
+    "GuardVerdictRedisConfig": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password_env": {
+          "type": "string",
+          "pattern": "^[A-Z_][A-Z0-9_]*$"
+        },
+        "database": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tls": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "GuardVerdictStoreConfig": {
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "local",
+            "redis"
+          ]
+        },
+        "hmac_key_env": {
+          "type": "string",
+          "pattern": "^([A-Z_][A-Z0-9_]*)?$"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 1
+        },
+        "redis": {
+          "$ref": "#/$defs/GuardVerdictRedisConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "HallucinationRule": {
       "properties": {
         "name": {
@@ -3247,7 +3329,8 @@
             "text",
             "image",
             "audio",
-            "video"
+            "video",
+            "file"
           ]
         }
       },
@@ -3458,11 +3541,34 @@
         "include_history": {
           "type": "boolean"
         },
+        "input": {
+          "$ref": "#/$defs/KeywordRuleInput"
+        },
+        "on_unscanned": {
+          "type": "string",
+          "enum": [
+            "best_effort",
+            "match",
+            "no_match"
+          ]
+        },
         "count": {
           "$ref": "#/$defs/NumericPredicate"
         },
         "density": {
           "$ref": "#/$defs/NumericPredicate"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "KeywordRuleInput": {
+      "properties": {
+        "tool_results": {
+          "type": "boolean"
+        },
+        "request": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -3542,6 +3648,9 @@
             "vllm-sr/5.0",
             "vllm-sr/4.0"
           ]
+        },
+        "prefix": {
+          "type": "string"
         },
         "models": {
           "items": {
@@ -3648,6 +3757,18 @@
         },
         "flow": {
           "$ref": "#/$defs/FlowRuntimeConfig"
+        },
+        "streaming": {
+          "$ref": "#/$defs/LooperStreamingConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "LooperStreamingConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -4434,6 +4555,13 @@
         "max_retries": {
           "type": "integer"
         },
+        "fallbacks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
         "tls": {
           "$ref": "#/$defs/DeploymentTLS"
         },
@@ -4548,6 +4676,10 @@
         "weight": {
           "type": "number"
         },
+        "rung": {
+          "type": "integer",
+          "minimum": 0
+        },
         "use_reasoning": {
           "type": "boolean"
         },
@@ -4603,6 +4735,28 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "MultiFactorEstimatesConfig": {
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "apply"
+          ]
+        },
+        "deployment": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "mode"
+      ]
+    },
     "MultiFactorObjectiveConfig": {
       "properties": {
         "strategy": {
@@ -4613,6 +4767,9 @@
             "$ref": "#/$defs/MultiFactorPriorityConfig"
           },
           "type": "array"
+        },
+        "value_per_success": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -4643,6 +4800,9 @@
         },
         "max_inflight": {
           "type": "integer"
+        },
+        "max_estimated_cost": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -4650,6 +4810,16 @@
     },
     "MultiFactorSelectionConfig": {
       "properties": {
+        "runtime_metrics": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RuntimeMetricsConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "objective": {
           "$ref": "#/$defs/MultiFactorObjectiveConfig"
         },
@@ -4661,6 +4831,9 @@
         },
         "quality": {
           "$ref": "#/$defs/QualityEvidenceConfig"
+        },
+        "estimates": {
+          "$ref": "#/$defs/MultiFactorEstimatesConfig"
         },
         "expected_output_tokens": {
           "type": "integer",
@@ -4695,6 +4868,18 @@
           "type": "number"
         },
         "load": {
+          "type": "number"
+        },
+        "kv_pressure": {
+          "type": "number"
+        },
+        "headroom": {
+          "type": "number"
+        },
+        "queue": {
+          "type": "number"
+        },
+        "cache_affinity": {
           "type": "number"
         }
       },
@@ -5182,6 +5367,7 @@
         "type": {
           "type": "string",
           "enum": [
+            "image_features",
             "keyword",
             "domain",
             "fact_check",
@@ -6184,6 +6370,9 @@
         },
         "release": {
           "$ref": "#/$defs/RouterLearningProtectionReleaseConfig"
+        },
+        "hold_decision_on_tool_turns": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -6304,7 +6493,16 @@
     "RouterReplayConfig": {
       "properties": {
         "store_backend": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "",
+            "file",
+            "memory",
+            "redis",
+            "postgres",
+            "milvus",
+            "qdrant"
+          ]
         },
         "ttl_seconds": {
           "type": "integer"
@@ -6376,6 +6574,12 @@
           "type": "boolean"
         },
         "capture_tool_results": {
+          "type": "boolean"
+        },
+        "capture_session_name": {
+          "type": "boolean"
+        },
+        "capture_tool_names": {
           "type": "boolean"
         },
         "max_body_bytes": {
@@ -6556,6 +6760,13 @@
           },
           "type": "array",
           "maxItems": 32
+        },
+        "strip_matching": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 32
         }
       },
       "additionalProperties": false,
@@ -6674,6 +6885,53 @@
         "limit"
       ]
     },
+    "RuntimeMetricsConfig": {
+      "properties": {
+        "scheduling_endpoints": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "model_ids": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "vllm_router"
+          ]
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "bearer_token_env": {
+          "type": "string"
+        },
+        "timeout_millis": {
+          "type": "integer",
+          "maximum": 60000,
+          "minimum": 1
+        },
+        "refresh_millis": {
+          "type": "integer",
+          "maximum": 60000,
+          "minimum": 1
+        },
+        "on_error": {
+          "type": "string",
+          "enum": [
+            "fail",
+            "local"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "SafetyRule": {
       "properties": {
         "name": {
@@ -6719,6 +6977,18 @@
           "oneOf": [
             {
               "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_estimated_tokens": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "minimum": 1
             },
             {
               "type": "null"
@@ -6905,6 +7175,9 @@
         "history": {
           "type": "boolean"
         },
+        "history_turns": {
+          "type": "integer"
+        },
         "previous_turns": {
           "type": "integer"
         },
@@ -6931,6 +7204,13 @@
         },
         "video": {
           "type": "boolean"
+        },
+        "render": {
+          "type": "string",
+          "enum": [
+            "parts",
+            "text"
+          ]
         }
       },
       "additionalProperties": false,
@@ -7351,6 +7631,19 @@
       "properties": {
         "previous_turns": {
           "type": "integer"
+        },
+        "history_turns": {
+          "type": "integer"
+        },
+        "render": {
+          "type": "string",
+          "enum": [
+            "parts",
+            "text"
+          ]
+        },
+        "max_state_bytes": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -7419,10 +7712,32 @@
         "predicate": {
           "$ref": "#/$defs/NumericPredicate"
         },
+        "input": {
+          "$ref": "#/$defs/UserFeedbackRuleInput"
+        },
         "deployment": {
           "type": "string"
         },
         "timeout_ms": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "UserFeedbackRuleInput": {
+      "properties": {
+        "history_turns": {
+          "type": "integer"
+        },
+        "render": {
+          "type": "string",
+          "enum": [
+            "parts",
+            "text"
+          ]
+        },
+        "max_state_bytes": {
           "type": "integer"
         }
       },
@@ -7972,6 +8287,9 @@
     },
     "evaluation": {
       "$ref": "#/$defs/CanonicalEvaluation"
+    },
+    "tag": {
+      "type": "string"
     }
   },
   "additionalProperties": false,
@@ -8351,6 +8669,7 @@
       }
     ],
     "projection_input_types": [
+      "image_features",
       "keyword",
       "domain",
       "fact_check",
@@ -8502,6 +8821,15 @@
         "path": [
           "stores",
           "tool_sessions"
+        ]
+      },
+      {
+        "key": "guard_verdicts",
+        "layer": "stores",
+        "display_name": "Guard Verdicts",
+        "path": [
+          "stores",
+          "guard_verdicts"
         ]
       },
       {

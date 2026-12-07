@@ -47,11 +47,18 @@ type call struct {
 // returned, so a retry decision can still act on it.
 func (c *call) try(ctx context.Context) (*Response, *Error) {
 	start := time.Now()
+	if failure := c.responseStartFailure(ctx); failure != nil {
+		return nil, failure
+	}
 	c.cluster.used.Store(true)
 	release, overflow := c.cluster.breaker.acquire(ctx)
 	if overflow != nil {
 		c.record(nil, start, 0, overflow)
 		return nil, overflow
+	}
+	if failure := c.responseStartFailure(ctx); failure != nil {
+		release()
+		return nil, failure
 	}
 	ep := c.cluster.pickAvoiding(c.tried, c.telemetry)
 	if ep == nil {
@@ -72,6 +79,23 @@ func (c *call) try(ctx context.Context) (*Response, *Error) {
 	r.span.SetAttributes(attribute.Int(tracing.AttrHTTPStatusCode, resp.StatusCode))
 	c.cluster.observe(ep, resp.StatusCode)
 	return c.respond(r, resp, head), nil
+}
+
+// Check the absolute deadline even if its cancellation callback has not run.
+func (c *call) responseStartFailure(ctx context.Context) *Error {
+	deadline := c.req.ResponseStartDeadline
+	if deadline.IsZero() {
+		return nil
+	}
+	if ctx.Err() != nil {
+		failure := contextError(ctx)
+		failure.Cluster = c.cluster.spec.Name
+		return failure
+	}
+	if !time.Now().Before(deadline) {
+		return &Error{Kind: KindTimeout, Stage: StageTotal, Cluster: c.cluster.spec.Name, Err: errResponseStartDeadline}
+	}
+	return nil
 }
 
 func (c *call) record(ep *endpoint, start time.Time, status int, failure *Error) {
@@ -165,7 +189,7 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 	}
 	resp, err := c.cluster.pool.transport.RoundTrip(out)
 	var head []byte
-	if err == nil && enabled(c.policy.Timeouts.FirstByte) {
+	if err == nil && enabled(c.policy.Timeouts.FirstByte) && !c.req.usePrimaryStatus(resp.StatusCode) {
 		head, err = firstChunk(resp.Body)
 	}
 	r.timers.stop()
@@ -204,7 +228,8 @@ func (r *run) located(e *Error) *Error {
 // context, and ends its span. A served attempt finishes when its body ends.
 func (r *run) finish(outcome string, failure *Error) {
 	r.once.Do(func() {
-		if code, charged := outlierCode(failure); charged {
+		// The response status already counted before fallback inspected its body.
+		if code, charged := outlierCode(failure); charged && (!r.served || !errors.Is(failure, errResponseStartDeadline)) {
 			r.owner.observe(r.ep, code)
 		}
 		r.release()

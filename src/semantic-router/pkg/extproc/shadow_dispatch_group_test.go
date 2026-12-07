@@ -621,6 +621,66 @@ func TestShadowGroupSpendBudget(t *testing.T) {
 	}
 }
 
+func TestShadowGroupTokenBudget(t *testing.T) {
+	const outputLimit = 100
+	input := llmprotocol.EstimateInput(testNeutralRequest("virtual", "please shadow this prompt")).Tokens
+	total := 2 * (input + outputLimit)
+	for _, tc := range []struct {
+		name          string
+		requestLimit  *int64
+		modelLimit    int
+		outputReserve int
+		tokenLimit    int
+		costLimit     float64
+		calls         int
+		reason        string
+	}{
+		{"group exceeds token limit without pricing", llmprotocol.Int64(outputLimit), 0, 0, total - 1, 0, 0, "budget_tokens_exhausted"},
+		{"group fits token limit without pricing", llmprotocol.Int64(outputLimit), 0, 0, total, 0, 2, "completed"},
+		{"group exceeds token limit within cost limit", llmprotocol.Int64(outputLimit), 0, 0, total - 1, 200, 0, "budget_tokens_exhausted"},
+		{"group exceeds cost limit within token limit", llmprotocol.Int64(outputLimit), 0, 0, total, 199, 0, "budget_exhausted"},
+		{"omitted output uses model limit ahead of reserve", nil, outputLimit, 2 * outputLimit, total, 0, 2, "completed"},
+		{"omitted output uses configured reserve", nil, 0, outputLimit, total - 1, 0, 0, "budget_tokens_exhausted"},
+		{"explicit zero remains unbounded", llmprotocol.Int64(0), outputLimit, outputLimit, total, 0, 0, shadowReasonBudgetUnbounded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := newShadowTestBackend(t)
+			router, primary := newShadowTestRouter(t, backend)
+			model := router.Config.ModelConfig[shadowTestModel]
+			model.MaxOutputTokens = tc.modelLimit
+			router.Config.Budgets.OutputReserveTokens = tc.outputReserve
+			if tc.costLimit > 0 {
+				model.Pricing = config.ModelPricing{Currency: "USD", CompletionPer1M: 1e6}
+			}
+			router.Config.ModelConfig[shadowTestModel] = model
+			router.Config.ModelConfig["second"] = model
+			cfg := shadowTestPluginConfig()
+			cfg.Models = append(cfg.Models, "second")
+			cfg.Budget.MaxEstimatedTokens = &tc.tokenLimit
+			if tc.costLimit > 0 {
+				cfg.Budget.MaxEstimatedCost = &tc.costLimit
+			}
+
+			run := runShadowRequest(t, router, primary, cfg, func(ctx *RequestContext) {
+				ctx.SemanticRequest.Sampling.MaxOutputTokens = tc.requestLimit
+			})
+			waitForShadow(t, router)
+			if got := backend.requestCount(); got != tc.calls {
+				t.Fatalf("shadow calls = %d, want %d", got, tc.calls)
+			}
+			outcomes := shadowOutcomes(t, run)
+			if len(outcomes) != 2 {
+				t.Fatalf("shadow outcomes = %d, want 2", len(outcomes))
+			}
+			for _, outcome := range outcomes {
+				if outcome.Reason != tc.reason {
+					t.Fatalf("shadow reason = %q, want %q", outcome.Reason, tc.reason)
+				}
+			}
+		})
+	}
+}
+
 func TestShadowSpendEstimatesOutputTokens(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -684,5 +744,53 @@ func TestShadowSpendEstimatesOutputTokens(t *testing.T) {
 				t.Fatalf("outgoing output limit = %s, want %s", wireLimit, tc.wantEstimate)
 			}
 		})
+	}
+}
+
+// A candidate that cannot be prepared fails alone under a group budget too,
+// and the budget is checked over the others.
+func TestShadowGroupBudgetIsolatesAnUnpreparedCandidate(t *testing.T) {
+	backend := newShadowTestBackend(t)
+	router, primary := newShadowTestRouter(t, backend)
+	router.Config.ModelConfig["second"] = config.ModelParams{PreferredEndpoints: []string{"no-such-endpoint"}, APIFormat: config.APIFormatOpenAI}
+	cfg := shadowTestPluginConfig()
+	cfg.Models = append(cfg.Models, "second")
+	tokens := 1 << 30
+	cfg.Budget.MaxEstimatedTokens = &tokens
+	run := runShadowRequest(t, router, primary, cfg, func(ctx *RequestContext) {
+		ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(100)
+	})
+	waitForShadow(t, router)
+	verdicts := map[string]string{}
+	for _, outcome := range shadowOutcomes(t, run) {
+		verdicts[outcome.TargetRef] = outcome.Verdict
+	}
+	if verdicts[shadowTestModel] != shadowVerdictCompleted || verdicts["second"] != shadowVerdictFailed {
+		t.Fatalf("verdicts=%v, want the unresolved candidate failed and the other completed", verdicts)
+	}
+	if backend.requestCount() != 1 {
+		t.Fatalf("backend calls=%d, want 1", backend.requestCount())
+	}
+}
+
+// A Responses shadow is not stored at the provider, whatever the client asked
+// of its own response.
+func TestShadowIsNotStoredAtTheProvider(t *testing.T) {
+	backend := newShadowTestBackend(t)
+	chatRouter, _ := newShadowTestRouter(t, backend)
+	router, primary := routingTestRouterForFormat(llmprotocol.OpenAIResponsesV1)
+	router.Config.VLLMEndpoints = append(router.Config.VLLMEndpoints, chatRouter.Config.VLLMEndpoints[len(chatRouter.Config.VLLMEndpoints)-1])
+	router.ShadowDispatcher = chatRouter.ShadowDispatcher
+	router.Config.ModelConfig[shadowTestModel] = config.ModelParams{PreferredEndpoints: []string{"shadow-backend"}, APIFormat: config.APIFormatResponses}
+	store := true
+	runShadowRequest(t, router, primary, shadowTestPluginConfig(), func(ctx *RequestContext) {
+		ctx.SourceFormat = llmprotocol.OpenAIResponsesV1
+		ctx.SemanticRequest.Store = &store
+	})
+	waitForShadow(t, router)
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	if len(backend.bodies) != 1 || !bytes.Contains(backend.bodies[0], []byte(`"store":false`)) {
+		t.Fatalf("shadow bodies %s, want one with store false", backend.bodies)
 	}
 }
