@@ -224,6 +224,35 @@ func keepOtherPodAnnotations(desired, found *appsv1.Deployment, podAnnotations m
 // Operator releases before standalone mode read.
 const retiredEnvoyConfigSuffix = "-envoy-config"
 
+// podTemplateReferencesConfigMap reports whether the Pod template still mounts
+// or reads the named ConfigMap. A deferred legacy template keeps the Envoy
+// sidecar and its ConfigMap volume, so the retired ConfigMap must stay until
+// the template itself is replaced.
+func podTemplateReferencesConfigMap(template *corev1.PodTemplateSpec, name string) bool {
+	for i := range template.Spec.Volumes {
+		if ref := template.Spec.Volumes[i].ConfigMap; ref != nil && ref.Name == name {
+			return true
+		}
+	}
+	containers := make([]corev1.Container, 0, len(template.Spec.InitContainers)+len(template.Spec.Containers))
+	containers = append(containers, template.Spec.InitContainers...)
+	containers = append(containers, template.Spec.Containers...)
+	for i := range containers {
+		for _, envFrom := range containers[i].EnvFrom {
+			if envFrom.ConfigMapRef != nil && envFrom.ConfigMapRef.Name == name {
+				return true
+			}
+		}
+		for _, env := range containers[i].Env {
+			if env.ValueFrom != nil && env.ValueFrom.ConfigMapKeyRef != nil &&
+				env.ValueFrom.ConfigMapKeyRef.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // deleteRetiredEnvoyConfig removes that ConfigMap once every Pod of the
 // Deployment runs the current template, which no longer mounts it.
 func (r *SemanticRouterReconciler) deleteRetiredEnvoyConfig(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
@@ -233,6 +262,9 @@ func (r *SemanticRouterReconciler) deleteRetiredEnvoyConfig(ctx context.Context,
 	}
 	if deployment.Status.ObservedGeneration < deployment.Generation ||
 		deployment.Status.UpdatedReplicas != deployment.Status.Replicas {
+		return nil
+	}
+	if podTemplateReferencesConfigMap(&deployment.Spec.Template, sr.Name+retiredEnvoyConfigSuffix) {
 		return nil
 	}
 	cm := &corev1.ConfigMap{}

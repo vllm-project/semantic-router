@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 )
@@ -242,5 +243,80 @@ func TestExistingRefModeSwitchAppliesStandaloneTemplate(t *testing.T) {
 	if container.ReadinessProbe == nil || container.ReadinessProbe.HTTPGet == nil ||
 		container.ReadinessProbe.HTTPGet.Port.StrVal != DefaultListenerName {
 		t.Fatalf("mode switch did not apply the standalone HTTP readiness probe: %+v", container.ReadinessProbe)
+	}
+}
+
+// TestRetiredEnvoyConfigKeptWhileLegacyPodTemplateMountsIt covers the follow-up
+// on issue #7485: while the Operator defers the standalone Pod template for a
+// pinned legacy image, the running template still mounts the Envoy ConfigMap.
+// Cleanup must keep that ConfigMap until the template no longer references it,
+// otherwise replacement Pods and new replicas cannot start.
+func TestRetiredEnvoyConfigKeptWhileLegacyPodTemplateMountsIt(t *testing.T) {
+	ctx := context.Background()
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default"},
+	}
+	configMapName := sr.Name + retiredEnvoyConfigSuffix
+
+	legacyTemplate := corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+		Volumes: []corev1.Volume{{
+			Name: "envoy-config",
+			VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: configMapName},
+			}},
+		}},
+		Containers: []corev1.Container{{
+			Name:  "semantic-router",
+			Image: "example.test/router:legacy",
+			Args:  []string{"-config=/etc/config.yaml"},
+		}},
+	}}
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       sr.Name,
+			Namespace:  sr.Namespace,
+			Generation: 1,
+		},
+		Spec:   appsv1.DeploymentSpec{Template: legacyTemplate},
+		Status: appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 1, UpdatedReplicas: 1},
+	}
+	retired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: configMapName, Namespace: sr.Namespace}}
+
+	s := newOperatorTestScheme(t)
+	if err := controllerutil.SetControllerReference(sr, retired, s); err != nil {
+		t.Fatal(err)
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment, retired).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	if err := r.deleteRetiredEnvoyConfig(ctx, sr); err != nil {
+		t.Fatalf("deleteRetiredEnvoyConfig() failed: %v", err)
+	}
+	if err := cl.Get(ctx, types.NamespacedName{Name: configMapName, Namespace: sr.Namespace}, &corev1.ConfigMap{}); err != nil {
+		t.Fatalf("retired Envoy ConfigMap was removed while the legacy Pod template still mounts it: %v", err)
+	}
+
+	// Once the image is updated the template no longer references the ConfigMap
+	// and cleanup may remove it.
+	got := &appsv1.Deployment{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
+		t.Fatal(err)
+	}
+	got.Spec.Template = corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+		Containers: []corev1.Container{{
+			Name:  "semantic-router",
+			Image: "example.test/router:standalone",
+			Args:  []string{"-gateway=standalone"},
+		}},
+	}}
+	if err := cl.Update(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.deleteRetiredEnvoyConfig(ctx, sr); err != nil {
+		t.Fatalf("deleteRetiredEnvoyConfig() after template replacement failed: %v", err)
+	}
+	if err := cl.Get(ctx, types.NamespacedName{Name: configMapName, Namespace: sr.Namespace}, &corev1.ConfigMap{}); err == nil {
+		t.Fatal("retired Envoy ConfigMap survived after the Pod template stopped referencing it")
 	}
 }
