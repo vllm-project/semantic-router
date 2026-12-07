@@ -546,7 +546,7 @@ file to `record --config` and `plan-space --config`.
   `EXPLORE`/`EXPLOIT` mode and the tree identity that a v3 card must repeat.
   `EXPLORE` falls back to an adjacent untried class (`effective_mode:
   EXPLOIT`) when nothing untried remains, instead of repeating a finished
-  study.
+  study; a class that already has a counted study is never allocated again.
 
 ### PR14: multi-family search protocol (v2), card v3 and the casebook
 

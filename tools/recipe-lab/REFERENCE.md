@@ -542,7 +542,9 @@ and already tried unordered classes. When `EXPLORE` has no untried class left,
 it falls back to the same adjacent refinement and reports
 `effective_mode: EXPLOIT`, so a finished study is not repeated. A class proven
 inert by the packet
-(`changed_requests == 0`) is not allocated. A guard-regressed `drop` with a
+(`changed_requests == 0`) is not allocated, and neither is a class that already
+has a counted study: repeating it is a `MEASURE` decision. A guard-regressed
+`drop` with a
 declared mechanism downweights more aggressive classes in the same family and
 direction; a more aggressive class that already earned a positive reward lifts
 the downweight. Two recent non-positive scored studies in one ordered family

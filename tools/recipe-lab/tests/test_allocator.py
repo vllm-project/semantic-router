@@ -119,6 +119,41 @@ class AllocatorTest(unittest.TestCase):
         self.assertEqual(receipt["effective_mode"], "EXPLOIT")
         self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
 
+    def test_finished_classes_are_not_allocated_again(self):
+        classes = [
+            cls(
+                "trigger",
+                "window:1:6",
+                6,
+                ordered=True,
+                n=1,
+                reward=0.0,
+                exposure=0.05,
+                untried=False,
+                trials=[
+                    {"decision": "revise", "counted": True, "reward": 0.0, "order": 1}
+                ],
+            ),
+            cls(
+                "trigger",
+                "window:1:8",
+                8,
+                ordered=True,
+                n=1,
+                reward=0.0,
+                exposure=0.1,
+                untried=False,
+                trials=[
+                    {"decision": "revise", "counted": True, "reward": 0.0, "order": 2}
+                ],
+            ),
+        ]
+        receipt = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        self.assertIsNone(receipt["selected"])
+        self.assertEqual(
+            {item["reason"] for item in receipt["excluded"]}, {"already_studied"}
+        )
+
     def test_unrecorded_exposure_is_not_a_candidate(self):
         unrecorded = [
             cls("trigger", "window:1:8", 8, ordered=True, exposure=None),

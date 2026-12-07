@@ -165,6 +165,8 @@ def _partition(tree, classes, mode, adjacent, capped):
         reason = None
         if node.get("parent"):
             reason = "parent_class"
+        elif node.get("n", 0) > 0:
+            reason = "already_studied"
         elif mode == "EXPLOIT":
             if not family.get("ordered") or node["class_id"] not in adjacent:
                 reason = "not_adjacent"
