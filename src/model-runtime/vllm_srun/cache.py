@@ -38,11 +38,20 @@ class LRUCache(Generic[V]):
             old = self._entries.pop(key, None)
             if old is not None:
                 self._bytes -= old[1]
+            self._evict_for(size)
             self._entries[key] = (value, size)
             self._bytes += size
-            while self._bytes > self.max_bytes:
-                _, (_, evicted) = self._entries.popitem(last=False)
-                self._bytes -= evicted
+
+    def evict_for(self, size: int) -> None:
+        """Free existing storage before a caller builds an entry of known size."""
+        if size <= self.max_bytes:
+            with self._lock:
+                self._evict_for(size)
+
+    def _evict_for(self, size: int) -> None:
+        while self._bytes + size > self.max_bytes:
+            _, (_, evicted) = self._entries.popitem(last=False)
+            self._bytes -= evicted
 
     def stats(self) -> dict[str, int]:
         with self._lock:

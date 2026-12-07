@@ -146,3 +146,7 @@ positive byte limit to reuse encoded text across batches on one model
 instance. The cache starts empty after model load and evicts least recently
 used states. It defaults to `0`. Use `--result-cache-entries 0` when
 benchmarking state reuse so previously answered questions run again.
+For FP8 weights on NVIDIA Ada, eligible eager text batches reuse full
+attention for one state and retain the ordinary packed projections. A hit
+requires the same state tokens and question lengths. CUDA Graph batches
+continue to use their graphs.

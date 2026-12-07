@@ -49,12 +49,12 @@ from .models.branch import (
     pack_layout,
     static_layout,
 )
-from .models.branch_cache import EncodedState, branch_cached
+from .models.branch_cache import EncodedState, PackedAttention, branch_cached
 from .models.forest import ForestShape
 from .models.gated_lora import Gate, attach_gated
 from .models.lora import attach, fold_scaling
 from .models.packed import Packed, packed_unavailable
-from .models.qwen3_5 import Qwen3_5Backbone, noncausal_masks, rope_index
+from .models.qwen3_5 import Qwen3_5Backbone, Qwen3_5Layer, noncausal_masks, rope_index
 from .models.qwen3_5_decode import greedy, pad_batch
 from .models.tree import Tree
 from .reduced import REDUCED_AUTOCAST, linear_bytes, reduced_view, unavailable
@@ -255,6 +255,8 @@ class NativeEngineModel(EngineModel):
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
         self._state_cache: LRUCache[EncodedState] | None = None
+        self._packed_state_cache: LRUCache[tuple[torch.Tensor, ...]] | None = None
+        self._packed_bytes_per_row = 0
         self.threads_resolver = (
             adaptive_threads.AdaptiveThreads(
                 self._cpu_threads, serve=adaptive_threads.serving_enabled()
@@ -363,6 +365,9 @@ class NativeEngineModel(EngineModel):
             out["branch_graphs"] = self.branch_graphs.receipt()
         if self._state_cache is not None:
             out["state_cache"] = self._state_cache.stats()
+        if self._packed_state_cache is not None:
+            out["state_cache"] = self._packed_state_cache.stats()
+            out["state_cache_mode"] = "packed_attention"
         if self.encoder_graphs:
             out["encoder_graphs"] = graph_receipt(self.encoder_graphs)
         if self.reduced:
@@ -527,9 +532,32 @@ class NativeEngineModel(EngineModel):
     def begin_traffic(self) -> None:
         """Start serving optimizations after the golden check and calibration."""
         if self.spec.state_cache_bytes and self._state_cache is None:
-            self._state_cache = LRUCache(self.spec.state_cache_bytes)
+            if any(
+                isinstance(layer, quantized.Float8Linear) and layer.ada
+                for layer in quantized.layers(self.backbone)
+            ):
+                self._start_packed_state_cache()
+            else:
+                self._state_cache = LRUCache(self.spec.state_cache_bytes)
         if self.threads_resolver is not None:
             self.threads_resolver.start()
+
+    def _start_packed_state_cache(self) -> None:
+        """Ada FP8 needs the original packed GEMM shape to reproduce its answers."""
+        backbone = self.backbone
+        if (
+            not isinstance(backbone, Qwen3_5Backbone)
+            or backbone.layout != PREFIX_BIDIR
+            or not self.static_branches()
+        ):
+            return
+        self._packed_bytes_per_row = 2 * sum(
+            layer.self_attn.o_proj.in_features
+            for layer in (cast(Qwen3_5Layer, item) for item in backbone.layers)
+            if layer.kind == "full_attention"
+        )
+        if self._packed_bytes_per_row and self._packed_state_cache is None:
+            self._packed_state_cache = LRUCache(self.spec.state_cache_bytes)
 
     @staticmethod
     def _bit_equal(a: Any, b: Any) -> bool:
@@ -777,15 +805,38 @@ class NativeEngineModel(EngineModel):
         ints32, ints64 = pack_layout(shape, values)
         inputs = (ints32.to(self.device), ints64.to(self.device))
 
-        def forward(flat32: torch.Tensor, flat64: torch.Tensor) -> torch.Tensor:
-            view = StaticBranches(shape, layout, flat32, flat64, values)
+        def run(view: StaticBranches) -> torch.Tensor:
             embeds = backbone.embed(view.ids[None])
             positions = view.positions.expand(3, -1)
             return backbone.forward_branches(embeds, positions, view, view.last)[0]
 
+        def forward(flat32: torch.Tensor, flat64: torch.Tensor) -> torch.Tensor:
+            return run(StaticBranches(shape, layout, flat32, flat64, values))
+
+        packed_cache = self._packed_state_cache
+        prefix_bytes = shape.state_rows * self._packed_bytes_per_row
         with torch.inference_mode(), self.autocast():
             if graphs is not None:
                 out = graphs.run(("branch", shape), inputs, forward, shape.rows)
+            elif (
+                packed_cache is not None
+                and shape.merged
+                and len(states) == 1
+                and prefix_bytes <= packed_cache.max_bytes
+            ):
+                view = StaticBranches(shape, layout, *inputs, values)
+                key = (shape, tuple(states[0]), tuple(map(len, blocks)))
+                with self._backbone_lock:
+                    saved = packed_cache.get(key)
+                    if saved is None:
+                        packed_cache.evict_for(prefix_bytes)
+                    snapshot = PackedAttention(shape.state_rows, saved, view.cu_blocks)
+                    view.packed_attention = snapshot
+                    out = run(view)
+                    if saved is None:
+                        parts = tuple(snapshot.recorded)
+                        size = sum(part.untyped_storage().nbytes() for part in parts)
+                        packed_cache.put(key, parts, size)
             else:
                 out = forward(*inputs)
             # A replay rewrites the graph's one output buffer, so the blocks' rows are copied out.
@@ -1394,6 +1445,7 @@ class NativeEngineModel(EngineModel):
 
     def close(self) -> None:
         self._state_cache = None
+        self._packed_state_cache = None
         self.backbone = None  # type: ignore[assignment]  # close() releases the backbone; a closed model runs nothing
         self.lm_head = None
         self.branches = {}

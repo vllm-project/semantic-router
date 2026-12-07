@@ -2,15 +2,16 @@
 
 With no package, use the small state-once test model. Pass the directory or
 hub name of the production model with --package to time real weights. Each
-request pair asks different questions about the same text, one batch at a
-time. The runtime's answer cache is disabled in both arms.
+request pair has two sequential batches with different questions. Control
+how many pairs reuse the first state with --reuse-pairs. The runtime's
+answer cache is disabled in both arms.
 """
 
 import argparse
 import asyncio
 import json
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 from tempfile import TemporaryDirectory
 from time import perf_counter
 from unittest.mock import patch
@@ -22,7 +23,17 @@ from vllm_srun.runtime import Runtime
 from vllm_srun.testing.decision3 import write_fixture
 
 
-def run_trial(package, revision, device, dtype, cache_bytes, pairs, words):
+def request_pairs(pairs: int, reuse_pairs: int) -> list[tuple[int, int]]:
+    """Use distinct fixed-width state IDs and spread repeated pairs across the run."""
+    states = []
+    for i in range(pairs):
+        first = 1000 + 2 * i
+        repeats = (i + 1) * reuse_pairs // pairs > i * reuse_pairs // pairs
+        states.append((first, first if repeats else first + 1))
+    return states
+
+
+def run_trial(package, revision, device, dtype, cache_bytes, workload, words):
     runtime = Runtime(
         ServeConfig(
             models=(
@@ -43,7 +54,8 @@ def run_trial(package, revision, device, dtype, cache_bytes, pairs, words):
     try:
         model = runtime.lookup(None).model
         eng = model.engine_model
-        encode_samples, question_samples, serves, outcomes = [], [], [], []
+        encode_samples, question_samples, outcomes = [], [], []
+        first_samples, second_samples, new_samples, repeat_samples = [], [], [], []
         sync = (
             (lambda: torch.cuda.synchronize(eng.device))
             if eng.device.type == "cuda"
@@ -94,50 +106,82 @@ def run_trial(package, revision, device, dtype, cache_bytes, pairs, words):
                 a["type"] == "noul" and "error" not in a
                 for a in value["answers"].values()
             ), value["answers"]
-            return ms, [a["noul"] for a in value["answers"].values()]
+            return ms, [value["answers"][f"q{n}"]["noul"] for n in range(5)]
 
         # Warm both question shapes while using a separate state from all timed requests.
-        request(-1, 0)
-        request(-1, 1)
-        before = eng.receipt().get("state_cache")
+        request(9000, 0)
+        request(9000, 1)
+        before_receipt = eng.receipt()
+        before = before_receipt.get("state_cache", {})
         if eng.device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(eng.device)
         # Time end-to-end separately from the synchronized phase samples.
         original_branch = eng.branch
         with patch.object(eng, "branch", tap_batch):
-            for i in range(pairs):
-                first, output1 = request(i, 0)
-                second, output2 = request(i, 1)
-                serves.append((first, second))
+            for first_state, second_state in workload:
+                first, output1 = request(first_state, 0)
+                second, output2 = request(second_state, 1)
+                first_samples.append(first)
+                second_samples.append(second)
+                new_samples.append(first)
+                if second_state == first_state:
+                    repeat_samples.append(second)
+                else:
+                    new_samples.append(second)
                 outcomes.extend(output1 + output2)
-        after = eng.receipt().get("state_cache")
+        after_receipt = eng.receipt()
+        after = after_receipt.get("state_cache", {})
+        cache_mode = after_receipt.get("state_cache_mode")
+        misses = after.get("misses", 0) - before.get("misses", 0)
+        graph_before = before_receipt.get("branch_graphs", {})
+        graph_after = after_receipt.get("branch_graphs", {})
         peak = (
             torch.cuda.max_memory_allocated(eng.device)
             if eng.device.type == "cuda"
             else None
         )
-        if cache_bytes:
-            with patch.object(
-                branch_cache,
-                "encode_state",
-                measure(branch_cache.encode_state, encode_samples),
-            ), patch.object(
-                branch_cache,
-                "answer_blocks",
-                measure(branch_cache.answer_blocks, question_samples),
+        reserved = (
+            torch.cuda.max_memory_reserved(eng.device)
+            if eng.device.type == "cuda"
+            else None
+        )
+        if after and cache_mode != "packed_attention":
+            with (
+                patch.object(
+                    branch_cache,
+                    "encode_state",
+                    measure(branch_cache.encode_state, encode_samples),
+                ),
+                patch.object(
+                    branch_cache,
+                    "answer_blocks",
+                    measure(branch_cache.answer_blocks, question_samples),
+                ),
             ):
-                for i in range(pairs, pairs + min(3, pairs)):
-                    request(i, 0)
-                    request(i, 1)
+                for state in range(9500, 9500 + min(3, len(workload))):
+                    request(state, 0)
+                    request(state, 1)
         return {
             "state_tokens": [min(states), max(states)],
-            "first_ms": median(a for a, _ in serves),
-            "second_ms": median(b for _, b in serves),
-            "encode_count": after["misses"] - before["misses"] if after else counts[0],
+            "first_ms": median(first_samples),
+            "second_ms": median(second_samples),
+            "new_state_median_ms": median(new_samples),
+            "repeat_state_median_ms": (
+                median(repeat_samples) if repeat_samples else None
+            ),
+            "mean_request_ms": mean(first_samples + second_samples),
+            "state_cache_mode": cache_mode,
+            "encode_count": (
+                misses if after and cache_mode != "packed_attention" else counts[0]
+            ),
             "branch_calls": counts[1],
-            "hits": after["hits"] - before["hits"] if after else 0,
-            "stored_bytes": after["bytes"] if after else 0,
+            "branch_graph_replays": graph_after.get("replays", 0)
+            - graph_before.get("replays", 0),
+            "hits": after.get("hits", 0) - before.get("hits", 0),
+            "misses": misses,
+            "stored_bytes": after.get("bytes", 0),
             "device_peak_allocated_bytes": peak,
+            "device_peak_reserved_bytes": reserved,
             "encode_ms": median(encode_samples) if encode_samples else None,
             "question_block_ms": median(question_samples) if question_samples else None,
         }, outcomes
@@ -153,6 +197,11 @@ def main():
     ap.add_argument("--dtype", default="auto")
     ap.add_argument("--cache-mib", default=256, type=int)
     ap.add_argument("--pairs", default=9, type=int)
+    ap.add_argument(
+        "--reuse-pairs",
+        type=int,
+        help="How many of the pairs repeat the first text (default: all pairs)",
+    )
     ap.add_argument("--repeat-words", default=160, type=int)
     ap.add_argument("--cache-first", action="store_true")
     ap.add_argument("--output", type=Path, required=True)
@@ -161,6 +210,11 @@ def main():
         ap.error("--revision requires --package")
     if args.cache_mib <= 0 or args.pairs <= 0 or args.repeat_words <= 0:
         ap.error("cache-mib, pairs and repeat-words must be positive")
+    reuse_pairs = args.pairs if args.reuse_pairs is None else args.reuse_pairs
+    if not 0 <= reuse_pairs <= args.pairs <= 4000:
+        ap.error("require 0 <= reuse-pairs <= pairs <= 4000")
+    workload = request_pairs(args.pairs, reuse_pairs)
+
     with TemporaryDirectory() as tmp:
         package = args.package or str(
             write_fixture(Path(tmp) / "tiny-turbo", "turbo", seed=31)
@@ -174,16 +228,13 @@ def main():
                 args.device,
                 args.dtype,
                 budget,
-                args.pairs,
+                workload,
                 args.repeat_words,
             )
             for budget in order
         }
         disabled, comparison = result_by_budget[0]
         enabled, actual = result_by_budget[cache_bytes]
-        assert disabled["encode_count"] == 2 * args.pairs, disabled
-        assert enabled["encode_count"] == args.pairs, enabled
-        assert enabled["hits"] == args.pairs, enabled
         gap = max(abs(a - b) for a, b in zip(comparison, actual, strict=True))
         result = {
             "package": args.package or "tiny turbo fixture (seed 31)",
@@ -192,6 +243,9 @@ def main():
             "dtype": args.dtype,
             "torch": torch.__version__,
             "pairs": args.pairs,
+            "reuse_pairs": reuse_pairs,
+            "expected_hit_rate": reuse_pairs / (2 * args.pairs),
+            "workload": workload,
             "cache_first": args.cache_first,
             "cache_budget_bytes": cache_bytes,
             "off": disabled,
@@ -200,6 +254,10 @@ def main():
         }
         args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result, indent=2))
+        assert disabled["encode_count"] == 2 * args.pairs, disabled
+        if enabled["state_cache_mode"] != "packed_attention":
+            assert enabled["encode_count"] == 2 * args.pairs - reuse_pairs, enabled
+            assert enabled["hits"] == reuse_pairs, enabled
 
 
 if __name__ == "__main__":

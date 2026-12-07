@@ -16,6 +16,25 @@ from .qwen3_5_decode import LayerState
 EncodedState = tuple[LayerState, ...]
 
 
+class PackedAttention:
+    """Reuse the output of native full attention while keeping packed projections."""
+
+    def __init__(
+        self, rows: int, saved: tuple[torch.Tensor, ...] | None, cu_q: torch.Tensor
+    ) -> None:
+        self.rows = rows
+        self.cu_q = None if saved is None else (cu_q - rows).clamp_min_(0)
+        self.saved = iter(saved) if saved is not None else None
+        self.recorded: list[torch.Tensor] = []
+
+    def combine(self, result: torch.Tensor) -> torch.Tensor:
+        """On a miss keep the native prefix output. On a hit restore the packed row."""
+        if self.saved is None:
+            self.recorded.append(result[: self.rows].clone())
+            return result
+        return torch.cat((next(self.saved), result), dim=0)
+
+
 def state_bytes(state: EncodedState) -> int:
     """Count the storage retained by the snapshot, including backing storage of views."""
     return sum(tensor.untyped_storage().nbytes() for layer in state for tensor in layer)
