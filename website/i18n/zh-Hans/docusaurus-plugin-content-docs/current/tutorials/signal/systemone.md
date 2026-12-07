@@ -263,7 +263,9 @@ Now write the tests.
 
 ### 读取完整输入 {#read-the-whole-input}
 
-规则读取能放进模型输入的部分并丢弃其余部分（`coverage: truncate`）。设置 `coverage: full` 时，模型读取全部内容，超过一次输入长度时分窗口读取。当答案无法覆盖完整输入时（扫描预算耗尽、模型无法判断覆盖范围，或输入超过模型长度），`on_unscanned` 决定规则报告什么：`match`、`no_match` 或 `unknown`（默认，交给决策的失败策略处理）：
+规则读取能放进模型输入的部分并丢弃其余部分（`coverage: truncate`）。设置 `coverage: full` 时，模型读取全部内容，超过一次输入长度时分窗口读取。当答案无法覆盖完整输入时（扫描预算耗尽、模型无法判断覆盖范围，或输入超过模型长度），`on_unscanned` 决定规则报告什么：`match`、`no_match` 或 `unknown`（默认，交给决策的失败策略处理）。
+
+对于读取 `input.answer` 的 `stage: response` 规则，生成的图片、音频或提供方的服务端工具块同样属于未读内容，由 `on_unscanned` 处理。可读部分已经确定的匹配仍然成立。
 
 ```yaml
 recipes:
