@@ -18,7 +18,7 @@ python recipe_lab/loop.py --workspace "$WORK" skill-replay \
 
 The integer sets how many attempts are visible at the checkpoint. Give each agent its own skill and the same exported point. Each agent chooses `continue` or `keep_parent`. Save both choices in a file with the packet's `packet_sha256` and `choices[study][before|after]`. Each choice records its `choice` and `skill_sha256`. Repeat the command with `--decisions FILE`. The Lab freezes the paired choices before scoring the rest of the verified development history. Read lost advancing candidates and counterfactual remaining episodes separately. This tests one early-stop decision. A new task family provides independent evidence for transfer.
 
-## Compare three search methods
+## Compare search methods
 
 Use one workspace for the study. First run `search-preflight` on the common tool-window edit space, development allocation, independent holdout allocation and proposal/episode budgets described in the [command reference](REFERENCE.md#check-whether-a-matched-budget-search-comparison-can-start). Supply `--target-prefixes` for the allocated development tasks and `--candidate-trials-per-method`. Enrollment requires distinguishable options beyond the number one method may try.
 
@@ -27,6 +27,14 @@ Use one workspace for the study. First run `search-preflight` on the common tool
 3. Run `search-freeze` with the same preflight arguments and `--selections FILE`. Use `schema: recipe-lab-search-selections-v1`, `protocol_sha256`, `direct_strong_sha256`, `holdout_repeats`, and a `methods` object. Each method declares its `policy_sha256`, ordered `trial_cards` and `usage`. Each file reference is a sibling filename and its SHA-256. A method selecting a changed policy needs an advancing development trial. The policy of the direct control identifies its model and deployment settings.
 4. Give the adapter the returned `holdout_assignments`. They interleave the three frozen choices, fixed SR and the direct strong model. Before launching a run, write its `assignment_id`, `instruction_sha256`, `policy_sha256` and `controls_sha256` into its execution binding. Capture a distinct episode fingerprint, elapsed time and the independent outcome for every attempt. Keep native receipts and exporter provenance.
 5. Run `improver-eval --study NAME --manifest FILE`. Use the audited matrix schema from `headroom`, with `split: holdout`, the `freeze_sha256`, and an explicit `invalid_attempts` array. Every row includes the freeze and instruction hashes plus pinned `binding` and `outcome` files. The outcome has the assignment ID, episode digest, seconds, assessment and either the boolean strict grade or the invalid reason. Both evaluation inputs and the stored verdict can be rechecked. A second, different matrix for the same study is rejected. When two methods deliver the same policy, their search costs remain comparable.
+
+A v2 protocol (`recipe-lab-search-preflight-v2`) adds `tree_guided` as a
+fourth method, an optional frozen `tree`, and one or more `action_spaces`, each
+with an inline qualification record; a space without a passing qualification
+is excluded and blocks enrollment. Tree-guided trials use a
+`recipe-lab-schedule-v3` card whose `mode`, `tree_node` and
+`allocator_receipt` must agree on the tree hash, the selected class and the
+`EXPLORE`/`EXPLOIT` choice.
 
 The usage manifest has `schema: recipe-lab-search-usage-v1`, `enrollment`, `method` and `calls`. Each call pins a sibling `recipe-lab-proposal-call-v1` receipt containing the enrollment, method, trial study and provider response. The response supplies its ID and prompt, completion and total tokens. A capture with no proposer calls uses an empty list. Completeness of exported calls, runtime timestamps and native grader correctness belong to the adapter.
 

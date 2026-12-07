@@ -118,6 +118,16 @@ and `screen-dev`. Read `references/command-reference.md`'s development-loop
 section and the red-lines before proposing anything; the live acceptance
 walkthroughs live in `tools/recipe-lab/SCENARIOS.md`.
 
+The Lab consumes evidence; it does not launch the benchmark. `record` accepts
+the DSH receipt layout (`RUN/dsh/...`); a runner that cannot emit that layout
+exports the audited matrix for `headroom` / `screen-dev`. There is no universal
+trace converter, so keep the adapter responsible for the grades and
+fingerprints. Any canonical v0.5 recipe can be the parent, not only Speed:
+freeze its bytes, pass the same file to `record --config` and
+`plan-space --config`, and keep the deployment identical outside the target
+recipe. See `tools/recipe-lab/REFERENCE.md` for the format table and the
+custom-parent requirements.
+
 ## Search and skill evaluation
 
 To evaluate the optimizer itself, the same loop adds four commands:

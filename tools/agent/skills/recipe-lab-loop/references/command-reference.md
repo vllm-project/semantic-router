@@ -409,6 +409,12 @@ independently graded v0.5 gateway runs (same surface as
 `python tools/recipe-lab/recipe_lab/loop.py`). All commands print one JSON
 document; report delivery goes to stderr.
 
+The Lab consumes evidence; it does not launch the benchmark. `record` accepts
+the DSH receipt layout (`RUN/dsh/...`); other runners export the audited matrix
+for `headroom`/`screen-dev`. There is no universal trace converter. Any
+canonical v0.5 recipe can be the parent: freeze its bytes and pass the same
+file to `record --config` and `plan-space --config`.
+
 - `recipe-lab loop record --run RUN --arm A --config C --public-model M
   --strong S --hypothesis H [--split dev|holdout] [--based-on ID]
   [--schedule-card CARD]`
@@ -508,6 +514,29 @@ document; report delivery goes to stderr.
   `prediction_detail`; a v3 card without that detail is marked
   `prediction_detail_absent`. A completed decision writes one reflection card
   to the workspace `casebook.jsonl`, deduplicated by `study + card_sha256`.
+- `recipe-lab loop compare --baseline ID --candidate ID
+  [--disposition keep-baseline|advance-to-holdout] [--reason R]
+  [--schedule-card CARD]`
+  Record paired strict wins, losses and joint-success seconds for two
+  comparable measurements; the disposition is a recorded conclusion, not a
+  dispatch.
+- `recipe-lab loop headroom --manifest M --scope dev|retired-holdout
+  [--mde-pair BASE OTHER]`
+  Read-only task-level analysis of an audited matrix: complementary strengths,
+  the fixed-arm paired MDE and the work that would remain mandatory. It does
+  not write the proposal ledger.
+- `recipe-lab loop screen-dev --manifest M [--max-seconds N]`
+  Classify matrix tasks into routing opportunities, quick controls and
+  investigate-slow cases; `--max-seconds` is the reference time for a complete
+  task, not a solver limit.
+- `recipe-lab loop capture --management-url URL --output FILE
+  --expect-config-sha256 HEX [--expect-decision-model M] [--config C]`
+  Capture live route evidence from the management API under the pinned
+  configuration; use it to supply `--signal-evidence` to `tree`/`state`.
+- `recipe-lab loop decide --parent REC --fast F [--schedule-card CARD]
+  [--signal-evidence PACKET] [--headroom MANIFEST] [--edit-space FILE]`
+  Return the allocator receipt for a tree-guided study: the selected class,
+  `EXPLORE`/`EXPLOIT` mode and the tree identity that a v3 card must repeat.
 
 ### PR14: multi-family search protocol (v2), card v3 and the casebook
 

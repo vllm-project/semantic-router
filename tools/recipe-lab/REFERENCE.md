@@ -33,7 +33,7 @@ From the checkout root, using Python with PyYAML and the CLI and Router intended
 for deployment:
 
 ```bash
-python tools/recipe-lab/recipe_lab/speed_draft.py \
+recipe-lab draft \
   --providers providers.yaml --strong team/strong --fast team/fast \
   --public-model my/assistant --vllm-sr /path/to/vllm-sr \
   --router /path/to/router --out ./speed-draft
@@ -122,7 +122,58 @@ backend. The probe checks that the backend receives no tool definitions,
 `tool_choice` or `parallel_tool_calls` and returns a complete text response.
 Run it on a dedicated stack so counts belong to the probe.
 
+## Runner result formats
+
+Recipe Lab consumes evidence; it does not launch the benchmark. The benchmark
+adapter runs the stock agent, invokes the independent grader and exports one of
+two formats. The Lab verifies what it is given and rejects changed or
+incomplete files. It does not translate an arbitrary trace format.
+
+| format | use it for | commands | adapter guarantees |
+|---|---|---|---|
+| frozen DSH receipt layout | quality and latency comparisons with request-level receipts | `record`, then `tree`/`state`, `plan-dev`, `compare`, `schedule` | task packet, per-task protocol/provider/result/grade/requests, bindings, prompt and judge hashes |
+| audited matrix | task-level headroom, screening and holdout scoring | `headroom`, `screen-dev`, `improver-eval` | one valid row per cell, shared controls and policy hashes, distinct physical episodes |
+
+The DSH receipt layout is described under [Optimize a deployed v0.5
+recipe](#optimize-a-deployed-v05-recipe). A matrix manifest declares the
+complete expected grid (`study`, `split`, `tasks`, `arms`, `repeats`, `scores`,
+`scores_sha256`) and the sibling scores file carries one row per episode
+(`strict`, `seconds`, `assessment`, `controls_sha256`, `policy_sha256`,
+`episode_sha256`); see [Measure task-level headroom before
+searching](#measure-task-level-headroom-before-searching).
+
+Keep the source files at the paths recorded in the receipt. `record --run`
+points at the adapter's frozen export root (`RUN/dsh/...`), not the raw
+harness directory. The adapter owns the truth of each assessment and
+fingerprint: it must separate an official task timeout followed by a valid
+grade from a provider outage, broken judge or interrupted run, and mark the
+latter invalid instead of importing a guessed outcome. For a scheduled attempt,
+write the returned `assignment_id` into `bindings/TASK/ARM.json` before
+launching the worker so the graded measurement can be matched back to its slot;
+see [Schedule a paired development experiment](#schedule-a-paired-development-experiment).
+
 ## Optimize a deployed v0.5 recipe
+
+### Use your own parent configuration
+
+The parent does not have to be the built-in Speed recipe. Any canonical v0.5
+document works if:
+
+- `version` is v0.5 and exactly one entrypoint serves the public model you call;
+- the target recipe is not shared with another public name, so an edit names
+  one recipe;
+- provider cards declare the served identity, capabilities, context window and
+  output limit;
+- you keep the measured bytes unchanged: `record --config` and the matrix
+  `policy_sha256` bind that digest.
+
+Freeze and import the parent with `record` (or the matrix) before planning.
+`plan-space --config "$PARENT"` inventories the supported edits,
+`plan-dev --base "$PARENT_ID"` ranks probes, and
+`propose --base "$PARENT_ID" --recipe "$EDITED" --out candidate.yaml` submits a
+hand-edited candidate. A comparison requires the same deployment outside the
+target recipe; `same_deployment` rejects sibling, provider or entrypoint drift.
+
 
 ### Speed depth evidence for the development ledger
 
@@ -409,7 +460,7 @@ unreplayed or unscored row is unknown rather than unchanged. Pruning is a
 property of the packet, not of the configuration, so derive again after new
 traffic arrives.
 
-`recipe_lab/control_map.yaml` declares every family's `ordered` flag, how each
+`recipe_lab/search/control_map.yaml` declares every family's `ordered` flag, how each
 class reads its own `direction` (`window`, `fixed:*`, `target_lane`,
 `target_model`) and how the row is verified. Window direction is per class:
 a wider bound points `toward_fast`, a narrower one `toward_strong`. `tree`
@@ -678,6 +729,14 @@ and signature are relative to the card. Use real measurement IDs and hashes.
 }
 ```
 
+Use `recipe-lab-schedule-v2` when the signature comes from a `plan-dev`
+report: point `signature` and `signature_sha256` at that report, omit `space`,
+and keep `candidate` as the exact generated YAML. Tree-guided studies use
+`recipe-lab-schedule-v3`: it adds `mode`, `tree_node` and `allocator_receipt`,
+which must agree on the tree hash, the selected class and the
+`EXPLORE`/`EXPLOIT` choice. Version 1 remains the card for typed edit spaces
+and their window signature.
+
 Run `python recipe_lab/loop.py --workspace "$WORK" schedule --card card.json`.
 The first call pins the card and enrolls the study. When the status is
 `run`, the adapter saves the returned `next.assignment_id` in the new
@@ -745,6 +804,13 @@ parent (`based_on`), prefix record (`prefixes`), sibling space file and its
 SHA-256, integer `seed`, and an identical budget for each method
 (`episodes` and `proposal_model_tokens`). Proposal tokens measure the
 optimizer's work. They do not set limits on the task-solving agent.
+
+A v2 protocol (`recipe-lab-search-preflight-v2`) declares the four methods
+including `tree_guided`, an optional frozen `tree`, and one or more
+`action_spaces`, each with an inline qualification record. A space without a
+passing qualification is excluded and blocks enrollment. Tree-guided studies
+use a `recipe-lab-schedule-v3` card whose `mode`, `tree_node` and
+`allocator_receipt` must agree with the tree and its allocation.
 
 The `split_plans` object has a `dev` and a `holdout` entry. Set either to
 `null` until its split is allocated. A frozen entry supplies a sibling JSON
