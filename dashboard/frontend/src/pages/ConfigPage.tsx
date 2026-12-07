@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect } from 'react'
+import React, { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import { ConfigSection } from '../components/ConfigNav'
 import EditModal, { type EditFormData, FieldConfig } from '../components/EditModal'
 import ViewModal, { ViewSection } from '../components/ViewModal'
@@ -62,6 +62,9 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
   const isMCPSection = activeSection === 'mcp'
   const configReadonly = isReadonly || !canWriteConfig(user)
   const [config, setConfig] = useState<ConfigData | null>(null)
+  // Strong ETag of the snapshot behind config, used as an If-Match precondition
+  // on save so a stale tab cannot overwrite a newer saved configuration (issue #7839).
+  const configETagRef = useRef<string | null>(null)
   const [loading, setLoading] = useState(!isMCPSection)
   const [error, setError] = useState<string | null>(null)
   const configEditorReadonly = configReadonly
@@ -116,6 +119,7 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
         if (!response.ok) {
           throw new Error(await responseErrorMessage(response))
         }
+        configETagRef.current = response.headers.get('ETag')
         return await response.json()
       })
       setConfig(projectCanonicalConfigForManager(data))
@@ -143,14 +147,22 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     try {
       setSaveWarnings([])
       const canonicalConfig = canonicalizeConfigForManagerSave(updatedConfig as ConfigData)
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (configETagRef.current) headers['If-Match'] = configETagRef.current
       const response = await fetch('/api/router/config/update', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify(canonicalConfig),
       })
 
+      if (response.status === 409) {
+        // Another view saved a newer configuration. Keep it intact and let the
+        // operator reload; do not overwrite it with this stale snapshot.
+        await fetchConfig(false)
+        throw new Error(
+          'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+        )
+      }
       if (!response.ok) {
         throw new Error(await responseErrorMessage(response))
       }
