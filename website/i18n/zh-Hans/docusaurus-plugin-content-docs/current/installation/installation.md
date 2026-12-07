@@ -6,7 +6,7 @@ description: 安装 vLLM Semantic Router 并发送你的第一条已路由请求
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/installation/installation.md"
-  outdated: false
+  outdated: true
 ---
 
 import Tabs from '@theme/Tabs'
