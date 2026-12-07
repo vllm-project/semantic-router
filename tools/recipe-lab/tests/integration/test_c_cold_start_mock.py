@@ -314,6 +314,7 @@ def test_cold_start_model_eval_chain_end_to_end(
             "LAMBDAS": "0,10",
             "ANSWER_PLAN": str(answer_plan_path),
             "MOCK_PORT": str(mock_port),
+            "BASELINE_MOCK": "1",
             "DRIVER": "model_eval",
             "VERIFY_REPETITIONS": "1",
             "WORK_ROOT": str(tmp_path / "work"),
@@ -763,6 +764,7 @@ def test_cold_start_template_chain_end_to_end(
             "LAMBDAS": "0",
             "ANSWER_PLAN": str(answer_plan_path),
             "MOCK_PORT": str(mock_port),
+            "BASELINE_MOCK": "1",
             "DRIVER": "model_eval",
             "BASELINE_CONFIG": str(baseline_config),
             "VERIFY_REPETITIONS": "1",
@@ -783,12 +785,19 @@ def test_cold_start_template_chain_end_to_end(
         timeout=3600,
         check=False,
     )
-    assert proc.returncode == 0, (
-        f"cold-start.sh (MODE=template) exited {proc.returncode}\n"
-        f"--- stdout tail ---\n{proc.stdout[-4000:]}\n"
-        f"--- stderr tail ---\n{proc.stderr[-4000:]}"
+    # This spec declares no spec.references, so the final gate must refuse a
+    # PASS: the chain reports an honest INCONCLUSIVE and packages no bundle.
+    assert proc.returncode != 0, (
+        "cold-start.sh (MODE=template) claimed PASS without direct-model "
+        f"controls\n--- stdout tail ---\n{proc.stdout[-4000:]}"
     )
-    assert "COLD-START-DONE" in proc.stdout
+    assert "COLD-START-DONE" not in proc.stdout
+    work_dir = tmp_path / "work"
+    (work,) = list(work_dir.glob("cold-start-*"))
+    result = json.loads((work / "verify" / "result.json").read_text(encoding="utf-8"))
+    assert result["verdict"] == "INCONCLUSIVE"
+    assert any("direct-model control" in reason for reason in result["reasons"])
+    assert not (work / "bundle").exists()
 
     _assert_template_outputs(tmp_path, splits_dir)
 
@@ -797,8 +806,9 @@ def _assert_template_outputs(tmp_path: Path, splits_dir: Path) -> None:
     work_dir = tmp_path / "work"
     (work,) = list(work_dir.glob("cold-start-*"))
 
-    # The template chain's artifacts: lanes observations, the bindings
-    # sidecar and the bundle's bindings.yaml copy.
+    # The template chain's artifacts: lanes observations and the bindings
+    # sidecar. No bundle exists: the final gate refused a PASS because the
+    # spec declares no direct-model controls.
     calib_lanes = _read_jsonl(work / "observe-lanes" / "lanes-calib.jsonl")
     assert {"fast", "long_context"} <= {row["lane"] for row in calib_lanes}
     sidecars = list((work / "cands").glob("bindings-lambda-*.provenance.json"))
@@ -808,21 +818,7 @@ def _assert_template_outputs(tmp_path: Path, splits_dir: Path) -> None:
     assert sidecar["template"]["bundle"] == "mom-v1"
     assert sidecar["measured_lanes"] or sidecar["unmeasured_lanes"]
 
-    bundle_dir = work / "bundle"
-    for name in (
-        "report.md",
-        "config.yaml",
-        "bindings.yaml",
-        "profile.json",
-        "validate.txt",
-    ):
-        assert (bundle_dir / name).is_file(), name
-    provenance = json.loads(
-        (bundle_dir / "provenance.json").read_text(encoding="utf-8")
-    )
-    assert provenance["template"]["bundle"] == "mom-v1"
-    assert _sha256(bundle_dir / "config.yaml") == sidecar["candidate"]["sha256"]
-    assert _sha256(Path(sidecar["candidate"]["path"])) == sidecar["candidate"]["sha256"]
+    assert not (work / "bundle").exists()
     live = [
         record
         for record in _read_jsonl(work / "ledger.jsonl")
@@ -830,16 +826,18 @@ def _assert_template_outputs(tmp_path: Path, splits_dir: Path) -> None:
     ]
     assert len(live) == 1
     assert live[0]["candidate"]["config_sha256"] == sidecar["candidate"]["sha256"]
-    assert live[0]["final"] and live[0]["verdict"] == "PASS"
+    assert live[0]["final"] and live[0]["verdict"] == "INCONCLUSIVE"
     frozen = _read_jsonl(splits_dir / "frozen_test.jsonl")
     result = json.loads((work / "verify" / "result.json").read_text(encoding="utf-8"))
+    assert result["verdict"] == "INCONCLUSIVE"
     assert result["metrics"]["baseline"] == pytest.approx(
         _category_share(frozen, ("math", "physics"))
     )
     assert result["metrics"]["candidate"] == pytest.approx(1.0)
     expected_fast = sum(row["category"] in {"math", "physics"} for row in frozen)
-    # The fixture has no references section, so the optional random-mix
-    # distribution is unavailable. Check the gateway's actual frozen requests.
+    # The fixture has no references section, so the random-mix distribution
+    # is unavailable and the final verdict stays INCONCLUSIVE. Check the
+    # gateway's actual frozen requests.
     for arm, fast_alias, long_alias in (
         ("baseline", ALIAS_A, ALIAS_A),
         ("candidate", ALIAS_A, ALIAS_B),
@@ -883,11 +881,6 @@ def _assert_template_outputs(tmp_path: Path, splits_dir: Path) -> None:
                     ("fast", fast_alias),
                     ("standard", fast_alias),
                 }, (decision, model)
-    assert provenance["lanes"] is not None
-    # The report states the lane coverage honestly.
-    report = (bundle_dir / "report.md").read_text(encoding="utf-8")
-    assert "Lane coverage" in report
-    assert "unmeasured lanes" in report
 
 
 def test_profile_rejects_truncating_generation(tmp_path: Path) -> None:
