@@ -544,6 +544,9 @@ file to `record --config` and `plan-space --config`.
   [--signal-evidence PACKET] [--headroom MANIFEST] [--edit-space FILE]`
   Return the allocator receipt for a tree-guided study: the selected class,
   `EXPLORE`/`EXPLOIT` mode and the tree identity that a v3 card must repeat.
+  `EXPLORE` falls back to an adjacent untried class (`effective_mode:
+  EXPLOIT`) when nothing untried remains, instead of repeating a finished
+  study.
 
 ### PR14: multi-family search protocol (v2), card v3 and the casebook
 

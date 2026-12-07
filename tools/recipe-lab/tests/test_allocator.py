@@ -98,6 +98,27 @@ class AllocatorTest(unittest.TestCase):
         self.assertIn("window:1:12", ids)
         self.assertIn("condition:fast:assistant_messages:negated", ids)
 
+    def test_explore_refines_an_adjacent_class_when_nothing_untried_remains(self):
+        classes = [
+            cls(
+                "trigger",
+                "window:1:3",
+                3,
+                ordered=True,
+                n=1,
+                reward=0.0,
+                exposure=0.05,
+                untried=False,
+                trials=[
+                    {"decision": "revise", "counted": True, "reward": 0.0, "order": 1}
+                ],
+            ),
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=0.1),
+        ]
+        receipt = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        self.assertEqual(receipt["effective_mode"], "EXPLOIT")
+        self.assertEqual(receipt["selected"]["class_id"], "window:1:8")
+
     def test_unrecorded_exposure_is_not_a_candidate(self):
         unrecorded = [
             cls("trigger", "window:1:8", 8, ordered=True, exposure=None),

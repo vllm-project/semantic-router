@@ -538,7 +538,10 @@ python recipe_lab/loop.py --workspace "$WORK" decide \
 Mode gates the candidate set: `STOP` and `MEASURE` allocate nothing, `EXPLOIT`
 only offers classes adjacent to the best scored class inside one ordered family
 (numeric representatives only), and `EXPLORE` excludes those adjacent classes
-and already tried unordered classes. A class proven inert by the packet
+and already tried unordered classes. When `EXPLORE` has no untried class left,
+it falls back to the same adjacent refinement and reports
+`effective_mode: EXPLOIT`, so a finished study is not repeated. A class proven
+inert by the packet
 (`changed_requests == 0`) is not allocated. A guard-regressed `drop` with a
 declared mechanism downweights more aggressive classes in the same family and
 direction; a more aggressive class that already earned a positive reward lifts

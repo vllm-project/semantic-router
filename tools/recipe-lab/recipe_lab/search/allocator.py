@@ -247,6 +247,17 @@ def select(tree, state, mode):
     if current == "EXPLOIT" and not candidates:
         current = "EXPLORE"
         candidates, excluded = _partition(tree, classes, current, adjacent, capped)
+    elif current == "EXPLORE" and not any(
+        node.get("n", 0) == 0 for node in candidates
+    ):
+        # Exploration has nothing untried left, so refining an adjacent class is
+        # still better than repeating a finished study.
+        refined, refined_excluded = _partition(
+            tree, classes, "EXPLOIT", adjacent, capped
+        )
+        if any(node.get("n", 0) == 0 for node in refined):
+            current = "EXPLOIT"
+            candidates, excluded = refined, refined_excluded
     scored = []
     for node in candidates:
         factor = (pruned.get(node["class_id"]) or {}).get("factor", 1.0)
