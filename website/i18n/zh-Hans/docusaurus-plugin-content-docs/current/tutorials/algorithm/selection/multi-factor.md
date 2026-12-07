@@ -238,7 +238,7 @@ multi_factor:
 
 ### 与 Admit（runtime_metrics）组合
 
-`runtime_metrics` 与 `estimates` 可在同一 `multi_factor` 决策中组合：先 Validity→Admit 过滤健康且容量可行的池，再对幸存者做 `estimates.apply` + `utility` 排序。`weights.kv_pressure` / `headroom` / `queue` / `cache_affinity` 仅为兼容保留，不再参与打分。
+`runtime_metrics` 与 `estimates` 可在同一 `multi_factor` 决策中组合：先 Validity→Admit 过滤健康且容量可行的池，再对幸存者做 `estimates.apply` + `utility` 排序。候选估计由决策模型部署回答（`estimates.deployment`，默认即路由决策模型）。`weights.kv_pressure` / `headroom` / `queue` / `cache_affinity` 仅为兼容保留，不再参与打分。
 
 ```yaml
 multi_factor:
@@ -257,9 +257,25 @@ multi_factor:
   on_no_candidates: fail
 ```
 
-这是产品推荐默认，见
+这是有机队压力、仍希望在幸存者上使用决策模型估计时的容量感知默认，见
 [`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml)。
 短请求（Demand &lt; 512）会绕过 Admit。
+
+### 仅用 utility（决策模型估计）
+
+不配置 `runtime_metrics` 时，不做 Admit，只让决策模型按质量–成本做排序。`estimates.apply` 仍调用决策模型部署得到 `success_probability` / `estimated_cost`；延迟与负载继续用实时信号。
+
+```yaml
+multi_factor:
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    # deployment 默认使用决策模型
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
 
 **估计成本上限**在目标运行前移除 `estimated_cost` 超过上限的候选。配合第一优先级为质量的字典序目标，它会在预算内选出最可能答对的候选。没有候选满足上限时按 `on_no_candidates` 处理：`cheapest` 选估计成本最低的候选，它仍可能超过上限，所以绝不能超出上限的决策应设置 `fail`。
 

@@ -200,7 +200,8 @@ admission remains the backend router's responsibility.
 
 `runtime_metrics` and `estimates` compose on the same `multi_factor` decision:
 Admit filters first; `estimates.apply` + `objective.strategy: utility` then
-ranks the survivors.
+ranks the survivors. Candidate estimates are answered by the decision-model
+deployment (`estimates.deployment`, defaulting to the router decision model).
 
 ```yaml
 multi_factor:
@@ -222,9 +223,29 @@ multi_factor:
   on_no_candidates: fail
 ```
 
-This is the recommended product default in
-[`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml).
-Short prompts (`TokensNeeded < 512`) bypass Admit.
+This is the capacity-aware default in
+[`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml)
+when fleet pressure matters and you still want decision-model estimates on the
+survivors. Short prompts (`TokensNeeded < 512`) bypass Admit.
+
+### Utility only (decision-model estimates)
+
+Omit `runtime_metrics` when you want the decision model to rank quality vs
+cost without Admit. `estimates.apply` still calls the decision-model
+deployment for `success_probability` / `estimated_cost`; latency and load stay
+on live signals.
+
+```yaml
+multi_factor:
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    # deployment defaults to the decision model
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
 
 ### Accuracy-first
 

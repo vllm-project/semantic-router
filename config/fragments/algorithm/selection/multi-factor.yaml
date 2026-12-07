@@ -2,7 +2,9 @@ algorithm:
   type: multi_factor
   minimum_candidates: 2
   multi_factor:
-    # Validity → Admit (runtime_metrics) then Rank (utility + estimates.apply).
+    # Capacity-aware default: Validity → Admit (runtime_metrics), then Rank with
+    # utility + estimates.apply (decision-model estimates). For quality/cost
+    # ranking without Admit, omit runtime_metrics and keep objective/estimates.
     runtime_metrics:
       type: vllm_router
       endpoint: http://router-gateway:8000

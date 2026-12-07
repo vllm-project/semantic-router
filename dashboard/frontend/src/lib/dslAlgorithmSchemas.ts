@@ -368,7 +368,7 @@ function getAlgorithmSpecificFieldSchema(algoType: string): FieldSchema[] {
           label: 'Objective',
           type: 'object',
           description:
-            'Recommended default: utility with estimates.apply after Admit; weighted balances factors; lexicographic orders quality/cost first',
+            'Capacity-aware default: utility + estimates.apply after Admit; omit runtime_metrics for utility-only (decision-model estimates); weighted balances factors; lexicographic orders quality/cost first',
           fields: [
             {
               key: 'strategy',
