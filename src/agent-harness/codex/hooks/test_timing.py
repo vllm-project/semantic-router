@@ -136,7 +136,8 @@ class TimingTest(unittest.TestCase):
         }
         self.assertNotIn("approval_requested_at", sent["call_a"])
         self.assertEqual(sent["call_b"]["approval_requested_at"], timing.iso(T0 + 0.2))
-        # Codex does not say when the person answered, so the tool's start is unknown
+        # Codex does not say when the person answered, and without a transcript the tool's
+        # start is unknown
         self.assertNotIn("started_at", sent["call_b"])
         self.assertEqual(sent["call_b"]["ended_at"], timing.iso(T0 + 9.0))
         self.assertIn("started_at", sent["call_a"])
@@ -246,6 +247,77 @@ class TimingTest(unittest.TestCase):
         later.join()
 
         self.assertEqual(self.management.batches[0]["events"][0]["status"], "failed")
+
+    def executed(self, call_id: str, completed: float, ran: float) -> str:
+        """A session transcript holding the item Codex 0.174 writes as a command ends, in its
+        rollout's shape: when it ended, and how long it ran apart from any approval wait."""
+        path = self.home / "rollout.jsonl"
+        payload = {
+            "type": "item_completed",
+            "thread_id": SESSION,
+            "turn_id": "turn-1",
+            "started_at_ms": int((T0 + 0.1) * 1000),
+            "completed_at_ms": int(completed * 1000),
+            "item": {
+                "type": "CommandExecution",
+                "id": call_id,
+                "command": ["/bin/bash", "-lc", "pytest -q"],
+                "status": "completed",
+                "exit_code": 0,
+                "duration": {"secs": int(ran), "nanos": round(ran % 1 * 1e9)},
+            },
+        }
+        with open(path, "a", encoding="utf-8") as rollout:
+            rollout.write(json.dumps({"type": "event_msg", "payload": payload}) + "\n")
+        return str(path)
+
+    def approved(self, call_id: str, path: str | None, ended: float) -> dict:
+        """One command put to approval at T0 + 0.2 that ended at ended; what it sent."""
+        self.record(event("PreToolUse", call_id), T0)
+        self.record(event("PermissionRequest", None), T0 + 0.2)
+        post = event("PostToolUse", call_id)
+        post["transcript_path"] = path
+        with mock.patch.object(timing, "FIND_SECONDS", 0.2):
+            self.record(post, ended)
+        return self.management.batches[-1]["events"][0]
+
+    def test_an_approved_command_starts_when_its_run_began_after_the_wait(self):
+        # 10 s to approve, then a 1.5 s run that Codex wrote down 0.05 s before the hook ran
+        path = self.executed("exec-1", completed=T0 + 11.75, ran=1.5)
+        sent = self.approved("exec-1", path, ended=T0 + 11.8)
+
+        self.assertEqual(sent["approval_requested_at"], timing.iso(T0 + 0.2))
+        self.assertEqual(sent["started_at"], timing.iso(T0 + 10.25))
+        self.assertEqual(sent["ended_at"], timing.iso(T0 + 11.8))
+
+    def test_an_approved_call_without_its_command_item_sends_the_wait_and_run_together(
+        self,
+    ):
+        # another call's item only, whose id holds this one's: Codex wrote none for this call
+        path = self.executed("exec-10", completed=T0 + 5, ran=1)
+        sent = self.approved("exec-1", path, ended=T0 + 6)
+
+        self.assertEqual(sent["approval_requested_at"], timing.iso(T0 + 0.2))
+        self.assertNotIn("started_at", sent)
+
+    def test_a_command_item_that_starts_before_the_approval_gives_no_start(self):
+        # a run longer than the time since the approval was asked cannot follow it
+        path = self.executed("exec-1", completed=T0 + 3, ran=5)
+        sent = self.approved("exec-1", path, ended=T0 + 3.1)
+
+        self.assertNotIn("started_at", sent)
+
+    def test_a_command_with_no_approval_keeps_the_start_after_its_guard(self):
+        path = self.executed("exec-1", completed=T0 + 2, ran=0.5)
+        self.record(event("PreToolUse", "exec-1"), T0)
+        post = event("PostToolUse", "exec-1")
+        post["transcript_path"] = path
+        with mock.patch.object(timing, "FIND_SECONDS", 0.2):
+            self.record(post, T0 + 2.05)
+
+        sent = self.management.batches[0]["events"][0]
+        self.assertEqual(sent["started_at"], timing.iso(T0))
+        self.assertNotIn("approval_requested_at", sent)
 
     def test_no_management_api_writes_and_sends_nothing(self):
         self.opts["managementUrl"] = ""
