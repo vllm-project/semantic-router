@@ -1,13 +1,13 @@
 """A forward stopped at a layer leaves nothing behind, on every family.
 
-Every installed family's fixture variants, and vela3-fast-vision (whose image
-forward runs its tower first), serve each golden request of their package.
-The request's deadline passes at the first layer its forward runs, so the
-forward stops before the next one: the request is answered
-``deadline_exceeded``, the worker is not failed, and the same request is then
-answered exactly as before. A client that leaves mid-forward through the app
-stops the forward too, and a request run on its planning thread runs none of
-its remaining batches.
+Every installed family's fixture variants that run torch layers, and
+vela3-fast-vision (whose image forward runs its tower first), serve each
+golden request of their package. The request's deadline passes at the first
+layer its forward runs, so the forward stops before the next one: the request
+is answered ``deadline_exceeded``, the worker is not failed, and the same
+request is then answered exactly as before. A client that leaves mid-forward
+through the app stops the forward too, and a request run on its planning
+thread runs none of its remaining batches.
 """
 
 from __future__ import annotations
@@ -32,6 +32,11 @@ from vllm_srun.testing.vela3v import write_vision_package
 from .conftest import needs_lanczos, start_runtime
 
 pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
+# Fixtures that run a prepared graph, not torch layers: no forward to stop at a layer.
+RUNS_A_GRAPH = {
+    ("multimodal_embedding", "nano-bundle"),
+    ("multimodal_embedding", "mini-bundle"),
+}
 
 
 def fixtures() -> list:
@@ -43,7 +48,11 @@ def fixtures() -> list:
             params.append(pytest.param((name, None), id=name, marks=skip))
             continue
         variants = importlib.import_module(family.fixture_writer).VARIANTS
-        params += [pytest.param((name, v), id=f"{name}-{v}") for v in variants]
+        params += [
+            pytest.param((name, v), id=f"{name}-{v}")
+            for v in variants
+            if (name, v) not in RUNS_A_GRAPH
+        ]
     vision = ("vela3", "vela3v")
     return [*params, pytest.param(vision, id="vela3-vision", marks=needs_lanczos)]
 
@@ -65,8 +74,7 @@ def test_a_stopped_forward_leaves_nothing_behind(package):
     try:
         served = runtime.lookup(None)
         points = served.model.engine_model.stop_points()
-        if not points:
-            pytest.skip("its engine runs no torch layers")
+        assert points, f"{package.name} runs no torch layers: add it to RUNS_A_GRAPH"
         ran = []
 
         def deadline_passes(module, args):
