@@ -246,6 +246,4 @@ def test_prefix_receipts_ignore_harness_logs():
                 str(harness): digest(harness.read_bytes()),
             },
         }
-        assert [
-            task for task, _, _ in signature.prefix_receipts(prefixes)
-        ] == ["task"]
+        assert [task for task, _, _ in signature.prefix_receipts(prefixes)] == ["task"]

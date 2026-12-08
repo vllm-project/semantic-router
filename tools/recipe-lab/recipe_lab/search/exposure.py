@@ -668,12 +668,12 @@ def annotate(
             summary["unscored_requests"] = unscored
             summary["partial"] = unscored > 0
             if unscored or not scored:
-                _mark_partial(
-                    summary,
+                reason = (
                     "mapping source score missing on some requests"
                     if scored
-                    else "mapping source score not recorded",
+                    else "mapping source score not recorded"
                 )
+                _mark_partial(summary, reason)
         if (
             action == "toggle_conversation_condition"
             and f"conversation:{entry['signal']}" not in recorded
