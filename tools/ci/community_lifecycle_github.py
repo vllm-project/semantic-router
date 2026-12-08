@@ -15,14 +15,17 @@ from urllib.parse import quote, urlparse
 from community_lifecycle_policy import (
     ACCEPTED,
     API_PAGE_SIZE,
+    ASSIGNMENT_COMMAND_EVENT,
     ISSUE_DELIVERY_STATE_LABELS,
     MAINTAINER_PERMISSIONS,
     NEEDS_ACCEPTANCE,
     PR_STATE_LABELS,
+    PROTECTED_ISSUE_LABELS,
     RELEASE_BLOCKER,
     WORKGROUP_LABELS,
     WORKGROUP_OPTIONS,
     PullRequestEvaluation,
+    assignment_command,
     evaluate_issue_acceptance,
     evaluate_pull_request,
     extract_related_issue_numbers,
@@ -206,20 +209,18 @@ def comment_once(
     )
 
 
-def sync_issue(
+def apply_issue_plan(
     client: GitHubClient,
     repo: str,
     number: int,
+    issue: dict[str, Any],
     *,
     event_action: str = "",
     event_label: str | None = None,
     actor_can_manage: bool = False,
 ) -> None:
-    """Fetch one issue and apply its current label plan."""
+    """Apply the lifecycle plan for one freshly read issue."""
 
-    issue = client.request(f"repos/{repo}/issues/{number}", ignore_not_found=True)
-    if not issue:
-        return
     plan = plan_issue(
         issue,
         event_action=event_action,
@@ -245,18 +246,80 @@ def sync_issue(
         comment_once(client, repo, number, code, message)
 
 
+def sync_issue(
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    *,
+    event_action: str = "",
+    event_label: str | None = None,
+    actor_can_manage: bool = False,
+) -> None:
+    """Fetch one issue and apply its current label plan."""
+
+    issue = client.request(f"repos/{repo}/issues/{number}", ignore_not_found=True)
+    if not issue:
+        return
+    apply_issue_plan(
+        client,
+        repo,
+        number,
+        issue,
+        event_action=event_action,
+        event_label=event_label,
+        actor_can_manage=actor_can_manage,
+    )
+
+
 def sync_issue_event(client: GitHubClient, event: dict[str, Any]) -> None:
     repo = repository_name(event)
     number = int(event["issue"]["number"])
+    event_action = event.get("action", "")
     event_label = (event.get("label") or {}).get("name")
     sender = (event.get("sender") or {}).get("login")
     sync_issue(
         client,
         repo,
         number,
-        event_action=event.get("action", ""),
+        event_action=event_action,
         event_label=event_label,
-        actor_can_manage=actor_can_manage(client, repo, sender),
+        actor_can_manage=(
+            event_action in {"labeled", "unlabeled"}
+            and event_label in PROTECTED_ISSUE_LABELS
+            and actor_can_manage(client, repo, sender)
+        ),
+    )
+
+
+def sync_issue_assignment_event(client: GitHubClient, event: dict[str, Any]) -> None:
+    """Reconcile delivery state after ``/assign`` or ``/unassign``.
+
+    GitHub suppresses the ``issues.assigned`` and ``issues.unassigned`` runs for
+    writes made with the workflow token, so the command job reads the issue back
+    instead of waiting for a lifecycle event.
+    """
+
+    body = (event.get("comment") or {}).get("body")
+    if assignment_command(body) is None:
+        print(
+            "::notice::Only `/assign` and `/unassign` comments reconcile "
+            "issue assignment state."
+        )
+        return
+    repo = repository_name(event)
+    issue_payload = event.get("issue") or {}
+    if issue_payload.get("pull_request") is not None:
+        return
+    number = int(issue_payload["number"])
+    issue = client.request(f"repos/{repo}/issues/{number}", ignore_not_found=True)
+    if not issue or issue.get("pull_request") is not None:
+        return
+    apply_issue_plan(
+        client,
+        repo,
+        number,
+        issue,
+        event_action=ASSIGNMENT_COMMAND_EVENT,
     )
 
 
@@ -651,37 +714,145 @@ PULL_REQUEST_GRAPH_FIELDS = """
         }
 """
 
-PULL_REQUEST_QUERY = (
-    """
+PULL_REQUEST_SNAPSHOT_FIELDS = """
+        title body state isDraft
+        author { __typename login }
+        labels(first: 100) {
+          nodes { name }
+          pageInfo { hasNextPage }
+        }
+        milestone { number }
+"""
+
+PULL_REQUEST_QUERY = """
   query ($owner: String!, $repo: String!, $number: Int!) {
     repository(owner: $owner, name: $repo) {
       pullRequest(number: $number) {
-"""
-    + PULL_REQUEST_GRAPH_FIELDS
-    + """
+%s
       }
     }
   }
 """
-)
 
 PR_SWEEP_BATCH_SIZE = 5
 
 
-def pull_request_graph(client: GitHubClient, repo: str, number: int) -> dict[str, Any]:
+def pull_request_graph(
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    *,
+    include_snapshot: bool = False,
+    reject_partial: bool = False,
+) -> dict[str, Any]:
     """Read the closing references and review signals of one pull request."""
 
     owner, name = repo.split("/", 1)
+    fields = PULL_REQUEST_GRAPH_FIELDS
+    if include_snapshot:
+        fields += PULL_REQUEST_SNAPSHOT_FIELDS
     result = client.request(
         "graphql",
         method="POST",
         payload={
-            "query": PULL_REQUEST_QUERY,
+            "query": PULL_REQUEST_QUERY % fields,
             "variables": {"owner": owner, "repo": name, "number": number},
         },
     )
+    if (include_snapshot or reject_partial) and (result or {}).get("errors"):
+        return {}
     repository = ((result or {}).get("data") or {}).get("repository") or {}
     return repository.get("pullRequest") or {}
+
+
+def has_pull_request_graph_signals(graph: dict[str, Any]) -> bool:
+    """Distinguish fields GitHub left out from explicitly empty results."""
+    if not {"reviewDecision", "mergeStateStatus"} <= graph.keys():
+        return False
+    for connection, field in (
+        ("reviewRequests", "requestedReviewer"),
+        ("latestReviews", "author"),
+        ("closingIssuesReferences", "number"),
+        ("commits", "commit"),
+    ):
+        connection_data = graph.get(connection)
+        nodes = (
+            connection_data.get("nodes") if isinstance(connection_data, dict) else None
+        )
+        if not isinstance(nodes, list) or any(
+            not isinstance(node, dict) or field not in node for node in nodes
+        ):
+            return False
+    if any(
+        node["author"] is not None and not (node["author"] or {}).get("login")
+        for node in graph["latestReviews"]["nodes"]
+    ):
+        return False
+    if any(
+        not isinstance(node["number"], int)
+        for node in graph["closingIssuesReferences"]["nodes"]
+    ):
+        return False
+    for node in graph["commits"]["nodes"]:
+        commit = node["commit"] or {}
+        if "statusCheckRollup" not in commit:
+            return False
+        rollup = commit["statusCheckRollup"]
+        if rollup is not None and "state" not in rollup:
+            return False
+    return True
+
+
+def pull_request_from_graph(
+    graph: dict[str, Any], number: int
+) -> dict[str, Any] | None:
+    """Project a complete GraphQL snapshot into the existing PR policy inputs."""
+    fields = {"title", "body", "state", "isDraft", "author", "labels", "milestone"}
+    if not fields <= graph.keys() or not has_pull_request_graph_signals(graph):
+        return None
+    state = graph["state"]
+    if not isinstance(graph["isDraft"], bool) or state not in {
+        "OPEN",
+        "CLOSED",
+        "MERGED",
+    }:
+        return None
+    if (
+        state == "OPEN"
+        and not graph["isDraft"]
+        and graph["mergeStateStatus"] in {None, "UNKNOWN"}
+    ):
+        return None
+    label_connection = graph["labels"] or {}
+    labels = label_connection.get("nodes")
+    if (
+        (label_connection.get("pageInfo") or {}).get("hasNextPage") is not False
+        or not isinstance(labels, list)
+        or any(not label or not label.get("name") for label in labels)
+    ):
+        return None
+
+    author = graph["author"] or {}
+    login = author.get("login")
+    author_type = author.get("__typename")
+    if graph["author"] is not None and not (author_type and login):
+        return None
+    if graph["milestone"] is not None and not isinstance(
+        graph["milestone"].get("number"), int
+    ):
+        return None
+    if author_type == "Bot" and login and not login.endswith("[bot]"):
+        login += "[bot]"
+    return {
+        "number": number,
+        "title": graph["title"],
+        "body": graph["body"],
+        "state": "open" if state == "OPEN" else "closed",
+        "draft": graph["isDraft"],
+        "user": {"login": login, "type": author_type},
+        "labels": labels,
+        "milestone": graph["milestone"],
+    }
 
 
 def pull_request_graph_batch(
@@ -754,6 +925,21 @@ def pull_request_signals(graph: dict[str, Any]) -> dict[str, str | None]:
     }
 
 
+def merge_state_can_change_label(
+    pull_request: dict[str, Any],
+    linked: list[dict[str, Any]],
+    signals: dict[str, str | None],
+    state_label: str,
+) -> bool:
+    return any(
+        evaluate_pull_request(
+            pull_request, linked, **{**signals, "merge_state": merge_state}
+        ).state_label
+        != state_label
+        for merge_state in ("DIRTY", "CLEAN", None)
+    )
+
+
 def validate_pull_request_event(client: GitHubClient, event: dict[str, Any]) -> None:
     pull_request = event["pull_request"]
     if (
@@ -777,11 +963,28 @@ def sync_pull_request(
     *,
     validation_succeeded: bool = True,
     issue_cache: dict[int, dict[str, Any] | None] | None = None,
+    prefer_snapshot: bool = False,
 ) -> None:
-    pull_request = client.request(f"repos/{repo}/pulls/{number}", ignore_not_found=True)
-    if not pull_request:
-        return
-    graph = pull_request_graph(client, repo, number)
+    pull_request = None
+    if prefer_snapshot:
+        try:
+            graph = pull_request_graph(client, repo, number, include_snapshot=True)
+        except SystemExit:
+            # A missing or unavailable node still uses the established lookup.
+            graph = {}
+        pull_request = pull_request_from_graph(graph, number)
+    if pull_request is None:
+        pull_request = client.request(
+            f"repos/{repo}/pulls/{number}", ignore_not_found=True
+        )
+        if not pull_request:
+            return
+        graph = pull_request_graph(client, repo, number, reject_partial=prefer_snapshot)
+        if prefer_snapshot and not has_pull_request_graph_signals(graph):
+            print(
+                f"::notice::Skipping PR #{number} after an incomplete reconciliation read."
+            )
+            return
     linked = linked_issues_for_pull_request(
         client, repo, pull_request, graph, issue_cache=issue_cache
     )
@@ -792,6 +995,16 @@ def sync_pull_request(
         validation_succeeded=validation_succeeded,
         **signals,
     )
+    if (
+        prefer_snapshot
+        and pull_request.get("state") == "open"
+        and signals["merge_state"] in {None, "UNKNOWN"}
+        and merge_state_can_change_label(
+            pull_request, linked, signals, evaluation.state_label
+        )
+    ):
+        print(f"::notice::Skipping PR #{number} until its merge state is known.")
+        return
     apply_pull_request_evaluation(client, repo, number, pull_request, graph, evaluation)
 
 
@@ -1000,12 +1213,13 @@ def sync_listed_pull_request(
     if (
         pull_request.get("state") != "open"
         or not graph
+        or not has_pull_request_graph_signals(graph)
         or graph.get("state") != "OPEN"
         or graph.get("isDraft") != pull_request.get("draft")
         or graph.get("updatedAt") != pull_request.get("updated_at")
         or graph.get("headRefOid") != (pull_request.get("head") or {}).get("sha")
     ):
-        sync_pull_request(client, repo, number)
+        sync_pull_request(client, repo, number, prefer_snapshot=True)
         return
 
     issue_cache: dict[int, dict[str, Any] | None] = {}
@@ -1016,14 +1230,12 @@ def sync_listed_pull_request(
     evaluation = evaluate_pull_request(pull_request, linked, **signals)
     # The current label can agree with a stale batch result (#3786). Confirm
     # whenever DIRTY, CLEAN, or an unknown merge state could change the decision.
-    if any(
-        evaluate_pull_request(
-            pull_request, linked, **{**signals, "merge_state": merge_state}
-        ).state_label
-        != evaluation.state_label
-        for merge_state in ("DIRTY", "CLEAN", None)
+    if merge_state_can_change_label(
+        pull_request, linked, signals, evaluation.state_label
     ):
-        sync_pull_request(client, repo, number, issue_cache=issue_cache)
+        sync_pull_request(
+            client, repo, number, issue_cache=issue_cache, prefer_snapshot=True
+        )
         return
     apply_pull_request_evaluation(client, repo, number, pull_request, graph, evaluation)
 

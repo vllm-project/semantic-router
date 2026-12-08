@@ -150,6 +150,9 @@ func (req IntentRequest) resolveSignalInputWith(selector *routinginput.Selector)
 			input.requestFacts.InputModality.TextContentCount = 1
 		}
 		input.semanticRequest = req.neutralSelectionRequest(fallbackText(rawText, useTopLevelTextFallback))
+		// invalid_tool_call is computed from the same neutral request the
+		// data plane reads, so a preview matches live routing.
+		input.conversationFacts.InvalidToolCalls = classification.InvalidRecentToolCalls(input.semanticRequest)
 		return input, nil
 	}
 
@@ -388,6 +391,7 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 			history.inputModality.ImageContentCount += counts.ImageContentCount
 			history.inputModality.AudioContentCount += counts.AudioContentCount
 			history.inputModality.VideoContentCount += counts.VideoContentCount
+			history.inputModality.FileContentCount += counts.FileContentCount
 			if text != "" {
 				history.inputModality.TextContentCount++
 			}
@@ -623,8 +627,8 @@ func intentMessageImages(raw json.RawMessage) []string {
 	return images
 }
 
-// countIntentMessageModalities counts image, audio, and video content parts in
-// a message using the shared part-type table in
+// countIntentMessageModalities counts image, audio, video, and file content
+// parts in a message using the shared part-type table in
 // config.InputModalityForContentPartType. Text presence is tracked by the
 // caller from extracted text so plain string content counts too;
 // TextContentCount is never set here.
@@ -651,6 +655,8 @@ func countIntentMessageModalities(raw json.RawMessage) classification.InputModal
 			counts.AudioContentCount++
 		case config.InputModalityVideo:
 			counts.VideoContentCount++
+		case config.InputModalityFile:
+			counts.FileContentCount++
 		}
 	}
 	return counts

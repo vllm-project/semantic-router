@@ -131,9 +131,17 @@ func loginHandler(svc *Service) http.HandlerFunc {
 			return
 		}
 
-		token, user, err := svc.Login(r.Context(), strings.TrimSpace(req.Email), req.Password)
+		email := strings.TrimSpace(req.Email)
+		addr, hasAddr := svc.clientAddr(r)
+		if !svc.allowLogin(email, addr, hasAddr) {
+			w.Header().Set("Retry-After", "600")
+			http.Error(w, ErrLoginThrottled.Error(), http.StatusTooManyRequests)
+			return
+		}
+		token, user, err := svc.Login(r.Context(), email, req.Password)
 		if err != nil {
 			if errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrUserNotActive) {
+				svc.failLogin(email, addr, hasAddr)
 				http.Error(w, err.Error(), http.StatusUnauthorized)
 				return
 			}

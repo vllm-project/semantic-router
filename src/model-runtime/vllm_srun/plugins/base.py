@@ -161,7 +161,14 @@ class DtypePolicy:
     strength of a record on that device class: a GPU record says nothing about
     a CPU kernel, and the reverse. ``approximate_cpu_kernels`` is True for every
     slot, or the names of the slots (``linear``, ``sdpa``) the family's record
-    covers, so a kernel added to another slot later does not change its answers. Consented
+    covers, so a kernel added to another slot later does not change its answers.
+    ``approximate_accelerators`` scopes ``approximate_kernels`` to the named
+    accelerators (None: every GPU and NPU accelerator the spec runs on); the
+    CPU consent is ``approximate_cpu_kernels`` alone.
+    ``cpu_bf16_references`` names the CPU hardware keys
+    (``CPUAccelerator.golden_reference``) on which every golden request has a
+    BF16 reference: on such a host ``--dtype auto`` holds BF16 instead of
+    ``cpu_weights`` (``dtypes.on_host``), checked against that reference. Consented
     copies and kernels run by default at the published precision, so a family
     consents only where its records show no decision changed and at least 99%
     agreement per answer type against the model's own batches (embeddings:
@@ -178,6 +185,23 @@ class DtypePolicy:
     reduced_cpu: str | None = None
     approximate_kernels: bool = False
     approximate_cpu_kernels: bool | frozenset[str] = False
+    cpu_bf16_references: frozenset[str] = frozenset()
+    approximate_accelerators: frozenset[str] | None = None
+
+    def consents_on(self, accelerator: str, cpu: bool) -> bool | frozenset[str]:
+        """The approximate kernels this policy consents to on ``accelerator`` (a CPU's or another device class's).
+
+        ``approximate_accelerators`` scopes ``approximate_kernels`` only: the
+        CPU consent rests on a CPU record of its own.
+        """
+        if cpu:
+            return self.approximate_cpu_kernels
+        if (
+            self.approximate_accelerators is not None
+            and accelerator not in self.approximate_accelerators
+        ):
+            return False
+        return self.approximate_kernels
 
     @property
     def needs_gpu_bf16(self) -> bool:
@@ -411,14 +435,19 @@ class VideoInputs:
 
 @dataclass
 class ImageInputs:
-    """The images of a decoder batch, for a model whose ``ModelSpec.towers`` holds a vision tower.
+    """The images of a decoder or encoder batch, for a model whose ``ModelSpec.towers`` holds a vision tower.
 
     ``pixel_values`` holds the patch rows of every image of every row, rows in
     order and each row's images in order; ``grids`` each image's (t, h, w)
     patch grid in the same order. The tower's features replace the batch's
-    ``token_id`` placeholders, in the same order. ``features``, when given, are
+    ``token_id`` placeholders, in the same order: an input's ``t * h * w``
+    patches give ``t * h * w / merge**2`` features, ``merge`` being the
+    tower's. A tower that reads fixed-size tiles (UltraVBERT) takes
+    ``pixel_values`` as ``[frames, C, S, S]`` and one grid ``(1, S/patch,
+    S/patch)`` per frame (tile or global view). ``features``, when given, are
     those features already computed (``EngineModel.tower_features``) and
-    ``pixel_values`` is not read; ``videos`` are the rows' video inputs.
+    ``pixel_values`` is not read; ``videos`` are the rows' video inputs
+    (decoder batches only).
     """
 
     pixel_values: torch.Tensor | None
@@ -492,6 +521,11 @@ class EncoderBatch:
     (``ModelSpec.towers``) on ``graph_inputs`` instead of the backbone, and
     returns its named outputs. ``reduced`` runs the reduced-precision copy
     when the engine loaded one (approximate batches only), else the exact weights.
+    ``images`` are the rows' image inputs, for a backbone that reads them
+    (``ModelSpec.towers``): their features replace the ``token_id``
+    placeholders before the first layer. Such a batch runs padded rows on the
+    backbone's own exact stack, eagerly: never packed, branched, reduced or
+    through graphs.
     """
 
     input_ids: torch.Tensor
@@ -505,6 +539,7 @@ class EncoderBatch:
     branch: str | None = None
     reduced: bool = False
     tower: str | None = None
+    images: ImageInputs | None = None
 
 
 @dataclass
@@ -759,6 +794,11 @@ class Accelerator(ABC):
     def golden_reference(self, device: DeviceInfo) -> str | None:
         """Optional hardware reference key; callers own device-class fallback."""
         return f"{self.name}:{device.arch}" if device.arch else None
+
+    def golden_references(self, device: DeviceInfo) -> tuple[str, ...]:
+        """The hardware reference keys to try, most specific first; callers own device-class fallback."""
+        key = self.golden_reference(device)
+        return (key,) if key else ()
 
     def lacks(self, device: DeviceInfo, capability: str) -> str:
         """Why ``device`` can't serve a model that requires ``capability`` (``ModelSpec.requires``), and the remedy."""

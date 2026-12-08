@@ -40,6 +40,7 @@ func (engine *Engine) DecodeResponse(
 	}
 	diagnostics = appendDiagnostics(diagnostics, engine.stopAtRequestOutputLimit(format, &response, &envelope), engine.policy.Limits.Diagnostics)
 	trimDecodedAnswerSeparator(pair.buffered, false, &response, &envelope)
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return response, envelope, diagnostics, err
 	}
@@ -110,6 +111,7 @@ func (engine *Engine) DecodeResponseStream(
 	if err != nil {
 		return llmprotocol.Response{}, diagnostics, err
 	}
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return response, diagnostics, err
 	}

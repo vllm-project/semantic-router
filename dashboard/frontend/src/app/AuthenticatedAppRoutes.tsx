@@ -15,6 +15,7 @@ import NotFoundPage from '../pages/NotFoundPage'
 import type { DashboardCapabilities } from '../contexts/dashboardCapabilities'
 import type { ConfigSection } from '../components/ConfigNav'
 import { canAccessDashboardPath, type PermissionUser } from '../utils/accessControl'
+import NoAccessState from '../components/NoAccessState'
 import {
   loadAgentRunPage,
   loadConfigPage,
@@ -134,7 +135,7 @@ export const renderAuthenticatedAppRoutes = ({
     const allowed = canAccessDashboardPath(user, route.path)
     const page = shellPageElements[route.page]
     const element = !allowed ? (
-      <Navigate to="/" replace />
+      <NoAccessState />
     ) : route.page === 'evaluations' ? (
       <EvaluationAvailabilityRoute
         capability={capabilities?.evaluation}

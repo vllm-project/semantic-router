@@ -13,13 +13,18 @@ from pathlib import Path
 from manual_ci import (
     MERGE_EVIDENCE_UNAVAILABLE,
     PAGE_SIZE,
+    PR_QUALIFICATION_CONTEXT,
     GitHubClient,
     ManualCIError,
     api_failure,
+    latest_qualification_status,
     main_contains,
+    pending_rerun_status,
     plan_for_run,
+    qualification_status_url,
     source_identity,
     trusted_queue_pull,
+    write_qualification_status,
 )
 from pr_ci_events import resolve_event
 from pr_ci_pending import fingerprint, provenance, recover_pending, repair
@@ -28,6 +33,7 @@ from pr_ci_shared import (
     CAPABILITIES,
     CHECK,
     COMMENT_ITEM_LIMIT,
+    EXECUTION_CHECK,
     IDENTIFIER,
     MARKER,
     MAX_IDENTIFIERS,
@@ -42,6 +48,7 @@ from pr_ci_shared import (
     pages,
     presentation,
     publisher_ready,
+    qualification_only_rules,
     validate_plan,
     verdict,
 )
@@ -94,6 +101,59 @@ def qualifies_for_merge(repo: str, pull: dict, plan: dict | None) -> bool:
     )
 
 
+def current_publication_pull(client, repo: str, pull: dict, run: dict) -> dict | None:
+    fresh = client.request(f"repos/{repo}/actions/runs/{run['id']}")
+    current = client.request(f"repos/{repo}/pulls/{pull['number']}")
+    if (
+        current.get("state") != "open"
+        or current["head"]["sha"] != run["head_sha"]
+        or current.get("merge_commit_sha") != pull.get("merge_commit_sha")
+        or current.get("base", {}).get("sha") != pull.get("base", {}).get("sha")
+        or fresh.get("run_attempt") != run["run_attempt"]
+        or fresh.get("status") != run["status"]
+        or not latest_run(client, repo, run)
+    ):
+        return None
+    return current
+
+
+def publish_qualification_status(client, repo, pull, run, plan, result) -> dict:
+    payload = result["qualification_status"]
+    head = run["head_sha"]
+    try:
+        previous = latest_qualification_status(client, repo, head)
+        fence = pending_rerun_status(repo, run["id"], run["run_attempt"])
+        if all(previous.get(key) == value for key, value in fence.items()):
+            result["qualification_status_ignored"] = "waiting for rerun"
+            return result
+        if (
+            result.get("state") == "running"
+            and previous.get("target_url") == payload["target_url"]
+            and previous.get("state") in {"success", "failure", "error"}
+        ):
+            result["qualification_status_ignored"] = "current attempt already completed"
+            return result
+        current = current_publication_pull(client, repo, pull, run)
+        if current is None or (
+            payload["state"] == "success"
+            and not qualifies_for_merge(repo, current, plan)
+        ):
+            result["qualification_status_ignored"] = "superseded"
+            return result
+        if any(previous.get(key) != value for key, value in payload.items()):
+            write_qualification_status(client, repo, head, payload)
+    except (
+        ManualCIError,
+        KeyError,
+        TypeError,
+        OSError,
+        ValueError,
+        subprocess.TimeoutExpired,
+    ):
+        result["qualification_status_error"] = "Could not publish PR Qualification"
+    return result
+
+
 def publish(
     client,
     repo: str,
@@ -120,7 +180,27 @@ def publish(
     }
     if payload["status"] == "completed":
         payload["conclusion"] = state
-    comments = list(pages(client, f"repos/{repo}/issues/{pull['number']}/comments"))
+    result = {
+        "pr": pull["number"],
+        "state": state,
+    }
+    if state != "legacy":
+        result["qualification_status"] = {
+            "context": PR_QUALIFICATION_CONTEXT,
+            "state": state if state in {"success", "failure"} else "pending",
+            "target_url": qualification_status_url(repo, run["id"], run["run_attempt"]),
+            "description": title[:140],
+        }
+        if not dry_run:
+            # Publish from the verified attempt before touching compatibility output.
+            publish_qualification_status(client, repo, pull, run, plan, result)
+            if result.get("qualification_status_ignored") == "superseded":
+                return {"ignored": "superseded while preparing status"}
+    legacy_gate = state != "legacy" and not qualification_only_rules(
+        client, repo, pull["base"]["ref"]
+    )
+    result["check"] = payload if legacy_gate else None
+    comments = pages(client, f"repos/{repo}/issues/{pull['number']}/comments")
     owned = [
         item
         for item in comments
@@ -129,42 +209,28 @@ def publish(
         and item.get("body", "").startswith(MARKER)
     ]
     comment_body = f"{MARKER}\n{summary}\n"
-    result = {
-        "pr": pull["number"],
-        "state": state,
-        "check": None if state == "legacy" else payload,
-        "comment": (
-            comment_body
-            if owned
-            or state in {"awaiting-approval", "legacy", "stale"}
-            or (plan and plan.get("deferred_verifications"))
-            else None
-        ),
-    }
+    result["comment"] = (
+        comment_body
+        if owned
+        or state in {"awaiting-approval", "legacy", "stale"}
+        or (plan and plan.get("deferred_verifications"))
+        else None
+    )
     if reason == MERGE_EVIDENCE_UNAVAILABLE:
         result["reason_codes"] = [reason]
     if dry_run:
         return result
     visible_checks = (
-        owned_checks(client, repo, pull, latest=True) if state != "legacy" else []
+        owned_checks(client, repo, pull, latest=True) if legacy_gate else []
     )
     # Recheck after reading artifacts/comments; an old completion must never
     # overwrite the status of a newer run, attempt, or contributor commit.
-    fresh = client.request(f"repos/{repo}/actions/runs/{run['id']}")
-    current = client.request(f"repos/{repo}/pulls/{pull['number']}")
-    if (
-        current.get("state") != "open"
-        or current["head"]["sha"] != run["head_sha"]
-        or current.get("merge_commit_sha") != pull.get("merge_commit_sha")
-        or current.get("base", {}).get("sha") != pull.get("base", {}).get("sha")
-        or fresh.get("run_attempt") != run["run_attempt"]
-        or fresh.get("status") != run["status"]
-        or not latest_run(client, repo, run)
-    ):
+    current = current_publication_pull(client, repo, pull, run)
+    if current is None:
         return {"ignored": "superseded while preparing status"}
     if state == "success" and not qualifies_for_merge(repo, current, plan):
         return {"ignored": "PR became draft while preparing its Gate"}
-    if state != "legacy":
+    if legacy_gate:
         fresh_checks = owned_checks(client, repo, pull)
         current_checks = [c for c in fresh_checks if c.get("external_id") == external]
         if payload["status"] == "in_progress" and any(
@@ -276,9 +342,11 @@ def reconcile(client, repo: str, run_id: int, *, dry_run=False) -> dict:
         return {"ignored": "no matching current open pull request"}
     checks = owned_checks(client, repo, pull)
     if run.get("status") != "completed":
-        # On the first attempt, the required check is already Expected/pending.
-        # Do not invent the source identity before Plan has produced it.
-        if not checks:
+        # No earlier verdict needs fencing on a fresh head. Once legacy
+        # publishing is off, the commit status identifies earlier attempts.
+        if not checks and not latest_qualification_status(
+            client, repo, run["head_sha"]
+        ):
             return {"ignored": "first attempt is still preparing its plan"}
         return publish(
             client, repo, pull, run, "running", None, checks, dry_run=dry_run
@@ -317,7 +385,7 @@ def reconcile(client, repo: str, run_id: int, *, dry_run=False) -> dict:
         if state != "failure" and not main_contains(client, repo, plan["base_sha"]):
             state = "stale"
     except (ManualCIError, KeyError, ValueError, TypeError) as error:
-        if not checks and not any(job.get("name") == "CI Execution" for job in jobs):
+        if not checks and not any(job.get("name") == EXECUTION_CHECK for job in jobs):
             raise
         state = "failure"
         if (
@@ -989,6 +1057,8 @@ def main() -> int:
             run_id,
             dry_run=args.dry_run,
         )
+        if "qualification_status_error" in result:
+            print("::warning::Could not publish PR Qualification")
         print(json.dumps(result, indent=2))
         return 0
     except (

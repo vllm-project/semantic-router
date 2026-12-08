@@ -67,6 +67,25 @@ config:
             provider: vllm
             endpoint: provider-mocker.default.svc.cluster.local:8000
             weight: 1
+      # Two Claude-like Messages models: provider-mocker signs each one's
+      # thinking and answers an empty 500 to thinking another model signed
+      # (protocol-codec-foreign-thinking).
+      - name: mock/claude-opus
+        api_format: anthropic
+        backend_refs:
+          - name: anthropic-fixture
+            provider: anthropic
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+        capabilities: [chat]
+      - name: mock/claude-fable
+        api_format: anthropic
+        backend_refs:
+          - name: anthropic-fixture
+            provider: anthropic
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+        capabilities: [chat]
       # The hosted image_generation operation is expressible on the Responses
       # wire only, so this card names a Responses-capable backend. The chat-wire
       # cards above deliberately stay without it: the dispatch must reject the
@@ -115,6 +134,18 @@ config:
   recipes:
     - name: default
       decisions:
+        - name: reasoning_budget_projection_decision
+          description: Exercise the neutral reasoning budget at the vLLM Chat provider boundary.
+          priority: 115
+          rules:
+            operator: AND
+            conditions:
+              - type: keyword
+                name: reasoning_budget_projection_probe
+          modelRefs:
+            - model: openai/gpt-oss-20b
+              use_reasoning: true
+              reasoning_effort: medium
         - name: reasoning_summary_template_decision
           description: Exercise Responses summary projection through a chat template provider transport.
           priority: 110
@@ -184,6 +215,10 @@ config:
               use_reasoning: false
       signals:
         keywords:
+          - name: reasoning_budget_projection_probe
+            operator: OR
+            keywords:
+              - "__mock_vllm_reasoning_budget__"
           - name: reasoning_summary_template_probe
             operator: OR
             keywords:

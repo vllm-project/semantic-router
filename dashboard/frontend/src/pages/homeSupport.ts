@@ -2,6 +2,7 @@ import { ListTree, Lock, ServerOff, type LucideIcon } from 'lucide-react'
 
 import type { Tone } from '../ui'
 import { isInsightsNoCurrency } from '../utils/insightsCost'
+import { describeUnpricedReason } from './insightsCostAccounting'
 import type { InsightsUnavailableReason } from './insightsPageApi'
 import type {
   InsightsAggregateCurrencySummary,
@@ -209,20 +210,21 @@ export function trafficFromSeries(
 /**
  * The traffic of the newest records, for a router whose aggregate has no
  * series: the whole range when they hold every record of it, else the span
- * from the oldest of them to now.
+ * from the oldest of them to now. Cost counts only the records priced in
+ * the Spend figure's currency.
  */
 export function trafficFromWindow(
   records: readonly InsightsRecord[],
   range: HomeRange,
   windowTotal: number,
   now = Date.now(),
+  currency?: string,
 ): TrafficView {
   const times = records.map((record) => Date.parse(record.timestamp)).filter(Number.isFinite)
   const coversRange = windowTotal <= records.length || times.length === 0
   const count = BUCKETS[range]
   const start = coversRange ? now - RANGE_MS[range] : Math.min(...times)
   const width = Math.max(1, (now - start) / count)
-  const currency = records.find((record) => record.currency)?.currency
   const points: TrafficPoint[] = Array.from({ length: count }, (_, index) => ({
     start: start + index * width,
     requests: 0,
@@ -241,7 +243,7 @@ export function trafficFromWindow(
     point.requests += 1
     if (record.from_cache) point.cached += 1
     if (isFailed(record.lifecycle_state)) point.failed += 1
-    const sameCurrency = !record.currency || record.currency === currency
+    const sameCurrency = Boolean(record.currency) && record.currency === currency
     const spend = sameCurrency && typeof record.actual_cost === 'number' ? record.actual_cost : 0
     const compared = sameCurrency && typeof record.baseline_cost === 'number'
     if (compared) hasBaseline = true
@@ -351,6 +353,8 @@ export interface SpendSummary {
   otherCurrencies: { currency: string; calls: number }[]
   /** Calls with no price at all. */
   noPrice: number
+  /** Why calls go unpriced, by reason, as the aggregate counts them. */
+  noPriceReasons?: Record<string, number>
 }
 
 type SpendGroup = Pick<
@@ -395,6 +399,7 @@ export function spendSummary(aggregate: Pick<InsightsAggregateResponse, 'summary
       .filter((group) => group !== lead && groupSpend(group) > 0)
       .map((group) => ({ currency: group.currency ?? '', calls: group.cost_record_count })),
     noPrice: summary.coverage?.unpriced_records ?? 0,
+    noPriceReasons: summary.coverage?.unpriced_reasons,
   }
 }
 
@@ -407,7 +412,7 @@ export function unpricedHint(money: Pick<SpendSummary, 'otherCurrencies' | 'noPr
 
 /** Why the total leaves those calls out, in words. */
 export function unpricedNote(
-  money: Pick<SpendSummary, 'currency' | 'otherCurrencies' | 'noPrice'>,
+  money: Pick<SpendSummary, 'currency' | 'otherCurrencies' | 'noPrice' | 'noPriceReasons'>,
 ): string {
   const lead = isCurrency(money.currency) ? money.currency : 'plain price units'
   const parts = money.otherCurrencies.map(({ currency, calls }) => {
@@ -416,9 +421,13 @@ export function unpricedNote(
       ? `${count} priced in ${currency.trim().toUpperCase()}`
       : `${count} priced in plain units, by rates set without a currency`
   })
+  const reasons = Object.entries(money.noPriceReasons ?? {})
+    .sort(([, left], [, right]) => right - left)
+    .map(([reason]) => describeUnpricedReason(reason))
   if (money.noPrice > 0)
     parts.push(
-      `${money.noPrice.toLocaleString('en-US')} without a price (no usage or not completed)`,
+      `${money.noPrice.toLocaleString('en-US')} without a price` +
+        (reasons.length ? ` (${reasons.join(', ')})` : ''),
     )
   return `The total is in ${lead} only. Not added: ${parts.join('; ')}.`
 }

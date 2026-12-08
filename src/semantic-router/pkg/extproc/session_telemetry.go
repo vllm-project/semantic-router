@@ -83,6 +83,7 @@ func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing 
 		CacheAccountingSource:       accounting.source,
 		CacheAccountingConfidence:   accounting.confidence,
 		Pricing:                     pricing,
+		BilledCost:                  usage.billedCost,
 		RoutingScope:                ctx.Routing.RecipeName(),
 		SkipRoutingState:            true,
 	}
@@ -159,6 +160,7 @@ func recordRouterSessionUsageFromContext(
 		EstimatedCacheSavings:       accounting.estimatedSavings,
 		CacheAccountingSource:       accounting.source,
 		CacheReported:               usageReportsCache(usage),
+		Apart:                       ctx.protectionKeyApart,
 		Timestamp:                   time.Now(),
 	})
 	recordRouterLearningUsageFromContext(ctx, usage, pricing, accounting)
@@ -274,7 +276,12 @@ func minInt(a, b int) int {
 	return b
 }
 
+// sessionTurnCost is the turn's cost: the provider's charge when its usage
+// reported one, else the usage at pricing.
 func sessionTurnCost(usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) float64 {
+	if usage.billedCost != nil {
+		return *usage.billedCost
+	}
 	if !pricing.IsConfigured() {
 		return 0
 	}

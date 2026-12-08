@@ -222,8 +222,9 @@ A new SLO ceiling on estimated request cost removes candidates whose
 `estimated_cost` exceeds it before the objective runs. With a lexicographic
 objective whose first priority is quality, that is CONCUR's local constrained
 rule: the most accurate candidate within the per-request budget. When no
-candidate fits, the existing `on_no_candidates` policy applies (the default is
-`cheapest`).
+candidate fits, the existing `on_no_candidates` policy applies. Its default,
+`cheapest`, can still pick a candidate whose estimated cost exceeds the ceiling;
+a decision that must never exceed it sets `on_no_candidates: fail`.
 
 ### Budgets
 
@@ -322,6 +323,16 @@ on #3412 or #3518; PR 5 is the only step that does, and it waits for both.
 | **5** | `request` evidence scope and dual objective in `success_constrained` | Starts only after #3518 merges and the #3412 strategy is implemented; then Router Learning observe and the #3412 apply gate | Per #3412 |
 | **6** | Optional trained forms: per-candidate bindings trained from sr-bench outcomes, served by the model runtime | Separate acceptance by Router Models & Inference Runtime; only if PR 1 and PR 2 data show a zero-shot gap worth closing | None by itself |
 | **7** | Tutorial and config reference; remove the experimental marker | Holdout results meet the graduation criteria | None by itself |
+
+**Progress.** PR 0 merged as [#6900](https://github.com/vllm-project/semantic-router/pull/6900),
+PR 1 as [#7148](https://github.com/vllm-project/semantic-router/pull/7148)
+with the follow-up [#7147](https://github.com/vllm-project/semantic-router/pull/7147),
+PR 2 as [#7307](https://github.com/vllm-project/semantic-router/pull/7307),
+and PRs 3 and 4 together as [#7857](https://github.com/vllm-project/semantic-router/pull/7857).
+The CONCUR reference-predictor baseline script listed under PR 1 has not been
+added yet. The [multi-factor tutorial](../tutorials/algorithm/selection/multi-factor#candidate-estimates)
+already covers PRs 2 to 4, so PR 7 is left with the holdout results and
+removing the experimental marker.
 
 PRs 2 to 4 change the `router_config_contract` surface: the Go types,
 `router-config-v0.5.schema.json` and the generated Dashboard contract, and the

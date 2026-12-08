@@ -31,6 +31,35 @@ func TestUpstreamTransportErrorMalformedBodyUsesNativeClientFallback(t *testing.
 	}
 }
 
+// LM Studio answers a request it refuses before a model runs with HTTP 400
+// and the message alone, as the "error" string. The client receives that
+// message as an invalid request in its own format.
+func TestUpstreamTransportErrorKeepsAPlainErrorMessage(t *testing.T) {
+	const message = `Unexpected token 'U', "Unexpected"... is not valid JSON.`
+	router := &OpenAIRouter{}
+	engine := protocolcodec.NewBuiltinEngine()
+	for _, target := range extProcMatrixFormats {
+		t.Run(string(target), func(t *testing.T) {
+			ctx := &RequestContext{
+				SourceFormat: target, TargetFormat: llmprotocol.OpenAIChatV1,
+				UpstreamStatusCode: 400, RequestID: "request_1", RequestModel: "public-model",
+			}
+			response := router.handleUpstreamTransportError(
+				[]byte(`{"error":"Unexpected token 'U', \"Unexpected\"... is not valid JSON."}`), ctx,
+			)
+			body := response.GetResponseBody().GetResponse().GetBodyMutation().GetBody()
+			translated, err := engine.TranslateTransportError(target, target, body, nil)
+			if err != nil {
+				t.Fatalf("not a valid %s error: %v\n%s", target, err, body)
+			}
+			protocolError := translated.TransportError.Error
+			if protocolError == nil || protocolError.Category != llmprotocol.ErrorInvalidRequest || protocolError.Message != message {
+				t.Fatalf("client error = %+v\n%s", protocolError, body)
+			}
+		})
+	}
+}
+
 func TestUpstreamTransportErrorMalformedBodyRetainsRateLimitSemantics(t *testing.T) {
 	router := &OpenAIRouter{}
 	ctx := &RequestContext{

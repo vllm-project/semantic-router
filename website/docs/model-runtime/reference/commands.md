@@ -102,6 +102,14 @@ a frontend attaches to, or for direct runtime development:
 | `--log-level` | `info` | `debug`, `info`, `warning` or `error`. |
 | `--autotune-cache DIR` | `$VLLM_SRUN_AUTOTUNE_CACHE` | Keep compiled GPU kernels, and the kernel tuning of models without recorded choices, between runs. Built-in models run their recorded choices on MI300X and MI325X instead of tuning. |
 
+`serve` refuses a value outside its option's range before it loads a model,
+with a message that names the option. `--threads`, `--max-request-bytes` and
+`--max-bundle-tasks` take a whole number above zero, and `--memory-budget` a
+size above zero. `--max-queue`, `--max-queued-tokens`, `--result-cache-entries`
+and the options counted in seconds also accept zero. To keep the default of
+`--threads` (all cores) or `--memory-budget` (no budget), leave the flag out:
+`0` is refused.
+
 ## Other commands
 
 | Command | Prints |
