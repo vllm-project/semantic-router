@@ -13,7 +13,9 @@ from vllm_srun.runtime import Runtime
 from vllm_srun.testing.decision3 import write_fixture
 
 
-def test_malformed_safetensors_header_fails_without_retrying(tmp_path, monkeypatch) -> None:
+def test_malformed_safetensors_header_fails_without_retrying(
+    tmp_path, monkeypatch
+) -> None:
     root = write_fixture(tmp_path / "package", "text", 3)
     name = "readout.safetensors"
     payload = b'{"__metadata__": '
@@ -59,7 +61,9 @@ def test_malformed_safetensors_header_fails_without_retrying(tmp_path, monkeypat
         assert not runtime.wait(timeout=30)
         health = runtime.served[0].health
         assert health.state == "failed"
-        assert health.reason is not None and health.reason.startswith("PackageError:"), health.reason
+        assert health.reason is not None and health.reason.startswith(
+            "PackageError:"
+        ), health.reason
         assert name in health.reason
         assert resolves == 1, f"a permanent header failure was retried {resolves} times"
     finally:

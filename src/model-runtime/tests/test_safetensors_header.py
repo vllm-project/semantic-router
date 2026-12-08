@@ -14,7 +14,9 @@ from vllm_srun.registry.artifacts import (
 )
 
 
-def write_header(tmp_path: Path, payload: bytes, *, name: str = "model.safetensors") -> Path:
+def write_header(
+    tmp_path: Path, payload: bytes, *, name: str = "model.safetensors"
+) -> Path:
     """A safetensors file whose 8-byte length prefix matches ``payload``."""
     path = tmp_path / name
     path.write_bytes(struct.pack("<Q", len(payload)) + payload)
@@ -55,7 +57,9 @@ def test_truncated_length_prefix_is_still_a_package_error(tmp_path: Path) -> Non
     path = tmp_path / "model.safetensors"
     path.write_bytes(b"\x10\x00")
 
-    with pytest.raises(PackageError, match="truncated safetensors header: model.safetensors"):
+    with pytest.raises(
+        PackageError, match="truncated safetensors header: model.safetensors"
+    ):
         safetensors_header(path)
 
 
@@ -63,22 +67,32 @@ def test_truncated_payload_is_still_a_package_error(tmp_path: Path) -> None:
     path = tmp_path / "model.safetensors"
     path.write_bytes(struct.pack("<Q", 64) + b'{"__metadata__": {}}')
 
-    with pytest.raises(PackageError, match="truncated safetensors header: model.safetensors"):
+    with pytest.raises(
+        PackageError, match="truncated safetensors header: model.safetensors"
+    ):
         safetensors_header(path)
 
 
 @pytest.mark.parametrize("size", [0, 1, MAX_SAFETENSORS_HEADER + 1])
-def test_invalid_header_size_is_still_a_package_error(tmp_path: Path, size: int) -> None:
+def test_invalid_header_size_is_still_a_package_error(
+    tmp_path: Path, size: int
+) -> None:
     path = tmp_path / "model.safetensors"
     path.write_bytes(struct.pack("<Q", size) + b"{}")
 
-    with pytest.raises(PackageError, match="invalid safetensors header: model.safetensors"):
+    with pytest.raises(
+        PackageError, match="invalid safetensors header: model.safetensors"
+    ):
         safetensors_header(path)
 
 
 @pytest.mark.parametrize("payload", [b"[]", b"null", b"12"])
-def test_non_object_header_keeps_its_existing_error(tmp_path: Path, payload: bytes) -> None:
-    with pytest.raises(PackageError, match="invalid safetensors header: model.safetensors"):
+def test_non_object_header_keeps_its_existing_error(
+    tmp_path: Path, payload: bytes
+) -> None:
+    with pytest.raises(
+        PackageError, match="invalid safetensors header: model.safetensors"
+    ):
         safetensors_header(write_header(tmp_path, payload))
 
 
