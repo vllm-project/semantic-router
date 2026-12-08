@@ -206,9 +206,19 @@ func (r *OpenAIRouter) selectEvalCandidate(
 		base := (&selection.SelectionResult{Reasoning: "single declared candidate"}).WithCandidate(*defaultCandidate)
 		return r.finishEvalLearning(requestContext, selectionContext, base, defaultCandidate, "single")
 	}
-	if len(selectionContext.CandidateDemands) == 0 && selection.CandidateRequirementsEnabled(r.candidateRequirements(requestContext)) {
-		selectionContext.InputTokens = input.Demand.InputTokens
-		if input.Demand.MaxOutputTokens != nil {
+	// The input and the output budget are the effective request's, with or
+	// without candidate requirements, as live selection reads them: the input
+	// leaves the output limit out and counts reserves when the window filter
+	// still does.
+	if len(selectionContext.CandidateDemands) == 0 {
+		demand := input.Demand
+		if input.ContextReserveTokens <= 0 {
+			demand = demand.WithoutReserves()
+		}
+		if demand.Known {
+			selectionContext.InputTokens = demand.InputTokens
+		}
+		if input.Demand.MaxOutputTokens != nil && *input.Demand.MaxOutputTokens > 0 {
 			selectionContext.ExpectedOutputTokens = int(*input.Demand.MaxOutputTokens)
 		}
 	}

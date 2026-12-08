@@ -52,6 +52,17 @@ func TestNativeFallbackTakesTheResponsePhaseFallbackOff(t *testing.T) {
 	require.Nil(t, ctx.FallbackRecord, "the response phase must not start a second chain")
 }
 
+func TestNativeFallbackCanUsePrimaryStatus(t *testing.T) {
+	policy := fallback.DefaultEnabledPolicy()
+	policy.RetryableStatusCodes = []int{400, 413, 429}
+	session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
+	f := session.Fallback().(routing.PrimaryStatusFallback)
+	require.True(t, f.CanUsePrimaryStatus(http.StatusTooManyRequests))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusServiceUnavailable))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusBadRequest))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusRequestEntityTooLarge))
+}
+
 func TestNativeFallbackPreparesTheNextCandidate(t *testing.T) {
 	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), "model-primary", "model-fallback-1")
 	ctx := session.ctx
@@ -191,50 +202,54 @@ func TestNativeFallbackRecordsAGzipFailureDecoded(t *testing.T) {
 }
 
 func TestNativeFallbackBoundsACandidateLikeTheResponsePhase(t *testing.T) {
-	candidatePerTry := func(t *testing.T, session *routingSession) *time.Duration {
+	candidate := func(t *testing.T, session *routingSession) *routing.Call {
 		t.Helper()
 		step, err := session.Fallback().Next(context.Background(), failedWith(http.StatusServiceUnavailable, "unavailable"))
 		require.NoError(t, err)
 		require.NotNil(t, step.Call)
-		if len(step.Call.Reliability) == 0 {
-			return nil
-		}
-		return step.Call.Reliability[0].PerTryTimeout
+		return step.Call
 	}
 	policy := fallback.DefaultEnabledPolicy()
 	policy.PerAttemptTimeout = 2 * time.Second
 
 	t.Run("per-attempt timeout", func(t *testing.T) {
 		session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
-		require.Equal(t, 2*time.Second, *candidatePerTry(t, session))
+		call := candidate(t, session)
+		require.Equal(t, session.fallback.sent.Add(2*time.Second), call.ResponseStartDeadline)
+		require.Empty(t, call.Reliability)
 	})
 	t.Run("a tighter decision per-try timeout stays", func(t *testing.T) {
 		session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
 		session.ctx.VSRSelectedDecision = &config.Decision{
 			Name: "d", Reliability: &config.DecisionReliability{PerTryTimeout: "1s", RetryOn: "reset"},
 		}
-		require.Equal(t, time.Second, *candidatePerTry(t, session))
+		call := candidate(t, session)
+		require.Equal(t, session.fallback.sent.Add(2*time.Second), call.ResponseStartDeadline)
+		require.Len(t, call.Reliability, 1)
+		require.NotNil(t, call.Reliability[0].PerTryTimeout)
+		require.Equal(t, time.Second, *call.Reliability[0].PerTryTimeout)
 	})
-	t.Run("a looser provider per-try timeout tightens", func(t *testing.T) {
+	t.Run("a looser provider per-try timeout needs no override", func(t *testing.T) {
 		session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
 		params := session.router.Config.ModelConfig["model-fallback-1"]
 		params.Reliability.PerTryTimeout = "5s"
 		session.router.Config.ModelConfig["model-fallback-1"] = params
-		require.Equal(t, 2*time.Second, *candidatePerTry(t, session))
+		call := candidate(t, session)
+		require.Equal(t, session.fallback.sent.Add(2*time.Second), call.ResponseStartDeadline)
+		require.Empty(t, call.Reliability)
 	})
 	t.Run("what is left of the total timeout", func(t *testing.T) {
 		bounded := policy
 		bounded.TotalTimeout = 3 * time.Second
 		session := nativeFallbackSession(t, bounded, "model-primary", "model-fallback-1")
 		session.ctx.ProcessingStartTime = time.Now().Add(-2500 * time.Millisecond)
-		got := *candidatePerTry(t, session)
-		require.True(t, got > 0 && got <= 500*time.Millisecond, "per-try = %v", got)
+		require.Equal(t, session.ctx.ProcessingStartTime.Add(bounded.TotalTimeout), candidate(t, session).ResponseStartDeadline)
 	})
 	t.Run("no budget, no bound", func(t *testing.T) {
 		unbounded := policy
 		unbounded.PerAttemptTimeout, unbounded.TotalTimeout = 0, 0
 		session := nativeFallbackSession(t, unbounded, "model-primary", "model-fallback-1")
-		require.Nil(t, candidatePerTry(t, session))
+		require.True(t, candidate(t, session).ResponseStartDeadline.IsZero())
 	})
 }
 

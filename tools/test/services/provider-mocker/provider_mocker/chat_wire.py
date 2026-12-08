@@ -17,13 +17,17 @@ def build_chat_usage(req: ChatRequest, content: str) -> dict:
     prompt_tokens = estimate_tokens(prompt_text)
     completion_tokens = estimate_tokens(content)
 
-    return {
+    usage = {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
         "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
         "completion_tokens_details": {"reasoning_tokens": 0},
     }
+    if chat_contains(req, "__mock_gateway_fields__"):
+        # A gateway that bills per call adds its charge for the call.
+        usage["total_cost"] = 3e-05
+    return usage
 
 
 def build_chat_stream_chunk(

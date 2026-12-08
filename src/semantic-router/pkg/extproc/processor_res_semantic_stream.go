@@ -428,7 +428,8 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	}
 	source, target := responseWireFormats(ctx)
 	streamContext := responseStreamContext(ctx, source, target)
-	mutation := clientStreamMutation(ctx, source)
+	shortenToolCallIDs := r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel })
+	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs)
 	stream, err := engine.NewStreamWithMutation(source, target, streamContext, mutation)
 	if err != nil {
 		return err
@@ -436,6 +437,7 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	ctx.ProtocolResponseStream = stream
 	if source == llmprotocol.OpenAIChatV1 && target == llmprotocol.OpenAIChatV1 {
 		ctx.PublicChatUsageFilter = engine.NewChatPublicStreamFilter(streamUsageRequestedByClient(ctx))
+		ctx.PublicChatUsageFilter.SetToolCallIDMapper(shortenToolCallIDs)
 		if ctx.LooperStreamingActive && ctx.RequestModel != "" {
 			ctx.PublicChatUsageFilter.SetPublicModel(ctx.RequestModel)
 		}
@@ -761,6 +763,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 			*semanticResponse = protocolcodec.AnthropicReplyIdentifiers(source, *semanticResponse)
 		}
 		ctx.SemanticResponse = semanticResponse
+		r.recordReasoningSigners(ctx, semanticResponse, ctx.VSRSelectedModel)
 		if replace != nil && !ctx.StreamingAborted {
 			semanticResponse = replace(semanticResponse)
 		}

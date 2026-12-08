@@ -45,7 +45,7 @@ func TestStreamedGeneratedImageIsRebuilt(t *testing.T) {
 	router := &OpenAIRouter{ResponseAPIFilter: NewResponseAPIFilter(store)}
 	ctx := &RequestContext{Headers: map[string]string{}, TraceContext: t.Context()}
 	streamingClient(ctx, llmprotocol.OpenAIResponsesV1)
-	state, err := router.ResponseAPIFilter.PrepareObjectState(t.Context(), *ctx.SemanticRequest, nil)
+	state, err := router.prepareResponseObjectState(ctx, *ctx.SemanticRequest, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
