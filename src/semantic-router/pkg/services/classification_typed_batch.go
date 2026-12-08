@@ -112,7 +112,15 @@ func (s *ClassificationService) ClassifyInputsContext(ctx context.Context, input
 				itemErr = result.inferenceError
 			}
 			if itemErr == nil && len(result.SignalErrors) > 0 {
-				itemErr = errors.New("signal evaluation failed")
+				// The signal stage can reach a deadline shared with the
+				// caller before the caller's timer sets ctx.Err().
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					itemErr = ctxErr
+				} else if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+					itemErr = context.DeadlineExceeded
+				} else {
+					itemErr = errors.New("signal evaluation failed")
+				}
 			}
 			response.Results[index].Error = ClassificationErrorForItem(itemErr)
 			if itemErr == nil {
