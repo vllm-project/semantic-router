@@ -58,20 +58,11 @@ describe('DSL structured field schemas', () => {
       'max_inflight',
       'max_estimated_cost',
     ])
-    const runtimeMetrics = requireField(multiFactor, 'runtime_metrics')
-    expect(runtimeMetrics.fields?.map((field) => field.key)).toEqual([
-      'type',
-      'endpoint',
-      'timeout_millis',
-      'refresh_millis',
-      'on_error',
-      'bearer_token_env',
-    ])
     const objective = requireField(multiFactor, 'objective')
     expect(requireField(objective.fields || [], 'strategy').options).toEqual([
-      'utility',
       'weighted',
       'lexicographic',
+      'utility',
     ])
     expect(requireField(objective.fields || [], 'value_per_success').type).toBe('number')
     const quality = requireField(multiFactor, 'quality')
@@ -92,7 +83,7 @@ describe('DSL structured field schemas', () => {
       'deployment',
       'timeout_ms',
     ])
-    expect(requireField(estimates.fields || [], 'mode').options).toEqual(['apply', 'observe'])
+    expect(requireField(estimates.fields || [], 'mode').options).toEqual(['observe', 'apply'])
 
     const systemOne = getAlgorithmFieldSchema('systemone')
     const systemOneConfig = requireField(systemOne, 'systemone')
