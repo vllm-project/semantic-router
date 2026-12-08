@@ -361,12 +361,10 @@ func fetchMetricsBody(ctx context.Context, client *kubernetes.Clientset, opts pk
 	return string(metricsResp.Body), nil
 }
 
-// verifyTimeoutMetrics verifies that the router's Prometheus /metrics endpoint records
-// timeout errors in llm_request_errors_total:
-// - delta == 1 for timeout-probe-fast (from deadline timeout 504)
-// - delta == 0 for timeout-probe-slow (completed within deadline and client abort does not record timeout)
-// - delta == 1 for timeout-probe-stall (from stalled stream idle timeout)
-// - delta == 1 for timeout-probe-unreachable (from connect timeout 503)
+// verifyTimeoutMetrics checks llm_request_errors_total{reason="timeout"} for
+// timeouts observable on the ext_proc stream: delta == 0 for timeout-probe-slow
+// and delta == 1 for timeout-probe-stall. Envoy pre-header local replies (504/503)
+// skip ext_proc response phases and are verified at the HTTP layer above.
 func verifyTimeoutMetrics(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions, initialBody string) error {
 	if client == nil || opts.RestConfig == nil {
 		return nil
@@ -381,14 +379,6 @@ func verifyTimeoutMetrics(ctx context.Context, client *kubernetes.Clientset, opt
 
 	if !strings.Contains(finalBody, "llm_request_errors_total") || !strings.Contains(finalBody, `reason="timeout"`) {
 		return fmt.Errorf("metrics body missing llm_request_errors_total with reason=\"timeout\": %s", finalBody)
-	}
-
-	initialFast := parseRequestErrorCount(initialBody, timeoutProbeFastModel, "timeout")
-	finalFast := parseRequestErrorCount(finalBody, timeoutProbeFastModel, "timeout")
-	deltaFast := finalFast - initialFast
-	if deltaFast != 1 {
-		return fmt.Errorf("expected 1 timeout error for model %q (from deadline), got delta %.0f (before=%.0f, after=%.0f)",
-			timeoutProbeFastModel, deltaFast, initialFast, finalFast)
 	}
 
 	initialSlow := parseRequestErrorCount(initialBody, timeoutProbeSlowModel, "timeout")
@@ -407,21 +397,11 @@ func verifyTimeoutMetrics(ctx context.Context, client *kubernetes.Clientset, opt
 			timeoutProbeStallModel, deltaStall, initialStall, finalStall)
 	}
 
-	initialUnreachable := parseRequestErrorCount(initialBody, timeoutProbeUnreachableModel, "timeout")
-	finalUnreachable := parseRequestErrorCount(finalBody, timeoutProbeUnreachableModel, "timeout")
-	deltaUnreachable := finalUnreachable - initialUnreachable
-	if deltaUnreachable != 1 {
-		return fmt.Errorf("expected 1 timeout error for unreachable model %q (from connect timeout), got delta %.0f (before=%.0f, after=%.0f)",
-			timeoutProbeUnreachableModel, deltaUnreachable, initialUnreachable, finalUnreachable)
-	}
-
 	if opts.SetDetails != nil {
 		opts.SetDetails(map[string]interface{}{
-			"timeout_metrics_verified":  true,
-			"fast_timeout_delta":        deltaFast,
-			"slow_timeout_delta":        deltaSlow,
-			"stall_timeout_delta":       deltaStall,
-			"unreachable_timeout_delta": deltaUnreachable,
+			"timeout_metrics_verified": true,
+			"slow_timeout_delta":       deltaSlow,
+			"stall_timeout_delta":      deltaStall,
 		})
 	}
 	return nil
