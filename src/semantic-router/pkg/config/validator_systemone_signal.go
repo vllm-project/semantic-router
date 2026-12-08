@@ -191,10 +191,19 @@ func validateSystemOneInput(rule SystemOneRule) error {
 	if input.PreviousTurns < 0 || input.PreviousTurns > MaxSystemOnePreviousTurns {
 		return fmt.Errorf("input.previous_turns must be within [0, %d]", MaxSystemOnePreviousTurns)
 	}
+	if input.HistoryTurns < 0 || input.HistoryTurns > MaxSystemOneHistoryTurns {
+		return fmt.Errorf("input.history_turns must be within [0, %d]", MaxSystemOneHistoryTurns)
+	}
+	if input.MaxStateBytes < 0 {
+		return fmt.Errorf("input.max_state_bytes must be >= 0, got %d", input.MaxStateBytes)
+	}
 	if rule.EffectiveStage() == SystemOneStageRequest && (input.Answer || input.Context) {
 		return fmt.Errorf("input.answer and input.context read the model's answer and its grounding context, which a request-stage rule does not have; set stage: response, or read the request's tool results with input.tool_results")
 	}
 	if err := validateTurnlessInput(rule); err != nil {
+		return err
+	}
+	if err := validateRender(rule); err != nil {
 		return err
 	}
 	switch rule.Coverage {
@@ -225,11 +234,34 @@ func validateTurnlessInput(rule SystemOneRule) error {
 	if rule.EffectiveStage() != SystemOneStageRequest {
 		return fmt.Errorf("input.request: false applies to a request-stage rule")
 	}
-	if !input.History && !input.ToolResults {
+	if !input.ReadsHistory() && !input.ToolResults {
 		return fmt.Errorf("input.request: false leaves the current user turn out, so the rule reads input.history or input.tool_results")
 	}
 	if input.PreviousTurns > 0 || input.Image || input.Audio || input.Video {
 		return fmt.Errorf("input.request: false reads only the earlier user turns and the tool results; drop input.previous_turns and the media inputs")
+	}
+	return nil
+}
+
+// validateRender checks how a rule's state goes. A text state is a request's
+// conversation as labelled plain text: the user's instructions and the
+// answers between them, never tool results, and no span question, whose
+// spans are places in the text it reads.
+func validateRender(rule SystemOneRule) error {
+	switch rule.Input.Render {
+	case "", SystemOneRenderParts:
+		return nil
+	case SystemOneRenderText:
+	default:
+		return fmt.Errorf("input.render must be %s or %s", SystemOneRenderParts, SystemOneRenderText)
+	}
+	switch {
+	case rule.EffectiveStage() != SystemOneStageRequest:
+		return fmt.Errorf("input.render: %s applies to a request-stage rule", SystemOneRenderText)
+	case rule.Input.ToolResults:
+		return fmt.Errorf("input.render: %s carries the user's instructions and the answers before them, never tool results; drop input.tool_results", SystemOneRenderText)
+	case rule.Question.Type == SystemOneQuestionSpan:
+		return fmt.Errorf("input.render: %s labels the text a span question locates its spans in; drop it", SystemOneRenderText)
 	}
 	return nil
 }

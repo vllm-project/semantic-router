@@ -45,6 +45,13 @@ func (c *Classifier) EvaluateAllSignalsWithHeaders(input SignalEvaluationInput) 
 	return c.applyProjections(c.applySignalGroups(results)), nil
 }
 
+// CheckAuthzFromHeaders evaluates the profile's authz role bindings alone.
+// A request that reuses an earlier decision instead of evaluating its
+// signals still fails when its identity does.
+func (c *Classifier) CheckAuthzFromHeaders(headers map[string]string) error {
+	return c.appendAuthzFromHeaders(&SignalResults{Metrics: &SignalMetricsCollection{}}, headers, false)
+}
+
 func (c *Classifier) appendAuthzFromHeaders(results *SignalResults, headers map[string]string, forceEvaluateAll bool) error {
 	usedSignals := c.getUsedSignals()
 	if forceEvaluateAll {
