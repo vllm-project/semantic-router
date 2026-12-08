@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -26,6 +28,10 @@ type RedisStore struct {
 	keyPrefix string
 	ttl       time.Duration
 	enabled   bool
+
+	connected atomic.Bool // Latched after the first successful ping.
+	probeMu   sync.Mutex
+	nextProbe time.Time
 }
 
 const (
@@ -38,8 +44,24 @@ const (
 	ConversationKeyPrefix = "conversation:"
 )
 
-// The function validates configuration, establishes connection, and tests connectivity.
+// NewRedisStore creates a store and requires Redis to be reachable immediately.
 func NewRedisStore(config StoreConfig) (*RedisStore, error) {
+	store, err := OpenRedisStore(config)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := store.CheckConnection(ctx); err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
+	}
+	return store, nil
+}
+
+// OpenRedisStore validates the configuration and creates a reusable client.
+// A Router that can start before Redis calls StartupReady at Responses ingress.
+func OpenRedisStore(config StoreConfig) (*RedisStore, error) {
 	logging.ComponentEvent("responsestore", "redis_store_init_started", map[string]interface{}{
 		"cluster_mode":    config.Redis.ClusterMode,
 		"external_config": config.Redis.ConfigPath != "",
@@ -79,14 +101,6 @@ func NewRedisStore(config StoreConfig) (*RedisStore, error) {
 		keyPrefix: keyPrefix,
 		ttl:       ttl,
 		enabled:   true,
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if err := store.CheckConnection(ctx); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
 	}
 
 	mode := "standalone"
@@ -242,15 +256,16 @@ func createRedisClient(cfg RedisStoreConfig) (redis.UniversalClient, error) {
 		})
 
 		return redis.NewClusterClient(&redis.ClusterOptions{
-			Addrs:        cfg.ClusterAddresses,
-			Password:     cfg.Password,
-			PoolSize:     cfg.PoolSize,
-			MinIdleConns: cfg.MinIdleConns,
-			MaxRetries:   cfg.MaxRetries,
-			DialTimeout:  time.Duration(cfg.DialTimeout) * time.Second,
-			ReadTimeout:  time.Duration(cfg.ReadTimeout) * time.Second,
-			WriteTimeout: time.Duration(cfg.WriteTimeout) * time.Second,
-			TLSConfig:    tlsConfig,
+			ContextTimeoutEnabled: true,
+			Addrs:                 cfg.ClusterAddresses,
+			Password:              cfg.Password,
+			PoolSize:              cfg.PoolSize,
+			MinIdleConns:          cfg.MinIdleConns,
+			MaxRetries:            cfg.MaxRetries,
+			DialTimeout:           time.Duration(cfg.DialTimeout) * time.Second,
+			ReadTimeout:           time.Duration(cfg.ReadTimeout) * time.Second,
+			WriteTimeout:          time.Duration(cfg.WriteTimeout) * time.Second,
+			TLSConfig:             tlsConfig,
 		}), nil
 	}
 
@@ -263,16 +278,17 @@ func createRedisClient(cfg RedisStoreConfig) (redis.UniversalClient, error) {
 	})
 
 	return redis.NewClient(&redis.Options{
-		Addr:         cfg.Address,
-		Password:     cfg.Password,
-		DB:           cfg.DB,
-		PoolSize:     cfg.PoolSize,
-		MinIdleConns: cfg.MinIdleConns,
-		MaxRetries:   cfg.MaxRetries,
-		DialTimeout:  time.Duration(cfg.DialTimeout) * time.Second,
-		ReadTimeout:  time.Duration(cfg.ReadTimeout) * time.Second,
-		WriteTimeout: time.Duration(cfg.WriteTimeout) * time.Second,
-		TLSConfig:    tlsConfig,
+		ContextTimeoutEnabled: true,
+		Addr:                  cfg.Address,
+		Password:              cfg.Password,
+		DB:                    cfg.DB,
+		PoolSize:              cfg.PoolSize,
+		MinIdleConns:          cfg.MinIdleConns,
+		MaxRetries:            cfg.MaxRetries,
+		DialTimeout:           time.Duration(cfg.DialTimeout) * time.Second,
+		ReadTimeout:           time.Duration(cfg.ReadTimeout) * time.Second,
+		WriteTimeout:          time.Duration(cfg.WriteTimeout) * time.Second,
+		TLSConfig:             tlsConfig,
 	}), nil
 }
 
@@ -292,7 +308,41 @@ func (s *RedisStore) CheckConnection(ctx context.Context) error {
 	}
 
 	logging.Debugf("RedisStore: connection check passed")
+	s.connected.Store(true)
 	return nil
+}
+
+// StartupReady checks Redis on demand until the first successful connection.
+// While Redis is unavailable, concurrent arrivals do not queue behind a dial.
+func (s *RedisStore) StartupReady(ctx context.Context) bool {
+	if s.connected.Load() {
+		return true
+	}
+	if !s.probeMu.TryLock() {
+		return s.connected.Load()
+	}
+	defer s.probeMu.Unlock()
+	if s.connected.Load() {
+		return true
+	}
+	if ctx.Err() != nil || time.Now().Before(s.nextProbe) {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := s.CheckConnection(probeCtx); err != nil {
+		if ctx.Err() == nil {
+			if s.nextProbe.IsZero() {
+				logging.ComponentWarnEvent("responsestore", "redis_store_startup_unavailable", map[string]interface{}{"error": err.Error()})
+			}
+			s.nextProbe = time.Now().Add(time.Second)
+		}
+		return false
+	}
+	if !s.nextProbe.IsZero() {
+		logging.ComponentEvent("responsestore", "redis_store_startup_recovered", nil)
+	}
+	return true
 }
 
 func (s *RedisStore) Close() error {

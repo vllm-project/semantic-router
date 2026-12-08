@@ -483,7 +483,7 @@ export function ResultStrip({
           <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" />
           <span className="min-w-0 flex-1">
             {result.warning}
-            {!result.isAccurate ? (
+            {!result.isAccurate && !result.refused ? (
               <span className="text-muted-foreground"> Nothing is simulated.</span>
             ) : null}
           </span>
@@ -562,15 +562,17 @@ export function ResultStrip({
           </div>
         </details>
       ) : null}
-      <div className="flex items-center gap-3 border-b border-border px-3.5 py-1.5 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate" title={ran ? reason : undefined}>
-          {ran ? reason : 'Start the Router, then run the prompt again to see its path.'}
-        </span>
-        <Button variant="link" size="xs" className="h-auto shrink-0" onClick={onPlayground}>
-          Open the playground
-          <ArrowUpRight />
-        </Button>
-      </div>
+      {result.refused ? null : (
+        <div className="flex items-center gap-3 border-b border-border px-3.5 py-1.5 text-xs text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate" title={ran ? reason : undefined}>
+            {ran ? reason : 'Start the Router, then run the prompt again to see its path.'}
+          </span>
+          <Button variant="link" size="xs" className="h-auto shrink-0" onClick={onPlayground}>
+            Open the playground
+            <ArrowUpRight />
+          </Button>
+        </div>
+      )}
     </motion.div>
   )
 }

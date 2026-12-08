@@ -138,6 +138,7 @@ func (p *Profile) GetTestCases() []string {
 		"standalone-listener-rules",
 		"helm-dashboard-pvc-upgrade",
 		"standalone-helm-upgrade",
+		"helm-legacy-config-upgrade",
 		"standalone-config-rollout",
 	}
 }

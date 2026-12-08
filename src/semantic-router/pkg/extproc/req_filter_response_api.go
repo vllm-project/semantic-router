@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 
@@ -33,6 +34,14 @@ func NewResponseAPIFilter(store responsestore.ResponseStore) *ResponseAPIFilter 
 // IsEnabled returns whether Response API is enabled.
 func (f *ResponseAPIFilter) IsEnabled() bool {
 	return f.enabled
+}
+
+func (f *ResponseAPIFilter) storeReady(ctx context.Context) bool {
+	if f == nil {
+		return false
+	}
+	redis, ok := f.store.(*responsestore.RedisStore)
+	return !ok || redis.StartupReady(ctx)
 }
 
 // Close releases the response store.
@@ -86,6 +95,10 @@ type ResponseObjectState struct {
 	HasTopLevelInstructions bool
 	Metadata                map[string]string
 	ShouldStore             bool
+	// StoreSet records that the request set store itself. A request that
+	// leaves it unset is stored, as OpenAI's default, yet still carries its
+	// whole conversation.
+	StoreSet bool
 
 	// AutoStore preserves the client's memory-write opt-out after provider
 	// materialization removes Router-owned controls from the neutral request.
@@ -99,6 +112,15 @@ type ResponseObjectState struct {
 	// across retries and multi-step execution. Object identifiers and store
 	// controls belong to this Router edge, not to the selected model protocol.
 	ProviderContextApplied bool
+}
+
+// CarriesWholeConversation reports whether the request carries its whole
+// conversation: no previous_response_id, and store false, as Codex sends it,
+// or left unset. Its turns are then tied together as a Chat request's are,
+// from the request itself, not by retained lineage. A request that asks for
+// store: true keeps lineage for its continuations.
+func (s *ResponseObjectState) CarriesWholeConversation() bool {
+	return s != nil && s.PreviousResponseID == "" && (!s.ShouldStore || !s.StoreSet)
 }
 
 // prepareResponseObjectState derives object identity and optional retained history from
@@ -124,6 +146,7 @@ func (r *OpenAIRouter) prepareResponseObjectState(
 		PreviousResponseID:  request.PreviousResponseID,
 		Metadata:            cloneResponseMetadata(request.Metadata),
 		ShouldStore:         request.Store == nil || *request.Store,
+		StoreSet:            request.Store != nil,
 	}
 	state.Input, state.Instructions, state.HasTopLevelInstructions = snapshotResponseObjectRequest(sourceBody, request)
 	if request.AutoStore != nil {
