@@ -877,7 +877,7 @@ func (r *OpenAIRouter) commitStreamedAnswer(ctx *RequestContext, semanticRespons
 	recordPrimaryOutputDigest(ctx, semanticResponse)
 	observeApprovalReviewVerdict(ctx, semanticResponse)
 	observeSessionTitle(ctx, semanticResponse)
-	ctx.ResponseGuard = r.runResponseGuard(ctx, semanticAssistantContent(semanticResponse))
+	ctx.ResponseGuard = r.runResponseGuard(ctx, semanticAssistantContent(semanticResponse), semanticResponse.AssistantTextIncomplete())
 	if ctx.ResponseGuard != nil {
 		ctx.ResponseGuard.live = true
 	}
