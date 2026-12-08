@@ -14,10 +14,10 @@ def call(runtime, body):
 
 
 @pytest.fixture(scope="module")
-def turbo(fixture_root):
-    from vllm_srun.testing.decision3 import TURBO_VALIDATED_LENGTH, write_fixture
+def turbo(d3_turbo_package):
+    from vllm_srun.testing.decision3 import TURBO_VALIDATED_LENGTH
 
-    runtime = start_runtime(write_fixture(fixture_root / "d3-turbo", "turbo", seed=21))
+    runtime = start_runtime(d3_turbo_package)
     yield runtime, TURBO_VALIDATED_LENGTH
     runtime.stop()
 
