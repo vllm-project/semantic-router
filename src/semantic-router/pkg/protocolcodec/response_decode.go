@@ -218,6 +218,7 @@ func (accumulator *responseAccumulator) applyItemEvent(event llmprotocol.Event) 
 
 func (accumulator *responseAccumulator) completeResponse(event llmprotocol.Event) error {
 	accumulator.result.StopReason = event.StopReason
+	accumulator.result.SourceStopReason = event.SourceStopReason
 	accumulator.result.MatchedStopSequence = event.MatchedStopSequence
 	accumulator.terminal = true
 	return nil

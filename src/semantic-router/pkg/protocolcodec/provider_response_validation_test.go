@@ -62,9 +62,12 @@ func TestOfficialProviderResponseEnumInventoriesAreClosed(t *testing.T) {
 		valid  func(string) bool
 	}{
 		{
-			name:   "Chat finish reason",
-			values: []string{"stop", "length", "tool_calls", "content_filter", "function_call"},
-			valid:  validChatFinishReason,
+			name: "Chat finish reason",
+			values: []string{
+				"stop", "length", "tool_calls", "content_filter", "function_call",
+				"abort", "repetition", "error", "model_length", "insufficient_system_resource",
+			},
+			valid: validChatFinishReason,
 		},
 		{
 			name:   "Responses status",

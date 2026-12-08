@@ -115,6 +115,7 @@ func neutralResponseEvents(response llmprotocol.Response) ([]llmprotocol.Event, 
 	events = append(events, llmprotocol.Event{
 		Type: llmprotocol.EventResponseCompleted, ResponseID: response.ID,
 		Model: response.Model, StopReason: response.StopReason,
+		SourceStopReason:    response.SourceStopReason,
 		MatchedStopSequence: response.MatchedStopSequence, Usage: &usage,
 	})
 	return events, nil

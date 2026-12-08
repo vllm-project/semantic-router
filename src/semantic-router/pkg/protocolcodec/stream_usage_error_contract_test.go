@@ -297,10 +297,14 @@ func assertAnthropicCacheAccounting(t *testing.T, events []llmprotocol.Event) {
 	}
 }
 
-// An output limit can end a call inside its arguments. Only a max_tokens stop
-// explains that, and the stop arrives after the item ends.
+// An output limit can end a call inside its arguments. Only an output-limit
+// stop (max_tokens or context_window_exceeded) explains that, and the stop
+// arrives after the item ends.
 func TestStreamStateAcceptsCutToolArgumentsOnlyAtMaxTokens(t *testing.T) {
-	for _, stop := range []llmprotocol.StopReason{llmprotocol.StopToolCall, llmprotocol.StopEndTurn, llmprotocol.StopMaxTokens} {
+	for _, stop := range []llmprotocol.StopReason{
+		llmprotocol.StopToolCall, llmprotocol.StopEndTurn, llmprotocol.StopCanceled,
+		llmprotocol.StopUnknown, llmprotocol.StopMaxTokens, llmprotocol.StopContextWindow,
+	} {
 		t.Run(string(stop), func(t *testing.T) {
 			state := newTestStreamState()
 			startTestStream(t, state)
@@ -324,10 +328,10 @@ func TestStreamStateAcceptsCutToolArgumentsOnlyAtMaxTokens(t *testing.T) {
 				t.Fatalf("completed tool call = %+v", completed.ToolCall)
 			}
 			_, err = state.next(llmprotocol.Event{Type: llmprotocol.EventResponseCompleted, StopReason: stop})
-			if stop == llmprotocol.StopMaxTokens && err != nil {
-				t.Fatalf("a call cut by max_tokens was refused: %v", err)
+			if llmprotocol.StopsAtOutputLimit(stop) && err != nil {
+				t.Fatalf("a call cut by %s was refused: %v", stop, err)
 			}
-			if stop != llmprotocol.StopMaxTokens && err == nil {
+			if !llmprotocol.StopsAtOutputLimit(stop) && err == nil {
 				t.Fatalf("incomplete streamed tool arguments were accepted with stop %s", stop)
 			}
 		})
