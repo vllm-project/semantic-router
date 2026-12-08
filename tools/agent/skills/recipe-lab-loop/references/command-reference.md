@@ -449,8 +449,9 @@ file to `record --config` and `plan-space --config`.
   never proves a class inert). Studies with no action predicate are attached
   through the card's pinned edit space and candidate ID. An untried class that
   re-routes nothing is moved to `excluded_classes` with `pruned: true`; this
-  requires at least one request replayed against the parent with no routing
-  mismatch. An already studied class stays and is marked
+  requires a complete edit signature on a sufficient packet. Inspect
+  `evidence.exposure.parent_choice_profile` for option wins, recorded matches,
+  ties and incomplete answers on the parent. An already studied class stays and is marked
   `zero_behavior_on_current_packet`. Window direction is per class, so a wider
   bound points `toward_fast` and a narrower one `toward_strong`. `--headroom` only
   pins the manifest hash for the later state layer. The command never writes
@@ -495,7 +496,9 @@ file to `record --config` and `plan-space --config`.
   --semantic-cutoff VALUE]) --out C`
   Materialize one scoped edit: replace only the target recipe, or apply a
   pinned edit-space action (tool-result window, first-tool destination,
-  decision rank, choice label or projection boundary).
+  decision rank, choice label or projection boundary). A
+  `recipe-lab-rule-branch-space-v1` space already names its one SystemOne
+  disjunct, so it takes no value flag.
   Sibling recipes, providers and entrypoints are preserved.
 - `recipe-lab loop signature --base ID --prefixes ID --space S
   (--upper N | --value V --signal-evidence PACKET --fast F) --candidate C`
@@ -503,7 +506,7 @@ file to `record --config` and `plan-space --config`.
   measurement: old/new hits and changed calls per task, with both config
   identities pinned. `--upper` produces the window signature; `--value`
   produces a structural signature for decision rank, choice label, projection,
-  semantic cutoff, conversation condition and first-tool edits. A structural
+  semantic cutoff, conversation condition, rule branch and first-tool edits. A structural
   v1 card also sets `signal_evidence`, and its `by_task` counts only requests
   that belong to the prefix measurement's tasks.
 - `recipe-lab loop schedule --card CARD [--attempt ATTEMPT]`
@@ -552,9 +555,10 @@ file to `record --config` and `plan-space --config`.
   study; a class that already has a counted study is never allocated again.
   With `--signal-evidence`, the command exits with `signal evidence is
   insufficient: ...` unless the parent contributes request scope, the packet
-  covers at least 80% of it, the recorded routing agrees with the parent and
-  at least 20 requests survive; incomplete evidence never reads as zero
-  behavior.
+  covers at least 80% of both the parent and the combined scope, the recorded
+  routing agrees with the parent and at least 20 requests survive. When every
+  parent case passes and no counted study regresses a guard, strong-lane edits
+  remain eligible with a reduced exposure prior. They can shorten a tool loop.
 
 ### PR14: multi-family search protocol (v2), card v3 and the casebook
 

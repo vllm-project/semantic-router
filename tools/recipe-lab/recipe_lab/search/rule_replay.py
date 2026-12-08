@@ -14,7 +14,8 @@ condition-level predicate reads that option's probability directly, a
 two-option question with a signal predicate is an operating point, and a signal
 predicate the option fails proves a non-match. The record's matched-label list
 (`signals.decision`) names the option the router chose, so a multi-choice label
-is decided from that list; without it the condition stays unknown.
+is decided from that list; without it the condition stays unknown. The same
+list records the bare rule name when a counted choice, set or span label matches.
 """
 
 from __future__ import annotations
@@ -113,18 +114,20 @@ def leaf_state(recipe, row, condition):
     leaf_predicate = condition.get("predicate")
     if leaf_predicate is not None:
         return None if value is None else _matches(value, leaf_predicate)
+    chosen = (row.get("signals") or {}).get("decision")
+    if question_type in ("choice", "set", "span"):
+        # A bare rule match and a matched option are separate Router facts.
+        if isinstance(chosen, list):
+            reference = name if label is None else f"{name}:{label}"
+            return reference in chosen
+        if label is None:
+            return None
     if value is None:
         return None
     counted = declared.get("labels")
     counted = counted if isinstance(counted, list) and counted else None
     signal_predicate = declared.get("predicate")
     if label is not None:
-        chosen = (row.get("signals") or {}).get("decision")
-        if isinstance(chosen, list) and chosen:
-            # The record publishes the label the router chose for each matched
-            # decision signal, which decides multi-choice labels the
-            # probabilities alone cannot.
-            return f"{name}:{label}" in chosen
         if counted is not None and label not in counted:
             return False
         if question_type == "choice":
@@ -146,8 +149,6 @@ def leaf_state(recipe, row, condition):
         return None
     if question_type == "noul":
         return _matches(value, signal_predicate or {"gte": DEFAULT_NOUL_THRESHOLD})
-    if question_type in ("choice", "set", "span"):
-        return None
     if signal_predicate is not None:
         return _matches(value, signal_predicate)
     return value > 0
@@ -188,7 +189,11 @@ def node_state(recipe, row, node, unknown):
     return state
 
 
-def select(recipe, row, unknown=None):
+class UndecidableRouteError(ValueError):
+    """A higher-priority rule could match before the recorded fallback."""
+
+
+def select(recipe, row, unknown=None, *, require_decidable=False):
     """Return the first matching decision in priority order, or None."""
     decisions = recipe.get("decisions") or []
     unknown = {} if unknown is None else unknown
@@ -199,7 +204,12 @@ def select(recipe, row, unknown=None):
         rules = decision.get("rules")
         if not rules:
             return decision
-        if node_state(recipe, row, rules, unknown) is True:
+        state = node_state(recipe, row, rules, unknown)
+        if state is None and require_decidable:
+            raise UndecidableRouteError(
+                f"cannot replay decision {decision.get('name')}"
+            )
+        if state is True:
             return decision
     return None
 

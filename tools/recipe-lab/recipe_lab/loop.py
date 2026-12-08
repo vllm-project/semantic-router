@@ -21,6 +21,7 @@ from recipe_lab.actions.condition_action import apply_condition
 from recipe_lab.actions.first_tool_action import first_tool_edit
 from recipe_lab.actions.priority_action import apply_priority
 from recipe_lab.actions.projection_action import apply_projection
+from recipe_lab.actions.rule_branch_action import apply_branch
 from recipe_lab.actions.semantic_space import apply_semantic
 from recipe_lab.actions.window_action import apply_window, load_space, space_mapping
 from recipe_lab.core.loop_evidence import (
@@ -336,19 +337,28 @@ def propose(ledger, args):
         "projection_boundary": args.projection_band,
         "semantic_cutoff": args.semantic_cutoff,
         "toggle_conversation_condition": args.condition,
+        "remove_rule_branch": args.remove_rule_branch,
     }
     if args.space is not None:
         raw = args.space.read_bytes()
         declared = space_mapping(raw).get("action")
         check(declared in values, "unsupported edit space")
-        check(
-            values[declared] is not None,
-            f"--space requires the action value for {declared}",
-        )
-        check(
-            sum(value is not None for value in values.values()) == 1,
-            "--space accepts exactly one action value",
-        )
+        if declared == "remove_rule_branch":
+            # The space names the one declared leaf, so no separate value is
+            # required or accepted.
+            check(
+                all(value is None for key, value in values.items() if key != declared),
+                "--space accepts exactly one action value",
+            )
+        else:
+            check(
+                values[declared] is not None,
+                f"--space requires the action value for {declared}",
+            )
+            check(
+                sum(value is not None for value in values.values()) == 1,
+                "--space accepts exactly one action value",
+            )
         kwargs = {
             "public_model": row["public_model"],
             "config_sha256": row["config_sha256"],
@@ -369,6 +379,8 @@ def propose(ledger, args):
             doc, action = apply_condition(
                 doc, raw, present=values[declared] == "on", **kwargs
             )
+        elif declared == "remove_rule_branch":
+            doc, action = apply_branch(doc, raw, value=values[declared], **kwargs)
         else:
             doc, action = apply_projection(doc, raw, value=values[declared], **kwargs)
         edit = {
@@ -664,6 +676,11 @@ def build_parser(*, prog=None):
         "--condition",
         choices=("on", "off"),
         help="add or remove the declared negated conversation condition",
+    )
+    value.add_argument(
+        "--remove-rule-branch",
+        metavar="KEY",
+        help="declared SystemOne disjunct the space removes (informational)",
     )
     prop.add_argument("--out", type=Path, required=True)
     comp = subs.add_parser("compare", help="record paired strict/task timing evidence")

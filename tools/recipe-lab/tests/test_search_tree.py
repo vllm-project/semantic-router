@@ -688,7 +688,8 @@ class SearchTreeTest(unittest.TestCase):
         excluded = {
             item["class_id"]: item for item in enriched["root"]["excluded_classes"]
         }
-        self.assertTrue(excluded["priority:fast:100"]["pruned"])
+        self.assertFalse(enriched["evidence"]["exposure"]["sufficient"])
+        self.assertNotIn("priority:fast:100", excluded)
         kept = next(
             item
             for family in enriched["root"]["families"]
@@ -719,6 +720,7 @@ class SearchTreeTest(unittest.TestCase):
         def check(**overrides):
             values = {
                 "parent_requests": 5,
+                "parent_rows": 5,
                 "scope_requests": 30,
                 "rows": 30,
                 "mismatches": 0,
@@ -728,6 +730,8 @@ class SearchTreeTest(unittest.TestCase):
             return search_tree._exposure_sufficiency(**values)
 
         self.assertFalse(check(parent_requests=0)[0])
+        self.assertFalse(check(parent_rows=0, rows=25, evaluated=25)[0])
+        self.assertTrue(check(parent_rows=4, rows=29, evaluated=29)[0])
         self.assertFalse(check(rows=6, evaluated=6)[0])
         self.assertFalse(check(mismatches=2, evaluated=28)[0])
         self.assertFalse(check(evaluated=3)[0])

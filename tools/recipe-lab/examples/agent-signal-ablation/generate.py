@@ -1,0 +1,185 @@
+"""Generate paired SWE routing experiments from an existing recipe."""
+
+import argparse
+import copy
+from pathlib import Path
+
+import yaml
+
+DIFFICULTY = "swe_difficulty"
+PHASE = "swe_turn_type"
+EFFORT = (
+    "How much reasoning is needed to choose the very next action? Use the latest "
+    "result and the remaining uncertainty. Judge this step even if the overall "
+    "issue is difficult. Count repeated setup or test commands only once."
+)
+LEVELS = {
+    "light": "The next command, lookup, check or edit is already determined.",
+    "moderate": "One local inference is needed, such as tracing a known error to one function.",
+    "deep": "Competing explanations or interacting constraints require comparing hypotheses, "
+    "designing a discriminating test, or reasoning across components.",
+}
+ACTION = (
+    "Which action should happen immediately after the latest observation? "
+    "Use the current progress, including any earlier edits. The final deliverable "
+    "may be a patch even when the next action is inspection or testing."
+)
+ACTIONS = {
+    "mechanical": "Gather information, set up dependencies, run a known check, or report results.",
+    "analysis": "Interpret conflicting evidence, diagnose an unresolved failure, or choose a design.",
+    "implement": "A specific change is clear and the next action is to write or revise it.",
+}
+
+
+def named(items, name):
+    matches = [item for item in items if item.get("name") == name]
+    if len(matches) != 1:
+        raise ValueError(f"Expected exactly one {name}")
+    return matches[0]
+
+
+def signal(recipe, name):
+    return named(recipe["signals"]["systemone"], name)
+
+
+def deep_condition(recipe):
+    hard = named(recipe["decisions"], "swe_hard_strong")["rules"]
+    condition = named(hard["conditions"], DIFFICULTY)
+    if condition != {"type": "systemone", "name": DIFFICULTY, "label": "deep"}:
+        raise ValueError("Expected the plain swe_difficulty:deep condition")
+    return condition
+
+
+def rewrite(rule, instructions, descriptions):
+    question = rule["question"]
+    choices = question.get("choices", [])
+    if question["type"] != "choice" or sorted(c["key"] for c in choices) != sorted(
+        descriptions
+    ):
+        raise ValueError(f"Unexpected choices for {rule['name']}")
+    question["instructions"] = instructions
+    for choice in choices:
+        choice["description"] = descriptions[choice["key"]]
+
+
+def use_probability(recipe, threshold):
+    projections = recipe.setdefault("projections", {})
+    score = "swe_deep_probability"
+    source = {
+        "type": "systemone",
+        "name": DIFFICULTY + ":deep",
+        "value_source": "raw",
+        "weight": 1,
+    }
+    used = {
+        item["name"]
+        for group in ("scores", "mappings")
+        for item in projections.get(group, [])
+    }
+    used.update(
+        output["name"]
+        for mapping in projections.get("mappings", [])
+        for output in mapping["outputs"]
+    )
+    if used.intersection({score, "swe_deep_band", "swe_below_deep", "swe_above_deep"}):
+        raise ValueError("The recipe already uses an experiment projection name")
+    projections.setdefault("scores", []).append(
+        {"name": score, "method": "weighted_sum", "inputs": [source]}
+    )
+    projections.setdefault("mappings", []).append(
+        {
+            "name": "swe_deep_band",
+            "source": score,
+            "method": "threshold_bands",
+            "outputs": [
+                {"name": "swe_below_deep", "lt": threshold},
+                {"name": "swe_above_deep", "gte": threshold},
+            ],
+        }
+    )
+    condition = deep_condition(recipe)
+    condition.clear()
+    condition.update(type="projection", name="swe_above_deep")
+
+
+def variants(parent, recipe_name, threshold, mini_artifact=None, score_cut=1.5):
+    if not 0 < threshold < 1 or not 0 <= score_cut <= len(LEVELS) - 1:
+        raise ValueError("Use a probability in (0, 1) and an expected level in [0, 2]")
+    arms = {"baseline": copy.deepcopy(parent)}
+
+    def fork(name, source="baseline"):
+        arms[name] = copy.deepcopy(arms[source])
+        return named(arms[name]["recipes"], recipe_name)
+
+    rewrite(signal(fork("difficulty"), DIFFICULTY), EFFORT, LEVELS)
+    rewrite(signal(fork("phase"), PHASE), ACTION, ACTIONS)
+    use_probability(fork("deep_band"), threshold)
+
+    # Reading previous_turns requires the current user text. Capture that effect separately.
+    control = fork("request_control")
+    for name in (DIFFICULTY, PHASE):
+        inputs = signal(control, name).setdefault("input", {})
+        inputs["request"] = True
+        inputs.pop("previous_turns", None)
+    recent = fork("previous_turns", "request_control")
+    for name in (DIFFICULTY, PHASE):
+        signal(recent, name)["input"]["previous_turns"] = 2
+
+    if mini_artifact:
+        recipe = fork("mini_choice", "difficulty")
+        catalog = arms["mini_choice"]["global"]["model_catalog"]
+        deployment = catalog["system"]["decision_model"]["deployment"]
+        target = catalog["deployments"][deployment]
+        rule = signal(recipe, DIFFICULTY)
+        if (
+            rule.get("deployment", deployment) != deployment
+            or target.get("provider") != "model_runtime"
+            or target.get("endpoint")
+            or target.get("replicas")
+        ):
+            raise ValueError(
+                "Mini comparison requires difficulty on the managed default deployment"
+            )
+        target["artifact"] = mini_artifact
+        scored = fork("mini_score", "mini_choice")
+        rule = signal(scored, DIFFICULTY)
+        rule["question"] = {
+            "type": "score",
+            "instructions": EFFORT,
+            "levels": list(LEVELS.values()),
+        }
+        rule["predicate"] = {"gte": score_cut}
+        rule.pop("labels", None)
+        del deep_condition(scored)["label"]
+    return arms
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("parent", type=Path)
+    parser.add_argument("output", type=Path, help="A new private directory")
+    parser.add_argument("--recipe", default="default")
+    parser.add_argument("--deep-cut", type=float, required=True)
+    parser.add_argument(
+        "--mini-artifact",
+        help="Managed, score-capable model artifact, e.g. vllm-sr/vela3-mini",
+    )
+    parser.add_argument("--score-cut", type=float, default=1.5)
+    args = parser.parse_args()
+    try:
+        original = args.parent.read_bytes()
+        parent = yaml.safe_load(original)
+        arms = variants(
+            parent, args.recipe, args.deep_cut, args.mini_artifact, args.score_cut
+        )
+        args.output.mkdir(mode=0o700)
+        for name, arm in arms.items():
+            content = yaml.safe_dump(arm, sort_keys=False, allow_unicode=True)
+            data = original if name == "baseline" else content.encode("utf-8")
+            (args.output / (name + ".yaml")).write_bytes(data)
+    except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

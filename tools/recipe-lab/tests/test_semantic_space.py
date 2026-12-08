@@ -51,7 +51,10 @@ def packet(tmp_path, rows):
                         "decision": decision,
                         "duration_ms": 10,
                         "signals": [],
-                        "signal_values": {"systemone:depth": score},
+                        "signal_values": {
+                            "systemone:depth": score,
+                            "systemone:tools_intent": 0.0,
+                        },
                         "projections": [],
                     }
                     for index, (score, decision) in enumerate(rows, start=1)
@@ -67,7 +70,7 @@ def test_read_scores_keeps_unique_normalized_systemone_values(tmp_path):
     scores = semantic_space.read_scores(
         packet(tmp_path, [(0.5, "fast"), (0.5, "fast"), (0.8, "fast")])
     )
-    assert scores == {"depth": [0.5, 0.8]}
+    assert scores == {"depth": [0.5, 0.8], "tools_intent": [0.0]}
 
 
 def test_classes_are_midpoints_and_skip_the_current_cutoff():

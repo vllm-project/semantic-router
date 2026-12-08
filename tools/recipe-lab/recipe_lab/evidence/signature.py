@@ -191,14 +191,16 @@ def _declared_value(space, raw):
     if action in ("projection_boundary", "semantic_cutoff"):
         return float(raw)
     if action == "toggle_conversation_condition":
-        check(raw in ("on", "off", "true", "false", "True", "False", "1", "0"),
-              "condition value must be on/off")
+        check(
+            raw in ("on", "off", "true", "false", "True", "False", "1", "0"),
+            "condition value must be on/off",
+        )
         return raw in ("on", "true", "True", "1")
     return raw
 
 
 def _apply_structural(doc, action, raw, value, *, public_model, config_sha256):
-    from recipe_lab.actions import condition_action  # noqa: PLC0415
+    from recipe_lab.actions import condition_action, rule_branch_action  # noqa: PLC0415
     from recipe_lab.actions.choice_action import apply_choice  # noqa: PLC0415
     from recipe_lab.actions.first_tool_action import first_tool_edit  # noqa: PLC0415
     from recipe_lab.actions.priority_action import apply_priority  # noqa: PLC0415
@@ -216,6 +218,8 @@ def _apply_structural(doc, action, raw, value, *, public_model, config_sha256):
         return apply_semantic(doc, raw, cutoff=value, **kwargs)
     if action == "toggle_conversation_condition":
         return condition_action.apply_condition(doc, raw, present=value, **kwargs)
+    if action == "remove_rule_branch":
+        return rule_branch_action.apply_branch(doc, raw, value=value, **kwargs)
     if action == "first_tool_model":
         return first_tool_edit(doc, raw, model=value, **kwargs)
     raise ValueError(f"unsupported structural edit action: {action}")
@@ -231,8 +235,10 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
     from recipe_lab.search import exposure  # noqa: PLC0415
 
     check(args.value is not None, "a structural signature requires --value")
-    check(args.signal_evidence is not None,
-          "a structural signature requires --signal-evidence")
+    check(
+        args.signal_evidence is not None,
+        "a structural signature requires --signal-evidence",
+    )
     check(args.fast, "a structural signature requires --fast")
     release_cards = getattr(args, "schedule_card", ())
     released = released_assignments(ledger, release_cards)
@@ -275,9 +281,11 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
         mismatches=changed["parent_mismatches"],
         observed=changed["observed"],
     )
-    receipts = {
-        task: fingerprint for task, _, fingerprint in prefix_receipts(prefixes)
-    }
+    check(
+        changed["unknown"] == 0,
+        "cannot certify a structural signature with undecidable edited routes",
+    )
+    receipts = {task: fingerprint for task, _, fingerprint in prefix_receipts(prefixes)}
     by_task = {}
     for task in sorted(prefixes["cases"]):
         stats = (changed.get("by_task") or {}).get(task) or {}

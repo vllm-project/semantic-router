@@ -286,21 +286,26 @@ threshold bands and updates both `lt` and `gte`; a
 `recipe-lab-semantic-space-v1` edit moves one direct SystemOne `gte` cutoff,
 with classes at the midpoints between adjacent observed scores; a
 `recipe-lab-condition-space-v1` edit adds or removes one declared negated
-message-count guard on an AND decision. Each space pins the parent hash and
-lists the allowed classes, which `plan-space` reports as
-`decision_priorities`, `choice_labels`, `projection_boundaries`,
-`semantic_thresholds` and the condition state. Supply one to `propose --space`
-with the matching `--decision-priority`, `--choice-label`,
-`--projection-band`, `--semantic-cutoff` or `--condition` value.
+message-count guard on an AND decision; a `recipe-lab-rule-branch-space-v1`
+edit removes one declared SystemOne disjunct from an OR decision, which
+intentionally narrows the lane and moves the affected requests to the next
+matching decision. Each space pins the parent hash and lists the allowed
+classes, which `plan-space` reports as `decision_priorities`, `choice_labels`,
+`projection_boundaries`, `semantic_thresholds`, the condition state and the
+declared branch. Supply one to `propose --space` with the matching
+`--decision-priority`, `--choice-label`, `--projection-band`,
+`--semantic-cutoff` or `--condition` value; a rule-branch space names its
+single leaf, so it takes no value flag.
 
 Add `--signal-evidence PACKET` to `plan-space` to count how many recorded
 requests each edit class would re-route. Add `--prefixes ID` to restrict those
 counts to the tasks of one development measurement; without it the replay is
 global and a class observed only in unrelated smoke traffic can look active. The packet is the deterministic output
 of `signal-evidence`. Decision rank, choice label, first-tool, projection,
-direct-semantic and condition classes are replayed against the observed decision
-and signal values; a row whose parent replay disagrees with its recorded decision
-is reported under `parent_mismatches` and excluded from `changed_requests`.
+direct-semantic, condition and rule-branch classes are replayed against the
+observed decision and signal values; a row whose parent replay disagrees with
+its recorded decision is reported under `parent_mismatches` and excluded from
+`changed_requests`.
 Projection classes are counted when the packet records the mapping source
 score; unscored rows are reported as `partial` instead of being read as
 unchanged. Without the flag the inventory is unchanged.
@@ -455,15 +460,12 @@ IDs the edit re-routes), `exposure_seconds`/`magnitude` (their recorded
 duration) and `directions`. A class that re-routes nothing on this packet and
 has never been studied is moved to `excluded_classes` with `pruned: true`; an
 already studied class stays and is marked `zero_behavior_on_current_packet`.
-Pruning requires at least one request replayed against the parent and no
-parent-routing mismatch, and skips partial projection evidence, because an
-unreplayed or unscored row is unknown rather than unchanged. Pruning is a
-property of the packet, not of the configuration, so derive again after new
-traffic arrives.
+Pruning skips partial signatures. Rebuild the tree when new traffic arrives.
 
 The same projection refuses to run when the packet cannot support an allocation
 decision. The parent measurement must contribute its own request scope, the
-packet must cover at least 80% of the scoped requests, the recorded routing must
+packet must cover at least 80% of both the parent and the combined scope,
+the recorded routing must
 agree with the parent, and at least 20 requests must survive. The command exits
 with `signal evidence is insufficient: ...`; a zero count never becomes
 `zero_behavior_on_packet` when the evidence itself is incomplete.
@@ -503,7 +505,7 @@ from the same action-to-mode table used by `state`; the chosen action is
 unchanged.
 
 `tree`, `state` and `decide` accept `--edit-space FILE` (repeatable) to add the
-untried classes a pinned window or condition space declares, and
+untried classes a pinned window, condition or rule-branch space declares, and
 `--legacy-comparisons` to normalize older `kind=comparison` rows. Legacy rows
 are rebuilt from each measurement's `cases`: `wins`/`losses` must agree with the
 recorded strict results, only a single recognizable config edit is attached,
@@ -558,6 +560,21 @@ the downweight. Two recent non-positive scored studies in one ordered family
 cap further `EXPLOIT` there. The receipt lists every candidate with `Q`, `N`,
 prior parts and score, plus `excluded` reasons, `pruning` and `cap`.
 
+When the parent measurement's cases all pass and no counted study lost a strict
+pass, the tree records `evidence.correctness_headroom.no_correctness_headroom`.
+Moving a request to the strong lane can still shorten a tool loop. The
+allocator keeps those classes eligible and caps their exposure multiplier at
+`DIRECTION_FACTOR` (0.2). The uniform exploration term still applies.
+
+Inspect `tree` → `evidence.exposure.parent_choice_profile` before tuning a
+choice threshold. For each declared option this reports its probability range,
+unique wins on complete rows and recorded label matches on the parent alone.
+Ties and incomplete probability vectors have separate counts. With three or
+more choices a signal confidence floor only filters the winning option. If an
+option never wins, compare the raw probability through a projection or test a
+reworded question on the same inputs. See the
+[agent signal example](examples/agent-signal-ablation/README.md).
+
 `capture` fetches replays from a live management API and binds them to one
 measurement:
 
@@ -574,7 +591,9 @@ empty or mismatched capture. Pass `--measurement REC` to also require the packet
 to cover that record's harness replay IDs (95% by default, set with
 `--min-replay-coverage`); a measurement without harness logs is refused instead
 of silently producing an empty join. The packet is evidence only; pass it
-explicitly to `tree`/`state`/`decide`.
+explicitly to `tree`/`state`/`decide`. Coverage counts only rows retained in
+the packet. A missing projection score or undecidable edited
+route leaves the signature partial and blocks structural certification.
 
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development

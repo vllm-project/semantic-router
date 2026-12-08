@@ -27,6 +27,9 @@ DIRECTIONAL = {
     "trajectory_lengthened",
 }
 CAP_STUDIES = 2
+# Discount strong-lane exposure when every measured case already passes.
+# The uniform exploration term still gives each eligible class a chance.
+DIRECTION_FACTOR = 0.2
 
 
 def _classes(tree):
@@ -258,9 +261,7 @@ def select(tree, state, mode):
         candidates, excluded = _partition(
             tree, classes, current, adjacent, capped, zero_reason
         )
-    elif current == "EXPLORE" and not any(
-        node.get("n", 0) == 0 for node in candidates
-    ):
+    elif current == "EXPLORE" and not any(node.get("n", 0) == 0 for node in candidates):
         # Exploration has nothing untried left, so refining an adjacent class is
         # still better than repeating a finished study.
         refined, refined_excluded = _partition(
@@ -270,8 +271,23 @@ def select(tree, state, mode):
             current = "EXPLOIT"
             candidates, excluded = refined, refined_excluded
     scored = []
+    bias = None
+    headroom = (tree.get("evidence") or {}).get("correctness_headroom") or {}
+    if headroom.get("no_correctness_headroom") is True:
+        strong = [
+            node for node in candidates if node.get("direction") == "toward_strong"
+        ]
+        if strong:
+            bias = {
+                "no_correctness_headroom": True,
+                "excluded": [],
+                "factor": DIRECTION_FACTOR,
+                "fallback": len(strong) == len(candidates),
+            }
     for node in candidates:
         factor = (pruned.get(node["class_id"]) or {}).get("factor", 1.0)
+        if bias is not None and node.get("direction") == "toward_strong":
+            factor = min(factor, bias["factor"])
         score, parts = _score(
             node, parent_n, max(1, len(candidates)), total_exposure, prior, factor
         )
@@ -314,6 +330,7 @@ def select(tree, state, mode):
         "candidates": scored,
         "excluded": excluded,
         "pruning": sorted(pruned.values(), key=lambda item: item["class_id"]),
+        "direction_bias": bias,
         "cap": capped,
         "prior_trust": "insufficient_samples",
         "deterministic": True,

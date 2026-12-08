@@ -346,6 +346,83 @@ class AllocatorTest(unittest.TestCase):
                 self.assertIsNone(receipt["selected"])
                 self.assertEqual(receipt["candidates"], [])
 
+    def test_no_correctness_headroom_downweights_toward_strong(self):
+        classes = [
+            cls(
+                "condition",
+                "condition:strong:difficulty:deep:negated",
+                "present",
+                ordered=False,
+                exposure=0.4,
+                direction="toward_strong",
+            ),
+            cls(
+                "condition",
+                "condition:strong:failure:negated",
+                "present",
+                ordered=False,
+                exposure=0.1,
+                direction="toward_fast",
+            ),
+        ]
+        plain = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        self.assertEqual(
+            plain["selected"]["class_id"], "condition:strong:difficulty:deep:negated"
+        )
+        self.assertIsNone(plain["direction_bias"])
+        saturated = tree(classes)
+        saturated["evidence"]["correctness_headroom"] = {
+            "no_correctness_headroom": True
+        }
+        receipt = allocator.select(saturated, state(), mode("EXPLORE"))
+        self.assertEqual(
+            receipt["selected"]["class_id"], "condition:strong:failure:negated"
+        )
+        self.assertEqual(
+            receipt["direction_bias"],
+            {
+                "no_correctness_headroom": True,
+                "excluded": [],
+                "factor": allocator.DIRECTION_FACTOR,
+                "fallback": False,
+            },
+        )
+        self.assertEqual(receipt["excluded"], [])
+        self.assertEqual(len(receipt["candidates"]), 2)
+        # Enough exposure can still justify exploring the strong direction.
+        classes[0]["exposure_seconds"] = 1.0
+        receipt = allocator.select(saturated, state(), mode("EXPLORE"))
+        self.assertEqual(receipt["selected"]["class_id"], classes[0]["class_id"])
+
+    def test_only_strong_candidates_remain_a_downweighted_fallback(self):
+        classes = [
+            cls(
+                "condition",
+                "condition:strong:difficulty:deep:negated",
+                "present",
+                ordered=False,
+                exposure=0.4,
+                direction="toward_strong",
+            )
+        ]
+        saturated = tree(classes)
+        saturated["evidence"]["correctness_headroom"] = {
+            "no_correctness_headroom": True
+        }
+        receipt = allocator.select(saturated, state(), mode("EXPLORE"))
+        self.assertEqual(
+            receipt["selected"]["class_id"],
+            "condition:strong:difficulty:deep:negated",
+        )
+        self.assertEqual(
+            (
+                receipt["direction_bias"]["fallback"],
+                receipt["direction_bias"]["factor"],
+            ),
+            (True, allocator.DIRECTION_FACTOR),
+        )
+        self.assertEqual(receipt["excluded"], [])
+
     def test_receipt_is_deterministic(self):
         first = allocator.select(tree(self.classes), state(), mode("EXPLORE"))
         second = allocator.select(tree(self.classes), state(), mode("EXPLORE"))

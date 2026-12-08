@@ -23,13 +23,9 @@ def decision_model(config):
     return artifact if isinstance(artifact, str) else None
 
 
-def measurement_coverage(scope, records):
+def measurement_coverage(scope, rows):
     """How many of one measurement's requests the packet actually observed."""
-    seen = set()
-    for record in records:
-        for key in (record.get("id"), record.get("request_id")):
-            if isinstance(key, str) and key:
-                seen.add(key)
+    seen = {signal_evidence.request_key(row) for row in rows}
     return len(set(scope) & seen), len(scope)
 
 
@@ -64,7 +60,7 @@ def run(args):
 
         scope = exposure.request_scope(Ledger(args.workspace).measure(measurement))
         check(scope, f"measurement {measurement} carries no harness request log")
-        matched, expected = measurement_coverage(scope, records)
+        matched, expected = measurement_coverage(scope, packet["requests"])
         measurement_ratio = matched / expected
         minimum = getattr(args, "min_replay_coverage", 0.95)
         check(

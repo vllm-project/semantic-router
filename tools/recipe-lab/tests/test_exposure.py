@@ -200,6 +200,11 @@ def test_exposure_scope_can_match_router_replay_ids(tmp_path):
         fast="b",
         base_sha=SHA,
         scope={"rp-r1": "task-a", "rp-r2": "task-b"},
+        parent_scope={"rp-r1": "task-a"},
+    )
+    assert result["parent_rows"] == 1
+    assert result["parent_choice_profile"] == exposure.signal_evidence.choice_profile(
+        doc["recipes"][0], observed[:1]
     )
     assert result["rows"] == 2
     assert result["evaluated_requests"] == 2
@@ -211,6 +216,16 @@ def test_exposure_scope_can_match_router_replay_ids(tmp_path):
     assert choice[("agentic", "other")]["by_task"] == {
         "task-b": {"changed_requests": 1, "exposure_seconds": 0.02}
     }
+
+
+def test_repeated_replay_identity_cannot_inflate_coverage(tmp_path):
+    path = packet(tmp_path)
+    data = json.loads(path.read_bytes())
+    for row in data["requests"]:
+        row["replay_id"] = "same"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate signal-evidence request identity"):
+        exposure.load(path)
 
 
 def test_request_scope_reads_per_task_harness_logs_from_evidence(tmp_path):
@@ -391,6 +406,35 @@ def test_projection_boundary_replays_recorded_scores(tmp_path):
     assert projection[0.9125]["changed_requests"] is None
     assert projection[0.9125]["signature"] is None
     assert "missing on some requests" in projection[0.9125]["reason"]
+
+
+def test_structural_projection_counts_only_replayed_routes(tmp_path):
+    doc = projection_fixture()
+    inventory = build_space(doc, **ARGS)["inventory"]
+    _, action, raw, value = next(
+        entry
+        for entry in exposure._entries(inventory, inventory["recipe"], SHA, "public")
+        if entry[1] == "projection_boundary"
+        and entry[0]["lower_band"] == "effort_high"
+        and entry[3] == 0.5375
+    )
+    result = changed_requests(
+        doc,
+        action,
+        yaml.safe_dump(json.loads(raw)).encode(),
+        value,
+        projection_packet(tmp_path),
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+        scope={"p1": "task-a", "p2": "task-b"},
+    )
+    assert result["signature"] == ["p1"]
+    assert result["observed"] == result["unknown"] == 1
+    assert result["by_task"]["task-b"]["observed"] == 0
+    assert result["by_task"]["task-b"]["unknown"] == 1
+    assert result["by_task"]["task-b"]["changed"] is None
 
 
 def window_fixture():

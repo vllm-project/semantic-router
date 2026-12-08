@@ -39,3 +39,7 @@ families:
     ordered: false
     direction: target_lane
     check: target_binding
+  - name: branch
+    ordered: false
+    direction: "fixed:toward_fast"
+    check: target_binding

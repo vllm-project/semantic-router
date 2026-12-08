@@ -496,13 +496,21 @@ def read_run(args):
         "active configuration changed between tasks",
     )
     run_root = root.parent
-    root_log = run_root / "requests.jsonl"
-    if len(cases) == 1 and root_log.is_file():
-        files.read(root_log)
+    if len(cases) == 1:
+        for root_log in (
+            run_root / "requests.jsonl",
+            run_root.parent / "requests.jsonl",
+        ):
+            if root_log.is_file():
+                files.read(root_log)
+                break
     for case in cases:
-        per_task = run_root / case / "requests.jsonl"
-        if per_task.is_file():
-            files.read(per_task)
+        for per_task in (
+            run_root / case / "requests.jsonl",
+            run_root.parent / case / "requests.jsonl",
+        ):
+            if per_task.is_file():
+                files.read(per_task)
     return {
         "kind": "measurement",
         "arm": arm,

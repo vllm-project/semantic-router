@@ -28,6 +28,31 @@ def record(**overrides):
     return base
 
 
+def test_empty_decision_matches_survive_packet_normalization():
+    packet = signal_evidence.normalize([record(signals={"decision": []})])
+    assert packet["requests"][0]["signals"] == {"decision": []}
+
+
+def test_choice_profile_separates_winners_matches_and_unresolved_rows():
+    question = {"type": "choice", "choices": [{"key": "code"}, {"key": "stem"}]}
+    recipe = {"signals": {"systemone": [{"name": "task", "question": question}]}}
+    rows = [
+        record(),
+        record(signal_values={"systemone:task:code": 0.5, "systemone:task:stem": 0.5}),
+        record(
+            signals={"decision": ["task:stem"]},
+            signal_values={"systemone:task:stem": 0.9},
+        ),
+    ]
+    profile = signal_evidence.choice_profile(recipe, rows)["task"]
+    assert profile["requests"] == 3
+    assert profile["ties"] == profile["incomplete"] == 1
+    assert profile["options"] == {
+        "code": {"wins": 1, "recorded_matches": 0, "min": 0.5, "max": 0.82},
+        "stem": {"wins": 0, "recorded_matches": 1, "min": 0.11, "max": 0.9},
+    }
+
+
 def test_packet_keeps_observed_signal_values():
     packet = signal_evidence.normalize([record()])
     (row,) = packet["requests"]

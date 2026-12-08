@@ -69,7 +69,8 @@ def _signal_lists(record):
     kept = {}
     for key in SIGNAL_LISTS:
         value = signals.get(key)
-        if isinstance(value, list) and value:
+        # An explicit empty match list proves that no decision label matched.
+        if isinstance(value, list) and (value or key == "decision"):
             kept[key] = [item for item in value if isinstance(item, str)]
     return {key: kept[key] for key in sorted(kept)}
 
@@ -150,6 +151,64 @@ def normalize(records):
             "included": len(rows),
             "excluded": {key: excluded[key] for key in sorted(excluded)},
         },
+    }
+
+
+def request_key(row):
+    """Join normalized packets to harness logs by replay ID when available."""
+    replay_id = row.get("replay_id")
+    return replay_id if isinstance(replay_id, str) and replay_id else row["request_id"]
+
+
+def choice_profile(recipe, rows):
+    """Compare raw option winners with recorded matches on the parent requests."""
+    report = {}
+    for rule in (recipe.get("signals") or {}).get("systemone") or []:
+        question = rule.get("question") or {}
+        if question.get("type") != "choice":
+            continue
+        keys = [item["key"] for item in question.get("choices") or []]
+        if not keys:
+            continue
+        report[rule["name"]] = _choice_counts(rule["name"], keys, rows)
+    return report
+
+
+def _choice_counts(name, keys, rows):
+    options = {
+        key: {"wins": 0, "recorded_matches": 0, "min": None, "max": None}
+        for key in keys
+    }
+    incomplete = ties = 0
+    for row in rows:
+        matches = (row.get("signals") or {}).get("decision") or []
+        values = row.get("signal_values") or {}
+        scores = {}
+        for key, stats in options.items():
+            if f"{name}:{key}" in matches:
+                stats["recorded_matches"] += 1
+            value = values.get(f"systemone:{name}:{key}")
+            if type(value) not in (int, float) or not 0 <= value <= 1:
+                continue
+            scores[key] = value
+            if stats["min"] is None or value < stats["min"]:
+                stats["min"] = value
+            if stats["max"] is None or value > stats["max"]:
+                stats["max"] = value
+        if len(scores) != len(keys):
+            incomplete += 1
+            continue
+        best = max(scores.values())
+        winners = [key for key, value in scores.items() if value == best]
+        if len(winners) == 1:
+            options[winners[0]]["wins"] += 1
+        else:
+            ties += 1
+    return {
+        "requests": len(rows),
+        "incomplete": incomplete,
+        "ties": ties,
+        "options": options,
     }
 
 

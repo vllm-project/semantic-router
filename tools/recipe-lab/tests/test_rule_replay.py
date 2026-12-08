@@ -267,6 +267,33 @@ def test_a_recorded_label_decides_a_choice_condition():
     assert rule_replay.leaf_state(RECIPE, row, condition) is False
 
 
+def test_bare_choice_routes_on_the_recorded_rule_match():
+    recipe = _multi_choice(labels=["chat"])
+    leaf = recipe["decisions"][-1]["rules"]["conditions"][0]
+    del leaf["label"]
+    evidence = row(
+        signals={"decision": ["kind:chat", "kind"]},
+        signal_values={"systemone:kind": 0.95},
+    )
+    assert rule_replay.select(recipe, evidence)["name"] == "casual"
+    evidence["signals"]["decision"] = ["kind:code"]
+    assert rule_replay.leaf_state(recipe, evidence, leaf) is False
+    del evidence["signals"]["decision"]
+    assert rule_replay.leaf_state(recipe, evidence, leaf) is None
+
+
+def test_bare_set_and_span_read_matches_even_without_probabilities():
+    leaf = {"type": "systemone", "name": "topics"}
+    for kind in ("set", "span"):
+        question = {"type": kind, "labels": [{"key": "code"}]}
+        rule = {"name": "topics", "question": question}
+        recipe = {"signals": {"systemone": [rule]}}
+        evidence = row(signals={"decision": ["topics", "topics:code"]})
+        assert rule_replay.leaf_state(recipe, evidence, leaf) is True
+        evidence["signals"]["decision"] = []
+        assert rule_replay.leaf_state(recipe, evidence, leaf) is False
+
+
 def test_empty_or_matches_nothing():
     observed = {"signal_values": {}, "signals": {}}
     assert (

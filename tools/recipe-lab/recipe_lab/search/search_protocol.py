@@ -22,6 +22,7 @@ METHODS_V2 = ["existing_skill", "random", "guided", "tree_guided"]
 ACTION_FAMILY = {
     "tool_result_window_upper": "trigger",
     "toggle_conversation_condition": "condition",
+    "remove_rule_branch": "branch",
     "semantic_cutoff": "semantic",
     "choice_label": "choice",
     "projection_boundary": "projection",
@@ -198,6 +199,11 @@ def _class_id(family, edit):
         return f"window:{_number(edit['lower'])}:{_number(edit['after_upper'])}"
     if family == "condition":
         return f"condition:{edit['decision']}:{edit['signal']}:negated"
+    if family == "branch":
+        key = f"{edit['type']}:{edit['name']}"
+        if edit.get("label") is not None:
+            key += f":{edit['label']}"
+        return f"branch:{edit['decision']}:{key}"
     if family == "semantic":
         return (
             f"semantic:{edit['signal']}:direct_predicate:"

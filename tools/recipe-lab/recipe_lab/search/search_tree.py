@@ -191,13 +191,24 @@ def _space_target(path, card, action, doc=None):
         if kind == "semantic_cutoff":
             return (
                 "semantic",
-                f"semantic:{space['signal']}:direct_predicate:"
-                f"{_number(float(value))}",
+                f"semantic:{space['signal']}:direct_predicate:{_number(float(value))}",
             )
         if kind == "toggle_conversation_condition":
             return (
                 "condition",
                 f"condition:{space['decision']}:{space['condition']['signal']}:negated",
+            )
+        if kind == "remove_rule_branch":
+            return (
+                "branch",
+                _branch_class(
+                    {
+                        "decision": space["decision"],
+                        "type": space["branch"]["type"],
+                        "name": space["branch"]["name"],
+                        "label": space["branch"].get("label"),
+                    }
+                ),
             )
         if kind == "tool_result_window_upper":
             lower = action.get("lower")
@@ -298,7 +309,7 @@ def _merge_classes(classes, by_id, families):
     grouped = {}
     for node in list(classes):
         signature = node.get("signature")
-        if not isinstance(signature, list) or not signature:
+        if node.get("partial") or not isinstance(signature, list) or not signature:
             continue
         grouped.setdefault((node["family"], tuple(signature)), []).append(node)
     for nodes in grouped.values():
@@ -322,8 +333,6 @@ def _merge_classes(classes, by_id, families):
             node.get("exposure_seconds") or 0 for node in nodes
         )
         canonical["magnitude"] = canonical["exposure_seconds"]
-        if any("partial" in node for node in nodes):
-            canonical["partial"] = any(node["partial"] for node in nodes)
         canonical["editable"] = any(node["editable"] for node in nodes)
         canonical["trials"] = sorted(
             (study for node in nodes for study in node["trials"]),
@@ -363,11 +372,15 @@ def _edit_space_classes(
     condition_family = next(
         family for family in families if family["family"] == "condition"
     )
+    branch_family = next(family for family in families if family["family"] == "branch")
     trigger_control = next(
         row for row in controls["families"] if row["name"] == "trigger"
     )
     condition_control = next(
         row for row in controls["families"] if row["name"] == "condition"
+    )
+    branch_control = next(
+        row for row in controls["families"] if row["name"] == "branch"
     )
     for raw_space in spaces:
         payload = (
@@ -435,6 +448,26 @@ def _edit_space_classes(
                 classes.append(node)
                 by_id[class_id] = node
                 condition_family["classes"].append(class_id)
+            elif edit.get("action") == "remove_rule_branch":
+                class_id = _branch_class(edit)
+                if class_id in by_id:
+                    continue
+                node = _class(
+                    {
+                        "class_id": class_id,
+                        "family": "branch",
+                        "representative": None,
+                        "ordered": branch_control["ordered"],
+                        "direction": _direction(branch_control, [], strong, fast),
+                        "editable": True,
+                        "source": "declared_edit_space",
+                        "config_sha256": config_sha256,
+                    }
+                )
+                classes.append(node)
+                by_id[class_id] = node
+                branch_family["classes"].append(class_id)
+                branch_family["editable"] = True
 
 
 def _inventory_classes(inventory, strong, fast, controls):
@@ -603,6 +636,7 @@ def _inventory_classes(inventory, strong, fast, controls):
             excluded.append(entry)
     add("semantic", semantic)
     add("condition", [])
+    add("branch", [])
 
     family_list = []
     for name in FAMILIES:
@@ -624,6 +658,14 @@ def _study_predicate(action):
     predicate = action.get("predicate") if isinstance(action, dict) else None
     if isinstance(predicate, dict):
         return predicate
+    if isinstance(action, dict) and action.get("action") == "remove_rule_branch":
+        return {
+            "feature": "rule_branch",
+            "decision": action["decision"],
+            "type": action["type"],
+            "name": action["name"],
+            "label": action.get("label"),
+        }
     if isinstance(action, dict) and {"lower", "after_upper"} <= set(action):
         return {
             "feature": "tool_results",
@@ -646,6 +688,8 @@ def _locate(predicate):
             "condition",
             f"condition:{predicate.get('decision')}:{predicate.get('signal')}:negated",
         )
+    if feature == "rule_branch":
+        return "branch", _branch_class(predicate)
     if feature == "semantic_depth":
         shape = "ordered_fallback" if "bindings" in predicate else "direct_predicate"
         class_id = f"semantic:{predicate.get('signal')}:{shape}"
@@ -788,7 +832,29 @@ def _aggregate(node):
     node["mechanisms"] = dict(sorted(mechanisms.items()))
 
 
-def _exposure_sufficiency(*, parent_requests, scope_requests, rows, mismatches, evaluated):
+def _correctness_headroom(parent, studies):
+    """Whether a quality gain is still possible on this parent's cases.
+
+    When every measured case passes, another route cannot improve the strict
+    pass count on these cases. Its latency still needs to be measured.
+    """
+    flags = [case.get("correct") for case in (parent.get("cases") or {}).values()]
+    known = bool(flags) and all(isinstance(flag, bool) for flag in flags)
+    passes = sum(1 for flag in flags if flag is True)
+    regressions = sum(
+        1 for study in studies if study.get("counted") and study.get("guard_regressed")
+    )
+    return {
+        "parent_cases": len(flags),
+        "parent_strict_passes": passes,
+        "guard_regressions": regressions,
+        "no_correctness_headroom": known and passes == len(flags) and regressions == 0,
+    }
+
+
+def _exposure_sufficiency(
+    *, parent_requests, parent_rows, scope_requests, rows, mismatches, evaluated
+):
     """Whether one packet can prove a class inert on this parent.
 
     The parent measurement must contribute its own request scope, the packet
@@ -797,6 +863,10 @@ def _exposure_sufficiency(*, parent_requests, scope_requests, rows, mismatches, 
     """
     if parent_requests <= 0:
         return False, "parent measurement contributes no request scope"
+    if parent_rows / parent_requests < exposure.MIN_SCOPE_COVERAGE:
+        return False, (
+            f"signal evidence covers {parent_rows} of {parent_requests} parent requests"
+        )
     if mismatches > 0:
         return (
             False,
@@ -889,6 +959,13 @@ def _ancestry(ledger, parent, fast):
     return list(reversed(chain))
 
 
+def _branch_class(payload):
+    key = f"{payload['type']}:{payload['name']}"
+    if payload.get("label") is not None:
+        key += f":{payload['label']}"
+    return f"branch:{payload['decision']}:{key}"
+
+
 def _exposure_class(entry):
     name = entry["family"]
     if name == "decision_priority":
@@ -898,13 +975,13 @@ def _exposure_class(entry):
     if name == "projection_boundary":
         return f"projection:{entry['mapping']}:{_number(entry['class'])}"
     if name == "semantic_cutoff":
-        return (
-            f"semantic:{entry['signal']}:direct_predicate:" f"{_number(entry['class'])}"
-        )
+        return f"semantic:{entry['signal']}:direct_predicate:{_number(entry['class'])}"
     if name == "tool_result_window_upper":
         return f"window:{_number(entry['lower'])}:{_number(entry['class'])}"
     if name == "conversation_condition":
         return f"condition:{entry['decision']}:{entry['signal']}:negated"
+    if name == "rule_branch":
+        return _branch_class(entry)
     return f"first_tool:{entry['decision']}:{entry['class']}"
 
 
@@ -1126,6 +1203,7 @@ def build(
             base_sha=parent["config_sha256"],
             edit_spaces=edit_spaces,
             scope=scope,
+            parent_scope=parent_scope,
         )
         for entry in result["entries"]:
             node = by_id.get(_exposure_class(entry))
@@ -1148,6 +1226,8 @@ def build(
                 "rows",
                 "evaluated_requests",
                 "parent_mismatches",
+                "parent_rows",
+                "parent_choice_profile",
                 "unknown_conditions",
                 "scope",
             )
@@ -1156,6 +1236,7 @@ def build(
         exposure_summary["parent_scope_requests"] = len(parent_scope)
         sufficient, reason = _exposure_sufficiency(
             parent_requests=len(parent_scope),
+            parent_rows=result.get("parent_rows", 0),
             scope_requests=len(scope or {}),
             rows=result.get("rows") or 0,
             mismatches=result.get("parent_mismatches") or 0,
@@ -1166,17 +1247,19 @@ def build(
     else:
         packet_sha, exposure_summary = None, None
 
-    _merge_classes(classes, by_id, families)
+    if (exposure_summary or {}).get("sufficient"):
+        _merge_classes(classes, by_id, families)
 
     for node in classes:
         _aggregate(node)
-    _prune_zero_behavior(
-        classes,
-        excluded,
-        by_id,
-        evaluated=(exposure_summary or {}).get("evaluated_requests") or 0,
-        mismatches=(exposure_summary or {}).get("parent_mismatches") or 0,
-    )
+    if (exposure_summary or {}).get("sufficient"):
+        _prune_zero_behavior(
+            classes,
+            excluded,
+            by_id,
+            evaluated=exposure_summary["evaluated_requests"],
+            mismatches=exposure_summary["parent_mismatches"],
+        )
 
     for family in families:
         nodes = sorted(
@@ -1236,6 +1319,7 @@ def build(
                 digest(Path(headroom).read_bytes()) if headroom is not None else None
             ),
             "exposure": exposure_summary,
+            "correctness_headroom": _correctness_headroom(parent, studies),
             "legacy_comparisons": legacy_report,
         },
         "control_map": control_report,

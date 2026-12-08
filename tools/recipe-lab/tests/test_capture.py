@@ -110,6 +110,13 @@ class CaptureTest(unittest.TestCase):
             self.assertEqual(result["measurement_coverage"], 1.0)
             with self.assertRaises(ValueError):
                 self.run_capture([dict(record(), id="rp-other")])
+            with self.assertRaisesRegex(ValueError, "covers 0 of 1"):
+                self.run_capture(
+                    [
+                        dict(record(), id="rp-1", lifecycle_state="failed"),
+                        dict(record(), request_id="other", id="rp-other"),
+                    ]
+                )
 
 
 if __name__ == "__main__":

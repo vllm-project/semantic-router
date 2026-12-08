@@ -18,15 +18,22 @@ import itertools
 import json
 from pathlib import Path
 
-from recipe_lab.actions import condition_action
+from recipe_lab.actions import condition_action, rule_branch_action
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.first_tool_action import first_tool_edit
 from recipe_lab.actions.priority_action import apply_priority
 from recipe_lab.actions.projection_action import apply_projection
 from recipe_lab.actions.semantic_space import apply_semantic
-from recipe_lab.actions.window_action import apply_window, load_space, window_bounds
+from recipe_lab.actions.window_action import (
+    apply_window,
+    load_space,
+    space_mapping,
+    window_bounds,
+)
 from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.core.loop_evidence import target as route_target
+from recipe_lab.evidence import signal_evidence
+from recipe_lab.evidence.signal_evidence import request_key as _row_key
 from recipe_lab.search import rule_replay
 
 SCHEMA = "recipe-lab-exposure-v1"
@@ -43,6 +50,7 @@ def load(path):
     )
     rows = packet.get("requests")
     check(isinstance(rows, list), "signal-evidence packet lacks requests")
+    seen = set()
     for row in rows:
         check(
             isinstance(row, dict)
@@ -52,13 +60,10 @@ def load(path):
             and row["decision"],
             "signal-evidence rows need a request_id and a recorded decision",
         )
+        key = _row_key(row)
+        check(key not in seen, f"duplicate signal-evidence request identity: {key}")
+        seen.add(key)
     return raw, rows
-
-
-def _row_key(row):
-    """The router-replay identity the harness log records, when available."""
-    replay_id = row.get("replay_id")
-    return replay_id if isinstance(replay_id, str) and replay_id else row["request_id"]
 
 
 def _harness_ids(path, task):
@@ -141,7 +146,7 @@ def request_scope(measurement):
     """
     scope = {}
     cases = measurement.get("cases") or {}
-    for name in (measurement.get("evidence") or {}):
+    for name in measurement.get("evidence") or {}:
         path = Path(name)
         if path.name != "requests.jsonl" or len(path.parents) < 1:
             continue
@@ -222,6 +227,8 @@ def _materialize(doc, action, raw, value, *, base_sha, public):
         changed, _ = apply_window(doc, load_space(raw), upper=value, **kwargs)
     elif action == "toggle_conversation_condition":
         changed, _ = condition_action.apply_condition(doc, raw, present=value, **kwargs)
+    elif action == "remove_rule_branch":
+        changed, _ = rule_branch_action.apply_branch(doc, raw, value=value, **kwargs)
     elif action == "first_tool_model":
         changed, _ = first_tool_edit(doc, raw, model=value, **kwargs)
     else:
@@ -295,6 +302,40 @@ def _condition_entries(doc, recipe_name, base_sha, public, spaces):
                 raw,
                 state,
             )
+
+
+def _branch_entries(doc, recipe_name, base_sha, public, spaces):
+    """Declared disjuncts whose removal is a replayable class."""
+    recipe = route_target(doc, public)
+    for raw in spaces:
+        try:
+            space = rule_branch_action.load_space(raw)
+        except ValueError:
+            continue
+        if (
+            space["base_config_sha256"] != base_sha
+            or space["public_model"] != public
+            or space["recipe"] != recipe_name
+        ):
+            continue
+        try:
+            rule_branch_action.branch_state(recipe, space)
+        except ValueError:
+            continue
+        ref = rule_branch_action.branch_ref(space)
+        yield (
+            {
+                "family": "rule_branch",
+                "decision": space["decision"],
+                "type": ref["type"],
+                "name": ref["name"],
+                "label": ref["label"],
+                "class": rule_branch_action.branch_key(ref),
+            },
+            rule_branch_action.ACTION,
+            raw,
+            rule_branch_action.branch_key(ref),
+        )
 
 
 def _entries(inventory, recipe_name, base_sha, public):
@@ -499,7 +540,32 @@ def _directions(changed, strong, fast):
     return counts
 
 
-def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=(), scope=None):
+def _mark_partial(summary, reason):
+    """Keep observed changes, but never certify an empty partial signature."""
+    summary["partial"] = True
+    if summary["changed_requests"] == 0:
+        summary.update(
+            changed_requests=None,
+            signature=None,
+            exposure_seconds=None,
+            directions=None,
+            reason=reason,
+        )
+
+
+def annotate(
+    doc,
+    space,
+    path,
+    *,
+    public,
+    strong,
+    fast,
+    base_sha,
+    edit_spaces=(),
+    scope=None,
+    parent_scope=None,
+):
     """Count changed routes for every re-playable edit class on this parent.
 
     ``scope`` maps observed request IDs to development tasks. When supplied,
@@ -511,10 +577,7 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
     if scope is not None:
         check(
             all(
-                isinstance(key, str)
-                and key
-                and isinstance(value, str)
-                and value
+                isinstance(key, str) and key and isinstance(value, str) and value
                 for key, value in scope.items()
             ),
             "request scope must map request IDs to task names",
@@ -540,6 +603,7 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
         _entries(inventory, inventory["recipe"], base_sha, public),
         _window_entries(doc, inventory["recipe"], base_sha, public, spaces),
         _condition_entries(doc, inventory["recipe"], base_sha, public, spaces),
+        _branch_entries(doc, inventory["recipe"], base_sha, public, spaces),
     )
     for entry, action, raw, value in candidates:
         if action is None:
@@ -554,7 +618,7 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
             continue
         child = route_target(changed, public)
         child_unknown = {}
-        changed_rows, scored = [], 0
+        changed_rows, scored, undecidable = [], 0, 0
         for row, before in parent_routes:
             probe = row
             if action == "projection_boundary":
@@ -562,7 +626,13 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
                 if probe is None:
                     continue
                 scored += 1
-            after = rule_replay.select(child, probe, child_unknown)
+            try:
+                after = rule_replay.select(
+                    child, probe, child_unknown, require_decidable=True
+                )
+            except rule_replay.UndecidableRouteError:
+                undecidable += 1
+                continue
             if rule_replay.route(after) != before:
                 changed_rows.append((row, before, rule_replay.route(after)))
         summary = {
@@ -597,34 +667,28 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
             summary["rows_with_score"] = scored
             summary["unscored_requests"] = unscored
             summary["partial"] = unscored > 0
-            if not scored:
-                summary.update(
-                    changed_requests=None,
-                    signature=None,
-                    exposure_seconds=None,
-                    directions=None,
-                    reason="mapping source score not recorded",
+            if unscored or not scored:
+                _mark_partial(
+                    summary,
+                    "mapping source score missing on some requests"
+                    if scored
+                    else "mapping source score not recorded",
                 )
-            elif unscored and not changed_rows:
-                summary.update(
-                    changed_requests=None,
-                    signature=None,
-                    exposure_seconds=None,
-                    directions=None,
-                    reason="mapping source score missing on some requests",
-                )
-        if action == "toggle_conversation_condition":
-            if f"conversation:{entry['signal']}" not in recorded:
-                summary.update(
-                    changed_requests=None,
-                    signature=None,
-                    exposure_seconds=None,
-                    directions=None,
-                    reason="condition signal not recorded",
-                    unreplayable=True,
-                )
-            elif child_unknown:
-                summary["partial"] = True
+        if (
+            action == "toggle_conversation_condition"
+            and f"conversation:{entry['signal']}" not in recorded
+        ):
+            summary.update(
+                changed_requests=None,
+                signature=None,
+                exposure_seconds=None,
+                directions=None,
+                reason="condition signal not recorded",
+                unreplayable=True,
+            )
+        if undecidable:
+            summary["undecidable_requests"] = undecidable
+            _mark_partial(summary, "edited route cannot be decided on some requests")
         entries.append(summary)
     result = {
         "schema": SCHEMA,
@@ -635,6 +699,12 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
         "unknown_conditions": dict(sorted(unknown.items())),
         "entries": entries,
     }
+    if parent_scope is not None:
+        parent_rows = [row for row in rows if _row_key(row) in parent_scope]
+        result["parent_rows"] = len(parent_rows)
+        result["parent_choice_profile"] = signal_evidence.choice_profile(
+            parent, parent_rows
+        )
     if scope is not None:
         result["scope"] = {
             "requests": len(scope),
@@ -667,16 +737,15 @@ def changed_requests(
     if scope is not None:
         check(
             all(
-                isinstance(key, str)
-                and key
-                and isinstance(value, str)
-                and value
+                isinstance(key, str) and key and isinstance(value, str) and value
                 for key, value in scope.items()
             ),
             "request scope must map request IDs to task names",
         )
         rows = [row for row in rows if _row_key(row) in scope]
-    space = json.loads(raw_space) if isinstance(raw_space, (bytes, str)) else raw_space
+    space = (
+        space_mapping(raw_space) if isinstance(raw_space, (bytes, str)) else raw_space
+    )
     decision_name = space.get("decision")
     parent = route_target(doc, public)
     unknown = {}
@@ -706,22 +775,30 @@ def changed_requests(
             continue
         before = rule_replay.route(decision)
         parent_routes.append((row, before, task))
-        if task is not None:
-            by_task[task]["observed"] += 1
     changed_doc = _materialize(
         doc, action, raw_space, value, base_sha=base_sha, public=public
     )
     child = route_target(changed_doc, public)
-    child_unknown = {}
     changed_rows = []
+    observed = 0
     before_hits = after_hits = 0
     for row, before, task in parent_routes:
         probe = row
         if action == "projection_boundary":
             probe = _projection_row(child, {"mapping": space["mapping"]}, row)
+        try:
             if probe is None:
-                continue
-        after = rule_replay.route(rule_replay.select(child, probe, child_unknown))
+                raise rule_replay.UndecidableRouteError("missing projection score")
+            after = rule_replay.route(
+                rule_replay.select(child, probe, require_decidable=True)
+            )
+        except rule_replay.UndecidableRouteError:
+            if task is not None:
+                by_task[task]["unknown"] += 1
+            continue
+        observed += 1
+        if task is not None:
+            by_task[task]["observed"] += 1
         if decision_name and before[0] == decision_name:
             before_hits += 1
             if task is not None:
@@ -734,7 +811,9 @@ def changed_requests(
             changed_rows.append((row, before, after))
             if task is not None:
                 by_task[task]["changed"] += 1
-                by_task[task]["exposure_seconds"] += (row.get("duration_ms") or 0) / 1000
+                by_task[task]["exposure_seconds"] += (
+                    row.get("duration_ms") or 0
+                ) / 1000
     summary = {
         "schema": "recipe-lab-edit-changes-v1",
         "changed_requests": len(changed_rows),
@@ -745,8 +824,8 @@ def changed_requests(
         ),
         "directions": _directions(changed_rows, strong, fast),
         "dispatches": len(rows),
-        "observed": len(parent_routes),
-        "unknown": len(rows) - len(parent_routes),
+        "observed": observed,
+        "unknown": len(rows) - observed,
         "parent_mismatches": mismatches,
         "before_hits": before_hits,
         "after_hits": after_hits,
@@ -764,10 +843,17 @@ def changed_requests(
         ],
         "signal_evidence_sha256": digest(raw_packet),
     }
+    if summary["unknown"]:
+        _mark_partial(summary, "some requests could not be replayed")
     if scope is not None:
         summary["by_task"] = {
             task: {
                 **stats,
+                "changed": (
+                    None
+                    if stats["unknown"] and not stats["changed"]
+                    else stats["changed"]
+                ),
                 "exposure_seconds": round(stats["exposure_seconds"], 3),
             }
             for task, stats in sorted(by_task.items())

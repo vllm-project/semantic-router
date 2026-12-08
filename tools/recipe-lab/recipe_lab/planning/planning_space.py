@@ -1,8 +1,8 @@
-﻿"""Describe the knobs on one deployed recipe and derive a guarded count handoff."""
+"""Describe the knobs on one deployed recipe and derive a guarded count handoff."""
 
 import re
 
-from recipe_lab.actions import condition_action, semantic_space
+from recipe_lab.actions import condition_action, rule_branch_action, semantic_space
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
 from recipe_lab.actions.first_tool_action import first_tool_edit, verify_guards
@@ -1045,6 +1045,29 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             )
             candidate["predicate_scope"] = "conversation_condition"
             candidates.append((state, changed, edit, candidate))
+    elif space.get("action") == "remove_rule_branch":
+        space = rule_branch_action.load_space(raw_space)
+        decision = named(recipe["decisions"], space.get("decision"), "decision")
+        ref = rule_branch_action.branch_ref(space)
+        changed, edit = rule_branch_action.apply_branch(
+            doc, raw_space, value=rule_branch_action.branch_key(ref), **args
+        )
+        candidate = _descriptor(
+            "requires_probe",
+            "the removed disjunct narrows which requests match this decision; "
+            "replay signal values or probe the gateway",
+            predicate={
+                "feature": "rule_branch",
+                "decision": decision["name"],
+                "type": ref["type"],
+                "name": ref["name"],
+                "label": ref["label"],
+            },
+        )
+        candidate["predicate_scope"] = "rule_branch"
+        candidates.append(
+            (rule_branch_action.branch_key(ref), changed, edit, candidate)
+        )
     else:
         raise ValueError("unsupported native edit space")
     result = []
