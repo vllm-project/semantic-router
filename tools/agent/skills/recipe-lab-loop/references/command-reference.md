@@ -537,9 +537,12 @@ file to `record --config` and `plan-space --config`.
   investigate-slow cases; `--max-seconds` is the reference time for a complete
   task, not a solver limit.
 - `recipe-lab loop capture --management-url URL --output FILE
-  --expect-config-sha256 HEX [--expect-decision-model M] [--config C]`
+  --expect-config-sha256 HEX [--expect-decision-model M] [--config C]
+  [--measurement REC] [--min-replay-coverage F]`
   Capture live route evidence from the management API under the pinned
   configuration; use it to supply `--signal-evidence` to `tree`/`state`.
+  `--measurement` also requires the packet to cover that record's harness
+  replay IDs (95% by default); a record without harness logs is refused.
 - `recipe-lab loop decide --parent REC --fast F [--schedule-card CARD]
   [--signal-evidence PACKET] [--headroom MANIFEST] [--edit-space FILE]`
   Return the allocator receipt for a tree-guided study: the selected class,
@@ -547,6 +550,11 @@ file to `record --config` and `plan-space --config`.
   `EXPLORE` falls back to an adjacent untried class (`effective_mode:
   EXPLOIT`) when nothing untried remains, instead of repeating a finished
   study; a class that already has a counted study is never allocated again.
+  With `--signal-evidence`, the command exits with `signal evidence is
+  insufficient: ...` unless the parent contributes request scope, the packet
+  covers at least 80% of it, the recorded routing agrees with the parent and
+  at least 20 requests survive; incomplete evidence never reads as zero
+  behavior.
 
 ### PR14: multi-family search protocol (v2), card v3 and the casebook
 

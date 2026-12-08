@@ -461,6 +461,13 @@ unreplayed or unscored row is unknown rather than unchanged. Pruning is a
 property of the packet, not of the configuration, so derive again after new
 traffic arrives.
 
+The same projection refuses to run when the packet cannot support an allocation
+decision. The parent measurement must contribute its own request scope, the
+packet must cover at least 80% of the scoped requests, the recorded routing must
+agree with the parent, and at least 20 requests must survive. The command exits
+with `signal evidence is insufficient: ...`; a zero count never becomes
+`zero_behavior_on_packet` when the evidence itself is incomplete.
+
 `recipe_lab/search/control_map.yaml` declares every family's `ordered` flag, how each
 class reads its own `direction` (`window`, `fixed:*`, `target_lane`,
 `target_model`) and how the row is verified. Window direction is per class:
@@ -563,8 +570,11 @@ python recipe_lab/loop.py --workspace "$WORK" capture \
 
 It verifies `/api/v1/config/hash` against the expected measurement, records the
 decision-model artifact and router config hash in the packet, and refuses an
-empty or mismatched capture. The packet is evidence only; pass it explicitly to
-`tree`/`state`/`decide`.
+empty or mismatched capture. Pass `--measurement REC` to also require the packet
+to cover that record's harness replay IDs (95% by default, set with
+`--min-replay-coverage`); a measurement without harness logs is refused instead
+of silently producing an empty join. The packet is evidence only; pass it
+explicitly to `tree`/`state`/`decide`.
 
 For repeated development loops, screen existing runs for routing opportunities
 and expensive mandatory work before picking tasks. Use the same development

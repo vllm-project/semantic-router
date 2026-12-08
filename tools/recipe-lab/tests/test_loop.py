@@ -349,6 +349,22 @@ class LoopTest(unittest.TestCase):
             {"B-upstream": 1},
         )
 
+    def test_record_keeps_the_harness_request_log(self):
+        harness = self.root / "fixed" / "requests.jsonl"
+        harness.write_text(
+            json.dumps(
+                {
+                    "request_id": "req-1",
+                    "response_headers": {"x-vsr-replay-id": "rp-1"},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        record = self.record("fixed")
+        row = loop.Ledger(self.workspace).measure(record)
+        self.assertIn(str(harness.resolve()), row["evidence"])
+
     def test_working_proposal_targets_only_public_recipe(self):
         base = self.record("fixed")
         parent = get(self.root / "fixed/config.yaml")

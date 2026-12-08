@@ -61,27 +61,48 @@ def _row_key(row):
     return replay_id if isinstance(replay_id, str) and replay_id else row["request_id"]
 
 
-def _request_ids(path, task):
-    """Read one evidence request file and its adjacent harness request log."""
+def _harness_ids(path, task):
+    """Map one harness request log's join key to its task.
+
+    The harness log carries both the request ID the runner saw and the router
+    replay ID. The replay ID is preferred because a packet row is keyed by it;
+    the request ID is the fallback for records captured before replay IDs were
+    normalized. The DSH evidence receipt is not a harness log, so it yields
+    nothing.
+    """
     scope = {}
-    seen = set()
+    if not path.is_file():
+        return scope
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        headers = row.get("response_headers")
+        if not isinstance(headers, dict):
+            continue
+        replay_id = headers.get("x-vsr-replay-id")
+        key = (
+            replay_id
+            if isinstance(replay_id, str) and replay_id
+            else row.get("request_id")
+        )
+        if isinstance(key, str) and key:
+            scope[key] = task
+    return scope
+
+
+def _request_ids(path, task):
+    """Read one evidence request file and its adjacent harness request logs."""
+    scope = _harness_ids(path, task)
+    seen = {path.resolve()}
     for depth in (6, 5, 4, 7):
         if len(path.parents) <= depth:
             continue
         log = path.parents[depth] / "requests.jsonl"
-        if not log.is_file() or log.resolve() == path.resolve() or log in seen:
+        if not log.is_file() or log.resolve() in seen:
             continue
-        seen.add(log)
-        for line in log.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            request_id = row.get("request_id")
-            if isinstance(request_id, str) and request_id:
-                scope[request_id] = task
-            replay_id = (row.get("response_headers") or {}).get("x-vsr-replay-id")
-            if isinstance(replay_id, str) and replay_id:
-                scope[replay_id] = task
+        seen.add(log.resolve())
+        scope.update(_harness_ids(log, task))
     if scope:
         return scope
     check(path.is_file(), f"measurement request file is missing: {path}")
@@ -95,21 +116,37 @@ def _request_ids(path, task):
     return scope
 
 
+def _evidence_task(path, cases):
+    """Attribute one evidence path to a task without guessing.
+
+    Episode-root logs sit under their task directory (`<task>/requests.jsonl`)
+    or under a run directory named by the task (`runs/<task>/<part>/...`). A
+    single-task measurement needs no path hint; a merged pair must carry one.
+    """
+    for depth in (2, 1, 0):
+        if len(path.parents) > depth and path.parents[depth].name in cases:
+            return path.parents[depth].name
+    if len(cases) == 1:
+        return next(iter(cases))
+    return None
+
+
 def request_scope(measurement):
     """Map the observed request IDs of one development measurement to its tasks.
 
-    The DSH evidence receipt does not carry the router request ID. The harness
-    request log next to the episode root does; it is read from the pinned
-    evidence path when available.
+    The DSH evidence receipt does not carry the router replay ID. The harness
+    request log next to the episode root, or a per-task log kept beside a
+    merged record, does; it is read from the pinned evidence path when
+    available.
     """
     scope = {}
     cases = measurement.get("cases") or {}
     for name in (measurement.get("evidence") or {}):
         path = Path(name)
-        if path.name != "requests.jsonl" or len(path.parents) < 3:
+        if path.name != "requests.jsonl" or len(path.parents) < 1:
             continue
-        task = path.parents[2].name
-        if task not in cases:
+        task = _evidence_task(path, cases)
+        if task is None:
             continue
         for request_id, task_name in _request_ids(path, task).items():
             scope.setdefault(request_id, task_name)
@@ -123,6 +160,39 @@ def request_scope_many(measurements):
         for request_id, task in request_scope(measurement).items():
             scope.setdefault(request_id, task)
     return scope
+
+
+MIN_EVALUATED_REQUESTS = 20
+MIN_SCOPE_COVERAGE = 0.8
+
+
+def require_scope_evidence(
+    scope, *, dispatches, mismatches, observed, label="signal evidence"
+):
+    """Refuse to read a packet that does not cover the measured traffic.
+
+    A zero exposure count is only evidence of inert behavior when the packet
+    actually holds the measurement's requests and its recorded routing agrees
+    with the parent configuration. Otherwise the honest answer is "no
+    evidence", not "no effect".
+    """
+    check(scope, f"{label} scope is empty")
+    coverage = dispatches / len(scope)
+    check(
+        coverage >= MIN_SCOPE_COVERAGE,
+        f"{label} covers {dispatches} of {len(scope)} scoped requests "
+        f"({coverage:.0%} < {MIN_SCOPE_COVERAGE:.0%})",
+    )
+    check(
+        mismatches == 0,
+        f"{label} has {mismatches} scoped requests whose recorded routing "
+        "disagrees with the parent",
+    )
+    check(
+        observed >= MIN_EVALUATED_REQUESTS,
+        f"{label} evaluated only {observed} scoped requests "
+        f"(< {MIN_EVALUATED_REQUESTS})",
+    )
 
 
 def _space(action, schema, base_sha, public, recipe_name, **fields):

@@ -154,6 +154,26 @@ class AllocatorTest(unittest.TestCase):
             {item["reason"] for item in receipt["excluded"]}, {"already_studied"}
         )
 
+    def test_insufficient_evidence_blocks_allocation(self):
+        inert = cls("trigger", "window:1:12", 12, ordered=True, exposure=0.0)
+        inert["changed_requests"] = 0
+        classes = [cls("trigger", "window:1:8", 8, ordered=True, exposure=0.1), inert]
+        incomplete = tree(classes)
+        incomplete["evidence"] = {
+            "signal_evidence_sha256": "a" * 64,
+            "exposure": {
+                "sufficient": False,
+                "insufficient_reason": "parent measurement contributes no request scope",
+            },
+        }
+        receipt = allocator.select(incomplete, state(), mode("EXPLORE"))
+        self.assertIsNone(receipt["selected"])
+        self.assertEqual(receipt["blocked"], "insufficient_evidence")
+        self.assertIn(
+            {"class_id": "window:1:12", "reason": "insufficient_evidence"},
+            receipt["excluded"],
+        )
+
     def test_unrecorded_exposure_is_not_a_candidate(self):
         unrecorded = [
             cls("trigger", "window:1:8", 8, ordered=True, exposure=None),

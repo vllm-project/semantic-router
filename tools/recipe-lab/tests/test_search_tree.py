@@ -699,6 +699,40 @@ class SearchTreeTest(unittest.TestCase):
         self.assertEqual(kept["exposure_seconds"], 1.5)
         self.assertEqual(enriched["evidence"]["signal_evidence_sha256"], "d" * 64)
 
+    def test_insufficient_evidence_is_rejected(self):
+        tree = {
+            "evidence": {
+                "exposure": {
+                    "sufficient": False,
+                    "insufficient_reason": "parent measurement contributes no request scope",
+                }
+            }
+        }
+        with self.assertRaises(ValueError):
+            search_tree.require_sufficient_evidence(tree)
+        search_tree.require_sufficient_evidence(
+            {"evidence": {"exposure": {"sufficient": True}}}
+        )
+        search_tree.require_sufficient_evidence({"evidence": {}})
+
+    def test_sufficiency_requires_parent_scope_and_enough_coverage(self):
+        def check(**overrides):
+            values = {
+                "parent_requests": 5,
+                "scope_requests": 30,
+                "rows": 30,
+                "mismatches": 0,
+                "evaluated": 30,
+            }
+            values.update(overrides)
+            return search_tree._exposure_sufficiency(**values)
+
+        self.assertFalse(check(parent_requests=0)[0])
+        self.assertFalse(check(rows=6, evaluated=6)[0])
+        self.assertFalse(check(mismatches=2, evaluated=28)[0])
+        self.assertFalse(check(evaluated=3)[0])
+        self.assertTrue(check()[0])
+
     def test_cli_requires_fast(self):
         with self.assertRaises(SystemExit):
             loop.main(

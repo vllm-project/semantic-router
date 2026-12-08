@@ -51,6 +51,9 @@ class CaptureTest(unittest.TestCase):
             expect_config_sha256=digest(self.config.read_bytes()),
             expect_decision_model="vllm-sr/vela3.1-fast",
             config=self.config,
+            workspace=self.root,
+            measurement=None,
+            min_replay_coverage=0.95,
         )
 
     def run_capture(self, records, source=None):
@@ -84,6 +87,29 @@ class CaptureTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_capture([])
         self.assertFalse(self.output.exists())
+
+    def test_packet_must_cover_the_measurement(self):
+        harness = self.root / "episode" / "requests.jsonl"
+        harness.parent.mkdir(parents=True)
+        harness.write_text(
+            json.dumps(
+                {
+                    "request_id": "request-1",
+                    "response_headers": {"x-vsr-replay-id": "rp-1"},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        measurement = {"cases": {"task": {}}, "evidence": {str(harness): "sha"}}
+        self.args.measurement = "rec-test"
+        with patch("recipe_lab.loop.Ledger") as ledger:
+            ledger.return_value.measure.return_value = measurement
+            result = self.run_capture([dict(record(), id="rp-1")])
+            self.assertEqual(result["measurement"], "rec-test")
+            self.assertEqual(result["measurement_coverage"], 1.0)
+            with self.assertRaises(ValueError):
+                self.run_capture([dict(record(), id="rp-other")])
 
 
 if __name__ == "__main__":

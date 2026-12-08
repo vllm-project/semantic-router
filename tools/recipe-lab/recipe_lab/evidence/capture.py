@@ -23,6 +23,16 @@ def decision_model(config):
     return artifact if isinstance(artifact, str) else None
 
 
+def measurement_coverage(scope, records):
+    """How many of one measurement's requests the packet actually observed."""
+    seen = set()
+    for record in records:
+        for key in (record.get("id"), record.get("request_id")):
+            if isinstance(key, str) and key:
+                seen.add(key)
+    return len(set(scope) & seen), len(scope)
+
+
 def run(args):
     """Fetch replays, verify the config binding and write the packet."""
     config_hash = fetch_config_hash(args.management_url)
@@ -46,6 +56,22 @@ def run(args):
         coverage["included"] > 0,
         "captured packet has no complete replay record",
     )
+    measurement = getattr(args, "measurement", None)
+    measurement_ratio = None
+    if measurement is not None:
+        from recipe_lab.loop import Ledger  # noqa: PLC0415
+        from recipe_lab.search import exposure  # noqa: PLC0415
+
+        scope = exposure.request_scope(Ledger(args.workspace).measure(measurement))
+        check(scope, f"measurement {measurement} carries no harness request log")
+        matched, expected = measurement_coverage(scope, records)
+        measurement_ratio = matched / expected
+        minimum = getattr(args, "min_replay_coverage", 0.95)
+        check(
+            measurement_ratio >= minimum,
+            f"packet covers {matched} of {expected} requests from {measurement} "
+            f"({measurement_ratio:.0%} < {minimum:.0%})",
+        )
     packet["decision_model"] = model
     packet["router_config_sha256"] = source
     signal_evidence.write(packet, args.output)
@@ -55,4 +81,8 @@ def run(args):
         "coverage": coverage,
         "decision_model": model,
         "router_config_sha256": source,
+        "measurement": measurement,
+        "measurement_coverage": (
+            None if measurement_ratio is None else round(measurement_ratio, 4)
+        ),
     }

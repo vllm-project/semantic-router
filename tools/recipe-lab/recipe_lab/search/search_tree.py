@@ -788,6 +788,42 @@ def _aggregate(node):
     node["mechanisms"] = dict(sorted(mechanisms.items()))
 
 
+def _exposure_sufficiency(*, parent_requests, scope_requests, rows, mismatches, evaluated):
+    """Whether one packet can prove a class inert on this parent.
+
+    The parent measurement must contribute its own request scope, the packet
+    must cover that scope, the recorded routing must agree with the parent, and
+    enough requests must survive to make a zero count meaningful.
+    """
+    if parent_requests <= 0:
+        return False, "parent measurement contributes no request scope"
+    if mismatches > 0:
+        return (
+            False,
+            f"{mismatches} of {rows} scoped requests disagree with the parent routing",
+        )
+    coverage = rows / scope_requests if scope_requests else 0.0
+    if coverage < exposure.MIN_SCOPE_COVERAGE:
+        return (
+            False,
+            f"signal evidence covers {rows} of {scope_requests} scoped requests "
+            f"({coverage:.0%})",
+        )
+    if evaluated < exposure.MIN_EVALUATED_REQUESTS:
+        return False, f"only {evaluated} scoped requests were evaluated"
+    return True, None
+
+
+def require_sufficient_evidence(tree):
+    """Raise when a tree's packet cannot support an allocation decision."""
+    summary = (tree.get("evidence") or {}).get("exposure") or {}
+    if summary.get("sufficient") is False:
+        raise ValueError(
+            "signal evidence is insufficient: "
+            + (summary.get("insufficient_reason") or "coverage is unknown")
+        )
+
+
 def _prune_zero_behavior(classes, excluded, by_id, *, evaluated, mismatches):
     """Drop untried classes this evidence packet never re-routes.
 
@@ -1074,7 +1110,12 @@ def build(
         node["untried"] = not node["trials"]
 
     if signal_evidence is not None:
-        scope = exposure.request_scope_many(scoped_measurements) or None
+        parent_scope = exposure.request_scope(parent)
+        scope = dict(parent_scope)
+        for measurement in scoped_measurements[1:]:
+            for request_id, task in exposure.request_scope(measurement).items():
+                scope.setdefault(request_id, task)
+        scope = scope or None
         result = exposure.annotate(
             doc,
             space,
@@ -1112,6 +1153,16 @@ def build(
             )
             if key in result
         }
+        exposure_summary["parent_scope_requests"] = len(parent_scope)
+        sufficient, reason = _exposure_sufficiency(
+            parent_requests=len(parent_scope),
+            scope_requests=len(scope or {}),
+            rows=result.get("rows") or 0,
+            mismatches=result.get("parent_mismatches") or 0,
+            evaluated=result.get("evaluated_requests") or 0,
+        )
+        exposure_summary["sufficient"] = sufficient
+        exposure_summary["insufficient_reason"] = reason
     else:
         packet_sha, exposure_summary = None, None
 

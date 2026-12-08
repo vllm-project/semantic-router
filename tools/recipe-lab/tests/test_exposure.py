@@ -4,9 +4,11 @@ import io
 import json
 from contextlib import redirect_stdout
 
+import pytest
 import yaml
 from recipe_lab import loop
 from recipe_lab.planning.planning_space import build_space
+from recipe_lab.search import exposure
 from recipe_lab.search.exposure import annotate, changed_requests
 from test_planning_space import balance_like
 
@@ -209,6 +211,65 @@ def test_exposure_scope_can_match_router_replay_ids(tmp_path):
     assert choice[("agentic", "other")]["by_task"] == {
         "task-b": {"changed_requests": 1, "exposure_seconds": 0.02}
     }
+
+
+def test_request_scope_reads_per_task_harness_logs_from_evidence(tmp_path):
+    root = tmp_path / "records" / "pair"
+    evidence = {}
+    for task, replay in (("task-a", "rp-a"), ("task-b", "rp-b")):
+        receipt = root / "dsh" / "runs" / task / "fixed" / "main" / "requests.jsonl"
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text(json.dumps({"event": "dispatch"}) + "\n", encoding="utf-8")
+        harness = root / task / "requests.jsonl"
+        harness.parent.mkdir(parents=True)
+        harness.write_text(
+            json.dumps(
+                {
+                    "request_id": f"req-{task}",
+                    "response_headers": {"x-vsr-replay-id": replay},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        evidence[str(receipt)] = "sha"
+        evidence[str(harness)] = "sha"
+    measurement = {"cases": {"task-a": {}, "task-b": {}}, "evidence": evidence}
+    assert exposure.request_scope(measurement) == {
+        "rp-a": "task-a",
+        "rp-b": "task-b",
+    }
+
+
+def test_request_scope_reads_a_single_task_root_log(tmp_path):
+    run = tmp_path / "run"
+    receipt = run / "dsh" / "runs" / "task" / "fixed" / "main" / "requests.jsonl"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text(json.dumps({"event": "dispatch"}) + "\n", encoding="utf-8")
+    harness = run / "requests.jsonl"
+    harness.write_text(
+        json.dumps(
+            {"request_id": "req-1", "response_headers": {"x-vsr-replay-id": "rp-1"}}
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    measurement = {
+        "cases": {"task": {}},
+        "evidence": {str(receipt): "sha", str(harness): "sha"},
+    }
+    assert exposure.request_scope(measurement) == {"rp-1": "task"}
+
+
+def test_scope_evidence_requires_coverage_and_parent_agreement():
+    scope = {f"rp-{index}": "task" for index in range(30)}
+    with pytest.raises(ValueError, match="covers 6 of 30"):
+        exposure.require_scope_evidence(scope, dispatches=6, mismatches=0, observed=6)
+    with pytest.raises(ValueError, match="disagrees with the parent"):
+        exposure.require_scope_evidence(scope, dispatches=30, mismatches=1, observed=29)
+    with pytest.raises(ValueError, match="evaluated only 3"):
+        exposure.require_scope_evidence(scope, dispatches=30, mismatches=0, observed=3)
+    exposure.require_scope_evidence(scope, dispatches=30, mismatches=0, observed=30)
 
 
 def test_changed_requests_scoped_to_one_priority_class(tmp_path):

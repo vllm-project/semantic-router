@@ -495,6 +495,14 @@ def read_run(args):
         len({x["active_sha256"] for x in cases.values()}) == 1,
         "active configuration changed between tasks",
     )
+    run_root = root.parent
+    root_log = run_root / "requests.jsonl"
+    if len(cases) == 1 and root_log.is_file():
+        files.read(root_log)
+    for case in cases:
+        per_task = run_root / case / "requests.jsonl"
+        if per_task.is_file():
+            files.read(per_task)
     return {
         "kind": "measurement",
         "arm": arm,

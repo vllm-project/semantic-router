@@ -156,7 +156,9 @@ def _cap(classes):
     return capped
 
 
-def _partition(tree, classes, mode, adjacent, capped):
+def _partition(
+    tree, classes, mode, adjacent, capped, zero_reason="zero_behavior_on_packet"
+):
     """Split classes into mode-eligible candidates and explained exclusions."""
     families = {item["family"]: item for item in tree["root"]["families"]}
     candidates, excluded = [], []
@@ -177,7 +179,7 @@ def _partition(tree, classes, mode, adjacent, capped):
         elif not family.get("ordered") and not node.get("untried"):
             reason = "unordered_tried"
         if reason is None and node.get("changed_requests") == 0:
-            reason = "zero_behavior_on_packet"
+            reason = zero_reason
         if (
             reason is None
             and node.get("changed_requests") is None
@@ -245,17 +247,24 @@ def select(tree, state, mode):
             "cap": capped,
             "prior_trust": "insufficient_samples",
         }
-    candidates, excluded = _partition(tree, classes, current, adjacent, capped)
+    evidence = (tree.get("evidence") or {}).get("exposure") or {}
+    insufficient = evidence.get("sufficient") is False
+    zero_reason = "insufficient_evidence" if insufficient else "zero_behavior_on_packet"
+    candidates, excluded = _partition(
+        tree, classes, current, adjacent, capped, zero_reason
+    )
     if current == "EXPLOIT" and not candidates:
         current = "EXPLORE"
-        candidates, excluded = _partition(tree, classes, current, adjacent, capped)
+        candidates, excluded = _partition(
+            tree, classes, current, adjacent, capped, zero_reason
+        )
     elif current == "EXPLORE" and not any(
         node.get("n", 0) == 0 for node in candidates
     ):
         # Exploration has nothing untried left, so refining an adjacent class is
         # still better than repeating a finished study.
         refined, refined_excluded = _partition(
-            tree, classes, "EXPLOIT", adjacent, capped
+            tree, classes, "EXPLOIT", adjacent, capped, zero_reason
         )
         if any(node.get("n", 0) == 0 for node in refined):
             current = "EXPLOIT"
@@ -278,7 +287,11 @@ def select(tree, state, mode):
         )
     scored.sort(key=lambda item: (-item["score"], item["class_id"]))
     selected = scored[0] if scored else None
-    return {
+    if insufficient:
+        # A packet that does not cover the measured traffic cannot rank
+        # classes; fail closed instead of promoting a class on 32 requests.
+        selected = None
+    receipt = {
         "schema": SCHEMA,
         "mode": mode["mode"],
         "effective_mode": current,
@@ -305,3 +318,7 @@ def select(tree, state, mode):
         "prior_trust": "insufficient_samples",
         "deterministic": True,
     }
+    if insufficient:
+        receipt["blocked"] = "insufficient_evidence"
+        receipt["evidence_reason"] = evidence.get("insufficient_reason")
+    return receipt

@@ -265,6 +265,12 @@ def structural_signature(ledger, args, base, prefixes, declared, space_bytes):
         base_sha=base["config_sha256"],
         scope=scope,
     )
+    exposure.require_scope_evidence(
+        scope,
+        dispatches=changed["dispatches"],
+        mismatches=changed["parent_mismatches"],
+        observed=changed["observed"],
+    )
     receipts = {
         task: fingerprint for task, _, fingerprint in prefix_receipts(prefixes)
     }

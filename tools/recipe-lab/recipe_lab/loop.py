@@ -572,6 +572,16 @@ def build_parser(*, prog=None):
     capture.add_argument("--expect-config-sha256", required=True)
     capture.add_argument("--expect-decision-model")
     capture.add_argument("--config", type=Path)
+    capture.add_argument(
+        "--measurement",
+        help="measurement record the packet must cover (harness replay IDs)",
+    )
+    capture.add_argument(
+        "--min-replay-coverage",
+        type=float,
+        default=0.95,
+        help="minimum fraction of the measurement's requests the packet must hold",
+    )
     decide = subs.add_parser(
         "decide", help="select the next edit class with PUCT (suggestion only)"
     )
@@ -741,6 +751,8 @@ def main(argv=None, *, prog=None):
                     signal_evidence=args.signal_evidence,
                     headroom=args.headroom,
                 )
+                if args.signal_evidence is not None:
+                    tree_module.require_sufficient_evidence(tree)
                 selected = memory_module.selective(tree)
                 result["memory"] = selected
                 extra = search_cases(
@@ -766,6 +778,8 @@ def main(argv=None, *, prog=None):
                 edit_spaces=args.edit_space,
                 legacy=args.legacy_comparisons,
             )
+            if args.signal_evidence is not None:
+                tree_module.require_sufficient_evidence(result)
         elif args.cmd == "state":
             from recipe_lab.search import (  # noqa: PLC0415
                 mode_control,
@@ -785,6 +799,8 @@ def main(argv=None, *, prog=None):
                 edit_spaces=args.edit_space,
                 legacy=args.legacy_comparisons,
             )
+            if args.signal_evidence is not None:
+                tree_module.require_sufficient_evidence(tree)
             result = search_state.build(tree, headroom=args.headroom)
             result["mode"] = mode_control.diagnose(
                 result, mode_control.previous_from_tree(tree)
@@ -809,6 +825,8 @@ def main(argv=None, *, prog=None):
                 edit_spaces=args.edit_space,
                 legacy=args.legacy_comparisons,
             )
+            if args.signal_evidence is not None:
+                tree_module.require_sufficient_evidence(tree)
             state = search_state.build(tree, headroom=args.headroom)
             mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
             result = {
