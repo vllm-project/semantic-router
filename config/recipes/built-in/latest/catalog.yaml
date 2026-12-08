@@ -1482,7 +1482,8 @@ providers:
     monochrome: true
     featured: true
   conformance:
-    status: unverified
+    status: live_verified
+    verified_at: '2026-12-02'
 - id: longcat
   display_name: LongCat
   description: LongCat models from Meituan through the LongCat API Platform.
