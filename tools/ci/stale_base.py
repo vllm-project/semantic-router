@@ -26,8 +26,12 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import deque
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from core_test_selection import COMPILED_SUFFIXES
 
 GATE_CHECK = "PR Gate"
 # The Gate check's external_id is semantic-router-ci:<pr>:<run id>:<attempt>.
@@ -91,6 +95,125 @@ def unit_of(path: str) -> str:
     if path.endswith(".go") and "/" in path:
         return path.rsplit("/", 1)[0] + "/"
     return path
+
+
+def _directory_unit(path: str) -> str:
+    return f"{PurePosixPath(path).parent.as_posix()}/"
+
+
+@dataclass(frozen=True)
+class GoGraph:
+    """Router packages and the packages that import them, from go list on main.
+
+    A package is named by its unit (see unit_of): its repo-relative directory
+    with a trailing slash. Imports from outside the module are left out.
+    """
+
+    packages: frozenset[str]
+    # package -> packages whose non-test code imports it
+    importers: Mapping[str, frozenset[str]]
+    # package -> packages whose tests (internal or external) import it
+    test_importers: Mapping[str, frozenset[str]]
+    # repo-relative files compiled into a non-test package through go:embed
+    embedded: frozenset[str]
+
+    @classmethod
+    def from_records(cls, root: Path, records: Iterable[dict]) -> GoGraph:
+        """Build the graph from go list -json records.
+
+        Raises KeyError for a record without ImportPath or Dir, and ValueError
+        for a package directory outside root.
+        """
+        records = list(records)
+        units = {
+            record["ImportPath"]: Path(record["Dir"]).relative_to(root).as_posix() + "/"
+            for record in records
+        }
+        importers: dict[str, set[str]] = {}
+        test_importers: dict[str, set[str]] = {}
+        embedded: set[str] = set()
+        for record in records:
+            unit = units[record["ImportPath"]]
+            for field, edges in (
+                ("Imports", importers),
+                ("TestImports", test_importers),
+                ("XTestImports", test_importers),
+            ):
+                for dependency in record.get(field) or ():
+                    target = units.get(dependency)
+                    # An external test package imports its own package.
+                    if target is not None and target != unit:
+                        edges.setdefault(target, set()).add(unit)
+            embedded.update(f"{unit}{name}" for name in record.get("EmbedFiles") or ())
+        return cls(
+            packages=frozenset(units.values()),
+            importers={k: frozenset(v) for k, v in importers.items()},
+            test_importers={k: frozenset(v) for k, v in test_importers.items()},
+            embedded=frozenset(embedded),
+        )
+
+    def package_of(self, path: str) -> str | None:
+        """Return the package a changed file belongs to, or None.
+
+        A Go file belongs only to its own directory, so a file of a deleted
+        package is not pinned on a parent package. Any other file, and a Go
+        file under testdata (which the toolchain ignores), belongs to the
+        nearest package directory above it.
+        """
+        if path.endswith(".go") and "testdata" not in PurePosixPath(path).parts:
+            unit = _directory_unit(path)
+            return unit if unit in self.packages else None
+        directory = PurePosixPath(path).parent
+        while directory.as_posix() != ".":
+            unit = f"{directory.as_posix()}/"
+            if unit in self.packages:
+                return unit
+            directory = directory.parent
+        return None
+
+    def spreads(self, path: str) -> bool:
+        """Whether a change to this file reaches the packages that import its own.
+
+        True for a file built into a non-test package: an embedded file, or a
+        non-test Go, assembly, C or syso file directly in a package directory.
+        Matching by suffix rather than go list's per-platform file lists keeps
+        a file built only for another platform, such as *_arm64.s, in scope.
+        A *_test.go file, a test-only embed and testdata never reach importers.
+        """
+        if path in self.embedded:
+            return True
+        if path.endswith("_test.go") or "testdata" in PurePosixPath(path).parts:
+            return False
+        return (
+            path.endswith(COMPILED_SUFFIXES) and _directory_unit(path) in self.packages
+        )
+
+    def dependents(self, seeds: Iterable[str]) -> dict[str, str]:
+        """Map every package a change to seeds can affect to the seed reaching it.
+
+        Each seed maps to itself. The import closure is walked first, to a
+        fixed point; only then does each package in it add the packages whose
+        tests import it, one step and no further. A package's tests importing
+        D do not put D into what that package's own importers build. Walking
+        both kinds of edge with one visited set could reach a package through
+        a test edge first and never expand its importers, which would miss a
+        real dependency.
+        """
+        reached: dict[str, str] = {}
+        queue: deque[str] = deque()
+        for seed in sorted(set(seeds)):
+            reached[seed] = seed
+            queue.append(seed)
+        while queue:
+            package = queue.popleft()
+            for importer in sorted(self.importers.get(package, ())):
+                if importer not in reached:
+                    reached[importer] = reached[package]
+                    queue.append(importer)
+        for package in tuple(reached):
+            for tester in sorted(self.test_importers.get(package, ())):
+                reached.setdefault(tester, reached[package])
+        return reached
 
 
 def evaluate(

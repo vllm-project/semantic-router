@@ -373,7 +373,8 @@ def decode_graph(raw: str) -> list[dict]:
     return records
 
 
-def load_graph(root: Path, env: dict[str, str]) -> list[dict]:
+def load_graph(root: Path, env: dict[str, str], *, timeout: float = 120) -> list[dict]:
+    """Read the Router module's package graph; timeout bounds module downloads."""
     return decode_graph(
         subprocess.check_output(
             ["go", "list", "-mod=readonly", "-buildvcs=false", "-json", "./..."],
@@ -381,7 +382,7 @@ def load_graph(root: Path, env: dict[str, str]) -> list[dict]:
             env=env,
             text=True,
             stderr=subprocess.PIPE,
-            timeout=120,
+            timeout=timeout,
         )
     )
 

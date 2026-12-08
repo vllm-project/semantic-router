@@ -56,6 +56,222 @@ class UnitOfTests(unittest.TestCase):
         self.assertEqual(stale_base.unit_of("main.go"), "main.go")
 
 
+REPO = Path("/repo")
+MODULE = "example/router"
+
+
+def record(name: str, **fields) -> dict:
+    """A go list -json record for the Router package at src/semantic-router/<name>."""
+    return {
+        "ImportPath": f"{MODULE}/{name}",
+        "Dir": str(REPO / "src/semantic-router" / name),
+        **fields,
+    }
+
+
+def imports(*names: str) -> list[str]:
+    return [f"{MODULE}/{name}" for name in names]
+
+
+def unit(name: str) -> str:
+    return f"src/semantic-router/{name}/"
+
+
+def graph(*records: dict) -> stale_base.GoGraph:
+    return stale_base.GoGraph.from_records(REPO, records)
+
+
+class GoGraphRecordTests(unittest.TestCase):
+    def test_packages_are_named_by_their_unit(self) -> None:
+        built = graph(record("pkg/config"), record("cmd"))
+        self.assertEqual(built.packages, {unit("pkg/config"), unit("cmd")})
+        self.assertEqual(
+            stale_base.unit_of("src/semantic-router/pkg/config/a.go"),
+            unit("pkg/config"),
+        )
+
+    def test_imports_and_test_imports_are_kept_apart(self) -> None:
+        built = graph(
+            record("pkg/d"),
+            record("pkg/a", Imports=imports("pkg/d")),
+            record("pkg/t", TestImports=imports("pkg/d")),
+            record("pkg/x", XTestImports=imports("pkg/d")),
+        )
+        self.assertEqual(built.importers, {unit("pkg/d"): {unit("pkg/a")}})
+        self.assertEqual(
+            built.test_importers, {unit("pkg/d"): {unit("pkg/t"), unit("pkg/x")}}
+        )
+
+    def test_imports_from_outside_the_module_are_dropped(self) -> None:
+        built = graph(record("pkg/a", Imports=["fmt", "github.com/other/lib"]))
+        self.assertEqual(built.importers, {})
+
+    def test_an_external_test_importing_its_own_package_is_not_an_edge(self) -> None:
+        built = graph(record("pkg/a", XTestImports=imports("pkg/a")))
+        self.assertEqual(built.test_importers, {})
+
+    def test_embedded_files_are_repo_relative_and_test_embeds_are_left_out(
+        self,
+    ) -> None:
+        built = graph(
+            record(
+                "pkg/config",
+                EmbedFiles=["catalog.json", "schemas/a.json"],
+                TestEmbedFiles=["testdata/golden.json"],
+            )
+        )
+        self.assertEqual(
+            built.embedded,
+            {
+                "src/semantic-router/pkg/config/catalog.json",
+                "src/semantic-router/pkg/config/schemas/a.json",
+            },
+        )
+
+    def test_a_malformed_record_raises(self) -> None:
+        with self.assertRaises(KeyError):
+            graph({"Dir": str(REPO / "src/semantic-router/pkg/a")})
+        with self.assertRaises(ValueError):
+            stale_base.GoGraph.from_records(
+                REPO, [{"ImportPath": "x", "Dir": str(Path("/elsewhere/pkg"))}]
+            )
+
+
+class GoGraphOwnershipTests(unittest.TestCase):
+    built = graph(
+        record("pkg/config", EmbedFiles=["catalog.json"]),
+        record("pkg/embedding/vecmath"),
+    )
+
+    def test_a_go_file_belongs_to_its_own_package(self) -> None:
+        for path in (
+            "src/semantic-router/pkg/config/a.go",
+            "src/semantic-router/pkg/config/a_test.go",
+        ):
+            self.assertEqual(self.built.package_of(path), unit("pkg/config"), path)
+
+    def test_a_go_file_outside_any_package_belongs_to_none(self) -> None:
+        # A deleted package's file is not pinned on the package above it.
+        self.assertIsNone(
+            self.built.package_of("src/semantic-router/pkg/config/gone/a.go")
+        )
+
+    def test_other_files_and_testdata_belong_to_the_package_above_them(
+        self,
+    ) -> None:
+        for path in (
+            "src/semantic-router/pkg/config/catalog.json",
+            "src/semantic-router/pkg/config/testdata/x.yaml",
+            "src/semantic-router/pkg/config/testdata/deep/fixture.go",
+            "src/semantic-router/pkg/embedding/vecmath/vecmath_arm64.s",
+        ):
+            self.assertIsNotNone(self.built.package_of(path), path)
+        self.assertEqual(
+            self.built.package_of("src/semantic-router/pkg/config/testdata/x.yaml"),
+            unit("pkg/config"),
+        )
+
+    def test_a_file_outside_every_package_belongs_to_none(self) -> None:
+        for path in ("website/docs/a.md", "src/semantic-router/go.mod", "README.md"):
+            self.assertIsNone(self.built.package_of(path), path)
+
+    def test_files_built_into_the_package_spread(self) -> None:
+        for path in (
+            "src/semantic-router/pkg/config/a.go",
+            "src/semantic-router/pkg/config/catalog.json",
+            # Built only on arm64; go list on amd64 does not list it.
+            "src/semantic-router/pkg/embedding/vecmath/vecmath_arm64.s",
+            "src/semantic-router/pkg/embedding/vecmath/helper.c",
+        ):
+            self.assertTrue(self.built.spreads(path), path)
+
+    def test_files_only_tests_or_nothing_build_do_not_spread(self) -> None:
+        for path in (
+            "src/semantic-router/pkg/config/a_test.go",
+            "src/semantic-router/pkg/config/testdata/x.yaml",
+            "src/semantic-router/pkg/config/testdata/stub.s",
+            "src/semantic-router/pkg/config/README.md",
+            "src/semantic-router/pkg/config/gone/a.go",
+            "website/docs/a.go",
+        ):
+            self.assertFalse(self.built.spreads(path), path)
+
+
+class GoGraphDependentsTests(unittest.TestCase):
+    def test_the_import_closure_is_transitive_and_names_the_seed(self) -> None:
+        built = graph(
+            record("pkg/d"),
+            record("pkg/c", Imports=imports("pkg/d")),
+            record("pkg/b", Imports=imports("pkg/c")),
+            record("pkg/unrelated"),
+        )
+        self.assertEqual(
+            built.dependents([unit("pkg/d")]),
+            {
+                unit("pkg/d"): unit("pkg/d"),
+                unit("pkg/c"): unit("pkg/d"),
+                unit("pkg/b"): unit("pkg/d"),
+            },
+        )
+
+    def test_a_test_edge_is_followed_one_step_only(self) -> None:
+        built = graph(
+            record("pkg/d"),
+            record("pkg/a", TestImports=imports("pkg/d")),
+            record("pkg/b", Imports=imports("pkg/a")),
+        )
+        reached = built.dependents([unit("pkg/d")])
+        self.assertIn(unit("pkg/a"), reached)
+        self.assertNotIn(unit("pkg/b"), reached)
+
+    def test_a_package_reached_by_a_test_edge_still_spreads_through_its_imports(
+        self,
+    ) -> None:
+        # pkg/a reaches pkg/d through its tests and through pkg/c. Visiting the
+        # test edge first must not stop pkg/a's importers being walked.
+        built = graph(
+            record("pkg/d"),
+            record("pkg/a", TestImports=imports("pkg/d"), Imports=imports("pkg/c")),
+            record("pkg/c", Imports=imports("pkg/d")),
+            record("pkg/b", Imports=imports("pkg/a")),
+        )
+        reached = built.dependents([unit("pkg/d")])
+        self.assertEqual(reached[unit("pkg/b")], unit("pkg/d"))
+
+    def test_test_importers_of_every_package_in_the_closure_are_added(self) -> None:
+        built = graph(
+            record("pkg/d"),
+            record("pkg/c", Imports=imports("pkg/d")),
+            record("pkg/t", XTestImports=imports("pkg/c")),
+        )
+        self.assertEqual(
+            built.dependents([unit("pkg/d")])[unit("pkg/t")], unit("pkg/d")
+        )
+
+    def test_an_import_cycle_terminates(self) -> None:
+        built = graph(
+            record("pkg/a", Imports=imports("pkg/b")),
+            record("pkg/b", Imports=imports("pkg/a")),
+        )
+        self.assertEqual(
+            set(built.dependents([unit("pkg/a")])), {unit("pkg/a"), unit("pkg/b")}
+        )
+
+    def test_the_result_does_not_depend_on_seed_or_record_order(self) -> None:
+        records = [
+            record("pkg/x"),
+            record("pkg/y"),
+            record("pkg/top", Imports=imports("pkg/x", "pkg/y")),
+        ]
+        forward = graph(*records).dependents([unit("pkg/x"), unit("pkg/y")])
+        backward = graph(*reversed(records)).dependents([unit("pkg/y"), unit("pkg/x")])
+        self.assertEqual(forward, backward)
+        self.assertEqual(forward[unit("pkg/top")], unit("pkg/x"))
+
+    def test_no_seed_reaches_nothing(self) -> None:
+        self.assertEqual(graph(record("pkg/a")).dependents([]), {})
+
+
 class EvaluateTests(unittest.TestCase):
     def test_no_gate_base_is_pending(self) -> None:
         verdict = stale_base.evaluate(
