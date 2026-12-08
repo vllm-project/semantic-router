@@ -15,6 +15,7 @@ import (
 
 func init() {
 	pkgtestcases.Register("non-success-response-headers", pkgtestcases.TestCase{
+		Priority:    pkgtestcases.P0,
 		Description: "A non-success response keeps the response-header contract: an upstream error carries the keystone pair and the recorded routing facts on every protocol, and a request refused before routing carries the error keystones, no routing fact, and no dispatch (issue #3182)",
 		Tags:        []string{"kubernetes", "routing", "headers", "errors"},
 		Fn:          testNonSuccessResponseHeaders,
