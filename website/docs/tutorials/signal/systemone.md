@@ -262,8 +262,10 @@ recipes:
   the configuration is refused with `input_modality_unsupported`. No
   deployment reads audio yet, so `input.audio` is always refused.
   Images are read as inline PNG, JPEG or WebP data URLs. Any other image,
-  such as a remote URL or a GIF, is left out: a `coverage: full` rule
-  resolves it as `on_unscanned` says (see
+  such as a remote URL or a GIF, is left out, and so is an image older than
+  the newest ones a deployment reads when its card limits the images of a
+  request (`limits.max_images`): a `coverage: full` rule resolves a left-out
+  image as `on_unscanned` says (see
   [Read the whole input](#read-the-whole-input)), and any other rule reads
   the images it can. The Router never fetches the image, and the backend
   gets the request as sent.
@@ -340,8 +342,9 @@ or the input exceeds the model's length), `on_unscanned` decides what the
 rule reports: `match`, `no_match`, or `unknown` (default), which leaves the
 decision's failure policy to decide. A tool result the Router cannot read as
 text, such as an image or an unsupported block, is unread input of a rule that
-reads `input.tool_results`, and an image no decision model decodes is unread
-input of a rule that reads `input.image`. `on_unscanned` decides both the same
+reads `input.tool_results`, and an image no decision model decodes, or one
+older than the newest its deployment reads, is unread input of a rule that
+reads `input.image`. `on_unscanned` decides both the same
 way:
 
 ```yaml
