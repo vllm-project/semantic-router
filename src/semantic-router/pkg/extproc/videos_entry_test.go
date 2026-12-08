@@ -50,6 +50,23 @@ func videosDispatchTestRouter() *OpenAIRouter {
 	return router
 }
 
+// A client id is one path segment upstream: a dot segment or an encoded
+// separator would leave /v1/videos and reach another resource with the
+// model's provider credential.
+func TestVideosObjectPathRefusesToLeaveTheCollection(t *testing.T) {
+	for _, path := range []string{
+		"/v1/videos/route:..", "/v1/videos/route:.", "/v1/videos/route:%2e%2e",
+		"/v1/videos/route:%2e%2e%2fcontent", "/v1/videos/route:%2Fmodels", "/v1/videos/route:%2F..%2Fmodels",
+	} {
+		if _, _, ok := parseVideosObjectPath(path); ok {
+			t.Fatalf("%s was accepted as a video object path", path)
+		}
+	}
+	if _, _, ok := parseVideosObjectPath("/v1/videos/route:job-1"); !ok {
+		t.Fatal("an ordinary video id was refused")
+	}
+}
+
 func TestVideosObjectHeadersSetRouteModelAndProviderPath(t *testing.T) {
 	ctx := &RequestContext{Headers: map[string]string{}}
 	response, err := videosDispatchTestRouter().handleRequestHeaders(newRequestHeaders("GET", "/v1/videos/video-route:provider:part"), ctx)

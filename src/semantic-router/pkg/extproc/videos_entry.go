@@ -49,7 +49,22 @@ func parseVideosObjectPath(path string) (id string, content, ok bool) {
 	if err != nil || decoded == "" {
 		return "", false, false
 	}
+	// The provider id becomes one upstream path segment: a separator or a dot
+	// segment would walk out of the collection onto another resource.
+	providerID := decoded
+	if _, split, ok := splitVideoID(decoded); ok {
+		providerID = split
+	}
+	if !singleVideoPathSegment(providerID) {
+		return "", false, false
+	}
 	return decoded, content, true
+}
+
+// singleVideoPathSegment reports whether id can be the one upstream path
+// segment it becomes.
+func singleVideoPathSegment(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.Contains(id, "/")
 }
 
 func isVideosPath(path string) bool {
