@@ -20,9 +20,10 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 )
 
-// In the default mode, preview keeps the candidates live routing keeps for
-// the same request: an output limit that puts only the estimate above a
-// window neither empties the decision nor changes its primary.
+// In the default mode, preview answers what live routing does for the same
+// request: its window filter on the input, then final admission, which
+// reserves the output limit in the chosen model's window and moves to the
+// next candidate, or refuses the request, when the input does not fit beside it.
 func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -33,12 +34,13 @@ func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 		want      string
 	}{
 		{"single candidate, small output limit", []string{"large"}, "What is 2 + 2?", false, 64, "large"},
-		{"single candidate, output limit near the window", []string{"large"}, "What is 2 + 2?", false, 32_764, "large"},
+		{"single candidate, output limit near the window", []string{"large"}, "What is 2 + 2?", false, 32_764, ""},
 		{"two candidates, small output limit", []string{"small", "large"}, "Hi!", false, 64, "small"},
-		{"two candidates, output limit near the smaller window", []string{"small", "large"}, "Hi!", false, 2_044, "small"},
-		// Media leaves no count, so the input estimate decides: it fits the
-		// smaller window, and only the output limit would put it above.
+		{"two candidates, output limit near the smaller window", []string{"small", "large"}, "Hi!", false, 2_044, "large"},
+		// Media leaves no count, so the input estimate decides the filter, and
+		// final admission refuses a window only when the output limit fills it.
 		{"uncounted media, the estimate decides", []string{"medium", "huge"}, strings.Repeat("describe ", 3_400), true, 2_000, "medium"},
+		{"uncounted media, output limit fills the smaller window", []string{"medium", "huge"}, "Describe it.", true, 16_384, "huge"},
 		{"input beyond every window", []string{"small"}, strings.Repeat("describe ", 5_000), false, 64, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -98,13 +100,13 @@ func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 			require.NoError(t, err)
 
 			if test.want == "" {
-				require.NotNil(t, immediate, "a request beyond every window must be refused")
+				require.NotNil(t, immediate, "live routing must refuse the request")
 				require.Contains(t, string(immediate.Body), "context_length_exceeded")
 				require.Equal(t, services.EvalSelectionUnavailable, preview.SelectionStatus)
 				return
 			}
 			require.Nil(t, immediate, "live routing must serve the request")
-			require.Equal(t, test.want, ctx.VSRSelectedModel)
+			require.Equal(t, test.want, ctx.VSRSelectedModel, "live routing's model")
 			require.Equal(t, services.EvalSelectionSelected, preview.SelectionStatus, preview.SelectionReason)
 			require.Equal(t, test.want, preview.SelectedModel)
 		})

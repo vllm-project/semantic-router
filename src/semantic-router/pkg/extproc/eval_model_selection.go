@@ -122,6 +122,7 @@ func (r *OpenAIRouter) evalStrictEligibleModelRefs(input *services.EvalModelSele
 const (
 	evalAlgorithmModelExceedsContext = "an explicitly configured algorithm model cannot satisfy the request context"
 	evalNoContextEligibleModel       = "no decision model can satisfy the request context"
+	evalFinalAdmissionRefused        = "no decision model's window holds the request beside its output limit"
 )
 
 // evalContextEligibleModelRefs applies the routing window filter to an eval
@@ -143,8 +144,42 @@ func (r *OpenAIRouter) evalContextEligibleModelRefs(input *services.EvalModelSel
 	if err != nil {
 		return nil, 0, evalNoContextEligibleModel
 	}
+	if eligible, err = r.evalFinalAdmission(ctx, eligible); err != nil {
+		return nil, 0, err.Error()
+	}
+	if len(eligible) == 0 {
+		return nil, 0, evalFinalAdmissionRefused
+	}
 	input.ContextTokenCount, input.ContextReserveTokens = ctx.VSRContextTokenCount, ctx.VSRContextReserveTokens
 	return eligible, len(decision.ModelRefs) - len(eligible), ""
+}
+
+// evalFinalAdmission keeps the candidates live routing's final admission
+// accepts (admitFinalRequest): their windows hold the input beside the output
+// reserve. Live routing compresses a request, or renders its automatic output
+// limit, before that check; Preview runs neither, so those keep every candidate.
+func (r *OpenAIRouter) evalFinalAdmission(ctx *RequestContext, refs []config.ModelRef) ([]config.ModelRef, error) {
+	request := ctx.SemanticRequest
+	if request.Sampling.AutomaticOutput || contextOverflowConfig(r.Config, ctx) != nil {
+		return refs, nil
+	}
+	admitted := make([]config.ModelRef, 0, len(refs))
+	for _, ref := range refs {
+		window := r.contextWindowSize(ref.Model)
+		if window <= 0 {
+			admitted = append(admitted, ref)
+			continue
+		}
+		_, err := r.admitFinalRequest(dispatchAdmission{Model: ref.Model, ContextWindow: window}, request, ctx)
+		if isDispatchBudgetError(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		admitted = append(admitted, ref)
+	}
+	return admitted, nil
 }
 
 // evalEstimatedContextEligibleModelRefs is the window filter, its reserve
