@@ -19,7 +19,7 @@ func TestAskFallsBackWhenBatchEndpointMissing(t *testing.T) {
 	exchange := Exchange{
 		Codec:         VLLMSR50Codec{},
 		BatchDisabled: &batchDisabled,
-		Observer: Observer{BatchUnavailable: func() { unavailableCalls.Add(1) }},
+		Observer:      Observer{BatchUnavailable: func() { unavailableCalls.Add(1) }},
 		Send: func(_ context.Context, call WireCall, body []byte) (WireReply, error) {
 			if call.Batch || strings.Contains(string(body), `"requests"`) {
 				batchCalls.Add(1)
