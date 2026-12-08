@@ -9,7 +9,7 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 	if r == nil || ctx == nil || ctx.SemanticResponse == nil {
 		return invalidResponseTerminalUsage("authoritative_usage_missing")
 	}
-	usage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
+	usage := withAudioArtifact(responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage), ctx.SemanticResponse)
 	if ctx.LooperStreamingActive && !usage.invalid {
 		usage.promptTokens += int(ctx.LooperIntermediateUsage.PromptTokens)
 		usage.completionTokens += int(ctx.LooperIntermediateUsage.CompletionTokens)

@@ -3,12 +3,18 @@ package protocolcodec
 import (
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 func decodeChatAudioOutputOptions(raw json.RawMessage, audio *chatAudioRequestWire, stream bool) (*llmprotocol.AudioOutputOptions, error) {
 	var modalities []string
+	if trimmed := strings.TrimSpace(string(raw)); trimmed == "null" {
+		// An unset optional array serialized as null is absent, not an empty
+		// request.
+		raw = nil
+	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &modalities); err != nil {
 			return nil, invalidChatModalities(err)

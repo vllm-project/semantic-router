@@ -841,8 +841,11 @@ func validateMediaBounds(content Content, limits Limits) error {
 		if limits.MediaDataBytes > 0 && len(audio.Data) > limits.MediaDataBytes {
 			return NewError(ErrorInvalidRequest, "media_data_limit", "inline media exceeds the configured limit", nil)
 		}
-		// ID is a reference; the transcript is answer text and stays bounded by
-		// the body limit rather than the media-reference limit.
+		// ID is a reference, so the media-reference limit bounds it; the
+		// transcript is answer text, so the text limit does.
+		if limits.TextBytes > 0 && len(audio.Transcript) > limits.TextBytes {
+			return NewError(ErrorInvalidRequest, "text_limit", "audio transcript exceeds the configured limit", nil)
+		}
 		if limits.MediaReferenceBytes > 0 && len(audio.ID) > limits.MediaReferenceBytes {
 			return NewError(ErrorInvalidRequest, "media_reference_limit", "media reference exceeds the configured limit", nil)
 		}

@@ -48,6 +48,19 @@ func TestChatAudioUsesNeutralMIMEAndPreservesWireFormat(t *testing.T) {
 	}
 }
 
+// An unset optional array serialized as null asks for nothing, not for an
+// empty output.
+func TestChatAudioOutputNullModalitiesIsAbsent(t *testing.T) {
+	request, _, _, err := NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, []byte(
+		`{"model":"m","messages":[{"role":"user","content":"hi"}],"modalities":null}`))
+	if err != nil {
+		t.Fatalf("null modalities was refused: %v", err)
+	}
+	if request.AudioOutput != nil {
+		t.Fatalf("null modalities asked for audio: %+v", request.AudioOutput)
+	}
+}
+
 func TestChatAudioOutputRequest(t *testing.T) {
 	engine := NewBuiltinEngine()
 	tests := []struct {

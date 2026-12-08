@@ -36,4 +36,16 @@ func TestAudioOutputTokensLeaveTheCostUnpriced(t *testing.T) {
 	plain := responseUsageFromSemanticUsage(decoded.Usage)
 	require.Equal(t, 0, plain.completionAudioTokens)
 	require.True(t, responseUsagePricable(plain))
+
+	// A backend that returns the artifact without an audio token count still
+	// has audio tokens inside the completion total.
+	withArtifact := withAudioArtifact(plain, &llmprotocol.Response{Output: []llmprotocol.OutputItem{{
+		Role: llmprotocol.RoleAssistant,
+		Content: []llmprotocol.Content{{
+			Kind:           llmprotocol.ContentAudio,
+			GeneratedAudio: &llmprotocol.GeneratedAudio{ID: "audio_1", Data: "UklGRg=="},
+		}},
+	}}})
+	require.False(t, responseUsagePricable(withArtifact))
+	require.True(t, responseUsageHasPricableBreakdown(withArtifact), "the tokens are still counted")
 }

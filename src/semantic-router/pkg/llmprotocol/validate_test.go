@@ -636,6 +636,11 @@ func TestGeneratedAudioTranscriptIsNotAMediaReference(t *testing.T) {
 	if err := ValidateResponse(response, limits); err == nil {
 		t.Fatal("oversized audio id was accepted")
 	}
+	response.Output[0].Content[0].GeneratedAudio.ID = "audio_1"
+	response.Output[0].Content[0].GeneratedAudio.Transcript = strings.Repeat("t", limits.TextBytes+1)
+	if err := ValidateResponse(response, limits); err == nil {
+		t.Fatal("a transcript over the text limit was accepted")
+	}
 }
 
 // Claude Code 2.1.323 describes its Artifact tool in 22,096 bytes; a request
