@@ -66,6 +66,7 @@ type InputModalityFacts struct {
 	ImageContentCount int
 	AudioContentCount int
 	VideoContentCount int
+	FileContentCount  int
 }
 
 func (c *Classifier) evaluateMetadataSignal(

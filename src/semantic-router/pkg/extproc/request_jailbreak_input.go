@@ -23,6 +23,9 @@ func extractJailbreakInput(request *llmprotocol.Request) *classification.Jailbre
 	input := &classification.JailbreakInput{}
 	currentStart := currentTurnStart(request.Messages)
 	trailingStart := currentStepStart(request.Messages, currentStart)
+	if request.Trusted.SourceFormat == llmprotocol.OpenAIResponsesV1 {
+		trailingStart = responsesRunStart(request.Messages, currentStart, trailingStart)
+	}
 	for index, message := range request.Messages {
 		switch {
 		case index < currentStart:
@@ -52,6 +55,35 @@ func currentStepStart(messages []llmprotocol.Message, start int) int {
 		}
 	}
 	return start
+}
+
+// responsesRunStart widens the trailing step for Responses input. Parallel
+// calls arrive as separate function_call items, and a client may replay each
+// result right after its call, so a call and the result of the call before it
+// cannot be told apart from two sequential steps. A run of function_call and
+// function_call_output items with no reasoning or message item between them is
+// therefore one step. Chat Completions and Messages put parallel calls in one
+// assistant message and keep the narrower split.
+func responsesRunStart(messages []llmprotocol.Message, start, trailingStart int) int {
+	for trailingStart > start && isResponsesToolItem(messages[trailingStart-1]) {
+		trailingStart--
+	}
+	return trailingStart
+}
+
+// isResponsesToolItem reports whether a decoded Responses item is a
+// function_call (an assistant message of only tool calls) or a
+// function_call_output (a tool message).
+func isResponsesToolItem(message llmprotocol.Message) bool {
+	switch message.Role {
+	case llmprotocol.RoleTool:
+		return true
+	case llmprotocol.RoleAssistant:
+		return isToolCallContinuation(message) && !slices.ContainsFunc(message.Content, func(content llmprotocol.Content) bool {
+			return content.Kind != llmprotocol.ContentToolCall
+		})
+	}
+	return false
 }
 
 // cycleStepContents splits one message of an earlier step of the current tool

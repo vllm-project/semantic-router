@@ -209,10 +209,17 @@ func TestConversationStartIsTakenOnceFromTheClientRequest(t *testing.T) {
 	}
 	responses := &RequestContext{
 		SemanticRequest:     ctx.SemanticRequest,
-		ResponseObjectState: &ResponseObjectState{SessionTrackingID: "respapi:lineage:resp_root"},
+		ResponseObjectState: &ResponseObjectState{SessionTrackingID: "respapi:lineage:resp_root", PreviousResponseID: "resp_root"},
 	}
 	if got := responses.conversationStart(); got != "" {
 		t.Fatalf("a Responses request got a conversation start %q; its lineage identifies it", got)
+	}
+	stateless := &RequestContext{
+		SemanticRequest:     ctx.SemanticRequest,
+		ResponseObjectState: &ResponseObjectState{SessionTrackingID: "respapi:standalone:resp_new"},
+	}
+	if got := stateless.conversationStart(); got == "" {
+		t.Fatal("a Responses request that carries its whole conversation got no conversation start")
 	}
 }
 

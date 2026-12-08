@@ -5,6 +5,7 @@ package llmprotocol
 
 import (
 	"encoding/json"
+	"math"
 	"time"
 )
 
@@ -442,6 +443,21 @@ type Usage struct {
 	InputTotal        TokenCount
 	OutputTotal       TokenCount
 	Total             TokenCount
+	// BilledCost is what the provider charged for the call, as a gateway that
+	// bills per call reports it beside the token counts, in the currency it
+	// bills in. It is never derived from the token counts; nil when none was
+	// reported.
+	BilledCost *float64
+}
+
+// ProviderBilledCost reads a provider's reported charge for a call. A
+// negative or non-finite amount is no charge the Router can use.
+func ProviderBilledCost(amount *float64) *float64 {
+	if amount == nil || *amount < 0 || math.IsNaN(*amount) || math.IsInf(*amount, 0) {
+		return nil
+	}
+	value := *amount
+	return &value
 }
 
 type UsageState string

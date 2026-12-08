@@ -7,19 +7,23 @@ import (
 )
 
 // declarableUnsupported are the capabilities a model may list in
-// unsupported_capabilities: the sampling controls the Router then leaves out,
-// and the developer role, whose messages it then sends as system messages.
-var declarableUnsupported = []Capability{
-	CapabilitySamplingMinP,
-	CapabilitySamplingLogitBias,
-	CapabilityDeveloperRole,
+// unsupported_capabilities: the optional sampling controls the Router then
+// leaves out, and the developer role, whose messages it then sends as system
+// messages.
+func declarableUnsupported() []Capability {
+	capabilities := make([]Capability, 0, len(optionalSamplingControls)+1)
+	for _, control := range optionalSamplingControls {
+		capabilities = append(capabilities, control.capability)
+	}
+	return append(capabilities, CapabilityDeveloperRole)
 }
 
 // UnsupportedCapabilityNames lists the capabilities a model may declare it
 // lacks.
 func UnsupportedCapabilityNames() []string {
-	names := make([]string, 0, len(declarableUnsupported))
-	for _, capability := range declarableUnsupported {
+	declarable := declarableUnsupported()
+	names := make([]string, 0, len(declarable))
+	for _, capability := range declarable {
 		names = append(names, Capabilities(capability).Names()...)
 	}
 	return names

@@ -651,6 +651,9 @@ func validateDecisionMultiFactorAlgorithm(decisionName string, cfg *MultiFactorS
 		return fmt.Errorf("decision '%s': algorithm.type=multi_factor requires algorithm.multi_factor configuration", decisionName)
 	}
 	path := fmt.Sprintf("decision '%s', algorithm.multi_factor", decisionName)
+	if err := validateRuntimeMetrics(cfg.RuntimeMetrics, path+".runtime_metrics"); err != nil {
+		return err
+	}
 	if cfg.ExpectedOutputTokens != nil && *cfg.ExpectedOutputTokens <= 0 {
 		return fmt.Errorf("%s.expected_output_tokens must be positive", path)
 	}
@@ -801,10 +804,14 @@ func validateMultiFactorWeights(weights *MultiFactorWeightsConfig, path string) 
 		return nil
 	}
 	for name, value := range map[string]float64{
-		"quality": weights.Quality,
-		"latency": weights.Latency,
-		"cost":    weights.Cost,
-		"load":    weights.Load,
+		"quality":        weights.Quality,
+		"latency":        weights.Latency,
+		"cost":           weights.Cost,
+		"load":           weights.Load,
+		"kv_pressure":    weights.KVPressure,
+		"headroom":       weights.Headroom,
+		"queue":          weights.Queue,
+		"cache_affinity": weights.CacheAffinity,
 	} {
 		if value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
 			return fmt.Errorf("%s.%s must be finite and non-negative", path, name)

@@ -43,6 +43,10 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	}
 
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
+	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
+		return r.applyToolTurnHold(hold, originalModel, signalInput, history.currentUserMessage, ctx)
+	}
+	candidates = r.applicableDecisions(ctx, candidates, signalInput.conversationFacts)
 	signals, authzErr := r.evaluateSignalsForDecision(originalModel, signalInput, history.nonUserMessages, ctx, candidates)
 	if authzErr != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr
@@ -124,6 +128,11 @@ func (r *OpenAIRouter) modelSelectorForRequest(ctx *RequestContext) *selection.R
 
 func (r *OpenAIRouter) newDecisionMultiFactorSelector(decisionCfg *config.MultiFactorSelectionConfig) selection.Selector {
 	selectorCfg := buildMultiFactorSelectionConfig(decisionCfg)
+	if r != nil && decisionCfg != nil && decisionCfg.RuntimeMetrics != nil {
+		selectorCfg.RuntimeMetrics = r.runtimeMetricsSource(*decisionCfg.RuntimeMetrics)
+		selectorCfg.RuntimeMetricsOnError = decisionCfg.RuntimeMetrics.OnError
+		selectorCfg.RuntimeModelIDs = decisionCfg.RuntimeMetrics.ModelIDs
+	}
 	if r != nil && r.Config != nil && decisionCfg != nil && decisionCfg.Estimates != nil {
 		selectorCfg.Estimates = r.multiFactorEstimates(*decisionCfg.Estimates)
 	}

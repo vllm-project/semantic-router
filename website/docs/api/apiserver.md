@@ -346,6 +346,10 @@ keep the replaced document in the configuration history, write the config
 file with the mode, owner and group it had, and trigger reload;
 an active config still does not prove that upstream model backends are
 healthy. Check `/ready` and send a representative request after a change.
+One mutation runs at a time; another meanwhile answers `409
+DEPLOY_IN_PROGRESS`. A `PUT` or `PATCH` of `/api/v1/config` whose client
+disconnects before the new document is validated, such as a process restarted
+mid-request, changes nothing and releases the lock at once.
 
 For file-backed configuration, the Router uses filesystem notifications when
 available for paths with no symbolic links. If the config file or a parent
