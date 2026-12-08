@@ -106,7 +106,7 @@ export default function AuthBackdrop({ children }: { children: ReactNode }) {
           <ThemeToggle />
         </div>
       </header>
-      <main className="relative z-10 flex flex-1 items-center justify-center px-4 py-8">
+      <main className="relative z-10 flex flex-1 items-start justify-center px-4 pb-8 pt-[clamp(1.5rem,14vh,9rem)]">
         {children}
       </main>
       <footer className="relative z-10 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-6 pb-6 text-xs text-subtle-foreground">
@@ -131,5 +131,29 @@ export default function AuthBackdrop({ children }: { children: ReactNode }) {
         </a>
       </footer>
     </div>
+  )
+}
+
+/** The line under an auth form that switches to its pair, e.g. "New here? Create an account". */
+export function AuthSwitch({
+  prompt,
+  action,
+  onClick,
+}: {
+  prompt: string
+  action: string
+  onClick: () => void
+}) {
+  return (
+    <p className="mt-6 text-center text-[13px] text-muted-foreground">
+      {prompt}{' '}
+      <button
+        type="button"
+        onClick={onClick}
+        className="rounded-sm font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:underline focus-visible:ring-[3px] focus-visible:ring-ring/40"
+      >
+        {action}
+      </button>
+    </p>
   )
 }

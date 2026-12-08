@@ -19,7 +19,7 @@ config:
             weight: 1
   # One recipe per signal, each behind its own entrypoint, so the signals'
   # decisions never compete for priority (#3178) and one deployment serves all
-  # eight cases.
+  # nine cases.
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: structure
@@ -40,6 +40,8 @@ config:
       recipe: fact_check
     - model_names: [vllm-sr/safety]
       recipe: safety
+    - model_names: [vllm-sr/text-state]
+      recipe: text_state
   recipes:
     # From the former structure-routing profile.
     - name: structure
@@ -429,6 +431,47 @@ config:
           modelRefs:
             - model: general-expert
               use_reasoning: false
+    # The previous instruction, the answer the current one replies to and the
+    # current instruction go as one labelled text to a deployment that takes
+    # text states only; an object state would fail the rule.
+    - name: text_state
+      signals:
+        systemone:
+          - name: follow_up
+            deployment: fake-systemone-text
+            question:
+              type: choice
+              instructions: Does the current instruction follow up on the previous instruction?
+              choices:
+                - key: new_task
+                  description: The current instruction starts a new task.
+                - key: follow_up
+                  description: The current instruction continues the previous instruction's task.
+            input:
+              history_turns: 1
+              render: text
+      decisions:
+        - name: follow_up_route
+          description: Route instructions the text state reads as a follow-up.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: systemone
+                name: follow_up
+                label: follow_up
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for new tasks.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
   global:
     router:
       strategy: priority
@@ -441,6 +484,15 @@ config:
         fake-systemone:
           provider: systemone
           endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1/systemone
+          model: e2e/fake-systemone
+          schema: vllm-sr/4.0
+          timeout_ms: 5000
+          capabilities:
+            question_types: [choice, noul, span]
+        # The same fixture behind a gateway that takes text states only.
+        fake-systemone-text:
+          provider: systemone
+          endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1/systemone/text
           model: e2e/fake-systemone
           schema: vllm-sr/4.0
           timeout_ms: 5000
