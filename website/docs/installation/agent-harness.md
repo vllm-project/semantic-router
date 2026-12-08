@@ -107,6 +107,24 @@ debug headers reads it in `x-vsr-trace`. No signal reads that name. A System One
 model named on an LLM API keeps its `400 model_api_mismatch`, and
 `GET /v1/models` still lists only the API's models.
 
+### Images on hosted System Two
+
+Hosted System Two (`vllm-sr/auto` at `https://app.vllm-sr.ai`) accepts at most
+8 images in one prompt. The backend rejects a larger prompt with:
+
+```text
+At most 8 image(s) may be provided in one prompt
+```
+
+Images already in the conversation count. A coding agent keeps every image it
+has viewed in later turns, so the limit is also a limit on the session, not
+only on the newest message. A self-hosted Router does not add this cap; it
+comes from the hosted backend's multimodal prompt limit.
+
+Send fewer images, or combine several frames into one contact sheet before the
+agent views them. See
+[A prompt has too many images](../troubleshooting/common-errors#a-prompt-has-too-many-images).
+
 ## Claude Code and Codex CLI
 
 Claude Code on a Claude subscription runs Anthropic's models, and the
