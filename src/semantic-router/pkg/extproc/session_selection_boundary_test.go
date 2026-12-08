@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,5 +213,67 @@ func TestSessionBoundaryDriftReleasesToolLoopLockInsteadOfDeadlocking(t *testing
 				t.Fatalf("drifted decision deadlocked the tool loop: model=%+v err=%v", selected, err)
 			}
 		})
+	}
+}
+
+func TestBoundOwnerBudgetExclusionSurfacesContextLengthError(t *testing.T) {
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	router, primary := routingTestRouterForFormat(llmprotocol.OpenAIChatV1)
+	router.Config.RouterLearning = routerLearningProtectionOnlyTestConfig(config.RouterLearningScopeConversation).RouterLearning
+	router.Config.CandidateRequirements = &config.CandidateRequirements{Capabilities: config.CandidateCapabilitiesDeclared, Context: config.CandidateContextKnownLimits}
+
+	// The eligible primary has a window the request fits; "prior" is the bound
+	// owner and its window cannot fit the request, so known-limits admission
+	// drops it for this request (context growth).
+	primaryParams := router.Config.ModelConfig[primary]
+	primaryParams.Capabilities = []string{"chat", "tools"}
+	primaryParams.ContextWindowSize = 32768
+	primaryParams.MaxOutputTokens = 8192
+	priorParams := addTestQuality(router.Config.ModelConfig[primary], .1)
+	priorParams.Capabilities = []string{"chat", "tools"}
+	priorParams.ContextWindowSize = 4096
+	priorParams.MaxOutputTokens = 512
+	router.Config.ModelConfig[primary] = primaryParams
+	router.Config.ModelConfig["prior"] = priorParams
+
+	decision := &config.Decision{Name: "synthetic-budget", ModelRefs: []config.ModelRef{{Model: primary}, {Model: "prior"}}}
+	request := testNeutralRequest("vllm-sr/auto", strings.Repeat("x ", 20000))
+	request.Sampling.MaxOutputTokens = llmprotocol.Int64(512)
+	ctx := routingTestContext(llmprotocol.OpenAIChatV1, request)
+	ctx.Headers["x-session-id"] = "budgetlock"
+	ctx.Headers["x-conversation-id"] = "conversation"
+	ctx.SessionID = "budgetlock"
+	ctx.VSRSelectedDecision = decision
+	ctx.VSRConversationFacts = classification.ConversationFacts{LastAssistantToolCall: true}
+	sessiontelemetry.RecordSessionDecision(sessiontelemetry.SessionDecisionParams{
+		SessionID:     "budgetlock/conversation",
+		SelectedModel: "prior",
+		DecisionName:  config.RoutingNamespaceKey("", decision.Name),
+		Timestamp:     time.Now(),
+	})
+
+	// The request's admission narrowed the eligible set to [primary]. The
+	// bound owner stays a declared decision candidate but cannot serve the
+	// request inside its context budget.
+	selected, _, err := router.selectModelFromCandidates(&selection.SelectionContext{
+		CandidateModels: []config.ModelRef{{Model: primary}},
+		DecisionName:    decision.Name,
+	}, decision.Algorithm, ctx)
+	if selected != nil || !errors.Is(err, selection.ErrNoEligibleCandidates) {
+		t.Fatalf("bound owner must still be refused: selected=%+v err=%v", selected, err)
+	}
+	var budget *selection.RequestBudgetError
+	if !errors.As(err, &budget) || budget.Code != "context_length_exceeded" {
+		t.Fatalf("bound-owner budget exclusion must surface the context budget error, got %v", err)
+	}
+	// The refusal is an actionable, non-retryable client error naming the
+	// count and window, not the generic 503 a retry loop hammers.
+	response := router.respondSelectionRejected(ctx, "public", err).GetImmediateResponse()
+	if response.Status.Code != 400 {
+		t.Fatalf("budget-excluded bound owner must answer 400, got %d", response.Status.Code)
+	}
+	if ctx.ImmediateProtocolError == nil || ctx.ImmediateProtocolError.Code != "context_length_exceeded" {
+		t.Fatalf("expected context_length_exceeded protocol error, got %#v", ctx.ImmediateProtocolError)
 	}
 }

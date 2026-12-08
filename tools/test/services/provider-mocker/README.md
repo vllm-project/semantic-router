@@ -27,6 +27,8 @@ working directory, add this directory to `PYTHONPATH`, or install this package.
 | `GET /v1/models` | Configured model metadata |
 | `POST /v1/systemone` | System One decisions for the Router's `systemone` deployments |
 | `GET /v1/systemone/models` | The one System One model it lists, `e2e/fake-systemone` |
+| `POST /v1/systemone/text` | The same model behind a gateway that takes text states only |
+| `GET /v1/systemone/text/models` | The same listing |
 | `POST /v1/embeddings` | Deterministic embeddings for the Router's `openai_embeddings` deployments |
 | `GET /debug/last-request` | Last native request per test session |
 
@@ -82,9 +84,16 @@ SSE (`__mock_incomplete_stream__`), a Chat stream held after its first chunk unt
 `POST /debug/held-stream/{session}/release` (`__mock_held_stream__`; `GET
 /debug/held-stream/{session}` reports `holding`, `released` or `cancelled`) and
 partial-output errors
-(`__mock_midstream_error__`). Messages also recognizes `__mock_protocol_matrix__`
+(`__mock_midstream_error__`). Chat also recognizes `__mock_signed_tool_call__`, a
+gateway that carries Gemini's thought signature in a 441-character tool-call id
+(4,101 characters with `__mock_long_signature__` as well): it calls the request's
+first tool under that id, and answers a later request with the call and its
+result under any other id with the gateway's `missing a thought_signature` 400. Messages also recognizes `__mock_protocol_matrix__`
 and `__mock_gateway_fields__`, which adds fields no Messages schema declares: a
-`usage.total_cost` in exponent form and a top-level `gateway_trace_id`.
+`usage.total_cost` in exponent form and a top-level `gateway_trace_id`. With
+`__mock_signed_thinking__`, Messages answers with a thinking block the requested
+model signs, and answers a request whose history holds a thinking block another
+model signed with an empty 500, as Claude-Fable-5-2 does at a gateway.
 
 ## System One
 
@@ -94,6 +103,9 @@ signals into, for a `systemone` deployment with
 It takes a standard request (`state` and `questions`) or a batch (`states`
 alone, answered entry by entry under the same names) and, like the model
 runtime, refuses a body that mixes the two with `invalid_request`.
+`/v1/systemone/text` answers the same way for a deployment whose gateway takes
+text states only, and refuses a request with a state that is not a string
+with `invalid_request`.
 It runs no model and reads all of every text; markers in the text a question
 reads pin its answer:
 

@@ -41,6 +41,17 @@
       "doc": "Version of the configuration snapshot that served the request."
     },
     {
+      "name": "x-vsr-config-tag",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "config",
+      "version": "v0.5",
+      "doc": "Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none."
+    },
+    {
       "name": "x-vsr-config-hash",
       "direction": [
         "response"
@@ -60,7 +71,7 @@
       "sensitivity": "none",
       "owner": "response_contract",
       "version": "v0.5",
-      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`."
+      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
     },
     {
       "name": "x-vsr-selected-recipe",
@@ -115,7 +126,7 @@
       "sensitivity": "none",
       "owner": "cost",
       "version": "v0.4",
-      "doc": "Usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price."
+      "doc": "The provider's own charge for the call when its usage reports one (`total_cost`), else the usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price."
     },
     {
       "name": "x-vsr-cost-currency",
@@ -126,7 +137,18 @@
       "sensitivity": "none",
       "owner": "cost",
       "version": "v0.4",
-      "doc": "Currency of `x-vsr-cost`, from `pricing.currency`."
+      "doc": "Currency of `x-vsr-cost`, from `pricing.currency` (USD when unset); a billed cost is read in that currency."
+    },
+    {
+      "name": "x-vsr-cost-source",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "cost",
+      "version": "v0.5",
+      "doc": "Where `x-vsr-cost` came from: `billed`, the provider's charge its usage reported, or `priced`, the usage at the model's pricing. Not sent on a Looper answer, whose calls may differ."
     },
     {
       "name": "x-vsr-budget-remaining",
@@ -366,7 +388,7 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`; providers receive it."
+      "doc": "Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`, and protection reads as the conversation under `scope: conversation` when the request carries no conversation header; providers receive it."
     },
     {
       "name": "x-openai-subagent",
@@ -462,6 +484,17 @@
       "doc": "`true` asks for `x-vsr-trace` on the response; honored only for a caller `global.router.headers.debug` allows."
     },
     {
+      "name": "x-vsr-early-hints",
+      "direction": [
+        "request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing."
+    },
+    {
       "name": "x-vsr-cache-control",
       "direction": [
         "request"
@@ -471,6 +504,17 @@
       "owner": "response_cache",
       "version": "v0.4",
       "doc": "Response-cache directives for the request, when the plugin's `request_controls` allow them."
+    },
+    {
+      "name": "x-vsr-probe",
+      "direction": [
+        "request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "router_replay",
+      "version": "v0.5",
+      "doc": "Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list."
     },
     {
       "name": "x-vsr-compression-control",
@@ -492,7 +536,7 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "Any non-empty value asks router-learning protection for a fresh decision on the request's protection key; `global.router.learning.protection.release.header` can rename it."
+      "doc": "`true` or `1` (case-insensitive) asks router-learning protection for a fresh decision on the request's protection key; other values are ignored, and the Router removes the header whatever its value. `global.router.learning.protection.release.header` can rename it."
     },
     {
       "name": "x-vsr-bench-expected-config-hash",
@@ -1050,6 +1094,7 @@
     "x-vsr-schema-version",
     "x-vsr-response-path",
     "x-vsr-config-version",
+    "x-vsr-config-tag",
     "x-vsr-config-hash",
     "x-vsr-warnings",
     "x-vsr-selected-recipe",
@@ -1058,6 +1103,7 @@
     "x-vsr-replay-id",
     "x-vsr-cost",
     "x-vsr-cost-currency",
+    "x-vsr-cost-source",
     "x-vsr-budget-remaining",
     "x-vsr-budget-scope",
     "x-vsr-trace",
@@ -1181,7 +1227,7 @@
     {
       "key": "retention",
       "owner": "retention",
-      "doc": "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model` and `prefer_prefix` it sets."
+      "doc": "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets."
     },
     {
       "key": "prompt_cache",
@@ -1248,7 +1294,7 @@
     },
     {
       "code": "protocol",
-      "doc": "Protocol translation changed or dropped part of the request, with its `action`, `reason` and `field`."
+      "doc": "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."
     },
     {
       "code": "truncated",

@@ -228,9 +228,10 @@ func TestChatCitationStreamRejectsInvalidSemanticCitation(t *testing.T) {
 			if text == "" {
 				text = "source"
 			}
+			rawText, _ := json.Marshal(text)
 			pushCitationWire(t, stream, chatChunkWire{
 				ID: "response_1", Model: "source-model", Choices: []chatChunkChoiceWire{{
-					Index: 0, Delta: chatChunkDeltaWire{Role: "assistant", Content: &text},
+					Index: 0, Delta: chatChunkDeltaWire{Role: "assistant", Content: rawText},
 				}},
 			})
 			_, _, _, err := stream.Push(citationSSEFrame(t, chatChunkWire{
@@ -288,9 +289,10 @@ func TestCitationStreamsFailClosedWhenMessagesCannotRepresentThem(t *testing.T) 
 			switch source {
 			case llmprotocol.OpenAIChatV1:
 				text := "source"
+				rawText, _ := json.Marshal(text)
 				pushCitationWire(t, stream, chatChunkWire{
 					ID: "response_1", Model: "source-model", Choices: []chatChunkChoiceWire{{
-						Index: 0, Delta: chatChunkDeltaWire{Role: "assistant", Content: &text},
+						Index: 0, Delta: chatChunkDeltaWire{Role: "assistant", Content: rawText},
 					}},
 				})
 				_, _, _, err = stream.Push(citationSSEFrame(t, chatChunkWire{

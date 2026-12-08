@@ -65,12 +65,22 @@ func (r *OpenAIRouter) persistImmediateResponseObject(response *ext_proc.Process
 
 // persistResponseObject retains the final neutral Responses result. Retention
 // is optional and never changes an otherwise successful inference response.
+func (r *OpenAIRouter) persistResponseObject(ctx *RequestContext) {
+	if ctx != nil {
+		r.persistResponse(ctx, ctx.SemanticResponse, isUpstreamTransportError(ctx))
+	}
+}
+
+// persistResponse retains answer as the turn's Responses object: the
+// client's answer, which a block replaces with its own. upstreamFailed skips
+// the write; a block's answer is stored whatever the answer it replaces
+// returned, since the client received it as a completed turn.
 //
 //nolint:cyclop // Persistence maps the complete neutral response lifecycle into one stored object transaction.
-func (r *OpenAIRouter) persistResponseObject(ctx *RequestContext) {
+func (r *OpenAIRouter) persistResponse(ctx *RequestContext, answer *llmprotocol.Response, upstreamFailed bool) {
 	if r == nil || r.ResponseAPIFilter == nil || !r.ResponseAPIFilter.IsEnabled() ||
 		ctx == nil || ctx.SourceFormat != llmprotocol.OpenAIResponsesV1 ||
-		ctx.ResponseObjectState == nil || ctx.SemanticResponse == nil {
+		ctx.ResponseObjectState == nil || answer == nil {
 		return
 	}
 	state := ctx.ResponseObjectState
@@ -78,13 +88,13 @@ func (r *OpenAIRouter) persistResponseObject(ctx *RequestContext) {
 		return
 	}
 	state.PersistenceAttempted = true
-	if ctx.UpstreamStatusCode != 0 && (ctx.UpstreamStatusCode < 200 || ctx.UpstreamStatusCode >= 300) {
+	if upstreamFailed {
 		return
 	}
 	// A decision can tighten the client's store preference. Like store:false,
 	// drop suppresses this turn's write without changing generation or lineage.
-	if !state.ShouldStore || retentionDropsResponseContent(ctx) || ctx.SemanticResponse.Error != nil ||
-		strings.TrimSpace(ctx.SemanticResponse.ID) == "" {
+	if !state.ShouldStore || retentionDropsResponseContent(ctx) || answer.Error != nil ||
+		strings.TrimSpace(answer.ID) == "" {
 		return
 	}
 
@@ -95,7 +105,7 @@ func (r *OpenAIRouter) persistResponseObject(ctx *RequestContext) {
 	}
 	encoded, err := engine.EncodeResponse(
 		llmprotocol.OpenAIResponsesV1,
-		*ctx.SemanticResponse,
+		*answer,
 		llmprotocol.Envelope{},
 	)
 	if err != nil {
@@ -116,7 +126,7 @@ func (r *OpenAIRouter) persistResponseObject(ctx *RequestContext) {
 	}
 
 	stored := &responseapi.StoredResponse{
-		ID: response.ID, Object: "response",
+		ID: response.ID, Object: "response", Origin: state.Origin,
 		CreatedAt: response.CreatedAt, Model: response.Model, Status: response.Status,
 		IncompleteDetails: response.IncompleteDetails,
 		Input:             cloneResponseInputItems(state.Input), Output: response.Output,

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -32,25 +31,7 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	if format == "" {
 		format = llmprotocol.OpenAIChatV1
 	}
-	responseID := "resp_" + ctx.RequestID
-	itemID := "item_" + ctx.RequestID
-	if publicID := responseObjectPublicID(ctx); publicID != "" {
-		responseID = publicID
-		itemID = llmprotocol.StableID(publicID, "0")
-	}
-	usage := authoritativeZeroUsage()
-	response := &llmprotocol.Response{
-		Generation: 1,
-		ID:         responseID,
-		CreatedAt:  time.Now().UTC(),
-		Model:      ctx.RequestModel,
-		Output: []llmprotocol.OutputItem{{
-			ID: itemID, Role: llmprotocol.RoleAssistant,
-			Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}},
-		}},
-		StopReason: llmprotocol.StopEndTurn,
-		Usage:      usage,
-	}
+	response := syntheticTextResponse(ctx, text)
 	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, "", nil, err
@@ -77,6 +58,24 @@ func (r *OpenAIRouter) encodeSyntheticTextResponse(
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
 	ctx.SemanticResponse = response
 	return body, "text/event-stream", response, nil
+}
+
+// syntheticTextResponse is a finished answer of the Router's own whose text
+// is text, with no model call behind it.
+func syntheticTextResponse(ctx *RequestContext, text string) *llmprotocol.Response {
+	responseID := routerResponseID(ctx, "synthetic-response")
+	return &llmprotocol.Response{
+		Generation: 1,
+		ID:         responseID,
+		CreatedAt:  time.Now().UTC(),
+		Model:      ctx.RequestModel,
+		Output: []llmprotocol.OutputItem{{
+			ID: llmprotocol.StableID(responseID, "0"), Role: llmprotocol.RoleAssistant,
+			Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}},
+		}},
+		StopReason: llmprotocol.StopEndTurn,
+		Usage:      authoritativeZeroUsage(),
+	}
 }
 
 func authoritativeZeroUsage() llmprotocol.Usage {
@@ -163,11 +162,21 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	if err != nil {
 		return nil, r.ingressDecodeErrorResponse(ctx, err)
 	}
-	// Admission takes the model routing uses, the one decoding parsed or its
-	// unserved_models route, before any observer, stored object or session
+	// Admit the requested name before any observer, stored object or session
 	// reads the request.
-	if refused := r.clientAdmissionRefusal(ctx, r.unservedRouteTarget(strings.TrimSpace(request.Model), ctx)); refused != nil {
+	if refused := r.clientAdmissionRefusal(ctx, request.Model); refused != nil {
 		return nil, refused
+	}
+	if ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 {
+		state, stateErr := r.prepareResponseObjectState(ctx, request, body)
+		if stateErr != nil {
+			var protocolError *llmprotocol.ProtocolError
+			if errors.As(stateErr, &protocolError) {
+				return nil, r.responseObjectProtocolError(ctx, protocolError)
+			}
+			return nil, r.createErrorResponse(503, "retained response history is unavailable")
+		}
+		ctx.ResponseObjectState = state
 	}
 	request.Trusted.SourceFormat = ctx.SourceFormat
 	request.Trusted.CorrelationID = ctx.RequestID
@@ -182,19 +191,6 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
-	if ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 {
-		state, stateErr := r.ResponseAPIFilter.PrepareObjectState(ctx.TraceContext, request, body)
-		if stateErr != nil {
-			var protocolError *llmprotocol.ProtocolError
-			if errors.As(stateErr, &protocolError) {
-				copy := *protocolError
-				ctx.ImmediateProtocolError = &copy
-				return nil, r.createErrorResponse(responseObjectStateHTTPStatus(protocolError), protocolError.Message)
-			}
-			return nil, r.createErrorResponse(503, "retained response history is unavailable")
-		}
-		ctx.ResponseObjectState = state
-	}
 	populateSessionTransitionFields(ctx)
 	return &request, nil
 }
@@ -209,6 +205,16 @@ func (r *OpenAIRouter) ingressDecodeErrorResponse(ctx *RequestContext, err error
 		ctx.ImmediateProtocolError = &copy
 	}
 	return r.createErrorResponse(400, "invalid inference request")
+}
+
+func (r *OpenAIRouter) responseObjectProtocolError(ctx *RequestContext, protocolError *llmprotocol.ProtocolError) *ext_proc.ProcessingResponse {
+	ctx.ImmediateProtocolError = protocolError
+	if protocolError.Category == llmprotocol.ErrorAuthentication {
+		response := r.createErrorResponse(401, protocolError.Message)
+		appendImmediateResponseHeader(response, "WWW-Authenticate", clientKeyChallenge)
+		return response
+	}
+	return r.createErrorResponse(responseObjectStateHTTPStatus(protocolError), protocolError.Message)
 }
 
 func responseObjectStateHTTPStatus(protocolError *llmprotocol.ProtocolError) int {
@@ -349,14 +355,16 @@ func (r *OpenAIRouter) decodeClientResponse(
 		return nil, err
 	}
 	source, target := responseWireFormats(ctx)
-	mutation := clientResponseMutation(ctx, source)
+	mutation := clientResponseMutationWithIDs(ctx, source, r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }))
 	decoded, err := engine.TranslateResponse(source, target, body, mutation)
 	if err != nil {
 		return nil, err
 	}
 	ctx.SemanticResponse = &decoded.Response
+	r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
 	ctx.ResponseEnvelope = decoded.Envelope
-	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body)
+	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body) ||
+		decoded.Envelope.Generation != 0 && decoded.Response.Generation != decoded.Envelope.Generation // the mutation changed the reply
 	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(decoded.Diagnostics)
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, decoded.Diagnostics...)
 	return ctx.SemanticResponse, nil

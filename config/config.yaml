@@ -1,5 +1,11 @@
 version: v0.5
 
+# Optional operator-chosen tag of this config, e.g. a git tag or a counter
+# kept by deploy tooling. Unrelated to the schema version above and to the
+# Router's release. Reported by GET /api/v1/config/hash (active_tag) and
+# the x-vsr-config-tag response header.
+tag: reference-2026.12.1
+
 # Optional operator-owned benchmark definitions, versioned index DAGs, and
 # model-linked measurements live together under evaluation.
 
@@ -251,6 +257,9 @@ providers:
       # Request capabilities the backends reject, as vLLM rejects min_p and
       # logit_bias under speculative decoding: the Router sends this model
       # requests without those fields and reports each in x-vsr-warnings.
+      # sampling_seed, sampling_top_k, sampling_penalties and
+      # repetition_penalty are declared the same way; a sampling control the
+      # model's API cannot carry is left out without a declaration.
       # developer_role, for a model that drops developer messages as DeepSeek V4
       # does, sends them to it as system messages instead.
       unsupported_capabilities: [sampling_min_p, sampling_logit_bias]
@@ -402,6 +411,28 @@ recipes:
           keywords: ["local model only", "do not upload to cloud"]
           case_sensitive: false
           include_history: true
+        # input adds the request's textual tool results, each matched on its
+        # own, and request: false leaves the current user turn out, so this
+        # rule reads only what an agent's tools brought back. on_unscanned
+        # decides a tool result the Router cannot read as text, such as an
+        # image or a fetched PDF, when no keyword was found in the text read:
+        # match counts it as a match (strict); a keyword found counts regardless.
+        # The x-vsr-trace header and Router Replay name a matched rule
+        # (keyword:<name>), and the matched keywords in logs are the configured
+        # patterns, not the text they matched; whether Replay stores the tool
+        # result itself is its own capture setting (capture_tool_results under
+        # raw prompt capture). The full gitleaks-derived rule set is in
+        # fragments/signal/keyword/credentials.yaml.
+        - name: credential_cloud_keys
+          description: Cloud provider access key ids in the output of an agent's tools.
+          operator: OR
+          method: regex
+          keywords: ['\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b']
+          case_sensitive: true
+          input:
+            tool_results: true
+            request: false
+          on_unscanned: match
         # count and density make an OR rule match on how often its keywords
         # occur: count on the number of occurrences, density on occurrences per
         # 1,000 characters. Either is published as keyword:<rule>.
@@ -532,6 +563,11 @@ recipes:
           labels: [NEED_CLARIFICATION]
           predicate:
             gte: 0.55
+          # The previous instruction beside the answer, as one labelled text.
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
           deployment: primary
           timeout_ms: 300
       language:
@@ -863,6 +899,20 @@ recipes:
           input:
             tool_results: true
             request: false
+        # The previous instruction, a short previous answer and the current
+        # instruction go as one labelled text, for a deployment whose gateway
+        # takes text states only. Rules asking one deployment with the same
+        # input share that text: one state of the stage's one call.
+        - name: instruction_follow_up
+          description: Whether the instruction follows up on the previous instruction.
+          deployment: decision-gateway
+          question:
+            type: noul
+            instructions: Does the current instruction follow up on the previous instruction?
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
         # Image and video parts of the current turn go to a deployment that
         # declares the input modality (input.audio is refused until one can).
         - name: chart_request
@@ -967,6 +1017,14 @@ recipes:
             previous_turns: 8
           deployment: primary
           timeout_ms: 300
+        # The last instruction in place of the previous turns, as one text.
+        - name: continues_instruction
+          description: Whether the instruction continues the previous instruction's task.
+          labels: [continue]
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
     projections:
       # A partition keeps the highest-scoring member of a group of domain rules.
       partitions:
@@ -1325,6 +1383,15 @@ recipes:
               # result, bounded by max_tool_trace_bytes, and requires
               # prompt_capture: raw; use it for development or audit.
               capture_tool_results: false
+              # Records keep the name a run reads by, the harness's title or
+              # /rename, else the first 120 characters of a headless run's
+              # first prompt, whatever prompt_capture says; false keeps none.
+              capture_session_name: true
+              # Records keep the tool history, each call's tool name, call id
+              # and result status, the names of the tools each request offered
+              # and each subagent's kind, without arguments, results or schemas,
+              # whatever prompt_capture says; false keeps none.
+              capture_tool_names: true
               max_body_bytes: 4096
               # The prompt a record keeps under raw or verified, cut on a
               # character boundary with the whole prompt's size and SHA-256.
@@ -1947,6 +2014,9 @@ recipes:
           type: multi_factor
           multi_factor:
             expected_output_tokens: 4096
+            # Optional fleet adapter; null keeps the process-local signals.
+            # See tutorials/algorithm/selection/multi-factor for vllm_router.
+            runtime_metrics: null
             objective:
               strategy: weighted
             quality:
@@ -1969,6 +2039,7 @@ recipes:
             on_no_candidates: cheapest
             # Ask the decision model, per candidate, for P(success) and the
             # output length; recorded in Router Replay, selection unchanged.
+            # mode: apply (experimental) lets the objective choose with them.
             estimates:
               mode: observe
               timeout_ms: 1000
@@ -2095,6 +2166,28 @@ recipes:
               add:
                 - name: x-escalation-reason
                   value: repeated-question
+
+      # retention.move routes from the model Router Learning protection holds
+      # for the conversation: up to the rung above it on this ladder (the top
+      # rung stays), down to the rung below, keep to its own rung. The models
+      # of one rung are one step, the first its primary and the others its
+      # failover. With nothing held, or a held model off the ladder, the
+      # decision does not apply and the next matching decision routes.
+      - name: wrong_answer_escalation
+        description: Move one rung up from the held model when the user says the answer was wrong.
+        priority: 113
+        rules:
+          operator: AND
+          conditions:
+            - type: user_feedback
+              name: wrong_answer
+        modelRefs:
+          - model: qwen3-8b
+            rung: 0
+          - model: qwen3-32b
+            rung: 1
+        retention:
+          move: up
 
       # A route action sends every request matching this decision to
       # action.destination, overriding a caller-pinned model, so a detected
@@ -2315,6 +2408,7 @@ global:
     config_source: file
     strategy: priority
     list_backend_models: true
+    entrypoints_only: false
     clear_route_cache: true
     # Standalone mode: how long, in seconds, the listeners let the requests in
     # flight finish once the Router begins to shut down (25 when unset, at most
@@ -2380,16 +2474,20 @@ global:
     allow_lossy_translation: []
     allow_request_extension_fields: []
     # The user text that routing reads. A user message whose text matches a
-    # skip pattern (RE2) is never routing text, and each strip block cuts its
-    # literal start...end spans from the routing text. Jailbreak, PII and
-    # content-safety signals still scan both; the request sent to the model is
-    # unchanged. Empty lists route on the last user message that has text.
+    # skip pattern (RE2) is never routing text, each strip block cuts its
+    # literal start...end spans from the routing text, and each strip pattern
+    # (RE2) then cuts its matches, such as a client's timestamp. Jailbreak,
+    # PII and content-safety signals still scan all of it; the request sent to
+    # the model is unchanged. Empty lists route on the last user message that
+    # has text.
     routing_input:
       skip_user_messages_matching:
         - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
       strip_blocks:
         - start: '<relevant-memories>'
           end: '</relevant-memories>'
+      strip_matching:
+        - '^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*'
     # The check of a prompt against the context windows of the models that
     # can serve it, counted beside the signals. A count with a model's own
     # tokenizer within margin of a window (3%) is left to the backend; beyond
@@ -2454,6 +2552,9 @@ global:
           enabled: true
           header: x-vsr-protection-release
           min_user_turns_between: 2
+        # A request that continues an active tool loop reuses the decision and
+        # model of the instruction it serves, without evaluating signals.
+        hold_decision_on_tool_turns: false
       state_store:
         backend: redis
         ttl_seconds: 86400
@@ -3298,6 +3399,11 @@ global:
         capture_response_body: true
         # Client tool results stay redacted; true requires prompt_capture: raw.
         capture_tool_results: false
+        # Session names are kept whatever prompt_capture says; false keeps none.
+        capture_session_name: true
+        # Tool names, result statuses and subagent kinds are kept whatever
+        # prompt_capture says; false keeps none.
+        capture_tool_names: true
         max_records: 10000
         max_body_bytes: 4096
         # max_prompt_bytes is left unset, so the prompt keeps the bound of a

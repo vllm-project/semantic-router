@@ -34,6 +34,8 @@ export interface KeywordSignalConfig {
   operator: 'AND' | 'OR'
   keywords: string[]
   case_sensitive: boolean
+  input?: { tool_results?: boolean; request?: boolean }
+  on_unscanned?: 'best_effort' | 'match' | 'no_match'
   count?: NumericPredicateConfig
   density?: NumericPredicateConfig
 }
@@ -286,6 +288,8 @@ export interface TestQueryResult {
   signalErrorMatches?: Record<string, boolean>
   isFallbackDecision?: boolean // True if matched decision is a system fallback
   fallbackReason?: string // Reason for fallback (e.g., "low_confidence", "no_match")
+  /** The Dashboard refused the preview: the account may not run it, or ran too many. */
+  refused?: boolean
 }
 
 export interface MatchedSignal {

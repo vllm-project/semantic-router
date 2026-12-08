@@ -85,6 +85,11 @@ def _get(doc: Any, *keys: str) -> Any:
 
 
 PROTECTION_NEED = "session protection, so each session and subagent keeps its model"
+ADAPTATION_NEED = (
+    "learning.adaptation set either way: left out, it is on and samples a decision's"
+    " models on a session's first calls, so the main agent can start on another of"
+    " its models; false keeps the decision's own choice"
+)
 IDENTITY_NEED = (
     "session protection on this harness's identity headers, which the configuration"
     " names otherwise, so each session and subagent keeps its model"
@@ -116,9 +121,10 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
         and protection.get("scope") == "session"
         and reads
     ):
-        return None
+        return _adaptation_finding(learning)
     snippet = (
-        "global:\n  router:\n    learning:\n      enabled: true\n      protection:\n"
+        "global:\n  router:\n    learning:\n      enabled: true\n"
+        "      adaptation:\n        enabled: false\n      protection:\n"
         "        enabled: true\n        scope: session"
     )
     if reads:
@@ -127,6 +133,18 @@ def _protection_finding(router: dict, headers: dict[str, str]) -> RouterFinding 
     return RouterFinding(
         IDENTITY_NEED,
         snippet + "\n        identity:\n          headers:\n" + lines,
+    )
+
+
+def _adaptation_finding(learning: dict) -> RouterFinding | None:
+    """Learning turns adaptation on unless the configuration says otherwise, and
+    adaptation samples a decision's models on a session's first calls, so the
+    main agent can start on another of its models."""
+    if "enabled" in (learning.get("adaptation") or {}):
+        return None
+    return RouterFinding(
+        ADAPTATION_NEED,
+        "global:\n  router:\n    learning:\n      adaptation:\n        enabled: false",
     )
 
 
@@ -576,6 +594,10 @@ def _fallback_findings(doc: dict, decisions) -> list[RouterFinding]:
     fixes: dict[tuple[str, bool], list[str]] = {}
     one_model = []
     for recipe, decision in decisions:
+        models = list(dict.fromkeys(_decision_models(decision)))
+        if not models:
+            # a decision that answers itself, such as a block, calls no model
+            continue
         name = str(decision.get("name"))
         places = [
             (f"decision {name}'s own fallback", decision.get("fallback")),
@@ -587,8 +609,7 @@ def _fallback_findings(doc: dict, decisions) -> list[RouterFinding]:
         if fix is not None:
             fixes.setdefault((places[fix[0]][0], fix[1]), []).append(name)
             continue
-        models = list(dict.fromkeys(_decision_models(decision)))
-        if len(models) <= 1:
+        if len(models) == 1:
             one_model.append(
                 RouterFinding(
                     f"a second model on decision {name}: fallback moves only to the"
@@ -723,6 +744,9 @@ def output_limit(doc: dict | None, entrypoint: str) -> int:
 
 # Room for a model that thinks before it calls the tool or answers its result.
 PROBE_TOKENS = 1024
+# Router Replay records a request with this header as a check and lists no run
+# for a session of only checks: the probes here and the check's harness run.
+PROBE_HEADER, PROBE_VALUE = "x-vsr-probe", "connect"
 
 
 def _probe_request(harness: str, model: str) -> tuple[str, dict, dict]:
@@ -1071,6 +1095,7 @@ def _probe_target(harness: str, model: str, gateway: str, token: str):
     headers = {
         "content-type": "application/json",
         "authorization": f"Bearer {token}",
+        PROBE_HEADER: PROBE_VALUE,
         **extra,
     }
     return gateway.rstrip("/") + path, headers, call
