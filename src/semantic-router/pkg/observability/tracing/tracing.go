@@ -112,7 +112,17 @@ func DefaultPropagator() propagation.TextMapPropagator {
 	)
 }
 
+// samplerFromConfig is the sampler InitTracing installs. A request that
+// arrives with W3C trace context keeps its caller's sampling decision, so a
+// trace the gateway sampled is complete in the Router and one it dropped
+// does not reappear as orphan Router spans. Spans the Router parents under
+// its own run spans, and spans with no parent, take the configured sampler.
 func samplerFromConfig(cfg TracingConfig) sdktrace.Sampler {
+	root := rootSamplerFromConfig(cfg)
+	return runAwareSampler{root: root, parentBased: sdktrace.ParentBased(root)}
+}
+
+func rootSamplerFromConfig(cfg TracingConfig) sdktrace.Sampler {
 	switch samplingType := strings.ToLower(strings.TrimSpace(cfg.SamplingType)); samplingType {
 	case "always_on":
 		return sdktrace.AlwaysSample()
