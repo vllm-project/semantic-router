@@ -24,6 +24,7 @@ type InMemoryCache struct {
 	entries             []CacheEntry
 	entryMap            map[string]int // requestID -> index for O(1) lookup
 	exactEntries        map[string]exactMemoryEntry
+	exactWrites         uint64 // exact writes since start, to pace expired sweeps
 	mu                  sync.RWMutex
 	similarityThreshold float32
 	maxEntries          int

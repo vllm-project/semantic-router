@@ -45,6 +45,7 @@ func (c *InMemoryCache) backgroundCleanup() {
 		case <-c.cleanupTicker.C:
 			c.mu.Lock()
 			c.cleanupExpiredEntries()
+			c.sweepExpiredExactLocked(time.Now())
 			c.mu.Unlock()
 		case <-c.stopCleanup:
 			return
