@@ -274,10 +274,10 @@ def backend_projection(data):
         )
     )
     for entry in vela_entries("vela3"):
-        # The vela3v image package answers none of the shared System One
-        # question kinds - its image serving path is not implemented - so the
-        # projection lists the text-encoder entries only; it gains its own
-        # kinds once image serving declares them.
+        # The runtime serves the vela3v image package's Choice and Noul
+        # decisions, but the Router's catalog does not offer it until its
+        # served path through vllm-sr is covered end to end (#5871), so the
+        # projection lists the text-encoder entries only.
         if ast.literal_eval(entry.args[4]) != "ultrabert":
             continue
         models.append(

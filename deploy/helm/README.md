@@ -82,11 +82,15 @@ select the cluster's default StorageClass. Set it to a class name to choose
 one explicitly, or `"-"` to request storage without a class. Set
 `persistence.existingClaim` to mount a separately managed PVC instead.
 
-On upgrades, an empty setting preserves the existing model PVC's class,
-including an explicit empty class. Helm needs permission to get that PVC.
-Offline rendering cannot look up the claim; supply its current class
-explicitly, or `"-"` for a claim without a class. Changing this setting does
-not migrate an existing volume to another StorageClass.
+On upgrades, an empty setting keeps `storageClassName` omitted when the PVC
+was created with the cluster default (marked by the
+`semantic-router.vllm.ai/storage-class-source: cluster-default` annotation),
+so rolling back to revision 1 does not try to clear an immutable field. For a
+pre-existing PVC created without that annotation, an empty setting preserves
+the PVC's existing class, including an explicit empty class. Helm needs
+permission to get that PVC. Offline rendering cannot look up the claim; supply
+its current class explicitly, or `"-"` for a claim without a class. Changing
+this setting does not migrate an existing volume to another StorageClass.
 
 ## Grafana Live behind an external proxy
 
@@ -156,6 +160,23 @@ make helm-uninstall
 Run `make help` for supported variables such as release, namespace, context,
 and values-file overrides. The chart's `NOTES.txt` prints endpoints for the
 rendered release.
+
+### Upgrade a Router using an exclusive model PVC
+
+A Router mounting a `ReadWriteOncePod` model PVC uses the `Recreate` Deployment
+strategy. Keep the Router at one replica and cap any autoscaler at one. The Router
+is unavailable from the time the old Pod exits until the replacement is ready.
+Other model PVC access modes use Kubernetes' default rolling update.
+
+For an existing `ReadWriteOncePod` claim, set `persistence.accessMode` to
+`ReadWriteOncePod` to select `Recreate` without reading the PVC. An upgrade
+that only sets `persistence.existingClaim` keeps the default rolling update
+and works with a Helm identity that cannot read the claim.
+
+Set `persistence.accessMode: auto` to opt in to detection. Cluster-backed
+renders then read the PVC in the Router's namespace and require permission to
+get it. For offline rendering, set the actual access mode. A chart-created model
+PVC defaults to `ReadWriteOnce`, including when the mode is set to `auto`.
 
 ## Validate chart changes
 

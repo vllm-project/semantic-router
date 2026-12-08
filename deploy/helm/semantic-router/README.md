@@ -125,7 +125,7 @@ the locked chart dependencies.
 | dashboard.resources.limits | object | `{"cpu":"500m","memory":"512Mi"}` |  |
 | dashboard.resources.requests | object | `{"cpu":"100m","memory":"128Mi"}` |  |
 | dashboard.service.port | int | `8700` | Dashboard service port |
-| dashboard.service.targetPort | int | `8700` | Dashboard target port |
+| dashboard.service.targetPort | int | `8700` | Port the Dashboard container listens on, always passed to the image as DASHBOARD_PORT (a DASHBOARD_PORT in extraEnv is ignored) |
 | dashboard.service.type | string | `"ClusterIP"` | Dashboard service type |
 | data.persistence.accessMode | string | `"ReadWriteOnce"` | Access mode. Several Router replicas share the data directory only through ReadWriteMany. |
 | data.persistence.annotations | object | `{}` | Annotations for the PVC |
@@ -265,12 +265,12 @@ the locked chart dependencies.
 | observability.alerts.thresholds.requestErrorRate | float | `0.05` |  |
 | observability.alerts.thresholds.responseDurationPerOutputTokenP95Seconds | float | `0.25` |  |
 | observability.alerts.thresholds.routingLatencyP95Seconds | float | `0.1` |  |
-| persistence.accessMode | string | `"ReadWriteOnce"` | Access mode |
+| persistence.accessMode | string | `"ReadWriteOnce"` | Model PVC access mode. Set to auto to detect the mode of an existing claim. For chart-created claims, auto uses ReadWriteOnce. |
 | persistence.annotations | object | `{}` | Annotations for PVC |
 | persistence.enabled | bool | `true` | Enable persistent volume |
 | persistence.existingClaim | string | `""` | Existing claim name (if provided, will use existing PVC instead of creating new one) |
 | persistence.size | string | `"10Gi"` | Storage size of the model volume. The runtime downloads the router's models here on first start; Vela Omni Mini alone takes 4.3 GB. |
-| persistence.storageClassName | string | `""` | Storage class name. Empty uses the cluster default on install and preserves an existing claim's class on upgrade; "-" renders storageClassName: "". |
+| persistence.storageClassName | string | `""` | Storage class name. Empty uses the cluster default on install (and keeps omitting it on upgrade so rollbacks succeed) while preserving a pre-existing explicit class on upgrade; "-" renders storageClassName: "". |
 | podAnnotations | object | `{}` |  |
 | podSecurityContext | object | `{}` |  |
 | prometheus.server.image.tag | string | `"v2.53.0"` |  |

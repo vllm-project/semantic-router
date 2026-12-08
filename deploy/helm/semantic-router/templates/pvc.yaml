@@ -1,4 +1,18 @@
 {{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+{{- $accessMode := default "ReadWriteOnce" .Values.persistence.accessMode }}
+{{- $lookupCurrent := and .Release.IsUpgrade (not .Values.persistence.storageClassName) }}
+{{- $current := dict }}
+{{- if $lookupCurrent }}
+{{- $current = lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) (include "semantic-router.pvcName" .) | default (dict) }}
+{{- end }}
+{{- $clusterDefaultSource := and (not .Values.persistence.storageClassName) (or (not .Release.IsUpgrade) (eq (dig "metadata" "annotations" "semantic-router.vllm.ai/storage-class-source" "" $current) "cluster-default")) }}
+{{- $annotations := dict }}
+{{- with .Values.persistence.annotations }}
+{{- $annotations = merge $annotations (deepCopy .) }}
+{{- end }}
+{{- if $clusterDefaultSource }}
+{{- $_ := set $annotations "semantic-router.vllm.ai/storage-class-source" "cluster-default" }}
+{{- end }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -6,25 +20,22 @@ metadata:
   namespace: {{ include "semantic-router.namespace" . }}
   labels:
     {{- include "semantic-router.labels" . | nindent 4 }}
-  {{- with .Values.persistence.annotations }}
+  {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
   accessModes:
-    - {{ .Values.persistence.accessMode }}
+    - {{ ternary "ReadWriteOnce" $accessMode (eq $accessMode "auto") }}
   {{- if .Values.persistence.storageClassName }}
   {{- if (eq "-" .Values.persistence.storageClassName) }}
   storageClassName: ""
   {{- else }}
   storageClassName: {{ .Values.persistence.storageClassName }}
   {{- end }}
-  {{- else if .Release.IsUpgrade }}
-  {{- /* An existing PVC's storage class is immutable. */}}
-  {{- $current := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) (include "semantic-router.pvcName" .) }}
-  {{- if and $current (hasKey $current.spec "storageClassName") }}
+  {{- else if and $lookupCurrent (not $clusterDefaultSource) (hasKey $current "spec") (hasKey $current.spec "storageClassName") }}
+  {{- /* Preserve an explicit storage class from a pre-existing PVC; it is immutable. */}}
   storageClassName: {{ $current.spec.storageClassName | quote }}
-  {{- end }}
   {{- end }}
   resources:
     requests:

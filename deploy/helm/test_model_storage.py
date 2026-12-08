@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     import subprocess
 
 CLAIM = "data-semantic-router-models"
+STORAGE_CLASS_SOURCE_ANNOTATION = "semantic-router.vllm.ai/storage-class-source"
+CLUSTER_DEFAULT_SOURCE = "cluster-default"
 
 RESOURCES: dict[str, tuple[tuple[str, str, bool], ...]] = {
     "v1": (
@@ -65,6 +67,7 @@ def pvc_api(
     storage_class: str | None,
     namespace: str = "default",
     name: str = CLAIM,
+    annotations: dict[str, str] | None = None,
     status: HTTPStatus = HTTPStatus.OK,
 ) -> Iterator[tuple[str, list[str]]]:
     requests: list[str] = []
@@ -75,10 +78,13 @@ def pvc_api(
     }
     if storage_class is not None:
         spec["storageClassName"] = storage_class
+    metadata: dict[str, object] = {"name": name, "namespace": namespace}
+    if annotations is not None:
+        metadata["annotations"] = annotations
     claim = {
         "apiVersion": "v1",
         "kind": "PersistentVolumeClaim",
-        "metadata": {"name": name, "namespace": namespace},
+        "metadata": metadata,
         "spec": spec,
         "status": {"phase": "Bound"},
     }
@@ -173,10 +179,38 @@ class ModelStorageTest(unittest.TestCase):
         ):
             with self.subTest(persistence=persistence):
                 claim = claims(render(values={"persistence": persistence}))[CLAIM]
+                annotations = claim["metadata"].get("annotations", {})
                 if expected is None:
                     self.assertNotIn("storageClassName", claim["spec"])
+                    self.assertEqual(
+                        annotations.get(STORAGE_CLASS_SOURCE_ANNOTATION),
+                        CLUSTER_DEFAULT_SOURCE,
+                    )
                 else:
                     self.assertEqual(claim["spec"]["storageClassName"], expected)
+                    self.assertNotIn(STORAGE_CLASS_SOURCE_ANNOTATION, annotations)
+
+    def test_fresh_install_merges_custom_annotations_with_cluster_default_marker(
+        self,
+    ) -> None:
+        claim = claims(
+            render(
+                values={
+                    "persistence": {
+                        "storageClassName": "",
+                        "annotations": {"example.com/keep": "yes"},
+                    }
+                }
+            )
+        )[CLAIM]
+        self.assertNotIn("storageClassName", claim["spec"])
+        self.assertEqual(
+            claim["metadata"]["annotations"],
+            {
+                "example.com/keep": "yes",
+                STORAGE_CLASS_SOURCE_ANNOTATION: CLUSTER_DEFAULT_SOURCE,
+            },
+        )
 
     def test_existing_claim_stays_external(self) -> None:
         documents = render(values={"persistence": {"existingClaim": "external"}})
@@ -209,15 +243,48 @@ class ModelStorageTest(unittest.TestCase):
                     },
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(
-                    yaml.safe_load(result.stdout)["spec"]["storageClassName"],
-                    storage_class,
+                claim = yaml.safe_load(result.stdout)
+                self.assertEqual(claim["spec"]["storageClassName"], storage_class)
+                self.assertNotIn(
+                    STORAGE_CLASS_SOURCE_ANNOTATION,
+                    claim["metadata"].get("annotations", {}),
                 )
                 self.assertIn(
                     "/api/v1/namespaces/model-storage/"
                     "persistentvolumeclaims/custom-router-models",
                     requests,
                 )
+
+    def test_upgrade_of_cluster_default_claim_keeps_storage_class_omitted(
+        self,
+    ) -> None:
+        with pvc_api(
+            storage_class="standard",
+            annotations={STORAGE_CLASS_SOURCE_ANNOTATION: CLUSTER_DEFAULT_SOURCE},
+        ) as (endpoint, requests):
+            result = upgrade_render(
+                endpoint=endpoint,
+                values={
+                    "persistence": {
+                        "storageClassName": "",
+                        "annotations": {"example.com/keep": "yes"},
+                    }
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            claim = yaml.safe_load(result.stdout)
+            self.assertNotIn("storageClassName", claim["spec"])
+            self.assertEqual(
+                claim["metadata"]["annotations"],
+                {
+                    "example.com/keep": "yes",
+                    STORAGE_CLASS_SOURCE_ANNOTATION: CLUSTER_DEFAULT_SOURCE,
+                },
+            )
+            self.assertIn(
+                f"/api/v1/namespaces/default/persistentvolumeclaims/{CLAIM}",
+                requests,
+            )
 
     @patch.dict(in_dict=os.environ, values={"HELM_NAMESPACE": "test-namespace"})
     def test_upgrade_without_a_class_leaves_it_unspecified(self) -> None:

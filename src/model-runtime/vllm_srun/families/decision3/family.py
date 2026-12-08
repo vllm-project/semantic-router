@@ -80,6 +80,7 @@ from ...systemone import (
     score_confidence,
     valid_state,
 )
+from ..image_decode import MAX_IMAGE_BYTES, MAX_SOURCE_PIXELS
 from . import cache as mc
 from . import images as img
 from . import package as pkg
@@ -407,8 +408,8 @@ class Decision3Family(ModelFamily):
         if settings is not None:
             limits |= {
                 "image_max_pixels": settings.max_pixels,
-                "image_source_max_pixels": img.MAX_SOURCE_PIXELS,
-                "image_max_bytes": img.MAX_IMAGE_BYTES,
+                "image_source_max_pixels": MAX_SOURCE_PIXELS,
+                "image_max_bytes": MAX_IMAGE_BYTES,
             }
         modalities: tuple[str, ...] = ("text", "image") if settings else ("text",)
         if video_settings is not None:

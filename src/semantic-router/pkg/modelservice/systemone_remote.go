@@ -272,7 +272,12 @@ func (r *RemoteSystemOne) Close() error {
 	}
 	r.cancel()
 	for _, d := range r.deployments {
-		_ = d.client.Close()
+		if d.client != nil {
+			_ = d.client.Close()
+		}
+		if d.lister != nil {
+			_ = d.lister.Close()
+		}
 	}
 	return nil
 }
@@ -376,7 +381,7 @@ func (d *systemOneDeployment) sendBatch(ctx context.Context, task *bundleTask) {
 func (d *systemOneDeployment) post(ctx context.Context, body api.DecisionRequest) (int, []byte, error) {
 	started := time.Now()
 	status, data, err := d.exchangeDecisions(ctx, body)
-	reportRemoteCall(ctx, d.name, d.model, data)
+	reportRemoteCall(ctx, d.name, d.model, status, data)
 	outcome := err
 	if outcome == nil {
 		outcome = systemOneStatusError(status)

@@ -266,9 +266,9 @@ lifecycle: {}
 persistence:
   # -- Enable persistent volume
   enabled: true
-  # -- Storage class name. Empty uses the cluster default on install and preserves an existing claim's class on upgrade; "-" renders storageClassName: "".
+  # -- Storage class name. Empty uses the cluster default on install (and keeps omitting it on upgrade so rollbacks succeed) while preserving a pre-existing explicit class on upgrade; "-" renders storageClassName: "".
   storageClassName: ""
-  # -- Access mode
+  # -- Model PVC access mode. Set to auto to detect the mode of an existing claim. For chart-created claims, auto uses ReadWriteOnce.
   accessMode: ReadWriteOnce
   # -- Storage size of the model volume. The runtime downloads the router's models here on first start; Vela Omni Mini alone takes 4.3 GB.
   size: 10Gi
@@ -642,7 +642,7 @@ dashboard:
     type: ClusterIP
     # -- Dashboard service port
     port: 8700
-    # -- Dashboard target port
+    # -- Port the Dashboard container listens on, always passed to the image as DASHBOARD_PORT (a DASHBOARD_PORT in extraEnv is ignored)
     targetPort: 8700
   resources:
     limits:
@@ -674,7 +674,8 @@ dashboard:
     enabled: false
     # -- Annotations to add to the HTTPRoute
     annotations: {}
-    # -- Hostname the HTTPRoute will accept traffic for
+    # -- Hostname the HTTPRoute will accept traffic for. Set to "" to omit
+    # `spec.hostnames` and accept every hostname of the parent Gateway listener.
     hostname: semantic-router-dashboard.local
     # -- Reference to the parent Gateway
     parentRef:
