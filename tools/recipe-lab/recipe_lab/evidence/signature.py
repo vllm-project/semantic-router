@@ -164,13 +164,17 @@ def prefix_receipts(prefixes):
         path = Path(name)
         if path.name != "requests.jsonl":
             continue
-        task = path.parents[2].name
-        check(
+        if not (
             path.parent.name == "main"
             and path.parents[1].name == prefixes["arm"]
             and path.parents[3].name == "runs"
-            and task in prefixes["cases"]
-            and task not in seen,
+        ):
+            # A harness request log rides in the evidence for request scope,
+            # not as a DSH dispatch/response receipt.
+            continue
+        task = path.parents[2].name
+        check(
+            task in prefixes["cases"] and task not in seen,
             "receipt does not belong to exactly one declared prefix task and arm",
         )
         seen.add(task)

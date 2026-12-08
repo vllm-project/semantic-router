@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import test_loop as fixtures
 import yaml
@@ -215,3 +217,35 @@ class SignatureTest(unittest.TestCase):
         args.base = run.record("draft")
         with self.assertRaisesRegex(ValueError, "assigned episodes"):
             signature.signature(ledger, args)
+
+
+def test_prefix_receipts_ignore_harness_logs():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "dsh" / "runs" / "task" / "fixed" / "main"
+        folder.mkdir(parents=True)
+        receipt = folder / "requests.jsonl"
+        receipt.write_bytes(encode_rows(receipts([4])))
+        harness = root / "task" / "requests.jsonl"
+        harness.parent.mkdir()
+        harness.write_text(
+            json.dumps(
+                {
+                    "request_id": "req-1",
+                    "response_headers": {"x-vsr-replay-id": "rp-1"},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        prefixes = {
+            "arm": "fixed",
+            "cases": {"task": {}},
+            "evidence": {
+                str(receipt): digest(receipt.read_bytes()),
+                str(harness): digest(harness.read_bytes()),
+            },
+        }
+        assert [
+            task for task, _, _ in signature.prefix_receipts(prefixes)
+        ] == ["task"]
