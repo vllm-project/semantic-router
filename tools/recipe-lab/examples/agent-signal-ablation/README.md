@@ -22,7 +22,11 @@ Run each arm separately in an isolated stack. The generator only writes files.
   action. Each changes one question while keeping its option keys and predicate.
 * Compare `deep_band` to `baseline`. The projection reads the raw probability
   for deep even when another choice wins. The example cutoff of 0.25 is a
-  hypothesis. Sweep it on development data and freeze it before held-out runs.
+  hypothesis. Record signal evidence with `deep_band` as the parent so
+  `projection_scores.swe_deep_probability` is present. Supply the packet
+  to `plan-space --signal-evidence` to generate cuts from observed route
+  changes (see the [command reference](../../REFERENCE.md)). Sweep them on
+  development data and freeze the chosen cut before held-out runs.
   Keep the other branches and decision priorities in the comparison.
 * Compare `previous_turns` to `request_control`. Both include the latest user
   message because the Router requires it for this setting. Compare the control

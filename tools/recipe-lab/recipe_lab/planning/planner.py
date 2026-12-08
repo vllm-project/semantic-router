@@ -37,7 +37,7 @@ def add_arguments(subs):
     inventory.add_argument(
         "--signal-evidence",
         type=Path,
-        help="signal-evidence packet used to count re-routed requests per edit class",
+        help="derive projection cuts and count re-routed requests from this packet",
     )
     inventory.add_argument(
         "--prefixes",

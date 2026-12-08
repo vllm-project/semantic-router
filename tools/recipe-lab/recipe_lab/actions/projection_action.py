@@ -82,6 +82,14 @@ def targets(recipe):
     return result
 
 
+def class_id(target, value, boundaries):
+    """Keep single-boundary IDs stable and distinguish edits to adjacent cuts."""
+    mapping = target["mapping"]
+    if sum(item["mapping"] == mapping for item in boundaries) > 1:
+        mapping = f"{mapping}:{target['upper_band']}:{target['lower_band']}"
+    return f"projection:{mapping}:{float(value)!r}"
+
+
 def apply_projection(doc, raw, *, public_model, config_sha256, value):
     space = space_mapping(raw)
     identity = ("public_model", "recipe", "mapping", "upper_band", "lower_band")

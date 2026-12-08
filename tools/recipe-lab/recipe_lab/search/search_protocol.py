@@ -4,13 +4,20 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.actions import projection_action
 from recipe_lab.actions.window_action import (
     apply_window,
     load_space,
     space_mapping,
     window_bounds,
 )
-from recipe_lab.core.loop_evidence import check, component, digest, sha
+from recipe_lab.core.loop_evidence import (
+    check,
+    component,
+    digest,
+    require_isolated,
+    sha,
+)
 from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.evidence.signature import prefix_receipts, task_signature
 from recipe_lab.planning.planning_space import native_edits
@@ -194,7 +201,7 @@ def _number(value):
     return str(value) if isinstance(value, int) else repr(float(value))
 
 
-def _class_id(family, edit):
+def _class_id(family, edit, boundaries=()):
     if family == "trigger":
         return f"window:{_number(edit['lower'])}:{_number(edit['after_upper'])}"
     if family == "condition":
@@ -212,7 +219,7 @@ def _class_id(family, edit):
     if family == "choice":
         return f"choice:{edit['decision']}:{edit['signal']}:{edit['after_label']}"
     if family == "projection":
-        return f"projection:{edit['mapping']}:{_number(edit['after_boundary'])}"
+        return projection_action.class_id(edit, edit["after_boundary"], boundaries)
     if family == "priority":
         return f"priority:{edit['decision']}:{_number(edit['after_priority'])}"
     return f"first_tool:{edit['decision']}:{edit['after_model']}"
@@ -264,6 +271,11 @@ def action_space_classes(doc, base, entries, folder):
         if not gate["qualified"]:
             excluded.append({**row, "reasons": gate["reasons"]})
             continue
+        boundaries = (
+            projection_action.targets(require_isolated(doc, base["public_model"]))
+            if family == "projection"
+            else ()
+        )
         fast = _space_fast(space, base["strong_model"])
         found = 0
         for candidate, changed in native_edits(
@@ -276,7 +288,7 @@ def action_space_classes(doc, base, entries, folder):
         ):
             edit = candidate.get("edit") or {}
             kind = ACTION_FAMILY[edit.get("action")]
-            class_id = _class_id(kind, edit)
+            class_id = _class_id(kind, edit, boundaries)
             if class_id in actions:
                 if owners[class_id] == entry["sha256"]:
                     continue

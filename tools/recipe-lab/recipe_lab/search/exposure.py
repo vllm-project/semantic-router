@@ -23,6 +23,7 @@ from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.first_tool_action import first_tool_edit
 from recipe_lab.actions.priority_action import apply_priority
 from recipe_lab.actions.projection_action import apply_projection
+from recipe_lab.actions.projection_action import targets as projection_targets
 from recipe_lab.actions.semantic_space import apply_semantic
 from recipe_lab.actions.window_action import (
     apply_window,
@@ -34,13 +35,14 @@ from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.core.loop_evidence import target as route_target
 from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.signal_evidence import request_key as _row_key
-from recipe_lab.search import rule_replay
+from recipe_lab.search import projection_candidates, rule_replay
+from recipe_lab.search.projection_candidates import projection_row as _projection_row
 
 SCHEMA = "recipe-lab-exposure-v1"
 PACKET_SCHEMA = "recipe-lab-signal-evidence-v1"
 
 
-def load(path):
+def load(path, *, expected_config=None):
     """Read one signal-evidence packet and its per-request rows."""
     raw = Path(path).read_bytes()
     packet = json.loads(raw)
@@ -48,6 +50,11 @@ def load(path):
         packet.get("schema") == PACKET_SCHEMA,
         "expected a signal-evidence packet",
     )
+    if expected_config is not None:
+        check(
+            packet.get("router_config_sha256", expected_config) == expected_config,
+            "projection signal evidence belongs to another parent config",
+        )
     rows = packet.get("requests")
     check(isinstance(rows, list), "signal-evidence packet lacks requests")
     seen = set()
@@ -338,6 +345,71 @@ def _branch_entries(doc, recipe_name, base_sha, public, spaces):
         )
 
 
+def _projection_space(target, recipe_name, base_sha, public):
+    return {
+        "schema": "recipe-lab-projection-space-v1",
+        "action": "projection_boundary",
+        "base_config_sha256": base_sha,
+        "public_model": public,
+        "recipe": recipe_name,
+        "mapping": target["mapping"],
+        "upper_band": target["upper_band"],
+        "lower_band": target["lower_band"],
+        "before": target["current"],
+        "allowed_values": target["classes"],
+    }
+
+
+def _projection_inventory(
+    doc, parent, space, parent_routes, mismatches, spaces, base_sha, public
+):
+    inventory = space["inventory"]
+    # Start from the recipe each time. A second replay may have a different scope.
+    targets = projection_targets(parent)
+    projection_candidates.refine(parent, targets, parent_routes, mismatches=mismatches)
+    for raw in spaces:
+        declared = space_mapping(raw)
+        if declared.get("action") != "projection_boundary":
+            continue
+        for target in targets:
+            keys = ("mapping", "upper_band", "lower_band")
+            if any(declared.get(key) != target[key] for key in keys):
+                continue
+            values = [
+                value
+                for value in declared.get("allowed_values") or []
+                if value != target["current"]
+            ]
+            if not values:
+                continue
+            for value in values:
+                apply_projection(
+                    doc, raw, public_model=public, config_sha256=base_sha, value=value
+                )
+            target.update(
+                classes=sorted(set(target["classes"] + values)),
+                editable=True,
+                reason=None,
+            )
+    for target in targets:
+        if target.get("candidate_source") == "observed_routes":
+            target["edit_space"] = _projection_space(
+                target, parent["name"], base_sha, public
+            )
+    inventory["projection_boundaries"] = targets
+    semantic = inventory["families"]["semantic"]
+    semantic["projection_boundary"]["targets"] = targets
+    if any(target["editable"] for target in targets):
+        semantic["status"] = "editable"
+        space["supported"] = inventory["supported"] = True
+        reasons = [
+            item
+            for item in inventory["unsupported_reasons"]
+            if item["target"] != "projection_boundary"
+        ]
+        space["unsupported_reasons"] = inventory["unsupported_reasons"] = reasons
+
+
 def _entries(inventory, recipe_name, base_sha, public):
     """Every editable class of the families the recorded facts can replay."""
     for target in inventory.get("decision_priorities") or []:
@@ -395,19 +467,10 @@ def _entries(inventory, recipe_name, base_sha, public):
     for target in inventory.get("projection_boundaries") or []:
         if not target.get("editable"):
             continue
+        raw = json.dumps(
+            _projection_space(target, recipe_name, base_sha, public)
+        ).encode()
         for value in target.get("classes") or []:
-            raw = _space(
-                "projection_boundary",
-                "recipe-lab-projection-space-v1",
-                base_sha,
-                public,
-                recipe_name,
-                mapping=target["mapping"],
-                upper_band=target["upper_band"],
-                lower_band=target["lower_band"],
-                before=target["current"],
-                allowed_values=[value],
-            )
             yield (
                 {
                     "family": "projection_boundary",
@@ -484,49 +547,6 @@ def _entries(inventory, recipe_name, base_sha, public):
             )
 
 
-def _band_matches(output, score):
-    bounds = (
-        ("gt", lambda a, b: a > b),
-        ("gte", lambda a, b: a >= b),
-        ("lt", lambda a, b: a < b),
-        ("lte", lambda a, b: a <= b),
-    )
-    return all(
-        check(score, output[name])
-        for name, check in bounds
-        if isinstance(output.get(name), (int, float))
-        and not isinstance(output.get(name), bool)
-    )
-
-
-def _mapping(recipe, name):
-    projections = recipe.get("projections")
-    mappings = projections.get("mappings") if isinstance(projections, dict) else None
-    for mapping in mappings or []:
-        if isinstance(mapping, dict) and mapping.get("name") == name:
-            return mapping
-    return None
-
-
-def _projection_row(recipe, entry, row):
-    """Re-derive one row's projection names under the edited boundary."""
-    mapping = _mapping(recipe, entry["mapping"])
-    if mapping is None:
-        return None
-    score = (row.get("projection_scores") or {}).get(mapping.get("source"))
-    if isinstance(score, bool) or not isinstance(score, (int, float)):
-        return None
-    outputs = [item for item in mapping.get("outputs") or [] if isinstance(item, dict)]
-    names = {item.get("name") for item in outputs}
-    kept = [name for name in row.get("projections") or [] if name not in names]
-    matched = next(
-        (item.get("name") for item in outputs if _band_matches(item, score)), None
-    )
-    if matched is not None:
-        kept.append(matched)
-    return {**row, "projections": sorted(set(kept))}
-
-
 def _directions(changed, strong, fast):
     counts = {"toward_fast": 0, "toward_strong": 0, "other": 0}
     for _, before, after in changed:
@@ -566,14 +586,16 @@ def annotate(
     scope=None,
     parent_scope=None,
 ):
-    """Count changed routes for every re-playable edit class on this parent.
+    """Refine projection targets in space and count changed routes for each class.
 
     ``scope`` maps observed request IDs to development tasks. When supplied,
     only requests belonging to those tasks are replayed, so a class whose
     behaviour exists only in unrelated smoke traffic is reported as zero.
     """
     check(strong != fast, "distinct planning models are required")
-    raw_packet, rows = load(path)
+    inventory = space["inventory"]
+    has_boundaries = bool(inventory.get("projection_boundaries"))
+    raw_packet, rows = load(path, expected_config=base_sha if has_boundaries else None)
     if scope is not None:
         check(
             all(
@@ -583,7 +605,6 @@ def annotate(
             "request scope must map request IDs to task names",
         )
         rows = [row for row in rows if _row_key(row) in scope]
-    inventory = space["inventory"]
     parent = route_target(doc, public)
     unknown = {}
     parent_routes = []
@@ -599,6 +620,10 @@ def annotate(
     spaces = [
         raw if isinstance(raw, bytes) else Path(raw).read_bytes() for raw in edit_spaces
     ]
+    if has_boundaries:
+        _projection_inventory(
+            doc, parent, space, parent_routes, mismatches, spaces, base_sha, public
+        )
     candidates = itertools.chain(
         _entries(inventory, inventory["recipe"], base_sha, public),
         _window_entries(doc, inventory["recipe"], base_sha, public, spaces),

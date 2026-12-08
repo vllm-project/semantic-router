@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions import semantic_space
+from recipe_lab.actions import projection_action, semantic_space
 from recipe_lab.actions.window_action import space_mapping, window_bounds
 from recipe_lab.core.loop_evidence import check, digest, is_number
 from recipe_lab.evidence import decision_summary
@@ -160,7 +160,7 @@ def _representative(family, class_id, action):
     return (action.get("predicate") or {}).get("after")
 
 
-def _space_target(path, card, action, doc=None):
+def _space_target(path, card, action, doc=None, boundaries=()):
     """Recover a native-edit class from the card's pinned edit space."""
     candidate = (action or {}).get("candidate")
     name = card.get("space")
@@ -184,7 +184,7 @@ def _space_target(path, card, action, doc=None):
         if kind == "projection_boundary":
             return (
                 "projection",
-                f"projection:{space['mapping']}:{_number(float(value))}",
+                projection_action.class_id(space, value, boundaries),
             )
         if kind == "first_tool_model":
             return "binding", f"first_tool:{space['decision']}:{value}"
@@ -311,7 +311,10 @@ def _merge_classes(classes, by_id, families):
         signature = node.get("signature")
         if node.get("partial") or not isinstance(signature, list) or not signature:
             continue
-        grouped.setdefault((node["family"], tuple(signature)), []).append(node)
+        family = node["family"]
+        # Two different boundaries can move the same rows into different lanes.
+        group = node["class_id"].rsplit(":", 1)[0] if family == "projection" else family
+        grouped.setdefault((group, tuple(signature)), []).append(node)
     for nodes in grouped.values():
         if len(nodes) == 1:
             continue
@@ -595,7 +598,9 @@ def _inventory_classes(inventory, strong, fast, controls):
             projection.append(
                 make(
                     "projection",
-                    class_id=f"projection:{item['mapping']}:{_number(value)}",
+                    class_id=projection_action.class_id(
+                        item, value, inventory["projection_boundaries"]
+                    ),
                     representative=value,
                     direction=_direction(controls["projection"], [], strong, fast),
                     editable=item["editable"],
@@ -966,14 +971,14 @@ def _branch_class(payload):
     return f"branch:{payload['decision']}:{key}"
 
 
-def _exposure_class(entry):
+def _exposure_class(entry, boundaries=()):
     name = entry["family"]
     if name == "decision_priority":
         return f"priority:{entry['decision']}:{_number(entry['class'])}"
     if name == "choice_label":
         return f"choice:{entry['decision']}:{entry['signal']}:{entry['class']}"
     if name == "projection_boundary":
-        return f"projection:{entry['mapping']}:{_number(entry['class'])}"
+        return projection_action.class_id(entry, entry["class"], boundaries)
     if name == "semantic_cutoff":
         return f"semantic:{entry['signal']}:direct_predicate:{_number(entry['class'])}"
     if name == "tool_result_window_upper":
@@ -1082,6 +1087,25 @@ def build(
     space = build_space(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
+    if signal_evidence is not None:
+        parent_scope = exposure.request_scope(parent)
+        scope = dict(parent_scope)
+        for measurement in scoped_measurements[1:]:
+            for request_id, task in exposure.request_scope(measurement).items():
+                scope.setdefault(request_id, task)
+        scope = scope or None
+        result = exposure.annotate(
+            doc,
+            space,
+            signal_evidence,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base_sha=parent["config_sha256"],
+            edit_spaces=edit_spaces,
+            scope=scope,
+            parent_scope=parent_scope,
+        )
     inventory = space["inventory"]
     classes, excluded, families = _inventory_classes(
         inventory, strong, fast, {row["name"]: row for row in controls["families"]}
@@ -1103,7 +1127,11 @@ def build(
         family, class_id = _locate(_study_predicate(summary.get("action") or {}))
         if family is None:
             family, class_id = _space_target(
-                path, card, summary.get("action") or {}, doc
+                path,
+                card,
+                summary.get("action") or {},
+                doc,
+                inventory["projection_boundaries"],
             )
         study["family"] = family
         study["class_id"] = class_id
@@ -1187,26 +1215,8 @@ def build(
         node["untried"] = not node["trials"]
 
     if signal_evidence is not None:
-        parent_scope = exposure.request_scope(parent)
-        scope = dict(parent_scope)
-        for measurement in scoped_measurements[1:]:
-            for request_id, task in exposure.request_scope(measurement).items():
-                scope.setdefault(request_id, task)
-        scope = scope or None
-        result = exposure.annotate(
-            doc,
-            space,
-            signal_evidence,
-            public=public,
-            strong=strong,
-            fast=fast,
-            base_sha=parent["config_sha256"],
-            edit_spaces=edit_spaces,
-            scope=scope,
-            parent_scope=parent_scope,
-        )
         for entry in result["entries"]:
-            node = by_id.get(_exposure_class(entry))
+            node = by_id.get(_exposure_class(entry, inventory["projection_boundaries"]))
             if node is None:
                 continue
             for key in (
@@ -1233,6 +1243,13 @@ def build(
             )
             if key in result
         }
+        projection_spaces = [
+            target["edit_space"]
+            for target in inventory["projection_boundaries"]
+            if "edit_space" in target
+        ]
+        if projection_spaces:
+            exposure_summary["projection_edit_spaces"] = projection_spaces
         exposure_summary["parent_scope_requests"] = len(parent_scope)
         sufficient, reason = _exposure_sufficiency(
             parent_requests=len(parent_scope),

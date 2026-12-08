@@ -8,7 +8,7 @@ from unittest import mock
 
 import test_schedule
 from recipe_lab import loop
-from recipe_lab.search import control_map, search_tree
+from recipe_lab.search import control_map, search_protocol, search_tree
 
 
 class SearchTreeTest(unittest.TestCase):
@@ -182,6 +182,44 @@ class SearchTreeTest(unittest.TestCase):
                     search_tree._space_target(self.f.card, card, action),
                     (family, class_id),
                 )
+
+    def test_same_cutoff_on_two_boundaries_keeps_distinct_study_ids(self):
+        boundaries = [
+            {"mapping": "effort", "upper_band": "low", "lower_band": "medium"},
+            {"mapping": "effort", "upper_band": "medium", "lower_band": "high"},
+        ]
+        ids = set()
+        for target in boundaries:
+            raw = json.dumps({**target, "action": "projection_boundary"}).encode()
+            (Path(self.f.root) / "space.json").write_bytes(raw)
+            family, ident = search_tree._space_target(
+                self.f.card,
+                {"space": "space.json"},
+                {"candidate": f"edit-{search_tree.digest(raw)[:12]}-0.5"},
+                boundaries=boundaries,
+            )
+            self.assertEqual(family, "projection")
+            self.assertEqual(
+                ident,
+                search_protocol._class_id(
+                    family, {**target, "after_boundary": 0.5}, boundaries
+                ),
+            )
+            self.assertEqual(
+                ident,
+                search_tree._exposure_class(
+                    {**target, "family": "projection_boundary", "class": 0.5},
+                    boundaries,
+                ),
+            )
+            ids.add(ident)
+        self.assertEqual(len(ids), 2)
+        nodes = [
+            {"family": "projection", "class_id": ident, "signature": ["same-row"]}
+            for ident in ids
+        ]
+        search_tree._merge_classes(nodes, {}, [])
+        self.assertEqual(len(nodes), 2)
 
     def test_native_window_and_condition_cards_recover_their_class(self):
         doc = loop.baseline_config(self.f.ledger.measure(self.f.base))

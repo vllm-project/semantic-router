@@ -310,6 +310,33 @@ Projection classes are counted when the packet records the mapping source
 score; unscored rows are reported as `partial` instead of being read as
 unchanged. Without the flag the inventory is unchanged.
 
+For adjacent projection bands, record the mapping source in
+`projection_scores` on the development parent. For example, a projection
+can read a Choice option's raw probability even when another option wins.
+Run `plan-space` and the search tree with the same packet and development
+scope. The planner tests whether switching each request to the neighbouring
+band could change its decision or model, including higher-priority rules.
+It groups tied scores, considers cuts between successive scores and keeps
+one cut per distinct replay change on each side of the current boundary.
+
+Each boundary gets up to five observed cuts. Sampling alternates sides
+when possible and aims to change roughly 5%, 10%, 20%, 40% and 60% of
+the requests sensitive to that boundary. These are sampling targets.
+The episode budget still controls paid evaluations. Inspect the actual
+`changed_requests` and `directions` before scheduling. Partial replay
+also keeps the original static cuts. With no useful observed split, the
+planner falls back to the configuration-derived cuts.
+
+Look for `candidate_source: observed_routes` under
+`inventory.projection_boundaries`. Save that boundary's `edit_space`
+object as JSON to use with `propose --space FILE --projection-band VALUE`.
+The search tree also exports these objects under
+`evidence.exposure.projection_edit_spaces`. Use a value from the selected
+space's `allowed_values`. Evaluate on development tasks and
+freeze the chosen boundary before running held-out tasks.
+When a mapping has several shared boundaries, projection class IDs include
+both band names so two edits at the same numeric cutoff stay distinct.
+
 ```bash
 python recipe_lab/loop.py --workspace "$WORK" plan-space \
   --config "$CONFIG" --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" \
