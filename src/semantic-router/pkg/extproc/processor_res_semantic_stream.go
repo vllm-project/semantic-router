@@ -37,6 +37,7 @@ type semanticResponseStreamState struct {
 	sawContent bool
 	createdAt  time.Time
 	stop       llmprotocol.StopReason
+	sourceStop string
 	stopSeq    string
 	usage      llmprotocol.Usage
 	items      map[int]*semanticStreamItem
@@ -560,6 +561,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 			}
 		case llmprotocol.EventResponseCompleted:
 			state.terminal = true
+			state.sourceStop = event.SourceStopReason
 			state.stopSeq = event.MatchedStopSequence
 		case llmprotocol.EventResponseFailed:
 			state.terminal = true
@@ -717,6 +719,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 	return &llmprotocol.Response{
 		Generation: 1, ID: state.responseID, CreatedAt: createdAt,
 		Model: state.model, Output: output, StopReason: state.stop,
+		SourceStopReason:    state.sourceStop,
 		MatchedStopSequence: state.stopSeq, Usage: state.usage,
 	}, nil
 }
