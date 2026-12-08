@@ -52,7 +52,7 @@ test.describe('Sign-in and invitation surfaces on short screens', () => {
     await page.goto('/login')
 
     await expect(
-      page.getByRole('heading', { name: 'Sign in to Semantic Router', exact: true }),
+      page.getByRole('heading', { name: 'Welcome back', exact: true }),
     ).toBeVisible()
     const motion = page.getByTestId('login-motion-background')
     await expect(motion).toBeAttached()
@@ -66,7 +66,7 @@ test.describe('Sign-in and invitation surfaces on short screens', () => {
     await page.getByRole('button', { name: 'Hide password' }).click()
     await expect(passwordInput).toHaveAttribute('type', 'password')
 
-    const submit = page.getByRole('button', { name: 'Continue', exact: true })
+    const submit = page.getByRole('button', { name: 'Sign in', exact: true })
     await submit.scrollIntoViewIfNeeded()
     await expect(submit).toBeVisible()
     await expectNoHorizontalOverflow(page)
