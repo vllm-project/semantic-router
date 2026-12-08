@@ -364,6 +364,7 @@ class LoopTest(unittest.TestCase):
         record = self.record("fixed")
         row = loop.Ledger(self.workspace).measure(record)
         self.assertIn(str(harness.resolve()), row["evidence"])
+        loop.verify_evidence(row)
 
     def test_working_proposal_targets_only_public_recipe(self):
         base = self.record("fixed")

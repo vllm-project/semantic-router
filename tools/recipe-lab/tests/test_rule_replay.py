@@ -224,3 +224,44 @@ def test_signature_counts_a_model_change_on_the_same_decision():
             "duration_ms": 1000,
         }
     ]
+
+
+def test_empty_and_is_a_match_all_fallback():
+    recipe = {
+        "name": "fallback",
+        "signals": {"keyword": [{"name": "missing"}]},
+        "decisions": [
+            {
+                "name": "primary",
+                "priority": 10,
+                "rules": {
+                    "operator": "AND",
+                    "conditions": [{"type": "keyword", "name": "missing"}],
+                },
+            },
+            {
+                "name": "default",
+                "priority": 1,
+                "rules": {"operator": "AND", "conditions": []},
+            },
+        ],
+    }
+    observed = {"signal_values": {}, "signals": {}}
+    assert (
+        rule_replay.node_state(
+            recipe, observed, {"operator": "AND", "conditions": []}, {}
+        )
+        is True
+    )
+    assert rule_replay.select(recipe, observed)["name"] == "default"
+
+
+def test_empty_or_matches_nothing():
+    observed = {"signal_values": {}, "signals": {}}
+    assert (
+        rule_replay.node_state(
+            {"signals": {}}, observed, {"operator": "OR", "conditions": []}, {}
+        )
+        is False
+    )
+    assert rule_replay.select({"decisions": []}, observed) is None

@@ -154,6 +154,10 @@ def verify_evidence(row):
         if path.name == "requests.jsonl":
             for line in raw.splitlines():
                 reply = json.loads(line)
+                # A harness request log is evidence too, but it has no DSH
+                # dispatch/response events; only the receipt is checked here.
+                if "event" not in reply:
+                    continue
                 if (
                     reply["event"] == "response"
                     and reply.get("http") == HTTP_OK

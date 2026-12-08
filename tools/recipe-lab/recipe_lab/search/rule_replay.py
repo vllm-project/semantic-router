@@ -161,7 +161,9 @@ def node_state(recipe, row, node, unknown):
     if operator in ("AND", "OR"):
         children = node.get("conditions") or []
         if not children:
-            return None
+            # The router reads an empty AND as a match-all fallback rule, so a
+            # default decision must match here too; an empty OR matches nothing.
+            return operator == "AND"
         states = [node_state(recipe, row, child, unknown) for child in children]
         if operator == "AND":
             if any(state is False for state in states):
