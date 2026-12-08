@@ -18,6 +18,7 @@ import yaml
 
 CHART = Path(__file__).resolve().parent / "semantic-router"
 EXCLUSIVE = "ReadWriteOncePod"
+RECREATE = {"type": "Recreate", "rollingUpdate": None}
 EXTERNAL_CLAIM = "external-models"
 FORBIDDEN = f'persistentvolumeclaims "{EXTERNAL_CLAIM}" is forbidden'
 
@@ -158,9 +159,54 @@ class ModelClaimRolloutTest(unittest.TestCase):
                         models_volume["persistentVolumeClaim"]["claimName"], claim
                     )
 
-    def test_other_model_storage_keeps_default_rollout(self) -> None:
+    def test_single_node_model_claim_recreates_the_pod(self) -> None:
+        # A rolling update of one Router replica on a claim one node mounts at a time
+        # waits for room on that node and can stall for good (issue #8290).
         for values in (
             {},
+            {"persistence": {"accessMode": "ReadWriteOnce"}},
+            {"persistence": {"accessMode": "auto"}},
+            {"persistence": {"accessMode": ""}},
+            {"persistence": {"accessMode": EXCLUSIVE}},
+        ):
+            with self.subTest(values=values):
+                self.assertEqual(render_spec(values).get("strategy"), RECREATE)
+
+    def test_strategy_value_is_rendered_as_given(self) -> None:
+        rolling = {
+            "type": "RollingUpdate",
+            "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1},
+        }
+        for values, expected in (
+            # It wins over the detection, both ways.
+            ({"strategy": rolling}, rolling),
+            ({"strategy": rolling, "persistence": {"accessMode": EXCLUSIVE}}, rolling),
+            (
+                {"strategy": {"type": "Recreate"}, "persistence": {"enabled": False}},
+                RECREATE,
+            ),
+            # A Recreate given without rollingUpdate also clears server defaults, once.
+            ({"strategy": {"type": "Recreate"}}, RECREATE),
+            ({"strategy": RECREATE}, RECREATE),
+        ):
+            with self.subTest(values=values):
+                self.assertEqual(render_spec(values).get("strategy"), expected)
+
+    def test_shared_read_write_once_claim_keeps_rolling_update(self) -> None:
+        # Several replicas already share the claim's node; Recreate would stop them all.
+        for values in (
+            {"replicaCount": 2},
+            {"autoscaling": {"enabled": True, "minReplicas": 1, "maxReplicas": 3}},
+        ):
+            with self.subTest(values=values):
+                self.assertNotIn("strategy", render_spec(values))
+                # A ReadWriteOncePod claim still cannot take a second Pod.
+                exclusive = {**values, "persistence": {"accessMode": EXCLUSIVE}}
+                self.assertEqual(render_spec(exclusive).get("strategy"), RECREATE)
+
+    def test_other_model_storage_keeps_default_rollout(self) -> None:
+        for values in (
+            {"persistence": {"enabled": False}},
             {"persistence": {"accessMode": "ReadWriteMany"}},
             {"persistence": {"existingClaim": EXTERNAL_CLAIM}},
             {"persistence": {"enabled": False, "accessMode": EXCLUSIVE}},
@@ -215,8 +261,9 @@ class ModelClaimRolloutTest(unittest.TestCase):
         }
         with TemporaryDirectory() as directory:
             for mode, expected in (
-                (EXCLUSIVE, {"type": "Recreate", "rollingUpdate": None}),
-                ("ReadWriteOnce", None),
+                (EXCLUSIVE, RECREATE),
+                ("ReadWriteOnce", RECREATE),
+                ("ReadWriteMany", None),
             ):
                 with (
                     self.subTest(mode=mode),

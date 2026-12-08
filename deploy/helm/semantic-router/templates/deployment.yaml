@@ -100,16 +100,32 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
-  {{- if and .Values.persistence.enabled (not $customModelsMount) }}
+  {{- if .Values.strategy }}
+  strategy:
+    {{- toYaml .Values.strategy | nindent 4 }}
+    {{- if and (eq (toString .Values.strategy.type) "Recreate") (not (hasKey .Values.strategy "rollingUpdate")) }}
+    {{- /* Remove server-defaulted rolling parameters from existing Deployments. */}}
+    rollingUpdate: null
+    {{- end }}
+  {{- else if and .Values.persistence.enabled (not $customModelsMount) }}
   {{- $modelAccessMode := default "" .Values.persistence.accessMode }}
-  {{- $modelClaimIsExclusive := eq $modelAccessMode "ReadWriteOncePod" }}
-  {{- if and .Values.persistence.existingClaim (eq $modelAccessMode "auto") }}
+  {{- /* A ReadWriteOncePod claim always needs Recreate: no second Pod can mount it. A
+  ReadWriteOnce claim needs it for a single replica: the rolling update starts the new
+  Pod first, it can only run on the node the claim is attached to, and with no room
+  there the rollout never progresses. Several replicas already share that node, so
+  they keep the rolling update rather than all stopping at once. */}}
+  {{- $singleReplica := and (not .Values.autoscaling.enabled) (le (int .Values.replicaCount) 1) }}
+  {{- $recreate := eq $modelAccessMode "ReadWriteOncePod" }}
+  {{- if not .Values.persistence.existingClaim }}
+  {{- /* pvc.yaml creates ReadWriteOnce for an empty or auto mode. */}}
+  {{- $recreate = or $recreate (and $singleReplica (has $modelAccessMode (list "ReadWriteOnce" "auto" ""))) }}
+  {{- else if eq $modelAccessMode "auto" }}
   {{- $claim := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) .Values.persistence.existingClaim }}
   {{- if $claim }}
-  {{- $modelClaimIsExclusive = has "ReadWriteOncePod" $claim.spec.accessModes }}
+  {{- $recreate = or (has "ReadWriteOncePod" $claim.spec.accessModes) (and $singleReplica (has "ReadWriteOnce" $claim.spec.accessModes)) }}
   {{- end }}
   {{- end }}
-  {{- if $modelClaimIsExclusive }}
+  {{- if $recreate }}
   strategy:
     type: Recreate
     {{- /* Remove server-defaulted rolling parameters from existing Deployments. */}}
