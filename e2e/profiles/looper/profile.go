@@ -15,7 +15,8 @@ const (
 )
 
 var gatewayResources = []string{
-	"e2e/profiles/looper/manifests/gwapi-resources.yaml",
+	"e2e/profiles/looper/manifests/backend.yaml",
+	"deploy/kubernetes/routing-strategies/aigw-resources/gwapi-resources.yaml",
 }
 
 // Profile validates deterministic Looper algorithm contracts.
