@@ -108,6 +108,13 @@ On `hold-shipped-factcheck`, each adapter used its own threshold selected on
 | Released | 0.999953 | 45.0% (450/1,000) | 8.0% (80/1,000) |
 | Candidate | 0.248443 | 91.3% (913/1,000) | 31.7% (317/1,000) |
 
+The matched-rate comparison uses the scores on `hold-shipped-factcheck` to
+compare recall under the same false-positive limit.
+
+| Matched false-positive rate | Released recall | Candidate recall |
+| ---: | ---: | ---: |
+| 8.0% (80/1,000) | 45.2% (452/1,000) | 69.9% (699/1,000) |
+
 The HTTP replay used the same CUDA device and settings, with 80 timed requests
 per package after warmup. The multi-question requests covered FactCheck,
 domain, feedback, PII, and unsupported claims. The latter four answers matched
