@@ -12,9 +12,9 @@ false, so a caller can tell "did not match" from "could not be decided".
 A choice label is decided only when the published values can decide it: a
 condition-level predicate reads that option's probability directly, a
 two-option question with a signal predicate is an operating point, and a signal
-predicate the option fails proves a non-match. Otherwise the router matches the
-option the model chose, and the replay evidence publishes every option's
-probability but not the chosen key, so the condition stays unknown.
+predicate the option fails proves a non-match. The record's matched-label list
+(`signals.decision`) names the option the router chose, so a multi-choice label
+is decided from that list; without it the condition stays unknown.
 """
 
 from __future__ import annotations
@@ -119,6 +119,12 @@ def leaf_state(recipe, row, condition):
     counted = counted if isinstance(counted, list) and counted else None
     signal_predicate = declared.get("predicate")
     if label is not None:
+        chosen = (row.get("signals") or {}).get("decision")
+        if isinstance(chosen, list) and chosen:
+            # The record publishes the label the router chose for each matched
+            # decision signal, which decides multi-choice labels the
+            # probabilities alone cannot.
+            return f"{name}:{label}" in chosen
         if counted is not None and label not in counted:
             return False
         if question_type == "choice":

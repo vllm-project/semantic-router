@@ -256,6 +256,17 @@ def test_empty_and_is_a_match_all_fallback():
     assert rule_replay.select(recipe, observed)["name"] == "default"
 
 
+def test_a_recorded_label_decides_a_choice_condition():
+    condition = {"type": "systemone", "name": "task", "label": "code"}
+    row = {
+        "signal_values": {"systemone:task:code": 0.7},
+        "signals": {"decision": ["task:code"]},
+    }
+    assert rule_replay.leaf_state(RECIPE, row, condition) is True
+    row["signals"] = {"decision": ["task:facts"]}
+    assert rule_replay.leaf_state(RECIPE, row, condition) is False
+
+
 def test_empty_or_matches_nothing():
     observed = {"signal_values": {}, "signals": {}}
     assert (
