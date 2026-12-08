@@ -28,8 +28,9 @@ type Observer struct {
 	Retried func(question, questionError string)
 	// Replied is a call's outcome: its reply, or the error without one.
 	Replied func(reply WireReply, err error, elapsed time.Duration)
-	// BatchUnavailable is a batch endpoint that answered 404 / not_found, so
-	// later asks skip batch and send one request per item.
+	// BatchUnavailable is a batch endpoint that answered 404 without a model
+	// error code (missing /batch route), so later asks skip batch and send
+	// one request per item.
 	BatchUnavailable func()
 }
 
@@ -50,18 +51,18 @@ type Exchange struct {
 	Answered func(index int, result ItemResult)
 	// BatchDisabled, when set and true, skips the schema's batch path even
 	// when the codec advertises CapabilityBatch. Ask sets it after a batch
-	// endpoint answers 404 / not_found.
+	// endpoint answers 404 without a model error code.
 	BatchDisabled *atomic.Bool
 }
 
 // Ask asks every item of a batch. A schema with batches gets the batch in
 // one call; when that call fails for one named question, the batch endpoint
-// is missing (404 / not_found), or the schema has none, each item goes in a
-// call of its own, at most MaxConcurrency in flight. An item's call is made
-// once, once more without a question the server names as failed (which then
-// answers with its error), and once more after a 429's or 529's Retry-After
-// when it fits the deadline. planErrs, when set, fail an item before it is
-// sent.
+// is missing (404 without a model error code), or the schema has none, each
+// item goes in a call of its own, at most MaxConcurrency in flight. An
+// item's call is made once, once more without a question the server names as
+// failed (which then answers with its error), and once more after a 429's or
+// 529's Retry-After when it fits the deadline. planErrs, when set, fail an
+// item before it is sent.
 func (e Exchange) Ask(ctx context.Context, batch systemoneprotocol.Batch, planErrs []error) []ItemResult {
 	results := make([]ItemResult, len(batch.Items))
 	settle := func(index int, result ItemResult) {
@@ -162,8 +163,8 @@ func (e Exchange) disableBatch() {
 }
 
 // batchEndpointMissing reports a batch call where every item failed because
-// the batch path itself is absent (404 / not_found), not because a named
-// question failed.
+// the batch path itself is absent (404 / not_found without a model error
+// code), not because a named question failed or the model was missing.
 func batchEndpointMissing(results []ItemResult) bool {
 	if len(results) == 0 {
 		return false
@@ -173,11 +174,21 @@ func batchEndpointMissing(results []ItemResult) bool {
 		if !errors.As(result.Err, &problem) || problem.Question != "" {
 			return false
 		}
-		if problem.Status != http.StatusNotFound && problem.Code != "not_found" {
+		if !isMissingBatchRoute(problem) {
 			return false
 		}
 	}
 	return true
+}
+
+// isMissingBatchRoute is a bare 404 / not_found for a missing /batch route.
+// A 404 that carries a model error code (for example model_not_found while
+// the model is still loading) must not disable batch for later asks.
+func isMissingBatchRoute(problem *systemoneprotocol.Problem) bool {
+	if problem.Code != "" && problem.Code != "not_found" {
+		return false
+	}
+	return problem.Status == http.StatusNotFound || problem.Code == "not_found"
 }
 
 // askItem asks one request: once, once more without a question the server

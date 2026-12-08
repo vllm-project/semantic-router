@@ -238,19 +238,12 @@ multi_factor:
 
 ### 与 Admit（runtime_metrics）组合
 
-`runtime_metrics` 与 `estimates` 可在同一 `multi_factor` 决策中组合：先 Validity→Admit 过滤健康且容量可行的池，再对幸存者做 `estimates.apply` + `utility` 排序。候选估计由决策模型部署回答（`estimates.deployment`，默认即路由决策模型）。`weights.kv_pressure` / `headroom` / `queue` / `cache_affinity` 仅为兼容保留，不再参与打分。
+`runtime_metrics` 与 `estimates` 可在同一 `multi_factor` 决策中组合：先 Validity→Admit 去掉不健康或已判定不可行的池（KV/headroom 证据缺失时 Admit 为 Unknown，除非队列过热，否则保留该候选），再对幸存者做 `estimates.apply` + `utility` 排序。候选估计由决策模型部署回答（`estimates.deployment`，默认即路由决策模型）。`weights.kv_pressure` / `headroom` / `queue` / `cache_affinity` 仅为兼容保留，不再参与打分。
 
 ```yaml
 multi_factor:
   runtime_metrics:
-    # 绑定任意已注册 Source（适配器通过 runtime_metrics.type 自注册，可扩展）。
-    # 内置示例：
-    #   type: vllm_router
-    #   endpoint: http://fleet-observer:8000
-    #   scheduling_endpoints:
-    #     model-a: http://scheduler-a:8100
-    #     model-b: http://scheduler-b:8200
-    type: YOUR_SOURCE
+    type: vllm_router
     endpoint: http://fleet-observer:8000
     timeout_millis: 500
     refresh_millis: 1500
@@ -266,7 +259,7 @@ multi_factor:
 
 有机队压力、仍希望在 Admit 幸存者上使用决策模型估计时，可采用该可选组合。片段默认仍是 `weighted`，见
 [`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml)。
-短请求（Demand &lt; 512）会绕过 Admit。
+短请求（Demand &lt; 512）跳过 KV/headroom 的 Admit 检查；`QueueHot` 仍可能排除过热池。
 
 ### 仅用 utility（决策模型估计）
 

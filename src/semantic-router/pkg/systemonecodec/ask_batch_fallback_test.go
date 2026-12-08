@@ -3,6 +3,7 @@ package systemonecodec
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -86,5 +87,66 @@ func TestAskFallsBackWhenBatchEndpointMissing(t *testing.T) {
 		if result.Err != nil {
 			t.Fatalf("second ask item %d: %v", index, result.Err)
 		}
+	}
+}
+
+// A 404 with model_not_found (model loading) must not disable batch permanently.
+func TestAskKeepsBatchWhenModelNotFound(t *testing.T) {
+	var batchDisabled atomic.Bool
+	var unavailableCalls atomic.Int32
+	var batchCalls, singleCalls atomic.Int32
+	exchange := Exchange{
+		Codec:         VLLMSR50Codec{},
+		BatchDisabled: &batchDisabled,
+		Observer:      Observer{BatchUnavailable: func() { unavailableCalls.Add(1) }},
+		Send: func(_ context.Context, call WireCall, body []byte) (WireReply, error) {
+			if call.Batch || strings.Contains(string(body), `"requests"`) {
+				batchCalls.Add(1)
+				return WireReply{
+					Status: http.StatusNotFound,
+					Body:   []byte(`{"code":"model_not_found","detail":"model still loading"}`),
+				}, nil
+			}
+			singleCalls.Add(1)
+			return WireReply{Status: http.StatusOK, Body: []byte(`{}`)}, nil
+		},
+	}
+	request := func(name string) systemoneprotocol.NamedRequest {
+		return systemoneprotocol.NamedRequest{
+			Name: name,
+			Request: systemoneprotocol.Request{
+				State:     state(t, `"candidate `+name+`"`),
+				Questions: []systemoneprotocol.NamedQuestion{{Name: "q", Question: question50(t, `{"type":"noul","instructions":"Ok?"}`)}},
+			},
+		}
+	}
+	results := exchange.Ask(context.Background(), systemoneprotocol.Batch{
+		Items: []systemoneprotocol.NamedRequest{request("a"), request("b")},
+	}, nil)
+	if batchCalls.Load() != 1 {
+		t.Fatalf("expected one batch call, got %d", batchCalls.Load())
+	}
+	if singleCalls.Load() != 0 {
+		t.Fatalf("must not fall back to singles on model_not_found, got %d", singleCalls.Load())
+	}
+	if batchDisabled.Load() || unavailableCalls.Load() != 0 {
+		t.Fatalf("batchDisabled=%v unavailable=%d", batchDisabled.Load(), unavailableCalls.Load())
+	}
+	for index, result := range results {
+		if result.Err == nil {
+			t.Fatalf("item %d: expected model_not_found error", index)
+		}
+		var problem *systemoneprotocol.Problem
+		if !errors.As(result.Err, &problem) || problem.Code != "model_not_found" {
+			t.Fatalf("item %d: want model_not_found, got %v", index, result.Err)
+		}
+	}
+
+	batchCalls.Store(0)
+	_ = exchange.Ask(context.Background(), systemoneprotocol.Batch{
+		Items: []systemoneprotocol.NamedRequest{request("c"), request("d")},
+	}, nil)
+	if batchCalls.Load() != 1 {
+		t.Fatalf("batch must stay enabled, second ask batchCalls=%d", batchCalls.Load())
 	}
 }

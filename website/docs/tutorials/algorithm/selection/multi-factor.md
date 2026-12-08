@@ -85,13 +85,7 @@ algorithm:
   type: multi_factor
   multi_factor:
     runtime_metrics:
-      # Sources self-register under runtime_metrics.type (extensible).
-      # Built-in example:
-      #   type: vllm_router
-      #   endpoint: http://fleet-observer:8000
-      #   bearer_token_env: ROUTER_API_KEY
-      #   model_ids: {economy: served-model-id}
-      type: YOUR_SOURCE
+      type: vllm_router
       endpoint: http://fleet-observer:8000
       timeout_millis: 250
       refresh_millis: 1000
@@ -147,8 +141,7 @@ Optional model-scoped scheduler owners provide **analysis evidence**:
 
 ```yaml
 runtime_metrics:
-  # type: vllm_router                 # example registered Source
-  type: YOUR_SOURCE
+  type: vllm_router
   endpoint: http://fleet-observer:8000
   timeout_millis: 250
   refresh_millis: 1000               # >= 2 * timeout_millis
@@ -183,10 +176,12 @@ for config compatibility and are ignored by scoring.
 
 1. **Validity** keeps only models with healthy regular replicas in the fleet
    snapshot.
-2. **Admit** refuses infeasible pools for large requests
+2. **Admit** removes pools that are infeasible for large requests
    (`InputTokens + ExpectedOutputTokens >= 512`) when fresh KV is near-full
    (`>= 0.75`), headroom is below demand, or the queue is a decision-grade
-   hotspot. Short requests stay on the workers/load path.
+   hotspot. When KV/headroom evidence is missing, Admit returns Unknown and
+   keeps the candidate unless its queue is hot. Short requests skip the
+   KV/headroom gates, but `QueueHot` can still exclude a pool.
 3. **Rank** compares Admit survivors with `weighted`, `lexicographic`, or
    `utility` (and optional candidate `estimates`).
 
@@ -212,14 +207,7 @@ deployment (`estimates.deployment`, defaulting to the router decision model).
 ```yaml
 multi_factor:
   runtime_metrics:
-    # Bind any registered Source (adapters self-register under .type).
-    # Built-in example:
-    #   type: vllm_router
-    #   endpoint: http://fleet-observer:8000
-    #   scheduling_endpoints:
-    #     model-a: http://scheduler-a:8100
-    #     model-b: http://scheduler-b:8200
-    type: YOUR_SOURCE
+    type: vllm_router
     endpoint: http://fleet-observer:8000
     timeout_millis: 500
     refresh_millis: 1500
@@ -237,7 +225,8 @@ Use this optional compose when fleet pressure matters and you still want
 decision-model estimates on Admit survivors. The fragment default remains
 `weighted` in
 [`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml).
-Short prompts (`TokensNeeded < 512`) bypass Admit.
+Short prompts (`TokensNeeded < 512`) skip KV/headroom Admit checks; `QueueHot`
+can still exclude a pressurized pool.
 
 ### Utility only (decision-model estimates)
 
