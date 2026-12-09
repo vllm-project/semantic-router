@@ -17,7 +17,7 @@ import {
 import { ConfigData, getDefaultModelName, getReasoningFamiliesMap } from './configPageSupport'
 import { getNormalizedModels } from './configPageModelNormalization'
 import { responseErrorMessage } from './configPageRequestErrors'
-import type { OpenViewModal } from './configPageRouterSectionSupport'
+import type { OpenViewModal, SaveConfigForSnapshot } from './configPageRouterSectionSupport'
 import { withRequestTimeout } from '../utils/boundedRequest'
 
 /** What a configuration save reports: whether the running stack applies it, a restart does, or the Router has not said. */
@@ -146,7 +146,10 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     }
   }
 
-  const saveConfig = async (updatedConfig: ConfigData) => {
+  const saveConfig = async (
+    updatedConfig: ConfigData,
+    snapshotETag: string | null = configETagRef.current,
+  ) => {
     // Prevent save in read-only mode
     if (configReadonly) {
       throw new Error('Dashboard is in read-only mode. Configuration editing is disabled.')
@@ -156,7 +159,7 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
       setSaveWarnings([])
       const canonicalConfig = canonicalizeConfigForManagerSave(updatedConfig as ConfigData)
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (configETagRef.current) headers['If-Match'] = configETagRef.current
+      if (snapshotETag) headers['If-Match'] = snapshotETag
       const response = await fetch('/api/router/config/update', {
         method: 'POST',
         headers,
@@ -200,14 +203,22 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     title: string,
     data: TForm,
     fields: FieldConfig<TForm>[],
-    callback: (data: TForm) => Promise<void>,
+    callback: (data: TForm, save: SaveConfigForSnapshot) => Promise<void>,
     mode: 'edit' | 'add' = 'edit',
   ) => {
+    // The callback builds its body from the config snapshot of this render.
+    // Keep that snapshot's ETag: after a 409 reload the editor may still hold
+    // the old draft, and a retry must fail the precondition again rather than
+    // write the stale body under the newly loaded ETag.
+    const snapshotETag = configETagRef.current
     setEditModalTitle(title)
     setEditModalData(data as EditFormData)
     setEditModalFields(fields as FieldConfig[])
     setEditModalMode(mode)
-    setEditModalCallback(() => async (rawData: EditFormData) => callback(rawData as TForm))
+    setEditModalCallback(
+      () => async (rawData: EditFormData) =>
+        callback(rawData as TForm, (next) => saveConfig(next, snapshotETag)),
+    )
     setEditModalOpen(true)
   }
 

@@ -235,7 +235,7 @@ export default function ConfigPageEntrypointsRecipesSection({
       mode === 'add' ? 'Create Recipe' : `Edit Recipe · ${recipe?.name ?? ''}`,
       form,
       fields,
-      async (data) => {
+      async (data, saveSnapshot) => {
         const normalized = validateRecipeForm(data, config, models, originalName)
         const nextConfig = cloneConfigData(config)
         const nextRecipes = [...(nextConfig.recipes ?? [])]
@@ -254,7 +254,7 @@ export default function ConfigPageEntrypointsRecipesSection({
           }
         }
         nextConfig.recipes = nextRecipes
-        await saveConfig(nextConfig)
+        await saveSnapshot(nextConfig)
         toast.success(
           originalName === null ? `${normalized.name} created` : `${normalized.name} saved`,
         )

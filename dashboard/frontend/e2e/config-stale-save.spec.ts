@@ -143,3 +143,35 @@ test('a retry after a failed 409 reload cannot overwrite the newer save', async 
   expect(harness.accepted()).toBe(0)
   expect(harness.serverPriority()).toBe(30)
 })
+
+test('a retry from an open Create Recipe modal cannot overwrite the newer save', async ({
+  page,
+}) => {
+  const harness = await mockStaleSaveHarness(page)
+  await page.goto('/routing/recipes')
+
+  // The modal builds its body from the config snapshot of the render that
+  // opened it, so its retry must keep that snapshot's ETag too.
+  await page.getByRole('tab', { name: /Recipes/ }).click()
+  await page.getByRole('button', { name: 'New recipe' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create Recipe' })
+  await dialog.getByRole('textbox', { name: 'Recipe name' }).fill('stale-recipe')
+
+  harness.saveElsewhere(30, '"v2"')
+
+  await dialog.getByRole('button', { name: 'Add' }).click()
+  await expect(
+    dialog.getByText(
+      'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+    ),
+  ).toBeVisible()
+
+  // The reload succeeded, but this modal still holds the old draft. Retrying
+  // with the newly loaded ETag would revert the saved priority to 10.
+  await dialog.getByRole('button', { name: 'Add' }).click()
+  await expect.poll(() => harness.preconditions.length).toBe(2)
+
+  expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverPriority()).toBe(30)
+})

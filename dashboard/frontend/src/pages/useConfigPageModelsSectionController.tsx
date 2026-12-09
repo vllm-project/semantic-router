@@ -172,11 +172,11 @@ function useModelFormActions(props: ConfigPageModelsSectionProps, catalog: Built
       `Edit Model: ${model.name}`,
       editModelFormData(model),
       modelDialogFields(reasoningFamilyNames, 'edit', catalog),
-      async (data) => {
+      async (data, saveSnapshot) => {
         if (!props.config) return
         const submitted = modelFormDataForSave(data)
         validateModelStructuredFields(submitted)
-        await props.saveConfig(buildEditedModelConfig(props.config, model, submitted))
+        await saveSnapshot(buildEditedModelConfig(props.config, model, submitted))
         toast.success(`${model.name} saved`)
       },
       'edit',
@@ -187,12 +187,12 @@ function useModelFormActions(props: ConfigPageModelsSectionProps, catalog: Built
       'Add New Model',
       newModelFormData(),
       modelDialogFields(reasoningFamilyNames, 'add', catalog),
-      async (data) => {
+      async (data, saveSnapshot) => {
         if (!props.config) return
         const submitted = modelFormDataForSave(data)
         validateModelStructuredFields(submitted)
         const modelName = validateNewModelName(submitted.model_name, props.models)
-        await props.saveConfig(buildAddedModelConfig(props.config, modelName, submitted))
+        await saveSnapshot(buildAddedModelConfig(props.config, modelName, submitted))
         toast.success(`${modelName} added`, {
           description: 'Add it to a decision to start sending it traffic.',
         })
@@ -329,9 +329,9 @@ function useEvaluationRecordInventory(
       'Evaluation Records',
       evaluationRecordsFormData(props.config),
       evaluationRecordsFields,
-      async (data) => {
+      async (data, saveSnapshot) => {
         if (!props.config) return
-        await props.saveConfig(buildEvaluationRecordsConfig(props.config, data.records))
+        await saveSnapshot(buildEvaluationRecordsConfig(props.config, data.records))
         toast.success('Evaluation records saved')
       },
       'edit',
