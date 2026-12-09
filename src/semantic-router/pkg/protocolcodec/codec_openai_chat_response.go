@@ -42,6 +42,9 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 		"search_results":                                         wire.hasSearchResults(),
 	}, "response request metadata is not model output")
 	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, wire.vllmServingMetadata(), vllmServingMetadataReason)
+	if vllmMetadataPresent(wire.Stats) {
+		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIChatV1, "stats", lmStudioStatsReason)
+	}
 	if wire.hasTimeInfo() {
 		// A same-format response replays the original bytes, so unlike the
 		// shared family message this reason also states what the client sees.
@@ -244,6 +247,11 @@ func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, po
 			continue
 		}
 		response.Alternatives = append(response.Alternatives, []llmprotocol.OutputItem{item})
+		var stop llmprotocol.StopReason
+		if choice.FinishReason != nil {
+			stop = decodeChatStop(*choice.FinishReason)
+		}
+		response.AlternativeStopReasons = append(response.AlternativeStopReasons, stop)
 	}
 	return nil
 }
@@ -319,6 +327,7 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 		usage.OutputReasoning, usage.OutputOther = splitOutputUsage(
 			wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, llmprotocol.UsageDerived)
 	}
+	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
 }
 
@@ -403,7 +412,11 @@ func encodeChatChoices(response llmprotocol.Response) ([]chatChoiceWire, error) 
 	}
 	choices := []chatChoiceWire{primary}
 	for index, alternative := range response.Alternatives {
-		choice, err := encodeChatOutput(alternative, index+1, response.StopReason)
+		stop := response.StopReason
+		if index < len(response.AlternativeStopReasons) && response.AlternativeStopReasons[index] != "" {
+			stop = response.AlternativeStopReasons[index]
+		}
+		choice, err := encodeChatOutput(alternative, index+1, stop)
 		if err != nil {
 			return nil, err
 		}
@@ -443,7 +456,10 @@ func encodeChatUsage(usage llmprotocol.Usage) *chatUsageWire {
 	if total == 0 {
 		total = prompt + completion
 	}
-	wire := &chatUsageWire{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total}
+	wire := &chatUsageWire{
+		PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total,
+		TotalCost: llmprotocol.ProviderBilledCost(usage.BilledCost),
+	}
 	if usage.InputCacheRead.Value != nil || usage.InputCacheWrite.Value != nil {
 		wire.PromptTokensDetails = &chatPromptTokensDetailsWire{
 			CachedTokens: usage.InputCacheRead.Value, CacheWriteTokens: usage.InputCacheWrite.Value,

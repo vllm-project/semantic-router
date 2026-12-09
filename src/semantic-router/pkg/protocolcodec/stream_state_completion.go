@@ -153,7 +153,7 @@ func (state *streamState) claimStreamToolCallID(itemIndex int, callID string) er
 }
 
 func (state *streamState) validateStreamToolIdentity(call llmprotocol.ToolCall, required bool) error {
-	if len(call.ID) > state.policy.Limits.IdentifierBytes || len(call.Name) > state.policy.Limits.ToolNameBytes {
+	if len(call.ID) > state.policy.Limits.ToolCallIDBytes || len(call.Name) > state.policy.Limits.ToolNameBytes {
 		return llmprotocol.NewError(
 			llmprotocol.ErrorUpstreamUnavailable,
 			"stream_tool_identity_limit",
@@ -468,6 +468,11 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 		merged[index] = value
 	}
 	result := usageFromCounts(mergedUsageState(current.State, update.State), merged)
+	// A provider reports its charge once the call is done; the latest stands.
+	result.BilledCost = update.BilledCost
+	if result.BilledCost == nil {
+		result.BilledCost = current.BilledCost
+	}
 	if result.InputCacheWrite.Value != nil &&
 		result.InputCacheWrite5m.Value != nil && result.InputCacheWrite1h.Value != nil {
 		if *result.InputCacheWrite5m.Value+*result.InputCacheWrite1h.Value != *result.InputCacheWrite.Value {
