@@ -30,6 +30,7 @@ describe('model form effective fields', () => {
     expect(markup).toContain('value="messages"')
     expect(markup).toContain('value="images"')
     expect(markup).toContain('value="speech"')
+    expect(markup).toContain('value="embeddings"')
     expect(markup).toContain('value="systemone"')
     expect(markup).not.toContain('value="openai"')
     expect(markup).not.toContain('value="anthropic"')

@@ -15,6 +15,7 @@ API_NAMES = (
     "images",
     "image_edits",
     "speech",
+    "embeddings",
     "systemone",
 )
 ALIASES = {"openai": "chat_completions", "anthropic": "messages"}
@@ -27,6 +28,8 @@ DEFAULT_LISTENER_APIS = (
     "image_edits",
     "speech",
 )
+# The APIs no listener serves yet: provider models may name them as api_format, listeners[].apis may not.
+UPSTREAM_ONLY = frozenset({"embeddings"})
 # Each API's schema IDs; the first is an upstream's default, except systemone's.
 SCHEMAS = {
     "chat_completions": ("openai/v1",),
@@ -35,6 +38,7 @@ SCHEMAS = {
     "images": ("openai/v1",),
     "image_edits": ("openai/v1",),
     "speech": ("openai/v1",),
+    "embeddings": ("openai/v1",),
     "systemone": ("vllm-sr/5.0", "vllm-sr/4.0", "systemone/0.2"),
 }
 # The schemas a listener may serve a versioned API in; the first is the default.
@@ -51,6 +55,11 @@ SETTINGS = {
 
 def accepted_names() -> tuple[str, ...]:
     return (*API_NAMES, *ALIASES)
+
+
+def listener_names() -> tuple[str, ...]:
+    """The names listeners[].apis accepts: accepted_names without the upstream-only APIs."""
+    return tuple(name for name in accepted_names() if name not in UPSTREAM_ONLY)
 
 
 def canonical_api(name: str) -> str:

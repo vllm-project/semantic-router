@@ -27,6 +27,10 @@ func ModelCapabilities(names []string) (CapabilitySet, bool) {
 			canonical = "structured_json"
 		case "tool_use":
 			canonical = "tools"
+		case "embeddings":
+			// A free-form model label before the Embeddings API existed; a
+			// model serves embeddings by its api_format, not by a label.
+			continue
 		}
 		parsed, err := ParseCapabilities([]string{canonical})
 		if err != nil {
