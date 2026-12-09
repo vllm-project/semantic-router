@@ -67,6 +67,25 @@ config:
             provider: vllm
             endpoint: provider-mocker.default.svc.cluster.local:8000
             weight: 1
+      # Two Claude-like Messages models: provider-mocker signs each one's
+      # thinking and answers an empty 500 to thinking another model signed
+      # (protocol-codec-foreign-thinking).
+      - name: mock/claude-opus
+        api_format: anthropic
+        backend_refs:
+          - name: anthropic-fixture
+            provider: anthropic
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+        capabilities: [chat]
+      - name: mock/claude-fable
+        api_format: anthropic
+        backend_refs:
+          - name: anthropic-fixture
+            provider: anthropic
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+        capabilities: [chat]
       # The hosted image_generation operation is expressible on the Responses
       # wire only, so this card names a Responses-capable backend. The chat-wire
       # cards above deliberately stay without it: the dispatch must reject the

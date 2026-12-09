@@ -320,7 +320,32 @@ the Playground and on Get started shows the signals, decision and model a
 prompt would get, and calls no model. A Playground chat and Get started's
 test request make a model answer and need `inference.run` (a model probe
 needs `evaluation.run`), so a viewer's Playground previews routes only.
-Previews are limited to 30 a minute per account.
+Previews are limited to 30 a minute per account and, behind
+`DASHBOARD_TRUSTED_PROXIES`, 120 a minute per network.
+
+### Self-service sign-up
+
+`DASHBOARD_SIGNUP=open` lets people make their own accounts on the login page.
+Every such account is a viewer; only an admin can raise its role. Each sign-up
+solves a signed, single-use SHA-256 proof of work in the browser (a few
+seconds), and sign-ups are limited per network (a /24 of IPv4, a /64 of IPv6)
+and in total. No email is sent: the address is an unverified sign-in name, and
+a forgotten password is reset by an admin. Sign-in failures are throttled per
+email and per network; the per-network count applies only behind `DASHBOARD_TRUSTED_PROXIES`, since without it a Dashboard behind an ingress or gateway sees every client as that proxy. Admins see sign-ups under **Users & access › Sign-ups**,
+remove them, and open or close sign-up at runtime, which overrides
+`DASHBOARD_SIGNUP` until changed again.
+
+| Variable | Purpose |
+| --- | --- |
+| `DASHBOARD_SIGNUP` | `open` or `closed` (default). |
+| `DASHBOARD_SIGNUP_DOMAINS` | Comma-separated email domains that may sign up, subdomains included; empty allows any. |
+| `DASHBOARD_SIGNUP_POW_BITS` | Leading zero bits each sign-up's proof of work needs; default 20 (8 to 28). |
+| `DASHBOARD_SIGNUP_PER_NETWORK_HOUR`, `DASHBOARD_SIGNUP_PER_NETWORK_DAY` | Sign-ups from one network an hour and a day; defaults 5 and 20; 0 means no limit. |
+| `DASHBOARD_SIGNUP_DAILY_LIMIT` | Sign-ups from everyone in a day; default 500; 0 means no limit. |
+| `DASHBOARD_TRUSTED_PROXIES` | Peers whose `X-Forwarded-For` names the client, for the sign-up limits and the per-network sign-in throttle: CIDRs or addresses, `private` (loopback, private, shared and link-local ranges) or `all`. With a list, the client is the nearest entry that is not a trusted peer; with `all`, only the last entry, the one the peer added. Set it behind an ingress or gateway: unset, the client is the connection's peer, so every client behind that proxy shares one network's sign-up budget, and the per-network sign-in throttle is off. |
+
+The network of a sign-up is kept only as a keyed hash, so admins can see that
+accounts share a network without the address being stored.
 
 To keep local Docker or Podman sessions valid when recreating the stack:
 

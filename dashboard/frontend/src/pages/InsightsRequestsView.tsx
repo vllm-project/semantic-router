@@ -128,6 +128,8 @@ import { useSessionRun } from './insightsRunsData'
 import { getRunPath, oneLine, runHeadline } from './insightsRunSupport'
 import { SessionChoice } from './InsightsSessionChoice'
 import { useSessionScope } from './insightsSessionScope'
+import { useAuthUser } from '../contexts/AuthContext'
+import { isViewOnly } from '../utils/accessControl'
 
 const InsightsCharts = lazy(() => import('../components/InsightsCharts'))
 const InsightsSessionsView = lazy(() => import('./InsightsSessionsView'))
@@ -620,6 +622,7 @@ function windowNote(data: {
 
 export default function InsightsRequestsView() {
   const navigate = useNavigate()
+  const viewOnly = isViewOnly(useAuthUser())
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => readRequestFilters(params), [params])
   const page = readPage(params)
@@ -1151,7 +1154,9 @@ export default function InsightsRequestsView() {
                 </>
               )}
               empty={
-                onboarding ? (
+                onboarding && viewOnly ? (
+                  <EmptyState compact icon={ListTree} tone="blue" title="No requests yet" />
+                ) : onboarding ? (
                   <EmptyState
                     compact
                     icon={ListTree}

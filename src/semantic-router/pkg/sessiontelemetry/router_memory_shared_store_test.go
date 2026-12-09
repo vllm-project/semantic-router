@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 type fakeRouterSessionStateStore struct {
@@ -198,4 +200,59 @@ func TestPeekSharedSessionSnapshotClonesProgressEvidence(t *testing.T) {
 	if hydrated != 0 || store.saved != 0 {
 		t.Fatal("snapshot peek mutated live/shared storage")
 	}
+}
+
+// A session whose requests reach two Routers holds the step its last turn was
+// served with: a Router that served an earlier turn reads the newer step
+// another Router recorded in the shared store, its effort included, and a
+// shared snapshot older than its own never replaces it.
+func TestRouterSessionSnapshotPrefersAnotherRoutersNewerTurn(t *testing.T) {
+	ResetRouterSessionMemoryForTesting()
+	store := &fakeRouterSessionStateStore{}
+	SetRouterSessionStateStore(store)
+	t.Cleanup(func() {
+		SetRouterSessionStateStore(nil)
+		ResetRouterSessionMemoryForTesting()
+	})
+	first := time.Now().Add(-time.Minute)
+	RecordSessionDecision(SessionDecisionParams{
+		SessionID: "session-a", SelectedModel: "strong",
+		SelectedCandidate: steppedRef("strong", "high"),
+		DecisionName:      "implement", UserTurn: true, Timestamp: first,
+	})
+	escalated := store.snapshot
+	escalated.CurrentModel = "other-family"
+	escalated.CurrentCandidate = steppedRef("other-family", "high")
+	escalated.TurnCount++
+	escalated.LastSeen = first.Add(30 * time.Second)
+	store.snapshot = escalated
+
+	snapshot, ok := GetRouterSessionSnapshot("session-a", time.Now())
+	if !ok || snapshot.CurrentModel != "other-family" || snapshot.CurrentCandidate == nil || snapshot.CurrentCandidate.ReasoningEffort != "high" {
+		t.Fatalf("snapshot = %+v (found %v), want the other Router's newer step other-family at high", snapshot, ok)
+	}
+	if peek, _ := PeekRouterSessionSnapshot("session-a", time.Now()); peek.CurrentModel != "other-family" {
+		t.Fatalf("this Router's entry still holds %q after reading the newer step", peek.CurrentModel)
+	}
+
+	stale := escalated
+	stale.CurrentModel, stale.CurrentCandidate = "strong", &config.ModelRef{Model: "strong"}
+	stale.TurnCount--
+	stale.LastSeen = first
+	RecordSessionDecision(SessionDecisionParams{
+		SessionID: "session-a", SelectedModel: "other-family", SelectedCandidate: escalated.CurrentCandidate,
+		DecisionName: "keep", UserTurn: true, Timestamp: time.Now(),
+	})
+	store.snapshot = stale
+	if snapshot, _ := GetRouterSessionSnapshot("session-a", time.Now()); snapshot.CurrentModel != "other-family" {
+		t.Fatalf("an older shared snapshot replaced this Router's newer step: %q", snapshot.CurrentModel)
+	}
+}
+
+// steppedRef is model at effort, reasoning on.
+func steppedRef(model, effort string) *config.ModelRef {
+	on := true
+	ref := &config.ModelRef{Model: model}
+	ref.UseReasoning, ref.ReasoningEffort = &on, effort
+	return ref
 }
