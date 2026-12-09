@@ -2,9 +2,15 @@ package sglang
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -193,6 +199,114 @@ func TestCollectReportsFailedTargetsAndKeepsTheRest(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "gpu-b") || !strings.Contains(err.Error(), "gpu-c") {
 		t.Fatalf("err = %v, want both failed targets named", err)
+	}
+}
+
+// An https target is read with its own TLS settings, here a CA that the system
+// roots do not hold; a target without them fails alone.
+func TestHTTPSTargetIsReadWithItsTLS(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, singleRank)
+	}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the untrusted target's failed handshakes
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	trusted := target("gpu-a", srv.URL)
+	trusted.TLS = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	built, err := New(backendtelemetry.AdapterConfig{Targets: []backendtelemetry.Target{trusted, target("gpu-b", srv.URL)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observations, err := built.Collect(context.Background())
+	if len(observations) != 1 || observations[0].Identity.BackendRef != "gpu-a" {
+		t.Fatalf("observations = %+v, want only the target that trusts the CA", observations)
+	}
+	if v, _ := observations[0].QueueDepth.Get(); v != 7 {
+		t.Fatalf("queue depth = %d, want 7", v)
+	}
+	if err == nil || !strings.Contains(err.Error(), "gpu-b") {
+		t.Fatalf("err = %v, want the target without the CA named", err)
+	}
+}
+
+// A target that redirects its metrics to another host fails its scrape: the
+// redirect is not followed, so that host's load is never reported as the
+// target's.
+func TestRedirectedScrapeFails(t *testing.T) {
+	var otherRequests atomic.Int64
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		otherRequests.Add(1)
+		_, _ = io.WriteString(w, singleRank)
+	}))
+	t.Cleanup(other.Close)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/metrics", http.StatusFound)
+	}))
+	t.Cleanup(backend.Close)
+	built, err := New(backendtelemetry.AdapterConfig{Targets: []backendtelemetry.Target{target("gpu-a", backend.URL)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observations, err := built.Collect(context.Background())
+	if len(observations) != 0 || err == nil || !strings.Contains(err.Error(), "status 302") {
+		t.Fatalf("Collect() = %+v, %v; want the redirect to fail the scrape", observations, err)
+	}
+	if n := otherRequests.Load(); n != 0 {
+		t.Fatalf("the redirect target received %d requests", n)
+	}
+}
+
+// Scrapes never go through an environment proxy, as the Router's own backend
+// calls do not, whether or not the target has TLS settings.
+func TestScrapesBypassTheEnvironmentProxy(t *testing.T) {
+	withTLS := target("gpu-b", "https://10.0.0.2:30000")
+	withTLS.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+	built, err := New(backendtelemetry.AdapterConfig{Targets: []backendtelemetry.Target{target("gpu-a", "http://10.0.0.1:30000"), withTLS}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, client := range built.(*adapter).clients {
+		if transport, ok := client.Transport.(*http.Transport); !ok || transport.Proxy != nil {
+			t.Fatalf("target %d's client may use an environment proxy", i)
+		}
+	}
+}
+
+// The collector closes a stopped generation's idle connections through
+// CloseIdleConnections; the target then sees its kept-alive connection end.
+func TestCloseIdleConnectionsReleasesTargetConnections(t *testing.T) {
+	closed := make(chan struct{}, 1)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, singleRank)
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			select {
+			case closed <- struct{}{}:
+			default:
+			}
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	built, err := New(backendtelemetry.AdapterConfig{Targets: []backendtelemetry.Target{target("gpu-a", srv.URL)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = built.Collect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	closer, ok := built.(interface{ CloseIdleConnections() })
+	if !ok {
+		t.Fatal("the adapter cannot release its connections when its generation stops")
+	}
+	closer.CloseIdleConnections()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the target's idle connection stayed open")
 	}
 }
 
