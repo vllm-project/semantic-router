@@ -98,13 +98,17 @@ func (o *Orchestrator) EvaluateAttempt(
 
 	exec.TotalDuration = o.nowFunc().Sub(exec.StartTime)
 
+	// The admission token belongs to this attempt regardless of its outcome; a
+	// client error or cancellation must not leave a half-open probe claimable.
+	token := exec.takeCircuitToken(attempt.Backend)
+
 	// 1. Success case
 	if classification.Reason == "success" && attempt.Error == nil {
 		attempt.Discarded = false
 		exec.Attempts = append(exec.Attempts, attempt)
 		exec.SelectedModel = attempt.Model
 		exec.FinalStatus = "succeeded"
-		o.circuitBreaker.RecordSuccess(attempt.Backend)
+		o.circuitBreaker.RecordSuccessToken(attempt.Backend, token)
 		CorrelateExecution(exec)
 		return EvaluationResult{
 			CanFallback:  false,
@@ -281,9 +285,13 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 				// Candidate backend cannot be resolved; skip this candidate
 				continue
 			}
-			if backend != "" && !o.circuitBreaker.Allow(backend) {
-				sawCircuitOpen = true
-				continue
+			if backend != "" {
+				allowed, token := o.circuitBreaker.AllowToken(backend)
+				if !allowed {
+					sawCircuitOpen = true
+					continue
+				}
+				exec.setCircuitToken(backend, token)
 			}
 		}
 

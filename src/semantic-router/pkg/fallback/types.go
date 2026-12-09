@@ -455,6 +455,33 @@ type ExecutionRecord struct {
 	FinalStatus    string            `json:"final_status"`
 	UsageSummary   TokenUsageSummary `json:"usage_summary"`
 	VisitedModels  []string          `json:"visited_models"`
+
+	// circuitTokens ties a backend admitted by the circuit breaker to the
+	// attempt that must report its outcome. It is not serialized.
+	circuitTokens map[string]uint64
+}
+
+// setCircuitToken records the admission token for a backend selected for an
+// attempt. A zero token means the breaker admitted the attempt while closed and
+// does not need an outcome identity.
+func (e *ExecutionRecord) setCircuitToken(backend string, token uint64) {
+	if e == nil || backend == "" || token == 0 {
+		return
+	}
+	if e.circuitTokens == nil {
+		e.circuitTokens = make(map[string]uint64)
+	}
+	e.circuitTokens[backend] = token
+}
+
+// takeCircuitToken returns and clears the admission token for a backend.
+func (e *ExecutionRecord) takeCircuitToken(backend string) uint64 {
+	if e == nil || backend == "" || e.circuitTokens == nil {
+		return 0
+	}
+	token := e.circuitTokens[backend]
+	delete(e.circuitTokens, backend)
+	return token
 }
 
 // ForPerUserCredentials returns the policy for backends that each request
