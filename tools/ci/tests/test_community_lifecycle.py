@@ -714,7 +714,9 @@ class FakePullRequestApi:
                 nodes[alias] = node
             return {"data": {"repository": nodes}}
 
-        pull_request = self.pull_requests[payload["variables"]["number"]]
+        pull_request = self.pull_requests.get(payload["variables"]["number"])
+        if not pull_request:
+            return {"data": {"repository": {"pullRequest": None}}}
         nodes = [{"number": number} for number in pull_request.get("closes", ())]
         signals = pull_request.get("signals", {})
         rollup = {"state": signals.get("checks_state")}
@@ -722,6 +724,37 @@ class FakePullRequestApi:
             "data": {
                 "repository": {
                     "pullRequest": {
+                        **(
+                            {
+                                "state": (
+                                    "MERGED"
+                                    if pull_request.get("merged")
+                                    else pull_request["state"].upper()
+                                ),
+                                "isDraft": pull_request["draft"],
+                                "title": pull_request["title"],
+                                "body": pull_request["body"],
+                                "author": (
+                                    {
+                                        "__typename": pull_request["user"]["type"],
+                                        "login": pull_request["user"].get("login"),
+                                    }
+                                    if pull_request.get("user")
+                                    else None
+                                ),
+                                "labels": {
+                                    "nodes": pull_request["labels"],
+                                    "pageInfo": {
+                                        "hasNextPage": pull_request.get(
+                                            "snapshot_labels_truncated", False
+                                        )
+                                    },
+                                },
+                                "milestone": pull_request["milestone"],
+                            }
+                            if "labels(first: 100)" in payload.get("query", "")
+                            else {}
+                        ),
                         "closingIssuesReferences": {"nodes": nodes},
                         "reviewDecision": signals.get("review_decision"),
                         "mergeStateStatus": signals.get("merge_state"),
@@ -768,7 +801,7 @@ class PullRequestReconciliationTests(unittest.TestCase):
             "body": "",
             "state": "closed",
             "draft": False,
-            "user": {"type": "User"},
+            "user": {"type": "User", "login": "contributor"},
             "labels": labels("pr/blocked", "wg/mom-routing"),
             "milestone": None,
             "closes": [5],
@@ -1279,19 +1312,24 @@ class PullRequestReconciliationTests(unittest.TestCase):
         self.assertEqual(client.removed, {"pr/needs-rebase"})
         self.assertEqual(client.added, {"pr/needs-review"})
         self.assertEqual(
-            client.requests[:5],
+            client.requests[:4],
             [
                 ("GET", self.open_listing()),
                 ("POST", "graphql"),
                 ("GET", f"repos/{self.REPO}/issues/5"),
-                ("GET", f"repos/{self.REPO}/pulls/7"),
                 ("POST", "graphql"),
             ],
         )
+        self.assertNotIn(("GET", f"repos/{self.REPO}/pulls/7"), client.requests)
 
     def test_open_sweep_uses_fresh_linked_issue_after_confirmation(self) -> None:
         listed = self.pull_request(state="open", body="Related #5")
-        current = {**listed, "closes": [], "body": "Related #6"}
+        current = {
+            **listed,
+            "closes": [],
+            "body": "Related #6",
+            "signals": {"merge_state": "CLEAN"},
+        }
         new_issue = {
             **self.accepted_issue(),
             "number": 6,
@@ -1312,6 +1350,7 @@ class PullRequestReconciliationTests(unittest.TestCase):
             ("PATCH", f"repos/{self.REPO}/issues/7", {"milestone": 9}), client.writes
         )
         self.assertIn(("GET", f"repos/{self.REPO}/issues/6"), client.requests)
+        self.assertNotIn(("GET", f"repos/{self.REPO}/pulls/7"), client.requests)
 
     def test_open_sweep_missing_batch_node_uses_existing_lookup(self) -> None:
         missing = self.pull_request(number=7, state="open")
@@ -1328,16 +1367,165 @@ class PullRequestReconciliationTests(unittest.TestCase):
 
     def test_open_sweep_rechecks_a_pr_closed_since_listing(self) -> None:
         listed = self.pull_request(state="open", draft=True)
-        closed = {**listed, "state": "closed"}
+        closed = {**listed, "state": "closed", "merged": True}
         client = FakePullRequestApi(
             [closed], [self.accepted_issue()], listings={self.open_listing(): [listed]}
         )
 
         community_lifecycle_github.sync_open_pull_requests(client, self.REPO)
 
-        self.assertIn(("GET", f"repos/{self.REPO}/pulls/7"), client.requests)
+        self.assertNotIn(("GET", f"repos/{self.REPO}/pulls/7"), client.requests)
         self.assertEqual(client.added, set())
         self.assertEqual(client.removed, {"pr/blocked"})
+
+    def test_open_sweep_falls_back_if_snapshot_is_incomplete(self) -> None:
+        for signals, truncated in (({"merge_state": "CLEAN"}, True), ({}, False)):
+            with self.subTest(signals=signals, truncated=truncated):
+                pull_request = self.pull_request(
+                    state="open", signals=signals, snapshot_labels_truncated=truncated
+                )
+                client = FakePullRequestApi([pull_request], [self.accepted_issue()])
+
+                community_lifecycle_github.sync_listed_pull_request(
+                    client, self.REPO, pull_request, None
+                )
+
+                self.assertEqual(
+                    client.requests[:3],
+                    [
+                        ("POST", "graphql"),
+                        ("GET", f"repos/{self.REPO}/pulls/7"),
+                        ("POST", "graphql"),
+                    ],
+                )
+
+    def test_graph_snapshot_preserves_bot_author_identity(self) -> None:
+        graph = {
+            "title": "test bot PR",
+            "body": "",
+            "state": "OPEN",
+            "isDraft": False,
+            "reviewDecision": None,
+            "mergeStateStatus": "CLEAN",
+            "reviewRequests": {"nodes": []},
+            "latestReviews": {"nodes": []},
+            "closingIssuesReferences": {"nodes": []},
+            "commits": {"nodes": []},
+            "author": {"__typename": "Bot", "login": "mergify"},
+            "labels": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+            "milestone": None,
+        }
+        pull_request = community_lifecycle_github.pull_request_from_graph(graph, 7)
+        self.assertEqual(pull_request["user"], {"login": "mergify[bot]", "type": "Bot"})
+
+    def test_open_sweep_uses_legacy_reads_for_partial_snapshots(self) -> None:
+        for missing_field in (
+            "reviewRequests",
+            "latestReviews",
+            "review author login",
+            "commits",
+            "check rollup state",
+            "closingIssuesReferences",
+        ):
+            with self.subTest(missing_field=missing_field):
+                pull_request = self.pull_request(
+                    state="open",
+                    labels=labels("pr/merge-ready", "wg/mom-routing"),
+                    signals={
+                        "review_decision": "APPROVED",
+                        "merge_state": "CLEAN",
+                        "checks_state": "SUCCESS",
+                    },
+                )
+                client = FakePullRequestApi([pull_request], [self.accepted_issue()])
+                reviewer = community_reviewers.desired_workgroup_reviewer(
+                    "wg/mom-routing", 7, ""
+                )
+                if missing_field in {"latestReviews", "review author login"}:
+                    client.reviews[7] = [{"user": {"login": reviewer}}]
+                else:
+                    client.requested_reviewers[7] = {reviewer}
+                graphql = client.graphql
+
+                def partial_snapshot(
+                    payload, graphql=graphql, missing_field=missing_field
+                ):
+                    response = graphql(payload)
+                    if "labels(first: 100)" not in payload["query"]:
+                        return response
+                    snapshot = response["data"]["repository"]["pullRequest"]
+                    if missing_field == "review author login":
+                        snapshot["latestReviews"]["nodes"][0]["author"] = {}
+                    elif missing_field == "check rollup state":
+                        snapshot["commits"]["nodes"][0]["commit"][
+                            "statusCheckRollup"
+                        ] = {}
+                    else:
+                        del snapshot[missing_field]
+                    return response
+
+                with mock.patch.object(client, "graphql", side_effect=partial_snapshot):
+                    community_lifecycle_github.sync_listed_pull_request(
+                        client, self.REPO, pull_request, None
+                    )
+
+                self.assertEqual(
+                    client.requests[:3],
+                    [
+                        ("POST", "graphql"),
+                        ("GET", f"repos/{self.REPO}/pulls/7"),
+                        ("POST", "graphql"),
+                    ],
+                )
+                self.assertEqual(client.writes, [])
+
+    def test_open_sweep_defers_writes_if_legacy_reads_remain_inconclusive(self) -> None:
+        for missing_reviewers in (False, True):
+            with self.subTest(missing_reviewers=missing_reviewers):
+                pull_request = self.pull_request(
+                    state="open",
+                    labels=labels("pr/merge-ready", "wg/mom-routing"),
+                    snapshot_labels_truncated=missing_reviewers,
+                    signals={
+                        "review_decision": "APPROVED",
+                        "merge_state": "CLEAN" if missing_reviewers else "UNKNOWN",
+                        "checks_state": "SUCCESS",
+                    },
+                )
+                client = FakePullRequestApi([pull_request], [self.accepted_issue()])
+                reviewer = community_reviewers.desired_workgroup_reviewer(
+                    "wg/mom-routing", 7, ""
+                )
+                client.requested_reviewers[7] = {reviewer}
+                graphql = client.graphql
+
+                def legacy_read(
+                    payload, graphql=graphql, missing_reviewers=missing_reviewers
+                ):
+                    response = graphql(payload)
+                    if (
+                        missing_reviewers
+                        and "labels(first: 100)" not in payload["query"]
+                    ):
+                        del response["data"]["repository"]["pullRequest"][
+                            "reviewRequests"
+                        ]
+                    return response
+
+                with mock.patch.object(client, "graphql", side_effect=legacy_read):
+                    community_lifecycle_github.sync_listed_pull_request(
+                        client, self.REPO, pull_request, None
+                    )
+
+                self.assertEqual(
+                    client.requests[:3],
+                    [
+                        ("POST", "graphql"),
+                        ("GET", f"repos/{self.REPO}/pulls/7"),
+                        ("POST", "graphql"),
+                    ],
+                )
+                self.assertEqual(client.writes, [])
 
     @mock.patch.object(community_lifecycle_github, "API_PAGE_SIZE", 10)
     def test_pr_sweep_reduces_reads_and_preserves_mutations(self) -> None:
@@ -1419,7 +1607,7 @@ class PullRequestReconciliationTests(unittest.TestCase):
             )
 
         self.assertEqual(reads(legacy), 110)
-        self.assertEqual(reads(optimized), 88)
+        self.assertEqual(reads(optimized), 73)
 
     def test_closed_sweep_reconciles_only_labeled_pull_requests(self) -> None:
         listings = {

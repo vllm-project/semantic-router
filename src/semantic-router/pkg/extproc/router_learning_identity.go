@@ -46,13 +46,35 @@ func protectionAgentID(ctx *RequestContext, cfg config.RouterLearningProtectionC
 	return agentID, header
 }
 
-// protectionSideRequestClass is the class of a Claude Code side request, such
-// as a compaction or an auxiliary call that names the session's title: any
-// class but main and the subagent classes, whose requests name their agent.
-// A side request is held under a key of its own beside its agent's, so it
-// neither sets nor moves the model that agent is held on.
+// codexConversationThread is the thread a Codex request names, which is its
+// conversation, and where it came from: thread-id, else the thread of its turn
+// metadata. A thread outlives the compactions that rewrite a conversation's
+// start. A Responses request that continues stored state names none.
+func codexConversationThread(ctx *RequestContext) (string, string) {
+	if ctx == nil || (ctx.ResponseObjectState != nil && !ctx.ResponseObjectState.CarriesWholeConversation()) {
+		return "", ""
+	}
+	if thread := strings.TrimSpace(headerValueCI(ctx, headers.CodexThreadID)); thread != "" {
+		return thread, headers.CodexThreadID
+	}
+	if thread := strings.TrimSpace(ctx.AgentTurn.ThreadID); thread != "" {
+		return thread, headers.XCodexTurnMetadata
+	}
+	return "", ""
+}
+
+// protectionSideRequestClass is the class of a side request, such as a
+// compaction or an auxiliary call that names the session's title: any class
+// but main and the subagent classes, whose requests name their agent. Claude
+// Code names it in a header; a Codex call shows it (codexRequestClass). A side
+// request is held under a key of its own beside its agent's, so it neither
+// sets nor moves the model that agent is held on.
 func protectionSideRequestClass(ctx *RequestContext) string {
-	switch class := boundedHeader(ctx, headers.XClaudeCodeRequestClass); class {
+	class := boundedHeader(ctx, headers.XClaudeCodeRequestClass)
+	if class == "" && requestHarness(ctx) == config.AgentHarnessCodex {
+		class = codexRequestClass(ctx, false)
+	}
+	switch class {
 	case "", config.AgentRequestClassMain, config.AgentRequestClassSubagent, config.AgentRequestClassWorkflow:
 		return ""
 	default:

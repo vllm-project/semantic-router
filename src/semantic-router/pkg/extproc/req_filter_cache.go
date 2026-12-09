@@ -144,7 +144,8 @@ func selectedCacheModel(requestModel string, selectedModels []string) string {
 
 // responseCachePolicyFingerprint is what besides the request decides its
 // answer: the plugins it runs, a decision's or, without one, the layered
-// defaults, and the decision's models and output contract.
+// defaults, the decision's models and output contract, and the translation
+// losses its entrypoint accepts when it sets its own.
 func responseCachePolicyFingerprint(cfg *config.RouterConfig, ctx *RequestContext) string {
 	if ctx == nil {
 		return ""
@@ -152,6 +153,9 @@ func responseCachePolicyFingerprint(cfg *config.RouterConfig, ctx *RequestContex
 	policy := map[string]interface{}{
 		"plugins":         requestPlugins(cfg, ctx),
 		"client_protocol": string(ctx.SourceFormat),
+	}
+	if ctx.entrypoint != nil && ctx.entrypoint.AllowLossyTranslation != nil {
+		policy["accepted_losses"] = *ctx.entrypoint.AllowLossyTranslation
 	}
 	if decision := ctx.VSRSelectedDecision; decision != nil {
 		policy["decision"] = decision.Name
@@ -356,7 +360,7 @@ func (r *OpenAIRouter) createCacheHitResponse(
 	contentType := "application/json"
 	var responseBody []byte
 	if ctx.ExpectStreamingResponse {
-		engine, engineErr := r.protocolEngine()
+		engine, engineErr := r.protocolEngine(ctx)
 		if engineErr == nil {
 			responseBody, ctx.ProtocolDiagnostics, engineErr = encodeCachedSemanticStream(
 				engine, ctx, *semanticResponse, ctx.ProtocolDiagnostics,
@@ -393,18 +397,11 @@ func refreshCachedSemanticResponse(response *llmprotocol.Response, ctx *RequestC
 	if response == nil {
 		return
 	}
+	if ctx == nil {
+		ctx = &RequestContext{}
+	}
 	response.Generation++
-	requestID := ""
-	if ctx != nil {
-		requestID = ctx.RequestID
-	}
-	response.ID = llmprotocol.StableID("cache-response", requestID)
-	if ctx != nil && ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 {
-		response.ID = "resp_" + strings.TrimPrefix(response.ID, "item_")
-	}
-	if publicID := responseObjectPublicID(ctx); publicID != "" {
-		response.ID = publicID
-	}
+	response.ID = routerResponseID(ctx, "cache-response")
 	response.CreatedAt = time.Now().UTC()
 	for index := range response.Output {
 		response.Output[index].ID = llmprotocol.StableID(response.ID, fmt.Sprint(index))
