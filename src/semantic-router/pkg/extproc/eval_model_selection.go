@@ -147,7 +147,7 @@ func (r *OpenAIRouter) evalContextEligibleModelRefs(input *services.EvalModelSel
 	if eligible, err = r.evalFinalAdmission(ctx, eligible); err != nil {
 		return nil, 0, err.Error()
 	}
-	if len(eligible) == 0 {
+	if len(eligible) == 0 && len(decision.ModelRefs) > 0 {
 		return nil, 0, evalFinalAdmissionRefused
 	}
 	input.ContextTokenCount, input.ContextReserveTokens = ctx.VSRContextTokenCount, ctx.VSRContextReserveTokens

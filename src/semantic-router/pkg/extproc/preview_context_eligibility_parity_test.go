@@ -178,3 +178,34 @@ func TestPreviewWindowFilterNeedsNoLearningSnapshot(t *testing.T) {
 	})
 	require.Equal(t, services.EvalSelectionExecutionRequired, result.Status, result.Reason)
 }
+
+// A decision without modelRefs has no window to refuse: Preview answers it as
+// it did before final admission, not as a refused request.
+func TestPreviewDecisionWithoutModelRefsIsNoAdmissionRefusal(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		algorithm string
+		status    string
+		reason    string
+	}{
+		{"no algorithm", "", services.EvalSelectionUnavailable, "decision has no selectable model"},
+		{"fusion", config.DecisionAlgorithmFusion, services.EvalSelectionExecutionRequired, "final model is produced only when the multi-model algorithm executes"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			router := &OpenAIRouter{Config: &config.RouterConfig{}}
+			decision := &config.Decision{Name: "no-models"}
+			if test.algorithm != "" {
+				decision.Algorithm = &config.AlgorithmConfig{Type: test.algorithm}
+			}
+			request := testNeutralRequest("vllm-sr/auto", "Hi!")
+			estimate := llmprotocol.EstimateInput(request)
+
+			result := router.SelectModelForEval(services.EvalModelSelectionInput{
+				Decision: decision, SemanticRequest: request,
+				ContextTokenCount: estimate.Tokens, ContextReserveTokens: estimate.ReserveTokens,
+			})
+			require.Equal(t, test.status, result.Status, result.Reason)
+			require.Equal(t, test.reason, result.Reason)
+		})
+	}
+}
