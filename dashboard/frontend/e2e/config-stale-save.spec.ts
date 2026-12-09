@@ -1,0 +1,145 @@
+import { expect, test, type Page } from '@playwright/test'
+
+import { mockAuthenticatedAppShell } from './support/auth'
+
+const configWithPriority = (priority: number) => ({
+  version: 'v0.5',
+  providers: {
+    models: [
+      {
+        name: 'model-a',
+        backend_refs: [{ name: 'local', endpoint: 'localhost:8000', protocol: 'http' }],
+      },
+    ],
+  },
+  recipes: [
+    {
+      name: 'default',
+      signals: {
+        domains: [
+          { name: 'business', description: 'Business' },
+          { name: 'tech', description: 'Tech' },
+        ],
+        keywords: [
+          { name: 'pricing', operator: 'OR', keywords: ['pricing'], case_sensitive: false },
+        ],
+      },
+      projections: {
+        partitions: [
+          {
+            name: 'practice_areas',
+            semantics: 'exclusive',
+            members: ['business', 'tech'],
+            default: 'business',
+          },
+        ],
+      },
+      decisions: [
+        {
+          name: 'business-route',
+          description: 'Route business requests',
+          priority,
+          rules: { operator: 'AND', conditions: [{ type: 'keyword', name: 'pricing' }] },
+          modelRefs: [{ model: 'model-a' }],
+        },
+      ],
+    },
+  ],
+})
+
+type StaleSaveHarness = {
+  /** The ETag of every save attempt, in order. */
+  preconditions: Array<string | undefined>
+  /** How many saves the server accepted. */
+  accepted: () => number
+  /** The priority the server would hold now. */
+  serverPriority: () => number
+  /** Make the next GET return the current ETag with a body that cannot be parsed. */
+  failNextReload: () => void
+  /** Simulate another tab saving a newer configuration. */
+  saveElsewhere: (priority: number, etag: string) => void
+}
+
+async function mockStaleSaveHarness(page: Page): Promise<StaleSaveHarness> {
+  await mockAuthenticatedAppShell(page)
+
+  let server = { config: configWithPriority(10), etag: '"v1"' }
+  let accepted = 0
+  let failNextGet = false
+  const preconditions: Array<string | undefined> = []
+
+  await page.route('**/api/router/config/all', async (route) => {
+    if (failNextGet) {
+      failNextGet = false
+      // The new snapshot exists (and has a new ETag), but this client cannot
+      // read it. The editor must keep its old snapshot and old ETag.
+      await route.fulfill({
+        status: 200,
+        headers: { ETag: server.etag },
+        body: '{"recipes": [',
+      })
+      return
+    }
+    await route.fulfill({ json: server.config, headers: { ETag: server.etag } })
+  })
+
+  await page.route('**/api/router/config/update', async (route) => {
+    const ifMatch = route.request().headers()['if-match']
+    preconditions.push(ifMatch)
+    if (ifMatch !== server.etag) {
+      await route.fulfill({ status: 409, json: { error: 'config_conflict' } })
+      return
+    }
+    accepted += 1
+    server = { config: route.request().postDataJSON(), etag: '"v3"' }
+    await route.fulfill({ json: {} })
+  })
+
+  return {
+    preconditions,
+    accepted: () => accepted,
+    serverPriority: () => server.config.recipes[0].decisions[0].priority,
+    failNextReload: () => {
+      failNextGet = true
+    },
+    saveElsewhere: (priority, etag) => {
+      server = { config: configWithPriority(priority), etag }
+    },
+  }
+}
+
+test('a retry after a failed 409 reload cannot overwrite the newer save', async ({ page }) => {
+  const harness = await mockStaleSaveHarness(page)
+  await page.goto('/routing/decisions')
+
+  const row = page.getByRole('row', { name: /business-route/ })
+  const sheet = page.getByRole('dialog', { name: 'business-route' })
+  await row.click()
+  const priority = sheet.getByRole('textbox', { name: 'Priority' })
+  await expect(priority).toHaveValue('10')
+
+  // The editor edits the snapshot it loaded, while another tab saves 30.
+  await priority.fill('20')
+  harness.saveElsewhere(30, '"v2"')
+  harness.failNextReload()
+
+  // The stale save is refused, and the reload that should bring in the newer
+  // configuration fails to parse.
+  await sheet.getByRole('button', { name: 'Save and apply' }).click()
+  await expect(
+    page.getByText(
+      'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+    ),
+  ).toBeVisible()
+  await expect(page.getByText('The configuration could not be reloaded')).toBeVisible()
+  await expect(priority).toHaveValue('20')
+
+  // Retrying must still carry the old ETag, so the server refuses it again.
+  // Carrying the ETag of the unread snapshot would overwrite the saved 30.
+  await sheet.getByRole('button', { name: 'Save and apply' }).click()
+  await expect.poll(() => harness.preconditions.length).toBe(2)
+
+  expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverPriority()).toBe(30)
+})

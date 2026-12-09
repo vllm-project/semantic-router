@@ -114,15 +114,23 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     if (showLoading) setLoading(true)
     setError(null)
     try {
-      const data = await withRequestTimeout(async (signal) => {
+      const { data, etag } = await withRequestTimeout(async (signal) => {
         const response = await fetch('/api/router/config/all', { signal })
         if (!response.ok) {
           throw new Error(await responseErrorMessage(response))
         }
-        configETagRef.current = response.headers.get('ETag')
-        return await response.json()
+        // Parse and project before publishing the ETag: a body that cannot be
+        // read must leave the editor on its previous snapshot. Publishing the
+        // new ETag first would let a retry send the old config with the new
+        // precondition and overwrite the newer saved configuration.
+        const parsed = (await response.json()) as ConfigData
+        return {
+          data: projectCanonicalConfigForManager(parsed),
+          etag: response.headers.get('ETag'),
+        }
       })
-      setConfig(projectCanonicalConfigForManager(data))
+      configETagRef.current = etag
+      setConfig(data)
       return true
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch config'
