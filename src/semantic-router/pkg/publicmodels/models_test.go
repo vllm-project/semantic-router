@@ -26,6 +26,27 @@ func TestChatDiscoveryExcludesNativeOnlyAliases(t *testing.T) {
 	}
 }
 
+// An embedding model answers no chat request, so list_backend_models leaves
+// it and its adapters out and /v1/models stays as it was.
+func TestChatDiscoveryExcludesEmbeddingModels(t *testing.T) {
+	cfg := &config.RouterConfig{RouterOptions: config.RouterOptions{ListBackendModels: true}, BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
+		"chat-model": {},
+		"embed-model": {
+			APIFormat: config.APIFormatEmbeddings,
+			LoRAs:     []config.LoRAAdapter{{Name: "embed-adapter"}},
+		},
+	}}}
+	var backends []string
+	for _, model := range NewOpenAIModelList(cfg, 123).Data {
+		if model.OwnedBy == upstreamEndpointOwner {
+			backends = append(backends, model.ID)
+		}
+	}
+	if !reflect.DeepEqual(backends, []string{"chat-model"}) {
+		t.Fatalf("listed backends = %v, want only the chat model", backends)
+	}
+}
+
 func TestEntrypointsOnlyCatalogListsOnlyExplicitChatAliases(t *testing.T) {
 	cfg := &config.RouterConfig{
 		RouterOptions: config.RouterOptions{EntrypointsOnly: true, ListBackendModels: true},

@@ -27,6 +27,16 @@ func TestRequiredCapabilitiesSpeechGenerationRequiresSpeech(t *testing.T) {
 	}
 }
 
+func TestRequiredCapabilitiesEmbeddingsRequiresOnlyEmbeddings(t *testing.T) {
+	required := RequiredCapabilities(Request{Embeddings: &EmbeddingsOptions{Input: []byte(`"hello"`)}})
+	if !required.Supports(CapabilityEmbeddings) || required.Supports(CapabilityText) {
+		t.Fatalf("embeddings request capabilities = %v, want only embeddings", required.Names())
+	}
+	if RequiredCapabilities(Request{}).Supports(CapabilityEmbeddings) {
+		t.Fatal("a request without embeddings options must not require embeddings")
+	}
+}
+
 func TestRequiredCapabilitiesImageGenerationToolChoiceRequiresImageGeneration(t *testing.T) {
 	required := RequiredCapabilities(Request{
 		ToolChoice: ToolChoice{Mode: ToolChoiceImageGeneration},
@@ -43,7 +53,7 @@ func TestRequiredCapabilitiesImageGenerationToolChoiceRequiresImageGeneration(t 
 func TestCapabilitySetTaskCapabilities(t *testing.T) {
 	full := Capabilities(
 		CapabilityImageGeneration, CapabilityImageInput, CapabilityImageOutput,
-		CapabilityAudioInput, CapabilityVideoOutput, CapabilityFileOutput, CapabilitySpeechGeneration,
+		CapabilityAudioInput, CapabilityVideoOutput, CapabilityFileOutput, CapabilitySpeechGeneration, CapabilityEmbeddings,
 		CapabilityText, CapabilityTools, CapabilityStreaming, CapabilityReasoning,
 	)
 	task := full.TaskCapabilities()
@@ -55,7 +65,7 @@ func TestCapabilitySetTaskCapabilities(t *testing.T) {
 			t.Fatalf("TaskCapabilities must keep %v, got %v", Capabilities(kept).Names(), task.Names())
 		}
 	}
-	for _, dropped := range []Capability{CapabilityText, CapabilityTools, CapabilityStreaming, CapabilityReasoning} {
+	for _, dropped := range []Capability{CapabilityText, CapabilityTools, CapabilityStreaming, CapabilityReasoning, CapabilityEmbeddings} {
 		if task.Supports(dropped) {
 			t.Fatalf("TaskCapabilities must drop %v, got %v", Capabilities(dropped).Names(), task.Names())
 		}

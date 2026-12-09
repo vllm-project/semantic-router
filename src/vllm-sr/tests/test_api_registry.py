@@ -16,9 +16,10 @@ from cli.api_registry import (  # noqa: E402
     SCHEMAS,
     accepted_names,
     canonical_api,
+    listener_names,
     upstream_schema,
 )
-from cli.models import Model  # noqa: E402
+from cli.models import Listener, Model  # noqa: E402
 
 SCHEMA = (
     CLI_ROOT.parents[1]
@@ -34,7 +35,7 @@ def test_the_names_and_schemas_are_the_routers():
         {schema for schemas in SCHEMAS.values() for schema in schemas}
     )
     listener = definitions["Listener"]["properties"]["apis"]
-    assert listener["propertyNames"]["enum"] == list(accepted_names())
+    assert listener["propertyNames"]["enum"] == list(listener_names())
     assert definitions["ListenerAPI"]["properties"]["schema"]["enum"] == [
         "vllm-sr/5.0",
         "vllm-sr/4.0",
@@ -81,3 +82,12 @@ def test_a_provider_model_names_its_api_and_schema():
     ):
         with pytest.raises(ValidationError, match=message):
             Model.model_validate(model)
+
+
+def test_embeddings_is_an_api_format_but_not_a_listener_api():
+    model = Model.model_validate({"name": "embed", "api_format": "embeddings"})
+    assert model.api_format == "embeddings"
+    assert "embeddings" not in listener_names()
+    with pytest.raises(ValidationError, match="the embeddings API is upstream-only"):
+        Listener(name="public", port=8000, apis={"embeddings": {}})
+    assert "embeddings" not in Listener(name="public", port=8000).served_apis()
