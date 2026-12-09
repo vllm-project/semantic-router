@@ -399,6 +399,73 @@ def test_max_model_len_may_equal_but_not_exceed_the_package_limit(qwen3_package)
     )
 
 
+def load_in_background(package, monkeypatch, fail_first=None, **args):
+    """A runtime loading ``package`` in the background, its client, and the ``/health`` body each load attempt began with.
+
+    ``fail_first`` is raised by the first attempt in place of the load.
+    """
+    import vllm_srun.runtime as runtime_module
+
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu", **args),),
+            load_retry_seconds=0.01,
+        )
+    )
+    client = TestClient(create_app(runtime))
+    load = runtime_module.ServedModel.load
+    attempts = []
+
+    def attempt(self):
+        attempts.append(client.get("/health").json())
+        if fail_first is not None and len(attempts) == 1:
+            raise fail_first
+        return load(self)
+
+    monkeypatch.setattr(runtime_module.ServedModel, "load", attempt)
+    runtime.start(background=True)
+    return runtime, client, attempts
+
+
+def test_a_max_model_len_above_the_package_limit_fails_after_one_attempt(
+    qwen3_package, monkeypatch
+):
+    runtime, client, attempts = load_in_background(
+        qwen3_package, monkeypatch, max_model_len=2049
+    )
+    try:
+        assert not runtime.wait(timeout=60)
+        assert len(attempts) == 1
+        health = client.get("/health")
+        assert health.status_code == 503
+        assert (health.json()["status"], health.json()["reason"]) == (
+            "failed",
+            "UnsupportedArgumentError: max_model_len 2049 is above "
+            "Decision-2.0-Tiny-Qwen3's limit of 2048 tokens",
+        )
+    finally:
+        runtime.stop()
+
+
+def test_a_transient_load_failure_is_still_retried(qwen3_package, monkeypatch):
+    runtime, client, attempts = load_in_background(
+        qwen3_package,
+        monkeypatch,
+        fail_first=RuntimeError("the download was interrupted"),
+    )
+    try:
+        assert runtime.wait(timeout=60)
+        assert len(attempts) == 2
+        assert (attempts[1]["status"], attempts[1]["reason"]) == (
+            "loading",
+            "retrying after RuntimeError: the download was interrupted "
+            "(attempt 1 of 5)",
+        )
+        assert client.get("/health").status_code == 200
+    finally:
+        runtime.stop()
+
+
 def test_a_failed_golden_check_names_a_max_model_len_below_its_questions(
     qwen3_package,
 ):
