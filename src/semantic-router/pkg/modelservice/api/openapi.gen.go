@@ -109,6 +109,7 @@ const (
 	EncodingMalformed         ErrorBodyReason = "encoding_malformed"
 	EncodingUnsupported       ErrorBodyReason = "encoding_unsupported"
 	ImageAspectRatio          ErrorBodyReason = "image_aspect_ratio"
+	ImageCount                ErrorBodyReason = "image_count"
 	ImageFormat               ErrorBodyReason = "image_format"
 	ImageMalformed            ErrorBodyReason = "image_malformed"
 	ImagePixels               ErrorBodyReason = "image_pixels"
@@ -551,7 +552,9 @@ type DecisionAssets map[string]Asset
 // JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 // `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 // pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-// invalid_request, as it does a malformed image.
+// invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+// `image_format`), as an animated asset is. A model with `limits.max_images` reads at most that many,
+// the state's assets included; more fail the request with invalid_request, reason `image_count`.
 type DecisionImages = []string
 
 // DecisionMultipart A request as multipart/form-data, as the System One SDKs send one with images: the first part is named
@@ -595,7 +598,9 @@ type DecisionRequest struct {
 	// JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 	// `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 	// pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-	// invalid_request, as it does a malformed image.
+	// invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+	// `image_format`), as an animated asset is. A model with `limits.max_images` reads at most that many,
+	// the state's assets included; more fail the request with invalid_request, reason `image_count`.
 	Images *DecisionImages `json:"images,omitempty"`
 
 	// Model Served model ID. Optional while a runtime serves one model.
@@ -605,7 +610,7 @@ type DecisionRequest struct {
 	// Questions A standard request's named questions; answers keep this order.
 	Questions map[string]Question `json:"questions,omitempty"`
 
-	// Roles What each key of an object state holds for a role-aware family (vela2, vela3, vela3_d3): the `user`'s
+	// Roles What each key of an object state holds for a role-aware family (vela2, vela3, vela3_d3, vela3_pico): the `user`'s
 	// content, `context`, or the `answer` under check; a key without one is context. Omitted, the keys name
 	// their parts as `state` says (vllm-sr/4.0's implicit roles). Null gives no part a role: the whole state is
 	// the user's content, as a vllm-sr/5.0 request without roles has it. Other families read the state as they
@@ -625,7 +630,7 @@ type DecisionRequest struct {
 	States *map[string]DecisionState `json:"states,omitempty"`
 
 	// Videos Videos every question of the state sees, after its images, for models whose card lists the `video`
-	// modality: base64 MP4, WebM, QuickTime or Matroska data URLs (`data:video/mp4;base64,...`), each at most
+	// modality: base64 MP4, WebM, QuickTime, Matroska or MPEG-TS data URLs (`data:video/mp4;base64,...`), each at most
 	// `limits.video_max_bytes` bytes, `limits.video_max_seconds` seconds and `limits.video_source_max_pixels`
 	// pixels per frame. The model reads `limits.video_fps` frames per second, at least 4 and at most
 	// `limits.video_max_frames` spread over the whole video, each at up to `limits.video_max_pixels` pixels;
@@ -662,7 +667,7 @@ type DecisionResponse struct {
 	Usage      Usage               `json:"usage"`
 }
 
-// DecisionRoles What each key of an object state holds for a role-aware family (vela2, vela3, vela3_d3): the `user`'s
+// DecisionRoles What each key of an object state holds for a role-aware family (vela2, vela3, vela3_d3, vela3_pico): the `user`'s
 // content, `context`, or the `answer` under check; a key without one is context. Omitted, the keys name
 // their parts as `state` says (vllm-sr/4.0's implicit roles). Null gives no part a role: the whole state is
 // the user's content, as a vllm-sr/5.0 request without roles has it. Other families read the state as they
@@ -675,13 +680,15 @@ type DecisionState struct {
 	// JPEG or WebP data URLs (`data:image/png;base64,...`), each at most `limits.image_max_bytes` bytes and
 	// `limits.image_source_max_pixels` pixels. The model reads each at up to `limits.image_max_pixels`
 	// pixels, in front of the text, in this order. A model without the modality answers a non-empty list with
-	// invalid_request, as it does a malformed image.
+	// invalid_request, as it does a malformed image. An animated PNG or WebP is refused (reason
+	// `image_format`), as an animated asset is. A model with `limits.max_images` reads at most that many,
+	// the state's assets included; more fail the request with invalid_request, reason `image_count`.
 	Images *DecisionImages `json:"images,omitempty"`
 
 	// Questions Named questions about this state; answers keep this order.
 	Questions map[string]Question `json:"questions"`
 
-	// Roles What each key of an object state holds for a role-aware family (vela2, vela3, vela3_d3): the `user`'s
+	// Roles What each key of an object state holds for a role-aware family (vela2, vela3, vela3_d3, vela3_pico): the `user`'s
 	// content, `context`, or the `answer` under check; a key without one is context. Omitted, the keys name
 	// their parts as `state` says (vllm-sr/4.0's implicit roles). Null gives no part a role: the whole state is
 	// the user's content, as a vllm-sr/5.0 request without roles has it. Other families read the state as they
@@ -692,7 +699,7 @@ type DecisionState struct {
 	State interface{} `json:"state"`
 
 	// Videos Videos every question of the state sees, after its images, for models whose card lists the `video`
-	// modality: base64 MP4, WebM, QuickTime or Matroska data URLs (`data:video/mp4;base64,...`), each at most
+	// modality: base64 MP4, WebM, QuickTime, Matroska or MPEG-TS data URLs (`data:video/mp4;base64,...`), each at most
 	// `limits.video_max_bytes` bytes, `limits.video_max_seconds` seconds and `limits.video_source_max_pixels`
 	// pixels per frame. The model reads `limits.video_fps` frames per second, at least 4 and at most
 	// `limits.video_max_frames` spread over the whole video, each at up to `limits.video_max_pixels` pixels;
@@ -724,7 +731,7 @@ type DecisionStateResponse struct {
 }
 
 // DecisionVideos Videos every question of the state sees, after its images, for models whose card lists the `video`
-// modality: base64 MP4, WebM, QuickTime or Matroska data URLs (`data:video/mp4;base64,...`), each at most
+// modality: base64 MP4, WebM, QuickTime, Matroska or MPEG-TS data URLs (`data:video/mp4;base64,...`), each at most
 // `limits.video_max_bytes` bytes, `limits.video_max_seconds` seconds and `limits.video_source_max_pixels`
 // pixels per frame. The model reads `limits.video_fps` frames per second, at least 4 and at most
 // `limits.video_max_frames` spread over the whole video, each at up to `limits.video_max_pixels` pixels;
@@ -862,8 +869,8 @@ type ErrorBody struct {
 	Code ErrorBodyCode `json:"code"`
 
 	// Limit The limit `reason` names when one was broken: bytes for `*_too_large`, pixels for `*_pixels`, seconds
-	// for `video_too_long`, input tokens for `video_tokens` and the longer side over the shorter for
-	// `*_aspect_ratio`.
+	// for `video_too_long`, input tokens for `video_tokens`, the longer side over the shorter for
+	// `*_aspect_ratio` and images for `image_count`.
 	Limit   *int   `json:"limit,omitempty"`
 	Message string `json:"message"`
 
@@ -1108,6 +1115,10 @@ type ModelLimits struct {
 
 	// ImageSourceMaxPixels Models that read images; the most pixels one supplied image may have.
 	ImageSourceMaxPixels *int `json:"image_source_max_pixels,omitempty"`
+
+	// MaxImages Models that read images; the most images one decisions request may carry, the state's assets included.
+	// More fail the request with `image_count`. Absent when only the token limits bound the count.
+	MaxImages *int `json:"max_images,omitempty"`
 
 	// MaxInputTokens The most tokens of one question (the state and that question), with long context where the model has `validated_input_tokens`.
 	MaxInputTokens *int `json:"max_input_tokens,omitempty"`

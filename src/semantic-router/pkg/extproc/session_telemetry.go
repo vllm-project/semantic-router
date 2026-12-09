@@ -40,13 +40,26 @@ func (r *OpenAIRouter) sessionTurnPricing(model string) sessiontelemetry.TurnPri
 	}
 }
 
-func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) {
-	recordSessionTurnOutcome(ctx, usage, pricing)
-	if ctx == nil || usage.promptTokens+usage.completionTokens <= 0 {
-		return
-	}
+func recordSessionLastModel(ctx *RequestContext) {
 	sessiontelemetry.RecordLastModel(routingSessionStateKey(ctx), ctx.RequestModel)
 	sessiontelemetry.RecordLastModel(promptCacheKeyStateKey(ctx), ctx.RequestModel)
+}
+
+func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) {
+	recordSessionTurnOutcome(ctx, usage, pricing)
+	if ctx == nil {
+		return
+	}
+	if usage.invalid {
+		// The turn was served, so continuity follows its model even though
+		// partial usage must not reach the session totals.
+		recordSessionLastModel(ctx)
+		return
+	}
+	if usage.promptTokens+usage.completionTokens <= 0 {
+		return
+	}
+	recordSessionLastModel(ctx)
 	accounting := estimateRouterCacheAccounting(ctx, usage, pricing)
 	// Routing ownership follows the dispatch identity; protocol telemetry keeps
 	// its own Chat fingerprint or Responses lineage without creating an owner.
@@ -70,6 +83,7 @@ func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing 
 		CacheAccountingSource:       accounting.source,
 		CacheAccountingConfidence:   accounting.confidence,
 		Pricing:                     pricing,
+		BilledCost:                  usage.billedCost,
 		RoutingScope:                ctx.Routing.RecipeName(),
 		SkipRoutingState:            true,
 	}
@@ -146,6 +160,7 @@ func recordRouterSessionUsageFromContext(
 		EstimatedCacheSavings:       accounting.estimatedSavings,
 		CacheAccountingSource:       accounting.source,
 		CacheReported:               usageReportsCache(usage),
+		Apart:                       ctx.protectionKeyApart,
 		Timestamp:                   time.Now(),
 	})
 	recordRouterLearningUsageFromContext(ctx, usage, pricing, accounting)
@@ -261,7 +276,12 @@ func minInt(a, b int) int {
 	return b
 }
 
+// sessionTurnCost is the turn's cost: the provider's charge when its usage
+// reported one, else the usage at pricing.
 func sessionTurnCost(usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) float64 {
+	if usage.billedCost != nil {
+		return *usage.billedCost
+	}
 	if !pricing.IsConfigured() {
 		return 0
 	}

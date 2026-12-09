@@ -69,8 +69,9 @@ receipts](../api/headers) and [CLI previews and probes](../api/cli).
 
 A harness can request models other than the one you configured. Claude Code,
 for example, asks for its own Haiku model ID when it starts an Explore
-subagent. The Router answers a model it does not publish with "the requested
-model is not available", and that subagent fails. Point every model setting
+subagent. The Router answers a model it does not publish with 404
+`model_not_found`, "The model ... does not exist or you do not have access to
+it.", and that subagent fails. Point every model setting
 the harness has at an entrypoint (for Claude Code, `ANTHROPIC_MODEL` and the
 `ANTHROPIC_DEFAULT_*_MODEL` variables), or list the IDs it sends in the
 entrypoint's `model_names`:
@@ -80,6 +81,31 @@ entrypoints:
   - model_names: [vllm-sr/auto, claude-haiku-5-5]
     recipe: default
 ```
+
+Some clients send every model of a provider family to one base URL, so the
+names cannot be listed in advance. Cursor's "Override OpenAI Base URL" sends its
+own models (`gpt-5.6-sol`, ...) to the Router next to the custom `vllm-sr/auto`.
+For such a client, let the listener's API route the models it does not serve to
+one of its own:
+
+```yaml
+listeners:
+  - name: public
+    port: 8899
+    apis:
+      chat_completions:
+        models: [vllm-sr/auto]
+        unserved_models: {policy: route, route_to: vllm-sr/auto}
+```
+
+A request naming any model the API does not accept, or the Router does not
+serve, is then routed exactly as `vllm-sr/auto` would be, instead of being
+answered with `403 model_not_allowed` or `404 model_not_found`. The answer's
+`model` and `x-vsr-selected-model` name the model that served it, the Replay
+record keeps the name the client gave in `requested_model`, and a caller allowed
+debug headers reads it in `x-vsr-trace`. No signal reads that name. A System One
+model named on an LLM API keeps its `400 model_api_mismatch`, and
+`GET /v1/models` still lists only the API's models.
 
 ## Claude Code and Codex CLI
 
@@ -111,15 +137,22 @@ codex --profile vllm-sr
 Here each harness has its own Router, served from `claude-code.yaml` and
 `codex.yaml`. The command reaches the gateway at the first listener of the
 configuration it is given (`config.yaml` by default); `--base-url` names
-another origin. When that listener has `api_keys` or `api_key_files` and the
-variable is unset, the command stops before writing anything, so a key written
-before is never replaced.
+another origin. When nothing answers at that listener, the command first starts
+the Router with `vllm-sr serve --config <the same file> --image-pull-policy
+ifnotpresent`, the images this machine has, and goes on once it is healthy (run
+`vllm-sr serve` yourself to pull newer ones); `--dry-run` only says it would, `--no-serve` leaves it stopped, and a
+gateway named by `--base-url` is never started. When that listener has
+`api_keys` or `api_key_files` and the variable is unset, the command stops
+before writing anything, so a key written before is never replaced.
 
 The command shows the changes and asks before writing them:
 
 - Claude Code: the `env` block of `~/.claude/settings.json` (or
   `$CLAUDE_CONFIG_DIR/settings.json`; `--scope project` writes
-  `.claude/settings.local.json`). The other settings stay as they are. The
+  `.claude/settings.local.json`), and `WebSearch` in `permissions.deny` when
+  no model the entrypoint reaches can run it
+  ([Router settings for Claude Code](#router-settings-for-claude-code)). The
+  other settings stay as they are. The
   file holds the key when one is set, so only you can read it afterwards. In a
   git repository, `--scope project` adds the file and the command's undo record
   to `.git/info/exclude` when git would otherwise track them, and refuses to
@@ -159,7 +192,12 @@ It then reports three checks, each on its own line:
   the line names the model that gave it.
 - `Streamed tool loop`: a streamed tool call, then the answer once its result
   goes back, as the harness sends them. A stream that ends in an error fails
-  it, and the check runs only after the basic reply passed.
+  it, and the check runs only after the basic reply passed. A model that
+  answers without calling the tool leaves the loop `not tested`, a warning
+  rather than a pass.
+
+Both requests carry `x-vsr-probe: connect`, so Router Replay records them with
+`request_kind: probe` and **Requests** lists no agent run for them.
 
 On a failure the line says what failed in words: a key the gateway refused, no
 connection at that address, or no answer in time. Only the listener's own
@@ -193,6 +231,7 @@ sits beside the settings as `vllm-sr-status-line.py`, and `--undo` puts back
 the status line you had before.
 `--undo` puts back what each key, or the Codex profile, held before the first
 run, leaves alone what changed since, and keeps everything else in the files.
+With `--dry-run` it only lists what it would restore or remove.
 A file nothing else changed since the command wrote it gets back the very bytes
 it had, its formatting and a missing final newline included.
 
@@ -216,7 +255,15 @@ model cannot know without running the command, and is stopped after 120
 seconds. This spends a few short model calls on your login or key. The harness reads its own credentials
 as it always does, and the lines shown hide the gateway key, the value of any
 variable whose name says it holds a secret, and bearer tokens. Each step gets a
-line, and a failed one fails the command:
+line, and a failed one fails the command.
+
+The run sends `x-vsr-probe: connect`, so Router Replay records it as a check
+and **Requests** lists no agent run for it: Claude Code through `ANTHROPIC_CUSTOM_HEADERS`
+in a private copy of its settings, beside the custom headers it already sends,
+and Codex through a `-c model_providers.vllm-sr.http_headers` override. The
+settings connect writes for normal use carry neither. Pi takes headers only from
+`models.json` in its agent directory, so only the check of a dry run, which
+writes its own copy, marks its run; the check of a written provider is listed.
 
 - `Harness`: found on `PATH`, with its version. A harness that exits before
   it runs the task, as Codex does on a `config.toml` it cannot load, fails
@@ -231,7 +278,9 @@ line, and a failed one fails the command:
   `global.services.management_api.port`, 8080 by default, plus
   `VLLM_SR_PORT_OFFSET`, with `VSR_MGMT_TOKEN`). When `enabled: false`
   turns replay off for the review recipe, or when the model runs the command
-  without asking, it reads `not observed`, which does not fail the check.
+  without asking, it reads `not observed`, which does not fail the check. When
+  every review that appeared ended `failed`, `invalid` or `cancelled`, the
+  review model gave no verdict and the line fails.
 - `Exit`: the harness finished in time, exited with status 0, and reported no
   failed turn or error result. A run that ends any other way fails the check,
   even after the steps above passed.
@@ -241,7 +290,9 @@ project settings, in the Codex home and in Pi's agent directory. For each
 connection it shows the files written, the gateway, the entrypoint, the review and memory models (Codex), the context
 window and the login, whether each file still holds what connect wrote
 (`as written`, `changed` with the keys that differ, or `missing`; tables Codex
-appends to the profile count as written, as for `--undo`), and whether the
+appends to the profile, and a TOML table Codex writes back with the same values,
+as `codex mcp add` does with `300.0` for `300`, count as written, as for
+`--undo`), and whether the
 gateway answers a basic reply now. That sends one short request with the key
 the harness would send and waits up to 5 seconds. It sends nothing, and says
 why, once Claude Code's settings name another gateway or model than connect
@@ -332,7 +383,9 @@ settings, the first that sets it, else from your shell, and the launch's
 and keeps the lines it finds; for `--worktree new` the project's files are those
 of the checkout it is made from. Claude Code also starts its conversation with
 `--session-id` set to the same id, so its own `x-claude-code-session-id` carries
-it too, and `-- --resume <id>` resumes it later.
+it too, and `-- --resume <id>` resumes it later. The harness also gets the id in
+`VSR_SESSION_ID`, the session its vSR plugin reports tool timing under
+([Tool timing in the run view](#tool-timing-in-the-run-view)).
 
 The Router reads `x-vsr-session-id` before any other session header, so while
 `global.router.learning.protection.identity.headers.session` is unset, as in the
@@ -382,7 +435,7 @@ listed but never offered for removal, since that launch did not make the
 worktree. Without git on `PATH`, as for a launch with no `--worktree`, each
 session is listed with its state unknown and no cleanup step, since both come
 from git. The record stays after the cleanup, so the list keeps the session id
-to look up in Insights.
+to look up in the Dashboard's **Requests** page.
 
 ### Fetch the key with a command
 
@@ -603,10 +656,19 @@ global:
     allow_lossy_translation: [tools.defer_loading]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
 ```
+
+Session protection keeps each session and each subagent on the model it was
+given. `learning.enabled` also turns on adaptation unless the configuration
+sets it, and adaptation samples a decision's models on a session's first calls,
+so a main agent can start on another of its models. Set
+`adaptation.enabled: false` to keep the decision's own choice, or `true` to keep
+sampling; `vllm-sr connect` asks for one or the other.
 
 Claude Code's tool search marks tools for loading on demand. Without
 `tools.defer_loading` the Router refuses the first calls of every session, and
@@ -615,10 +677,32 @@ Claude Code goes on without tool search. Toward an `openai` backend, also list
 [protocol compatibility](protocol-compatibility#validation-and-failure-behavior)
 describes. An `anthropic` backend receives those as sent.
 
+Claude Code's WebSearch runs as a request of its own that declares
+Anthropic's server tool `web_search_20250305`. The Router carries it to a model
+whose backend is `anthropic` or `anthropic-compatible`, so the decision that
+request matches must name one; see
+[Anthropic server tools](protocol-compatibility#anthropic-server-tools). A
+decision that sends it to another backend, such as an `openai` or a `vllm`
+one, gets a 400 before any call, and Claude Code 2.1.325 reports it as the
+search's error:
+
+```text
+API Error: 400 Anthropic tool "web_search" (web_search_20250305) runs only on an Anthropic backend, and model "qwen-chat" is served by provider vllm over openai.chat.v1
+```
+
+When no model the entrypoint reaches has such a backend, every search would
+fail that way, so `vllm-sr connect claude-code` adds `WebSearch` to
+`permissions.deny` in the settings, after the rules already there, and says
+so. `--dry-run` shows the rule, and `--undo` puts the deny rules back as they
+were. Once the entrypoint reaches a model that runs it, connect run again
+takes out the rule it added, and says so; a `WebSearch` rule you wrote
+yourself stays. Otherwise connect leaves WebSearch alone.
+
 Protection reads the session and subagent ids Claude Code sends,
 `x-claude-code-session-id` and `x-claude-code-agent-id`, with no identity
 headers configured, so each session and each subagent keeps its own model.
-Insights then names each subagent in a session's routing history.
+The Dashboard's **Requests** page then names each subagent in a session's
+routing history.
 
 For every harness, `connect` leaves protection out of what it asks for only
 when the entrypoint reaches exactly one model, which leaves no model to keep.
@@ -652,9 +736,10 @@ models the entrypoint reaches; without it Claude Code does not know
 exports replaces the login, and it does not probe the gateway, which answers
 only on that login.
 
-The Router then routes each call among Claude models on that login, and
-Insights shows the session's calls with the model each decision picked. A
-cost is the tokens at the API's list price, not what the plan charges. A model
+The Router then routes each call among Claude models on that login, and the
+Dashboard's **Requests** page shows the session's calls with the model each
+decision picked. A cost is the tokens at the API's list price, not what the
+plan charges, and leaves out the fee Anthropic charges for each web search. A model
 without `pricing` takes its list price from the built-in catalog, through its
 `catalog` card or through the `provider_model_id` its `anthropic` backend calls,
 such as `claude-sonnet-5-5` or `claude-haiku-5-5`
@@ -681,6 +766,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -701,6 +788,93 @@ for the other fields Codex sends.
 Protection reads the `session-id` and `thread-id` Codex sends with no identity
 headers configured, so the root thread and each subagent or review child keep
 their own models, and Replay files their calls under the Codex session.
+
+### One gateway for Claude Code and Codex
+
+One Router can serve both harnesses. Give each its own entrypoint and list the
+losses that harness needs on that entrypoint, so Claude Code's deferred tools
+are accepted only on its entrypoint and Codex's requests are held to Codex's
+list:
+
+```yaml
+version: v0.5
+listeners:
+  - name: http
+    address: 0.0.0.0
+    port: 8899
+    apis:
+      messages: {}
+      responses: {}
+providers:
+  defaults:
+    model: claude-sonnet-5-5
+  models:
+    - name: claude-sonnet-5-5
+      provider_model_id: claude-sonnet-5-5
+      api_format: anthropic
+      backend_refs:
+        - name: anthropic
+          endpoint: https://api.anthropic.com
+          provider: anthropic
+          auth: {api_key_env: ANTHROPIC_API_KEY}
+    - name: gpt-6-luna
+      provider_model_id: gpt-6-luna
+      api_format: responses
+      backend_refs:
+        - name: openai
+          endpoint: https://api.openai.com/v1
+          provider: openai
+          auth: {api_key_env: OPENAI_API_KEY}
+entrypoints:
+  - model_names: [vllm-sr/claude-code]
+    recipe: agents
+    default: true
+    allow_lossy_translation: [tools.defer_loading, tool_result.is_error, "messages[].role", content.file]
+  - model_names: [vllm-sr/codex]
+    recipe: agents
+    allow_lossy_translation: [reasoning.signature]
+recipes:
+  - name: agents
+    decisions:
+      - name: agents
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: claude-sonnet-5-5}, {model: gpt-6-luna}]
+        plugins:
+          - type: request_params
+            configuration:
+              default_max_tokens: 32000
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        scope: session
+  services:
+    response_api:
+      enabled: true
+      store_backend: memory
+```
+
+An entrypoint's `allow_lossy_translation` replaces
+`global.router.allow_lossy_translation` for the requests that name it. An
+entrypoint without one takes the global list, and `[]` accepts no loss, which
+narrows a global list for one entrypoint. A request that names a concrete model
+takes the global list, and a call the Router makes for a request, a Looper hop
+or a context-recovery follow-up, takes the request's list.
+
+Point each harness at its entrypoint with `--model`:
+
+```bash
+vllm-sr connect claude-code --config config.yaml --model vllm-sr/claude-code
+vllm-sr connect codex --config config.yaml --model vllm-sr/codex
+```
+
+Connect checks the entrypoint's own list when it sets one. Protection needs no
+identity headers here: it reads Claude Code's session and subagent ids and
+Codex's `session-id` and `thread-id` by default, so each session and subagent
+keeps its own model on either entrypoint.
 
 ### Codex on its own ChatGPT login
 
@@ -803,6 +977,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -903,6 +1079,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -937,9 +1115,10 @@ Each review's record holds the planned action, the verdict with its risk and
 rationale, the reviewed session, the review model, latency, tokens and cost.
 A failed or interrupted review is recorded as failed or cancelled, never as a
 deny. The command and the rationale are request and response text, so they are
-kept only with `prompt_capture: raw` and body capture on. Open **Insights** and
-switch to **Reviews** for the approval rate, reviews over time, cost by review
-model and a table of reviews; a session's routing history marks the turns
+kept only with `prompt_capture: raw` and body capture on. Open
+**Observe → Requests** and select the **Reviews** tab for the approval rate,
+reviews over time, cost by review model and a table of reviews; a session's
+routing history marks the turns
 whose actions were reviewed. See
 [Agent approval reviews](../tutorials/plugin/router-replay#agent-approval-reviews)
 for the fields and the API filters.
@@ -1049,6 +1228,8 @@ global:
   router:
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1133,8 +1314,9 @@ plugin installs from `--vsr-source`, this repository on GitHub by default, in
 the agent's own CLI (`claude plugin` or `codex plugin`), and only when it is
 missing. For Claude Code the command then sets the plugin's options through
 `claude plugin configure`: a remote runtime, the gateway's `/v1/decisions`, the
-first published System One model, and `router: false` so the gateway chooses the
-models. When the API key variable is set it also passes `runtimeToken`, which
+first published System One model, `router: false` so the gateway chooses the
+models, and `managementUrl` for tool timing (a plugin installed before that
+option existed is left without it). When the API key variable is set it also passes `runtimeToken`, which
 Claude Code keeps in its credential store, not in `settings.json`; the preview
 names the variable and never shows the key. For Codex it writes
 `runtimeUrl`, `runtimeModel` and `managementUrl` to `$CODEX_HOME/vsr.json`
@@ -1142,6 +1324,15 @@ names the variable and never shows the key. For Codex it writes
 the Router's management API on the gateway's host, at
 `global.services.management_api.port` (8080 by default) moved by the stack's
 port offset.
+
+Codex 0.166 runs a plugin's hooks only once a person trusted them, and asks
+again after each plugin update. Trusting them is your consent, so the command
+never does it for you and ends by saying the step: start `codex` once and,
+when it says the vSR hooks are new or changed, choose **Trust all and
+continue** (or **Review hooks**). `codex exec` never asks, so until then no
+Codex session runs any of them: no guard before a command, no redact or shield
+on its output, no turn line and no [tool
+timing](#tool-timing-in-the-run-view).
 
 Both harnesses preview everything with `--dry-run`, the plugin commands
 included, which run only when writing. `--undo` sets back the plugin options the
@@ -1155,7 +1346,7 @@ nothing, so it leaves vSR alone.
 
 The listener can also set which of vSR's apps run, for every plugin pointed at
 it, under `systemone.vsr`; the Dashboard shows each field as Default, On or Off
-under Config › Global Config › vSR agent plugins, where Default leaves the field
+under Settings › Router settings › vSR agent plugins, where Default leaves the field
 out. Each field set there wins over the plugin's own option, so turning
 `redact` off here turns it off in every session that uses this listener, from
 its next prompt a minute or more later. A choice a person makes in Claude Code
@@ -1198,6 +1389,51 @@ and under a session the Router derives otherwise.
 - **No answer within 1.5 seconds**, or no record of the turn, ends the turn
   without a line. Set `managementUrl` to `""` in `vsr.json` to turn it off.
 
+#### Tool timing in the run view
+
+On its own, the gateway sees a tool call only between the response that asked
+for it and the next request that carries its result, so Router Replay's run view
+shows that window for every call of one response. With `managementUrl` set, both
+plugins report each tool call as the harness ran it, to
+`POST /api/v1/observability/tool-events`: the tool's name and call id, when it
+started and ended, whether it succeeded, failed or was refused, and when it was
+put to approval. They never send a tool's input or output. The run view joins a
+report to the call of the same id in the same session and shows its own time
+and its approval wait apart, parallel calls each with their own time.
+
+- **Claude Code** reports every tool, when the call settles, in batches sent a
+  second later at most and never in the call's way. The start is Claude Code's
+  own measure of the tool's run, which leaves out the permission prompt and the
+  hooks, so the approval wait is the time from the ask to that start. A call
+  refused before it ran is reported as denied.
+- **Codex** runs the plugin as an async hook on every tool's `PreToolUse`,
+  `PermissionRequest` and `PostToolUse`, which Codex does not wait for, and
+  reports a call once it returns. Codex 0.166 runs `PostToolUse` only for a tool
+  that returned, so a refused call keeps the gateway's window, and its hooks do
+  not say when a person answered an approval: a call that asked for one
+  reports when it asked and when it ended and no start, and the run view shows
+  the time between, the wait included.
+  A call is failed when its command exited with a code other than 0, and
+  succeeded otherwise. `PostToolUse` carries the command's output alone, so
+  the plugin reads how it ended from the header of the output Codex gave the
+  model (`Process exited with code 1`), which Codex writes to the session's
+  transcript on that machine, and sends only the status.
+- **Codex runs the hooks only once trusted**: until a person trusts the vSR
+  hooks in Codex's terminal UI, no Codex session reports a call, `codex exec`
+  included, and the run view keeps the gateway's window and status for every
+  call (see [With the vSR plugin](#with-the-vsr-plugin)).
+- **The session** is `VSR_SESSION_ID` when `vllm-sr connect --launch` started
+  the harness, else the harness's own session id, which is what Replay files
+  the run under unless protection reads another identity header.
+- **The management API** must be reachable at `managementUrl`. With bearer
+  auth, set `VSR_MANAGEMENT_TOKEN` to a token whose role has `learning.ingest`,
+  as `operator` does. Each accepted batch leaves a `tool_event.ingest` entry in
+  the management audit log, and one principal may post 600 batches a minute;
+  past that the route answers `429`. A retried batch needs no
+  `Idempotency-Key`, since Replay keeps one report per session and call id. A
+  report that cannot be sent within two seconds, or that is refused, is
+  dropped, and the run view keeps the gateway's window for its calls.
+
 #### Rules of your own for guard and redact
 
 `vsr.rules` binds rules of one recipe to guard and redact. A rule is an
@@ -1222,7 +1458,7 @@ rules of a reachable recipe only.
               - {type: keyword, name: employee_id, enforce: required}
 ```
 
-In the Dashboard, Config › Global Config › vSR agent plugins › Rules of your
+In the Dashboard, Settings › Router settings › vSR agent plugins › Rules of your
 own picks the recipe and lists its rules that fit each app, each Off, Advisory
 or Required. Once an app binds a rule, the rules left Off fold behind a
 "Show N more rules" button. Try it under each app sends a sample command or output through
@@ -1318,11 +1554,13 @@ of the models the entrypoint reaches when that is lower, since a model refuses
 a request for more. `CLAUDE_CODE_GATEWAY_HINT_HEADERS` has Claude Code send
 each request's class and each subagent's type, which Claude Code leaves out for
 a custom base URL otherwise; the
-[agent signal](../tutorials/signal/heuristic/agent) routes on them, and Insights
-names a session's run with the title Claude Code shows for it
-([Session names](../tutorials/plugin/router-replay#session-names)). Codex sends
-no thread name the gateway can tie to its run, so Insights shows a Codex run by
-its first prompt.
+[agent signal](../tutorials/signal/heuristic/agent) routes on them, and the
+Dashboard's **Requests** page names a session's run with the title Claude Code
+shows for it ([Session names](../tutorials/plugin/router-replay#session-names)).
+The Codex terminal UI's title thread carries the first prompt, which ties it to
+its run, so a Codex run reads by its title too; a headless `codex exec` or
+`claude -p` run reads by its first prompt where Replay keeps the prompt
+(`prompt_capture: raw` or a verified one), else by its session id.
 
 Codex reads the profile from `~/.codex/vllm-sr.config.toml`, which
 `codex --profile vllm-sr` layers over `~/.codex/config.toml`, and the provider
@@ -1483,6 +1721,8 @@ global:
     allow_lossy_translation: [reasoning.signature]
     learning:
       enabled: true
+      adaptation:
+        enabled: false
       protection:
         enabled: true
         scope: session
@@ -1516,6 +1756,50 @@ The command writes this provider into `models.json`; these settings follow the
   }
 }
 ```
+
+## OpenCode
+
+[OpenCode](https://opencode.ai) reads custom providers from `opencode.json` in
+the project or in `~/.config/opencode/`. Add the gateway as an
+OpenAI-compatible provider:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "vllm-sr": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "vLLM Semantic Router",
+      "options": {
+        "baseURL": "http://localhost:8899/v1",
+        "apiKey": "{env:VLLM_SR_API_KEY}"
+      },
+      "models": {
+        "auto": { "id": "vllm-sr/auto", "limit": { "context": 131072, "output": 32000 } }
+      }
+    }
+  },
+  "model": "vllm-sr/auto"
+}
+```
+
+- `id` is the model name OpenCode sends, so the gateway sees `vllm-sr/auto`
+  rather than the provider-prefixed `vllm-sr/vllm-sr/auto`. `limit.context` is
+  the window OpenCode compacts the session at: give it the entrypoint's context
+  window. `limit.output` is the output limit it asks for.
+- OpenCode sends its session in `x-session-id` on every call, so session
+  protection holds the model for the session. A subagent runs in a child
+  session and also sends the session that spawned it in `x-parent-session-id`:
+  protection holds each subagent on its own model under that session, and
+  Replay shows it in the same run.
+- The [`agent`](../tutorials/signal/heuristic/agent) signal matches OpenCode as
+  `harness: opencode`, its subagents as `role: subagent`, its session titles as
+  the `auxiliary` request class and its session summaries as `compaction`, so
+  a `housekeeping` route sends those to a small model. Where Replay keeps
+  response text, it names the run with the title OpenCode asked for.
+
+The Router settings are those of [Pi](#router-settings-for-pi). These settings
+were checked with OpenCode 1.18.10.
 
 ## VS Code
 
@@ -1578,7 +1862,8 @@ decision override, whose whole call the Router bounds, with the
 `total_timeout: 0s` to add; each decision whose fallback is off or too short
 for an agent call, with the block to add where it is set (the decision's own
 `fallback`, its recipe's, or `global.router.fallback`); and each decision that
-names one model:
+names one model. A decision that names no model, such as one that blocks with
+`fast_response`, calls no model and needs neither:
 
 ```text
 - fallback on decision all, so a model call that fails moves to the decision's next model ... with 1200s for it: ...
@@ -1749,14 +2034,16 @@ line for each request it refused. The messages are those of Claude Code
 | Codex says `` Missing environment variable: `VLLM_SR_API_KEY`. `` Pi says `No API key found for vllm-sr.` | `vllm-sr connect status` says `not probed: $VLLM_SR_API_KEY is not set`. | Export the listener's key as `VLLM_SR_API_KEY` before you start the harness, or connect again with `--key-command` ([Fetch the key with a command](#fetch-the-key-with-a-command)). |
 | The gateway does not answer at that address. `claude -p` retries for about three minutes, then `API Error: Connection refused`. Codex keeps printing `Reconnecting... waiting for network`. Pi: `Connection error.: connect ECONNREFUSED`. VS Code: `The gateway at <address> refused the connection`. | `vllm-sr connect status` says `no connection (Connection refused). Is the gateway running there?` after the URL it tried. | Start the Router, or run connect again with the `--config` the Router serves or with `--base-url`. In VS Code, set `vllm-sr.gatewayUrl`. |
 | A `--key-command` fails or prints nothing. `vllm-sr connect` stops with `--key-command exited with status 1`, `--key-command printed no key` or `--key-command did not finish in 5 s`, and writes nothing. When it stops working after connect: Claude Code says `apiKeyHelper failed: did not return a value`, then `Your apiKeyHelper script is failing`. Codex: ``provider auth command `/bin/sh` produced an empty token``. Pi: `API key auth failed for provider vllm-sr`. | `vllm-sr connect status` runs the command as the harness does and says `--key-command printed no key` or `--key-command exited with status 1`. Run the command in a shell to see its error. | Make the command print the key, for example by unlocking the password store, and start a new session. The settings keep the command, so connect does not need to run again. |
-| The harness asks for a model the gateway does not serve. Claude Code: `API Error: 400 the requested model is not available`. Codex: `the requested model is not available`, after a warning that it found no model metadata. Pi: `400: {"type":"invalid_request_error","code":"model_not_found"`. | `GET /v1/models` lists what the gateway serves. The Router logs `specified_model_not_found` with the `model` the harness sent. `codex exec` names it on its `model:` line. | Ask for an entrypoint such as `vllm-sr/auto`, or add the ID to an entrypoint's `model_names` ([Model names the harness picks itself](#model-names-the-harness-picks-itself)). When a project's settings name the model, see the next two rows. |
+| The harness asks for a model the gateway does not serve. The gateway answers `404` `model_not_found`: ``The model `<name>` does not exist or you do not have access to it.`` Codex first warns that it found no model metadata. | `GET /v1/models` lists what the gateway serves. The Router logs `specified_model_not_found` with the `model` the harness sent. `codex exec` names it on its `model:` line. | Ask for an entrypoint such as `vllm-sr/auto`, or add the ID to an entrypoint's `model_names` ([Model names the harness picks itself](#model-names-the-harness-picks-itself)). When a project's settings name the model, see the next two rows. |
 | Claude Code started in one directory asks for another model. | `vllm-sr connect status` run in that directory shows `overridden here` with the file and keys, such as `.claude/settings.json sets ANTHROPIC_MODEL`, and `vllm-sr connect claude-code` there warns that `Claude Code started in this directory takes those over` the user settings. | Remove those keys from the project's settings, connect there with `--scope project`, or start with `--launch` ([Try it without writing anything](#try-it-without-writing-anything)). |
-| Codex in a trusted project asks for another model: its `model:` line names it, and the gateway answers `the requested model is not available`. | Run `vllm-sr connect codex` in that directory. It warns that `.codex/config.toml sets model, which Codex asks for instead of vllm-sr/auto once it trusts this project`. | Remove `model` from the project's `.codex/config.toml`, or start with `--launch`. |
+| Codex in a trusted project asks for another model: its `model:` line names it, and the gateway answers that the model does not exist (`404` `model_not_found`). | Run `vllm-sr connect codex` in that directory. It warns that `.codex/config.toml sets model, which Codex asks for instead of vllm-sr/auto once it trusts this project`. | Remove `model` from the project's `.codex/config.toml`, or start with `--launch`. |
 | Pi answers `401` although `VLLM_SR_API_KEY` holds the right key. | `vllm-sr connect status` says `Pi holds a key of its own for vllm-sr in auth.json, which it sends in place of the one models.json names`. | Remove the `vllm-sr` entry from Pi's `auth.json`. |
 | The request is larger than the context window. Claude Code: `Prompt is too long`. Codex: `This model's maximum context length is`, in an error with code `context_length_exceeded`. VS Code: `The gateway answered 400: This model's maximum context length is`. `pi -p` prints nothing and exits with status 0, and `pi --mode json` shows the error in `errorMessage`. | When the Router refuses it on its own count, it logs `context_window_exceeded` with the window and the count. `vllm-sr connect status` shows the `context window` the harness was given. | Give the harness the smallest window of the models the entrypoint reaches: run connect again after those models change, or pass `--context-window`. In VS Code, set `vllm-sr.maxInputTokens` ([Set budgets](#set-budgets-before-running-a-task)). |
+| The reply is a policy's message: the one a decision's `fast_response` sets, or one that starts `Response blocked`. | In Insights, or `GET /api/v1/observability/replays` on the management API, the request's record is `failed` with `terminal_reason: request_rejected`, under the decision that refused it. The response carries `x-vsr-response-path: blocked`. | A decision with a [blocking `fast_response`](../tutorials/plugin/fast-response#block-a-request) refused the prompt, or a [`response_guard`](../tutorials/plugin/response-guard) refused the answer. The harness took the message as the reply, so the next prompt is a turn of its own and is routed on its own, unless the decision's rules also read earlier turns. The blocked prompt stays in the conversation and reaches the model as history with later prompts; to keep its content from the model, use [masking](../tutorials/plugin/masking) ([Later Requests Carry the Blocked Prompt](../tutorials/plugin/fast-response#later-requests-carry-the-blocked-prompt)). Change the rules if they refuse what they should not. |
 | `vllm-sr connect codex --check` shows `not observed` on its `Approval review` line. | The Router logs a `routing_decision` line with `"original_model":"vllm-sr/review"` for a review that reached it. If `GET /api/v1/observability/replays?model=vllm-sr/review` on the management API then lists nothing, replay is off for the review recipe. Without that log line, the model ran the command without asking for approval. | Remove `enabled: false` from the `router_replay` plugin of the review recipe to record reviews. A model that runs the command without asking does not fail the check. |
 | Approve for me reviews go to the session model after you set a `review_model`. | `vllm-sr connect status` shows `the session model` as the review model. | Run connect again after you set or change `review_model` ([Approve for me reviews](#approve-for-me-reviews)). |
-| Insights shows no requests, although the harness gets answers. | `GET /api/v1/observability/replays` on the management API answers 404 with `router replay is disabled or unavailable`. | Replay is on by default. Remove `enabled: false` from the `router_replay` plugin in `global.plugins`, or set it to `true`, and restart the Router. |
-| Insights lost the requests from before the Router restarted. | The list answers `"count":0` right after a restart, and either `global.services.router_replay.store_backend` is `memory` or the Router logged at startup that its records `stay in memory`. | Remove `store_backend: memory` so the default `file` store keeps them, make the configuration's directory writable, or configure Postgres or Redis ([Keep records across restarts](../tutorials/plugin/router-replay#keep-records-across-restarts)). |
+| The Dashboard's **Requests** page shows no requests, although the harness gets answers. | `GET /api/v1/observability/replays` on the management API answers 404 with `router replay is disabled or unavailable`. | Replay is on by default. Remove `enabled: false` from the `router_replay` plugin in `global.plugins`, or set it to `true`, and restart the Router. |
+| The **Requests** page lost the requests from before the Router restarted. | The list answers `"count":0` right after a restart, and either `global.services.router_replay.store_backend` is `memory` or the Router logged at startup that its records `stay in memory`. | Remove `store_backend: memory` so the default `file` store keeps them, make the configuration's directory writable, or configure Postgres or Redis ([Keep records across restarts](../tutorials/plugin/router-replay#keep-records-across-restarts)). |
 | `vllm-sr connect` stops before writing anything, with `so every call would be refused`, for a gateway that presents each client's own login. | The configuration's `auth: {credential: caller}` backends name `openai` while Claude Code sends an `anthropic` login, or the reverse for Codex. For Pi the message names the provider it has no login for, such as `Pi holds no anthropic login`. | Point Claude Code at a gateway whose caller backends name `anthropic`, and Codex at one whose caller backends name `openai`. Sign Pi in with `pi auth login anthropic` or `pi auth login openai-codex`, and run connect again. |
 | `claude -p` prints `[claude-code:unrecognized_model] {"model":"vllm-sr/auto","query_source":"sdk"}` before the answer. | The answer follows. | Nothing to fix: Claude Code does not know the entrypoint's name. |
+| A spend budget refuses the call, and the turn ends at once. Claude Code: `API Error: Request rejected (429) · out of budget: the run spend budget of`, or on a Claude login `out of budget: the run spend budget of` alone. Codex: `You’ve hit your usage limit. Out of budget:`. Pi: `429: {"type":"rate_limit_error","code":"budget_exceeded","message":"out of budget:`. | The reply carries `x-vsr-budget-scope` and `x-vsr-budget-remaining`, and Replay records the call with `terminal_reason: budget_exceeded`. | Raise the limit in `global.services.budgets`, wait for a user budget's window to start again, or start a new session for a new run. See [Spend budgets](../tutorials/global/api-and-observability#spend-budgets). |

@@ -29,7 +29,7 @@ from cli.runtime_env_names import runtime_env_name_is_allowed
 from . import VERSION
 from .accounting import reconcile_usage
 from .candidate_plans import candidate_manifest, validate_candidate_protocol
-from .contracts import catalog, plan, planned_cells
+from .contracts import catalog, compact_manifest, plan, planned_cells
 from .datasets import DatasetReader
 from .engine import Engine, EngineClosedError, ReviewedPlanChangedError
 from .experiments import ActiveExperimentError, ExperimentDeletedError, Experiments
@@ -125,11 +125,7 @@ class Handler(BaseHTTPRequestHandler):
                 membership["id"], None if role == "admin" else actor
             )
         return {
-            "manifest": {
-                k: v
-                for k, v in frozen.items()
-                if k != "cases" or "dataset" not in frozen
-            },
+            "manifest": compact_manifest(frozen),
             "plan_sha256": frozen["plan_sha256"],
             "total": len(planned_cells(frozen)),
             "status": "validated",

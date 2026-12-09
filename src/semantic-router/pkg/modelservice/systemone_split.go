@@ -27,6 +27,11 @@ import (
 func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask) {
 	states := task.decision.states
 	batch := systemoneprotocol.Batch{Model: d.model, Items: make([]systemoneprotocol.NamedRequest, len(states))}
+	// The task's deadline goes as options.deadline_ms, as the native request
+	// sends it, so the runtime drops queued work it cannot start in time.
+	if deadline, ok := ctx.Deadline(); ok {
+		batch.Options.DeadlineMs = systemoneprotocol.Int(max(1, time.Until(deadline).Milliseconds()))
+	}
 	planErrs := make([]error, len(states))
 	for index, state := range states {
 		request, err := stateRequest(state)
@@ -171,8 +176,11 @@ func CanonicalPreset(name string) (systemoneprotocol.Question, bool) {
 // exchangeCall posts one call and returns the API's reply, an error status's
 // included with its Retry-After; err is set when there is none.
 func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemonecodec.WireCall, body []byte) (systemonecodec.WireReply, error) {
-	var meteredBody []byte
-	defer func() { reportRemoteCall(ctx, d.name, d.model, meteredBody) }()
+	var (
+		meteredStatus int
+		meteredBody   []byte
+	)
+	defer func() { reportRemoteCall(ctx, d.name, d.model, meteredStatus, meteredBody) }()
 	headers := map[string]string{}
 	for name, values := range call.Header {
 		if len(values) > 0 && http.CanonicalHeaderKey(name) != "Content-Type" {
@@ -182,7 +190,7 @@ func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemoneco
 	operation := systemOneOperation
 	operation.Method, operation.Path = http.MethodPost, call.Path
 	result, err := d.client.DoRequest(ctx, operation, connector.Request{Body: body, Headers: headers})
-	meteredBody = result.Body
+	meteredStatus, meteredBody = result.StatusCode, result.Body
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return systemonecodec.WireReply{}, ctxErr
 	}
@@ -192,7 +200,7 @@ func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemoneco
 	var remote *connector.Error
 	if errors.As(err, &remote) && remote.Kind == connector.KindStatus {
 		data, _ := remote.ResponseBody()
-		meteredBody = data
+		meteredStatus, meteredBody = remote.StatusCode, data
 		header := http.Header{}
 		if remote.RetryAfter != "" {
 			header.Set("Retry-After", remote.RetryAfter)
@@ -216,6 +224,9 @@ func (d *systemOneDeployment) exchangeFailure(err error) (int, []byte, error) {
 			cause = remote
 		}
 		d.reportFailure(remote.StatusCode, "transport", cause)
+		if remote.Retryable {
+			cause = retryableDecisionError{cause}
+		}
 		return 0, nil, cause
 	}
 	return 0, nil, err
@@ -235,7 +246,7 @@ func (d *systemOneDeployment) decideError(err error) error {
 	case systemoneprotocol.ProblemRejected, systemoneprotocol.ProblemCredential:
 		return fmt.Errorf("%w: systemone deployment %q: %s", ErrRejected, d.name, problem.Error())
 	}
-	return fmt.Errorf("%w: systemone deployment %q: %s", ErrFailed, d.name, problem.Error())
+	return decisionHTTPError(problem.Status, fmt.Errorf("%w: systemone deployment %q: %s", ErrFailed, d.name, problem.Error()))
 }
 
 // recordDiagnostics logs what a codec or deviation changed, once per kind of

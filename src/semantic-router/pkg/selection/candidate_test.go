@@ -17,6 +17,10 @@ func TestCandidateIdentityUsesControlValues(t *testing.T) {
 	if CandidateIdentity(ref) != CandidateIdentity(copy) {
 		t.Fatal("equal control values acquired different identities")
 	}
+	copy.Rung = 2
+	if CandidateIdentity(ref) != CandidateIdentity(copy) {
+		t.Fatal("a ladder rung changed the candidate")
+	}
 	for _, mutate := range []func(*config.ModelRef){
 		func(r *config.ModelRef) { r.UseReasoning = nil },
 		func(r *config.ModelRef) { r.UseReasoning = &off },

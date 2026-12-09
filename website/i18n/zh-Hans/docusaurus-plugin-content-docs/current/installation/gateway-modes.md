@@ -66,7 +66,7 @@ vllm-sr serve --target kubernetes --config config.yaml
 
   Router 之后的基于 Envoy 的组件（例如 sidecar 或模型服务前的网关）会听从 Router 发来的这些控制。剥离它们能让 Router 的可靠性策略始终是唯一的重试和超时权威。
 - **探针：** 进程运行时 `GET /health` 就会应答；路由核心可以接收流量后 `GET /ready` 才应答。Prometheus 指标仍在
-  Router 的指标端口（9190）。
+  Router 的指标端口（9190，`-metrics-port`），监听所有网络接口，除非 `-metrics-bind` 指定了一个地址，例如只允许同一主机抓取时的 `127.0.0.1`。
 - **重新加载：** Router 原地重新加载配置。修改 listener 的地址、端口、超时或 `tls` 路径，或者新增、删除 listener，
   都会以 `restart_required` 被拒绝，直到 Router 重启；API key、`apis` 及其模型白名单和身份信任可原地重新加载。
 - **关闭：** 收到 SIGTERM 后，`GET /ready` 返回 503，listener 停止接受连接，每个 HTTP/2 连接（包括 h2c）都会收到
@@ -93,8 +93,9 @@ listeners:
 
 - 名称精确匹配（区分大小写，请求值去除首尾空白后比较），不展开别名：请列出客户端可能发送的每个名称。为空或不设置时，
   listener 接受所有模型。
-- 检查在 API key 检查之后、任何 signal、缓存或 decision 之前进行，使用的是 Router 为路由解析出的同一个模型。其他模型
-  （包括原本会直通的 provider 模型）得到 `403`，错误码 `model_not_allowed`，并以客户端协议返回。没有模型的请求得到
+- 检查在 API key 检查之后、任何 signal、缓存或 decision 之前进行，使用的是 Router 为路由解析出的同一个模型。Router
+  提供的其他模型（包括原本会直通的 provider 模型）得到 `403`，错误码 `model_not_allowed`，并以客户端协议返回。Router
+  在任何 listener 上都不提供的模型得到 `404` `model_not_found`，与 OpenAI SDK 的预期一致。没有模型的请求得到
   `400 model_required`。
 - 该 listener 上的 `GET /v1/models` 只列出目录中存在的允许名称。
 - decision 在进程内发起的模型调用（Looper 和 request-graph hop）不是客户端请求，不受限制，因此 `vllm-sr/auto`

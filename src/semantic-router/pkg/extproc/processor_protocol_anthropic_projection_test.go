@@ -53,7 +53,7 @@ func TestAnthropicAdaptiveRequestDispatchesToChatAndResponses(t *testing.T) {
 			if dispatch.targetFormat != target {
 				t.Fatalf("target = %q, want %q", dispatch.targetFormat, target)
 			}
-			if err = router.candidateCapabilityMismatch(config.ModelRef{Model: "chat"}, &request, nil, nil, nil, true); err != nil {
+			if err = router.candidateCapabilityMismatch(nil, config.ModelRef{Model: "chat"}, &request, nil, nil, nil, true); err != nil {
 				t.Fatalf("selection disagrees with dispatch: %v", err)
 			}
 			body, err := router.encodeDispatchRequest(ctx)
@@ -751,7 +751,8 @@ func TestAnthropicChatReasoningStreamKeepsItsThinkingBlock(t *testing.T) {
 	}
 	public = append(public, bytes.Join(frames, nil)...)
 	for _, want := range []string{
-		`"content_block":{"thinking":"","type":"thinking"}`, `"thinking":"private thinking"`,
+		`"content_block":{"signature":"","thinking":"","type":"thinking"}`, `"thinking":"private thinking"`,
+		`"delta":{"type":"signature_delta","signature":""}`,
 		`"content_block":{"text":"","type":"text"}`, `"text":"ok"`,
 	} {
 		if !bytes.Contains(public, []byte(want)) {

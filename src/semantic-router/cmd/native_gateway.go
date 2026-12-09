@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -135,11 +136,13 @@ func drainNative(timeout time.Duration, listeners []*nativeListener) error {
 	return err
 }
 
+var errStandaloneNeedsListener = errors.New("standalone mode needs at least one listener in the configuration")
+
 // listenNative binds every listener of cfg, on bindAddress when it is set; a
 // failure closes those bound.
 func listenNative(cfg *config.RouterConfig, bindAddress string, base gateway.Options) ([]*nativeListener, error) {
 	if len(cfg.Listeners) == 0 {
-		return nil, errors.New("standalone mode needs at least one listener in the configuration")
+		return nil, errStandaloneNeedsListener
 	}
 	var bound []*nativeListener
 	closeBound := func() {
@@ -191,7 +194,10 @@ func listenerServerOptions(cfg *config.RouterConfig, spec config.Listener) (gate
 		opts.IdleTimeout = idle
 	}
 	if spec.TLS != nil {
-		certFile, keyFile := spec.TLS.Files(cfg.ConfigBaseDir)
+		certFile, keyFile, err := listenerTLSFiles(spec.TLS, cfg.ConfigBaseDir)
+		if err != nil {
+			return opts, err
+		}
 		tlsConfig, err := gateway.LoadTLS(certFile, keyFile, certificateReloadLogger(spec.Name))
 		if err != nil {
 			return opts, fmt.Errorf("tls: %w", err)
@@ -199,6 +205,26 @@ func listenerServerOptions(cfg *config.RouterConfig, spec config.Listener) (gate
 		opts.TLS = tlsConfig
 	}
 	return opts, nil
+}
+
+// The Docker launcher maps listener paths to read-only directory mounts.
+// Leave normal path resolution in place for files without a Docker mount.
+func listenerTLSFiles(spec *config.ListenerTLS, baseDir string) (string, string, error) {
+	certFile, keyFile := spec.Files(baseDir)
+	const env = "VLLM_SR_LISTENER_TLS_PATHS"
+	if encoded := os.Getenv(env); encoded != "" {
+		var paths map[string]string
+		if err := json.Unmarshal([]byte(encoded), &paths); err != nil {
+			return "", "", fmt.Errorf("invalid %s: %w", env, err)
+		}
+		if mounted := paths[strings.TrimSpace(spec.CertFile)]; mounted != "" {
+			certFile = mounted
+		}
+		if mounted := paths[strings.TrimSpace(spec.KeyFile)]; mounted != "" {
+			keyFile = mounted
+		}
+	}
+	return certFile, keyFile, nil
 }
 
 func certificateReloadLogger(listener string) func(error) {
@@ -263,7 +289,7 @@ func (s nativeServing) Pin(_ context.Context, listener string) (gateway.Serving,
 		nativeRouter, rules = lease.Router, lease.Router
 	}
 	serving := gateway.Serving{
-		SystemOne:       systemone.ForClients(cfg, systemone.HandlerWithRules(cfg, nativeListener, systemone.ServingInvoker(cfg, listener, nativeRouter, local, remote, models), rules)),
+		SystemOne:       systemone.ForClients(cfg, systemone.HandlerWithRules(cfg, nativeListener, systemone.ServingInvoker(cfg, listener, nativeRouter, local, remote, models), rules, systemone.ClientAuth{Served: lease.Snapshot.ClientAuth(), Active: lease.ActiveClientAuth})),
 		RoutingDisabled: !cfg.RoutingEnabled(),
 		APIKeys:         listenerAPIKeys(cfg, listener),
 		IdentityHeaders: []string{
@@ -286,10 +312,8 @@ func (s nativeServing) Pin(_ context.Context, listener string) (gateway.Serving,
 }
 
 func listenerAPIKeys(cfg *config.RouterConfig, name string) []string {
-	for _, listener := range cfg.Listeners {
-		if listener.Name == name {
-			return listener.ClientKeys()
-		}
+	if listener, ok := cfg.ListenerByName(name); ok {
+		return listener.ClientKeys()
 	}
 	return nil
 }
@@ -299,16 +323,16 @@ func listenerAPIKeys(cfg *config.RouterConfig, name string) []string {
 // that names no apis serves the default APIs on every path, as before apis.
 func applyListenerAPIs(serving *gateway.Serving, cfg *config.RouterConfig, name string) {
 	serving.ListsLLM = true
-	for _, listener := range cfg.Listeners {
-		if listener.Name != name {
-			continue
-		}
-		serving.Models, _ = listener.LLMModels()
-		serving.ListsLLM = servesAnyLLM(listener)
-		serving.ListsSystemOne = listener.Serves(apiregistry.SystemOne)
-		serving.Gate = listenerGate(listener)
+	listener, ok := cfg.ListenerByName(name)
+	if !ok {
 		return
 	}
+	serving.Models, _ = listener.LLMModels()
+	serving.ListsLLM = servesAnyLLM(listener)
+	serving.ListsSystemOne = listener.Serves(apiregistry.SystemOne)
+	serving.APIPath = listener.APIPath
+	serving.Gate = listener.PathGrant
+	serving.UnservedRoute = listenerUnservedRoute(listener)
 }
 
 func servesAnyLLM(listener config.Listener) bool {
@@ -320,48 +344,35 @@ func servesAnyLLM(listener config.Listener) bool {
 	return false
 }
 
-// listenerGate answers which models a listener accepts on a request path.
-// With apis, a path of an API it does not serve, or of no API, answers 404
-// with a detail naming the listener and the APIs it serves.
-func listenerGate(listener config.Listener) func(string) ([]string, string, bool) {
-	refuse := func(path string) ([]string, string, bool) {
-		return nil, fmt.Sprintf("listener %q does not serve %s; it serves %s", listener.Name, path,
-			strings.Join(listener.ServedAPIs(), ", ")), false
-	}
-	return func(path string) ([]string, string, bool) {
+// listenerUnservedRoute is the model a request on a path is routed as when
+// it names a model the path's API does not serve, from the API's
+// unserved_models; empty for a path whose API refuses such requests.
+func listenerUnservedRoute(listener config.Listener) func(string) string {
+	return func(path string) string {
 		api, isAPI := apiregistry.ForPath(path)
 		if !isAPI {
-			if listener.APIs == nil {
-				return nil, "", true
-			}
-			return refuse(path)
+			return ""
 		}
 		entry, served := listener.API(api.Name)
 		if !served {
-			if listener.APIs == nil && api.Name == apiregistry.SystemOne {
-				// The System One API answers its own 404 there, as before.
-				return nil, "", true
-			}
-			return refuse(path)
+			return ""
 		}
-		return entry.Models, "", true
+		return entry.UnservedRoute()
 	}
 }
 
 // listenerIdentityTrust is the identity trust of the named listener in cfg,
 // which config validation has already checked.
 func listenerIdentityTrust(cfg *config.RouterConfig, name string) gateway.IdentityTrust {
-	for _, listener := range cfg.Listeners {
-		if listener.Name != name || listener.Identity == nil {
-			continue
-		}
-		peers, err := listener.Identity.PeerPrefixes()
-		if err != nil {
-			return gateway.IdentityTrust{}
-		}
-		return gateway.IdentityTrust{Headers: listener.Identity.TrustHeaders, Peers: peers}
+	listener, ok := cfg.ListenerByName(name)
+	if !ok || listener.Identity == nil {
+		return gateway.IdentityTrust{}
 	}
-	return gateway.IdentityTrust{}
+	peers, err := listener.Identity.PeerPrefixes()
+	if err != nil {
+		return gateway.IdentityTrust{}
+	}
+	return gateway.IdentityTrust{Headers: listener.Identity.TrustHeaders, Peers: peers}
 }
 
 // upstreamPart makes the upstream layer part of every configuration snapshot,

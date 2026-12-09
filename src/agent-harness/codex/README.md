@@ -25,7 +25,7 @@ codex plugin marketplace add vllm-project/semantic-router
 codex plugin add vsr@vllm-sr
 ```
 
-The next Codex session says `3 hooks are new or changed`. Choose **Review hooks** to read the three
+The next Codex session says `6 hooks are new or changed`. Choose **Review hooks** to read the six
 commands, or **Trust all and continue**. Codex runs a plugin's hooks only once they are trusted, and
 asks again after each update, since it hashes the plugin's files.
 
@@ -61,9 +61,17 @@ it, and `VSR_MANAGEMENT_TOKEN` is sent as a bearer token to a management API wit
 The turn line follows no redirect, so the token reaches only that URL: point it at the address
 that answers.
 
+With `managementUrl` set, vSR also reports each tool call to Router Replay's run view
+(`POST /api/v1/observability/tool-events`): the tool's name and call id, when it started and ended,
+and when it was put to approval, never its input or output. Three async hooks, which Codex does not
+wait for, keep a small file per call under `vsr-tools/` in the Codex home until the call returns.
+Codex 0.166 says nothing to hooks about a call that was refused, or about when a person answered an
+approval, so such a call keeps the gateway's estimate, and one that waited for approval reports
+no start, only when it asked and when it ended. With bearer auth the token needs `learning.ingest`.
+
 That listener can also turn `guard`, `redact` and `shield` on or off for every plugin pointed at it,
-under `apis.systemone.vsr` in the Router's config or as Default, On or Off in the Dashboard (Config ›
-Global Config › vSR agent plugins).
+under `apis.systemone.vsr` in the Router's config or as Default, On or Off in the Dashboard (Settings ›
+Router settings › vSR agent plugins).
 vSR reads the listener's listing (`GET /v1/systemone/models`) at most once a minute and keeps the
 answer in `vsr-listener.json` in the Codex home. A rules answer for another revision, such as after
 a change in the Dashboard, makes it read the listing again and ask once more in the same call. An app you name in `vsr.json` stays yours; the
@@ -103,8 +111,8 @@ Through a vLLM Semantic Router gateway, Codex only knows the model it asked for,
 ↳ Hook · ▚▞ vSR turn · 4 calls: gpt-6-luna (3), qwen3-coder (1) · decisions: coding, simple · 2 reviews: 1 allowed, 1 denied by codex-auto-review
 ```
 
-The line counts the turn's calls by the model the gateway selected and names the decisions that
-selected them. Reviews are the turn's **Approve for me** reviews, with their verdicts (or `failed`,
+The line counts the turn's calls by the model the gateway selected, a call the Router refused
+before any model answered as `blocked`, and names the decisions that selected them. Reviews are the turn's **Approve for me** reviews, with their verdicts (or `failed`,
 `invalid`, `cancelled`) and the model that answered. The records come from Router Replay
 (`GET /api/v1/observability/replays?turn_id=...`), found by the turn id Codex sends with every call;
 an approval review and a subagent name the turn that started them. Nothing is guessed from the

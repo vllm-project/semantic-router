@@ -200,3 +200,36 @@ describe('browser transports are left alone', () => {
     expect(Object.getOwnPropertyDescriptor(iframePrototype, 'src')).toBeUndefined()
   })
 })
+
+describe('base path', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends same-origin requests made by path under the base path', async () => {
+    const originalFetch = vi.fn().mockResolvedValue({ status: 200 })
+    vi.stubGlobal('window', {
+      location: { origin: ORIGIN, protocol: 'https:' },
+      fetch: originalFetch,
+      open: () => null,
+      dispatchEvent: vi.fn(),
+    })
+    vi.stubGlobal('document', {
+      cookie: '',
+      querySelector: (selector: string) => (selector === 'base' ? { getAttribute: () => '/vllm-sr/' } : null),
+    })
+    installAuthenticatedFetch()
+
+    await window.fetch('/api/settings')
+    await window.fetch('/vllm-sr/api/settings')
+    await window.fetch('https://elsewhere.example/api/x')
+    await window.fetch(new URL('/api/status', ORIGIN))
+
+    expect(originalFetch.mock.calls.map(([input]) => String(input))).toEqual([
+      '/vllm-sr/api/settings',
+      '/vllm-sr/api/settings',
+      'https://elsewhere.example/api/x',
+      `${ORIGIN}/vllm-sr/api/status`,
+    ])
+  })
+})

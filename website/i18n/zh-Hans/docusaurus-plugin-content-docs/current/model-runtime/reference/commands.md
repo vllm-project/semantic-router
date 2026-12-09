@@ -71,6 +71,8 @@ translation:
 | `--log-level` | `info` | `debug`、`info`、`warning` 或 `error`。 |
 | `--autotune-cache DIR` | `$VLLM_SRUN_AUTOTUNE_CACHE` | 把编译好的 GPU kernel、以及没有记录选择的模型的 kernel 调优留在多次运行之间。内置模型在 MI300X 和 MI325X 上跑的是记录在案的选择，不调优。 |
 
+选项的值超出范围时，`serve` 在加载模型之前就拒绝，报错信息会指明是哪个选项。`--threads`、`--max-request-bytes` 和 `--max-bundle-tasks` 要大于零的整数，`--memory-budget` 要大于零的大小。`--max-queue`、`--max-queued-tokens`、`--result-cache-entries` 和以秒计的选项也接受零。`--threads`（全部核）和 `--memory-budget`（不设预算）要用默认值，就不带这个选项：`0` 会被拒绝。
+
 ## 其他命令 {#other-commands}
 
 其他命令：`vllm-srun models` 列内置模型及钉住的 revision；`vllm-srun plugins` 列已装的家族、引擎和加速器；`vllm-srun devices` 以 JSON 打印本机有哪些设备、`--device auto` 先试哪个。
