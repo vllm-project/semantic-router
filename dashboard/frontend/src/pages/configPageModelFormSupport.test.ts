@@ -21,6 +21,7 @@ describe('model form backend targets', () => {
       | 'messages'
       | 'images'
       | 'speech'
+      | 'embeddings'
       | 'systemone'
       | 'openai'
       | 'anthropic'

@@ -31,6 +31,7 @@ const (
 	Messages        Name = "messages"
 	Images          Name = "images"
 	Speech          Name = "speech"
+	Embeddings      Name = "embeddings"
 	SystemOne       Name = "systemone"
 )
 
@@ -88,7 +89,11 @@ type API struct {
 	Versioned bool
 	// DefaultOn says a listener without apis serves the API.
 	DefaultOn bool
-	Settings  []Setting
+	// UpstreamOnly says no listener serves the API yet: provider models may
+	// speak it upstream (api_format), but listeners[].apis may not name it
+	// and its paths answer as paths of no API.
+	UpstreamOnly bool
+	Settings     []Setting
 	// Aliases are other names of the API, accepted wherever an API is named
 	// and read as its name: the vendor names earlier configurations used.
 	Aliases []string
@@ -133,6 +138,14 @@ var registry = []API{
 		ListenerDefault: SchemaOpenAIV1, UpstreamDefault: SchemaOpenAIV1, DefaultOn: true,
 	},
 	{
+		// Embeddings is off by default. Until request routing lands
+		// (#8162), only provider models name it.
+		Name: Embeddings, Summary: "OpenAI Embeddings", Paths: []string{"/v1/embeddings"}, Kind: KindLLM,
+		Pattern:         `^/v1/embeddings$`,
+		Schemas:         []Schema{{ID: SchemaOpenAIV1, WireFormat: llmprotocol.OpenAIEmbeddingsV1}},
+		ListenerDefault: SchemaOpenAIV1, UpstreamDefault: SchemaOpenAIV1, UpstreamOnly: true,
+	},
+	{
 		Name: SystemOne, Summary: "System One decisions", Kind: KindDecision,
 		Paths:   []string{"/v1/systemone", "/v1/systemone/batch", "/v1/decisions", "/v1/systemone/models", "/v1/systemone/rules"},
 		Pattern: `^/v1/(systemone(/batch|/models|/rules)?|decisions)$`,
@@ -174,6 +187,18 @@ func AcceptedNames() []string {
 	names := Names()
 	for _, api := range registry {
 		names = append(names, api.Aliases...)
+	}
+	return names
+}
+
+// ListenerNames are the names listeners[].apis accepts: AcceptedNames
+// without the upstream-only APIs.
+func ListenerNames() []string {
+	var names []string
+	for _, name := range AcceptedNames() {
+		if api, ok := Lookup(name); ok && !api.UpstreamOnly {
+			names = append(names, name)
+		}
 	}
 	return names
 }
@@ -332,10 +357,11 @@ func normalizePath(path string) string {
 	return path
 }
 
-// ForPath is the API a request path belongs to.
+// ForPath is the API a request path belongs to. A path of an upstream-only
+// API belongs to none.
 func ForPath(path string) (API, bool) {
 	for _, api := range registry {
-		if api.Serves(path) {
+		if !api.UpstreamOnly && api.Serves(path) {
 			return api.clone(), true
 		}
 	}

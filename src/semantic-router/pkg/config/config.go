@@ -52,6 +52,9 @@ const (
 	// APIFormatSpeech selects the OpenAI Speech API dialect
 	// (POST /v1/audio/speech) served by TTS backends such as vLLM-Omni.
 	APIFormatSpeech = string(apiregistry.Speech)
+	// APIFormatEmbeddings selects the OpenAI Embeddings API dialect
+	// (POST /v1/embeddings). A model with it serves vectors, not chat.
+	APIFormatEmbeddings = string(apiregistry.Embeddings)
 	// APIFormatOpenAI and APIFormatAnthropic are aliases of
 	// APIFormatChatCompletions and APIFormatMessages.
 	APIFormatOpenAI    = "openai"
