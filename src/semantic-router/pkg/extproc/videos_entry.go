@@ -19,12 +19,10 @@ func splitVideoID(id string) (route, providerID string, ok bool) {
 	return route, providerID, ok && route != "" && providerID != ""
 }
 
-// stampVideoID keeps an id already stamped for this route, while a provider id
-// containing its own colon still receives the route prefix.
+// stampVideoID always names the route: a provider id may contain, or even
+// begin with, its own colon-separated route-like part, so an id that looks
+// stamped cannot be told from one that is.
 func stampVideoID(route, providerID string) string {
-	if existingRoute, _, ok := splitVideoID(providerID); ok && existingRoute == route {
-		return providerID
-	}
 	return route + ":" + providerID
 }
 

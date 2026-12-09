@@ -1,6 +1,7 @@
 package protocolcodec
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -108,7 +109,7 @@ func TestVideosCodecErrorBodyIsTransportError(t *testing.T) {
 	if _, _, _, err := codec.DecodeResponse([]byte(`{"error":{"message":"bad prompt","code":"invalid_prompt"}}`), llmprotocol.Policy{}); err == nil {
 		t.Fatal("an error body must not decode as a video job")
 	}
-	transportError, _, err := codec.DecodeTransportError([]byte(`{"error":{"message":"bad prompt","code":"invalid_prompt"}}`), llmprotocol.Policy{})
+	transportError, _, err := codec.DecodeTransportError([]byte(`{"error":{"message":"bad prompt","code":"invalid_prompt"}}`), llmprotocol.DefaultPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,5 +174,81 @@ func TestVideosRequestKeepsFractionalFPSAndTheRewrittenPrompt(t *testing.T) {
 	}
 	if !strings.Contains(string(wire), `"prompt":"a dog"`) || !strings.Contains(string(wire), `"fps":23.976`) {
 		t.Fatalf("wire = %s", wire)
+	}
+}
+
+// The SDKs send the create as a multipart form, and a provider's own members
+// must survive: the client's body is routed from and replayed upstream.
+func TestVideosCodecReadsTheMultipartCreateTheSDKsSend(t *testing.T) {
+	body := []byte("--X\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nvideo-route\r\n" +
+		"--X\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\na cat on a mat\r\n" +
+		"--X\r\nContent-Disposition: form-data; name=\"seconds\"\r\n\r\n8\r\n--X--\r\n")
+	codec := VideosCodec{}
+	request, envelope, _, err := codec.DecodeRequest(body, llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("multipart create was refused: %v", err)
+	}
+	if request.Model != "video-route" || request.VideoGeneration == nil || request.VideoGeneration.Prompt != "a cat on a mat" ||
+		request.VideoGeneration.Seconds != "8" {
+		t.Fatalf("decoded request = %+v", request)
+	}
+	encoded, _, err := codec.EncodeRequest(request, envelope, llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("encoding the multipart create failed: %v", err)
+	}
+	if string(encoded) != string(body) {
+		t.Fatalf("multipart create was rewritten: %s", encoded)
+	}
+}
+
+// A plugin that empties the user turn empties the prompt: the turn is the
+// routing projection, so the original prompt must not come back.
+func TestVideosCodecTakesAnEmptiedUserTurnAsThePrompt(t *testing.T) {
+	request := llmprotocol.Request{
+		Generation: 2, Model: "video-route",
+		VideoGeneration: &llmprotocol.VideoGenerationOptions{Prompt: "secret project X"},
+		Messages: []llmprotocol.Message{{Role: llmprotocol.RoleUser,
+			Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: ""}}}},
+	}
+	body, _, err := (VideosCodec{}).EncodeRequest(request, llmprotocol.Envelope{}, llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("encoding failed: %v", err)
+	}
+	if bytes.Contains(body, []byte("secret project X")) {
+		t.Fatalf("the removed prompt was sent: %s", body)
+	}
+}
+
+// The reply keeps the fields the OpenAI Video object declares.
+func TestVideosCodecKeepsTheFieldsTheVideoObjectDeclares(t *testing.T) {
+	codec := VideosCodec{}
+	body := []byte(`{"id":"job_1","object":"video","status":"failed","model":"sora-2","prompt":"a cat",` +
+		`"remixed_from_video_id":"job_0","error":{"code":"moderation_blocked","message":"blocked"}}`)
+	response, _, _, err := codec.DecodeResponse(body, llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("decoding failed: %v", err)
+	}
+	encoded, _, err := codec.EncodeResponse(response, llmprotocol.Envelope{}, llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("encoding failed: %v", err)
+	}
+	for _, want := range []string{`"model":"sora-2"`, `"prompt":"a cat"`, `"remixed_from_video_id":"job_0"`, `"code":"moderation_blocked"`} {
+		if !bytes.Contains(encoded, []byte(want)) {
+			t.Fatalf("reply lost %s: %s", want, encoded)
+		}
+	}
+}
+
+// A rate limit is not a bad request: the type says the client may retry.
+func TestVideosCodecKeepsTheTransportErrorType(t *testing.T) {
+	codec := VideosCodec{}
+	body := []byte(`{"error":{"type":"rate_limit_exceeded","code":"rate_limit_exceeded","message":"slow down"}}`)
+	transportError, _, err := codec.DecodeTransportError(body, llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("decoding the transport error failed: %v", err)
+	}
+	encoded := codec.EncodeTransportError(transportError)
+	if !bytes.Contains(encoded, []byte(`"type":"rate_limit_error"`)) {
+		t.Fatalf("a rate limit was reported as %s", encoded)
 	}
 }

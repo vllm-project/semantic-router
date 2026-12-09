@@ -290,7 +290,7 @@
                   "code": "rate_limit_exceeded",
                   "message": "slow down",
                   "param": "model",
-                  "type": "server_error"
+              "type": "rate_limit_error"
                 }
               },
               "event": ""

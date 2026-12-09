@@ -25,8 +25,10 @@ func TestSplitAndStampVideoID(t *testing.T) {
 	if got := stampVideoID("route", "provider:part"); got != "route:provider:part" {
 		t.Fatalf("stamped = %q", got)
 	}
-	if got := stampVideoID("route", "route:provider:part"); got != "route:provider:part" {
-		t.Fatalf("re-stamp changed %q", got)
+	// A provider id that begins with the route name is not a stamped id: it
+	// is prefixed too, and the next split takes the route off the front.
+	if got := stampVideoID("route", "route:provider:part"); got != "route:route:provider:part" {
+		t.Fatalf("stamped = %q", got)
 	}
 }
 
@@ -136,12 +138,16 @@ func TestVideosCreateResponseIsReencodedWithStampedID(t *testing.T) {
 		t.Fatalf("rewritten response = %s", rewritten)
 	}
 
-	canonical := []byte(`{"id":"video-route:provider_1","object":"video","status":"queued","created_at":1}`)
+	// A Router behind a Router receives either an already-stamped id or one
+	// that merely looks stamped. Both are prefixed, so the outer split takes
+	// only its own label and the inner one re-splits the rest.
+	nested := []byte(`{"id":"video-route:provider_1","object":"video","status":"queued","created_at":1}`)
 	ctx = routingTestContext(llmprotocol.OpenAIVideosV1, request)
 	ctx.TargetFormat, ctx.RequestModel, ctx.videosCreate = llmprotocol.OpenAIVideosV1, "video-route", true
-	response = router.handleNonStreamingResponseBody(canonical, ctx, 0, false)
-	if got := response.GetResponseBody().GetResponse().GetBodyMutation().GetBody(); !bytes.Equal(got, canonical) {
-		t.Fatalf("idempotent re-stamp = %s, want %s", got, canonical)
+	response = router.handleNonStreamingResponseBody(nested, ctx, 0, false)
+	want := `{"id":"video-route:video-route:provider_1","object":"video","status":"queued","created_at":1}`
+	if got := response.GetResponseBody().GetResponse().GetBodyMutation().GetBody(); string(got) != want {
+		t.Fatalf("nested re-stamp = %s, want %s", got, want)
 	}
 }
 

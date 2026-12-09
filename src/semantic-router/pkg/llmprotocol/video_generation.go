@@ -28,14 +28,19 @@ const (
 // GeneratedVideo is one hosted video job or one finished artifact. ID is the
 // provider's id: routing never reads it, and the codec never invents one.
 type GeneratedVideo struct {
-	ID          string
-	Status      VideoGenerationStatus
-	Progress    *int64
-	Seconds     string
-	Size        string
-	CreatedAt   *time.Time
-	CompletedAt *time.Time
-	ExpiresAt   *time.Time
-	Deleted     bool
-	Err         *ProtocolError
+	ID string
+	// Model, Prompt, and RemixedFromVideoID are the job's own record of what
+	// produced it; the OpenAI Video object declares all three.
+	Model              string
+	Prompt             string
+	RemixedFromVideoID string
+	Status             VideoGenerationStatus
+	Progress           *int64
+	Seconds            string
+	Size               string
+	CreatedAt          *time.Time
+	CompletedAt        *time.Time
+	ExpiresAt          *time.Time
+	Deleted            bool
+	Err                *ProtocolError
 }

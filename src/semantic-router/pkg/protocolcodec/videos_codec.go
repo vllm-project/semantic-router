@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
+	"strings"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -36,6 +38,9 @@ type videosResponseWire struct {
 	ID          string           `json:"id,omitempty"`
 	Object      string           `json:"object,omitempty"`
 	Status      string           `json:"status,omitempty"`
+	Model       string           `json:"model,omitempty"`
+	Prompt      string           `json:"prompt,omitempty"`
+	RemixedFrom string           `json:"remixed_from_video_id,omitempty"`
 	Progress    *int64           `json:"progress,omitempty"`
 	Seconds     string           `json:"seconds,omitempty"`
 	Size        string           `json:"size,omitempty"`
@@ -47,12 +52,13 @@ type videosResponseWire struct {
 }
 
 type videosErrorWire struct {
+	Code    string `json:"code,omitempty"`
 	Message string `json:"message"`
 }
 
-func (VideosCodec) DecodeRequest(body []byte, _ llmprotocol.Policy) (llmprotocol.Request, llmprotocol.Envelope, llmprotocol.Diagnostics, error) {
-	var wire videosRequestWire
-	if err := json.Unmarshal(body, &wire); err != nil {
+func (VideosCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (llmprotocol.Request, llmprotocol.Envelope, llmprotocol.Diagnostics, error) {
+	wire, err := decodeVideosCreateWire(body)
+	if err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, invalidVideoRequest(err)
 	}
 	if wire.Model == "" {
@@ -73,18 +79,75 @@ func (VideosCodec) DecodeRequest(body []byte, _ llmprotocol.Policy) (llmprotocol
 			Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: wire.Prompt}},
 		}}
 	}
-	return request, llmprotocol.Envelope{}, nil, nil
+	// The create body goes upstream as the client wrote it: the SDK sends a
+	// form, not JSON, and a provider's own members must survive. A plugin that
+	// rewrites the request bumps its generation, which stops the replay.
+	return request, llmprotocol.Envelope{
+		Format: llmprotocol.OpenAIVideosV1, Generation: 1, Request: append([]byte(nil), body...),
+	}, nil, nil
 }
 
-func (VideosCodec) EncodeRequest(request llmprotocol.Request, _ llmprotocol.Envelope, _ llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
+// decodeVideosCreateWire reads a create body in either shape the OpenAI
+// contract allows: JSON, or the multipart form the SDKs send.
+func decodeVideosCreateWire(body []byte) (videosRequestWire, error) {
+	if !videosMultipartBody(body) {
+		var wire videosRequestWire
+		if err := json.Unmarshal(body, &wire); err != nil {
+			return videosRequestWire{}, err
+		}
+		return wire, nil
+	}
+	boundary, err := videosMultipartBoundary(body)
+	if err != nil {
+		return videosRequestWire{}, err
+	}
+	form, err := multipart.NewReader(bytes.NewReader(body), boundary).ReadForm(int64(len(body)))
+	if err != nil {
+		return videosRequestWire{}, err
+	}
+	defer form.RemoveAll()
+	field := func(name string) string {
+		if values := form.Value[name]; len(values) > 0 {
+			return values[0]
+		}
+		return ""
+	}
+	return videosRequestWire{
+		Model: field("model"), Prompt: field("prompt"), Seconds: field("seconds"),
+		Size: field("size"),
+	}, nil
+}
+
+func videosMultipartBody(body []byte) bool {
+	trimmed := bytes.TrimLeft(body, " \t\r\n")
+	return bytes.HasPrefix(trimmed, []byte("--"))
+}
+
+// videosMultipartBoundary reads the delimiter from the body's own first line,
+// so the decoder needs no request header to read the form.
+func videosMultipartBoundary(body []byte) (string, error) {
+	line, _, _ := bytes.Cut(bytes.TrimLeft(body, " \t\r\n"), []byte("\n"))
+	boundary := strings.TrimSpace(string(line))
+	boundary, ok := strings.CutPrefix(boundary, "--")
+	if !ok || boundary == "" || strings.HasSuffix(boundary, "--") {
+		return "", fmt.Errorf("videos create body is not a multipart form")
+	}
+	return boundary, nil
+}
+
+func (VideosCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
 	options := request.VideoGeneration
 	if options == nil {
 		return nil, nil, unsupportedDownstreamTranslation(fmt.Errorf("videos wire requires a video-generation request"))
 	}
+	if envelope.CanReplay(llmprotocol.OpenAIVideosV1, request.Generation, policy, false) {
+		return append([]byte(nil), envelope.Request...), nil, nil
+	}
 	prompt := options.Prompt
-	if text, ok := lastUserRequestText(request); ok && text != "" {
+	if text, ok := lastUserMessageText(request); ok {
 		// The routing projection of the prompt is authoritative: a plugin that
-		// rewrites the user turn must reach the backend, not the original.
+		// rewrites the user turn must reach the backend, not the original, and
+		// an emptied turn is a rewrite too.
 		prompt = text
 	}
 	wire := videosRequestWire{
@@ -114,12 +177,17 @@ func (VideosCodec) DecodeResponse(body []byte, _ llmprotocol.Policy) (llmprotoco
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, invalidUpstreamResponse(fmt.Errorf("videos response status %q is invalid", wire.Status))
 	}
 	video := &llmprotocol.GeneratedVideo{
-		ID: wire.ID, Status: status, Progress: wire.Progress, Seconds: wire.Seconds, Size: wire.Size,
+		ID: wire.ID, Model: wire.Model, Prompt: wire.Prompt, RemixedFromVideoID: wire.RemixedFrom,
+		Status: status, Progress: wire.Progress, Seconds: wire.Seconds, Size: wire.Size,
 		CreatedAt: videosTime(wire.CreatedAt), CompletedAt: videosTime(wire.CompletedAt), ExpiresAt: videosTime(wire.ExpiresAt),
 		Deleted: wire.Deleted,
 	}
 	if wire.Error != nil {
-		video.Err = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "video_generation_failed", wire.Error.Message, nil)
+		code := wire.Error.Code
+		if code == "" {
+			code = "video_generation_failed"
+		}
+		video.Err = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, code, wire.Error.Message, nil)
 	}
 	response := llmprotocol.Response{
 		Generation: 1,
@@ -158,13 +226,16 @@ func (VideosCodec) EncodeResponse(response llmprotocol.Response, _ llmprotocol.E
 	}
 	// A delete answers with the removed id and nothing else; a job object keeps
 	// its lifecycle fields.
-	wire := videosResponseWire{ID: video.ID, Object: "video", Deleted: video.Deleted}
+	wire := videosResponseWire{
+		ID: video.ID, Object: "video", Deleted: video.Deleted,
+		Model: video.Model, Prompt: video.Prompt, RemixedFrom: video.RemixedFromVideoID,
+	}
 	if !video.Deleted {
 		wire.Status = string(video.Status)
 		wire.Progress, wire.Seconds, wire.Size = video.Progress, video.Seconds, video.Size
 		wire.CreatedAt, wire.CompletedAt, wire.ExpiresAt = videosUnix(video.CreatedAt), videosUnix(video.CompletedAt), videosUnix(video.ExpiresAt)
 		if video.Err != nil {
-			wire.Error = &videosErrorWire{Message: video.Err.Message}
+			wire.Error = &videosErrorWire{Code: video.Err.Code, Message: video.Err.Message}
 		}
 	} else {
 		wire.Object = "video.deleted"
@@ -176,49 +247,43 @@ func (VideosCodec) EncodeResponse(response llmprotocol.Response, _ llmprotocol.E
 	return body, nil, nil
 }
 
-func (VideosCodec) DecodeTransportError(body []byte, _ llmprotocol.Policy) (llmprotocol.TransportError, llmprotocol.Diagnostics, error) {
+// Transport errors keep the OpenAI framing: their type names the failure, so a
+// client still retries a rate limit and never treats a server error as a bad
+// request.
+func (VideosCodec) DecodeTransportError(body []byte, policy llmprotocol.Policy) (llmprotocol.TransportError, llmprotocol.Diagnostics, error) {
+	transportError, diagnostics, err := decodeOpenAITransportError(body, policy, llmprotocol.OpenAIVideosV1)
+	if err == nil {
+		return transportError, diagnostics, nil
+	}
+	// A provider may frame the failure without the type the OpenAI decoder
+	// requires; its message and code still beat a generic error.
+	return lenientVideosTransportError(body, err)
+}
+
+// lenientVideosTransportError keeps a provider's own message and code from a
+// body the strict decoder refused.
+func lenientVideosTransportError(body []byte, strictErr error) (llmprotocol.TransportError, llmprotocol.Diagnostics, error) {
 	var wire struct {
 		Error *struct {
 			Message string          `json:"message"`
 			Code    openAIErrorCode `json:"code"`
 		} `json:"error"`
 	}
-	if len(bytes.TrimSpace(body)) > 0 {
-		if err := json.Unmarshal(body, &wire); err != nil {
-			return llmprotocol.TransportError{}, nil, invalidUpstreamResponse(err)
-		}
+	if len(bytes.TrimSpace(body)) == 0 || json.Unmarshal(body, &wire) != nil || wire.Error == nil ||
+		wire.Error.Message == "" {
+		return llmprotocol.TransportError{}, nil, strictErr
 	}
-	message := "video service returned an error"
-	code := "invalid_upstream_error"
-	if wire.Error != nil {
-		if wire.Error.Message != "" {
-			message = wire.Error.Message
-		}
-		if wire.Error.Code != "" {
-			code = string(wire.Error.Code)
-		}
+	code := string(wire.Error.Code)
+	if code == "" {
+		code = "invalid_upstream_error"
 	}
-	return llmprotocol.TransportError{Error: llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, code, message, nil)}, nil, nil
+	return llmprotocol.TransportError{Error: llmprotocol.NewError(
+		llmprotocol.ErrorUpstreamUnavailable, code, wire.Error.Message, nil,
+	)}, nil, nil
 }
 
 func (VideosCodec) EncodeTransportError(err llmprotocol.TransportError) []byte {
-	message := "model service returned an invalid error response"
-	code := "invalid_upstream_error"
-	if err.Error != nil {
-		if err.Error.Message != "" {
-			message = err.Error.Message
-		}
-		if err.Error.Code != "" {
-			code = err.Error.Code
-		}
-	}
-	body, marshalErr := json.Marshal(map[string]any{
-		"error": map[string]any{"message": message, "type": "invalid_request_error", "code": code},
-	})
-	if marshalErr != nil {
-		return []byte(`{"error":{"message":"model service returned an invalid error response","type":"invalid_request_error","code":"invalid_upstream_error"}}`)
-	}
-	return body
+	return encodeOpenAITransportError(err)
 }
 
 func (VideosCodec) NewDecoder(_ llmprotocol.StreamContext, _ llmprotocol.Policy) llmprotocol.StreamDecoder {
@@ -248,6 +313,26 @@ func (videosStreamUnsupportedEncoder) Push(llmprotocol.Event) ([][]byte, llmprot
 
 func (videosStreamUnsupportedEncoder) Finalize(error) ([][]byte, llmprotocol.Diagnostics, error) {
 	return nil, nil, fmt.Errorf("videos wire does not support streaming")
+}
+
+// lastUserMessageText returns the last user message's text and whether such a
+// message exists. An emptied user turn answers ("", true): the turn is the
+// routing projection, and a plugin that removed its text removed the prompt.
+func lastUserMessageText(request llmprotocol.Request) (string, bool) {
+	for index := len(request.Messages) - 1; index >= 0; index-- {
+		message := request.Messages[index]
+		if message.Role != llmprotocol.RoleUser {
+			continue
+		}
+		var parts []string
+		for _, content := range message.Content {
+			if content.Kind == llmprotocol.ContentText {
+				parts = append(parts, content.Text)
+			}
+		}
+		return strings.Join(parts, " "), true
+	}
+	return "", false
 }
 
 func invalidVideoRequest(cause error) error {
