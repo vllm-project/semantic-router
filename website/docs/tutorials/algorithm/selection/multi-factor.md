@@ -11,7 +11,7 @@ weighted or lexicographic objective.
 | Quality | Versioned Overall, capability, or operator index | Higher is better |
 | Latency | TTFT or TPOT observed on successful responses, at the selected percentile | Lower is better |
 | Cost | Input/output pricing applied to this request's token budget | Lower is better |
-| Load | Current in-flight requests in this Router process | Lower is better |
+| Load | Current in-flight requests in this Router process, or an explicit fleet metrics adapter | Lower is better |
 
 Quality is resolved for the candidate's exact reasoning effort. A score from a
 different effort is never borrowed. Coverage is not part of the objective; when
@@ -73,6 +73,135 @@ algorithm:
 
 Weights are normalized to sum to one. If every configured weight is zero, the
 selector recovers to equal weights.
+
+### Backend fleet metrics
+
+When several Semantic Router processes or other clients share a backend fleet,
+local in-flight counts do not describe the whole load. Opt into a runtime
+metrics source on the decision:
+
+```yaml
+algorithm:
+  type: multi_factor
+  multi_factor:
+    runtime_metrics:
+      type: vllm_router
+      endpoint: http://127.0.0.1:8000
+      # bearer_token_env: VLLM_ROUTER_API_KEY
+      # model_ids: {economy: Qwen2.5-7B-Instruct}
+      timeout_millis: 250
+      refresh_millis: 1000
+      on_error: fail
+    weights:
+      quality: 0.4
+      latency: 0.2
+      cost: 0.2
+      load: 0.2
+```
+
+The `vllm_router` adapter reads `GET /workers` once per refresh interval and
+shares the observation between concurrent decisions using the same source.
+It matches the exact served `model_id` to a candidate's model name. Set
+`model_ids` when SR uses aliases, mapping each alias to its served ID. Configure
+the provider bindings to send each selected model to that same vllm-router;
+vllm-router continues to choose its replica and apply its native policies.
+No prompts are sent to the metrics endpoint.
+
+The load factor uses in-flight requests on healthy regular replicas divided by
+their replica count. `slo.max_inflight` uses the fleet total, including active
+requests on unhealthy regular replicas, without replica normalization.
+Between refreshes, each count also respects SR's current local in-flight count
+as a lower bound: the selector takes the maximum, not the sum, of the two
+overlapping observations. This retains immediate feedback for new local
+requests without counting the same requests twice. It is not an exact union of
+all clients' requests; the next fleet refresh updates the external observation.
+Models absent from a successful observation, or with no healthy regular
+replica, are excluded even when `on_no_candidates` permits a fallback. Those
+models also remain excluded from subsequent candidate adaptation. Prefill and
+decode workers are not independent regular replicas and are ignored; this
+adapter currently supports regular-worker pools only. `/workers` health does
+not expose circuit-breaker availability, engine queue length, KV occupancy or
+token throughput, so these must not be inferred from this observation.
+
+Quality still comes from the configured evidence index, cost from the model's
+currency-denominated input/output prices, and TTFT/TPOT from SR's successful
+response observations. The worker's `cost` field is a relative placement
+factor, not a currency price. Router-wide latency histograms are not assigned
+to individual models. The adapter never substitutes these unrelated values.
+
+`on_error: fail` is the default when transport, authentication, decoding or
+freshness checks fail. `on_error: local` explicitly permits the original SR
+signal sources during an outage. It does not restore models excluded by a
+successful health observation. A failed refresh never renews old health data;
+an observation expires `refresh_millis` after the HTTP request started.
+Selection reasoning records `runtime_metrics=external` or
+`runtime_metrics=local:unavailable`. Omit `runtime_metrics` for the original
+behavior. Timeouts and refresh intervals default to 250 ms and 1000 ms.
+
+Optional model-scoped scheduler owners provide **analysis evidence**:
+
+```yaml
+runtime_metrics:
+  type: vllm_router
+  endpoint: http://router-gateway:8000
+  timeout_millis: 250
+  refresh_millis: 1000
+  scheduling_endpoints:
+    Qwen2.5-7B-Instruct: http://economy-scheduler:8100
+    Qwen2.5-32B-Instruct: http://reasoning-scheduler:8200
+```
+
+Each owner must own Program scheduling for its declared served model pool.
+Owners are not inferred from worker URLs or arbitrary rank names. A multi-model
+IGW can serve `/workers` while `/scheduling/diagnostics` returns 404; that means
+`unsupported` for this capability, not zero KV pressure. Up to 16 distinct
+owners are allowed, with a refresh interval at least twice the HTTP timeout.
+Independent endpoints are fetched concurrently with the existing credential,
+redirect and response-size limits. Optional scheduler failures do not discard
+valid worker observations.
+
+The normalized snapshot retains per-rank KV usage, token capacity/estimated
+headroom and accounting source, backend and router queues, acting/reasoning
+states, cache reuse/context-growth windows, timing/throughput windows, and
+existing Program forecasts. Backend observation age/freshness, window support
+and completeness, and forecast support/maturity remain attached. Missing
+measurements stay absent. DP rank capacities are not summed as replicas;
+window means are not TTFT/TPOT percentiles; existing Programs' forecasts are
+not forecasts for a new request. Program/session/request identities are omitted
+from these analysis projections.
+
+Four opt-in weights score the adapter's capacity evidence. They default to 0,
+so omitting them keeps the original ranking:
+
+```yaml
+weights:
+  load: 0.4
+  kv_pressure: 0.3   # highest fresh-rank KV usage; squared, so near-full dominates
+  headroom: 0.2      # tightest fresh-rank estimated token headroom (higher is better)
+  queue: 0.1         # deepest fresh-rank router plus backend queue
+  cache_affinity: 0  # pool-wide cached-prompt mean; not request-specific affinity
+```
+
+The adapter reduces ranks to the worst fresh rank and never sums them. A rank
+whose backend observation is stale contributes nothing, and a missing value is
+unavailable rather than zero. A pressure factor scores only when every
+surviving candidate has that observation, so an unobserved model cannot win by
+lacking a measurement. `cache_affinity` needs at least three rolling samples per
+rank and describes the pool, not the incoming request.
+
+Program forecasts, rolling latency means and per-Program state stay
+**analysis-only**: they describe existing Programs, not the new request, so
+selection does not rank models by them. `bench/runtime_metrics` collects them
+for controlled experiments. Collecting a field does not establish a
+performance improvement; each factor needs its own ablation.
+
+The selector depends on the `runtimemetrics.Source` interface and its normalized
+`Model` and `Pressure`. Backend JSON decoding, authentication, freshness and
+caching live in the adapter package (`runtimemetrics/vllmrouter`), which
+registers itself under `runtime_metrics.type`. Adding another backend means
+adding another adapter package, not changing the scoring policy. Metrics
+describe an observation, not a reservation: concurrent selectors can make the
+same choice, and replica admission remains the backend router's responsibility.
 
 ### Accuracy-first
 
