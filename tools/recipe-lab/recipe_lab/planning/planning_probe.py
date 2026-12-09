@@ -23,13 +23,17 @@ def actual_count(roles, feature):
     return len(roles) - max(0, developers - 1)
 
 
-def required_counts(lower, upper, feature):
+def required_counts(lower, upper, feature, changed=None):
     minimum = 1 if feature == "all_messages" else 0
     counts = set()
     if lower > minimum:
         counts.update((lower - 1, lower))
     if upper is not None and upper >= minimum:
         counts.update((upper, upper + 1))
+    if changed is not None:
+        # A retained edge proves the old window still agrees; the first newly
+        # included count proves the expansion actually switches the route.
+        counts.update((changed["lower"] - 1, changed["lower"]))
     check(counts, "a public boundary must be observable")
     return counts
 
@@ -52,6 +56,7 @@ def assess_probe(
     feature = predicate["feature"]
     semantic = feature == "semantic_depth"
     boundary = set()
+    parent_bounds = None
     if not semantic:
         lower, upper = predicate["lower"], predicate["upper"]
         check(
@@ -61,7 +66,14 @@ def assess_probe(
             and (upper is None or (type(upper) is int and lower <= upper)),
             "expected a count predicate with integral bounds",
         )
-        boundary = required_counts(lower, upper, feature)
+        boundary = required_counts(lower, upper, feature, predicate.get("changed"))
+        if predicate.get("parent_lower") is not None:
+            parent_bounds = (
+                predicate["parent_lower"],
+                predicate.get("parent_upper"),
+            )
+    parent_sha = predicate.get("parent_sha")
+    check(fingerprint(parent_sha), "expected parent configuration SHA-256")
     raw = Path(path).read_bytes()
     receipt = json.loads(raw, object_pairs_hook=unique_fields)
     check(isinstance(receipt, dict), "expected a public probe receipt object")
@@ -90,8 +102,7 @@ def assess_probe(
         expect("receipt", receipt, "backend_mode", kind)
     expect("receipt", receipt, "passed", True)
     expect("receipt", receipt, "source_sha", candidate_sha)
-    if semantic:
-        expect("receipt", receipt, "parent_source_sha", predicate["parent_sha"])
+    expect("receipt", receipt, "parent_source_sha", parent_sha)
     expect("receipt", receipt, "public_model", public_model)
     if not fingerprint(receipt.get("projected_sha")):
         issue(
@@ -157,6 +168,21 @@ def assess_probe(
                     )
                 elif row[field]:
                     issue(case, field, "refused request reports a backend")
+            parent = row.get("parent")
+            if not isinstance(parent, dict):
+                issue(
+                    case,
+                    "parent",
+                    "missing paired parent refusal for the same request",
+                    "incomplete",
+                )
+            else:
+                expect(case, parent, "request_sha256", sha)
+                expect(case, parent, "http", rejection[0])
+                expect(case, parent, "code", rejection[1])
+                for field in ("selected", "returned"):
+                    if parent.get(field):
+                        issue(case, field, "parent refusal reports a backend")
             continue
 
         if semantic:
@@ -216,6 +242,38 @@ def assess_probe(
             issue(case, "decision", "missing selected decision", "incomplete")
         if case in ("tool-call", "tool-result"):
             expect(case, row, "tool_ok", True)
+        expect(case, row, "done", True)
+        parent = row.get("parent")
+        if not isinstance(parent, dict):
+            issue(
+                case,
+                "parent",
+                "missing completed parent observation for the same request",
+                "incomplete",
+            )
+            continue
+        expect(case, parent, "request_sha256", sha)
+        expect(case, parent, "http", 200)
+        expect(case, parent, "done", True)
+        parent_inside = parent_bounds is not None and (
+            count >= parent_bounds[0]
+            and (parent_bounds[1] is None or count <= parent_bounds[1])
+        )
+        parent_model = fast if parent_inside else strong
+        expect(case, parent, "selected", parent_model)
+        if parent.get("returned") not in (
+            parent_model,
+            backend_aliases.get(parent_model, parent_model),
+        ) or not parent.get("returned"):
+            issue(
+                case,
+                "returned",
+                "missing or different parent backend",
+                "incomplete" if not parent.get("returned") else "failed",
+            )
+        parent_lane = fast_lane if parent_inside else predicate.get("fallback_decision")
+        if parent_lane:
+            expect(case, parent, "decision", parent_lane)
 
     for n in sorted(boundary - tested):
         issue(f"count-{n}", "roles", "missing distinct boundary request", "incomplete")
@@ -292,4 +350,160 @@ def assess_probe(
         "tool_roundtrip_verified": all(case in by_case for case in tool_cases)
         and not issues,
         "scope": "Consistency of recorded requests and responses in the supplied operator receipt.",
+    }
+
+
+def assess_comparison(path, *, candidate_sha, predicate, public_model, backend_aliases):
+    """Check a paired gateway receipt for a candidate without a count predicate."""
+    check(fingerprint(candidate_sha), "expected candidate SHA-256")
+    check(
+        fingerprint(predicate.get("parent_sha")),
+        "expected parent configuration SHA-256",
+    )
+    scope = predicate.get("predicate_scope")
+    check(
+        scope in ("first_tool_guard", "changed_window_only"),
+        "unsupported gateway comparison scope",
+    )
+    raw = Path(path).read_bytes()
+    receipt = json.loads(raw, object_pairs_hook=unique_fields)
+    check(isinstance(receipt, dict), "expected a public probe receipt object")
+    issues = []
+
+    def issue(case, field, reason, severity="failed"):
+        issues.append(
+            {"case": case, "field": field, "reason": reason, "severity": severity}
+        )
+
+    def expect(case, row, field, value):
+        if field not in row or row[field] is None:
+            issue(case, field, "missing evidence", "incomplete")
+        elif type(row[field]) is not type(value) or row[field] != value:
+            issue(case, field, f"expected {value!r}, received {row[field]!r}")
+
+    kind = receipt.get("kind")
+    if kind not in ("real", "fixture"):
+        issue(
+            "receipt",
+            "kind",
+            "expected a real or fixture mode",
+            "failed" if kind else "incomplete",
+        )
+    else:
+        expect("receipt", receipt, "backend_mode", kind)
+    expect("receipt", receipt, "passed", True)
+    expect("receipt", receipt, "source_sha", candidate_sha)
+    expect("receipt", receipt, "parent_source_sha", predicate["parent_sha"])
+    expect("receipt", receipt, "public_model", public_model)
+    if not fingerprint(receipt.get("projected_sha")):
+        issue(
+            "receipt",
+            "projected_sha",
+            "missing or malformed deployed projection hash",
+            "incomplete",
+        )
+    items = receipt.get("probes")
+    if not isinstance(items, list) or not items:
+        issue("receipt", "probes", "no per-request observations", "incomplete")
+        items = []
+    body_hashes = set()
+    retained = changed = 0
+    edit = predicate.get("edit") or {}
+    interval = predicate.get("affected_interval") or {}
+    for row in items:
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get("case"), str)
+            or not row["case"]
+        ):
+            issue("receipt", "case", "missing probe name", "incomplete")
+            continue
+        case = row["case"]
+        sha = row.get("request_sha256")
+        if not fingerprint(sha):
+            issue(
+                case,
+                "request_sha256",
+                "missing or malformed request identity",
+                "incomplete",
+            )
+        elif sha in body_hashes:
+            issue(case, "request_sha256", "same wire request counted more than once")
+        else:
+            body_hashes.add(sha)
+        if "public_model" in row:
+            expect(case, row, "public_model", public_model)
+        parent = row.get("parent")
+        if not isinstance(parent, dict):
+            issue(
+                case,
+                "parent",
+                "missing paired parent observation for the same request",
+                "incomplete",
+            )
+            continue
+        expect(case, parent, "request_sha256", sha)
+        for side in (row, parent):
+            expect(case, side, "http", 200)
+            expect(case, side, "done", True)
+            model = side.get("selected")
+            if not model:
+                issue(case, "selected", "missing selected backend", "incomplete")
+                continue
+            if side.get("returned") not in (
+                model,
+                backend_aliases.get(model, model),
+            ) or not side.get("returned"):
+                issue(
+                    case,
+                    "returned",
+                    "missing or different returned backend",
+                    "incomplete" if not side.get("returned") else "failed",
+                )
+        if scope == "first_tool_guard":
+            if not edit.get("before_model") or not edit.get("after_model"):
+                issue(case, "edit", "missing declared first-tool change", "incomplete")
+            elif (
+                parent.get("selected") == edit["before_model"]
+                and row.get("selected") == edit["after_model"]
+            ):
+                changed += 1
+        else:
+            count = actual_count(row.get("roles"), "tool_results")
+            if count is None:
+                issue(
+                    case, "roles", "missing or unsupported role sequence", "incomplete"
+                )
+                continue
+            if interval.get("lower", 1) <= count <= interval.get("upper", 0):
+                retained += 1
+                if row.get("selected") != parent.get("selected"):
+                    changed += 1
+    if scope == "changed_window_only" and not retained:
+        issue(
+            "receipt",
+            "roles",
+            "missing request inside the changed window",
+            "incomplete",
+        )
+    if not changed:
+        issue(
+            "receipt",
+            "selected",
+            "the paired receipt never observed the intended route change",
+        )
+    status = f"{kind}_pass"
+    if issues:
+        status = (
+            "failed" if any(i["severity"] == "failed" for i in issues) else "incomplete"
+        )
+    return {
+        "status": status,
+        "issues": issues,
+        "receipt_sha256": digest(raw),
+        "source_sha": receipt.get("source_sha"),
+        "projected_sha": receipt.get("projected_sha"),
+        "kind": kind,
+        "public_model": public_model,
+        "scope": "Paired parent and candidate observations for the same boundary requests.",
     }
