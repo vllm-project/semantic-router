@@ -80,9 +80,10 @@ func (c *cluster) observeLocked(ep *endpoint, code int) {
 }
 
 // ejectLocked takes an endpoint out of rotation unless that would exceed the
-// cluster's maximum ejection percentage. As in Envoy, at least one endpoint is
-// always ejected regardless of the percentage: otherwise a low cap on a small
-// cluster would silently disable outlier detection entirely.
+// cluster's maximum ejection percentage. The first endpoint is always ejected:
+// otherwise a low cap on a small cluster would silently disable outlier
+// detection entirely. Envoy 1.35 does this only when always_eject_one_host is
+// enabled (default false); the standalone gateway always does.
 func (c *cluster) ejectLocked(ep *endpoint, reason string) {
 	spec := c.outlier.spec
 	ejected := 0
