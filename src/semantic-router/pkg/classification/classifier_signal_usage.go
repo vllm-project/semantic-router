@@ -37,8 +37,9 @@ func (c *Classifier) getUsedSignalsForDecisions(decisions []config.Decision) map
 }
 
 // ReadsToolResults reports whether a request-stage rule this profile's
-// decisions use reads the request's tool results: a systemone rule, or a
-// jailbreak or pii rule, with input.tool_results.
+// decisions use routes by the request's tool results: a systemone rule with
+// input.tool_results, or a keyword or application rule with
+// input.tool_results that is not one of its ToolResultGuards.
 func (c *Classifier) ReadsToolResults() bool {
 	used := c.getUsedSignals()
 	for _, rule := range c.Config.SystemOneRules {
@@ -47,13 +48,89 @@ func (c *Classifier) ReadsToolResults() bool {
 			return true
 		}
 	}
+	guards := c.toolResultGuards(used)
+	routes := func(signalType, name string) bool {
+		return signalRuleUsed(used, signalType, name) && !signalRuleUsed(guards, signalType, name)
+	}
+	for _, rule := range c.Config.KeywordRules {
+		if rule.Input.ToolResults && routes(config.SignalTypeKeyword, rule.Name) {
+			return true
+		}
+	}
 	for _, rule := range c.Config.ApplicationRules() {
 		if rule.Rule.EffectiveStage() == config.SystemOneStageRequest && rule.Rule.Input.ToolResults &&
-			signalRuleUsed(used, rule.Type, rule.Rule.Name) {
+			routes(rule.Type, rule.Rule.Name) {
 			return true
 		}
 	}
 	return false
+}
+
+// ToolResultGuards are the used keyword, jailbreak and pii rules with
+// input.tool_results whose decisions read only whether they match, by
+// "type:name". A rule a condition reads by value or label, or a projection
+// reads, routes by its answer and is not among them.
+func (c *Classifier) ToolResultGuards() map[string]bool {
+	return c.toolResultGuards(c.getUsedSignals())
+}
+
+// toolResultGuards are the ToolResultGuards among used, the signals the
+// profile's decisions use.
+func (c *Classifier) toolResultGuards(used map[string]bool) map[string]bool {
+	byValue := c.signalsReadByValue()
+	guards := make(map[string]bool)
+	add := func(signalType, name string) {
+		if signalRuleUsed(used, signalType, name) && !signalRuleUsed(byValue, signalType, name) {
+			guards[strings.ToLower(signalConfidenceKey(signalType, name))] = true
+		}
+	}
+	for _, rule := range c.Config.KeywordRules {
+		if rule.Input.ToolResults {
+			add(config.SignalTypeKeyword, rule.Name)
+		}
+	}
+	for _, rule := range c.Config.ApplicationRules() {
+		if (rule.Type == config.SignalTypeJailbreak || rule.Type == config.SignalTypePII) &&
+			rule.Rule.EffectiveStage() == config.SystemOneStageRequest && rule.Rule.Input.ToolResults {
+			add(rule.Type, rule.Rule.Name)
+		}
+	}
+	return guards
+}
+
+// signalsReadByValue are the signals, by "type:name", that a condition reads
+// by a predicate or a label, or that a projection score reads.
+func (c *Classifier) signalsReadByValue() map[string]bool {
+	read := make(map[string]bool)
+	var visit func(node config.RuleNode)
+	visit = func(node config.RuleNode) {
+		if node.IsLeaf() {
+			if node.Predicate != nil || node.Label != "" {
+				read[strings.ToLower(strings.TrimSpace(node.Type)+":"+strings.TrimSpace(node.Name))] = true
+			}
+			return
+		}
+		for _, child := range node.Conditions {
+			visit(child)
+		}
+	}
+	decisions := c.Config.AllRoutingDecisions()
+	for i := range decisions {
+		visit(decisions[i].Rules)
+		for _, condition := range c.Config.ResponseGuardRequestConditions(decisions[i].Plugins) {
+			visit(condition)
+		}
+	}
+	for _, condition := range c.Config.ResponseGuardRequestConditions(c.Config.DefaultPlugins) {
+		visit(condition)
+	}
+	for _, score := range c.Config.Projections.Scores {
+		for _, input := range score.Inputs {
+			rule, _, _ := strings.Cut(input.Name, ":")
+			read[strings.ToLower(strings.TrimSpace(input.Type)+":"+rule)] = true
+		}
+	}
+	return read
 }
 
 // collectSignalKeys adds signal keys for a slice of items using a name-extraction function.

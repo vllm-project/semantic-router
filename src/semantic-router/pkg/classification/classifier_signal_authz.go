@@ -31,6 +31,8 @@ type SignalEvaluationInput struct {
 	SkipCompressionSignals   map[string]bool
 	ConversationFacts        ConversationFacts
 	RequestFacts             RequestFacts
+	// rules, when set, are the only rules evaluated, by "type:name".
+	rules map[string]bool
 }
 
 // EvaluateAllSignalsWithHeaders evaluates the selected recipe's signals,
@@ -43,6 +45,14 @@ func (c *Classifier) EvaluateAllSignalsWithHeaders(input SignalEvaluationInput) 
 		return nil, err
 	}
 	return c.applyProjections(c.applySignalGroups(results)), nil
+}
+
+// EvaluateToolResultGuards evaluates guards, the profile's ToolResultGuards,
+// alone, on what input gives them, without authz, partitions or projections:
+// a tool turn that holds its decision checks its tool results with them.
+func (c *Classifier) EvaluateToolResultGuards(input SignalEvaluationInput, guards map[string]bool) *SignalResults {
+	input.rules = guards
+	return c.evaluateBaseSignals(input, nil, false)
 }
 
 // CheckAuthzFromHeaders evaluates the profile's authz role bindings alone.

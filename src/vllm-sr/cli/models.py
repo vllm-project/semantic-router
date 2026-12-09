@@ -1761,7 +1761,7 @@ class RouterLearningProtectionConfig(BaseModel):
     tuning: Optional[RouterLearningProtectionTuningConfig] = None
     release: Optional[RouterLearningProtectionReleaseConfig] = None
     # A tool-loop continuation reuses its instruction's decision and model
-    # without evaluating signals.
+    # without evaluating routing signals; tool-result guards still run.
     hold_decision_on_tool_turns: Optional[StrictBool] = None
 
 

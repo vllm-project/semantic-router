@@ -907,7 +907,11 @@
       "default/pii.pii_deny_all": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
     }
   },
-  "e2e/profiles/progress-gate/values.yaml": {},
+  "e2e/profiles/progress-gate/values.yaml": {
+    "signals": {
+      "agent-guard/jailbreak.injected": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
+    }
+  },
   "e2e/profiles/provider-protocols/values.yaml": {},
   "e2e/profiles/rag-hybrid-search/values.yaml": {},
   "e2e/profiles/remote-embedding/values.yaml": {
