@@ -63,7 +63,8 @@ type ModelDeployment struct {
 	// listing or a probe, carries none. Remote providers only.
 	ForwardRequestHeaders []string `yaml:"forward_request_headers,omitempty" json:"forward_request_headers,omitempty"`
 	// TimeoutMs bounds one attempt of a call to an attached or remote
-	// deployment; a decision question or selector's own timeout_ms wins.
+	// deployment, and each decision failover attempt on a worker the Router
+	// starts; a decision question or selector's own timeout_ms wins.
 	TimeoutMs int `yaml:"timeout_ms,omitempty" json:"timeout_ms,omitempty"`
 	// MaxRetries is the number of transport retries after a first attempt,
 	// within the caller's deadline.

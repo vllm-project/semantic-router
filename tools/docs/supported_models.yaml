@@ -184,6 +184,13 @@ models:
       The Vela 3.1 release of vela3-fast: the same router questions and spans
       with new weights, and described yes/no questions such as "can wait" or
       "needs immediate action". Opt-in; it has no calibrated thresholds yet.
+  vllm-sr/vela3-fast-vision:
+    page: vela3-fast-vision
+    summary: >-
+      A CPU-friendly encoder that reads images: it answers choice and noul
+      questions about a state and up to three images. It answers no span or
+      score questions, and needs PyTorch 2.12 or newer.
+    records: [vela3v-parity.md, vela3v-preprocessing.md]
   vllm-sr/vela3-lite:
     page: vela3-lite
     summary: >-
