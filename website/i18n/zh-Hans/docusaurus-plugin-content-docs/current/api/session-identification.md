@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "7f1b814c97035e96a3780a3b8780ea5d3b6a6b24"
+  source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
   source_file: "docs/api/session-identification.md"
   outdated: false
 ---
@@ -23,13 +23,32 @@ x-conversation-id: conversation-3
 
 在整个 session 内保持 `x-session-id` 稳定，并在其中每个 conversation 内保持 `x-conversation-id` 稳定。`scope: session` 只读取 session 请求头。若自定义了请求头名称，请使用配置中的名称。
 
-在 `scope: conversation` 下，带有 session 请求头但没有 conversation 请求头的请求仍按 conversation 保持模型。Router 按对话的开头为其命名，使用的是[Chat 与 Messages API 优先级](#chat-and-messages-api-priority)中描述的指纹。agent 的主线程与其旁路调用（例如生成标题的请求）会保持各自的模型。如果 harness 自己跟踪对话，请发送 `x-conversation-id`：它会取代指纹，并且在对话开头发生变化（例如压缩上下文）后仍保持不变。Replay 会把通过指纹识别的对话的身份来源记录为 `message_hash`。
+在 `scope: conversation` 下，带有 session 请求头但没有 conversation 请求头的请求仍按 conversation 保持模型。Router 按对话的开头为其命名，使用的是[Chat 与 Messages API 优先级](#chat-and-messages-api-priority)中描述的指纹。agent 的主线程与其旁路调用（例如生成标题的请求）会保持各自的模型。如果 harness 自己跟踪对话，请发送 `x-conversation-id`：它会取代指纹，并且在对话开头发生变化（例如压缩上下文）后仍保持不变。Replay 会把通过指纹识别的对话的身份来源记录为 `message_hash`。Codex 会为它的对话命名：它的 `thread-id` 以同样的方式取代指纹。在 `/v1/responses` 上，只有携带完整对话的请求才会在没有该请求头的情况下为对话命名：没有 `previous_response_id`，并且带有 `store: false`（Codex 就是这样发送的）或未设置 `store`。带有 `store: true` 的请求则沿用其已存储响应的谱系。
 
 没有 session 请求头时，请求仍会正常路由，但保护不会保持模型。
 
-Replay 在具有显式身份时使用相同配置的会话和对话请求头名称。记录对话 ID 不会改变保护范围，也不会在 session 范围下重置模型归属。
+把工作委派给子代理的 agent harness 还可以为每个 agent 命名。保护随后会在会话内把每个具名 agent 保持在它自己的模型上，没有 agent 的请求保留会话或对话的键。agent 从来不是必需的。Router 支持的 harness 无需配置任何身份请求头，因为保护会读取它们发送的内容：
 
-Responses API 将显式对话成员关系与响应链路分开。请求中的 `conversation` 值标识成员关系；`previous_response_id` 读取保留历史并提供内部链路跟踪键，不会加入或创建对话。两者都不存在时，Router 生成内部跟踪身份。这些遥测身份不能替代路由学习保护所要求的配置身份请求头。
+| Harness | Session | Agent |
+| --- | --- | --- |
+| Claude Code | `x-claude-code-session-id`，`session_id_headers` 的默认值之一 | `x-claude-code-agent-id`，只在子代理请求上发送 |
+| Codex CLI | `session-id` | `thread-id`；在根线程上它等于 `session-id` |
+| OpenCode | `x-session-id`，`session_id_headers` 的默认值之一；在子代理的调用上为 `x-parent-session-id` | 在子代理的调用上，为 `x-session-id` 中它自己的会话 |
+| Pi（使用 `vllm-sr connect pi` 写入的提供方）以及 VS Code 扩展 | `x-session-id`，`session_id_headers` 的默认值之一 | 无 |
+| DeepSeek Harness | 无 | 无 |
+| Cursor（使用自定义 OpenAI 基础 URL） | 无 | 无 |
+| OpenClaw | 无 | 无 |
+
+- **Session。** 未设置 `identity.headers.session` 时，保护读取请求固定的会话，即 `x-vsr-session-id` 或某个 `session_id_headers` 请求头，没有时读取 Codex 的 `session-id`。OpenCode 子代理运行在自己的子会话中，并在 `x-parent-session-id` 中发送派生它的会话；除非请求在 `x-vsr-session-id` 中固定了会话，保护会按该父会话为调用生成键。
+- **Conversation。** 在 `scope: conversation` 下，对于没有对话请求头（`x-conversation-id`，或 `identity.headers.conversation` 指定的请求头）的请求，保护读取 Codex 的 `thread-id`（或其轮次元数据中的 `thread_id`）作为对话，没有时读取对话的开头。Codex 的上下文压缩（最后一条用户消息是其检查点提示词、且不带工具的调用）及其标题线程，会在它们所服务的线程的键旁边，以自己类别的键保持。
+- **Agent。** 未设置 `identity.headers.agent` 时，保护依次读取 `x-claude-code-agent-id` 和 `thread-id`。等于请求 `session-id` 的 `thread-id` 标识 Codex 的根线程，即主 agent，不指定任何 agent，即使请求固定了另一个会话也是如此（`vllm-sr connect codex --launch` 就是这样）。OpenCode 子代理自己的会话（其 `x-session-id`）就是它的 agent。OpenCode 通过其 User-Agent `opencode/<version>` 识别，DeepSeek Harness 通过其 User-Agent `deepseek-harness/<version>` 识别；DeepSeek Harness 不发送会话或 agent 请求头，因此除非请求在 `x-vsr-session-id` 中固定了会话，它的调用保留 Router 派生的会话。Cursor 通过以 `Cursor/` 开头的 User-Agent 识别，OpenClaw 通过其系统提示词开头的 `<!-- openclaw:` 注释识别；两者都不发送会话或 agent 请求头。
+- **Replay 为 Cursor 和 OpenClaw 记录的对话 id。** 对话开头的指纹只读取第一条用户消息的前 512 个字符，而 Cursor 在每个对话中都以相同的工作区前言开始这条消息，因此它的各个对话会共享同一个指纹。所以，对于没有固定会话的 Cursor 或 OpenClaw 调用，Replay 会把它记在 `cursor-start-<hash>` 或 `openclaw-start-<hash>` 下。当 OpenClaw 的模型条目设置了 `compat.supportsPromptCacheKey: true` 时，它会在 `prompt_cache_key` 中给出其会话；此时 `:` 之前的部分就是会话 `openclaw-<session>`，在其上下文压缩之后仍保持不变。该哈希覆盖完整的第一条用户消息、系统指令的前 512 个字符、请求的 `user` 字段和已认证的租户，与指纹一样以 `USER_SCOPE_NAMESPACE_SECRET` 作为密钥。一个对话的每次调用都会重新发送这些内容，只保存哈希。Replay 和追踪会读取它；保护和路由从不读取。改写对话开头的上下文压缩会开始一个新的 id。
+- **Codex 的轮次元数据。** 没有这些请求头时，保护读取 Codex 的 `x-codex-turn-metadata`（或 Responses 请求的 `client_metadata`）中的 `session_id` 和 `thread_id`。
+- **配置的请求头会替换对应部分的默认值**：把 `identity.headers.agent` 设为你的 harness 不发送的请求头，即可把其子代理保持在父代理的模型上。
+
+当身份可用时，Replay 记录保护所读取的会话和对话，无论来自配置的请求头还是上述默认值。当保护无法为调用生成键时，Replay 仍会把它记在 harness 指明的会话下：配置的 session 请求头、固定的会话，或 Codex 的 `session-id`。延续存储状态的 Codex Responses 调用（在 `scope: conversation` 下且不带 `x-conversation-id`），或者在 Codex 不发送的 `identity.headers.session` 下的调用，都会以这种方式记在其 `session-id` 下，因此一次运行是一个会话，而不是每次调用一个会话。OpenCode 子代理的调用记在派生它的会话下。Replay 还会根据上述 harness 默认值记录每次调用的 agent（无论保护读取的是哪个 agent 请求头），以及派生它的 agent，即 Codex 的 `x-codex-parent-thread-id`：参见 [Agent 运行](../tutorials/plugin/router-replay)。记录对话 ID 不会改变保护范围，也不会在 session 范围下重置模型归属。
+
+Responses API 将对话与响应链路分开。Router 不保存 Conversations 对象，会以 `unsupported_conversation` 拒绝指定 `conversation` 的请求，参见 [Responses 状态](../installation/protocol-compatibility#responses-state-custom-tools-and-verbosity)。`previous_response_id` 读取保留历史并提供内部链路跟踪键，不会加入或创建对话。没有它时，Router 生成内部跟踪身份。这些遥测身份不能替代路由学习保护所要求的配置身份请求头。
 
 ## Chat 与 Messages API 优先级 {#chat-and-messages-api-priority}
 
@@ -52,4 +71,4 @@ Responses API 将显式对话成员关系与响应链路分开。请求中的 `c
 
 若标识符必须按租户隔离或匿名化，请在客户端或受信任网关中转换，再将结果写入 `x-session-id`。该头具有最高的客户端提供优先级，因此下游 Router 功能会一致使用转换后的值。
 
-在会话生命周期内保持所选 id 稳定。将同一个 id 复用于无关用户或对话，会混会话感知路由状态、遥测或记忆范围。
+在会话生命周期内保持所选 id 稳定。将同一个 id 复用于无关用户或对话，可能会混淆会话感知的路由状态、遥测或记忆范围。

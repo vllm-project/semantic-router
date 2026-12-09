@@ -33,7 +33,7 @@ export function getPolicySignalFieldSchema(signalType: string): FieldSchema[] | 
           key: 'harness',
           label: 'Harness',
           type: 'select',
-          options: ['claude_code', 'codex'],
+          options: ['claude_code', 'codex', 'opencode', 'deepseek_harness', 'cursor', 'openclaw'],
           description: 'The harness whose identity headers the request carries.',
         },
         {
@@ -50,7 +50,7 @@ export function getPolicySignalFieldSchema(signalType: string): FieldSchema[] | 
           type: 'string[]',
           placeholder: 'compaction',
           description:
-            'Any of these Claude Code request classes matches: main, subagent, workflow, compaction or auxiliary.',
+            'Any of these request classes matches: main, subagent, workflow, compaction or auxiliary. Claude Code sends the class; OpenCode session titles are auxiliary and its summaries compaction.',
         },
       ]
     case 'input_modality':
@@ -60,7 +60,7 @@ export function getPolicySignalFieldSchema(signalType: string): FieldSchema[] | 
           key: 'modality',
           label: 'Modality',
           type: 'select',
-          options: ['text', 'image', 'audio', 'video'],
+          options: ['text', 'image', 'audio', 'video', 'file'],
           required: true,
           description: 'Input modality whose structural presence this signal matches.',
         },

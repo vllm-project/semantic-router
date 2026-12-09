@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -19,8 +20,10 @@ func classifyTurnOutcome(ctx *RequestContext, usage responseUsageMetrics) sessio
 	if status := ctx.UpstreamStatusCode; status == 429 || status >= 500 {
 		return sessiontelemetry.TurnProviderError
 	}
-	// TODO(ayrnb): classify failed tool results as TurnToolError once the
-	// signal layer exposes a tool success/failure flag.
+	captureStructuredToolResultFailure(ctx)
+	if ctx.ToolResultFailed {
+		return sessiontelemetry.TurnToolError
+	}
 	if usage.invalid {
 		return sessiontelemetry.TurnMissing
 	}
@@ -33,6 +36,52 @@ func classifyTurnOutcome(ctx *RequestContext, usage responseUsageMetrics) sessio
 		return sessiontelemetry.TurnMissing
 	}
 	return sessiontelemetry.TurnProgress
+}
+
+func captureStructuredToolResultFailure(ctx *RequestContext) {
+	if ctx == nil || ctx.ToolResultFailed {
+		return
+	}
+	ctx.ToolResultFailed = structuredToolResultFailed(ctx.SemanticRequest)
+}
+
+func structuredToolResultFailed(request *llmprotocol.Request) bool {
+	if request == nil {
+		return false
+	}
+	for _, message := range unansweredTurnMessages(request.Messages) {
+		for _, content := range message.Content {
+			if content.Kind != llmprotocol.ContentToolResult || content.ToolResult == nil {
+				continue
+			}
+			if content.ToolResult.IsError != nil && *content.ToolResult.IsError {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// An agent turn spans many tool calls; a result the assistant has already
+// answered belongs to an earlier step, not to this request.
+func unansweredTurnMessages(messages []llmprotocol.Message) []llmprotocol.Message {
+	start := 0
+	for index, message := range messages {
+		if llmprotocol.StartsConversationTurn(message) {
+			start = index
+		} else if message.Role == llmprotocol.RoleAssistant {
+			start = index + 1
+		}
+	}
+	return messages[start:]
+}
+
+func attachSemanticRequest(ctx *RequestContext, request *llmprotocol.Request) {
+	if ctx == nil {
+		return
+	}
+	ctx.SemanticRequest = request
+	captureStructuredToolResultFailure(ctx)
 }
 
 // recordSessionTurnOutcome captures one terminal outcome, independently of billing.
@@ -56,8 +105,12 @@ func recordSessionTurnOutcome(ctx *RequestContext, usage responseUsageMetrics, p
 		LatencyMs: int64(ctx.TTFTSeconds * 1000), LatencyKnown: ctx.TTFTRecorded,
 		Source: sessiontelemetry.TurnSourceRouterObserved,
 	}
-	if len(pricing) > 0 && (pricing[0].PromptPer1M > 0 || pricing[0].CompletionPer1M > 0) && !usage.invalid {
-		outcome.Cost = sessionTurnCost(usage, pricing[0])
+	var rates sessiontelemetry.TurnPricing
+	if len(pricing) > 0 {
+		rates = pricing[0]
+	}
+	if !usage.invalid && (usage.billedCost != nil || rates.PromptPer1M > 0 || rates.CompletionPer1M > 0) {
+		outcome.Cost = sessionTurnCost(usage, rates)
 		outcome.CostKnown = true
 	}
 	sessiontelemetry.RecordTurnOutcome(key, outcome, at)

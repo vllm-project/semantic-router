@@ -8,41 +8,42 @@ The generated config schema lists the same names (tests check the two agree).
 
 from __future__ import annotations
 
-API_NAMES = ("chat_completions", "responses", "messages", "images", "systemone")
+API_NAMES = (
+    "chat_completions",
+    "responses",
+    "messages",
+    "images",
+    "speech",
+    "systemone",
+)
 ALIASES = {"openai": "chat_completions", "anthropic": "messages"}
 # The APIs a listener without apis serves.
-DEFAULT_LISTENER_APIS = ("chat_completions", "responses", "messages", "images")
+DEFAULT_LISTENER_APIS = (
+    "chat_completions",
+    "responses",
+    "messages",
+    "images",
+    "speech",
+)
 # Each API's schema IDs; the first is an upstream's default, except systemone's.
 SCHEMAS = {
     "chat_completions": ("openai/v1",),
     "responses": ("openai/v1",),
     "messages": ("anthropic/2023-06-01",),
     "images": ("openai/v1",),
+    "speech": ("openai/v1",),
     "systemone": ("vllm-sr/5.0", "vllm-sr/4.0", "systemone/0.2"),
 }
 # The schemas a listener may serve a versioned API in; the first is the default.
 LISTENER_SCHEMAS = {"systemone": ("vllm-sr/5.0", "vllm-sr/4.0")}
 UPSTREAM_DEFAULTS = {"systemone": "systemone/0.2"}
 # The settings an API takes on a listener besides schema and models.
-SETTINGS = {"systemone": ("max_deadline_ms", "vsr")}
-# Every request path each API answers (RE2, anchored), the Azure OpenAI forms
-# among them, as the Router gates them; the generated Envoy listener routes by
-# them too.
-PATTERNS = {
-    "chat_completions": r"^(/v1/chat/completions|/openai/v1/chat/completions|/openai/deployments/.+/chat/completions)$",
-    "responses": r"^(/v1/responses(/[^/]+(/input_items)?)?|/openai/responses|/openai/v1/responses)$",
-    "messages": r"^/v1/messages(/count_tokens)?$",
-    "images": r"^/v1/images/generations$",
-    "systemone": r"^/v1/(systemone(/batch|/models)?|decisions)$",
+SETTINGS = {
+    "chat_completions": ("unserved_models",),
+    "responses": ("unserved_models",),
+    "messages": ("unserved_models",),
+    "systemone": ("max_deadline_ms", "vsr"),
 }
-# The model listing every listener serves.
-MODELS_PATH = "/v1/models"
-
-
-def served_path_regex(apis: tuple[str, ...]) -> str:
-    """One RE2 expression a whole request path matches when one of the APIs, or the model listing, serves it."""
-    alternatives = [PATTERNS[name].removeprefix("^").removesuffix("$") for name in apis]
-    return "(" + "|".join([*alternatives, MODELS_PATH]) + ")"
 
 
 def accepted_names() -> tuple[str, ...]:

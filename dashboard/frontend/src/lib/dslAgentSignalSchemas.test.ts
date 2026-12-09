@@ -16,7 +16,7 @@ describe('agent routing in the Builder', () => {
     expect(field(schema, 'harness')).toMatchObject({
       label: 'Harness',
       type: 'select',
-      options: ['claude_code', 'codex'],
+      options: ['claude_code', 'codex', 'opencode', 'deepseek_harness', 'cursor', 'openclaw'],
     })
     expect(field(schema, 'types')).toMatchObject({ label: 'Subagent Types', type: 'string[]' })
     expect(field(schema, 'request_classes')).toMatchObject({ label: 'Request Classes', type: 'string[]' })
@@ -27,5 +27,11 @@ describe('agent routing in the Builder', () => {
       label: 'Block the request',
       type: 'boolean',
     })
+  })
+
+  it('names the status a block answers with, as the Router sends it', () => {
+    expect(field(getPluginFieldSchema('fast_response'), 'block')?.description).toContain('HTTP 400')
+    const rules = field(getPluginFieldSchema('response_guard'), 'rules')
+    expect(field(rules?.fields ?? [], 'action')?.description).toContain('HTTP 400')
   })
 })

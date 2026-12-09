@@ -9,17 +9,39 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
+// responseCost is what a call cost: the provider's own charge when its usage
+// reported one, else the usage at pricing. A billed cost is read in the
+// pricing's currency, USD when the model has none. ok is false when neither
+// is known.
+func responseCost(usage responseUsageMetrics, pricing *config.ModelPricing) (cost float64, currency, source string, ok bool) {
+	if usage.billedCost != nil {
+		currency = "USD"
+		if pricing != nil && pricing.Currency != "" {
+			currency = pricing.Currency
+		}
+		return *usage.billedCost, currency, store.CostSourceBilled, true
+	}
+	if pricing == nil {
+		return 0, "", "", false
+	}
+	return costForResponseUsage(usage, *pricing), pricing.Currency, store.CostSourcePriced, true
+}
+
 func (r *OpenAIRouter) buildReplayUsageCost(ctx *RequestContext, usage responseUsageMetrics) routerreplay.UsageCost {
 	var selectedPricing *config.ModelPricing
-	if r != nil && r.Config != nil && ctx != nil && ctx.RequestModel != "" {
+	if r != nil && r.Config != nil && ctx != nil && ctx.RequestModel != "" && !ctx.LooperStreamingActive {
 		if pricing, ok := r.Config.GetFullModelPricing(ctx.RequestModel); ok {
 			selectedPricing = &pricing
 		}
 	}
+	if ctx != nil && ctx.LooperStreamingActive {
+		// A Looper answer's usage spans its calls; one call's charge is not its cost.
+		usage.billedCost = nil
+	}
 	accounting := r.replayPricingAccounting(ctx)
 	providerCache := buildProviderCacheAccounting(ctx, selectedPricing)
 	totalTokens := usage.promptTokens + usage.completionTokens
-	if totalTokens == 0 && !responseUsageHasPricableBreakdown(usage) {
+	if totalTokens == 0 && !responseUsageHasPricableBreakdown(usage) && usage.billedCost == nil {
 		accounting.UnpricedReason = store.UnpricedNoUsage
 		snapshot := routerreplay.UsageCost{ProviderCache: providerCache, CostAccounting: accounting}
 		if selectedPricing != nil {
@@ -38,13 +60,13 @@ func (r *OpenAIRouter) buildReplayUsageCost(ctx *RequestContext, usage responseU
 		CostAccounting:     accounting,
 	}
 
-	if selectedPricing == nil {
+	actualCost, currency, source, ok := responseCost(usage, selectedPricing)
+	if !ok {
 		accounting.UnpricedReason = store.UnpricedPricingNotConfigured
 		return snapshot
 	}
-
-	actualCost := costForResponseUsage(usage, *selectedPricing)
-	currency := normalizeReplayCurrency(selectedPricing.Currency)
+	currency = normalizeReplayCurrency(currency)
+	accounting.CostSource = source
 	snapshot.ActualCost = replayFloat64Ptr(actualCost)
 	snapshot.Currency = replayStringPtr(currency)
 	baseline := r.replayBaselineCost(ctx, usage, currency, actualCost)
