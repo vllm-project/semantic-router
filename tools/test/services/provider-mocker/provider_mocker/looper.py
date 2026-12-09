@@ -2,11 +2,26 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator, Iterator
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from . import held_stream
+from .chat_wire import (
+    build_chat_stream_chunk,
+    chat_contains,
+    chat_requests_mock_tool,
+    generate_chat_tool_stream,
+)
+from .provider_boundary import SESSION_HEADER
 
 router = APIRouter()
+
+PACED_STREAM_MARKER = "__LOOPER_STREAM_PACED__"
+OUTPUT_CONTRACT_MARKER = "__LOOPER_OUTPUT_CONTRACT_PROBE__"
+PACED_DELAY_SECONDS = 0.25
+
 RESPONSES = {
     "ratings-model-a": ("answer-from-ratings-model-a", 3, 2),
     "ratings-model-b": ("answer-from-ratings-model-b", 7, 4),
@@ -15,6 +30,11 @@ RESPONSES = {
     "fusion-panel-valid": ("usable-fusion-panel-answer", 11, 3),
     "fusion-fallback-target": ("fusion-quorum-fallback-answer", 13, 5),
     "fusion-fallback-tiny-window": ("fusion-tiny-window-dispatched", 13, 5),
+}
+
+SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
 }
 
 
@@ -40,6 +60,8 @@ def judge_content(prompt: str) -> str:
                 "blind_spots": [],
             }
         )
+    if OUTPUT_CONTRACT_MARKER in prompt:
+        return "B"
     for marker, answer in (
         ("Compare the panel responses", "fusion-one-call-answer"),
         ("Synthesize a final answer directly", "fusion-none-answer"),
@@ -48,6 +70,44 @@ def judge_content(prompt: str) -> str:
         if marker in prompt:
             return answer
     return "unexpected-fusion-synthesized-answer"
+
+
+def _stream_include_usage(req) -> bool:
+    stream_options = (req.model_extra or {}).get("stream_options")
+    return (
+        isinstance(stream_options, dict) and stream_options.get("include_usage") is True
+    )
+
+
+def _build_text_stream_chunks(
+    req, response_id: str, content: str, usage: dict | None
+) -> list[str]:
+    step = max(1, (len(content) + 3) // 4)
+    deltas = [content[i : i + step] for i in range(0, len(content), step)]
+    chunks = [
+        build_chat_stream_chunk(
+            req,
+            response_id,
+            1,
+            {"role": "assistant", "content": delta} if idx == 0 else {"content": delta},
+            None,
+        )
+        for idx, delta in enumerate(deltas)
+    ]
+    chunks.append(build_chat_stream_chunk(req, response_id, 1, {}, "stop", usage))
+    chunks.append("data: [DONE]\n\n")
+    return chunks
+
+
+async def _paced_looper_stream(
+    chunks: list[str], delay_seconds: float
+) -> AsyncIterator[str]:
+    for idx, chunk in enumerate(chunks):
+        # Sleep before subsequent content chunks so the first non-empty delta
+        # arrives immediately (low TTFT) while stream completion trails visibly.
+        if idx > 0 and '"content":' in chunk:
+            await asyncio.sleep(delay_seconds)
+        yield chunk
 
 
 async def respond(request: Request, req):
@@ -74,6 +134,36 @@ async def respond(request: Request, req):
         return JSONResponse(
             status_code=400, content={"error": {"message": "unknown model"}}
         )
+
+    response_id = "chatcmpl-looper-e2e-" + model
+    usage = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+    }
+
+    if req.stream:
+        if chat_requests_mock_tool(req):
+            return StreamingResponse(
+                generate_chat_tool_stream(req, 1),
+                media_type="text/event-stream",
+                headers=SSE_HEADERS,
+            )
+        stream_usage = usage if _stream_include_usage(req) else None
+        chunks = _build_text_stream_chunks(req, response_id, content, stream_usage)
+        stream: Iterator[str] | AsyncIterator[str]
+        if chat_contains(req, held_stream.MARKER):
+            stream = held_stream.hold(
+                request.headers.get(SESSION_HEADER, ""), iter(chunks)
+            )
+        elif chat_contains(req, PACED_STREAM_MARKER):
+            stream = _paced_looper_stream(chunks, PACED_DELAY_SECONDS)
+        else:
+            stream = iter(chunks)
+        return StreamingResponse(
+            stream, media_type="text/event-stream", headers=SSE_HEADERS
+        )
+
     choice = {
         "index": 0,
         "message": {"role": "assistant", "content": content},
@@ -90,14 +180,10 @@ async def respond(request: Request, req):
             ]
         }
     return {
-        "id": "chatcmpl-looper-e2e-" + model,
+        "id": response_id,
         "object": "chat.completion",
         "created": 1,
         "model": model,
         "choices": [] if model == "fusion-panel-empty" else [choice],
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": prompt_tokens + completion_tokens,
-        },
+        "usage": usage,
     }
