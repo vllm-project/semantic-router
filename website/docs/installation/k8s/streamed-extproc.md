@@ -232,8 +232,9 @@ Response bodies follow the negotiated response body mode the same way:
   the stream as the model writes it. A JSON answer, an error body, or a
   streamed answer that a `response_guard` holds is read whole first: the
   response header reply waits for it and carries the response stage's header
-  changes, followed by the body as one `StreamedBodyResponse`. A JSON or
-  error body larger than the Router reads whole is answered with 502. When the response has
+  changes, followed by the body as one `StreamedBodyResponse`. A body read
+  whole that is larger than the Router reads, or that no longer fits in one
+  ExtProc message once it is decoded or rewritten, is answered with 502. When the response has
   trailers, they mark the end of the body and are answered last; Envoy
   requires `responseTrailerMode: SEND` for this mode.
 - **With `Buffered` response bodies,** it asks for `STREAMED` on SSE answers

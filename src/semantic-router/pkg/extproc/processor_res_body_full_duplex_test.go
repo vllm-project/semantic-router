@@ -306,6 +306,27 @@ func TestFullDuplexResponseFitsTheSmallestMessageLimit(t *testing.T) {
 	require.NotNil(t, replies[0].GetResponseHeaders())
 }
 
+// A body that fits the limit on the wire but not once decoded is refused
+// before the held header reply goes out.
+func TestFullDuplexResponseDecodedOverTheMessageLimitIsRefused(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{}}
+	router.Config.Looper.GRPCMaxMsgSizeMB = 1
+	reply := bytes.Replace(extProcResponseFixture(llmprotocol.OpenAIChatV1), []byte("hello"), bytes.Repeat([]byte("a"), 2<<20), 1)
+	compressed := gzipBytes(t, reply)
+	require.Less(t, len(compressed), router.fullDuplexResponseLimit())
+	ctx := looperTransportContext(llmprotocol.OpenAIChatV1, false)
+
+	replies := runFullDuplexResponse(t, router, ctx,
+		fullDuplexResponseHeaders("application/json", "gzip"),
+		fullDuplexResponseBody(compressed, true),
+	)
+
+	require.Len(t, replies, 1, "an immediate response replaces the held header reply")
+	immediate := replies[0].GetImmediateResponse()
+	require.NotNil(t, immediate)
+	assert.EqualValues(t, 502, immediate.GetStatus().GetCode())
+}
+
 func TestFullDuplexResponseHoldsAGuardedStream(t *testing.T) {
 	server, _ := newHallucinationDecider([]string{"450 meters"}, false)
 	router, ctx := newHallucinationSignalRouter(t, server, groundedGuard(config.ResponseGuardAnnotate, true, ""))
@@ -326,6 +347,32 @@ func TestFullDuplexResponseHoldsAGuardedStream(t *testing.T) {
 	streamed, client := streamedParts(t, replies)
 	assert.True(t, streamed[0].GetEndOfStream())
 	assert.Contains(t, chatStreamContent(client), "[Hallucination Warning]")
+}
+
+// A guarded stream held past the message limit is refused before the held
+// header reply goes out.
+func TestFullDuplexResponseGuardedStreamOverTheMessageLimitIsRefused(t *testing.T) {
+	server, _ := newHallucinationDecider([]string{"450 meters"}, false)
+	router, ctx := newHallucinationSignalRouter(t, server, groundedGuard(config.ResponseGuardAnnotate, true, ""))
+	router.Config.Looper.GRPCMaxMsgSizeMB = 1
+	streamingClient(ctx, llmprotocol.OpenAIChatV1)
+	delta := `data: {"id":"response_1","model":"source-model","choices":[{"index":0,"delta":{"content":"` + strings.Repeat("a", 64<<10) + `"}}]}` + "\n\n"
+	var parts [][]byte
+	for range 20 {
+		parts = append(parts, []byte(delta))
+	}
+	parts = append(parts, streamOf(llmprotocol.OpenAIChatV1, hallucinationAnswer)...)
+
+	msgs := []*ext_proc.ProcessingRequest{fullDuplexResponseHeaders("text/event-stream", "")}
+	for i, part := range parts {
+		msgs = append(msgs, fullDuplexResponseBody(part, i == len(parts)-1))
+	}
+	replies := runFullDuplexResponse(t, router, ctx, msgs...)
+
+	require.Len(t, replies, 1, "an immediate response replaces the held header reply")
+	immediate := replies[0].GetImmediateResponse()
+	require.NotNil(t, immediate)
+	assert.EqualValues(t, 502, immediate.GetStatus().GetCode())
 }
 
 func TestBufferedResponseKeepsItsReplies(t *testing.T) {

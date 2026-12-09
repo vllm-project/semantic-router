@@ -29,7 +29,7 @@ type fullDuplexResponseState struct {
 	answered bool
 }
 
-var errFullDuplexResponseTooLarge = errors.New("full-duplex response body exceeds the size the Router reads")
+var errFullDuplexResponseTooLarge = errors.New("full-duplex response body exceeds the size the Router reads or sends whole")
 
 // fullDuplexResponseEnvelopeBytes leaves room for the ExtProc message fields
 // that travel with a response body. Its header mutations travel on the
@@ -161,6 +161,14 @@ func (r *OpenAIRouter) answerFullDuplexResponseBody(
 		return false, err
 	}
 	state := ctx.fullDuplexResponse
+	// A decoded or rewritten body can outgrow the message that carries it,
+	// which must be known before the held header reply commits the status.
+	if state.heldHeaders != nil && response.GetImmediateResponse() == nil {
+		body := fullDuplexReplyBody(response.GetResponseBody().GetResponse(), part.GetBody())
+		if size, limit := len(body), r.fullDuplexResponseLimit(); size > limit {
+			return true, r.refuseFullDuplexResponse(stream, ctx, size, limit)
+		}
+	}
 	state.ended = part.GetEndOfStream()
 	if err := sendFullDuplexResponseBodyReply(stream, response, part.GetBody(), endOfStream, ctx); err != nil {
 		return false, err
@@ -170,7 +178,7 @@ func (r *OpenAIRouter) answerFullDuplexResponseBody(
 }
 
 // refuseFullDuplexResponse answers in place of a body larger than the Router
-// reads whole, before any of it reached the client.
+// reads whole or than one reply carries, before any of it reached the client.
 func (r *OpenAIRouter) refuseFullDuplexResponse(
 	stream ext_proc.ExternalProcessor_ProcessServer,
 	ctx *RequestContext,
@@ -217,15 +225,7 @@ func sendFullDuplexResponseBodyReply(
 		response = buildResponseBodyContinueResponse(nil, nil)
 		common = response.GetResponseBody().GetResponse()
 	}
-	body := part
-	switch mutation := common.GetBodyMutation().GetMutation().(type) {
-	case *ext_proc.BodyMutation_Body:
-		body = mutation.Body
-	case *ext_proc.BodyMutation_ClearBody:
-		if mutation.ClearBody {
-			body = nil
-		}
-	}
+	body := fullDuplexReplyBody(common, part)
 	if held := state.heldHeaders; held != nil {
 		if len(body) == 0 && !state.ended {
 			return nil
@@ -251,4 +251,18 @@ func sendFullDuplexResponseBodyReply(
 		},
 	}
 	return sendResponse(stream, response, "response body")
+}
+
+// fullDuplexReplyBody returns the bytes a body reply gives the client: its
+// mutation, else the upstream part.
+func fullDuplexReplyBody(common *ext_proc.CommonResponse, part []byte) []byte {
+	switch mutation := common.GetBodyMutation().GetMutation().(type) {
+	case *ext_proc.BodyMutation_Body:
+		return mutation.Body
+	case *ext_proc.BodyMutation_ClearBody:
+		if mutation.ClearBody {
+			return nil
+		}
+	}
+	return part
 }
