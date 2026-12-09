@@ -183,6 +183,20 @@ class CommentTests(unittest.TestCase):
         self.assertFalse(dequeue_report.gate_not_received(body()))
         self.assertFalse(dequeue_report.gate_not_received(""))
 
+    def test_a_pending_comment_gives_the_step_for_its_reason(self) -> None:
+        for reason in (stale_base.NO_GATE, stale_base.NO_GRAPH):
+            with self.subTest(reason=reason):
+                verdict = stale_base.Verdict(stale_base.PENDING, reason=reason)
+                text = dequeue_report.build_comment(CODE, LEFT_AT, verdict)
+                self.assertIn("Stale Base: **PENDING**", text)
+                self.assertIn(stale_base.pending_step(reason), text)
+        graph = dequeue_report.build_comment(
+            CODE,
+            LEFT_AT,
+            stale_base.Verdict(stale_base.PENDING, reason=stale_base.NO_GRAPH),
+        )
+        self.assertNotIn("passing PR Gate", graph)
+
     def test_unavailable_result_points_to_the_manual_workflow(self) -> None:
         text = dequeue_report.build_comment(CODE, LEFT_AT, None)
         self.assertIn("could not be computed", text)

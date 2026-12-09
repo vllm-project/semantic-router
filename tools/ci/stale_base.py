@@ -13,6 +13,12 @@ tested. When the passing Gate or its base cannot be found, the result is
 PENDING rather than a guess.
 
 A Go file overlaps by package (its directory); any other file overlaps by path.
+A main commit also overlaps when it changes a Router package that the PR's
+packages import, read from go list on the trusted main checkout, or the go.mod
+or go.sum of a module the PR's Go files belong to. When that graph is needed
+but cannot be loaded, an overlap found without it is still STALE and no
+overlap is PENDING, never FRESH.
+
 When the API lists fewer files than a commit or the PR changed, the comparison
 is incomplete, so that commit counts as an overlap instead of being skipped.
 """
@@ -31,7 +37,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from core_test_selection import COMPILED_SUFFIXES
+from core_test_selection import COMPILED_SUFFIXES, MODULE_PATH, load_graph
 
 GATE_CHECK = "PR Gate"
 # The Gate check's external_id is semantic-router-ci:<pr>:<run id>:<attempt>.
@@ -52,8 +58,22 @@ NO_GATE = "no passing PR Gate on the head commit"
 NO_PLAN = "the passing Gate's plan is not available"
 NO_BASE = "the Gate's base is not an ancestor of the target branch"
 NO_GRAPH = "the Go package graph could not be loaded"
+RETRY_AFTER_GATE = (
+    "Run Stale Base again once a passing PR Gate exists for the head commit."
+)
+PENDING_STEPS = {
+    NO_GRAPH: (
+        "Run Stale Base again; if it stays PENDING, its run log names the error "
+        "from loading the Go package graph."
+    ),
+}
 # A change to either file changes how every package of its module builds.
 GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
+# The checkout of trusted main whose Router package graph is read.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# go list may download the module's dependencies on a cold cache.
+GRAPH_TIMEOUT_SECONDS = 300
+GRAPH_ERRORS = (OSError, ValueError, KeyError, subprocess.SubprocessError)
 
 
 @dataclass(frozen=True)
@@ -80,17 +100,30 @@ class Verdict:
 
     def description(self) -> str:
         if self.state == FRESH:
-            return "No main commit after the Gate's base touches this PR's files"
+            return (
+                "No main commit after the Gate's base touches this PR's files "
+                "or the Go packages they import"
+            )
         if self.state == PENDING:
             return f"Cannot verify the main the Gate tested: {self.reason}"[
                 :STATUS_DESCRIPTION_LIMIT
             ]
-        units = {unit for overlap in self.overlaps for unit in overlap.units}
+        # A hit reads "<unit>" or "<unit> (<why>)"; count each PR unit once.
+        units = {
+            unit.split(" (", 1)[0]
+            for overlap in self.overlaps
+            for unit in overlap.units
+        }
         text = (
-            f"main changed {len(units)} path(s) this PR touches after the "
-            "Gate's base; update the branch"
+            f"main changed {len(units)} of this PR's path(s) or their Go "
+            "dependencies after the Gate's base; update the branch"
         )
         return text[:STATUS_DESCRIPTION_LIMIT]
+
+
+def pending_step(reason: str) -> str:
+    """What to do about a PENDING result with this reason."""
+    return PENDING_STEPS.get(reason, RETRY_AFTER_GATE)
 
 
 def unit_of(path: str) -> str:
@@ -219,6 +252,11 @@ class GoGraph:
         return reached
 
 
+def _is_own_commit(commit: MainCommit, pr_number: int) -> bool:
+    """Whether this main commit is the PR's own squash commit."""
+    return commit.subject.endswith(f"(#{pr_number})")
+
+
 def _units(path: str, graph: GoGraph | None) -> set[str]:
     """The units a changed file overlaps by: its own, plus its Go package."""
     units = {unit_of(path)}
@@ -286,8 +324,8 @@ def evaluate(
     pr_units = set().union(*(_units(path, graph) for path in pr_files))
     overlaps = []
     for commit in main_commits:
-        if commit.subject.endswith(f"(#{pr_number})"):
-            continue  # the PR's own squash commit
+        if _is_own_commit(commit, pr_number):
+            continue
         if commit.truncated or pr_files_truncated:
             overlaps.append(Overlap(commit.sha, commit.subject, (TOO_MANY_FILES,)))
             continue
@@ -309,7 +347,11 @@ def summary_markdown(pr_number: int, head: str, verdict: Verdict) -> str:
             f"PR Gate tested the PR merged onto main at `{verdict.base_sha[:9]}`."
         )
     if verdict.state == STALE:
-        lines += ["", "main changed these paths after that:", ""]
+        lines += [
+            "",
+            "main changed these paths, or Go packages they import, after that:",
+            "",
+        ]
         for overlap in verdict.overlaps:
             lines.append(f"- `{overlap.sha[:9]}` {overlap.subject}")
             lines += [f"  - `{unit}`" for unit in overlap.units]
@@ -321,8 +363,8 @@ def summary_markdown(pr_number: int, head: str, verdict: Verdict) -> str:
     elif verdict.state == PENDING:
         lines += [
             "",
-            f"Cannot verify the main the Gate tested: {verdict.reason}. Run this "
-            "check again once a passing PR Gate exists for the head commit.",
+            f"Cannot verify the main the Gate tested: {verdict.reason}. "
+            + pending_step(verdict.reason),
         ]
     return "\n".join(lines) + "\n"
 
@@ -456,6 +498,39 @@ def fetch_pr_files(repo: str, pr_number: int, changed: int) -> tuple[list[str], 
     return paths_of(listed), len(listed) < changed or len(listed) >= API_FILE_CAP
 
 
+def needs_graph(
+    pr_number: int,
+    pr_files: list[str],
+    main_commits: list[MainCommit],
+    pr_files_truncated: bool = False,
+) -> bool:
+    """Whether the Router package graph can change the verdict.
+
+    Only when both the PR and a main commit that evaluate compares file by file
+    change something under the Router module. Any file kind counts, since an
+    embedded file or testdata can have any extension.
+    """
+    prefix = f"{MODULE_PATH}/"
+    if pr_files_truncated or not any(p.startswith(prefix) for p in pr_files):
+        return False
+    return any(
+        not _is_own_commit(commit, pr_number)
+        and not commit.truncated
+        and any(path.startswith(prefix) for path in commit.files)
+        for commit in main_commits
+    )
+
+
+def load_router_graph() -> GoGraph:
+    """Read the Router package graph of the trusted main checkout.
+
+    Raises one of GRAPH_ERRORS when go is missing, go list fails or times out,
+    or its output is incomplete or malformed.
+    """
+    records = load_graph(REPO_ROOT, dict(os.environ), timeout=GRAPH_TIMEOUT_SECONDS)
+    return GoGraph.from_records(REPO_ROOT, records)
+
+
 def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
     pull = gh_json(f"repos/{repo}/pulls/{pr_number}")
     head = pull["head"]["sha"]
@@ -477,7 +552,27 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
         return head, Verdict(PENDING, reason=NO_BASE)
     pr_files, pr_truncated = fetch_pr_files(repo, pr_number, pull["changed_files"])
     commits = [fetch_commit(repo, item) for item in listed]
-    return head, evaluate(pr_number, pr_files, base, commits, pr_truncated)
+    graph, unavailable = None, False
+    if needs_graph(pr_number, pr_files, commits, pr_truncated):
+        try:
+            graph = load_router_graph()
+        except GRAPH_ERRORS as error:
+            detail = (getattr(error, "stderr", None) or "").strip()
+            print(
+                f"Go package graph unavailable: {type(error).__name__}: {error}"
+                + (f"\n{detail}" if detail else ""),
+                file=sys.stderr,
+            )
+            unavailable = True
+    return head, evaluate(
+        pr_number,
+        pr_files,
+        base,
+        commits,
+        pr_truncated,
+        graph=graph,
+        graph_unavailable=unavailable,
+    )
 
 
 def publish_status(repo: str, head: str, verdict: Verdict) -> None:

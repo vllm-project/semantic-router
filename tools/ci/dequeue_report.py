@@ -45,9 +45,6 @@ NEXT_STEP = {
         "Update the branch so PR Gate reruns, or post Local evidence for the "
         "pull request merged onto current `main`, before merging it."
     ),
-    stale_base.PENDING: (
-        "Run Stale Base again once a passing PR Gate exists for the head commit."
-    ),
 }
 FRESH_CONFIRMED = "A Merger can merge it manually once the other merge conditions hold."
 FRESH_UNCONFIRMED = "Read Mergify's reason before choosing how to merge it."
@@ -134,6 +131,8 @@ def build_comment(
             lines.append(f"- and {len(verdict.overlaps) - MAX_LISTED_COMMITS} more")
         if verdict.state == stale_base.FRESH:
             step = FRESH_CONFIRMED if gate_missing else FRESH_UNCONFIRMED
+        elif verdict.state == stale_base.PENDING:
+            step = stale_base.pending_step(verdict.reason)
         else:
             step = NEXT_STEP[verdict.state]
         lines += ["", step]

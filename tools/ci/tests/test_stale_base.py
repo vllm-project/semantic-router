@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -641,7 +643,15 @@ class CollectTests(unittest.TestCase):
         commit_files=(),
         pr_files=(["a/b.go"], False),
         compare_error=False,
+        load_graph=None,
     ):
+        """Run collect against mocked GitHub reads.
+
+        load_graph replaces load_router_graph; by default it fails the test,
+        so every case that does not pass one also proves the graph stayed
+        unloaded.
+        """
+
         def gh_json(endpoint, *args):
             return PULL_REQUEST if "/pulls/" in endpoint else {"check_runs": checks}
 
@@ -664,9 +674,80 @@ class CollectTests(unittest.TestCase):
                     item["sha"], "subject", tuple(commit_files)
                 ),
             ),
+            mock.patch.object(
+                stale_base,
+                "load_router_graph",
+                load_graph or mock.Mock(side_effect=AssertionError("graph loaded")),
+            ),
         ):
             head, verdict = stale_base.collect("o/r", PR)
         return head, verdict, read_plan, compare
+
+    def collect_router(self, load_graph, commit_files):
+        """collect for a Router PR in pkg/extproc with one main commit after it."""
+        return self.collect(
+            [check()],
+            plan={"base_sha": BASE},
+            listed=[{"sha": "1" * 40}],
+            commit_files=commit_files,
+            pr_files=([router("pkg/extproc/a.go")], False),
+            load_graph=load_graph,
+        )[1]
+
+    def test_the_graph_finds_a_change_to_an_imported_package(self) -> None:
+        loader = mock.Mock(return_value=ROUTER)
+        verdict = self.collect_router(loader, [router("pkg/config/a.go")])
+        loader.assert_called_once_with()
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_a_graph_that_cannot_be_loaded_is_pending_never_fresh(self) -> None:
+        for error in (
+            FileNotFoundError("go"),
+            subprocess.CalledProcessError(1, "go", stderr="go: missing module"),
+            subprocess.TimeoutExpired("go", 300),
+            ValueError("empty or incomplete go list graph"),
+            KeyError("Dir"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    verdict = self.collect_router(
+                        mock.Mock(side_effect=error), [router("pkg/config/a.go")]
+                    )
+                self.assertEqual(
+                    (verdict.state, verdict.reason), (PENDING, stale_base.NO_GRAPH)
+                )
+                self.assertIn(type(error).__name__, stderr.getvalue())
+
+    def test_the_go_list_error_is_logged(self) -> None:
+        stderr = io.StringIO()
+        error = subprocess.CalledProcessError(1, "go", stderr="go: missing module")
+        with contextlib.redirect_stderr(stderr):
+            self.collect_router(
+                mock.Mock(side_effect=error), [router("pkg/config/a.go")]
+            )
+        self.assertIn("go: missing module", stderr.getvalue())
+
+    def test_an_overlap_found_without_the_graph_survives_a_load_failure(
+        self,
+    ) -> None:
+        with contextlib.redirect_stderr(io.StringIO()):
+            verdict = self.collect_router(
+                mock.Mock(side_effect=ValueError("broken")),
+                [router("pkg/extproc/b.go")],
+            )
+        self.assertEqual(verdict.state, STALE)
+
+    def test_the_graph_is_not_loaded_when_main_changes_nothing_in_the_router(
+        self,
+    ) -> None:
+        # The default loader fails the test if called.
+        verdict = self.collect_router(None, ["website/docs/a.md"])
+        self.assertEqual(verdict.state, FRESH)
 
     def test_no_passing_gate_is_pending_without_reading_a_plan(self) -> None:
         _, verdict, read_plan, _ = self.collect([check("failure")])
@@ -721,6 +802,66 @@ class CollectTests(unittest.TestCase):
             pr_files=(["a/b.go"], True),
         )
         self.assertEqual(verdict.state, STALE)
+
+
+class NeedsGraphTests(unittest.TestCase):
+    """The graph is read only when it can change the verdict."""
+
+    ROUTER_FILE = router("pkg/extproc/a.go")
+
+    def test_both_sides_changing_the_router_need_it(self) -> None:
+        for main_file in (router("pkg/config/a.go"), router("pkg/config/x.json")):
+            self.assertTrue(
+                stale_base.needs_graph(
+                    PR, [self.ROUTER_FILE], [commit("1", "c", main_file)]
+                ),
+                main_file,
+            )
+
+    def test_one_side_outside_the_router_does_not(self) -> None:
+        cases = (
+            (["dashboard/backend/a.go"], [commit("1", "c", router("pkg/a/a.go"))]),
+            ([self.ROUTER_FILE], [commit("1", "c", "website/docs/a.md")]),
+            ([self.ROUTER_FILE], []),
+        )
+        for pr_files, commits in cases:
+            with self.subTest(pr_files=pr_files, commits=commits):
+                self.assertFalse(stale_base.needs_graph(PR, pr_files, commits))
+
+    def test_commits_compared_without_files_do_not(self) -> None:
+        main = router("pkg/config/a.go")
+        own = commit("1", f"this PR (#{PR})", main)
+        big = MainCommit("2", "sweep", (main,), truncated=True)
+        self.assertFalse(stale_base.needs_graph(PR, [self.ROUTER_FILE], [own, big]))
+        # An incomplete PR file list already overlaps every commit.
+        self.assertFalse(
+            stale_base.needs_graph(
+                PR, [self.ROUTER_FILE], [commit("3", "c", main)], True
+            )
+        )
+
+
+class LoadRouterGraphTests(unittest.TestCase):
+    def test_go_list_reads_the_checkout_with_the_longer_timeout(self) -> None:
+        records = [
+            {
+                "ImportPath": "example/router/pkg/a",
+                "Dir": str(stale_base.REPO_ROOT / "src/semantic-router/pkg/a"),
+            }
+        ]
+        with mock.patch.object(stale_base, "load_graph", return_value=records) as load:
+            built = stale_base.load_router_graph()
+        self.assertEqual(load.call_args.args[0], stale_base.REPO_ROOT)
+        self.assertEqual(
+            load.call_args.kwargs["timeout"], stale_base.GRAPH_TIMEOUT_SECONDS
+        )
+        self.assertEqual(built.packages, {unit("pkg/a")})
+
+    def test_a_package_outside_the_checkout_raises_a_graph_error(self) -> None:
+        records = [{"ImportPath": "x", "Dir": str(Path("/elsewhere/pkg"))}]
+        with mock.patch.object(stale_base, "load_graph", return_value=records):
+            with self.assertRaises(stale_base.GRAPH_ERRORS):
+                stale_base.load_router_graph()
 
 
 class TruncationTests(unittest.TestCase):
@@ -855,6 +996,42 @@ class ReportTests(unittest.TestCase):
         text = stale_base.summary_markdown(PR, "f" * 40, verdict)
         self.assertIn("PENDING", text)
         self.assertIn(stale_base.NO_PLAN, text)
+        self.assertIn(stale_base.RETRY_AFTER_GATE, text)
+
+    def test_a_graph_failure_points_to_the_log_not_to_a_new_gate(self) -> None:
+        verdict = stale_base.Verdict(PENDING, reason=stale_base.NO_GRAPH)
+        text = stale_base.summary_markdown(PR, "f" * 40, verdict)
+        self.assertIn(stale_base.NO_GRAPH, text)
+        self.assertIn(stale_base.pending_step(stale_base.NO_GRAPH), text)
+        self.assertNotIn("passing PR Gate", text)
+
+    def test_each_pending_reason_has_a_next_step(self) -> None:
+        for reason in (stale_base.NO_GATE, stale_base.NO_PLAN, stale_base.NO_BASE):
+            self.assertEqual(
+                stale_base.pending_step(reason), stale_base.RETRY_AFTER_GATE
+            )
+        self.assertIn("Go package graph", stale_base.pending_step(stale_base.NO_GRAPH))
+
+    def test_descriptions_name_the_go_dependencies(self) -> None:
+        self.assertIn("Go packages", stale_base.Verdict(FRESH).description())
+
+    def test_a_unit_reached_twice_is_counted_once(self) -> None:
+        verdict = stale_base.evaluate(
+            PR,
+            [router("pkg/extproc/a.go"), "docs/x.md"],
+            BASE,
+            [
+                commit("1", "config", router("pkg/config/a.go")),
+                commit("2", "bump", router("go.sum")),
+                commit("3", "docs", "docs/x.md"),
+            ],
+            graph=ROUTER,
+        )
+        self.assertEqual(len(verdict.overlaps), 3)
+        self.assertIn("main changed 2 of this PR's", verdict.description())
+        self.assertLessEqual(
+            len(verdict.description()), stale_base.STATUS_DESCRIPTION_LIMIT
+        )
 
 
 if __name__ == "__main__":
