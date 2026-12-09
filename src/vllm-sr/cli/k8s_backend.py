@@ -867,13 +867,13 @@ class K8sBackend:
         return f"app.kubernetes.io/instance={self.release_name},{label}"
 
     def _wait_for_pods(self) -> None:
-        log.info("Waiting for release deployments to roll out ...")
+        log.info("Waiting for release workloads to roll out ...")
         base = [*self._kubectl_base_cmd(), "--namespace", self.namespace]
         discovery = self._run(
             [
                 *base,
                 "get",
-                "deployments",
+                "deployments,statefulsets",
                 "-l",
                 self._label_for_service("all"),
                 "-o",
@@ -886,15 +886,19 @@ class K8sBackend:
             log.error(discovery.stderr.strip())
             self._log_failed_pod_diagnostics()
             raise SystemExit(discovery.returncode)
-        deployments = discovery.stdout.split()
-        if not deployments:
-            log.error("No deployments found for Helm release %s", self.release_name)
+        workloads = discovery.stdout.split()
+        if not workloads:
+            log.error(
+                "No deployments or statefulsets found for Helm release %s",
+                self.release_name,
+            )
             self._log_failed_pod_diagnostics()
             raise SystemExit(1)
 
-        # Follow Deployment status so terminating pods from an old ReplicaSet
-        # cannot hold the readiness check open after rollout completes.
-        cmd = [*base, "rollout", "status", *deployments, "--timeout=600s"]
+        # Follow workload status so terminating pods from an old ReplicaSet
+        # cannot hold the readiness check open after rollout completes, while
+        # StatefulSets from optional dependency charts are still awaited.
+        cmd = [*base, "rollout", "status", *workloads, "--timeout=600s"]
         result = self._run(cmd, check=False)
         if result.returncode != 0:
             # A failed rollout check must prevent the ready summary.
@@ -902,7 +906,7 @@ class K8sBackend:
             raise SystemExit(result.returncode)
 
     def _log_failed_pod_diagnostics(self) -> None:
-        log.error("Deployment rollout check failed; current pod status:")
+        log.error("Workload rollout check failed; current pod status:")
         self._run_display(
             [
                 *self._kubectl_base_cmd(),

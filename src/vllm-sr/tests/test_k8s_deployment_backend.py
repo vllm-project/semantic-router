@@ -402,7 +402,7 @@ class TestK8sBackend:
         discover = [
             *base,
             "get",
-            "deployments",
+            "deployments,statefulsets",
             "-l",
             "app.kubernetes.io/instance=sr",
             "-o",
@@ -428,6 +428,55 @@ class TestK8sBackend:
         backend._wait_for_pods()
 
         assert calls == [discover, rollout]
+
+    def test_wait_for_rollout_includes_statefulsets(self, monkeypatch):
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.release_name = "sr"
+        workloads = ["deployment.apps/sr", "statefulset.apps/sr-redis"]
+        calls = []
+
+        def run(command, *, check, capture_output=False):
+            calls.append(command)
+            stdout = "\n".join(workloads) if capture_output else None
+            return subprocess.CompletedProcess(command, 0, stdout)
+
+        monkeypatch.setattr(backend, "_run", run)
+
+        backend._wait_for_pods()
+
+        assert calls[0][calls[0].index("get") + 1] == "deployments,statefulsets"
+        assert calls[1] == [
+            "kubectl",
+            "--namespace",
+            "test-ns",
+            "rollout",
+            "status",
+            *workloads,
+            "--timeout=600s",
+        ]
+
+    def test_wait_for_pods_no_workloads_fails_with_diagnostics(self, monkeypatch):
+        backend = K8sBackend.__new__(K8sBackend)
+        backend.namespace = "test-ns"
+        backend.context = None
+        backend.release_name = "sr"
+        diagnostic_calls = []
+        calls = []
+
+        def run(command, *, check, capture_output=False):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "")
+
+        monkeypatch.setattr(backend, "_run", run)
+        monkeypatch.setattr(backend, "_run_display", diagnostic_calls.append)
+
+        with pytest.raises(SystemExit) as raised:
+            backend._wait_for_pods()
+        assert raised.value.code == 1
+        assert len(calls) == 1, "must not run rollout status with no workloads"
+        assert diagnostic_calls
 
     def test_wait_for_pods_failure_raises_and_prints_diagnostics(self, monkeypatch):
         backend = K8sBackend.__new__(K8sBackend)
