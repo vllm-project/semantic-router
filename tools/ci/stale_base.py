@@ -32,6 +32,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -71,8 +72,11 @@ PENDING_STEPS = {
 GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
 # The checkout of trusted main whose Router package graph is read.
 REPO_ROOT = Path(__file__).resolve().parents[2]
-# go list may download the module's dependencies on a cold cache.
-GRAPH_TIMEOUT_SECONDS = 300
+# go list may download the module's dependencies on a cold cache: a few seconds
+# warm, about 7 minutes cold on a slow link. Both workflows stop after 10
+# minutes; this leaves about 2 for the API reads and the status. collect logs
+# each load time so this bound can be set from real runs.
+GRAPH_TIMEOUT_SECONDS = 480
 GRAPH_ERRORS = (OSError, ValueError, KeyError, subprocess.SubprocessError)
 
 
@@ -554,16 +558,24 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
     commits = [fetch_commit(repo, item) for item in listed]
     graph, unavailable = None, False
     if needs_graph(pr_number, pr_files, commits, pr_truncated):
+        started = time.monotonic()
         try:
             graph = load_router_graph()
         except GRAPH_ERRORS as error:
             detail = (getattr(error, "stderr", None) or "").strip()
             print(
-                f"Go package graph unavailable: {type(error).__name__}: {error}"
-                + (f"\n{detail}" if detail else ""),
+                f"Go package graph unavailable after "
+                f"{time.monotonic() - started:.1f}s of {GRAPH_TIMEOUT_SECONDS}s: "
+                f"{type(error).__name__}: {error}" + (f"\n{detail}" if detail else ""),
                 file=sys.stderr,
             )
             unavailable = True
+        else:
+            print(
+                f"Go package graph loaded in {time.monotonic() - started:.1f}s "
+                f"of {GRAPH_TIMEOUT_SECONDS}s",
+                file=sys.stderr,
+            )
     return head, evaluate(
         pr_number,
         pr_files,

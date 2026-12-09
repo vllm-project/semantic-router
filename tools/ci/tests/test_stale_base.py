@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -696,8 +697,16 @@ class CollectTests(unittest.TestCase):
 
     def test_the_graph_finds_a_change_to_an_imported_package(self) -> None:
         loader = mock.Mock(return_value=ROUTER)
-        verdict = self.collect_router(loader, [router("pkg/config/a.go")])
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            verdict = self.collect_router(loader, [router("pkg/config/a.go")])
         loader.assert_called_once_with()
+        # The load time is logged against the limit, to tune it from real runs.
+        self.assertRegex(
+            stderr.getvalue(),
+            rf"Go package graph loaded in \d+\.\ds of "
+            rf"{stale_base.GRAPH_TIMEOUT_SECONDS}s",
+        )
         self.assertEqual(verdict.state, STALE)
         self.assertEqual(
             verdict.overlaps[0].units,
@@ -708,7 +717,7 @@ class CollectTests(unittest.TestCase):
         for error in (
             FileNotFoundError("go"),
             subprocess.CalledProcessError(1, "go", stderr="go: missing module"),
-            subprocess.TimeoutExpired("go", 300),
+            subprocess.TimeoutExpired("go", stale_base.GRAPH_TIMEOUT_SECONDS),
             ValueError("empty or incomplete go list graph"),
             KeyError("Dir"),
         ):
@@ -731,6 +740,18 @@ class CollectTests(unittest.TestCase):
                 mock.Mock(side_effect=error), [router("pkg/config/a.go")]
             )
         self.assertIn("go: missing module", stderr.getvalue())
+        self.assertRegex(
+            stderr.getvalue(),
+            rf"unavailable after \d+\.\ds of {stale_base.GRAPH_TIMEOUT_SECONDS}s",
+        )
+
+    def test_the_timeout_fits_inside_the_workflow_limit(self) -> None:
+        # Both workflows stop after 10 minutes; the API reads need the rest.
+        for name in ("stale-base.yml", "dequeue-report.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            limit = int(re.search(r"timeout-minutes: (\d+)", text).group(1)) * 60
+            with self.subTest(workflow=name):
+                self.assertLessEqual(stale_base.GRAPH_TIMEOUT_SECONDS, limit - 120)
 
     def test_an_overlap_found_without_the_graph_survives_a_load_failure(
         self,
