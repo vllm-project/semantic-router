@@ -125,3 +125,24 @@ func TestToolsPluginLeavesTheOtherOutcomesAlone(t *testing.T) {
 		require.NotEqual(t, map[string]any{"type": "none"}, body.ToolChoice)
 	})
 }
+
+// Live routing applies mode none before the plugin runs, so the called tools
+// have to survive that first strip.
+func TestToolsPolicyNoneKeepsCalledToolsThroughRouting(t *testing.T) {
+	const body = `{"model":"vllm-sr/auto","store":false,"input":[
+		{"type":"message","role":"user","content":[{"type":"input_text","text":"draw a cat"}]},
+		{"type":"function_call","id":"fc_1","status":"completed","call_id":"call_1","name":"lookup","arguments":"{}"},
+		{"type":"function_call_output","id":"fco_1","call_id":"call_1","output":"ok"}],
+		"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{}}}]}`
+	t.Run("history kept", func(t *testing.T) {
+		sent := forwardResponsesUnderToolsPolicy(t, `{mode: none}`, body)
+		require.Equal(t, []string{"lookup"}, forwardedToolTypeNames(t, sent))
+		require.JSONEq(t, `"none"`, string(sent["tool_choice"]))
+	})
+	t.Run("history stripped", func(t *testing.T) {
+		sent := forwardResponsesUnderToolsPolicy(t, `{mode: none, strip_tool_history: true}`, body)
+		require.Empty(t, forwardedToolTypeNames(t, sent))
+		require.NotContains(t, sent, "tool_choice")
+		require.NotContains(t, string(sent["input"]), "function_call")
+	})
+}

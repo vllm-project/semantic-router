@@ -18,10 +18,13 @@ func (r *OpenAIRouter) applyPreDispatchToolsPolicy(
 	if request == nil || policy.EffectiveMode() != config.ToolsPolicyModeNone {
 		return false, nil
 	}
+	before := slices.Clone(request.Tools)
 	changed, removed := stripSemanticToolPolicy(request, policy.StripToolHistory)
 	if changed {
 		request.Generation++
 	}
+	// This runs before the plugin, which could no longer see the definitions.
+	keepCalledTools(request, before)
 	if removed > 0 {
 		logging.Infof("[ToolsPlugin] Request %q stripped %d prior tool-history messages or blocks", ctx.RequestID, removed)
 	}

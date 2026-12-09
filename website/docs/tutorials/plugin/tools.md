@@ -69,8 +69,10 @@ plugins:
 - `none` removes every tool, a Responses hosted tool such as
   `image_generation` included, and the request's `tool_choice`. With
   `strip_tool_history: true` it also removes prior assistant tool calls and
-  tool results from the provider-bound request. The policy runs after signal
-  and decision evaluation, so it never changes which route matched.
+  tool results from the provider-bound request. Without it, a tool the history
+  called keeps its definition under `tool_choice: none` on Messages and
+  Responses backends. The policy runs after signal and decision evaluation, so
+  it never changes which route matched.
 - `trusted_facts` gates tool use on operator policy, gateway attestation and
   fresh runtime availability (the decision's catalog, when its selection adds
   from one). It is off unless enabled.
