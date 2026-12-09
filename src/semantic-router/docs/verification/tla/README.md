@@ -2,7 +2,8 @@
 
 本目录把 `src/semantic-router` 中“没有显式写成状态机、但实际按状态迁移运行”的逻辑
 整理成清单，并用 Leslie Lamport 的 TLA+ / TLC 对其中并发与生命周期风险最高的几台
-状态机做穷举模型检查。模型检查确认了两处真实逻辑漏洞，代码已修复并补充回归测试。
+状态机做穷举模型检查。模型检查确认了两处真实逻辑漏洞：outlier 摘除修复随本 PR，
+熔断器的 late-success 修复已拆到独立 PR（#8245）并补充回归测试。
 
 ## 1. 方法
 
@@ -22,7 +23,7 @@
 | # | 位置 | 隐式状态 | 触发/转移 | 关键不变量 | 验证 |
 |---|------|----------|-----------|------------|------|
 | 1 | `pkg/fallback/circuit_breaker.go` | `closed / open / half_open` | `Allow`、`RecordSuccess`、`RecordFailure`、冷却到期 | 打开后只能由半开探针关闭；并发探针 ≤ `HalfOpenProbes` | **TLA+，发现并修复 late-success 漏洞** |
-| 2 | `pkg/upstream/outlier.go` | 在轮换 / 已摘除；`backoff` 档位 | 连续 5xx、成功率扫描、定时解除 | 摘除比例 ≤ `max_ejection_percent`；至少摘除 1 个（Envoy 语义） | **TLA+，发现并修复“永不摘除”漏洞** |
+| 2 | `pkg/upstream/outlier.go` | 在轮换 / 已摘除；`backoff` 档位 | 连续 5xx、成功率扫描、定时解除 | 摘除比例 ≤ `max_ejection_percent`；首次摘除不受 cap 限制 | **TLA+，发现并修复“永不摘除”漏洞** |
 | 3 | `pkg/upstream/health.go` | `pending / healthy / failed` | 主动探针成功/失败、阈值累计 | 失败阈值与恢复阈值；首次检查前不进入轮换 | 人工审计 + 既有测试 |
 | 4 | `pkg/upstream/breaker.go` | `active / waiting / retries` | `acquire`、`release`、context 取消、重试预算 | 不超 `MaxRequests/MaxPendingRequests/MaxRetries`；排队槽位不泄漏 | 人工审计 |
 | 5 | `pkg/cache/response_cache_service.go` | 无 flight / leader / follower；open / expired | `LookupExactCoalesced`、`StoreExact`、`ReleaseLease`、定时过期 | 每 key 至多一个 leader；`done` 只关闭一次；旧租约不能结束新 flight | **TLA+，无违规** |
@@ -65,7 +66,7 @@ TLC 有界参数见各 `*.cfg`（时间上限、attempt 数、entry 数等）。
 
 ## 4. 确认并修复的漏洞
 
-### 4.1 熔断器的“迟到成功”会关闭已打开的断路器
+### 4.1 熔断器的“迟到成功”会关闭已打开的断路器（修复已拆到独立 PR）
 
 **位置**：`pkg/fallback/circuit_breaker.go`。
 
