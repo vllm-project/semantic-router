@@ -159,7 +159,7 @@ lab schedule --card "$CARD"
 
 Here `DEV_MANIFEST` points to the audited matrix and `CARD` is the frozen development card for the selected pair. The 600 seconds is a reference for selecting tasks. Each DSH run retains its normal termination conditions. The card budgets whole attempts, including invalid attempts.
 
-For each `run` status, give the adapter the exact task, config fingerprint and `next.assignment_id` **before** it launches the worker. Import the independently graded result. Set `ATTEMPT` to the receipt that binds this assignment to its measurement, then request the next slot. Once the study reaches a terminal decision, read the summary.
+For each `run` status, give the adapter the exact task, config fingerprint and `next.assignment_id` **before** it launches the worker. The adapter writes an assignment-bound `execution-start.json` before launch and the matching `execution-end.json` at exit. Import the independently graded single-task result. Set `ATTEMPT` to the receipt that binds this assignment to its measurement, then request the next slot. Once the study reaches a terminal decision, read the summary.
 
 ```bash
 lab schedule --card "$CARD" --attempt "$ATTEMPT"

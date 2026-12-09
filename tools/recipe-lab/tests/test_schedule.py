@@ -86,6 +86,43 @@ class ScheduleTest(unittest.TestCase):
         )
         report = self.root / "signature.json"
         fixtures.put(report, self.report)
+        action = self.report["action"]
+
+        def gateway_row(count, before, after):
+            return {
+                "case": f"count-{count}",
+                "roles": ["user"] + ["assistant", "tool"] * count,
+                "request_sha256": digest(f"probe-{count}".encode()),
+                "http": 200,
+                "done": True,
+                "selected": after,
+                "returned": after,
+                "decision": "late",
+                "parent": {
+                    "request_sha256": digest(f"probe-{count}".encode()),
+                    "http": 200,
+                    "done": True,
+                    "selected": before,
+                    "returned": before,
+                    "decision": "late" if before == after else "fallback",
+                },
+            }
+
+        gateway = {
+            "kind": "real",
+            "backend_mode": "real",
+            "passed": True,
+            "source_sha": self.report["candidate_sha256"],
+            "parent_source_sha": self.report["base_config_sha256"],
+            "projected_sha": self.report["candidate_sha256"],
+            "public_model": "public",
+            "probes": [
+                gateway_row(action["before_upper"], "B", "B"),
+                gateway_row(action["after_upper"], "A", "B"),
+            ],
+        }
+        gateway_path = self.root / "gateway.json"
+        fixtures.put(gateway_path, gateway)
         self.protocol = {
             "schema": "recipe-lab-schedule-v1",
             "study": "pilot",
@@ -105,6 +142,8 @@ class ScheduleTest(unittest.TestCase):
             },
             "budget_episodes": 4,
             "repeats": 1,
+            "gateway_receipt": gateway_path.name,
+            "gateway_receipt_sha256": digest(gateway_path.read_bytes()),
         }
         fixtures.put(self.card, self.protocol)
 
@@ -129,6 +168,9 @@ class ScheduleTest(unittest.TestCase):
         receipts=None,
         strict=None,
         termination=None,
+        single_task=True,
+        launch_assignment=None,
+        frozen_split=None,
     ):
         arm = "fixed" if slot["role"] == "baseline" else "draft"
         assignment = slot["assignment_id"]
@@ -136,9 +178,26 @@ class ScheduleTest(unittest.TestCase):
         source = self.root / assignment
         shutil.copytree(self.root / arm, source)
         dsh = source / "dsh"
+        folder = dsh / "runs" / task / arm / "main"
+        frozen = fixtures.get(dsh / "frozen.json")
+        if frozen_split is not None:
+            frozen["split"] = frozen_split
+        if single_task:
+            frozen["cases"] = {task: frozen["cases"][task]}
+            for other in ("task", "guard"):
+                if other == task:
+                    continue
+                shutil.rmtree(dsh / "runs" / other, ignore_errors=True)
+                (dsh / "bindings" / other / (arm + ".json")).unlink(missing_ok=True)
+        fixtures.put(dsh / "frozen.json", frozen)
+        if (single_task or frozen_split) and (folder / "protocol.json").is_file():
+            protocol = fixtures.get(folder / "protocol.json")
+            protocol["verified_task_packet_sha256"] = digest(
+                (dsh / "frozen.json").read_bytes()
+            )
+            fixtures.put(folder / "protocol.json", protocol)
         binding = dsh / "bindings" / task / (arm + ".json")
         fixtures.put(binding, dict(fixtures.get(binding), assignment_id=assignment))
-        folder = dsh / "runs" / task / arm / "main"
         if receipts is not None:
             (folder / "requests.jsonl").write_bytes(
                 test_signature.encode_rows(receipts)
@@ -158,26 +217,9 @@ class ScheduleTest(unittest.TestCase):
         if status == "grader_error":
             native["judge_exit"] = 2
         fixtures.put(result, native)
-        if status == "completed":
-            measurement = self.run.cli(
-                "record",
-                "--run",
-                source,
-                "--arm",
-                arm,
-                "--config",
-                source / "config.yaml",
-                "--public-model",
-                "public",
-                "--strong",
-                "A",
-                "--hypothesis",
-                "paired prospective case",
-            )["record_id"]
-            return dict(slot, measurement=measurement)
         controls = self.ledger.measure(self.base)["cases"][task]["controls"]
         common = {
-            "assignment_id": assignment,
+            "assignment_id": launch_assignment or assignment,
             "clock": "CLOCK_BOOTTIME",
             "boot_id": "test-boot",
         }
@@ -199,6 +241,23 @@ class ScheduleTest(unittest.TestCase):
                 judge_exit=2 if status == "grader_error" else None,
             ),
         )
+        if status == "completed":
+            measurement = self.run.cli(
+                "record",
+                "--run",
+                source,
+                "--arm",
+                arm,
+                "--config",
+                source / "config.yaml",
+                "--public-model",
+                "public",
+                "--strong",
+                "A",
+                "--hypothesis",
+                "paired prospective case",
+            )["record_id"]
+            return dict(slot, measurement=measurement)
         if early:
             for name in (
                 "protocol.json",
@@ -301,6 +360,43 @@ class ScheduleTest(unittest.TestCase):
             self.poll(self.fresh_run(slot, rewrap=True))
         self.assertEqual(self.poll()["spent_episodes"], 0)
 
+    def test_signature_alone_cannot_start_a_new_trial(self):
+        card = {
+            key: value
+            for key, value in self.protocol.items()
+            if not key.startswith("gateway_receipt")
+        }
+        path = self.root / "signature-only.json"
+        fixtures.put(path, card)
+        with self.assertRaisesRegex(ValueError, "real paired gateway receipt"):
+            schedule(self.ledger, SimpleNamespace(card=path, attempt=None))
+        summary = self.run.cli("decision-summary", "--card", path)
+        self.assertEqual(summary["decision"], "not_enrolled")
+
+    def test_unrecorded_run_cannot_fill_a_new_slot(self):
+        slot = self.poll()["next"]
+        attempt = self.fresh_run(slot, launch_assignment="d" * 64)
+        with self.assertRaisesRegex(ValueError, "launch and completion"):
+            self.poll(attempt)
+        self.assertEqual(self.poll()["spent_episodes"], 0)
+
+    def test_scheduled_measurement_must_contain_one_task(self):
+        slot = self.poll()["next"]
+        attempt = self.fresh_run(slot, single_task=False)
+        with self.assertRaisesRegex(ValueError, "exactly the assigned task"):
+            self.poll(attempt)
+        self.assertEqual(self.poll()["spent_episodes"], 0)
+
+    def test_holdout_invalid_attempt_leaves_budget_unchanged(self):
+        slot = self.poll()["next"]
+        attempt = self.fresh_run(
+            slot, status="runner_error", early=True, frozen_split="holdout"
+        )
+        with self.assertRaisesRegex(ValueError, "split"):
+            self.poll(attempt)
+        self.assertEqual(self.poll()["spent_episodes"], 0)
+        self.assertEqual(self.poll()["invalid_attempts"], 0)
+
     def test_foreign_assignment_rejected_even_when_slot_and_config_match(self):
         slot = self.poll()["next"]
         foreign = {**slot, "assignment_id": "c" * 64}
@@ -365,6 +461,42 @@ class ScheduleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "retain as historical"):
             self.poll()
         self.assertEqual(fixtures.get(state), old)
+
+    def test_paired_guard_loss_blocks_advance_despite_more_total_passes(self):
+        card = dict(self.protocol, repeats=4, budget_episodes=16)
+        history = []
+        for rep in range(1, 5):
+            baseline = rep in (1, 2)
+            candidate = rep in (1, 2, 3, 4) and rep != 2
+            for task, left, right in (
+                ("guard", baseline, candidate),
+                ("task", True, True),
+            ):
+                history.extend(
+                    [
+                        {
+                            "repeat": rep,
+                            "task": task,
+                            "role": "baseline",
+                            "valid": True,
+                            "strict": left,
+                            "seconds": 7,
+                        },
+                        {
+                            "repeat": rep,
+                            "task": task,
+                            "role": "candidate",
+                            "valid": True,
+                            "strict": right,
+                            "seconds": 7,
+                        },
+                    ]
+                )
+        result = decision(card, self.report, history)
+        self.assertEqual(result["status"], "defer")
+        self.assertEqual(result["repeat_tasks"], ["guard"])
+        self.assertEqual(result["paired_by_task"]["guard"]["paired_regressions"], 1)
+        self.assertEqual(result["paired_by_task"]["guard"]["candidate_passes"], 3)
 
     def test_guard_loss_and_uninformative_signature(self):
         pair = [

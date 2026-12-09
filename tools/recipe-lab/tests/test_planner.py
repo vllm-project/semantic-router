@@ -9,6 +9,7 @@ from pathlib import Path
 import test_loop as fixtures
 import yaml
 from recipe_lab.core.loop_evidence import digest
+from recipe_lab.planning.planner import after_gateway, next_probe
 from recipe_lab.planning.planning_space import render_handoff
 from test_planning_probe import sample as probe_sample
 from test_signature import encode_rows, receipts
@@ -367,6 +368,7 @@ class PlannerTest(unittest.TestCase):
                 receipt = probe_sample(kind)
                 receipt.update(
                     source_sha=prepared["candidate_sha256"],
+                    parent_source_sha=digest(self.config.read_bytes()),
                     projected_sha=prepared["candidate_sha256"],
                     public_model="public",
                 )
@@ -377,6 +379,10 @@ class PlannerTest(unittest.TestCase):
                             row["decision"]
                         ]
                         row["returned"] = row["selected"]
+                    parent = row.get("parent")
+                    if parent and parent.get("decision"):
+                        parent["decision"] = "fast"
+                        parent["returned"] = parent["selected"]
                 fixtures.put(file, receipt)
                 step = self.plan(base, "--anchor", ref, "--probe-receipt", file)["next"]
                 self.assertEqual(step["action"], expected)
@@ -408,6 +414,158 @@ class PlannerTest(unittest.TestCase):
         fixtures.put(file, receipt)
         step = self.plan(base, "--anchor", ref, "--probe-receipt", file)["next"]
         self.assertEqual(step["action"], "diagnose_gateway_probe")
+
+    def test_ranked_requires_probe_uses_a_paired_gateway_comparison(self):
+        space = {
+            "candidates": [
+                {
+                    "id": "edit-x",
+                    "kind": "requires_probe",
+                    "candidate_sha256": "a" * 64,
+                    "predicate": None,
+                }
+            ],
+            "fast": "B",
+            "strong": "A",
+        }
+        choices = [
+            {
+                "candidate": "edit-x",
+                "task": "task",
+                "measurement": "m",
+                "anchor": False,
+                "candidate_sha256": "a" * 64,
+                "affected_parent_calls": [1],
+                "measurements": ["m"],
+                "observed_seconds": 1,
+                "fraction_of_task": 0.1,
+                "parent_seconds": 10,
+            }
+        ]
+        evidence = {
+            "edit-x": [
+                {
+                    "task": "task",
+                    "measurement": "m",
+                    "parent_strict": True,
+                    "instruction_sha256": "b" * 64,
+                    "parent_termination": "natural_completion",
+                    "fit_estimate_exceeded_calls": [],
+                    "missing_fit_calls": [],
+                }
+            ]
+        }
+        step = next_probe(choices, evidence, space, [])
+        self.assertEqual(step["action"], "compare_gateway_decisions")
+
+    def test_paired_gateway_receipt_advances_both_requires_probe_paths(self):
+        parent = self.config.read_bytes()
+        candidate = b"candidate: true\n"
+        candidate_sha = digest(candidate)
+        cards = {
+            model: {
+                "name": model,
+                "provider_model_id": model + "-up",
+                "context_window_size": 1024,
+                "max_output_tokens": 64,
+                "capabilities": ["text", "tool_use"],
+            }
+            for model in ("A", "B")
+        }
+        evidence = {
+            "edit-test": [
+                {
+                    "task": "guard",
+                    "parent_strict": True,
+                    "parent_termination": "natural_completion",
+                    "unknown_calls": [],
+                    "changed_decision_calls": [],
+                }
+            ]
+            * 2
+        }
+
+        def receipt(path, row):
+            fixtures.put(
+                path,
+                {
+                    "kind": "real",
+                    "backend_mode": "real",
+                    "passed": True,
+                    "source_sha": candidate_sha,
+                    "parent_source_sha": digest(parent),
+                    "projected_sha": candidate_sha,
+                    "public_model": "public",
+                    "probes": [row],
+                },
+            )
+            return path
+
+        def paired_row(count=None, before="A", after="B"):
+            roles = (
+                ["user"] if count is None else ["user"] + ["assistant", "tool"] * count
+            )
+            row = {
+                "case": "probe",
+                "roles": roles,
+                "request_sha256": "a" * 64,
+                "http": 200,
+                "done": True,
+                "selected": after,
+                "returned": after,
+                "decision": "first_tool_turn",
+                "parent": {
+                    "request_sha256": "a" * 64,
+                    "http": 200,
+                    "done": True,
+                    "selected": before,
+                    "returned": before,
+                    "decision": "first_tool_turn",
+                },
+            }
+            return row
+
+        for scope, extra, row in [
+            (
+                "first_tool_guard",
+                {"edit": {"before_model": "A", "after_model": "B"}},
+                paired_row(),
+            ),
+            (
+                "changed_window_only",
+                {"affected_interval": {"lower": 4, "upper": 8}},
+                paired_row(4),
+            ),
+        ]:
+            with self.subTest(scope=scope):
+                space = {
+                    "candidates": [
+                        {
+                            "id": "edit-test",
+                            "candidate_sha256": candidate_sha,
+                            "predicate_scope": scope,
+                            **extra,
+                        }
+                    ],
+                    "fast": "B",
+                    "strong": "A",
+                    "public_model": "public",
+                    "filters_user_messages": False,
+                    "base_config_sha256": digest(parent),
+                }
+                step = {
+                    "action": "compare_gateway_decisions",
+                    "candidate": "edit-test",
+                    "candidate_sha256": candidate_sha,
+                    "task": "task",
+                    "guard_options": ["guard"],
+                }
+                path = receipt(self.root / f"{scope}.json", row)
+                result = after_gateway(
+                    path, step, space, evidence, cards, candidate, None
+                )
+                self.assertEqual(result["action"], "plan_paired_development")
+                self.assertEqual(result["reproduced_guard_options"], ["guard"])
 
     def test_promoted_candidate_is_confirmed_instead_of_reproposed(self):
         base = self.measured()
@@ -477,6 +635,7 @@ class PlannerTest(unittest.TestCase):
         probe = probe_sample("real")
         probe.update(
             source_sha=digest(candidate.read_bytes()),
+            parent_source_sha=digest(self.config.read_bytes()),
             projected_sha=digest(candidate.read_bytes()),
             public_model="public",
         )
@@ -487,6 +646,10 @@ class PlannerTest(unittest.TestCase):
                     row["decision"]
                 ]
                 row["returned"] = row["selected"]
+            parent = row.get("parent")
+            if parent and parent.get("decision"):
+                parent["decision"] = "fast"
+                parent["returned"] = parent["selected"]
         receipt = self.root / "public.json"
         fixtures.put(receipt, probe)
         plan = self.plan(

@@ -10,7 +10,15 @@ from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 
-from recipe_lab.core.loop_evidence import check, check_client, component, digest, sha
+from recipe_lab.core.loop_evidence import (
+    HTTP_OK,
+    check,
+    check_client,
+    component,
+    digest,
+    packet_split,
+    sha,
+)
 from recipe_lab.evidence.signature import signature
 from recipe_lab.planning.headroom import unique_fields
 
@@ -374,6 +382,72 @@ def _protocol(ledger, path):
     return card, digest(raw), report, parent
 
 
+def gateway_evidence(path, card, report, parent):
+    """A v1 signature predicts a window change; a new trial also needs a real route receipt."""
+    from recipe_lab.planning.planning_probe import actual_count  # noqa: PLC0415
+
+    check(
+        meaningful(card.get("gateway_receipt"))
+        and meaningful(card.get("gateway_receipt_sha256")),
+        "v1 cards require a real paired gateway receipt before issuing assignments",
+    )
+    raw = (path.parent / card["gateway_receipt"]).read_bytes()
+    check(
+        digest(raw) == sha(card["gateway_receipt_sha256"]),
+        "development gateway receipt changed",
+    )
+    receipt = parse(raw)
+    check(
+        receipt.get("kind") == "real"
+        and receipt.get("backend_mode") == "real"
+        and receipt.get("passed") is True,
+        "v1 cards require a passing real gateway receipt before issuing assignments",
+    )
+    check(
+        receipt.get("source_sha") == report["candidate_sha256"]
+        and receipt.get("parent_source_sha") == report["base_config_sha256"]
+        and receipt.get("public_model") == parent["public_model"],
+        "gateway receipt differs from this card's candidate or parent",
+    )
+    sha(receipt.get("projected_sha"))
+    action = report["action"]
+    lower, before, after = (
+        action["lower"],
+        action["before_upper"],
+        action["after_upper"],
+    )
+    retained = changed = 0
+    for row in receipt.get("probes", []):
+        if not isinstance(row, dict) or not row.get("case"):
+            raise ValueError("gateway receipt needs named probe observations")
+        parent_row = row.get("parent")
+        check(
+            isinstance(parent_row, dict)
+            and parent_row.get("request_sha256") == row.get("request_sha256"),
+            "gateway receipt needs a paired parent observation per request",
+        )
+        for side in (row, parent_row):
+            check(
+                side.get("http") == HTTP_OK
+                and side.get("done") is True
+                and isinstance(side.get("selected"), str)
+                and side["selected"]
+                and isinstance(side.get("returned"), str)
+                and side["returned"],
+                "gateway receipt needs completed parent and candidate responses",
+            )
+        count = actual_count(row.get("roles"), "tool_results")
+        check(count is not None, "gateway probe needs a visible tool-result count")
+        if lower <= count <= before:
+            retained += int(row["selected"] == parent_row["selected"])
+        elif before < count <= after or after < count <= before:
+            changed += int(row["selected"] != parent_row["selected"])
+    check(
+        retained > 0 and changed > 0,
+        "gateway receipt must show the retained route and the changed boundary",
+    )
+
+
 def measurements_for(ledger, attempt, parent, config_hash):
     from recipe_lab.loop import verify  # noqa: PLC0415
 
@@ -409,6 +483,36 @@ def measurements_for(ledger, attempt, parent, config_hash):
         parse(raw).get("assignment_id") == attempt["assignment_id"],
         "graded run binding lacks the matching prospective assignment",
     )
+    check(
+        set(row["cases"]) == {task},
+        "scheduled measurements must contain exactly the assigned task",
+    )
+    receipts = {}
+    for name in ("execution-start.json", "execution-end.json"):
+        file = result.parent / name
+        check(
+            str(file) in row["evidence"],
+            "scheduled measurement lacks a launch and completion receipt",
+        )
+        payload = file.read_bytes()
+        check(
+            row["evidence"][str(file)] == digest(payload),
+            "scheduled launch or completion receipt changed",
+        )
+        receipts[name] = parse(payload)
+    start, end = receipts["execution-start.json"], receipts["execution-end.json"]
+    controls = parent["cases"][task]["controls"]
+    check(
+        start["assignment_id"] == end["assignment_id"] == attempt["assignment_id"]
+        and start["clock"] == end["clock"] == "CLOCK_BOOTTIME"
+        and meaningful(start.get("boot_id"))
+        and start["boot_id"] == end["boot_id"]
+        and type(start.get("monotonic_ns")) is int
+        and type(end.get("monotonic_ns")) is int
+        and 0 <= start["monotonic_ns"] < end["monotonic_ns"]
+        and start.get("controls_sha256") == digest(canonical(controls).encode()),
+        "scheduled measurement lacks assignment-bound launch and completion receipts",
+    )
     files = {
         k: row["evidence"][str(result.parent / k)]
         for k in ("result.json", "requests.jsonl")
@@ -435,6 +539,8 @@ def invalid_attempt(attempt, parent, config_hash):
         return parse(raw)
 
     frozen = read(root / "frozen.json")
+    # Reject sealed evaluation data before any other invalid-run evidence is used.
+    packet_split(frozen, "dev")
     binding = read(root / "bindings" / task / (arm + ".json"))
     controls = parent["cases"][task]["controls"]
     stable = {
@@ -612,6 +718,7 @@ def decision(card, report, history):
         task: {
             "baseline_passes": 0,
             "candidate_passes": 0,
+            "paired_regressions": 0,
             "joint_successes": 0,
             "joint_seconds_saved": 0.0,
         }
@@ -653,14 +760,15 @@ def decision(card, report, history):
             stat = stats[task]
             stat["baseline_passes"] += int(baseline["strict"])
             stat["candidate_passes"] += int(candidate["strict"])
+            if baseline["strict"] and not candidate["strict"]:
+                stat["paired_regressions"] += 1
             if baseline["strict"] and candidate["strict"]:
                 stat["joint_successes"] += 1
                 stat["joint_seconds_saved"] += (
                     baseline["seconds"] - candidate["seconds"]
                 )
-            if (
-                rep == card["repeats"]
-                and stat["candidate_passes"] < stat["baseline_passes"]
+            if rep == card["repeats"] and (
+                stat["candidate_passes"] < stat["baseline_passes"]
             ):
                 return {
                     **result,
@@ -674,6 +782,14 @@ def decision(card, report, history):
             **result,
             "status": "defer",
             "reason": "the fresh guard baseline did not reproduce",
+        }
+    regressions = [task for task, stat in stats.items() if stat["paired_regressions"]]
+    if regressions:
+        return {
+            **result,
+            "status": "defer",
+            "reason": "paired strict regression within repeats",
+            "repeat_tasks": regressions,
         }
     unstable = [
         task
@@ -812,6 +928,8 @@ def schedule(ledger, args):
     )
 
     card, card_hash, report, parent = protocol(ledger, args.card)
+    if card["schema"] == "recipe-lab-schedule-v1":
+        gateway_evidence(args.card, card, report, parent)
     workspace = ledger.path.parent / "schedules" / card["study"]
     workspace.mkdir(parents=True, exist_ok=True)
     path = workspace / "state.json"

@@ -537,6 +537,9 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
             )
         },
     )
+    for receipt in ("execution-start.json", "execution-end.json"):
+        if (folder / receipt).is_file():
+            files.read(folder / receipt)
     analysis = traffic(
         files.read(folder / "requests.jsonl"),
         result,
