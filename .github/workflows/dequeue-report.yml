@@ -43,6 +43,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # Stale Base reads the Router package graph of this main checkout with
+      # go list, which compiles nothing. Same version and cache key as the
+      # other Go jobs.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: '**/go.sum'
       - name: Log the event and, when enabled, report it
         env:
           GH_TOKEN: ${{ github.token }}
