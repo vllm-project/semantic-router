@@ -25,6 +25,19 @@ func (r *OpenAIRouter) updateResponseCache(ctx *RequestContext, responseBody []b
 	if !r.semanticCacheEnabledForRequest(ctx) {
 		return
 	}
+	// An answer whose stop reason reports cancellation, an error, or a
+	// provider-specific abnormal termination (such as abort, error, repetition,
+	// or insufficient_system_resource) reaches the client as 200 but must not
+	// be cached and replayed to later requests. Check this before probing
+	// streaming replay so an aborted or errored stream is not re-encoded only
+	// to be discarded.
+	if shouldSkipCacheWriteForStopReason(ctx.SemanticResponse) {
+		metrics.RecordCacheWriteSkipped(nonCacheableStopReasonLabel)
+		if span := trace.SpanFromContext(ctx.TraceContext); span.IsRecording() {
+			span.SetAttributes(attribute.String(tracing.AttrCacheWriteSkippedReason, nonCacheableStopReasonLabel))
+		}
+		return
+	}
 	// A streamed request's hit streams the entry back, so an answer the stream
 	// encoder cannot write, such as a generated image, would fail every hit.
 	if ctx.ExpectStreamingResponse && ctx.SemanticResponse != nil && !r.streamsFromCache(ctx) {
@@ -40,17 +53,6 @@ func (r *OpenAIRouter) updateResponseCache(ctx *RequestContext, responseBody []b
 	if response := ctx.SemanticResponse; response != nil &&
 		llmprotocol.TruncatedToolCall(*response, llmprotocol.DefaultPolicy().Limits.JSONDepth) != nil {
 		metrics.RecordCacheWriteSkipped("tool_call_cut")
-		return
-	}
-	// An answer whose stop reason reports cancellation, an error, or a
-	// provider-specific abnormal termination (such as abort, error, repetition,
-	// or insufficient_system_resource) reaches the client as 200 but must not
-	// be cached and replayed to later requests.
-	if shouldSkipCacheWriteForStopReason(ctx.SemanticResponse) {
-		metrics.RecordCacheWriteSkipped(nonCacheableStopReasonLabel)
-		if span := trace.SpanFromContext(ctx.TraceContext); span.IsRecording() {
-			span.SetAttributes(attribute.String(tracing.AttrCacheWriteSkippedReason, nonCacheableStopReasonLabel))
-		}
 		return
 	}
 	// A cache hit runs no guard, so an answer is kept only as the guard let it
