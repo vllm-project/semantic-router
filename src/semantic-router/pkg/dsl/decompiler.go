@@ -125,10 +125,8 @@ func sanitizeName(name string) string {
 }
 
 func quoteName(name string) string {
-	for _, ch := range name {
-		if !isIdentPart(ch) {
-			return fmt.Sprintf("%q", name)
-		}
+	if !bareIdentifier.MatchString(name) {
+		return fmt.Sprintf("%q", name)
 	}
 	return name
 }
