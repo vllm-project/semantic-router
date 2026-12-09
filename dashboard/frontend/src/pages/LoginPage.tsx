@@ -4,11 +4,18 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeft, ArrowRight, Mail, UserRound } from 'lucide-react'
 
 import { preloadDashboardRoute } from '../app/routeLoaders'
-import AuthBackdrop, { AuthCard, AuthCardHeader, AuthError } from '../components/AuthBackdrop'
+import AuthBackdrop, {
+  AuthCard,
+  AuthCardHeader,
+  AuthError,
+  AuthSwitch,
+} from '../components/AuthBackdrop'
 import PasswordInput from '../components/PasswordInput'
 import { useAuth } from '../contexts/AuthContext'
 import { useSetup } from '../contexts/SetupContext'
 import { Button, Field, InputGroup, Label, Skeleton } from '../ui'
+import SignupCard from './SignupCard'
+import type { SignupInfo } from './signupSupport'
 import {
   MIN_PASSWORD_LENGTH,
   ROUTE_PRELOAD_GRACE_MS,
@@ -59,6 +66,17 @@ const BOOTSTRAP_STEPS: BootstrapStep[] = [
 ]
 
 const ease = [0.16, 1, 0.3, 1] as const
+
+/** A short message for a refused sign-in. */
+function signInErrorMessage(serverMessage: string): string {
+  const message = serverMessage.toLowerCase()
+  if (message.includes('too many')) return 'Too many attempts. Try again in a few minutes.'
+  if (message.includes('not active')) return 'This account is turned off. Ask an administrator.'
+  if (message.includes('invalid') || message.includes('401') || message.includes('credential')) {
+    return 'Wrong email or password. Forgot your password? Ask an administrator.'
+  }
+  return 'Couldn’t sign in. Try again.'
+}
 
 function CheckingCard() {
   return (
@@ -131,6 +149,8 @@ const LoginPage: React.FC = () => {
   const [error, setError] = useState('')
   const [invalidField, setInvalidField] = useState<'email' | 'password' | null>(null)
   const [pending, setPending] = useState(false)
+  const [signupInfo, setSignupInfo] = useState<SignupInfo | null>(null)
+  const [signingUp, setSigningUp] = useState(false)
 
   const isFirstServe = Boolean(setupState?.setupMode)
   const targetAfterLogin = resolvePostAuthTarget(isFirstServe, from)
@@ -168,6 +188,21 @@ const LoginPage: React.FC = () => {
     void load()
   }, [])
 
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/auth/signup/', { method: 'GET' })
+      .then((response) => (response.ok ? (response.json() as Promise<SignupInfo>) : null))
+      .then((info) => {
+        if (!cancelled) setSignupInfo(info?.open ? info : null)
+      })
+      .catch(() => {
+        if (!cancelled) setSignupInfo(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const showError = (message: string, field: 'email' | 'password' | null = null) => {
     setError(message)
     setInvalidField(field)
@@ -196,7 +231,7 @@ const LoginPage: React.FC = () => {
   const onSubmitLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!loginEmail.trim().includes('@')) {
-      showError('Enter the email address of your dashboard account.', 'email')
+      showError('Enter your email address.', 'email')
       return
     }
     if (!loginPassword) {
@@ -210,8 +245,7 @@ const LoginPage: React.FC = () => {
       await login(loginEmail.trim(), loginPassword)
       await navigateAfterAuth()
     } catch (err) {
-      const fallback = 'Login failed. Please check credentials.'
-      showError(err instanceof Error ? formatServerMessage(err.message, fallback) : fallback)
+      showError(signInErrorMessage(err instanceof Error ? err.message : ''), 'password')
       setPending(false)
     }
   }
@@ -271,6 +305,20 @@ const LoginPage: React.FC = () => {
     <AuthBackdrop>
       {bootstrapStatus === 'checking' ? (
         <CheckingCard />
+      ) : signingUp && signupInfo && !isBootstrapMode ? (
+        <SignupCard
+          info={signupInfo}
+          onSignIn={(email) => {
+            if (email) setLoginEmail(email)
+            showError('')
+            setSigningUp(false)
+          }}
+          onCreated={async (token, user) => {
+            setPending(true)
+            setSession(token, user)
+            await navigateAfterAuth()
+          }}
+        />
       ) : isBootstrapMode ? (
         <AuthCard note="This account owns the dashboard. Invite more people later from Settings, under Access.">
           <AnimatePresence mode="wait" initial={false}>
@@ -409,11 +457,8 @@ const LoginPage: React.FC = () => {
           </form>
         </AuthCard>
       ) : (
-        <AuthCard note="Sessions use an HttpOnly cookie. Applications call the router endpoint, not this dashboard.">
-          <AuthCardHeader
-            title="Sign in to Semantic Router"
-            description="Use your dashboard account to manage routing."
-          />
+        <AuthCard>
+          <AuthCardHeader title="Welcome back" description="Sign in to vLLM Semantic Router" />
 
           {returnTo ? (
             <p className="-mt-2 mb-5 text-center text-xs text-subtle-foreground">
@@ -447,12 +492,7 @@ const LoginPage: React.FC = () => {
             </Field>
 
             <div className="grid gap-1.5">
-              <div className="flex items-center justify-between gap-3">
-                <Label htmlFor="login-password">Password</Label>
-                <span className="text-xs text-subtle-foreground">
-                  Forgot it? Ask an administrator.
-                </span>
-              </div>
+              <Label htmlFor="login-password">Password</Label>
               <PasswordInput
                 id="login-password"
                 name="password"
@@ -476,10 +516,19 @@ const LoginPage: React.FC = () => {
               loading={pending}
               disabled={pending || isLoading}
             >
-              {pending ? 'Signing in…' : 'Continue'}
-              {pending ? null : <ArrowRight />}
+              {pending ? 'Signing in…' : 'Sign in'}
             </Button>
           </form>
+          {signupInfo ? (
+            <AuthSwitch
+              prompt="New here?"
+              action="Create an account"
+              onClick={() => {
+                showError('')
+                setSigningUp(true)
+              }}
+            />
+          ) : null}
         </AuthCard>
       )}
     </AuthBackdrop>

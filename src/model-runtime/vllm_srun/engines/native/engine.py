@@ -199,24 +199,20 @@ class NativeEngineModel(EngineModel):
         # other, and a frozenset consents to some slots only. The accelerator
         # scope narrows consent further when a record covers only some of the
         # device class's accelerators.
-        consents = (
-            spec.dtype.approximate_cpu_kernels
-            if self.device.type == "cpu"
-            else spec.dtype.approximate_kernels
-        )
-        self.kernels.allow_approximate = (
-            not options.exact_kernels_only
-            and bool(consents)
-            and (
-                spec.dtype.approximate_accelerators is None
-                or accelerator.name in spec.dtype.approximate_accelerators
-            )
-        )
-        # A family may consent to some slots only (DtypePolicy.approximate_cpu_kernels).
-        self.kernels.approximate_slots = (
-            consents if isinstance(consents, frozenset) else None
+        self.kernels.consent(
+            spec.dtype.consents_on(accelerator.name, self.device.type == "cpu"),
+            options.exact_kernels_only,
         )
         self.kernels.use_variants(spec.kernel_variants)
+        # Unpadded noncausal forwards longer than a graph holds attend to every key;
+        # measured on CUDA only, so ROCm keeps the mask.
+        self.unmasked_above = (
+            fast.MAX_GRAPH_TOKENS
+            if self.kernels.allow_approximate
+            and self.device.type == "cuda"
+            and torch.version.hip is None
+            else None
+        )
         fused_int4 = self.kernels.allow_approximate and torch.version.hip is None
         nvfp4: list[quantized.NVFP4Linear] = []
         for layer in self._quantized():
@@ -336,7 +332,11 @@ class NativeEngineModel(EngineModel):
         ):
             self.fast["lora"] = fast.install_lean_lora(backbone)
         if options.fused_kernels or options.graphs:
-            self.masks = fast.NoncausalMasks() if self.noncausal else fast.Masks()
+            self.masks = (
+                fast.NoncausalMasks(self.unmasked_above)
+                if self.noncausal
+                else fast.Masks()
+            )
         if options.graphs and not quantized.capture_safe(backbone):
             self.fast["graphs_skipped"] = (
                 "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
@@ -1000,7 +1000,7 @@ class NativeEngineModel(EngineModel):
         self, input_ids: torch.Tensor, attention_mask: torch.Tensor, padded: bool
     ) -> torch.Tensor:
         """The backbone under the noncausal full-attention mask (eager)."""
-        full, linear = noncausal_masks(attention_mask, padded)
+        full, linear = noncausal_masks(attention_mask, padded, self.unmasked_above)
         hidden: torch.Tensor = self.backbone(
             input_ids, attention_mask, masks={"full": full, "linear": linear}
         )
@@ -1140,15 +1140,19 @@ class NativeEngineModel(EngineModel):
         stack's reduced copy when one is loaded, and every stack has its graphs.
         A batch that names a tower runs it on its named inputs. Towers carry
         image/audio inputs with no token count, so they run the configured
-        count and stay out of the token-size learning.
+        count and stay out of the token-size learning, as does a batch whose
+        images run the tower inside it (pixel values without features).
         """
-        if batch.tower is not None:
+        images = batch.images
+        if batch.tower is not None or (images is not None and images.features is None):
             return self._untimed(lambda: self._encode(batch))
         return self._with_threads(batch.input_ids.numel(), lambda: self._encode(batch))
 
     def _encode(self, batch: EncoderBatch) -> EncoderOutput:
         if batch.tower is not None:
             return self._encode_tower(batch)
+        if batch.images is not None:
+            return self._encode_images(batch)
         stack = self.backbone if batch.branch is None else self.branches[batch.branch]
         if not hasattr(stack, "encode"):
             return self._encode_decoder(batch)
@@ -1193,6 +1197,42 @@ class NativeEngineModel(EngineModel):
             layout = backbone.padded(batch.attention_mask, rows, width, self.device)
         with torch.inference_mode(), context():
             hidden = backbone.encode(input_ids, layout, exits, batch.normalize_exits)
+        return EncoderOutput(hidden=hidden)
+
+    def _encode_images(self, batch: EncoderBatch) -> EncoderOutput:
+        """Padded rows whose image placeholders read the vision tower's features (``EncoderBatch.images``)."""
+        images = cast(ImageInputs, batch.images)
+        if batch.lengths is not None or batch.branch is not None or batch.reduced:
+            raise ValueError(
+                "image inputs run padded rows on the backbone's own stack: "
+                "never packed, branched or reduced"
+            )
+        if images.videos is not None:
+            raise ValueError("encoder batches read no videos")
+        if not hasattr(self.backbone, "encode"):
+            raise ValueError(f"the {self.spec.name} backbone is not an encoder")
+        backbone = cast(models.ImageEncoderBackbone, self.backbone)
+        exits = tuple(batch.layers) or (backbone.num_layers,)
+        input_ids = batch.input_ids.to(self.device)
+        rows, width = input_ids.shape
+        layout = backbone.padded(batch.attention_mask, rows, width, self.device)
+        placeholders = int((batch.input_ids == images.token_id).sum())
+        with torch.inference_mode(), self.autocast():
+            (features, token_id), _videos, _merge = self._media_inputs(
+                images, batch.input_ids
+            )
+            if features.shape[0] != placeholders:
+                raise ValueError(
+                    f"{placeholders} image tokens but the features hold {features.shape[0]}"
+                )
+            embeds = backbone.embed(input_ids, (features, token_id))
+            hidden = backbone.encode(
+                input_ids,
+                layout,
+                exits,
+                batch.normalize_exits,
+                inputs_embeds=embeds,
+            )
         return EncoderOutput(hidden=hidden)
 
     def _encode_tower(self, batch: EncoderBatch) -> EncoderOutput:

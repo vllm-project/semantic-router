@@ -1,9 +1,15 @@
 import os
+import sys
 
 import pytest
 from vllm_srun import cli
 from vllm_srun.cli import build_parser, config_from_args, main
-from vllm_srun.config import EngineArgs
+from vllm_srun.config import (
+    EngineArgs,
+    ModelConfig,
+    OptionError,
+    ServeConfig,
+)
 from vllm_srun.plugins import registry
 
 
@@ -116,6 +122,103 @@ def test_invalid_engine_arguments_are_refused(argv, message):
         config_from_args(build_parser().parse_args(["serve", "m", *argv]))
 
 
+# A process option's flag, its ServeConfig field, values out of its range and
+# what the refusal asks for.
+OUT_OF_RANGE = [
+    ("--max-request-bytes", "max_request_bytes", ("0", "-1"), "a positive integer"),
+    ("--max-bundle-tasks", "max_bundle_tasks", ("0", "-1"), "a positive integer"),
+    ("--threads", "threads", ("0", "-2"), "a positive integer"),
+    ("--max-queue", "max_queue", ("-1",), "a non-negative integer"),
+    ("--max-queued-tokens", "max_queued_tokens", ("-1",), "a non-negative integer"),
+    (
+        "--result-cache-entries",
+        "result_cache_entries",
+        ("-1",),
+        "a non-negative integer",
+    ),
+    ("--media-workers", "media_workers", ("-1",), "a non-negative integer"),
+    (
+        "--memory-budget",
+        "memory_budget_gib",
+        ("0", "-1", "nan", "inf"),
+        "a positive number of GiB",
+    ),
+    (
+        "--load-retry-seconds",
+        "load_retry_seconds",
+        ("-1", "nan", "inf"),
+        "a non-negative number of seconds",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "flag, field, value, requirement",
+    [
+        (flag, field, value, requirement)
+        for flag, field, values, requirement in OUT_OF_RANGE
+        for value in values
+    ],
+)
+def test_out_of_range_serve_options_are_refused(flag, field, value, requirement):
+    args = build_parser().parse_args(["serve", "m", flag, value])
+    with pytest.raises(SystemExit, match=f"^{flag} must be {requirement}$"):
+        config_from_args(args)
+    parsed = getattr(args, flag[2:].replace("-", "_"))
+    with pytest.raises(
+        OptionError, match=f"^{field} must be {requirement}$"
+    ) as refusal:
+        ServeConfig(**{field: parsed})
+    assert refusal.value.field == field
+
+
+def test_a_refusal_that_names_no_option_keeps_its_message():
+    args = build_parser().parse_args(["serve", "m"])
+    # The parser refuses this value itself; set it past the parser.
+    args.systemone_schema = "vllm-sr/3.0"
+    with pytest.raises(
+        ValueError, match=r"^systemone_schema is vllm-sr/5\.0"
+    ) as refusal:
+        config_from_args(args)
+    assert not isinstance(refusal.value, OptionError)
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("max_request_bytes", 1.5),
+        ("max_bundle_tasks", "64"),
+        ("threads", True),
+        ("max_queue", 2.0),
+        ("memory_budget_gib", "8"),
+        ("memory_budget_gib", True),
+        ("load_retry_seconds", "5"),
+    ],
+)
+def test_serve_options_of_the_wrong_type_are_refused(field, value):
+    with pytest.raises(ValueError, match=f"^{field} must be "):
+        ServeConfig(**{field: value})
+
+
+def test_serve_options_keep_zero_where_it_is_a_setting():
+    config = config_from_args(
+        build_parser().parse_args(
+            [
+                "serve",
+                "m",
+                *("--max-queue", "0"),
+                *("--max-queued-tokens", "0"),
+                *("--result-cache-entries", "0"),
+                *("--load-retry-seconds", "0"),
+            ]
+        )
+    )
+    assert (config.max_queue, config.max_queued_tokens) == (0, 0)
+    assert (config.result_cache_entries, config.load_retry_seconds) == (0, 0.0)
+    # Left out, the runtime picks the threads and no budget applies.
+    assert config.threads is None and config.memory_budget_gib is None
+
+
 def test_models_and_fixture_commands(capsys, tmp_path):
     assert main(["models"]) == 0
     out = capsys.readouterr().out
@@ -214,6 +317,50 @@ def test_a_models_file_lists_each_model(tmp_path):
     assert (pii.max_num_seqs, pii.batch_window_ms, pii.dtype) == (1, 1.0, "float32")
 
 
+def test_models_file_entries_take_the_placement_flags_they_leave_out(tmp_path):
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        "models:\n"
+        "  - {model: /models/bare, name: bare}\n"
+        "  - {model: /models/own, name: own, device: cpu, engine: native,"
+        " family: decision2}\n"
+        "  - {model: /models/half, name: half, engine: native}\n"
+        "  - {model: /models/null, name: null-fields, device: null, engine: null,"
+        " family: null}\n"
+    )
+    argv = ["serve", "--models", str(path), "--device", "cuda:0"]
+    argv += ["--engine", "onnxruntime", "--family", "task_heads"]
+    bare, own, half, null = config_from_args(build_parser().parse_args(argv)).models
+    placement = lambda model: (model.device, model.engine, model.family)  # noqa: E731
+    assert placement(bare) == ("cuda:0", "onnxruntime", "task_heads")
+    assert placement(own) == ("cpu", "native", "decision2")
+    assert placement(half) == ("cuda:0", "native", "task_heads")
+    assert placement(null) == placement(bare)
+
+
+def test_models_file_without_placement_flags_keeps_the_model_defaults(tmp_path):
+    """The flags' defaults are the model's, so passing them through changes nothing."""
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        "models:\n  - {model: /models/bare}\n"
+        "  - {model: /models/null, device: null, engine: null}\n"
+    )
+    args = build_parser().parse_args(["serve", "--models", str(path)])
+    bare, null = config_from_args(args).models
+    assert (null.device, null.engine) == (bare.device, bare.engine)
+    default = ModelConfig(model="/models/bare")
+    assert (bare.device, bare.engine, bare.family) == (
+        default.device,
+        default.engine,
+        default.family,
+    )
+    assert (args.device, args.engine, args.family) == (
+        default.device,
+        default.engine,
+        default.family,
+    )
+
+
 @pytest.mark.parametrize(
     "content,message",
     [
@@ -221,6 +368,8 @@ def test_a_models_file_lists_each_model(tmp_path):
         ("models:\n  - {name: x}\n", "model"),
         ("models:\n  - {model: a, colour: red}\n", "unknown fields"),
         ("models:\n  - {model: a, name: x}\n  - {model: b, name: x}\n", "duplicate"),
+        ("models:\n  - {model: org1/foo}\n  - {model: org2/foo}\n", "duplicate"),
+        ("models:\n  - {model: org/foo}\n  - {model: bar, name: foo}\n", "duplicate"),
         (
             "models:\n  - {model: a, max_num_seqs: 0}\n",
             "max_num_seqs must be at least 1",
@@ -255,6 +404,12 @@ def test_conflicting_model_arguments_are_refused(argv):
         config_from_args(build_parser().parse_args(argv))
 
 
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows has no passwd database"
+)
+
+
+@posix_only
 def test_a_uid_without_a_passwd_entry_gets_a_user_home_and_compile_cache(
     monkeypatch, tmp_path
 ):
@@ -272,9 +427,69 @@ def test_a_uid_without_a_passwd_entry_gets_a_user_home_and_compile_cache(
     assert os.environ["TORCHINDUCTOR_CACHE_DIR"] == str(tmp_path / "torchinductor")
 
 
+@posix_only
 def test_a_known_uid_keeps_its_environment(monkeypatch):
     monkeypatch.setattr(cli.pwd, "getpwuid", lambda uid: object())
     monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
     monkeypatch.setenv("HOME", "/")
     cli.default_identity()
     assert os.environ["HOME"] == "/" and "TORCHINDUCTOR_CACHE_DIR" not in os.environ
+
+
+def test_windows_keeps_its_environment(monkeypatch):
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.delenv("USER", raising=False)
+    monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
+    monkeypatch.setenv("HOME", "/")
+    cli.default_identity()
+    assert "USER" not in os.environ and "TORCHINDUCTOR_CACHE_DIR" not in os.environ
+    assert os.environ["HOME"] == "/"
+
+
+def clear_allocator_settings(monkeypatch):
+    for name in cli.ALLOCATOR_SETTINGS:
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+def as_build(monkeypatch, cuda, hip, initialized=False):
+    import torch
+
+    monkeypatch.setattr(torch.version, "cuda", cuda)
+    monkeypatch.setattr(torch.version, "hip", hip)
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: initialized)
+
+
+def test_a_cuda_build_takes_expandable_segments(monkeypatch):
+    clear_allocator_settings(monkeypatch)
+    as_build(monkeypatch, cuda="12.8", hip=None)
+    cli.expand_cuda_segments()
+    assert os.environ["PYTORCH_CUDA_ALLOC_CONF"] == "expandable_segments:True"
+
+
+@pytest.mark.parametrize("name", ["PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF"])
+def test_an_operators_allocator_setting_is_kept(monkeypatch, name):
+    clear_allocator_settings(monkeypatch)
+    monkeypatch.setenv(name, "max_split_size_mb:512")
+    as_build(monkeypatch, cuda="12.8", hip=None)
+    cli.expand_cuda_segments()
+    assert os.environ[name] == "max_split_size_mb:512"
+    assert not (set(cli.ALLOCATOR_SETTINGS) - {name}) & set(os.environ)
+
+
+@pytest.mark.parametrize(
+    ("cuda", "hip"), [(None, None), (None, "6.4"), ("12.8", "6.4")]
+)
+def test_cpu_and_rocm_builds_keep_the_default_allocator(monkeypatch, cuda, hip):
+    clear_allocator_settings(monkeypatch)
+    as_build(monkeypatch, cuda=cuda, hip=hip)
+    cli.expand_cuda_segments()
+    assert "PYTORCH_CUDA_ALLOC_CONF" not in os.environ
+
+
+def test_an_initialized_cuda_keeps_its_allocator_and_warns(monkeypatch, caplog):
+    clear_allocator_settings(monkeypatch)
+    as_build(monkeypatch, cuda="12.8", hip=None, initialized=True)
+    cli.expand_cuda_segments()
+    assert "PYTORCH_CUDA_ALLOC_CONF" not in os.environ
+    assert "expandable_segments takes effect only in a new process" in caplog.text

@@ -77,6 +77,11 @@ type RouterLearningProtectionConfig struct {
 	Identity RouterLearningIdentityConfig          `yaml:"identity,omitempty"`
 	Tuning   RouterLearningProtectionTuning        `yaml:"tuning,omitempty"`
 	Release  RouterLearningProtectionReleaseConfig `yaml:"release,omitempty"`
+	// HoldDecisionOnToolTurns makes a request that continues an active tool
+	// loop reuse the decision and model its protection key holds from the
+	// user instruction the loop serves, without evaluating signals; the next
+	// user instruction is evaluated as usual.
+	HoldDecisionOnToolTurns bool `yaml:"hold_decision_on_tool_turns,omitempty"`
 }
 
 // RouterLearningProtectionReleaseConfig lets a client ask, on one request, for

@@ -264,19 +264,7 @@ func scanSource(state modelservice.Request, size int) (string, int, func(scanWin
 			return modelservice.Request{Parts: parts, Images: state.Images, Videos: state.Videos}
 		}
 	}
-	names := make([]string, 0, len(state.Parts))
-	for name := range state.Parts {
-		names = append(names, name)
-	}
-	slices.SortFunc(names, func(a, b string) int {
-		if (a == "request") != (b == "request") {
-			if a == "request" {
-				return 1
-			}
-			return -1
-		}
-		return strings.Compare(a, b)
-	})
+	names := scanPartNames(state.Parts)
 	var builder strings.Builder
 	parts := make([]scanPart, 0, len(names))
 	for index, name := range names {
@@ -293,6 +281,25 @@ func scanSource(state modelservice.Request, size int) (string, int, func(scanWin
 		request.Images, request.Videos = state.Images, state.Videos
 		return request
 	}
+}
+
+// scanPartNames orders named parts as the scan reads them, with the current
+// request last.
+func scanPartNames(parts map[string]string) []string {
+	names := make([]string, 0, len(parts))
+	for name := range parts {
+		names = append(names, name)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		if (a == "request") != (b == "request") {
+			if a == "request" {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a, b)
+	})
+	return names
 }
 
 // windowParts is the state a window of text carries: every named part it
@@ -501,17 +508,19 @@ func (c *Classifier) windowReaders(ctx context.Context, scans []*guardScan) ([]f
 			err := readCtx.Err()
 			kept := false
 			if err == nil {
-				response, kept = c.keptWindow(call)
+				response, kept = c.keptWindow(readCtx, call)
 			}
 			if err == nil && !kept {
 				if slots != nil {
 					slots <- struct{}{}
 				}
-				response, latency, err = c.sendCall(readCtx, call)
+				var result systemOneCallResult
+				result, latency, err = c.sendCall(readCtx, call)
+				response = result.response
 				if slots != nil {
 					<-slots
 				}
-				c.keepWindow(call, response, err)
+				c.keepWindow(readCtx, call, response, err)
 			}
 			if err != nil {
 				err = windowError(readCtx, err)

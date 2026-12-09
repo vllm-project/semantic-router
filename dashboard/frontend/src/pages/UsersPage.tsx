@@ -65,6 +65,7 @@ import type { DashboardInvitation } from './dashboardInvitationTypes'
 import { SettingsSection } from './SettingsLayout'
 import UsersPageAuditPanel, { type AuditActor } from './UsersPageAuditPanel'
 import UsersPageInvitationsPanel from './UsersPageInvitationsPanel'
+import UsersPageSignupsPanel from './UsersPageSignupsPanel'
 import UsersPageMemberSheet, { type MemberDraft } from './UsersPageMemberSheet'
 import { useQuietRefresh } from '../hooks/useQuietRefresh'
 import {
@@ -85,7 +86,7 @@ import {
   type UsersPageRolePermissionsPayload,
 } from './usersPageSupport'
 
-type UsersView = 'users' | 'invitations' | 'audit'
+type UsersView = 'users' | 'invitations' | 'signups' | 'audit'
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const
 /** The users API sort field behind each sortable column; unsorted means newest first. */
@@ -225,7 +226,8 @@ const UsersPage: React.FC = () => {
 
   const requestedView = params.get('tab')
   const activeView: UsersView =
-    canManageUsers && (requestedView === 'invitations' || requestedView === 'audit')
+    canManageUsers &&
+    (requestedView === 'invitations' || requestedView === 'signups' || requestedView === 'audit')
       ? requestedView
       : 'users'
   const activeUserId = params.get('user')
@@ -830,6 +832,7 @@ const UsersPage: React.FC = () => {
                 </span>
               ) : null}
             </TabsTrigger>
+            <TabsTrigger value="signups">Sign-ups</TabsTrigger>
             <TabsTrigger value="audit">Audit log</TabsTrigger>
           </TabsList>
           <TabsContent value="users">{directory}</TabsContent>
@@ -840,6 +843,11 @@ const UsersPage: React.FC = () => {
                 refreshToken={invitationRefreshToken}
                 onPendingChange={setPendingInvites}
               />
+            ) : null}
+          </TabsContent>
+          <TabsContent value="signups">
+            {activeView === 'signups' && canManageUsers ? (
+              <UsersPageSignupsPanel onChanged={() => void fetchUsers(true)} />
             ) : null}
           </TabsContent>
           <TabsContent value="audit">
