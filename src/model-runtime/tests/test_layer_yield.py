@@ -1,7 +1,9 @@
 import threading
 import time
+import types
 from functools import partial
 
+import torch
 from vllm_srun.config import EngineArgs
 from vllm_srun.errors import RuntimeServiceError
 from vllm_srun.plugins.base import DEADLINE
@@ -555,6 +557,118 @@ def test_a_pause_that_fails_to_plan_fails_the_worker_as_planning_does():
         assert str(short.exception(timeout=5)) == "no budget"
         assert str(long.exception(timeout=5)) == "no budget"
         assert str(scheduler.failure) == "no budget"
+    finally:
+        model.hold.set()
+        scheduler.stop()
+
+
+class StopPoint(torch.nn.Module):
+    """A layer of ``StoppableModel``: records the row that ran it; a short row's first calls ``reached``."""
+
+    def __init__(self, owner, index):
+        super().__init__()
+        self.owner, self.index = owner, index
+
+    def forward(self, name):
+        self.owner.ran.append((name, self.index))
+        if self.index == 0 and name.startswith("short") and self.owner.reached:
+            self.owner.reached()
+        return name
+
+
+class StoppableModel(LayeredModel):
+    """Every row runs LAYERS torch layers, which its engine declares as stop points; a long row pauses between them."""
+
+    def __init__(self):
+        super().__init__()
+        self.ran = []
+        self.reached = None
+        self.layers = torch.nn.ModuleList(StopPoint(self, i) for i in range(LAYERS))
+        self.engine_model = types.SimpleNamespace(stop_points=lambda: self.layers)
+
+    def run(self, items):
+        names = [row.question_id for row in items]
+        long = names[0].startswith("long")
+        self.log.append(("start", names, yielding.active()))
+        for index, layer in enumerate(self.layers):
+            if long and index == 0:
+                self.entered.set()
+                self.hold.wait(5)
+            layer(names[0])
+            if long and index != LAYERS - 1:
+                yielding.between_layers()
+        self.log.append(("end", names))
+        return [[0.0, float(len(row.ids))] for row in items]
+
+    def layers_of(self, name):
+        return [index for row, index in self.ran if row == name]
+
+
+def test_a_paused_forward_whose_jobs_left_stops_after_the_work_it_ran():
+    model = StoppableModel()
+    scheduler = started(model, layer_yield_tokens=16)
+    try:
+        long = scheduler.submit([item("long", 64)], deadline=None)
+        assert model.entered.wait(5)
+        short = scheduler.submit([item("short", 8)], deadline=None)
+        time.sleep(0.02)
+        # The long request's client leaves while its forward is paused.
+        model.reached = long.cancel
+        model.hold.set()
+        # The batch the pause ran still has a job that wants it.
+        assert short.result(timeout=5) == [[0.0, 8.0]]
+        after = scheduler.submit([item("after", 8)], deadline=None)
+        assert after.result(timeout=5) == [[0.0, 8.0]]
+        assert long.cancelled()
+        assert model.layers_of("short") == list(range(LAYERS))
+        assert model.layers_of("long") == [0]
+        assert scheduler.failure is None
+    finally:
+        model.hold.set()
+        scheduler.stop()
+
+
+def test_a_batch_run_in_a_pause_stops_on_its_own_jobs_and_the_forward_runs_on():
+    model = StoppableModel()
+    scheduler = started(model, layer_yield_tokens=16)
+    try:
+        long = scheduler.submit([item("long", 64)], deadline=None)
+        assert model.entered.wait(5)
+        short = scheduler.submit([item("short", 8)], deadline=None)
+        time.sleep(0.02)
+        # The short request's client leaves during the batch the pause runs.
+        model.reached = short.cancel
+        model.hold.set()
+        assert long.result(timeout=5) == [[0.0, 64.0]]
+        assert short.cancelled()
+        assert model.layers_of("short") == [0]
+        assert model.layers_of("long") == list(range(LAYERS))
+        assert scheduler.failure is None
+    finally:
+        model.hold.set()
+        scheduler.stop()
+
+
+def test_a_forward_stopped_at_its_deadline_records_its_own_time():
+    model = StoppableModel()
+    scheduler = started(model, layer_yield_tokens=16)
+    try:
+        timing = RunTiming()
+        deadline = time.monotonic() + 0.5
+        (long,) = scheduler.submit_group(
+            [[item("long", 64)]], deadlines=[deadline], timing=timing
+        )
+        assert model.entered.wait(5)
+        short = scheduler.submit([item("short", 8)], deadline=None)
+        time.sleep(0.02)
+        # The long request's deadline passes while its forward is paused.
+        model.reached = lambda: time.sleep(max(0.0, deadline - time.monotonic()) + 0.05)
+        model.hold.set()
+        assert short.result(timeout=5) == [[0.0, 8.0]]
+        assert long.result(timeout=5) is DEADLINE
+        assert model.layers_of("long") == [0]
+        # Its time is its one layer, not the pause it waited through.
+        assert 0.0 < timing.forward < 0.3
     finally:
         model.hold.set()
         scheduler.stop()
