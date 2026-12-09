@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
@@ -623,5 +624,111 @@ func TestGuardProvenanceDecodedAnthropicToolCycle(t *testing.T) {
 	}
 	if got := extractSemanticRequestSignals(&request).JailbreakInput; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Anthropic tool-cycle projection = %#v, want %#v", got, want)
+	}
+}
+
+func responsesToolItems(parts ...string) string {
+	items := map[string]string{
+		"user":      `{"role":"user","content":"current-question"}`,
+		"reasoning": `{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"think"}]}`,
+		"message":   `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Working on it."}]}`,
+		"call_a":    `{"type":"function_call","call_id":"a","name":"lookup","arguments":"{}"}`,
+		"call_b":    `{"type":"function_call","call_id":"b","name":"lookup","arguments":"{}"}`,
+		"call_c":    `{"type":"function_call","call_id":"c","name":"lookup","arguments":"{}"}`,
+		"out_a":     `{"type":"function_call_output","call_id":"a","output":"result-a"}`,
+		"out_b":     `{"type":"function_call_output","call_id":"b","output":"result-b"}`,
+		"out_c":     `{"type":"function_call_output","call_id":"c","output":"result-c"}`,
+	}
+	encoded := make([]string, len(parts))
+	for i, part := range parts {
+		encoded[i] = items[part]
+	}
+	return "[" + strings.Join(encoded, ",") + "]"
+}
+
+// A run of function_call and function_call_output items with no reasoning or
+// message item between them is one step, however the client orders the calls
+// and results. A reasoning or message item ends the run.
+func TestGuardProvenanceResponsesParallelCallsAreOneStep(t *testing.T) {
+	tool := func(text string) classification.JailbreakContent {
+		return classification.JailbreakContent{Role: "tool", Text: text}
+	}
+	tests := []struct {
+		name        string
+		items       []string
+		wantCurrent []string
+		wantHistory []string
+	}{
+		{"results replayed after each call", []string{"user", "call_a", "out_a", "call_b", "out_b"}, []string{"result-a", "result-b"}, nil},
+		{"calls grouped before results", []string{"user", "call_a", "call_b", "out_a", "out_b"}, []string{"result-a", "result-b"}, nil},
+		{"three interleaved calls", []string{"user", "call_a", "out_a", "call_b", "out_b", "call_c", "out_c"}, []string{"result-a", "result-b", "result-c"}, nil},
+		{"reasoning between calls splits the step", []string{"user", "call_a", "out_a", "reasoning", "call_b", "out_b"}, []string{"result-b"}, []string{"result-a"}},
+		{"message between calls splits the step", []string{"user", "call_a", "out_a", "message", "call_b", "out_b"}, []string{"result-b"}, []string{"result-a"}},
+		{"only the run before the break stays together", []string{"user", "call_a", "out_a", "reasoning", "call_b", "out_b", "call_c", "out_c"}, []string{"result-b", "result-c"}, []string{"result-a"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := extractJailbreakInput(decodeResponsesInputItems(t, responsesToolItems(test.items...)))
+			want := &classification.JailbreakInput{Current: []classification.JailbreakContent{{Role: "user", Text: "current-question"}}}
+			for _, text := range test.wantCurrent {
+				want.Current = append(want.Current, tool(text))
+			}
+			for _, text := range test.wantHistory {
+				want.History = append(want.History, tool(text))
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("projection = %#v, want %#v", got, want)
+			}
+		})
+	}
+}
+
+// Chat Completions and Messages put parallel calls in one assistant message, so
+// separate assistant messages stay separate steps there, as before.
+func TestGuardProvenanceInterleavedCallsStaySplitOutsideResponses(t *testing.T) {
+	messages := []llmprotocol.Message{
+		{Role: llmprotocol.RoleUser, Content: guardProvenanceText("current-question")},
+		assistantToolCall("a", ""), toolResultText("result-a"),
+		assistantToolCall("b", ""), toolResultText("result-b"),
+	}
+	for _, format := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
+		request := &llmprotocol.Request{Messages: messages, Trusted: llmprotocol.TrustedMetadata{SourceFormat: format}}
+		want := &classification.JailbreakInput{
+			Current: []classification.JailbreakContent{{Role: "user", Text: "current-question"}, {Role: "tool", Text: "result-b"}},
+			History: []classification.JailbreakContent{{Role: "tool", Text: "result-a"}},
+		}
+		if got := extractJailbreakInput(request); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s projection = %#v, want %#v", format, got, want)
+		}
+	}
+}
+
+// Answers the cost question for a stateless Responses loop of bare sequential
+// calls (no reasoning or message item between them). Request k carries k-1
+// results. Before, only the last was current; now the whole run is one step, so
+// all k-1 are scanned on every request: N(N-1)/2 scans over N requests instead
+// of N-1.
+func TestGuardProvenanceResponsesBareLoopRescan(t *testing.T) {
+	const requests = 10
+	items := []string{`{"role":"user","content":"current-question"}`}
+	total := 0
+	for k := 1; k <= requests; k++ {
+		request := decodeResponsesInputItems(t, "["+strings.Join(items, ",")+"]")
+		scanned := 0
+		for _, content := range extractJailbreakInput(request).Current {
+			if content.Role == "tool" {
+				scanned++
+			}
+		}
+		if scanned != k-1 {
+			t.Fatalf("request %d scanned %d tool results, want %d", k, scanned, k-1)
+		}
+		total += scanned
+		items = append(items,
+			fmt.Sprintf(`{"type":"function_call","call_id":"c%d","name":"lookup","arguments":"{}"}`, k),
+			fmt.Sprintf(`{"type":"function_call_output","call_id":"c%d","output":"result-%d"}`, k, k))
+	}
+	if want := requests * (requests - 1) / 2; total != want {
+		t.Fatalf("scanned %d results over %d requests, want %d", total, requests, want)
 	}
 }

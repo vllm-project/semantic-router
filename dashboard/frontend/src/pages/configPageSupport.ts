@@ -443,7 +443,7 @@ export interface AgentSignal {
 export interface InputModalitySignal {
   name: string
   description?: string
-  modality: 'text' | 'image' | 'audio' | 'video'
+  modality: 'text' | 'image' | 'audio' | 'video' | 'file'
 }
 
 export interface ProjectionPartition {

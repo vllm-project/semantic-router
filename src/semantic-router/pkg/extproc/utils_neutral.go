@@ -91,6 +91,11 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 	result.Images, result.CurrentUserImages = requestImages(request)
 	result.UserVideos = requestVideos(request)
 	result.ToolDefinitionCount = len(request.Tools)
+	// The Responses codec decodes a hosted image_generation tool into
+	// ImageGeneration, not Tools, but the client still declared a tool.
+	if request.ImageGeneration != nil {
+		result.ToolDefinitionCount++
+	}
 	result.InvalidToolCalls = classification.InvalidRecentToolCalls(request)
 	estimate := llmprotocol.EstimateInput(request)
 	result.ContextTokenFloor = estimate.Tokens
@@ -220,6 +225,8 @@ func recordUserInputModalities(result *requestSignalSnapshot, contents []llmprot
 			facts.AudioContentCount++
 		case llmprotocol.ContentVideo:
 			facts.VideoContentCount++
+		case llmprotocol.ContentFile:
+			facts.FileContentCount++
 		}
 	}
 }

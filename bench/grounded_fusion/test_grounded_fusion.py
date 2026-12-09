@@ -9,6 +9,7 @@ import re
 
 from bench.grounded_fusion.datasets import get_dataset, load_draco, load_jsonl
 from bench.grounded_fusion.llm_client import ChatResult
+from bench.grounded_fusion.metrics import discard_quality
 from bench.grounded_fusion.rubric_judge import RubricJudge
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "testdata", "draco_fixture.json")
@@ -131,3 +132,52 @@ def test_load_jsonl_carries_context(tmp_path):
     assert s.rubric.max_positive_score == 10
     # get_dataset dispatches the same loader.
     assert get_dataset("jsonl", path=str(path))[0].id == "ctx-1"
+
+
+# ---- discard quality (median is not below-median) --------------------------
+
+
+def test_discard_quality_odd_count_excludes_median():
+    # n=5, median is 30. Only 10 and 20 are below it; dropping 10 recalls half.
+    odd = discard_quality(
+        [0.1, 0.2, 0.3, 0.4, 0.5],
+        [10, 20, 30, 40, 50],
+        [True, False, False, False, False],
+    )
+    assert odd["n_dropped"] == 1
+    assert odd["discard_precision"] == 1.0
+    assert odd["discard_recall"] == 0.5
+
+
+def test_discard_quality_even_count_excludes_upper_median():
+    # n=6, selected median is sorted[3] == 40. Below it: 10, 20, 30.
+    even = discard_quality(
+        [0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+        [10, 20, 30, 40, 50, 60],
+        [True, False, False, False, False, False],
+    )
+    assert even["n_dropped"] == 1
+    assert even["discard_precision"] == 1.0
+    assert even["discard_recall"] == 1 / 3
+
+
+def test_discard_quality_dropping_the_median_is_not_a_true_positive():
+    dropped = discard_quality(
+        [0.1, 0.2, 0.3, 0.4, 0.5],
+        [10, 20, 30, 40, 50],
+        [False, False, True, False, False],
+    )
+    assert dropped["n_dropped"] == 1
+    assert dropped["discard_precision"] == 0.0
+    assert dropped["discard_recall"] == 0.0
+
+
+def test_discard_quality_dropping_below_median_is_a_true_positive():
+    dropped = discard_quality(
+        [0.1, 0.2, 0.3, 0.4, 0.5],
+        [10, 20, 30, 40, 50],
+        [False, True, False, False, False],
+    )
+    assert dropped["n_dropped"] == 1
+    assert dropped["discard_precision"] == 1.0
+    assert dropped["discard_recall"] == 0.5
