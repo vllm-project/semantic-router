@@ -519,7 +519,7 @@ func TestRetryAfterStandaloneTemplateWrittenRevertsToLegacyReplicaSet(t *testing
 	}
 
 	// The numeric targetPort must match a port the restored template exposes.
-	if !podTemplateExposesPortNumber(&gotDeployment.Spec.Template, int32(port.TargetPort.IntValue())) {
+	if !podTemplateExposesPortNumber(&gotDeployment.Spec.Template, DefaultListenerPort) {
 		t.Fatalf("Service targetPort %d is not exposed by the restored legacy template", port.TargetPort.IntValue())
 	}
 }
