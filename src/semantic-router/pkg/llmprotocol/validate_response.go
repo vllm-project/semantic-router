@@ -48,6 +48,11 @@ func validateResponseEnvelope(response Response, limits Limits) error {
 		exceeds(response.MatchedStopSequence, limits.StopBytes) {
 		return NewError(ErrorUpstreamUnavailable, "response_field_limit", "upstream response identity or model exceeds the configured limit", nil)
 	}
+	for _, sourceStop := range response.AlternativeSourceStopReasons {
+		if exceeds(sourceStop, limits.IdentifierBytes) {
+			return NewError(ErrorUpstreamUnavailable, "response_field_limit", "upstream response identity or model exceeds the configured limit", nil)
+		}
+	}
 	return nil
 }
 

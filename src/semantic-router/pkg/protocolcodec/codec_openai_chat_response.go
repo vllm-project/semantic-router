@@ -42,6 +42,9 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 		"search_results":                                         wire.hasSearchResults(),
 	}, "response request metadata is not model output")
 	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, wire.vllmServingMetadata(), vllmServingMetadataReason)
+	if vllmMetadataPresent(wire.Stats) {
+		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIChatV1, "stats", lmStudioStatsReason)
+	}
 	if wire.hasTimeInfo() {
 		// A same-format response replays the original bytes, so unlike the
 		// shared family message this reason also states what the client sees.
@@ -244,6 +247,14 @@ func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, po
 			continue
 		}
 		response.Alternatives = append(response.Alternatives, []llmprotocol.OutputItem{item})
+		var stop llmprotocol.StopReason
+		var sourceStop string
+		if choice.FinishReason != nil {
+			sourceStop = *choice.FinishReason
+			stop = decodeChatStop(*choice.FinishReason)
+		}
+		response.AlternativeStopReasons = append(response.AlternativeStopReasons, stop)
+		response.AlternativeSourceStopReasons = append(response.AlternativeSourceStopReasons, sourceStop)
 	}
 	return nil
 }
@@ -375,7 +386,7 @@ func (OpenAIChatCodec) EncodeResponse(response llmprotocol.Response, envelope ll
 	if !response.CreatedAt.IsZero() {
 		wire.Created = response.CreatedAt.Unix()
 	}
-	choices, err := encodeChatChoices(response, finishReason)
+	choices, err := encodeChatChoices(response, finishReason, envelope.Format, policy, &diagnostics)
 	if err != nil {
 		return nil, diagnostics, err
 	}
@@ -440,16 +451,35 @@ func appendChatStopReasonDiagnostic(
 	}
 }
 
-func encodeChatChoices(response llmprotocol.Response, finishReason string) ([]chatChoiceWire, error) {
-	primary, err := encodeChatOutput(response.Output, 0, finishReason)
+func encodeChatChoices(
+	response llmprotocol.Response,
+	primaryFinishReason string,
+	source llmprotocol.WireFormat,
+	policy llmprotocol.Policy,
+	diagnostics *llmprotocol.Diagnostics,
+) ([]chatChoiceWire, error) {
+	primary, err := encodeChatOutput(response.Output, 0, primaryFinishReason)
 	if err != nil {
 		return nil, err
 	}
 	choices := []chatChoiceWire{primary}
 	for index, alternative := range response.Alternatives {
-		choice, err := encodeChatOutput(alternative, index+1, finishReason)
-		if err != nil {
-			return nil, err
+		finishReason := primaryFinishReason
+		if index < len(response.AlternativeStopReasons) && response.AlternativeStopReasons[index] != "" {
+			var altSourceStop string
+			if index < len(response.AlternativeSourceStopReasons) {
+				altSourceStop = response.AlternativeSourceStopReasons[index]
+			}
+			finishReason, err = resolveChatFinishReason(
+				diagnostics, response.AlternativeStopReasons[index], altSourceStop, source, policy,
+			)
+			if err != nil {
+				return nil, err
+			}
+		}
+		choice, choiceErr := encodeChatOutput(alternative, index+1, finishReason)
+		if choiceErr != nil {
+			return nil, choiceErr
 		}
 		choices = append(choices, choice)
 	}

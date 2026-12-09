@@ -1,0 +1,38 @@
+{
+  "id": "chatcmpl-f3q7ax4xdndtia3akhkevr",
+  "object": "chat.completion",
+  "created": 1796176482,
+  "model": "qwen3-0.6b",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "Okay, the user is asking about the weather in Paris. I need to use the get_weather function for that. The function requires a city parameter, so I'll set \"city\" to \"Paris\". Let me make sure there are no typos. Alright, the response should be a tool call with the correct JSON structure.\n",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "nN2tTovhioUkbgfKmiM8DveB42ahYYdF",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"city\":\"Paris\"}"
+            }
+          }
+        ]
+      },
+      "logprobs": null,
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 159,
+    "completion_tokens": 90,
+    "total_tokens": 249,
+    "completion_tokens_details": {
+      "reasoning_tokens": 66
+    }
+  },
+  "stats": {},
+  "system_fingerprint": "qwen3-0.6b"
+}

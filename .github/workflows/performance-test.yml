@@ -73,12 +73,38 @@ jobs:
           PERF_BASE_REF: ${{ inputs.base-ref || 'HEAD^' }}
         run: make perf-model-baseline PERF_BASE_REF="$PERF_BASE_REF"
 
+      - name: Upload base benchmark progress
+        if: always() && !cancelled()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: performance-base-progress-${{ github.run_number }}
+          path: reports/model-baseline-progress/
+          retention-days: 30
+          if-no-files-found: warn
+
       - name: Run component benchmarks
         id: bench
+        env:
+          PERF_PROGRESS_DIR: ${{ github.workspace }}/reports/current-progress
         run: |
           set -o pipefail
           mkdir -p reports
           make perf-bench-quick 2>&1 | tee reports/bench-output.txt
+
+      # Component progress leaves the runner as soon as its suite finishes, so a
+      # runner drop during the longer Looper suite still keeps those checkpoints.
+      - name: Upload current benchmark progress
+        if: always() && !cancelled()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: performance-current-progress-${{ github.run_number }}
+          path: reports/current-progress/
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Run Looper benchmarks
         id: looper

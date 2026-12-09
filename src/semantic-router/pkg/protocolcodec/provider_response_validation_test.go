@@ -1,6 +1,7 @@
 package protocolcodec
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -119,6 +120,76 @@ func TestChatChoiceIndexesDefineCandidateOrder(t *testing.T) {
 	}
 	if len(response.Alternatives) != 1 || response.Alternatives[0][0].Content[0].Text != "alternative" {
 		t.Fatalf("alternatives = %+v", response.Alternatives)
+	}
+}
+
+func TestChatChoiceFinishReasonsSurviveReencode(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		choices string
+		want    []string
+	}{
+		{
+			name: "stop, tool calls, and length",
+			choices: `[
+				{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"},
+				{"index":1,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_a","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":"tool_calls"},
+				{"index":2,"message":{"role":"assistant","content":"partial"},"finish_reason":"length"}
+			]`,
+			want: []string{"stop", "tool_calls", "length"},
+		},
+		{
+			name: "length and stop with out-of-order indexes",
+			choices: `[
+				{"index":1,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"},
+				{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"length"}
+			]`,
+			want: []string{"length", "stop"},
+		},
+		{
+			name: "missing alternative finish reason",
+			choices: `[
+				{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"length"},
+				{"index":1,"message":{"role":"assistant","content":"another answer"}}
+			]`,
+			want: []string{"length", "length"},
+		},
+		{
+			name: "null reason before an explicit alternative reason",
+			choices: `[
+				{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"length"},
+				{"index":1,"message":{"role":"assistant","content":"another answer"},"finish_reason":null},
+				{"index":2,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}
+			]`,
+			want: []string{"length", "length", "stop"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			engine := NewBuiltinEngine()
+			body := []byte(`{"id":"chat_1","object":"chat.completion","model":"m","choices":` + test.choices + `}`)
+			response, envelope, _, err := engine.DecodeResponse(llmprotocol.OpenAIChatV1, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Generation++
+			encoded, err := engine.EncodeResponse(llmprotocol.OpenAIChatV1, response, envelope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire chatResponseWire
+			if err := json.Unmarshal(encoded.Body, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if len(wire.Choices) != len(test.want) {
+				t.Fatalf("got %d choices, want %d", len(wire.Choices), len(test.want))
+			}
+			for index, want := range test.want {
+				choice := wire.Choices[index]
+				if choice.Index != index || choice.FinishReason == nil || *choice.FinishReason != want {
+					t.Errorf("want choice %d with finish_reason %q at position %d in %s", index, want, index, encoded.Body)
+				}
+			}
+		})
 	}
 }
 

@@ -511,3 +511,88 @@ func TestChatStreamCutToolCallWithModelLengthPasses(t *testing.T) {
 		})
 	}
 }
+
+func TestChatProviderFinishReasonsBufferedAlternativesSurviveReencode(t *testing.T) {
+	engine := NewBuiltinEngine()
+
+	for _, tc := range []struct {
+		name    string
+		choices string
+		want    []string
+	}{
+		{
+			name: "provider_primary_and_standard_alternative",
+			choices: `[
+				{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"abort"},
+				{"index":1,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}
+			]`,
+			want: []string{"abort", "stop"},
+		},
+		{
+			name: "standard_primary_and_provider_alternatives_including_null_content",
+			choices: `[
+				{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"},
+				{"index":1,"message":{"role":"assistant","content":null},"finish_reason":"error"},
+				{"index":2,"message":{"role":"assistant","content":"partial"},"finish_reason":"model_length"},
+				{"index":3,"message":{"role":"assistant","content":null},"finish_reason":"insufficient_system_resource"}
+			]`,
+			want: []string{"stop", "error", "model_length", "insufficient_system_resource"},
+		},
+		{
+			name: "missing_alternative_falls_back_to_provider_primary",
+			choices: `[
+				{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"abort"},
+				{"index":1,"message":{"role":"assistant","content":"other"},"finish_reason":null},
+				{"index":2,"message":{"role":"assistant","content":"cut"},"finish_reason":"length"}
+			]`,
+			want: []string{"abort", "abort", "length"},
+		},
+		{
+			name: "out_of_order_indexes_keep_provider_reason_with_choice",
+			choices: `[
+				{"index":1,"message":{"role":"assistant","content":null},"finish_reason":"repetition"},
+				{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}
+			]`,
+			want: []string{"stop", "repetition"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"id":"chatcmpl-alt","object":"chat.completion","created":1,"model":"provider-model","choices":` + tc.choices + `,"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8,"prompt_cache_hit_tokens":2}}`)
+			reencoded, err := engine.TranslateResponse(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, body, nil)
+			if err != nil {
+				t.Fatalf("TranslateResponse(%s) error = %v", tc.name, err)
+			}
+			assertNoStopReasonDiagnostic(t, reencoded.Diagnostics)
+			var wire chatResponseWire
+			if err = json.Unmarshal(reencoded.Body, &wire); err != nil {
+				t.Fatalf("unmarshal re-encoded body: %v\nbody=%s", err, reencoded.Body)
+			}
+			if len(wire.Choices) != len(tc.want) {
+				t.Fatalf("got %d choices, want %d\nbody=%s", len(wire.Choices), len(tc.want), reencoded.Body)
+			}
+			for index, want := range tc.want {
+				choice := wire.Choices[index]
+				if choice.Index != index || choice.FinishReason == nil || *choice.FinishReason != want {
+					t.Fatalf("choice %d finish_reason = %v, want %q\nbody=%s", index, choice.FinishReason, want, reencoded.Body)
+				}
+			}
+		})
+	}
+
+	t.Run("unvalidated_alternative_source_stop_still_rejected", func(t *testing.T) {
+		resp := llmprotocol.Response{
+			Generation: 1, ID: "chatcmpl-alt-bad", Model: "m",
+			Output: []llmprotocol.OutputItem{{ID: "item_0", Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "done"}}}},
+			Alternatives: [][]llmprotocol.OutputItem{
+				{{ID: "item_1", Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "partial"}}}},
+			},
+			StopReason:                   llmprotocol.StopEndTurn,
+			SourceStopReason:             "stop",
+			AlternativeStopReasons:       []llmprotocol.StopReason{llmprotocol.StopCanceled},
+			AlternativeSourceStopReasons: []string{"cancelled"},
+			Usage:                        llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		}
+		_, err := engine.EncodeResponse(llmprotocol.OpenAIChatV1, resp, llmprotocol.Envelope{Format: llmprotocol.OpenAIChatV1})
+		assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "lossy_translation")
+	})
+}
