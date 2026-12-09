@@ -16,6 +16,31 @@ ARGS = {"public_model": "public", "strong": "a", "fast": "b"}
 SHA = "a" * 64
 
 
+def test_delivery_separates_model_policy_and_decision_changes():
+    recipe = {
+        "decisions": [
+            {"name": "base", "priority": 1, "modelRefs": [{"model": "a"}]},
+            {"name": "alias", "priority": 2, "modelRefs": [{"model": "a"}]},
+            {"name": "reason", "modelRefs": [{"model": "a", "use_reasoning": True}]},
+            {"name": "fast", "modelRefs": [{"model": "b"}]},
+        ]
+    }
+    changes = [
+        ({"duration_ms": ms}, ("base", "a"), after)
+        for ms, after in [
+            (8000, ("alias", "a")),
+            (500, ("reason", "a")),
+            (1000, ("fast", "b")),
+        ]
+    ]
+    assert exposure._delivery(recipe, recipe, changes) == {
+        "model_changes": 1,
+        "same_model_policy_changes": 1,
+        "decision_only": 1,
+        "exposure_seconds": 1.5,
+    }
+
+
 def fixture():
     """A Balance shape whose choice question is decidable from recorded values."""
     doc = balance_like()

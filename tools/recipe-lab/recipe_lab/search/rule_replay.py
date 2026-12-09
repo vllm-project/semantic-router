@@ -30,6 +30,7 @@ SIGNAL_LIST_KINDS = {
     "domain": "domain",
     "context": "context",
     "conversation": "conversation",
+    "metadata": "metadata",
     "input_modality": "input_modality",
     "language": "language",
     "complexity": "complexity",

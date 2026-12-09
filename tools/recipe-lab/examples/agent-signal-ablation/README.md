@@ -41,6 +41,51 @@ Run each arm separately in an isolated stack. The generator only writes files.
   and match at expected level 1.5 by default (`--score-cut`, range 0 to 2).
   Check device capacity and any other rules that reference choice labels.
 
+## Sweep the two readouts on an existing score-capable deployment
+
+```sh
+python generate.py parent.yaml private-study --score-on-parent --deep-cut 0.25 --score-cut 1.0 --stall
+```
+
+This keeps the parent's deployment, including an external worker. Compare
+`revised_deep_band` (raw probability of deep) with `score_band` (expected
+level, 0 through 2) on the same prefixes and anchors. For a managed Mini
+deployment the corresponding pair is `mini_choice_band` and `score_band`.
+`mini_score` also exposes the direct predicate for a fixed-cut comparison.
+The initial cuts use different units. Match actual strong traffic when
+comparing them. Check both the decision and the selected backend.
+
+Capture a fresh signal packet for **each** generated parent. Run
+`plan-space --signal-evidence` with that exact config. Inspect the shared
+projection boundary, its allowed values and replay exposure before proposing
+a child. A skipped question can produce a default projection of zero.
+`unconfirmed_zero_scores` counts zeros without complete raw SystemOne evidence.
+These rows still participate in route replay but cannot seed cutoffs.
+
+## Test one-turn escalation separately
+
+Install Recipe Lab or put `tools/recipe-lab` on the forwarding process's
+`PYTHONPATH`. For the optional `stall` arm, apply this before serializing
+each outgoing Chat Completions body:
+
+```python
+from recipe_lab.adapters.tool_stall import annotate_chat
+
+payload = annotate_chat(payload)
+```
+
+The adapter owns the metadata key `swe_tool_stalled`. It sets the string
+`"true"` on the next request after nine consecutive matching nonempty Bash
+outputs from at most three distinct commands. It joins calls by ID and
+fires once per uninterrupted streak. Supply the full history. Truncation can
+hide or repeat a trigger. The rule can also match intentional polling.
+Check the selected backend because another rule may already select strong.
+
+Use `python replay_stalls.py session.stdout.jsonl` to screen DSH logs.
+`after_steps` lists completed steps followed by an escalation opportunity.
+Verify markers on the forwarded chat bodies and rerun episodes to measure
+delivery and cost after the first changed response.
+
 ## Include the previous assistant action in a tool loop
 
 The optional offline adapter expects a single-task DSH event log with two

@@ -15,6 +15,7 @@ from recipe_lab.core.loop_evidence import (
     check,
     component,
     digest,
+    pinned_file,
     require_isolated,
     sha,
 )
@@ -84,20 +85,6 @@ def add_arguments(parser):
         "--target-dev-manifest-sha256",
         help="manifest digest from the independent development packet export",
     )
-
-
-def pinned_file(parent, name, fingerprint):
-    check(
-        isinstance(name, str)
-        and Path(name).name == name
-        and name not in {"", ".", ".."},
-        "use a sibling metadata file",
-    )
-    path = (parent / name).resolve(strict=True)
-    check(path.parent == parent.resolve(), "metadata file outside protocol directory")
-    raw = path.read_bytes()
-    check(digest(raw) == sha(fingerprint), "metadata fingerprint mismatch")
-    return raw
 
 
 def split_checks(protocol, folder, methods=None):

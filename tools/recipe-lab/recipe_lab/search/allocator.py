@@ -172,6 +172,8 @@ def _partition(
             reason = "parent_class"
         elif node.get("n", 0) > 0:
             reason = "already_studied"
+        elif node.get("consumed") is False:
+            reason = "no_decision_consumer"
         elif mode == "EXPLOIT":
             if not family.get("ordered") or node["class_id"] not in adjacent:
                 reason = "not_adjacent"
@@ -200,8 +202,14 @@ def _partition(
     return candidates, excluded
 
 
+def _exposure(node):
+    return (node.get("delivery") or {}).get(
+        "exposure_seconds", node.get("exposure_seconds")
+    )
+
+
 def _score(node, parent_n, mode_size, total_exposure, prior, factor=1.0):
-    exposure = node.get("exposure_seconds")
+    exposure = _exposure(node)
     p_exp = (
         factor * exposure / total_exposure
         if isinstance(exposure, (int, float)) and total_exposure > 0
@@ -222,6 +230,45 @@ def _score(node, parent_n, mode_size, total_exposure, prior, factor=1.0):
     }
 
 
+def _scope(tree, classes, status):
+    declared = tree.get("evidence", {}).get("edit_spaces") or {}
+    unknown = [
+        node["class_id"]
+        for node in classes
+        if node.get("consumed") is not False and node.get("partial")
+    ]
+    return {
+        **declared,
+        "status": status,
+        "partial_classes": sorted(unknown),
+        "equivalent_classes": {
+            node["class_id"]: node["merged_from"]
+            for node in classes
+            if node.get("merged_from")
+        },
+    }
+
+
+def _empty_status(tree, excluded):
+    if not (tree["evidence"].get("edit_spaces") or {}).get("pinned"):
+        return "unconfirmed_edit_space"
+    unknown = {"behavior_not_recorded", "condition_signal_not_recorded"}
+    reasons = {item["reason"] for item in excluded}
+    if reasons & unknown or any(
+        node.get("partial") and node.get("consumed") is not False
+        for node in _classes(tree)
+    ):
+        return "missing_replay_evidence"
+    if reasons - {
+        "parent_class",
+        "already_studied",
+        "zero_behavior_on_packet",
+        "no_decision_consumer",
+    }:
+        return "allocation_restricted"
+    return "exhausted_on_declared_space"
+
+
 def select(tree, state, mode):
     """Return one deterministic allocator receipt."""
     check(mode.get("mode") in ("STOP", "MEASURE", "EXPLORE", "EXPLOIT"), "unknown mode")
@@ -232,7 +279,7 @@ def select(tree, state, mode):
     pruned = _pruning(tree, classes)
     capped = _cap(classes)
     parent_n = sum(node.get("n", 0) for node in classes)
-    total_exposure = sum(node.get("exposure_seconds") or 0 for node in classes)
+    total_exposure = sum(_exposure(node) or 0 for node in classes)
     prior = 0.5
     if current in ("STOP", "MEASURE"):
         return {
@@ -244,6 +291,7 @@ def select(tree, state, mode):
                 json.dumps(tree, sort_keys=True, ensure_ascii=False).encode()
             ),
             "selected": None,
+            "search_scope": _scope(tree, classes, "mode_gate"),
             "candidates": [],
             "excluded": [],
             "pruning": [],
@@ -296,6 +344,7 @@ def select(tree, state, mode):
                 "family": node["family"],
                 "class_id": node["class_id"],
                 "score": score,
+                "delivery": node.get("delivery"),
                 "eligible": True,
                 "reason": None,
                 **parts,
@@ -338,4 +387,6 @@ def select(tree, state, mode):
     if insufficient:
         receipt["blocked"] = "insufficient_evidence"
         receipt["evidence_reason"] = evidence.get("insufficient_reason")
+    status = "candidate_available" if selected else _empty_status(tree, excluded)
+    receipt["search_scope"] = _scope(tree, classes, receipt.get("blocked", status))
     return receipt

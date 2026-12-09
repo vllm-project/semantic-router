@@ -541,6 +541,22 @@ being guessed. A window upper is inferred only when the parent and child differ
 in one count `assistant_tool_cycle` signal and one decision consumes it as the
 negated upper guard.
 
+Legacy comparisons bind to the recorded configuration hashes, development
+tasks and task controls. The reader recognizes a change to one declared
+Choice label and a shared projection cutoff when both adjacent bounds move
+together. Projection studies use the same band-aware IDs as native edits.
+Each baseline/candidate measurement pair counts once, at its first valid
+position. The last valid explicit disposition takes precedence. The report's
+`superseded` map points older or implicit duplicate records to the selected
+comparison. Independent repeat measurements still count separately.
+
+An explicit `advance-to-holdout` requires no lost strict passes and either a
+new strict pass or positive total time savings with complete paired timings
+on jointly correct tasks. An elapsed-only advance earns the fraction of a
+10% saving on those tasks' combined baseline time, capped at one.
+`keep-baseline` records a revision. Without a disposition, the historical
+strict pass comparison determines the outcome.
+
 A conversation condition space declares the signal and its state, not a second
 predicate:
 

@@ -42,9 +42,13 @@ def signal(recipe, name):
     return named(recipe["signals"]["systemone"], name)
 
 
-def deep_condition(recipe):
+def difficulty_condition(recipe):
     hard = named(recipe["decisions"], "swe_hard_strong")["rules"]
-    condition = named(hard["conditions"], DIFFICULTY)
+    return named(hard["conditions"], DIFFICULTY)
+
+
+def deep_condition(recipe):
+    condition = difficulty_condition(recipe)
     if condition != {"type": "systemone", "name": DIFFICULTY, "label": "deep"}:
         raise ValueError("Expected the plain swe_difficulty:deep condition")
     return condition
@@ -62,12 +66,12 @@ def rewrite(rule, instructions, descriptions):
         choice["description"] = descriptions[choice["key"]]
 
 
-def use_probability(recipe, threshold):
+def use_band(recipe, threshold, *, ordinal=False):
     projections = recipe.setdefault("projections", {})
-    score = "swe_deep_probability"
+    score = "swe_expected_effort" if ordinal else "swe_deep_probability"
     source = {
         "type": "systemone",
-        "name": DIFFICULTY + ":deep",
+        "name": DIFFICULTY if ordinal else DIFFICULTY + ":deep",
         "value_source": "raw",
         "weight": 1,
     }
@@ -97,12 +101,47 @@ def use_probability(recipe, threshold):
             ],
         }
     )
-    condition = deep_condition(recipe)
+    condition = difficulty_condition(recipe) if ordinal else deep_condition(recipe)
     condition.clear()
     condition.update(type="projection", name="swe_above_deep")
 
 
-def variants(parent, recipe_name, threshold, mini_artifact=None, score_cut=1.5):
+def use_score(recipe, cutoff):
+    condition = deep_condition(recipe)
+    rule = signal(recipe, DIFFICULTY)
+    rule["description"] = "Expected reasoning level for the next action."
+    rule["question"] = {
+        "type": "score",
+        "instructions": EFFORT,
+        "levels": list(LEVELS.values()),
+    }
+    rule["predicate"] = {"gte": cutoff}
+    rule.pop("labels", None)
+    del condition["label"]
+
+
+def add_stall_rule(recipe):
+    name = "swe_tool_stalled"
+    rules = named(recipe["decisions"], "swe_hard_strong")["rules"]
+    if rules.get("operator") != "OR":
+        raise ValueError("Stall escalation requires the strong OR decision")
+    metadata = recipe["signals"].setdefault("metadata", [])
+    if any(item["name"] == name for item in metadata):
+        raise ValueError("The recipe already declares the stall signal")
+    metadata.append({"name": name, "key": name, "predicate": {"equals": "true"}})
+    rules["conditions"].append({"type": "metadata", "name": name})
+
+
+def variants(
+    parent,
+    recipe_name,
+    threshold,
+    mini_artifact=None,
+    score_cut=1.5,
+    *,
+    score_on_parent=False,
+    stall=False,
+):
     if not 0 < threshold < 1 or not 0 <= score_cut <= len(LEVELS) - 1:
         raise ValueError("Use a probability in (0, 1) and an expected level in [0, 2]")
     arms = {"baseline": copy.deepcopy(parent)}
@@ -113,7 +152,10 @@ def variants(parent, recipe_name, threshold, mini_artifact=None, score_cut=1.5):
 
     rewrite(signal(fork("difficulty"), DIFFICULTY), EFFORT, LEVELS)
     rewrite(signal(fork("phase"), PHASE), ACTION, ACTIONS)
-    use_probability(fork("deep_band"), threshold)
+    use_band(fork("deep_band"), threshold)
+    use_band(fork("revised_deep_band", "difficulty"), threshold)
+    if stall:
+        add_stall_rule(fork("stall"))
 
     # Reading previous_turns requires the current user text. Capture that effect separately.
     control = fork("request_control")
@@ -125,6 +167,10 @@ def variants(parent, recipe_name, threshold, mini_artifact=None, score_cut=1.5):
     for name in (DIFFICULTY, PHASE):
         signal(recent, name)["input"]["previous_turns"] = 2
 
+    if mini_artifact and score_on_parent:
+        raise ValueError(
+            "Choose a managed Mini artifact or the parent's score deployment"
+        )
     if mini_artifact:
         recipe = fork("mini_choice", "difficulty")
         catalog = arms["mini_choice"]["global"]["model_catalog"]
@@ -141,16 +187,13 @@ def variants(parent, recipe_name, threshold, mini_artifact=None, score_cut=1.5):
                 "Mini comparison requires difficulty on the managed default deployment"
             )
         target["artifact"] = mini_artifact
-        scored = fork("mini_score", "mini_choice")
-        rule = signal(scored, DIFFICULTY)
-        rule["question"] = {
-            "type": "score",
-            "instructions": EFFORT,
-            "levels": list(LEVELS.values()),
-        }
-        rule["predicate"] = {"gte": score_cut}
-        rule.pop("labels", None)
-        del deep_condition(scored)["label"]
+        use_score(fork("mini_score", "mini_choice"), score_cut)
+    if mini_artifact or score_on_parent:
+        if mini_artifact:
+            use_band(fork("mini_choice_band", "mini_choice"), threshold)
+        scored = fork("score_band", "mini_choice" if mini_artifact else "difficulty")
+        use_score(scored, score_cut)
+        use_band(scored, score_cut, ordinal=True)
     return arms
 
 
@@ -165,12 +208,28 @@ def main():
         help="Managed, score-capable model artifact, e.g. vllm-sr/vela3-mini",
     )
     parser.add_argument("--score-cut", type=float, default=1.5)
+    parser.add_argument(
+        "--score-on-parent",
+        action="store_true",
+        help="Generate a score band using the existing score-capable deployment",
+    )
+    parser.add_argument(
+        "--stall",
+        action="store_true",
+        help="Add a separate arm reading swe_tool_stalled request metadata",
+    )
     args = parser.parse_args()
     try:
         original = args.parent.read_bytes()
         parent = yaml.safe_load(original)
         arms = variants(
-            parent, args.recipe, args.deep_cut, args.mini_artifact, args.score_cut
+            parent,
+            args.recipe,
+            args.deep_cut,
+            args.mini_artifact,
+            args.score_cut,
+            score_on_parent=args.score_on_parent,
+            stall=args.stall,
         )
         args.output.mkdir(mode=0o700)
         for name, arm in arms.items():

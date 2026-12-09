@@ -2,6 +2,46 @@
 
 Run these commands from `tools/recipe-lab` with the same workspace and installed configuration as the development loop. The benchmark adapter runs the stock agent, obtains independent strict grades and exports evidence. The Lab chooses assignments and verifies the receipt files. The [worked scenarios](SCENARIOS.md) introduce the development loop. Python, PyYAML and pytest are sufficient to run its synthetic regression tests offline.
 
+## Reuse one edit space across rounds
+
+Keep the parent's native edit declarations together in a dedicated directory.
+`--edit-space` accepts an individual file, a directory (immediate JSON and YAML
+files), or a manifest of sibling filenames and SHA-256 hashes. Use the same
+manifest with `plan-space`, `plan-dev`, `tree`, `state` and `decide`.
+
+```bash
+lab() { python -m recipe_lab.loop --workspace "$WORK" "$@"; }
+lab tree --parent "$BASE" --fast "$FAST" --signal-evidence "$PACKET" \
+  --edit-space spaces > tree.json
+jq '.evidence.edit_spaces.manifest' tree.json > spaces/manifest.lock
+lab decide --parent "$BASE" --fast "$FAST" --signal-evidence "$PACKET" \
+  --edit-space spaces/manifest.lock
+lab propose --base "$BASE" --space spaces/manifest.lock \
+  --space-member window.yaml --upper 8 --out candidate.yaml
+```
+
+Use a filename and value from your declarations for the last command. Add the
+same study cards or `--legacy-comparisons` to both search commands when reading
+history. Review the exported file list before freezing it. A manifest verifies
+every listed file on reuse. To include a new declaration, regenerate the list.
+Separate directories and in-memory inputs cannot produce one sibling manifest.
+
+Read `receipt.search_scope.status` when `selected` is null. An unconfirmed
+space needs a manifest, missing replay evidence needs additional observations,
+and allocation restrictions or a mode gate can prevent selection.
+`exhausted_on_declared_space` applies only to the frozen declarations, built-in
+classes and evidence for this parent. Check `partial_classes` and `excluded`
+for coverage gaps. Explicit request scopes also limit which scores generate
+semantic cutoff candidates.
+
+The tree retains both trials when two priority edits induce the same complete
+decision ordering, even with partial replay. Inspect `equivalent_classes` for
+aliases. Replay-based equivalence requires complete matching destinations.
+Each observed class reports `delivery.model_changes`, `same_model_policy_changes`
+and `decision_only`. The allocator weights the historical duration of requests
+in the first two groups. This estimates affected traffic. Measure actual savings
+in paired runs.
+
 ## Freeze a development objective
 
 Before opening development scores, save a `recipe-lab-objective-v1` JSON and its digest. Add `"objective": {"file": "objective.json", "sha256": "…"}` to the development matrix manifest passed to `headroom`. The declaration fixes the study, arm order and policy hashes, per-task controls, target and guard tasks, hashes of held-out task IDs, repeats, baseline, threshold values and any external checks. The report distinguishes thresholds measurable from the matrix and checks that require other evidence. Older matrices remain readable. The [objective fixture](tests/test_headroom.py) gives a complete example.

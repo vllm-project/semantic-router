@@ -16,6 +16,7 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.actions import edit_spaces
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.condition_action import apply_condition
 from recipe_lab.actions.first_tool_action import first_tool_edit
@@ -339,8 +340,10 @@ def propose(ledger, args):
         "toggle_conversation_condition": args.condition,
         "remove_rule_branch": args.remove_rule_branch,
     }
+    member = getattr(args, "space_member", None)
+    check(not member or args.space is not None, "--space-member requires --space")
     if args.space is not None:
-        raw = args.space.read_bytes()
+        raw = edit_spaces.proposal(args.space, member)
         declared = space_mapping(raw).get("action")
         check(declared in values, "unsupported edit space")
         if declared == "remove_rule_branch":
@@ -552,7 +555,7 @@ def build_parser(*, prog=None):
         type=Path,
         action="append",
         default=[],
-        help="pinned native edit space that declares untried candidate classes",
+        help="native edit declaration, directory of declarations or pinned manifest",
     )
     tree.add_argument(
         "--legacy-comparisons",
@@ -572,7 +575,7 @@ def build_parser(*, prog=None):
         type=Path,
         action="append",
         default=[],
-        help="pinned native edit space that declares untried candidate classes",
+        help="native edit declaration, directory of declarations or pinned manifest",
     )
     state.add_argument(
         "--legacy-comparisons",
@@ -611,7 +614,7 @@ def build_parser(*, prog=None):
         type=Path,
         action="append",
         default=[],
-        help="pinned native edit space that declares untried candidate classes",
+        help="native edit declaration, directory of declarations or pinned manifest",
     )
     decide.add_argument(
         "--legacy-comparisons",
@@ -648,6 +651,7 @@ def build_parser(*, prog=None):
     source = prop.add_mutually_exclusive_group(required=True)
     source.add_argument("--recipe", type=Path)
     source.add_argument("--space", type=Path, help="pinned edit space")
+    prop.add_argument("--space-member", help="filename in the pinned --space manifest")
     value = prop.add_mutually_exclusive_group()
     value.add_argument(
         "--upper", type=int, help="new inclusive tool-result count bound"

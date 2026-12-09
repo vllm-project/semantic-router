@@ -127,7 +127,11 @@ def build(tree, *, window=WINDOW, headroom=None):
     recent_scored = scored[-window:]
     classes = _classes(tree)
 
-    exposed = [item for item in classes if (item.get("changed_requests") or 0) > 0]
+    exposed = [
+        item
+        for item in classes
+        if item.get("consumed") is not False and (item.get("changed_requests") or 0) > 0
+    ]
     if exposed:
         untried = [item for item in exposed if item["n"] == 0]
         f2 = _feature(
@@ -205,6 +209,7 @@ def build(tree, *, window=WINDOW, headroom=None):
         "window": window,
         "studies": len(rows),
         "tree_sha256": _sha(tree),
+        "edit_spaces": tree.get("evidence", {}).get("edit_spaces"),
         "features": {
             "F1": _f1(tree, headroom),
             "F2": f2,

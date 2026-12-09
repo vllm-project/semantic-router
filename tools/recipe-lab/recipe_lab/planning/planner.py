@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import yaml
 
-from recipe_lab.actions import semantic_space
+from recipe_lab.actions import edit_spaces, semantic_space
 from recipe_lab.actions.semantic_depth import add_candidate
 from recipe_lab.core.loop_evidence import (
     check,
@@ -138,7 +138,7 @@ def add_arguments(subs):
             type=Path,
             action="append",
             default=[],
-            help="enumerate allowed values of a pinned native edit space",
+            help="native edit declaration, directory of declarations or pinned manifest",
         )
 
 
@@ -248,11 +248,14 @@ def reference_candidate(
 
 def inventory_for(doc, source_sha, public, strong, args, scope=None):
     fast = args.fast
+    files, declared = edit_spaces.resolve(args.edit_space)
     packet = getattr(args, "signal_evidence", None)
-    scores = semantic_space.read_scores(packet) if packet else None
+    scores = semantic_space.read_scores(packet, scope=scope) if packet else None
     space = build_space(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
+    if files:
+        space["edit_spaces"] = declared
     if packet:
         from recipe_lab.search.exposure import annotate  # noqa: PLC0415
 
@@ -265,6 +268,7 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
             fast=fast,
             base_sha=source_sha,
             scope=scope,
+            edit_spaces=[raw for _, raw in files],
         )
     cards = model_cards(doc)
     recipe = require_isolated(doc, public)
@@ -274,8 +278,7 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
         from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
 
         used = set()
-        for path in args.edit_space:
-            raw_space = path.read_bytes()
+        for path, raw_space in files:
             space_sha = digest(raw_space)
             check(space_sha not in used, "duplicate edit space")
             used.add(space_sha)
@@ -1143,7 +1146,7 @@ def run(ledger, args):
         if getattr(args, "prefixes", None):
             from recipe_lab.search.exposure import request_scope  # noqa: PLC0415
 
-            scope = request_scope(ledger.measure(args.prefixes)) or None
+            scope = request_scope(ledger.measure(args.prefixes))
         raw = args.config.read_bytes()
         space, _ = inventory_for(
             yaml.safe_load(raw),

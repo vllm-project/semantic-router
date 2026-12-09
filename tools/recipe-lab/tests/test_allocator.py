@@ -153,6 +153,16 @@ class AllocatorTest(unittest.TestCase):
         self.assertEqual(
             {item["reason"] for item in receipt["excluded"]}, {"already_studied"}
         )
+        self.assertEqual(receipt["search_scope"]["status"], "unconfirmed_edit_space")
+        frozen = tree(classes)
+        frozen["evidence"]["edit_spaces"] = {"pinned": True}
+        receipt = allocator.select(frozen, state(), mode("EXPLORE"))
+        self.assertEqual(
+            receipt["search_scope"]["status"], "exhausted_on_declared_space"
+        )
+        classes[0]["partial"] = True
+        receipt = allocator.select(frozen, state(), mode("EXPLORE"))
+        self.assertEqual(receipt["search_scope"]["status"], "missing_replay_evidence")
 
     def test_insufficient_evidence_blocks_allocation(self):
         inert = cls("trigger", "window:1:12", 12, ordered=True, exposure=0.0)

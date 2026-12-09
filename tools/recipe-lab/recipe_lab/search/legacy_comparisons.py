@@ -8,11 +8,13 @@ record fingerprint. Conflicts are reported and excluded, never guessed.
 
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 
 import yaml
 
-from recipe_lab.core.loop_evidence import target
+from recipe_lab.actions import projection_action, rule_branch_action
+from recipe_lab.core.loop_evidence import digest, is_number, target
 
 
 def _strict(case):
@@ -25,11 +27,7 @@ def _strict(case):
 
 def _seconds(case):
     value = case.get("seconds")
-    return (
-        float(value)
-        if isinstance(value, (int, float)) and not isinstance(value, bool)
-        else None
-    )
+    return float(value) if is_number(value) and value >= 0 else None
 
 
 def _signals(recipe, source):
@@ -73,6 +71,8 @@ def _window_edit(parent_recipe, child_recipe):
     if set(before_predicate) != {"gte"} or set(after_predicate) != {"gte"}:
         return None
     if before_predicate["gte"] == after_predicate["gte"]:
+        return None
+    if _only_change(parent_recipe, child_recipe) != (before_predicate, after_predicate):
         return None
     cycle_counts = {
         name
@@ -152,38 +152,110 @@ def _condition_edit(parent_recipe, child_recipe):
     return "condition", f"condition:{decision}:{name}:negated", decision
 
 
-def _systemone_conditions(decision):
-    return {
-        item["name"]
-        for item in ((decision.get("rules") or {}).get("conditions") or [])
-        if isinstance(item, dict)
-        and item.get("type") == "systemone"
-        and isinstance(item.get("name"), str)
-    }
+def _only_change(before, after):
+    """Descend through a single changed child to the edited container."""
+    if (
+        isinstance(before, dict)
+        and isinstance(after, dict)
+        and before.keys() == after.keys()
+    ):
+        pairs = [
+            (before[key], after[key]) for key in before if before[key] != after[key]
+        ]
+    elif (
+        isinstance(before, list)
+        and isinstance(after, list)
+        and len(before) == len(after)
+    ):
+        pairs = [(a, b) for a, b in zip(before, after, strict=True) if a != b]
+    else:
+        return before, after
+    if len(pairs) == 1 and isinstance(pairs[0][0], (dict, list)):
+        return _only_change(*pairs[0])
+    return before, after
 
 
-def _systemone_branch_edit(parent_recipe, child_recipe):
-    """One systemone condition added to or removed from a decision."""
-    parent_lanes = {item["name"]: item for item in parent_recipe.get("decisions") or []}
-    child_lanes = {item["name"]: item for item in child_recipe.get("decisions") or []}
-    if set(parent_lanes) != set(child_lanes):
+def _systemone_edit(parent_recipe, child_recipe):
+    """Recognize a single branch insertion/removal or a declared Choice relabel."""
+    before = parent_recipe.get("decisions") or []
+    after = child_recipe.get("decisions") or []
+    if (
+        len(before) != len(after)
+        or {**parent_recipe, "decisions": after} != child_recipe
+    ):
         return None
-    changed = [
-        (name, _systemone_conditions(parent_lanes[name]))
-        for name in sorted(parent_lanes)
-        if _systemone_conditions(parent_lanes[name])
-        != _systemone_conditions(child_lanes[name])
-    ]
-    if len(changed) != 1:
+    changes = [(a, b) for a, b in zip(before, after, strict=True) if a != b]
+    if len(changes) != 1:
         return None
-    decision, before = changed[0]
-    after = _systemone_conditions(child_lanes[decision])
-    added = sorted(after - before)
-    removed = sorted(before - after)
-    if len(added) + len(removed) != 1:
+    old, new = changes[0]
+    if {**old, "rules": new.get("rules")} != new:
         return None
-    name = (added or removed)[0]
-    return "branch", f"branch:{decision}:systemone:{name}", decision
+    decision = old["name"]
+    left, right = _only_change(old.get("rules"), new.get("rules"))
+    if isinstance(left, list) and isinstance(right, list):
+        longer, shorter = sorted((left, right), key=len, reverse=True)
+        for index, leaf in enumerate(longer):
+            if (
+                isinstance(leaf, dict)
+                and leaf.get("type") == "systemone"
+                and leaf.get("name")
+                and longer[:index] + longer[index + 1 :] == shorter
+            ):
+                key = rule_branch_action.branch_key(leaf)
+                return "branch", f"branch:{decision}:{key}", decision
+        return None
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return None
+    label = right.get("label")
+    if left.get("type") != "systemone" or {**left, "label": label} != right:
+        return None
+    name = left.get("name")
+    question = _signals(parent_recipe, "systemone").get(name, {}).get("question") or {}
+    if question.get("type") != "choice":
+        return None
+    keys = {item.get("key") for item in question.get("choices") or []}
+    if not label or left.get("label") not in keys or label not in keys:
+        return None
+    return "choice", f"choice:{decision}:{name}:{label}", decision
+
+
+def _projection_edit(parent_recipe, child_recipe):
+    """Accept exactly one paired lt/gte change between adjacent named bands."""
+    left, right = _only_change(parent_recipe, child_recipe)
+    if (
+        not isinstance(left, list)
+        or not isinstance(right, list)
+        or len(left) != len(right)
+    ):
+        return None
+    mappings = (parent_recipe.get("projections") or {}).get("mappings") or []
+    mapping = next((m for m in mappings if m.get("outputs") is left), None)
+    if mapping is None or not all(isinstance(item, dict) for item in left + right):
+        return None
+    boundaries = projection_action.targets(parent_recipe)
+    for index, (upper, lower) in enumerate(pairwise(left)):
+        value = right[index].get("lt")
+        if not is_number(value) or value == upper.get("lt"):
+            continue
+        if is_number(upper.get("gte")) and value <= upper["gte"]:
+            continue
+        if is_number(lower.get("lt")) and value >= lower["lt"]:
+            continue
+        expected = list(left)
+        expected[index] = {**upper, "lt": value}
+        expected[index + 1] = {**lower, "gte": value}
+        if expected != right:
+            return None
+        for boundary in boundaries:
+            if (
+                boundary["mapping"] == mapping["name"]
+                and boundary["upper_band"] == upper.get("name")
+                and boundary["lower_band"] == lower.get("name")
+            ):
+                return "projection", projection_action.class_id(
+                    boundary, value, boundaries
+                )
+    return None
 
 
 def _priority_edit(parent_recipe, child_recipe):
@@ -203,6 +275,13 @@ def _priority_edit(parent_recipe, child_recipe):
     after = child_lanes[name].get("priority")
     if type(before) is not int or type(after) is not int:
         return None
+    if _only_change(parent_recipe, child_recipe) != (
+        parent_lanes[name],
+        child_lanes[name],
+    ):
+        return None
+    if {**parent_lanes[name], "priority": after} != child_lanes[name]:
+        return None
     return "priority", f"priority:{name}:{after}", name
 
 
@@ -219,7 +298,16 @@ def _first_tool_edit(parent_recipe, child_recipe):
             changed.append((name, after))
     if len(changed) != 1:
         return None
-    return "binding", f"first_tool:{changed[0][0]}:{changed[0][1]}", changed[0][0]
+    decision, model = changed[0]
+    if not model or not parent_lanes[decision].get("modelRefs"):
+        return None
+    old_ref = parent_lanes[decision]["modelRefs"][0]
+    if _only_change(parent_recipe, child_recipe) != (
+        old_ref,
+        {**old_ref, "model": model},
+    ):
+        return None
+    return "binding", f"first_tool:{decision}:{model}", decision
 
 
 def _semantic_edit(parent_recipe, child_recipe):
@@ -241,6 +329,8 @@ def _semantic_edit(parent_recipe, child_recipe):
         return None
     if before_predicate["gte"] == after_predicate["gte"]:
         return None
+    if _only_change(parent_recipe, child_recipe) != (before_predicate, after_predicate):
+        return None
     return (
         "semantic",
         f"semantic:{name}:direct_predicate:{after_predicate['gte']}",
@@ -250,12 +340,23 @@ def _semantic_edit(parent_recipe, child_recipe):
 
 def _infer_edit(parent_doc, child_doc, public):
     parent_recipe, child_recipe = target(parent_doc, public), target(child_doc, public)
+    if {
+        **parent_doc,
+        "recipes": [
+            child_recipe if item is parent_recipe else item
+            for item in parent_doc["recipes"]
+        ],
+    } != child_doc:
+        return None, "deployment differs outside the target recipe"
+    if parent_recipe.get("projections") != child_recipe.get("projections"):
+        edit = _projection_edit(parent_recipe, child_recipe)
+        return (edit, None) if edit else (None, "not a single projection boundary edit")
     edits = [
         edit
         for edit in (
             _window_edit(parent_recipe, child_recipe),
             _condition_edit(parent_recipe, child_recipe),
-            _systemone_branch_edit(parent_recipe, child_recipe),
+            _systemone_edit(parent_recipe, child_recipe),
             _priority_edit(parent_recipe, child_recipe),
             _first_tool_edit(parent_recipe, child_recipe),
             _semantic_edit(parent_recipe, child_recipe),
@@ -268,17 +369,26 @@ def _infer_edit(parent_doc, child_doc, public):
 
 
 def _decision(base, candidate, comparison):
-    tasks = sorted(set(base["cases"]) & set(candidate["cases"]))
+    if base["cases"].keys() != candidate["cases"].keys():
+        return None, "task set differs", {}
+    tasks = sorted(base["cases"])
     if not tasks:
         return None, "no shared tasks", {}
     by_task, conflicts = {}, []
     wins = set(comparison.get("wins") or [])
     losses = set(comparison.get("losses") or [])
+    if (wins | losses) - set(tasks):
+        return None, "comparison names tasks outside the measurements", {}
     if wins & losses:
         return None, "a task is both a win and a loss", {}
     for task in tasks:
-        base_strict, cand_strict = _strict(base["cases"][task]), _strict(
-            candidate["cases"][task]
+        if base["cases"][task].get("controls") != candidate["cases"][task].get(
+            "controls"
+        ):
+            return None, "task controls differ", {}
+        base_strict, cand_strict = (
+            _strict(base["cases"][task]),
+            _strict(candidate["cases"][task]),
         )
         base_seconds = _seconds(base["cases"][task])
         cand_seconds = _seconds(candidate["cases"][task])
@@ -305,38 +415,36 @@ def _decision(base, candidate, comparison):
             conflicts.append(task)
     if conflicts:
         return None, "recorded wins/losses conflict with measurements", {}
-    gained = sum(
-        1
-        for task in tasks
-        if _strict(candidate["cases"][task]) and not _strict(base["cases"][task])
+    saved = sum(
+        (stats.get("paired") or {}).get("joint_seconds_saved") or 0.0
+        for stats in by_task.values()
     )
-    lost = sum(
-        1
-        for task in tasks
-        if _strict(base["cases"][task]) and not _strict(candidate["cases"][task])
-    )
-    if gained and not lost:
+    disposition = comparison.get("disposition")
+    if disposition == "advance-to-holdout":
+        missing_time = any(
+            not stats["paired"] and all(a["strict"] for a in stats["attempts"])
+            for stats in by_task.values()
+        )
+        if losses or (not wins and (missing_time or saved <= 0)):
+            return None, "advance disposition lacks a development gain", {}
         decision = "advance"
-    elif lost and not gained:
+    elif disposition == "keep-baseline":
+        decision = "revise"
+    elif disposition:
+        return None, "unknown comparison disposition", {}
+    elif wins and not losses:
+        decision = "advance"
+    elif losses and not wins:
         decision = "drop"
     else:
         decision = "revise"
-    differing = [
-        task
-        for task in tasks
-        if _strict(base["cases"][task]) != _strict(candidate["cases"][task])
-    ]
-    target = differing[0] if differing else tasks[0]
-    guard = next((task for task in tasks if task != target), target)
-    guard_attempts = by_task[guard]["attempts"]
-    baseline_strict = next(
-        (item["strict"] for item in guard_attempts if item["role"] == "baseline"),
-        False,
+    # Legacy comparisons have no designated guard. Surface any strict regression.
+    guard = min(losses) if losses else None
+    target = (
+        min(wins) if wins else next((task for task in tasks if task != guard), tasks[0])
     )
-    candidate_strict = next(
-        (item["strict"] for item in guard_attempts if item["role"] == "candidate"),
-        False,
-    )
+    if guard is None:
+        guard = next((task for task in tasks if task != target), target)
     return (
         decision,
         None,
@@ -344,13 +452,13 @@ def _decision(base, candidate, comparison):
             "by_task": by_task,
             "guard_task": guard,
             "target_task": target,
-            "guard_regressed": bool(baseline_strict) and not candidate_strict,
+            "guard_regressed": bool(losses),
         },
     )
 
 
 def _advance_reward(detail, base):
-    """Mirror the tree's A1 reward without importing search_tree."""
+    """Scale elapsed gains against the same jointly correct tasks."""
     gains = 0
     for stats in detail["by_task"].values():
         for attempt in stats["attempts"]:
@@ -366,8 +474,8 @@ def _advance_reward(detail, base):
     )
     total = sum(
         float(base["cases"][task]["seconds"])
-        for task in (detail["guard_task"], detail["target_task"])
-        if task in base["cases"]
+        for task, stats in detail["by_task"].items()
+        if "joint_seconds_saved" in stats["paired"]
     )
     if saved > 0 and total > 0:
         return round(min(1.0, saved / (0.1 * total)), 6)
@@ -376,13 +484,20 @@ def _advance_reward(detail, base):
 
 def normalize(ledger, parent_id):
     """Return (studies, report) for the comparisons in one ledger."""
-    parent = ledger.measure(parent_id)
-    public = parent["public_model"]
+    public = ledger.measure(parent_id)["public_model"]
+    rows = ledger.rows()
     measurements = {
-        row["record_id"]: row for row in ledger.rows() if row["kind"] == "measurement"
+        row["record_id"]: row for row in rows if row["kind"] == "measurement"
     }
-    studies, report = [], {"rows": 0, "included": 0, "unmatched": {}, "conflicts": {}}
-    for order, row in enumerate(ledger.rows()):
+    report = {
+        "rows": 0,
+        "included": 0,
+        "unmatched": {},
+        "conflicts": {},
+        "superseded": {},
+    }
+    pairs = {}
+    for order, row in enumerate(rows):
         if row["kind"] != "comparison":
             continue
         report["rows"] += 1
@@ -391,16 +506,34 @@ def normalize(ledger, parent_id):
         if base is None or candidate is None:
             report["unmatched"][row["record_id"]] = "unknown measurement"
             continue
-        if base.get("split") != "dev" or candidate.get("split") != "dev":
+        if (
+            base.get("split") != "dev"
+            or candidate.get("split") != "dev"
+            or row.get("split", "dev") != "dev"
+        ):
             report["unmatched"][row["record_id"]] = "not a development comparison"
             continue
+        if (
+            base.get("public_model") != public
+            or candidate.get("public_model") != public
+        ):
+            report["unmatched"][row["record_id"]] = "different public model"
+            continue
         try:
-            base_doc = yaml.safe_load(Path(base["config"]).read_bytes())
-            child_doc = yaml.safe_load(Path(candidate["config"]).read_bytes())
-        except (OSError, yaml.YAMLError):
+            base_raw = Path(base["config"]).read_bytes()
+            child_raw = Path(candidate["config"]).read_bytes()
+            if (
+                digest(base_raw) != base["config_sha256"]
+                or digest(child_raw) != candidate["config_sha256"]
+            ):
+                report["unmatched"][row["record_id"]] = "comparison config changed"
+                continue
+            location, reason = _infer_edit(
+                yaml.safe_load(base_raw), yaml.safe_load(child_raw), public
+            )
+        except (OSError, yaml.YAMLError, ValueError, KeyError):
             report["unmatched"][row["record_id"]] = "comparison config unreadable"
             continue
-        location, reason = _infer_edit(base_doc, child_doc, public)
         if location is None:
             report["unmatched"][row["record_id"]] = reason
             continue
@@ -408,6 +541,20 @@ def normalize(ledger, parent_id):
         if decision is None:
             report["conflicts"][row["record_id"]] = reason
             continue
+        pair = (base["record_id"], candidate["record_id"])
+        pairs.setdefault(pair, []).append((order, row, location, decision, detail))
+
+    studies = []
+    for (base_id, candidate_id), comparisons in pairs.items():
+        # A disposition annotates a measured pair. Replaying the comparison
+        # without one must not erase the last explicit decision or add a trial.
+        explicit = [item for item in comparisons if item[1].get("disposition")]
+        _, row, location, decision, detail = (explicit or comparisons)[-1]
+        for _, other, *_rest in comparisons:
+            if other["record_id"] != row["record_id"]:
+                report["superseded"][other["record_id"]] = row["record_id"]
+        order = comparisons[0][0]
+        base, candidate = measurements[base_id], measurements[candidate_id]
         family, class_id = location
         study = {
             "study": f"legacy:{row['record_id']}",

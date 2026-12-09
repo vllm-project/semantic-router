@@ -12,6 +12,7 @@ from unittest.mock import patch
 import yaml
 from recipe_lab import loop
 from recipe_lab.core.loop_evidence import digest
+from recipe_lab.evidence.decision_summary import requests_and_terminal
 
 
 class LedgerTest(unittest.TestCase):
@@ -348,6 +349,112 @@ class LoopTest(unittest.TestCase):
             context["measurements"][1]["cases"]["task"]["returned_models"],
             {"B-upstream": 1},
         )
+
+    def no_submission(self, reason="agent_step_limit", **overrides):
+        root = self.root / "fixed/dsh"
+        folder = root / "runs/task/fixed/main"
+        seconds = 100 if reason == "timeout" else 12.5
+        task = {
+            "instance_id": "task",
+            "outcome": "failed",
+            "termination_reason": reason,
+            "duration_seconds": seconds,
+            "has_patch": False,
+            "patch_bytes": 0,
+            **overrides,
+        }
+        put(folder / "task-result.json", task)
+        put(
+            folder / "dsh-run-status.json",
+            {
+                "termination_reason": reason,
+                "timed_out": reason == "timeout",
+                "patch": "no_changes",
+            },
+        )
+        (folder / "model.patch").write_bytes(b"")
+        (folder / "grade/score.json").unlink(missing_ok=True)
+        result = get(folder / "result.json")
+        for key in ("grade", "judge_exit", "judge_sha256"):
+            result.pop(key, None)
+        put(
+            folder / "result.json",
+            dict(result, termination=reason, agent_seconds=seconds),
+        )
+        frozen = root / "frozen.json"
+        packet = get(frozen)
+        packet["planned_tasks"] = ["task"]
+        packet["cases"]["task"]["undelivered"] = {
+            name: digest((folder / name).read_bytes())
+            for name in ("task-result.json", "dsh-run-status.json", "model.patch")
+        }
+        put(frozen, packet)
+        for arm in ("fixed", "draft"):
+            proto = self.root / arm / "dsh/runs/task" / arm / "main/protocol.json"
+            data = get(proto)
+            if arm == "fixed":
+                data["verified_task_packet_sha256"] = digest(frozen.read_bytes())
+            put(proto, dict(data, framework="agentbench"))
+        return folder
+
+    def test_unsubmitted_budget_stop_counts_as_a_loss_without_a_judge(self):
+        folder = self.no_submission()
+        base = self.record("fixed")
+        row = loop.Ledger(self.workspace).measure(base)
+        case = row["cases"]["task"]
+        self.assertFalse(case["correct"])
+        self.assertIsNone(case["total"])
+        self.assertEqual(case["grade_status"], "not_run_no_submission")
+        self.assertEqual(case["seconds"], 12.5)
+        _, _, terminal = requests_and_terminal(row, "task")
+        self.assertEqual(terminal["termination"], "agent_step_limit")
+        case.pop("grade_status")
+        with self.assertRaisesRegex(ValueError, "disagrees with measurement"):
+            requests_and_terminal(row, "task")
+        case["grade_status"] = "not_run_no_submission"
+        candidate = self.record("draft", "--based-on", base)
+        comparison = self.cli("compare", "--baseline", base, "--candidate", candidate)
+        self.assertEqual(comparison["wins"], ["task"])
+        self.assertEqual(comparison["jointly_correct"], {})
+        (folder / "model.patch").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            loop.verify(row)
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+
+    def test_unsubmitted_timeout_and_invalid_execution(self):
+        self.no_submission("timeout")
+        self.record("fixed")
+        for reason, overrides in (
+            ("agent_startup_timeout", {}),
+            ("harness_error", {}),
+            ("timeout", {"error": "cleanup failed"}),
+            ("agent_step_limit", {"has_patch": True}),
+        ):
+            self.no_submission(reason, **overrides)
+            with self.assertRaises(SystemExit):
+                self.record("fixed")
+        folder = self.no_submission()
+        receipts = folder / "requests.jsonl"
+        rows = [json.loads(line) for line in receipts.read_bytes().splitlines()]
+        rows[-1].update(done=False, http=503)
+        receipts.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+
+    def test_record_refuses_a_smaller_or_duplicated_planned_scope(self):
+        frozen = self.root / "fixed/dsh/frozen.json"
+        for tasks in (["task", "missing"], ["task", "task"]):
+            put(frozen, dict(get(frozen), planned_tasks=tasks))
+            proto = frozen.parent / "runs/task/fixed/main/protocol.json"
+            put(
+                proto,
+                dict(
+                    get(proto), verified_task_packet_sha256=digest(frozen.read_bytes())
+                ),
+            )
+            with self.assertRaises(SystemExit):
+                self.record("fixed")
 
     def test_record_keeps_the_harness_request_log(self):
         harness = self.root / "fixed" / "requests.jsonl"

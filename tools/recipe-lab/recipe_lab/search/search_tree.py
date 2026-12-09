@@ -12,6 +12,7 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.actions import edit_spaces as space_inputs
 from recipe_lab.actions import projection_action, semantic_space
 from recipe_lab.actions.window_action import space_mapping, window_bounds
 from recipe_lab.core.loop_evidence import check, digest, is_number
@@ -298,28 +299,58 @@ def _representative_key(node):
     return (1, 0.0, node["class_id"])
 
 
-def _merge_classes(classes, by_id, families):
-    """Collapse same-signature classes inside one family.
+def _priority_order(node, ranks):
+    """A single rank edit preserves every rule and delivery setting."""
+    if node["family"] != "priority" or not ranks or len(ranks) < 2:
+        return None
+    decision, _, value = node["class_id"].removeprefix("priority:").rpartition(":")
+    if decision not in ranks or not value.isdigit():
+        return None
+    changed = {**ranks, decision: int(value)}
+    if len(set(changed.values())) != len(changed):
+        return None
+    return tuple(sorted(changed, key=changed.get, reverse=True))
 
-    A signature is the set of requests the edit re-routes. Two values with the
-    same signature are one behavior class; keeping them apart dilutes N/Q and
-    duplicates Pareto points. Merging only happens when a packet observed the
-    signature, because without it two values cannot be proven equivalent.
+
+def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
+    """Merge identical priority orders even with partial or absent replay.
+
+    Other families need complete evidence with matching destinations. Preserve
+    separate studies under the canonical class so repeats still count.
     """
     grouped = {}
     for node in list(classes):
+        order = _priority_order(node, ranks)
+        if order:
+            if order == tuple(sorted(ranks, key=ranks.get, reverse=True)):
+                node["parent"] = True
+            # Lowering a strong lane can send requests to the fast lane.
+            # The edited lane alone does not determine the direction.
+            counts = node.get("directions") or {}
+            observed = [
+                key for key in ("toward_fast", "toward_strong") if counts.get(key)
+            ]
+            node["direction"] = (
+                observed[0] if replay and len(observed) == 1 else "ambiguous"
+            )
+            grouped.setdefault(("priority_order", order), []).append(node)
+            continue
         signature = node.get("signature")
-        if node.get("partial") or not isinstance(signature, list) or not signature:
+        if not replay or node.get("partial") or not signature:
             continue
         family = node["family"]
         # Two different boundaries can move the same rows into different lanes.
         group = node["class_id"].rsplit(":", 1)[0] if family == "projection" else family
-        grouped.setdefault((group, tuple(signature)), []).append(node)
+        behavior = node.get("route_digest") or tuple(signature)
+        grouped.setdefault((group, behavior), []).append(node)
     for nodes in grouped.values():
         if len(nodes) == 1:
             continue
+        observed = [node for node in nodes if node.get("signature") is not None]
+        available = observed or nodes
+        declared = [node for node in available if node.get("declared")]
         canonical = min(
-            nodes,
+            declared or available,
             key=(
                 _representative_key
                 if nodes[0].get("ordered")
@@ -331,11 +362,9 @@ def _merge_classes(classes, by_id, families):
         canonical["merged_from"] = sorted(
             node["class_id"] for node in nodes if node is not canonical
         )
-        canonical["changed_requests"] = len(nodes[0]["signature"])
-        canonical["exposure_seconds"] = max(
-            node.get("exposure_seconds") or 0 for node in nodes
+        canonical["equivalence"] = (
+            "priority_order" if _priority_order(canonical, ranks) else "replayed_routes"
         )
-        canonical["magnitude"] = canonical["exposure_seconds"]
         canonical["editable"] = any(node["editable"] for node in nodes)
         canonical["trials"] = sorted(
             (study for node in nodes for study in node["trials"]),
@@ -345,11 +374,8 @@ def _merge_classes(classes, by_id, families):
         directions = [
             node.get("directions") for node in nodes if node.get("directions")
         ]
-        canonical["directions"] = (
-            directions[0]
-            if directions and all(item == directions[0] for item in directions)
-            else {"toward_fast": 0, "toward_strong": 0, "other": 0}
-        )
+        if directions:
+            canonical["directions"] = directions[0]
         mechanisms = {}
         for node in nodes:
             for name, count in (node.get("mechanisms") or {}).items():
@@ -401,7 +427,10 @@ def _edit_space_classes(
             config_sha256 = digest(
                 yaml.safe_dump(changed, sort_keys=False, allow_unicode=True).encode()
             )
-            if edit.get("action") == "tool_result_window_upper":
+            if edit.get("action") == "decision_priority":
+                class_id = f"priority:{edit['decision']}:{edit['after_priority']}"
+                by_id[class_id]["declared"] = True
+            elif edit.get("action") == "tool_result_window_upper":
                 lower, upper = edit.get("lower"), edit.get("after_upper")
                 class_id = f"window:{_number(lower)}:{_number(upper)}"
                 if class_id in by_id:
@@ -524,8 +553,18 @@ def _inventory_classes(inventory, strong, fast, controls):
             )
         )
     window = inventory["families"]["trigger"]["tool_result_window_upper"]
+    window_targets = {}
     for item in window.get("targets") or []:
         lower, upper = item["current_lower"], item["current_upper"]
+        target = (
+            item.get("decision"),
+            item.get("lower_signal"),
+            item.get("upper_signal"),
+        )
+        check(
+            window_targets.setdefault(lower, target) == target,
+            f"ambiguous window classes: multiple targets share lower bound {lower}",
+        )
         trigger.append(
             make(
                 "trigger",
@@ -592,21 +631,29 @@ def _inventory_classes(inventory, strong, fast, controls):
             )
     add("choice", choice)
 
+    consumers = {
+        ref["name"]
+        for lane in inventory.get("decisions") or []
+        for ref in lane.get("dependencies") or []
+        if ref["type"] == "projection"
+    }
     projection = []
     for item in inventory["projection_boundaries"]:
         for value in item.get("classes") or []:
-            projection.append(
-                make(
-                    "projection",
-                    class_id=projection_action.class_id(
-                        item, value, inventory["projection_boundaries"]
-                    ),
-                    representative=value,
-                    direction=_direction(controls["projection"], [], strong, fast),
-                    editable=item["editable"],
-                    source=item["mapping"],
-                )
+            node = make(
+                "projection",
+                class_id=projection_action.class_id(
+                    item, value, inventory["projection_boundaries"]
+                ),
+                representative=value,
+                direction=_direction(controls["projection"], [], strong, fast),
+                editable=item["editable"],
+                source=item["mapping"],
             )
+            node["consumed"] = bool(
+                consumers & {item["upper_band"], item["lower_band"]}
+            )
+            projection.append(node)
     add("projection", projection)
 
     semantic = []
@@ -1079,21 +1126,18 @@ def build(
     controls, control_sha = control_map.load()
     doc = loop.baseline_config(parent)
     public, strong = parent["public_model"], parent["strong_model"]
-    scores = (
-        semantic_space.read_scores(signal_evidence)
-        if signal_evidence is not None
-        else None
-    )
+    files, declared = space_inputs.resolve(edit_spaces)
+    edit_spaces = [raw for _, raw in files]
+    scores = None
+    if signal_evidence is not None:
+        parent_scope = exposure.request_scope(parent)
+        scope = exposure.request_scope_many(scoped_measurements[1:])
+        scope.update(parent_scope)
+        scores = semantic_space.read_scores(signal_evidence, scope=scope)
     space = build_space(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
     if signal_evidence is not None:
-        parent_scope = exposure.request_scope(parent)
-        scope = dict(parent_scope)
-        for measurement in scoped_measurements[1:]:
-            for request_id, task in exposure.request_scope(measurement).items():
-                scope.setdefault(request_id, task)
-        scope = scope or None
         result = exposure.annotate(
             doc,
             space,
@@ -1105,6 +1149,16 @@ def build(
             edit_spaces=edit_spaces,
             scope=scope,
             parent_scope=parent_scope,
+        )
+    else:
+        exposure.include_declared(
+            doc,
+            space["inventory"],
+            edit_spaces,
+            base_sha=parent["config_sha256"],
+            public=public,
+            strong=strong,
+            fast=fast,
         )
     inventory = space["inventory"]
     classes, excluded, families = _inventory_classes(
@@ -1225,10 +1279,18 @@ def build(
                 "signature",
                 "directions",
                 "partial",
+                "route_digest",
+                "delivery",
+                "by_task",
+                "reason",
+                "undecidable_requests",
+                "unscored_requests",
             ):
                 if key in entry:
                     node[key] = entry[key]
-            node["magnitude"] = node["exposure_seconds"]
+            node["magnitude"] = (node.get("delivery") or {}).get(
+                "exposure_seconds", node["exposure_seconds"]
+            )
         packet_sha = result["packet_sha256"]
         exposure_summary = {
             key: result[key]
@@ -1264,8 +1326,20 @@ def build(
     else:
         packet_sha, exposure_summary = None, None
 
-    if (exposure_summary or {}).get("sufficient"):
-        _merge_classes(classes, by_id, families)
+    ranks = {}
+    defaults = (doc.get("global") or {}).get("router") or {}
+    strategy = inventory.get("strategy") or defaults.get("strategy") or "priority"
+    if strategy == "priority" and all(
+        type(item.get("priority")) is int for item in inventory["decisions"]
+    ):
+        ranks = {item["name"]: item["priority"] for item in inventory["decisions"]}
+    _merge_classes(
+        classes,
+        by_id,
+        families,
+        ranks=ranks,
+        replay=bool((exposure_summary or {}).get("sufficient")),
+    )
 
     for node in classes:
         _aggregate(node)
@@ -1330,6 +1404,7 @@ def build(
             "ledger": str(ledger.path.resolve()),
             "through": parent_id,
             "cards": [_evidence_card(path) for path in paths],
+            "edit_spaces": declared,
             "signal_evidence_sha256": packet_sha,
             "control_map_sha256": control_sha,
             "headroom_sha256": (

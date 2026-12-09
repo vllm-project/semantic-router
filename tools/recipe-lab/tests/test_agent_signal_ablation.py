@@ -103,6 +103,45 @@ def test_invalid_edits_fail(example):
         generator.variants(source, "default", 0.25)
 
 
+def test_external_score_and_choice_bands_keep_the_same_parent(example):
+    generator, _ = example
+    source = parent()
+    deployment = source["global"]["model_catalog"]["deployments"]["primary"]
+    deployment["endpoint"] = "http://localhost:8200"
+    arms = generator.variants(
+        source, "default", 0.24, score_cut=1.2, score_on_parent=True, stall=True
+    )
+    for name, raw, cutoff in [
+        ("revised_deep_band", "swe_difficulty:deep", 0.24),
+        ("score_band", "swe_difficulty", 1.2),
+    ]:
+        assert arms[name]["global"] == source["global"]
+        recipe = arms[name]["recipes"][0]
+        question = generator.signal(recipe, generator.DIFFICULTY)["question"]
+        assert question["instructions"] == generator.EFFORT
+        levels = question.get("levels") or [
+            c["description"] for c in question["choices"]
+        ]
+        assert levels == list(generator.LEVELS.values())
+        projection = recipe["projections"]
+        assert projection["scores"][0]["inputs"] == [
+            {"type": "systemone", "name": raw, "value_source": "raw", "weight": 1}
+        ]
+        below, above = projection["mappings"][0]["outputs"]
+        assert below["lt"] == above["gte"] == cutoff
+        assert recipe["decisions"][0]["rules"]["conditions"][0] == {
+            "type": "projection",
+            "name": above["name"],
+        }
+    stalled = arms["stall"]["recipes"][0]
+    marker = stalled["signals"]["metadata"][0]
+    assert stalled["decisions"][0]["rules"]["conditions"][-1] == {
+        "type": "metadata",
+        "name": marker["name"],
+    }
+    assert arms["baseline"] == source
+
+
 def test_assistant_pair_uses_only_completed_actions(example):
     _, adapter = example
 

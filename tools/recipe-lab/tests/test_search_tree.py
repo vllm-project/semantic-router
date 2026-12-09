@@ -505,6 +505,66 @@ class SearchTreeTest(unittest.TestCase):
             class_id,
         )
 
+    def test_directory_freezes_the_same_window_for_decide_and_propose(self):
+        directory = self.f.root / "spaces"
+        directory.mkdir()
+        member = directory / "window.yaml"
+        member.write_bytes(self.f.space.read_bytes())
+        args = ["--parent", self.f.base, "--fast", "B", "--edit-space"]
+        tree = self.f.run.cli("tree", *args, directory)
+        lock = directory / "manifest.lock"
+        lock.write_text(json.dumps(tree["evidence"]["edit_spaces"]["manifest"]))
+        receipt = self.f.run.cli("decide", *args, lock)["receipt"]
+        self.assertTrue(receipt["search_scope"]["pinned"])
+        result = self.f.run.cli(
+            "propose",
+            "--base",
+            self.f.base,
+            "--space",
+            lock,
+            "--space-member",
+            member.name,
+            "--upper",
+            8,
+            "--out",
+            self.f.root / "manifest-candidate.yaml",
+        )
+        self.assertEqual(
+            result["space_sha256"], search_tree.digest(member.read_bytes())
+        )
+        member.write_bytes(member.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+            search_tree.build(self.f.ledger, self.f.base, fast="B", edit_spaces=[lock])
+
+    def test_priority_order_merges_repeats_even_with_partial_replay(self):
+        nodes = []
+        for index, (name, rank) in enumerate([("early", 319), ("late", 401)]):
+            node = search_tree._class(
+                {
+                    "class_id": f"priority:{name}:{rank}",
+                    "family": "priority",
+                    "ordered": False,
+                    "representative": rank,
+                    "direction": "ambiguous",
+                    "editable": True,
+                    "source": name,
+                }
+            )
+            node.update(partial=True, trials=[{"order": index, "counted": True}])
+            nodes.append(node)
+        by_id = {item["class_id"]: item for item in nodes}
+        search_tree._merge_classes(
+            nodes,
+            by_id,
+            [],
+            ranks={"early": 400, "late": 320, "default": 1},
+            replay=False,
+        )
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0]["equivalence"], "priority_order")
+        self.assertEqual(len(nodes[0]["trials"]), 2)
+        self.assertTrue(nodes[0]["partial"])
+
     def test_edit_space_declares_untried_window_classes(self):
         tree = search_tree.build(
             self.f.ledger, self.f.base, fast="B", edit_spaces=[self.f.space]

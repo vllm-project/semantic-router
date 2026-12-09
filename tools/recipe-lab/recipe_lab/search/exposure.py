@@ -35,6 +35,7 @@ from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.core.loop_evidence import target as route_target
 from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.signal_evidence import request_key as _row_key
+from recipe_lab.planning.planning_space import native_edits
 from recipe_lab.search import projection_candidates, rule_replay
 from recipe_lab.search.projection_candidates import projection_row as _projection_row
 
@@ -360,37 +361,74 @@ def _projection_space(target, recipe_name, base_sha, public):
     }
 
 
-def _projection_inventory(
-    doc, parent, space, parent_routes, mismatches, spaces, base_sha, public
-):
-    inventory = space["inventory"]
-    # Start from the recipe each time. A second replay may have a different scope.
-    targets = projection_targets(parent)
-    projection_candidates.refine(parent, targets, parent_routes, mismatches=mismatches)
+def include_declared(doc, inventory, spaces, *, base_sha, public, strong, fast):
+    """Add validated numeric edits outside the automatically sampled classes."""
     for raw in spaces:
-        declared = space_mapping(raw)
-        if declared.get("action") != "projection_boundary":
+        action = space_mapping(raw).get("action")
+        if action not in {
+            "decision_priority",
+            "projection_boundary",
+            "semantic_cutoff",
+        }:
             continue
-        for target in targets:
-            keys = ("mapping", "upper_band", "lower_band")
-            if any(declared.get(key) != target[key] for key in keys):
-                continue
-            values = [
-                value
-                for value in declared.get("allowed_values") or []
-                if value != target["current"]
-            ]
-            if not values:
-                continue
-            for value in values:
-                apply_projection(
-                    doc, raw, public_model=public, config_sha256=base_sha, value=value
+        edits = native_edits(
+            doc, raw, base_sha=base_sha, public_model=public, strong=strong, fast=fast
+        )
+        for candidate, _ in edits:
+            edit = candidate["edit"]
+            if action == "decision_priority":
+                targets = inventory.setdefault("decision_priorities", [])
+                name = edit["decision"]
+                target = next((t for t in targets if t["decision"] == name), None)
+                if target is None:
+                    target = {
+                        "decision": name,
+                        "current": edit["before_priority"],
+                        "classes": [],
+                    }
+                    targets.append(target)
+                value = edit["after_priority"]
+                if all(item["priority"] != value for item in target["classes"]):
+                    target["classes"].append({"priority": value})
+            elif action == "projection_boundary":
+                keys = ("mapping", "upper_band", "lower_band")
+                target = next(
+                    item
+                    for item in inventory["projection_boundaries"]
+                    if all(edit[key] == item[key] for key in keys)
                 )
-            target.update(
-                classes=sorted(set(target["classes"] + values)),
-                editable=True,
-                reason=None,
-            )
+                target["classes"] = sorted(
+                    set(target["classes"]) | {edit["after_boundary"]}
+                )
+            else:
+                sites = inventory.setdefault("semantic_thresholds", [])
+                target = next(
+                    (
+                        site
+                        for site in sites
+                        if site.get("signal") == edit["signal"]
+                        and site.get("shape") == "direct_predicate"
+                    ),
+                    None,
+                )
+                if target is None:
+                    target = {
+                        "shape": "direct_predicate",
+                        "signal": edit["signal"],
+                        "decision": edit["decision"],
+                        "before": edit["before_cutoff"],
+                        "classes": [],
+                    }
+                    sites.append(target)
+                target["classes"] = sorted(
+                    set(target["classes"]) | {edit["after_cutoff"]}
+                )
+            target.update(editable=True, reason=None)
+
+
+def _projection_inventory(parent, space, base_sha, public):
+    inventory = space["inventory"]
+    targets = inventory["projection_boundaries"]
     for target in targets:
         if target.get("candidate_source") == "observed_routes":
             target["edit_space"] = _projection_space(
@@ -560,6 +598,38 @@ def _directions(changed, strong, fast):
     return counts
 
 
+def _delivery(parent, child, changes):
+    """Separate a decision rename from a model or delivery-policy change."""
+
+    def policies(recipe):
+        return {
+            lane["name"]: {
+                key: value
+                for key, value in lane.items()
+                if key not in {"name", "description", "rules", "priority"}
+            }
+            for lane in recipe["decisions"]
+        }
+
+    old, new = policies(parent), policies(child)
+    model = policy = decision_only = milliseconds = 0
+    for row, before, after in changes:
+        if before[1] != after[1]:
+            model += 1
+        elif old.get(before[0]) != new.get(after[0]):
+            policy += 1
+        else:
+            decision_only += 1
+            continue
+        milliseconds += row.get("duration_ms") or 0
+    return {
+        "model_changes": model,
+        "same_model_policy_changes": policy,
+        "decision_only": decision_only,
+        "exposure_seconds": round(milliseconds / 1000, 3),
+    }
+
+
 def _mark_partial(summary, reason):
     """Keep observed changes, but never certify an empty partial signature."""
     summary["partial"] = True
@@ -567,6 +637,8 @@ def _mark_partial(summary, reason):
         summary.update(
             changed_requests=None,
             signature=None,
+            delivery=None,
+            route_digest=None,
             exposure_seconds=None,
             directions=None,
             reason=reason,
@@ -621,9 +693,23 @@ def annotate(
         raw if isinstance(raw, bytes) else Path(raw).read_bytes() for raw in edit_spaces
     ]
     if has_boundaries:
-        _projection_inventory(
-            doc, parent, space, parent_routes, mismatches, spaces, base_sha, public
+        # A second replay may have a different scope.
+        targets = projection_targets(parent)
+        projection_candidates.refine(
+            parent, targets, parent_routes, mismatches=mismatches
         )
+        inventory["projection_boundaries"] = targets
+    include_declared(
+        doc,
+        inventory,
+        spaces,
+        base_sha=base_sha,
+        public=public,
+        strong=strong,
+        fast=fast,
+    )
+    if has_boundaries:
+        _projection_inventory(parent, space, base_sha, public)
     candidates = itertools.chain(
         _entries(inventory, inventory["recipe"], base_sha, public),
         _window_entries(doc, inventory["recipe"], base_sha, public, spaces),
@@ -669,6 +755,12 @@ def annotate(
                 3,
             ),
             "directions": _directions(changed_rows, strong, fast),
+            "delivery": _delivery(parent, child, changed_rows),
+            "route_digest": digest(
+                json.dumps(
+                    sorted((_row_key(row), after) for row, _, after in changed_rows)
+                ).encode()
+            ),
             "unknown_conditions": dict(sorted(child_unknown.items())),
         }
         if scope is not None:
@@ -706,6 +798,8 @@ def annotate(
             summary.update(
                 changed_requests=None,
                 signature=None,
+                delivery=None,
+                route_digest=None,
                 exposure_seconds=None,
                 directions=None,
                 reason="condition signal not recorded",
@@ -848,6 +942,7 @@ def changed_requests(
             3,
         ),
         "directions": _directions(changed_rows, strong, fast),
+        "delivery": _delivery(parent, child, changed_rows),
         "dispatches": len(rows),
         "observed": observed,
         "unknown": len(rows) - observed,

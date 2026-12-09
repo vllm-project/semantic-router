@@ -25,6 +25,21 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def pinned_file(parent, name, fingerprint):
+    """Read one sibling file and verify the exact bytes named by a manifest."""
+    check(
+        isinstance(name, str)
+        and Path(name).name == name
+        and name not in {"", ".", ".."},
+        "use a sibling metadata file",
+    )
+    path = (parent / name).resolve(strict=True)
+    check(path.parent == parent.resolve(), "metadata file outside protocol directory")
+    raw = path.read_bytes()
+    check(digest(raw) == sha(fingerprint), "metadata fingerprint mismatch")
+    return raw
+
+
 def is_number(value):
     """A finite int or float - the shared bounded-numeric predicate."""
     return type(value) in (int, float) and math.isfinite(value)
@@ -242,7 +257,7 @@ def grade(score, expected):
     return actual
 
 
-def traffic(raw, result, public, cards, strong):
+def traffic(raw, result, public, cards, strong, *, require_complete=False):
     dispatch, responses = {}, {}
     for line in raw.splitlines():
         row = json.loads(line)
@@ -266,6 +281,11 @@ def traffic(raw, result, public, cards, strong):
         reply = responses[call]
         check(request["model"] == public, "public request model mismatch")
         model, upstream = reply.get("selected_model"), reply.get("returned_model")
+        if require_complete:
+            check(
+                reply.get("http") == HTTP_OK and reply.get("done") is True,
+                "unsubmitted task needs successful request receipts",
+            )
         if reply.get("http") == HTTP_OK and reply.get("done") is True:
             check(
                 model in cards and upstream,
@@ -354,21 +374,98 @@ def check_client(folder, public, window):
     )
 
 
-def episode(files, root, case, spec, arm, public, config_hash, info, cards, strong):
-    name = component(case)
-    folder = root / "runs" / name / arm / "main"
-    result = files.json(folder / "result.json")
-    check_runtime_result(result, name)
+def _undelivered(files, folder, case, spec, result):
+    """Count an evidenced AgentBench budget stop without inventing a grade."""
+    reason = result["termination"]
+    check(reason in ("agent_step_limit", "timeout"), "unsupported delivery failure")
+    criteria = spec["expected_criteria"]
+    check(
+        isinstance(criteria, list)
+        and criteria
+        and all(isinstance(key, str) and key for key in criteria)
+        and len(set(criteria)) == len(criteria),
+        "unsubmitted task requires the planned grading criteria",
+    )
+    check(
+        all(result.get(key) is None for key in ("grade", "judge_exit", "judge_sha256"))
+        and not (folder / "grade/score.json").exists(),
+        "conflicting grade on unsubmitted task",
+    )
+    evidence = {}
+    for name in ("task-result.json", "dsh-run-status.json", "model.patch"):
+        raw = files.read(folder / name)
+        check(
+            digest(raw) == spec["undelivered"].get(name),
+            f"{case}: unsubmitted task evidence mismatch for {name}",
+        )
+        evidence[name] = raw
+    task = json.loads(evidence["task-result.json"])
+    status = json.loads(evidence["dsh-run-status.json"])
+    check(
+        task.get("instance_id") == case
+        and task.get("outcome") == "failed"
+        and task.get("termination_reason") == status.get("termination_reason") == reason
+        and is_number(task.get("duration_seconds"))
+        and task["duration_seconds"] == result["agent_seconds"]
+        and not task.get("error")
+        and not status.get("error")
+        and status.get("timed_out") is (reason == "timeout")
+        and status.get("patch") == "no_changes"
+        and task.get("has_patch") is False
+        and type(task.get("patch_bytes")) is int
+        and task["patch_bytes"] == 0
+        and not evidence["model.patch"],
+        f"{case}: missing or conflicting budget stop evidence",
+    )
+    if reason == "timeout":
+        check(
+            result["agent_seconds"] >= spec["author_agent_timeout_s"] > 0,
+            f"{case}: timeout before the declared agent deadline",
+        )
+    return {
+        "correct": False,
+        "grade_status": "not_run_no_submission",
+        "passed": None,
+        "total": None,
+        "failed": [],
+    }
+
+
+def _episode_grade(files, folder, case, spec, result, protocol):
+    if "undelivered" in spec:
+        check(
+            protocol["framework"] == "agentbench"
+            and isinstance(spec["undelivered"], dict),
+            f"{case}: unsubmitted task needs AgentBench evidence",
+        )
+        return _undelivered(files, folder, case, spec, result)
     score = files.json(folder / "grade/score.json")
-    protocol = files.json(folder / "protocol.json")
-    binding = files.json(root / "bindings" / name / (arm + ".json"))
     check(
         type(result["judge_exit"]) is int
         and result["judge_exit"] == 0
         and result["grade"] == score,
         "missing or conflicting independent grade",
     )
+    check(
+        sha(result["judge_sha256"]) == spec["pinned_files"][spec["judge"][-1]],
+        "task or judge fingerprint mismatch",
+    )
     checks = grade(score, spec["expected_criteria"])
+    return {
+        "correct": score["correct"],
+        "passed": sum(checks.values()),
+        "total": len(checks),
+        "failed": [k for k, ok in checks.items() if not ok],
+    }
+
+
+def episode(files, root, case, spec, arm, public, config_hash, info, cards, strong):
+    name = component(case)
+    folder = root / "runs" / name / arm / "main"
+    result = files.json(folder / "result.json")
+    check_runtime_result(result, name)
+    protocol = files.json(folder / "protocol.json")
+    binding = files.json(root / "bindings" / name / (arm + ".json"))
     check(
         binding["model"] == result["model"] == protocol["model"] == public
         and arm == result["arm"] == protocol["arm"],
@@ -390,8 +487,7 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
     check(
         sha(result["prompt_sha256"])
         == spec["instruction_sha256"]
-        == protocol["prompt_sha256"]
-        and sha(result["judge_sha256"]) == spec["pinned_files"][spec["judge"][-1]],
+        == protocol["prompt_sha256"],
         "task or judge fingerprint mismatch",
     )
     check(protocol["image"] == spec["image"], "task image mismatch")
@@ -442,17 +538,19 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
         },
     )
     analysis = traffic(
-        files.read(folder / "requests.jsonl"), result, public, cards, strong
+        files.read(folder / "requests.jsonl"),
+        result,
+        public,
+        cards,
+        strong,
+        require_complete="undelivered" in spec,
     )
     return dict(
         active_sha256=active,
         controls=controls,
-        correct=score["correct"],
-        passed=sum(checks.values()),
-        total=len(checks),
-        failed=[k for k, ok in checks.items() if not ok],
         seconds=result["agent_seconds"],
         termination=result["termination"],
+        **_episode_grade(files, folder, name, spec, result, protocol),
         **analysis,
     )
 
@@ -475,6 +573,14 @@ def read_run(args):
         info["replicates"] == 1 and info["cases"],
         "expected a frozen single replicate with tasks",
     )
+    if "planned_tasks" in info:
+        planned = info["planned_tasks"]
+        check(
+            isinstance(planned, list)
+            and all(isinstance(task, str) for task in planned)
+            and sorted(planned) == sorted(info["cases"]),
+            "frozen cases must cover each planned task exactly once",
+        )
     config_hash = files.refs[str(config)]
     cases = {
         case: episode(

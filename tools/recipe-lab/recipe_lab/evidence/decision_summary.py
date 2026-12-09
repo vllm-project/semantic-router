@@ -36,9 +36,17 @@ def requests_and_terminal(row, task):
     check(dispatch and dispatch.keys() == response.keys(), "unpaired call receipt")
     result = parse(pinned_episode_file(row, task, "result.json"))
     outcome = row["cases"][task]
+    grade = result.get("grade")
+    if outcome.get("grade_status") == "not_run_no_submission":
+        agrees = (
+            grade is None
+            and outcome["correct"] is False
+            and result["termination"] in ("agent_step_limit", "timeout")
+        )
+    else:
+        agrees = isinstance(grade, dict) and grade.get("correct") is outcome["correct"]
     check(
-        result["termination"] == outcome["termination"]
-        and result["grade"]["correct"] is outcome["correct"],
+        result["termination"] == outcome["termination"] and agrees,
         "development result disagrees with measurement",
     )
     call = next(reversed(dispatch))

@@ -56,15 +56,37 @@ def projection_row(recipe, entry, row):
     return _with_band(row, outputs, matched)
 
 
+def _raw_inputs(recipe, mapping):
+    scores = recipe["projections"].get("scores") or []
+    for score in scores:
+        if score.get("name") == mapping.get("source"):
+            return [
+                f"systemone:{source['name']}"
+                for source in score.get("inputs", [])
+                if source.get("type") == "systemone"
+                and source.get("value_source") == "raw"
+            ]
+    return []
+
+
 def _traffic(recipe, mapping, target, parent_routes):
     """Replay each row once in the opposite band, independent of cutoff count."""
     upper, lower = target["upper_band"], target["lower_band"]
     outputs = mapping["outputs"]
     counts = Counter()
     partial = False
+    raw_inputs = _raw_inputs(recipe, mapping)
+    missing = 0
     for row, before in parent_routes:
         score = (row.get("projection_scores") or {}).get(mapping.get("source"))
         if not is_number(score):
+            partial = True
+            continue
+        # A missing SystemOne input can produce a numeric zero in the router.
+        # Replay still uses the delivered score, but never fit a cutoff to that default.
+        values = row.get("signal_values") or {}
+        if score == 0 and any(not is_number(values.get(key)) for key in raw_inputs):
+            missing += 1
             partial = True
             continue
         band = next(
@@ -81,6 +103,8 @@ def _traffic(recipe, mapping, target, parent_routes):
             # Keep potentially distinct splits when replay cannot prove equivalence.
             counts[score] += 1
             partial = True
+    if raw_inputs:
+        target["unconfirmed_zero_scores"] = missing
     return counts, partial
 
 

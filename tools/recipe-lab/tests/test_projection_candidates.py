@@ -167,3 +167,24 @@ def test_close_scores_survive_rounding_and_packets_must_match_parent(tmp_path):
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match="another parent config"):
         plan(doc, path)
+
+
+def test_default_projection_without_raw_input_is_replayed_but_not_fitted(tmp_path):
+    doc = projection_fixture()
+    projections = doc["recipes"][0]["projections"]
+    score = next(s for s in projections["scores"] if s["name"] == "effort_score")
+    score["inputs"] = [
+        {"type": "systemone", "name": "effort", "weight": 1, "value_source": "raw"}
+    ]
+    bands = projections["mappings"][0]["outputs"]
+    bands[0]["lt"] = bands[1]["gte"] = -0.1
+    rows = [request("missing", 0), request("observed", 0.6)]
+    rows[1]["signal_values"]["systemone:effort"] = 0.6
+    target, entries = plan(doc, packet(tmp_path, rows))
+    assert target["unconfirmed_zero_scores"] == 1
+    assert 0.3 not in target["classes"]
+    assert all(entry["rows_with_score"] == 2 for entry in entries)
+    rows[0]["signal_values"]["systemone:effort"] = 0
+    target, _ = plan(doc, packet(tmp_path, rows))
+    assert target["unconfirmed_zero_scores"] == 0
+    assert 0.3 in target["classes"]
