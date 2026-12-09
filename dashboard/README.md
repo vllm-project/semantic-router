@@ -347,6 +347,78 @@ remove them, and open or close sign-up at runtime, which overrides
 The network of a sign-up is kept only as a keyed hash, so admins can see that
 accounts share a network without the address being stored.
 
+### Single sign-on (OpenID Connect)
+
+The Dashboard can sign people in through an OpenID Connect provider. It is off
+until both `DASHBOARD_OIDC_ISSUER` and `DASHBOARD_OIDC_CLIENT_ID` are set; then
+the sign-in page shows one **Sign in with _label_** button.
+
+How it works:
+
+- **The flow.** The button opens `/api/auth/oidc/start` under the base path.
+  That sends the browser to the provider with the authorization code flow and
+  PKCE (S256). The provider returns to `/api/auth/oidc/callback`.
+- **No server-side state.** State, nonce and the PKCE verifier travel in a
+  sealed, HttpOnly cookie scoped to the callback path, which lives 10 minutes.
+- **Verification.** The ID token is checked against the provider's discovery
+  document and signing keys; an unknown key ID fetches the keys again. The
+  checks are the signature (asymmetric algorithms only), `iss`, `aud` and
+  `azp`, `exp`, `iat` and `nbf` within the clock skew, the nonce,
+  `email_verified`, and the domain allowlist.
+- **Accounts.** The first sign-in creates the account, or links an existing
+  account with the same email. Every sign-in sets the role from the role claim,
+  so a demotion at the provider takes effect at the next sign-in. A turned-off
+  account stays turned off.
+- **After sign-in.** The person returns to the page they asked for. Only a path
+  inside the Dashboard is accepted; anything else lands on the home page.
+- **Audit.** Each outcome is audited as `auth.oidc.<outcome>`: `created`,
+  `linked`, `role_synced`, `state`, `denied`, `exchange`, `token`, `email`,
+  `domain`, `role`, `disabled`, `unavailable` or `error`. Tokens, codes,
+  secrets and email addresses are never logged or audited.
+
+With `DASHBOARD_PASSWORD_LOGIN=off`, the sign-in page has no password form and
+no sign-up. Every password endpoint answers 403 `password_login_disabled`: sign
+in, sign-up, first-admin registration and invitation acceptance. Password
+sign-in can be off only while OIDC is on, and `DASHBOARD_SIGNUP=open` needs it
+on.
+
+The settings come from the environment, from a YAML file named by
+`DASHBOARD_OIDC_CONFIG_FILE`, or both; a variable wins over the file. Each file
+key is the variable name without `DASHBOARD_OIDC_`, in lower case.
+
+| Variable (file key) | Purpose |
+| --- | --- |
+| `DASHBOARD_OIDC_ISSUER` (`issuer`) | The provider's issuer URL. It must be https, except a loopback host for development. |
+| `DASHBOARD_OIDC_CLIENT_ID` (`client_id`) | The client registered for the Dashboard. |
+| `DASHBOARD_OIDC_CLIENT_SECRET_FILE` (`client_secret_file`) | A file holding the client secret, sent with `client_secret_basic`. Without one, the client is public and relies on PKCE. |
+| `DASHBOARD_OIDC_SCOPES` (`scopes`) | Default `openid email profile`; `openid` is always added. |
+| `DASHBOARD_OIDC_REDIRECT_URL` (`redirect_url`) | The exact callback URL registered with the provider, such as `https://example.com/vllm-sr/api/auth/oidc/callback`. Unset, it is built from the request and the base path, using `X-Forwarded-Proto` and `X-Forwarded-Host` only from `DASHBOARD_TRUSTED_PROXIES`. Set it behind a proxy. |
+| `DASHBOARD_OIDC_LABEL` (`label`), `DASHBOARD_OIDC_LOGO_URL` (`logo_url`) | The button reads **Sign in with _label_**, with the logo when one is set. |
+| `DASHBOARD_OIDC_ROLE_CLAIM` (`role_claim`) | The claim whose value maps to a role. For a list, such as groups, the most privileged mapped role wins. |
+| `DASHBOARD_OIDC_ROLE_MAP` (`role_map`) | `value=role` pairs, such as `admin=admin,user=viewer`; roles are `admin`, `write`, `read` and `viewer`. |
+| `DASHBOARD_OIDC_DEFAULT_ROLE` (`default_role`) | The role when no mapping matches: default `viewer`, or `none` to refuse the sign-in. |
+| `DASHBOARD_OIDC_ALLOWED_DOMAINS` (`allowed_domains`) | Email domains allowed to sign in, subdomains included; empty allows any. |
+| `DASHBOARD_OIDC_CLOCK_SKEW` (`clock_skew`) | Tolerance for `exp`, `iat` and `nbf`; default `1m`, at most `10m`. |
+| `DASHBOARD_PASSWORD_LOGIN` (`password_login`) | `on` (default) or `off`. |
+| `DASHBOARD_SIGNUP` (`signup`) | Self-service password sign-up, as above. |
+
+For example, a Dashboard served under `/vllm-sr` that takes its roles from the
+provider and signs in with OIDC only:
+
+```yaml
+# DASHBOARD_OIDC_CONFIG_FILE
+issuer: https://idp.example.com/oidc
+client_id: vllm-sr-dashboard
+client_secret_file: /etc/vllm-sr/dashboard-oidc-secret
+redirect_url: https://idp.example.com/vllm-sr/api/auth/oidc/callback
+label: Example
+role_claim: example_role
+role_map: {admin: admin, user: viewer}
+default_role: none
+password_login: false
+signup: false
+```
+
 To keep local Docker or Podman sessions valid when recreating the stack:
 
 1. Load the same `DASHBOARD_JWT_SECRET` into the host environment before every

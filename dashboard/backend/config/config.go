@@ -70,6 +70,12 @@ type Config struct {
 
 	// Signup is self-service sign-up for viewer accounts (off by default).
 	Signup SignupConfig
+	// OIDC is sign-in through an OpenID Connect provider (off by default).
+	OIDC OIDCConfig
+	// PasswordLoginDisabled turns email-and-password sign-in off: the password
+	// endpoints refuse and only OIDC signs people in. The zero value keeps it on.
+	PasswordLoginDisabled bool
+	signupDefault         string
 
 	// sr-bench is a separate durable service shared by CLI and Dashboard.
 	SRBenchURL      string
@@ -359,6 +365,9 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if err := resolveConfigPaths(cfg); err != nil {
+		return nil, err
+	}
+	if err := applyOIDCConfig(cfg); err != nil {
 		return nil, err
 	}
 	if err := applySignupConfig(cfg); err != nil {
