@@ -429,6 +429,9 @@ def episode(files, root, case, spec, arm, public, config_hash, info, cards, stro
         )
     }
     controls.update(client_window=window, case=spec)
+    for name in ("execution-start.json", "execution-end.json"):
+        if (folder / name).is_file():
+            files.read(folder / name)
     analysis = traffic(
         files.read(folder / "requests.jsonl"), result, public, cards, strong
     )
