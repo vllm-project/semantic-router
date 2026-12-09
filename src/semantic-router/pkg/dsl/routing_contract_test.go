@@ -1,6 +1,7 @@
 package dsl
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -157,6 +158,69 @@ ROUTE math_route {
 	}
 }
 
+func TestDecompileDigitLeadingModelCard(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+providers:
+  models:
+    - name: 01-ai/yi-34b
+      param_size: 34b
+recipes:
+  - name: default
+    decisions:
+      - name: serve
+        modelRefs: [{model: 01-ai/yi-34b}]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, `MODEL "01-ai/yi-34b" {`) {
+		t.Errorf("expected a quoted MODEL declaration:\n%s", text)
+	}
+	compiled, errs := Compile(text)
+	if len(errs) > 0 {
+		t.Fatalf("compile errors: %v", errs)
+	}
+	card, ok := compiled.ModelConfig["01-ai/yi-34b"]
+	if !ok {
+		t.Fatalf("model card missing after round trip: %v", compiled.ModelConfig)
+	}
+	assertStringField(t, "param_size", "34b", card.ParamSize)
+}
+
+func TestDecompileDigitLeadingDecisionName(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+providers:
+  models:
+    - name: small
+recipes:
+  - name: default
+    decisions:
+      - name: 2fa_route
+        modelRefs: [{model: small}]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, `ROUTE "2fa_route" {`) {
+		t.Errorf("expected a quoted ROUTE declaration:\n%s", text)
+	}
+	compiled, errs := Compile(text)
+	if len(errs) > 0 {
+		t.Fatalf("compile errors: %v", errs)
+	}
+	if len(compiled.Decisions) != 1 || compiled.Decisions[0].Name != "2fa_route" {
+		t.Fatalf("unexpected decisions after round trip: %#v", compiled.Decisions)
+	}
+}
+
 func TestDecompileRoutingIgnoresStaticCanonicalSections(t *testing.T) {
 	configYAML := `
 version: v0.5
@@ -256,4 +320,48 @@ ROUTE math_route {
 	}
 
 	t.Fatalf("expected missing LoRA diagnostic, got %#v", diags)
+}
+
+// A catalog-backed provider model's facts stay on its own entry: the merge
+// matches MODEL declarations to providers.models[] entries by name.
+func TestCatalogBackedModelFactsRoundTripOnTheirEntry(t *testing.T) {
+	base := []byte(`version: v0.5
+providers:
+  models:
+    - name: frontier
+      catalog: openai/gpt-5.4
+      backend_refs:
+        - name: primary
+          provider: openai
+      description: The frontier model.
+recipes:
+  - name: default
+    decisions:
+      - name: route
+        priority: 1
+        modelRefs: [{model: frontier, use_reasoning: false}]
+`)
+	original, err := config.ParseYAMLBytes(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := DecompileConfig(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled, errs := Compile(text)
+	if len(errs) > 0 {
+		t.Fatalf("%v\n%s", errs, text)
+	}
+	mergedBytes, err := MergeRoutingIntoBase(compiled, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := config.ParseYAMLBytes(mergedBytes)
+	if err != nil {
+		t.Fatalf("the round-tripped config does not load: %v\n%s", err, mergedBytes)
+	}
+	if !reflect.DeepEqual(config.ModelCardsFromRouterConfig(merged), config.ModelCardsFromRouterConfig(original)) {
+		t.Fatalf("model facts changed in the round trip:\n%s", mergedBytes)
+	}
 }

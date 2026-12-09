@@ -20,6 +20,11 @@ const (
 	// SystemOneQuestionSpan asks where in the text each label occurs; only a
 	// span-capable model answers it.
 	SystemOneQuestionSpan = "span"
+	// SystemOneQuestionBox asks where in an image something is, and
+	// SystemOneQuestionTrack where it is through a video; only models with
+	// vision answer them.
+	SystemOneQuestionBox   = "box"
+	SystemOneQuestionTrack = "track"
 
 	// SystemOneSpanHeadRouter and SystemOneSpanHeadBroad name the span heads
 	// of models with two: the router head (PII, unsupported claims, toxic
@@ -38,10 +43,18 @@ const (
 	SystemOneCoverageFull     = "full"
 
 	// What a full-coverage rule means when its model could not read the
-	// whole input: a match, no match, or an unknown signal.
-	SystemOneUnscannedMatch   = "match"
-	SystemOneUnscannedNoMatch = "no_match"
-	SystemOneUnscannedUnknown = "unknown"
+	// whole input: what the windows it read found (a guard rule read in
+	// windows; one that read nothing is unknown), a match, no match, or an
+	// unknown signal.
+	SystemOneUnscannedBestEffort = "best_effort"
+	SystemOneUnscannedMatch      = "match"
+	SystemOneUnscannedNoMatch    = "no_match"
+	SystemOneUnscannedUnknown    = "unknown"
+
+	// How a state that reads more than the current turn goes to the model:
+	// as named parts (an object state), or as one labelled plain text.
+	SystemOneRenderParts = "parts"
+	SystemOneRenderText  = "text"
 
 	// DefaultSystemOneTimeoutMs bounds one call when a rule sets none.
 	DefaultSystemOneTimeoutMs = 1000
@@ -53,6 +66,7 @@ const (
 	MinSystemOneLabels        = 1
 	MaxSystemOneLabels        = 255
 	MaxSystemOnePreviousTurns = 32
+	MaxSystemOneHistoryTurns  = 32
 	// DefaultSystemOneNoulThreshold is the P(yes) a Noul answer needs to
 	// match when its rule declares no predicate.
 	DefaultSystemOneNoulThreshold = 0.5
@@ -90,7 +104,7 @@ type SystemOneRule struct {
 	Coverage   string         `yaml:"coverage,omitempty" jsonschema:"enum=truncate,enum=full"`
 	// OnUnscanned applies to a full-coverage rule whose model could not
 	// read its whole input (default unknown).
-	OnUnscanned string `yaml:"on_unscanned,omitempty" jsonschema:"enum=match,enum=no_match,enum=unknown"`
+	OnUnscanned string `yaml:"on_unscanned,omitempty" jsonschema:"enum=best_effort,enum=match,enum=no_match,enum=unknown"`
 	TimeoutMs   int    `yaml:"timeout_ms,omitempty"`
 }
 
@@ -98,6 +112,10 @@ type SystemOneRule struct {
 type SystemOneInput struct {
 	// History adds the earlier user turns.
 	History bool `yaml:"history,omitempty"`
+	// HistoryTurns adds only the last N earlier user instructions: the user
+	// turns before the current one, without the text a client sends beside
+	// tool results, which continues a tool loop. It reads history on its own.
+	HistoryTurns int `yaml:"history_turns,omitempty"`
 	// PreviousTurns adds the last N turns before the current one, user and
 	// assistant alike.
 	PreviousTurns int `yaml:"previous_turns,omitempty"`
@@ -107,6 +125,18 @@ type SystemOneInput struct {
 	Context bool `yaml:"context,omitempty"`
 	// ToolResults adds the request's tool results.
 	ToolResults bool `yaml:"tool_results,omitempty"`
+	// MaxStateBytes caps, tail-first, each conversation-sized part the rule
+	// reads - tool results, previous turns, the current turn - so the state
+	// stays within the answering deployment's question budget. 0, the
+	// default, keeps every part whole; a rule that must scan a part in full,
+	// such as a safety span scan, should not set it.
+	MaxStateBytes int `yaml:"max_state_bytes,omitempty"`
+	// Request false leaves the current user turn out, so a request-stage rule
+	// reads only the earlier user turns or the tool results it names, and is
+	// not asked when they hold no text. An agent's user turn carries its
+	// harness's own instructions, which a rule about tool output must not
+	// read. Unset reads the turn.
+	Request *bool `yaml:"request,omitempty"`
 	// Image, Audio and Video add the request's parts of that medium; the
 	// answering deployment must declare the input modality.
 	Image bool `yaml:"image,omitempty"`
@@ -115,6 +145,29 @@ type SystemOneInput struct {
 	// PreviousAnswer adds the assistant answer the current turn replies to.
 	// Only a preset declares it, for the application rules that ask it.
 	PreviousAnswer bool `yaml:"-" json:"-"`
+	// Render is how a state that reads more than the current turn goes to
+	// the model: parts (the default), an object state with a part per
+	// input, or text, one plain text whose sections are labelled "Previous
+	// instruction:", "Previous answer:" and "Current instruction:", for
+	// deployments that take only text states. A text state never carries
+	// tool results; a state of the current turn alone is that turn's text.
+	Render string `yaml:"render,omitempty" jsonschema:"enum=parts,enum=text"`
+}
+
+// ReadsRequest reports whether a rule reads the current user turn.
+func (i SystemOneInput) ReadsRequest() bool {
+	return i.Request == nil || *i.Request
+}
+
+// ReadsHistory reports whether a rule reads earlier user turns: all of them
+// (History) or the last HistoryTurns instructions.
+func (i SystemOneInput) ReadsHistory() bool {
+	return i.History || i.HistoryTurns > 0
+}
+
+// RendersText reports whether a rule's multi-part state goes as one text.
+func (i SystemOneInput) RendersText() bool {
+	return i.Render == SystemOneRenderText
 }
 
 // Input modalities a rule reads besides text.
@@ -143,20 +196,20 @@ func (i SystemOneInput) Media() []string {
 // optional threshold that replaces the model's own, and, for Span, the head
 // that answers.
 type SystemOneQuestion struct {
-	Type         string            `yaml:"type"`
-	Instructions string            `yaml:"instructions"`
-	Choices      []SystemOneOption `yaml:"choices,omitempty"`
-	Levels       []string          `yaml:"levels,omitempty"`
-	Labels       []SystemOneOption `yaml:"labels,omitempty"`
-	Threshold    *float64          `yaml:"threshold,omitempty"`
-	Head         string            `yaml:"head,omitempty"`
+	Type         string            `yaml:"type" json:"type"`
+	Instructions string            `yaml:"instructions" json:"instructions"`
+	Choices      []SystemOneOption `yaml:"choices,omitempty" json:"choices,omitempty"`
+	Levels       []string          `yaml:"levels,omitempty" json:"levels,omitempty"`
+	Labels       []SystemOneOption `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Threshold    *float64          `yaml:"threshold,omitempty" json:"threshold,omitempty"`
+	Head         string            `yaml:"head,omitempty" json:"head,omitempty"`
 }
 
 // SystemOneOption is one Choice option, the false/true descriptions of a
 // Noul, or one Set or Span label.
 type SystemOneOption struct {
-	Key         string `yaml:"key"`
-	Description string `yaml:"description,omitempty"`
+	Key         string `yaml:"key" json:"key"`
+	Description string `yaml:"description,omitempty" json:"description,omitempty"`
 }
 
 // SystemOneSelectionConfig asks a System One model to choose one of a routing

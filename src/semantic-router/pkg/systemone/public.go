@@ -14,10 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/apiregistry"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice/api"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemonecodec"
 )
 
 // RequestLimit bounds one native request body. Requests may carry images and
@@ -34,6 +37,26 @@ const publicWait = 30 * time.Second
 // Invoke is a retained inference call supplied by the serving owner.
 type Invoke func(context.Context, string, json.RawMessage) (int, []byte, error)
 
+// ClientAuth is the entrypoint client policy a handler admits requests with.
+// Served is the policy of the configuration that serves the requests; Active,
+// when set, returns the policy of the configuration active once a request's
+// model is known. The zero value admits every client, which only a caller
+// that authorizes requests itself may use.
+type ClientAuth struct {
+	Served *clientauth.Policy
+	Active func() *clientauth.Policy
+}
+
+func (c ClientAuth) admission(authorization string) func(string) clientauth.Decision {
+	active := c.Served
+	if c.Active != nil {
+		active = c.Active()
+	}
+	return func(model string) clientauth.Decision {
+		return clientauth.Admit(c.Served, active, routerconfig.SystemOneAPI, model, authorization)
+	}
+}
+
 type requestArrivalContextKey struct{}
 
 // WithRequestArrival records when native request handling began.
@@ -49,8 +72,32 @@ func RequestArrival(ctx context.Context) (time.Time, bool) {
 
 // Handler serves only the selected listener's native model grant. Authentication
 // is independent of Dashboard sessions and of the listener's Chat model grant.
-func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke) http.HandlerFunc {
+// The listener's schema codec reads each request into the IR and plans it,
+// the handler serves its internal form, and the codec writes every answer in
+// the client's schema.
+func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke, clients ClientAuth) http.HandlerFunc {
+	return HandlerWithRules(config, listener, invoke, nil, clients)
+}
+
+// HandlerWithRules is Handler with the rules the listener binds for the vSR
+// plugins answered by rules (RulesPath); without them it answers that the
+// listener publishes none.
+func HandlerWithRules(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke, rules ListenerRules, clients ClientAuth) http.HandlerFunc {
+	codec := listenerCodec(listener)
+	serve := handle(config, listener, invoke, codec, clients)
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == RulesPath {
+			serveRules(w, r, config, listener, rules)
+			return
+		}
+		held := newCodecWriter()
+		serve(held, r)
+		held.flush(w, r, codec)
+	}
+}
+
+func handle(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke, codec systemonecodec.ListenerCodec, clients ClientAuth) func(*codecWriter, *http.Request) {
+	return func(w *codecWriter, r *http.Request) {
 		if _, ok := RequestArrival(r.Context()); !ok {
 			r = r.WithContext(WithRequestArrival(r.Context(), time.Now()))
 		}
@@ -61,18 +108,20 @@ func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener,
 			publicSystemOneError(w, 405, "method_not_allowed")
 			return
 		}
-		if listener == nil || listener.SystemOne == nil || len(listener.SystemOne.Models) == 0 {
+		published := listenerSystemOneModels(config, listener)
+		if len(published) == 0 && (!listing || listener == nil || !listener.Serves(apiregistry.SystemOne)) {
 			publicSystemOneError(w, 404, "systemone_not_published")
 			return
 		}
 
-		if !systemOneAuthorized(r, listener.APIKeys) {
+		if !systemOneAuthorized(r, listener.ClientKeys()) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="vllm-semantic-router"`)
 			publicSystemOneError(w, 401, "invalid_api_key")
 			return
 		}
+		authorization := r.Header.Get("Authorization")
 		if r.Method == http.MethodGet {
-			models := publishedModels(config, listener)
+			models := publishedModels(config, published, clients.admission(authorization))
 			list := map[string]any{"object": "list", "data": models}
 			if r.URL.Path == "/v1/models" {
 				// System One SDKs list models as {models: [{name, description, release_date}]}.
@@ -81,6 +130,11 @@ func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener,
 					listed = append(listed, map[string]string{"name": model["id"].(string), "description": "System One decision model", "release_date": ""})
 				}
 				list["models"] = listed
+			}
+			// The vSR plugins pointed at this listener read their profile
+			// here, with only the names and descriptions of its rules.
+			if api, _ := listener.API(apiregistry.SystemOne); api.VSR != nil {
+				list["vsr"] = config.VSRListingOf(api.VSR)
 			}
 			_ = json.NewEncoder(w).Encode(list)
 			return
@@ -114,6 +168,14 @@ func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener,
 			writeWireError(w, problem)
 			return
 		}
+		read, readErr := codec.Read(r.URL.Path, body, r.Header)
+		if readErr != nil {
+			publicSystemOneErrorMessage(w, 400, "invalid_request", readErr.Error())
+			return
+		}
+		w.request = &read
+		recordListenerDiagnostics(listener, codec, read)
+		body = read.Internal
 		request, valid := scanRequest(body)
 		if !valid {
 			publicSystemOneError(w, 400, "invalid_request")
@@ -124,15 +186,23 @@ func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener,
 			publicSystemOneError(w, 400, "model_required")
 			return
 		}
-		if !slices.Contains(listener.SystemOne.Models, model) {
-			publicSystemOneErrorMessage(w, 403, "model_not_allowed", modelNotAllowed(model, listener.SystemOne.Models))
+		if !slices.Contains(published, model) {
+			admit := clients.admission(authorization)
+			visible := make([]string, 0, len(published))
+			for _, name := range published {
+				if _, ok := resolvePublishedModel(config, name, admit); ok {
+					visible = append(visible, name)
+				}
+			}
+			publicSystemOneErrorMessage(w, 403, "model_not_allowed", modelNotAllowed(model, visible))
 			return
 		}
 		if request.repeatedOptions {
 			publicSystemOneErrorMessage(w, 400, "invalid_request", "options may appear only once")
 			return
 		}
-		limit := listener.SystemOne.MaxDeadline()
+		grant, _ := listener.API(apiregistry.SystemOne)
+		limit := grant.MaxDeadline()
 		wait := requestWait(nil, limit)
 		if request.options != nil {
 			options, problem := publicOptions(request.options)
@@ -144,6 +214,20 @@ func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener,
 			wait = requestWait(options, limit)
 		}
 		_, routed := config.ResolveEntrypoint(routerconfig.SystemOneAPI, model)
+		// An entrypoint with client_auth admits the request before its
+		// recipe, signals or any model runs.
+		switch clients.admission(authorization)(model) {
+		case clientauth.TargetNotAllowed:
+			publicSystemOneErrorMessage(w, http.StatusForbidden, "model_not_allowed", "The model is not an explicitly configured entrypoint on this API.")
+			return
+		case clientauth.Unauthorized:
+			w.Header().Set("WWW-Authenticate", `Bearer realm="vllm-semantic-router"`)
+			publicSystemOneError(w, http.StatusUnauthorized, "invalid_api_key")
+			return
+		case clientauth.Superseded:
+			publicSystemOneErrorMessage(w, http.StatusConflict, "configuration_changed", "the Router's configuration changed while the request arrived; retry the request")
+			return
+		}
 		if routed && !config.RoutingEnabled() {
 			publicSystemOneError(w, http.StatusNotFound, "systemone_routing_disabled")
 			return
@@ -197,6 +281,16 @@ func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener,
 			publicSystemOneError(w, http.StatusServiceUnavailable, "systemone_unresolved")
 			return
 		}
+		var incapable *IncapableError
+		if routed && errors.As(err, &incapable) {
+			publicSystemOneErrorMessage(w, http.StatusBadRequest, "unsupported_capability", incapable.Error())
+			return
+		}
+		var malformed *RequestError
+		if routed && errors.As(err, &malformed) {
+			publicSystemOneErrorMessage(w, http.StatusBadRequest, "invalid_request", malformed.Error())
+			return
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			if routed {
 				publicSystemOneError(w, http.StatusGatewayTimeout, "systemone_deadline_exceeded")
@@ -209,9 +303,10 @@ func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener,
 			publicSystemOneError(w, 503, "systemone_unavailable")
 			return
 		}
-		systemOne := r.URL.Path == "/v1/systemone"
+		systemOne := r.URL.Path == systemonecodec.PathSystemOne || r.URL.Path == systemonecodec.PathBatch
 		if code < 200 || code >= 300 {
-			if failure, failed := refusedQuestion(code, response, systemOne); failed {
+			failure, failed := refusedQuestion(code, response, systemOne)
+			if failed {
 				writeQuestionFailure(w, failure)
 				return
 			}
@@ -219,6 +314,10 @@ func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener,
 			fields := map[string]any{"code": errorCode, "type": "systemone_error", "reason": reason, "message": message}
 			if limit != nil {
 				fields["limit"] = *limit
+			}
+			if failure.id != "" && errorCode == string(api.InvalidRequest) {
+				writeNoValidQuestion(w, failure, fields)
+				return
 			}
 			writeErrorBody(w, status, fields)
 			return
@@ -243,19 +342,59 @@ func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener,
 }
 
 // publishedModels are the listener's System One models that can be served now.
-func publishedModels(config *routerconfig.RouterConfig, listener *routerconfig.Listener) []map[string]any {
-	models := make([]map[string]any, 0, len(listener.SystemOne.Models))
-	for _, id := range listener.SystemOne.Models {
-		_, routed := config.ResolveEntrypoint(routerconfig.SystemOneAPI, id)
-		if routed && !config.RoutingEnabled() {
+// A deployment's model lists the question types and input modalities the
+// configuration knows it answers and reads, which a systemone deployment naming
+// this API reads.
+func publishedModels(config *routerconfig.RouterConfig, names []string, admit func(string) clientauth.Decision) []map[string]any {
+	models := make([]map[string]any, 0, len(names))
+	for _, id := range names {
+		target, ok := resolvePublishedModel(config, id, admit)
+		if !ok {
 			continue
 		}
-		_, _, err := config.ResolveSystemOneDeployment(id)
-		if routed || config.IsSystemOneBackend(id) || err == nil {
-			models = append(models, map[string]any{"id": id, "object": "model", "api": "systemone", "routing": routed})
+		model := map[string]any{"id": id, "object": "model", "api": "systemone", "routing": target.routed}
+		if target.deployment != "" {
+			if questionTypes := config.DeploymentQuestionTypes(target.deployment); questionTypes != nil {
+				model["question_types"] = questionTypes
+				if modalities := config.DeploymentModalities(target.deployment); modalities != nil {
+					model["modalities"] = modalities
+				}
+			}
 		}
+		models = append(models, model)
 	}
 	return models
+}
+
+type publishedModel struct {
+	deployment string
+	routed     bool
+}
+
+func resolvePublishedModel(config *routerconfig.RouterConfig, id string, admit func(string) clientauth.Decision) (publishedModel, bool) {
+	if admit(id) != clientauth.Admitted {
+		return publishedModel{}, false
+	}
+	entrypoint, routed := config.ResolveEntrypoint(routerconfig.SystemOneAPI, id)
+	if config.EntrypointsOnly && (!routed || entrypoint.Source != routerconfig.EntrypointExplicit) {
+		return publishedModel{}, false
+	}
+	if routed && !config.RoutingEnabled() {
+		return publishedModel{}, false
+	}
+	if routed || config.IsSystemOneBackend(id) {
+		return publishedModel{routed: routed}, true
+	}
+	name, _, err := config.ResolveSystemOneDeployment(id)
+	return publishedModel{deployment: name}, err == nil
+}
+
+// listenerSystemOneModels are the models the listener's systemone API serves.
+func listenerSystemOneModels(config *routerconfig.RouterConfig, listener *routerconfig.Listener) []string {
+	if listener == nil {
+		return nil
+	}
+	return config.SystemOneModels(*listener)
 }
 
 // modelNotAllowed names the models a client may use, so a client sending a
@@ -264,6 +403,9 @@ func modelNotAllowed(model string, allowed []string) string {
 	shown := model
 	if len(shown) > 64 {
 		shown = shown[:64]
+	}
+	if len(allowed) == 0 {
+		return fmt.Sprintf("model %q is not served here", shown)
 	}
 	return fmt.Sprintf("model %q is not served here; this API serves %s", shown, strings.Join(allowed, ", "))
 }
@@ -285,7 +427,7 @@ func SelectListener(listeners []routerconfig.Listener, name string) (*routerconf
 	var selected *routerconfig.Listener
 	for index := range listeners {
 		listener := &listeners[index]
-		if listener.SystemOne == nil || len(listener.SystemOne.Models) == 0 {
+		if !listener.Serves(apiregistry.SystemOne) {
 			continue
 		}
 		if name != "" && listener.Name != name {

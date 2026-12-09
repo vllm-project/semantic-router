@@ -13,7 +13,7 @@ Signals come in three layers:
   in plain language.
 - **Application signals** are eleven ready-made questions, each compiled
   into one `systemone` question of the Router's own
-  ([presets](../../system-one/concepts#presets)).
+  ([presets](../../system-one/get-started/concepts#presets)).
 - **Heuristic signals** are deterministic code: keywords, language, request
   shape, identity and metadata.
 
@@ -123,6 +123,7 @@ metadata. They ask no model.
 
 | Signal | Condition type | Use it to |
 | ------ | -------------- | --------- |
+| [Agent](./heuristic/agent) | `agent` | route by the agent a request belongs to: main agent or subagent, harness and subagent type |
 | [Authz](./heuristic/authz) | `authz` | route from trusted identity, role or tenant policy |
 | [Context](./heuristic/context) | `context` | route by the request's estimated token count |
 | [Conversation](./heuristic/conversation) | `conversation` | detect multi-turn, tool-heavy or agentic request structure |
@@ -160,19 +161,32 @@ global:
           end: '</relevant-memories>'
         - start: '<recalled-memories>'
           end: '</recalled-memories>'
+      # Matches of these RE2 patterns are cut from the routing text after the
+      # blocks.
+      strip_matching:
+        - '^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*'
 ```
 
-- OpenClaw 2026.10.4 and later end every turn, including tool-result turns,
-  with a separate user message that holds only runtime metadata. Without the
-  skip pattern, every request routes on that metadata.
-- OpenClaw memory plugins prepend recalled memories to the user's prompt on
-  every turn: memory-lancedb-pro wraps them in `<relevant-memories>`, mem0's
-  plugin in `<relevant-memories>` or `<recalled-memories>`. Stripping the blocks
-  keeps them from drowning out the question and spares the decision model from
-  reading them.
+- **Runtime-context turns.** OpenClaw 2026.10.4 and later end every turn,
+  including tool-result turns, with a separate user message that holds only
+  runtime metadata. Without the skip pattern, every request routes on that
+  metadata.
+- **Recalled memories.** OpenClaw memory plugins prepend recalled memories to
+  the prompt on every turn: memory-lancedb-pro in `<relevant-memories>`, and
+  mem0's plugin in `<relevant-memories>` or `<recalled-memories>`. Stripping
+  them keeps the question in focus and spares the decision model from reading
+  them.
+- **Timestamps.** OpenClaw puts the time before every user message, such as
+  `[Mon 2026-11-30 09:15 GMT+1]`. Cutting it leaves the user's words for the
+  turn-relation and user-feedback questions, which compare one turn with the
+  turns before it.
 
 The routing text is the last user message that is not skipped and still has
-text after stripping. It takes the place of the last user message for:
+text after stripping. When no user message is left, every one skipped or
+stripped to nothing, the routing text is the last user message with text, as
+the Router reads it without `routing_input`, and the Router logs
+`routing_input_fallback`: such a request is routed, never refused. The routing
+text takes the place of the last user message for:
 
 - every routing signal, and the conversation facts they read;
 - the semantic-cache lookup query;
@@ -185,16 +199,17 @@ text after stripping. It takes the place of the last user message for:
 - Replay's prompt;
 - the routing preview, classify and eval APIs.
 
-A skipped message is not counted as a user turn, so a runtime-context turn
-after a tool result leaves the request a tool-loop turn, and user-feedback and
-turn-relation signals do not fire on it. The request sent to the model is
+A skipped message is not counted as a user turn. A runtime-context turn after
+a tool result therefore leaves the request a tool-loop turn, and user-feedback
+and turn-relation signals do not fire on it. The request sent to the model is
 unchanged, and context-length estimates still count all of it.
 
+:::warning Safety signals still read everything
 Jailbreak, PII and safety signals keep reading skipped messages and stripped
-blocks along with the routing text, and tool-result checks are unaffected, so
-a client cannot hide content from them inside a fake memory block or a fake
-runtime-context turn. Every other signal, keyword rules included, reads only
-the routing text.
+blocks, and tool-result checks are unaffected. A client cannot hide content
+from them in a fake memory block or runtime-context turn. Every other signal,
+keyword rules included, reads only the routing text.
+:::
 
 - Patterns use Go RE2 syntax and match anywhere in the text unless anchored with
   `^` and `$`. A pattern that matches empty text is rejected when the config
@@ -204,6 +219,9 @@ the routing text.
 - Markers are literal and case-sensitive. Blocks are cut left to right and do
   not nest: a block ends at the first end marker after its start marker. A start
   marker with no end marker after it stays in the routing text.
+- `strip_matching` patterns are cut after the blocks, in their order, every
+  match of each. Anchor a pattern with `^` to cut only what starts the message.
+  A pattern that matches empty text is rejected when the config loads.
 - When every user message is skipped, routing proceeds as for a request without
   user text.
 - The semantic cache compares the routing text, but skipped messages and
@@ -220,7 +238,15 @@ model. On a routed response, the `signals` member of `x-vsr-trace` lists the
 matched rules as `type:name`, such as `domain:math` or `pii:contact`, for a
 caller `global.router.headers.debug` allows; a `response_guard` adds its codes,
 such as `hallucination`, to `x-vsr-warnings`. See
-[VSR routing headers](../../troubleshooting/vsr-headers).
+[VSR routing headers](../../api/headers).
+
+:::note What a signal reads
+Depending on its type, a signal reads request text, conversation history,
+images, caller metadata or trusted identity. A model-judged signal sends what
+it reads to the deployment that answers it;
+[what leaves the host](../../system-one/deploy/deployments#what-leaves-the-host)
+lists the parts each one sends.
+:::
 
 ## Next Steps
 
@@ -230,8 +256,3 @@ such as `hallucination`, to `x-vsr-warnings`. See
   weighted score aggregation or named routing bands.
 - Start from [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml)
   for the exhaustive public contract.
-
-Signals can read request text, conversation history, images, caller metadata
-or trusted identity depending on the type. Model-judged signals send what they
-read to the deployment that answers them; [what leaves the host](../../system-one/deployments#what-leaves-the-host)
-lists the parts each one sends.

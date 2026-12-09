@@ -1639,13 +1639,13 @@ func TestCompileAllPluginTypes(t *testing.T) {
 		{
 			name:       "router_replay_shadow",
 			pluginType: "router_replay",
-			body:       `enabled: true shadow: { model: "candidate" sample_rate: 0.1 max_concurrency: 2 timeout_seconds: 20 forward_headers: ["x-tenant"] }`,
+			body:       `enabled: true shadow: { models: ["candidate", "other"] sample_rate: 0.1 execution: { max_concurrency: 2 timeout: "20s" } budget: { max_response_bytes: 4096 } capture: { enabled: true max_bytes: 1024 } }`,
 			verifyType: "router_replay",
 		},
 		{
 			name:       "request_params",
 			pluginType: "request_params",
-			body:       `blocked_params: ["logprobs", "top_logprobs"] max_tokens_limit: 500 max_n: 1 strip_unknown: true`,
+			body:       `blocked_params: ["logprobs", "top_logprobs"] max_tokens_limit: 500 max_n: 1`,
 			verifyType: "request_params",
 		},
 	}
@@ -2405,7 +2405,7 @@ func TestLargeScaleInput(t *testing.T) {
 
 func TestAllSignalTypesRoundTrip(t *testing.T) {
 	input := `
-SIGNAL keyword kw { operator: "any" keywords: ["test"] case_sensitive: true method: "exact" }
+SIGNAL keyword kw { operator: "any" keywords: ["test"] case_sensitive: true method: "regex" }
 SIGNAL jailbreak emb { predicate: { gte: 0.75 } }
 SIGNAL domain dom { description: "test" labels: ["math"] }
 SIGNAL fact_check fc { description: "fact check" }
@@ -3378,6 +3378,10 @@ SIGNAL conversation conv {
   feature: { type: "count", source: { type: "message", role: "user" } }
   predicate: { gte: 2 }
 }
+SIGNAL conversation failing_tools {
+  feature: { type: "count", source: { type: "failed_tool_result" } }
+  predicate: { gte: 2 }
+}
 SIGNAL complexity comp { labels: ["hard"] }
 SIGNAL modality mod { description: "image" labels: ["image"] }
 SIGNAL authz auth { role: "admin" subjects: [{ kind: "User", name: "admin" }] }
@@ -3406,6 +3410,7 @@ ROUTE test_route { PRIORITY 1 WHEN domain("dom") MODEL "m:1b" }
 		"SIGNAL jailbreak jb", "SIGNAL safety unsafe", "SIGNAL pii pii_rule", "SIGNAL hallucination halu",
 		"SIGNAL refusal declined", "SIGNAL input_modality pictures",
 		`threshold: 0.6`, `previous_turns: 2`, `model_scores:`, `count: { gte: 1 }`, `modality: "image"`,
+		`type: "failed_tool_result"`,
 	} {
 		if !strings.Contains(dslText, want) {
 			t.Errorf("decompiled DSL missing %q:\n%s", want, dslText)
@@ -3490,6 +3495,46 @@ ROUTE r{PRIORITY 100 WHEN domain("math") MODEL "m:1b"(reasoning=true)}`
 	}
 	if _, ok := cfg.ModelConfig["m:1b"]; !ok {
 		t.Fatalf("formatted routing DSL should preserve model catalog, got %#v", cfg.ModelConfig)
+	}
+}
+
+func TestFormatDeclarationNames(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		quoted bool
+	}{
+		{"128k_context", true},
+		{"-local", true},
+		{".local", true},
+		{"/local", true},
+		{"two words", true},
+		{"模型", true},
+		{"", true},
+		{"_128k", false},
+		{"Model-2.0/local", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fmt.Sprintf(`SIGNAL context %[1]q { min_tokens: "100K" }
+ROUTE %[1]q { PRIORITY 100 WHEN context(%[1]q) MODEL "m:1b" }`, tc.name)
+			formatted, err := Format(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, errs := Compile(formatted)
+			if len(errs) > 0 {
+				t.Fatalf("compile errors: %v\n%s", errs, formatted)
+			}
+			if cfg.ContextRules[0].Name != tc.name || cfg.Decisions[0].Name != tc.name {
+				t.Fatalf("formatted signal = %q, route = %q, want %q", cfg.ContextRules[0].Name, cfg.Decisions[0].Name, tc.name)
+			}
+			want := tc.name
+			if tc.quoted {
+				want = fmt.Sprintf("%q", want)
+			}
+			if !strings.Contains(formatted, "SIGNAL context "+want+" {") || !strings.Contains(formatted, "ROUTE "+want+" {") {
+				t.Fatalf("expected declarations with name %s:\n%s", want, formatted)
+			}
+		})
 	}
 }
 

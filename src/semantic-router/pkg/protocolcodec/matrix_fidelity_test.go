@@ -2,6 +2,7 @@ package protocolcodec
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -115,21 +116,6 @@ func TestRequestOptionMatrixNeverSilentlyDropsSemantics(t *testing.T) {
 			body: `{"model":"m","messages":[{"role":"user","content":"hello"}],"reasoning_budget_tokens":512}`,
 		},
 		{
-			name:   "Anthropic top k cannot disappear in Responses",
-			source: llmprotocol.AnthropicMessagesV1, target: llmprotocol.OpenAIResponsesV1,
-			body: `{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"hello"}],"top_k":8}`,
-		},
-		{
-			name:   "Chat seed cannot disappear in Responses",
-			source: llmprotocol.OpenAIChatV1, target: llmprotocol.OpenAIResponsesV1,
-			body: `{"model":"m","messages":[{"role":"user","content":"hello"}],"seed":7}`,
-		},
-		{
-			name:   "Chat penalties cannot disappear in Anthropic",
-			source: llmprotocol.OpenAIChatV1, target: llmprotocol.AnthropicMessagesV1,
-			body: `{"model":"m","messages":[{"role":"user","content":"hello"}],"frequency_penalty":0.25}`,
-		},
-		{
 			name:   "stop sequences cannot disappear in Responses",
 			source: llmprotocol.OpenAIChatV1, target: llmprotocol.OpenAIResponsesV1,
 			body: `{"model":"m","messages":[{"role":"user","content":"hello"}],"stop":["END"]}`,
@@ -159,6 +145,54 @@ func TestRequestOptionMatrixNeverSilentlyDropsSemantics(t *testing.T) {
 				t.Fatalf("TranslateRequest() error = %T %v, want typed unsupported_feature", err, err)
 			}
 		})
+	}
+}
+
+// An optional sampling control the target API cannot carry is left out of the
+// translated request and reported as dropped, so the target's model still
+// serves the request; every API keeps the controls it carries.
+func TestRequestOptionMatrixDropsOptionalSamplingWithADiagnostic(t *testing.T) {
+	chat := `{"model":"m","messages":[{"role":"user","content":"hello"}],%s}`
+	messages := `{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"hello"}],%s}`
+	tests := []struct {
+		source, target llmprotocol.WireFormat
+		body           string
+		fields         []string
+	}{
+		{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, chat, []string{"seed"}},
+		{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, chat, []string{"frequency_penalty", "presence_penalty"}},
+		{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, chat, []string{"seed"}},
+		{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, chat, []string{"frequency_penalty", "presence_penalty"}},
+		{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, chat, []string{"top_k"}},
+		{llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1, messages, []string{"top_k"}},
+	}
+	values := map[string]string{"seed": "7", "frequency_penalty": "0.25", "presence_penalty": "0.5", "top_k": "8"}
+	engine := NewBuiltinEngine()
+	for _, test := range tests {
+		t.Run(fmt.Sprintf("%v from %s to %s", test.fields, test.source, test.target), func(t *testing.T) {
+			pairs := make([]string, len(test.fields))
+			for index, field := range test.fields {
+				pairs[index] = `"` + field + `":` + values[field]
+			}
+			result, err := engine.TranslateRequest(test.source, test.target, []byte(fmt.Sprintf(test.body, strings.Join(pairs, ","))), nil)
+			if err != nil {
+				t.Fatalf("TranslateRequest() error = %v", err)
+			}
+			var sent map[string]json.RawMessage
+			if err = json.Unmarshal(result.Body, &sent); err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range test.fields {
+				if _, kept := sent[field]; kept || !droppedField(result.Diagnostics, field) {
+					t.Fatalf("%s kept or not reported dropped: %s, %+v", field, result.Body, result.Diagnostics)
+				}
+			}
+		})
+	}
+	kept, err := engine.TranslateRequest(llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1,
+		[]byte(fmt.Sprintf(chat, `"top_k":8,"stop":["END"]`)), nil)
+	if err != nil || !strings.Contains(string(kept.Body), `"top_k":8`) || !strings.Contains(string(kept.Body), `"stop_sequences":["END"]`) {
+		t.Fatalf("Messages carries top_k and stop: %s, %v", kept.Body, err)
 	}
 }
 
@@ -524,8 +558,13 @@ func toolStreamFixture(format llmprotocol.WireFormat) []byte {
 
 func assertStreamToolCall(t *testing.T, events []llmprotocol.Event) {
 	t.Helper()
+	assertStreamToolCallID(t, events, "call_1")
+}
+
+func assertStreamToolCallID(t *testing.T, events []llmprotocol.Event, id string) {
+	t.Helper()
 	completed, terminal := collectStreamToolCall(t, events)
-	if completed == nil || completed.ID != "call_1" || completed.Name != "lookup" || completed.Arguments != `{"protocol":"source"}` {
+	if completed == nil || completed.ID != id || completed.Name != "lookup" || completed.Arguments != `{"protocol":"source"}` {
 		t.Fatalf("completed tool call = %+v", completed)
 	}
 	if terminal != 1 {

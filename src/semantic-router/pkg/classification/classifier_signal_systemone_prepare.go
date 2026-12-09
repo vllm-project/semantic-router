@@ -42,74 +42,23 @@ func (c *Classifier) preparedSystemOneRules() []askedRule {
 // publishing the generation, and what the load could not tell about the
 // deployment that answers each rule (config.CheckSystemOneAnswerer). Without
 // runtime services there is no card of a model_runtime deployment to check.
-// A systemone deployment's questions are checked against the question types
-// and modalities it declares; its API's listing may add more, so a
-// deployment that declares none is checked per request.
+// A systemone deployment's questions are checked against the card its API
+// lists, read now, else the question types, presets and modalities it
+// declares, and a card without modalities reads text; the question types of
+// one whose API lists none and that declares none are checked per request.
 func (c *Classifier) prepareSystemOneSignals() error {
 	services := c.models != nil && c.models.runtime != nil && c.models.runtime.Services() != nil
 	cards := make(map[string]modelservice.ModelCard)
 	for _, asked := range c.preparedSystemOneRules() {
-		rule := asked.rule
-		name, deployment := c.systemOneRuleDeployment(rule)
-		path := c.Config.ScopePath("signals.systemone[" + rule.Name + "]")
-		definition := modelservice.TaskDefinition{ID: config.SignalTypeSystemOne, Stage: rule.EffectiveStage()}
-		check := func(questionTypes, modalities []string) error {
-			return config.CheckSystemOneAnswerer(path, name, rule, questionTypes, modalities)
+		primary := c.Config.SystemOneRuleDeployment(asked.rule)
+		deployments := []string{primary}
+		if asked.signalType == config.SignalTypeSystemOne {
+			deployments = c.Config.DecisionDeploymentChain(primary)
 		}
-		if asked.preset != "" {
-			path = c.Config.ApplicationRulePath(asked.signalType, rule.Name)
-			definition = modelservice.TaskDefinition{ID: modelservice.PresetTask(asked.preset), Stage: rule.EffectiveStage(), Preset: asked.preset}
-			application := config.ApplicationRule{Type: asked.signalType, Preset: asked.preset, Rule: rule}
-			check = func(questionTypes, modalities []string) error {
-				return config.CheckApplicationAnswerer(path, c.Config.ScopePath(""), name, application, questionTypes, modalities)
-			}
-		}
-		if asked.path != "" {
-			path = asked.path
-		}
-		question := askedQuestion(asked)
-		if deployment.IsSystemOne() {
-			declared := deployment.DeclaredQuestionTypes()
-			if len(declared) == 0 {
-				continue
-			}
-			var modalities []string
-			if len(deployment.DeclaredModalities()) > 0 {
-				modalities = deployment.DeclaredModalities()
-			}
-			if err := check(declared, modalities); err != nil {
+		for _, deployment := range deployments {
+			if err := c.prepareSystemOneQuestion(asked, deployment, services, cards); err != nil {
 				return err
 			}
-			if _, err := modelservice.CompileTask(definition, question, modelservice.RemoteCard(deployment.Model, declared, deployment.DeclaredPresets())); err != nil {
-				return fmt.Errorf("%s: systemone deployment %q: %w", path, name, err)
-			}
-			continue
-		}
-		if !services {
-			continue
-		}
-		card, checked := cards[name]
-		if !checked {
-			if deployment.Managed() {
-				var err error
-				card, err = c.models.runtime.DeploymentCard(context.Background(), name, deployment)
-				if err != nil {
-					return fmt.Errorf("%s: %w", path, err)
-				}
-			} else if observed, ready := c.models.runtime.CurrentDeploymentCard(name); ready {
-				card = observed
-			} else {
-				// Its watcher owns discovery. Requests remain unknown until a
-				// ready card can compile this same question.
-				continue
-			}
-			cards[name] = card
-		}
-		if err := check(card.AnsweredTypes(), card.ReadModalities()); err != nil {
-			return err
-		}
-		if _, err := modelservice.CompileTask(definition, question, card); err != nil {
-			return fmt.Errorf("%s: deployment %q: %w", path, name, err)
 		}
 	}
 	if services {
@@ -118,14 +67,72 @@ func (c *Classifier) prepareSystemOneSignals() error {
 	return nil
 }
 
-// systemOneRuleDeployment returns the deployment a rule asks and its
-// definition: its own, or the decision model's shared deployment.
-func (c *Classifier) systemOneRuleDeployment(rule config.SystemOneRule) (string, config.ModelDeployment) {
-	if rule.Deployment != "" {
-		return rule.Deployment, c.Config.ModelDeployments[rule.Deployment]
+func (c *Classifier) prepareSystemOneQuestion(asked askedRule, name string, services bool, cards map[string]modelservice.ModelCard) error {
+	rule := asked.rule
+	path := c.Config.ScopePath("signals.systemone[" + rule.Name + "]")
+	definition := modelservice.TaskDefinition{ID: config.SignalTypeSystemOne, Stage: rule.EffectiveStage()}
+	if asked.preset != "" {
+		path = c.Config.ApplicationRulePath(asked.signalType, rule.Name)
+		definition = modelservice.TaskDefinition{ID: modelservice.PresetTask(asked.preset), Stage: rule.EffectiveStage(), Preset: asked.preset}
 	}
-	name, deployment, _, _ := c.Config.DecisionModelDeployment()
-	return name, deployment
+	if asked.path != "" {
+		path = asked.path
+	}
+	deployment := c.Config.ModelDeployments[name]
+	card, known, err := c.prepareSystemOneCard(name, deployment, services, cards)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if !known {
+		return nil
+	}
+	questionTypes := card.AnsweredTypes()
+	if deployment.IsSystemOne() && len(card.QuestionTypes) == 0 {
+		questionTypes = nil
+	}
+	if asked.preset == "" {
+		err = config.CheckSystemOneAnswerer(path, name, rule, questionTypes, card.ReadModalities())
+	} else {
+		application := config.ApplicationRule{Type: asked.signalType, Preset: asked.preset, Rule: rule}
+		err = config.CheckApplicationAnswerer(path, c.Config.ScopePath(""), name, application, questionTypes, card.Presets, card.ReadModalities())
+	}
+	if err != nil || (deployment.IsSystemOne() && questionTypes == nil) {
+		return err
+	}
+	if _, err := modelservice.CompileTask(definition, askedQuestion(asked), card); err != nil {
+		return fmt.Errorf("%s: deployment %q: %w", path, name, err)
+	}
+	return nil
+}
+
+func (c *Classifier) prepareSystemOneCard(name string, deployment config.ModelDeployment, services bool, cards map[string]modelservice.ModelCard) (modelservice.ModelCard, bool, error) {
+	if deployment.IsSystemOne() {
+		if remote := c.systemOne(); remote != nil {
+			card, err := remote.PrepareCard(context.Background(), name)
+			return card, err == nil, err
+		}
+		return modelservice.DeploymentCard(deployment), true, nil
+	}
+	if !services {
+		return modelservice.ModelCard{}, false, nil
+	}
+	if card, known := cards[name]; known {
+		return card, true, nil
+	}
+	if deployment.Managed() {
+		card, err := c.models.runtime.DeploymentCard(context.Background(), name, deployment)
+		if err == nil {
+			cards[name] = card
+		}
+		return card, err == nil, err
+	}
+	// An attached deployment's watcher owns discovery. An unavailable card
+	// is not an incompatible one; callers check when it becomes ready.
+	card, known := c.models.runtime.CurrentDeploymentCard(name)
+	if known {
+		cards[name] = card
+	}
+	return card, known, nil
 }
 
 // decisionTaskCard reads prepared managed metadata or this generation's current

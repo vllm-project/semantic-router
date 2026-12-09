@@ -106,7 +106,7 @@ choices.
 | AMD AI PC CPU | Experimental, untested | Follow [AMD AI PC](amd-ai-pc) for the maintained `amd-ai-pc` recipe. No AI PC owner has supplied reproducible probes yet; tracked by [issue #4932](https://github.com/vllm-project/semantic-router/issues/4932). |
 | AMD AI PC Radeon iGPU | Not qualified | No exercised runtime; tracked by [issue #4933](https://github.com/vllm-project/semantic-router/issues/4933). |
 | AMD AI PC Ryzen AI NPU | Not qualified | No exercised runtime; tracked by [issue #4934](https://github.com/vllm-project/semantic-router/issues/4934). |
-| NVIDIA DGX Spark Arm64 | Experimental, not qualified | Arm64 images do not qualify CUDA or end-to-end inference on this platform; tracked by [issue #2374](https://github.com/vllm-project/semantic-router/issues/2374). |
+| NVIDIA DGX Spark Arm64 | Experimental, not qualified | `vllm-sr-cuda` is published for Arm64, but that does not qualify CUDA or end-to-end inference on this platform; tracked by [issue #2374](https://github.com/vllm-project/semantic-router/issues/2374). |
 | Other accelerators and operating systems | Not qualified | No maintained profile. Open a qualification issue with reproducible hardware, software, image, and test evidence. |
 
 ## Before production

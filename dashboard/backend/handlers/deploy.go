@@ -131,6 +131,17 @@ func DeployPreviewHandler(configPath string, readonlyMode bool) http.HandlerFunc
 			return
 		}
 
+		if !callerCanViewConfigSecrets(r) {
+			currentForDiffBytes, err = redactConfigYAML(currentForDiffBytes)
+			if err == nil {
+				previewBytes, err = redactConfigYAML(previewBytes)
+			}
+			if err != nil {
+				http.Error(w, "Failed to prepare configuration preview", http.StatusInternalServerError)
+				return
+			}
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
 		currentForDiff := canonicalizeYAMLForDiff(currentForDiffBytes)
 		previewForDiff := canonicalizeYAMLForDiff(previewBytes)
 
@@ -275,7 +286,11 @@ func deployDirectWrite(w http.ResponseWriter, r *http.Request, configPath string
 		return
 	}
 
-	warnings, err := validateMergedDeploy(yamlBytes)
+	if rejectKeyReferenceRedirect(w, r, existingData, yamlBytes) {
+		return
+	}
+
+	warnings, err := validateMergedDeploy(existingData, yamlBytes)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -289,7 +304,7 @@ func deployDirectWrite(w http.ResponseWriter, r *http.Request, configPath string
 	if auth.RejectRevokedMutation(w, r) {
 		return
 	}
-	if _, err := checkConfigMapMutationFresh(configPath); err != nil {
+	if _, err = checkConfigMapMutationFresh(configPath); err != nil {
 		writeConfigPersistenceError(w, err)
 		return
 	}
@@ -314,10 +329,12 @@ func deployDirectWrite(w http.ResponseWriter, r *http.Request, configPath string
 	if auth.RejectRevokedMutation(w, r) {
 		return
 	}
-	if err := writeConfigAtomically(configPath, yamlBytes); err != nil {
+	yamlBytes, keptKeys, err := persistConfig(configPath, yamlBytes)
+	if err != nil {
 		writeConfigPersistenceError(w, err)
 		return
 	}
+	warnings = append(warnings, keptKeys...)
 	if rejectRevokedConfigAndRestore(w, r, configPath, configDir, existingData) {
 		return
 	}
@@ -325,7 +342,7 @@ func deployDirectWrite(w http.ResponseWriter, r *http.Request, configPath string
 	log.Printf("[Deploy] Config written to %s: version=%s, size=%d bytes", configPath, version, len(yamlBytes))
 
 	// Step 6: Propagate the new config to the managed runtime before returning.
-	restartMessage, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
+	pending, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
 	if applyErr != nil {
 		http.Error(w, formatRuntimeApplyError("Failed to apply deployed config to runtime", applyErr), http.StatusInternalServerError)
 		return
@@ -354,8 +371,8 @@ func deployDirectWrite(w http.ResponseWriter, r *http.Request, configPath string
 		DSLSnapshot: req.DSL,
 	})
 
-	if restartMessage != "" {
-		writeRestartRequiredResponse(w, version, restartMessage, warnings)
+	if pending.status != "" {
+		writePendingResponse(w, version, pending, warnings)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -369,7 +386,7 @@ func deployDirectWrite(w http.ResponseWriter, r *http.Request, configPath string
 // validateMergedDeploy checks a merged deploy document as the Router loads
 // it with its own environment, which the Dashboard may not share, and returns
 // the Router's warnings about it.
-func validateMergedDeploy(data []byte) ([]routerconfig.ConfigWarning, error) {
+func validateMergedDeploy(previous, data []byte) ([]routerconfig.ConfigWarning, error) {
 	if err := routerconfig.ValidateYAMLBytesDeferringEnv(data); err != nil {
 		return nil, err
 	}
@@ -379,7 +396,7 @@ func validateMergedDeploy(data []byte) ([]routerconfig.ConfigWarning, error) {
 	if err != nil {
 		return []routerconfig.ConfigWarning{}, nil
 	}
-	return savedConfigWarnings(cfg), nil
+	return savedConfigWarnings(previous, cfg), nil
 }
 
 func mergeDeployPayload(currentData []byte, req DeployRequest) ([]byte, error) {
@@ -428,7 +445,7 @@ func mergeDeployPayload(currentData []byte, req DeployRequest) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal merged config: %w", err)
 	}
-	return mergedYAML, nil
+	return restoreConfigSecrets(currentData, mergedYAML)
 }
 
 // mergeDSLOwnedNodes applies only the configuration surface owned by the DSL:
@@ -437,7 +454,7 @@ func mergeDeployPayload(currentData []byte, req DeployRequest) ([]byte, error) {
 // replaced as one unit; in merge mode an omitted list remains untouched and a
 // supplied recipe keeps the fields of the base recipe of its name it omits.
 func mergeDSLOwnedNodes(baseRoot, fragmentRoot *yaml.Node, mode DeployMode) error {
-	preserveBaseDecisionAdaptations(baseRoot, fragmentRoot)
+	preserveBaseDecisionFields(baseRoot, fragmentRoot)
 	if mode == DeployModeReplace && mappingValueNode(fragmentRoot, "recipes") == nil {
 		return fmt.Errorf("compiled routing fragment must contain recipes")
 	}
@@ -621,7 +638,7 @@ func rollbackDirectWrite(w http.ResponseWriter, r *http.Request, configPath stri
 	if auth.RejectRevokedMutation(w, r) {
 		return
 	}
-	if _, err := checkConfigMapMutationFresh(configPath); err != nil {
+	if _, err = checkConfigMapMutationFresh(configPath); err != nil {
 		writeConfigPersistenceError(w, err)
 		return
 	}
@@ -643,7 +660,7 @@ func rollbackDirectWrite(w http.ResponseWriter, r *http.Request, configPath stri
 	if auth.RejectRevokedMutation(w, r) {
 		return
 	}
-	if err := writeConfigAtomically(configPath, backupData); err != nil {
+	if backupData, _, err = persistConfig(configPath, backupData); err != nil {
 		writeConfigPersistenceError(w, err)
 		return
 	}
@@ -653,9 +670,14 @@ func rollbackDirectWrite(w http.ResponseWriter, r *http.Request, configPath stri
 
 	log.Printf("[Rollback] Config rolled back to version %s, written to %s", version, configPath)
 
-	restartMessage, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
+	pending, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
 	if applyErr != nil {
-		http.Error(w, formatRuntimeApplyError("Failed to apply rolled back config to runtime", applyErr), http.StatusInternalServerError)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error":   "config_activation_failed",
+			"message": formatRuntimeApplyError("Failed to apply rolled back config to runtime", applyErr),
+		})
 		return
 	}
 	if rejectRevokedConfigAndRestore(w, r, configPath, configDir, existingData) {
@@ -679,8 +701,8 @@ func rollbackDirectWrite(w http.ResponseWriter, r *http.Request, configPath stri
 		DSLSnapshot: readArchivedDSL(configDir),
 	})
 
-	if restartMessage != "" {
-		writeRestartRequiredResponse(w, version, restartMessage, nil)
+	if pending.status != "" {
+		writePendingResponse(w, version, pending, nil)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -703,7 +725,7 @@ func canonicalizeYAMLForDiff(raw []byte) string {
 	}
 
 	if looksLikeFullBase, err := looksLikeFullCanonicalDeployBase(raw); err == nil && looksLikeFullBase {
-		if configData, decodeErr := decodeYAMLTaggedBytes[routerconfig.CanonicalConfig](raw); decodeErr == nil {
+		if configData, decodeErr := decodeConfigDocument[routerconfig.CanonicalConfig](raw); decodeErr == nil {
 			if canonical, marshalErr := marshalYAMLBytes(configData); marshalErr == nil {
 				return string(canonical)
 			}

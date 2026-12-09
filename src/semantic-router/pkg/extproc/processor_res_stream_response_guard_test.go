@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -17,7 +18,10 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/memory"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
 
@@ -141,6 +145,39 @@ func assertRefusedStream(t *testing.T, format llmprotocol.WireFormat, client, me
 	}
 }
 
+// assertBlockedStream checks that client is format's stream of a finished
+// answer whose text carries the block's message and nothing of the answer it
+// replaced: a stream that fails reads to an agent harness as one to send
+// again, and an answer ends its turn. It returns the answer the client reads.
+func assertBlockedStream(t *testing.T, format llmprotocol.WireFormat, client, message, answer string) llmprotocol.Response {
+	t.Helper()
+	got, _, err := protocolcodec.NewBuiltinEngine().DecodeResponseStream(format, []byte(client), llmprotocol.StreamContext{Context: t.Context()})
+	if err != nil || got.Error != nil || got.StopReason != llmprotocol.StopEndTurn || !strings.Contains(semanticAssistantContent(&got), message) {
+		t.Fatalf("client stream = %s (decode error %v), want a finished answer carrying %q", client, err, message)
+	}
+	if strings.Contains(client, answer) {
+		t.Fatalf("client stream = %s, yet the blocked answer must not reach the client", client)
+	}
+	assertAnswerIDs(t, format, got)
+	return got
+}
+
+// assertAnswerIDs checks that an answer the Router made itself has the ids
+// a model's answer has in format: a Responses client sends the message's id
+// back, and an OpenAI backend refuses one that does not start with msg_.
+func assertAnswerIDs(t *testing.T, format llmprotocol.WireFormat, answer llmprotocol.Response) {
+	t.Helper()
+	prefix := map[llmprotocol.WireFormat]string{
+		llmprotocol.OpenAIChatV1: "chatcmpl-", llmprotocol.AnthropicMessagesV1: "msg_", llmprotocol.OpenAIResponsesV1: "resp_",
+	}[format]
+	if !strings.HasPrefix(answer.ID, prefix) {
+		t.Fatalf("answer id = %q, want the %s prefix of %s", answer.ID, prefix, format)
+	}
+	if format == llmprotocol.OpenAIResponsesV1 && (len(answer.Output) == 0 || !strings.HasPrefix(answer.Output[0].ID, "msg_")) {
+		t.Fatalf("answer output = %+v, want a message whose id starts with msg_", answer.Output)
+	}
+}
+
 // guardOutcomes are the response_guard rule outcomes of the request's record.
 func guardOutcomes(t *testing.T, recorder *routerreplay.Recorder, ctx *RequestContext) []routerreplay.Outcome {
 	t.Helper()
@@ -230,9 +267,12 @@ func TestHeldStreamReleasesAPassedAnswerAsTheStream(t *testing.T) {
 	}
 }
 
-// An answer the guard blocks never reaches the client: it receives the
-// refusal a buffered answer's 403 carries, in its protocol's streaming form.
-func TestHeldStreamRefusesABlockedAnswerInStreamForm(t *testing.T) {
+// An answer the guard blocks never reaches the client: the stream ends as a
+// finished answer whose text is the block's message, so an agent harness ends
+// its turn instead of sending the request, and paying for the model, again.
+// The answer reports the usage of the call it replaces, which was paid for.
+// The record is still the refusal, under the stream's 200.
+func TestHeldStreamAnswersABlockedAnswerWithTheBlockMessage(t *testing.T) {
 	for _, format := range guardProtocols {
 		t.Run(string(format), func(t *testing.T) {
 			router, ctx := guardedStreamingRouter(t, 0.95, config.ResponseGuardBlock, format)
@@ -244,7 +284,16 @@ func TestHeldStreamRefusesABlockedAnswerInStreamForm(t *testing.T) {
 			answerHeaders(t, router, ctx, "text/event-stream")
 			client, replies := answerBody(t, router, ctx, whole(streamOf(format, unsafeAnswer)))
 
-			assertRefusedStream(t, format, client, "Response blocked: jailbreak content detected in LLM output", unsafeAnswer)
+			blocked := assertBlockedStream(t, format, client, "Response blocked: jailbreak content detected in LLM output", unsafeAnswer)
+			// The fixture's model call used 2 input and 1 output tokens, which
+			// the client is told although it never sees the answer.
+			if in, out := blocked.Usage.InputTotal.Value, blocked.Usage.OutputTotal.Value; in == nil || out == nil || *in != 2 || *out != 1 {
+				t.Fatalf("usage = %+v, want the refused call's 2 input and 1 output tokens", blocked.Usage)
+			}
+			if path := bodyPhaseHeader(replies[0], headers.VSRResponsePath); path != headers.ResponsePathBlocked {
+				t.Fatalf("%s = %q, want %q", headers.VSRResponsePath, path, headers.ResponsePathBlocked)
+			}
+			requireReplayEnd(t, router, ctx, routerreplay.LifecycleFailed, "request_rejected", http.StatusOK)
 			if trace := bodyPhaseHeader(replies[0], headers.VSRTrace); !strings.Contains(trace, "response_guard=blocked;buffered") {
 				t.Fatalf("%s = %q, want the blocked outcome of a buffered stream", headers.VSRTrace, trace)
 			}
@@ -259,7 +308,7 @@ func TestHeldStreamRefusesABlockedAnswerInStreamForm(t *testing.T) {
 	}
 }
 
-// The same guard on the same answers, not streamed: 403 for the blocked one,
+// The same guard on the same answers, not streamed: 400 for the blocked one,
 // the answer for the passed one.
 func TestBufferedAnswerIsBlockedOrPassedInEveryProtocol(t *testing.T) {
 	for _, format := range guardProtocols {
@@ -278,17 +327,48 @@ func TestBufferedAnswerIsBlockedOrPassedInEveryProtocol(t *testing.T) {
 				client, replies := answerBody(t, router, ctx, [][]byte{body})
 
 				immediate := replies[0].GetImmediateResponse()
-				if tc.blocked != (immediate != nil && immediate.GetStatus().GetCode() == 403) {
+				if tc.blocked != (immediate != nil && immediate.GetStatus().GetCode() == 400) {
 					t.Fatalf("reply = %v, blocked = %v", replies[0], tc.blocked)
 				}
 				if tc.blocked && (!strings.Contains(client, "jailbreak content detected") || strings.Contains(client, tc.answer)) {
-					t.Fatalf("403 body = %s, want the block message and none of the answer", client)
+					t.Fatalf("400 body = %s, want the block message and none of the answer", client)
 				}
 				if !tc.blocked && !strings.Contains(client, tc.answer) {
 					t.Fatalf("client body = %s, want the answer", client)
 				}
 			})
 		}
+	}
+}
+
+// The guard's decision model refused its call for want of the request's
+// delegated credential, so a buffered answer is answered 401. A held stream
+// receives that refusal in its protocol's streaming form, and none of the
+// answer.
+func TestHeldStreamRefusesAnAnswerWithoutTheDelegatedCredential(t *testing.T) {
+	for _, format := range guardProtocols {
+		t.Run(string(format), func(t *testing.T) {
+			router, ctx := newResponseStageRouter(t, newDelegatedDecider(), "", config.ResponseGuardBlock)
+			streamingClient(ctx, format)
+			ctx.SemanticRequest.Stream, ctx.ExpectStreamingResponse = false, false
+			body := []byte(strings.ReplaceAll(string(extProcResponseFixture(format)), "hello", benignAnswer))
+
+			answerHeaders(t, router, ctx, "application/json")
+			buffered, replies := answerBody(t, router, ctx, [][]byte{body})
+
+			if replies[0].GetImmediateResponse().GetStatus().GetCode() != 401 || !strings.Contains(buffered, `"authentication_error"`) ||
+				strings.Contains(buffered, benignAnswer) {
+				t.Fatalf("buffered reply = %v, want the protocol's 401 authentication error and none of the answer", replies[0])
+			}
+
+			router, ctx = newResponseStageRouter(t, newDelegatedDecider(), "", config.ResponseGuardBlock)
+			streamingClient(ctx, format)
+
+			answerHeaders(t, router, ctx, "text/event-stream")
+			client, _ := answerBody(t, router, ctx, whole(streamOf(format, benignAnswer)))
+
+			assertRefusedStream(t, format, client, delegatedCredentialMessage, benignAnswer)
+		})
 	}
 }
 
@@ -314,7 +394,7 @@ func TestHeldStreamSendsNothingBeforeTheGuardRead(t *testing.T) {
 				}
 			}
 			if tc.jailbreak > 0.5 {
-				assertRefusedStream(t, llmprotocol.OpenAIChatV1, client, "jailbreak content detected", tc.answer)
+				assertBlockedStream(t, llmprotocol.OpenAIChatV1, client, "jailbreak content detected", tc.answer)
 			} else if want := streamedThroughUnguarded(t, llmprotocol.OpenAIChatV1, parts); client != want {
 				t.Fatalf("client stream =\n%s\nwant\n%s", client, want)
 			}
@@ -344,9 +424,16 @@ func TestHeldStreamOverTheLimitIsRefusedUnread(t *testing.T) {
 			before := bufferedCount(ctx, responseGuardOverLimit)
 
 			answerHeaders(t, router, ctx, "text/event-stream")
-			client, _ := answerBody(t, router, ctx, tc.parts(parts))
+			client, replies := answerBody(t, router, ctx, tc.parts(parts))
 
-			assertRefusedStream(t, llmprotocol.OpenAIChatV1, client, "larger than the response guard can check", benignAnswer)
+			assertBlockedStream(t, llmprotocol.OpenAIChatV1, client, "larger than the response guard can check", benignAnswer)
+			blocked := false
+			for _, reply := range replies {
+				blocked = blocked || bodyPhaseHeader(reply, headers.VSRResponsePath) == headers.ResponsePathBlocked
+			}
+			if !blocked {
+				t.Fatalf("no reply set %s to %q", headers.VSRResponsePath, headers.ResponsePathBlocked)
+			}
 			if calls.Load() != 0 {
 				t.Fatalf("the guard asked the decision model %d time(s) about an answer it did not hold", calls.Load())
 			}
@@ -439,6 +526,57 @@ func TestNonEnforcingGuardKeepsTrueStreaming(t *testing.T) {
 		}
 	}
 	t.Fatalf("outcomes = %+v, want the primary digest of the streamed answer", outcomes)
+}
+
+// A guard that neither blocks nor writes notes cannot take back an answer the
+// client already received. When its decision model refused the call for want
+// of the request's delegated credential, the answer nothing checked is not
+// kept: no response cache entry, no Responses object, no memory, and the
+// memory receipt says why.
+func TestLiveStreamAnswerTheGuardCouldNotReadIsNotKept(t *testing.T) {
+	router, ctx := newResponseStageRouter(t, newDelegatedDecider(), config.ResponseGuardNone, config.ResponseGuardAnnotate)
+	recorder := startResponseStageReplay(t, router, ctx)
+	responseCache := &mockStreamingCache{}
+	router.Cache = responseCache
+	router.Config.SemanticCache.InUse = true
+	ctx.CacheExactFingerprint = "live-stream-request"
+	router.Config.Memory.InUse, router.Config.Memory.AutoStore = true, true
+	router.MemoryExtractor = memory.NewMemoryChunkStore(&noopMemoryStore{})
+	ctx.VSRSelectedDecision.Plugins = append(ctx.VSRSelectedDecision.Plugins, memoryTestPlugin(), config.DecisionPlugin{
+		Type:          config.DecisionPluginResponseCache,
+		Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": true, "mode": config.ResponseCacheModeExact, "scope": "global"}),
+	})
+	responses := NewMockResponseStore()
+	router.ResponseAPIFilter = NewResponseAPIFilter(responses)
+	streamingClient(ctx, llmprotocol.OpenAIResponsesV1)
+	store := true
+	ctx.SemanticRequest.Store = &store
+	state, err := router.prepareResponseObjectState(ctx, *ctx.SemanticRequest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx.ResponseObjectState = state
+
+	if mode := answerHeaders(t, router, ctx, "text/event-stream").GetModeOverride().GetResponseBodyMode(); mode != http_ext.ProcessingMode_STREAMED {
+		t.Fatalf("response body mode = %v, want STREAMED", mode)
+	}
+	client, _ := answerBody(t, router, ctx, streamOf(llmprotocol.OpenAIResponsesV1, benignAnswer))
+
+	if !strings.Contains(client, benignAnswer) || !principal.Refused(ctx.TraceContext) {
+		t.Fatalf("client = %s, refused = %v, want the streamed answer of a refused guard call", client, principal.Refused(ctx.TraceContext))
+	}
+	if responseCache.exactAdded || responseCache.addEntryCalled {
+		t.Error("the response cache kept an answer the guard could not read")
+	}
+	if len(responses.responses) != 0 {
+		t.Errorf("the Responses store kept %d objects of an answer the guard could not read", len(responses.responses))
+	}
+	if err := recorder.DrainOutcomes(); err != nil {
+		t.Fatal(err)
+	}
+	if receipt := outcomeFor(t, replayOutcomes(t, recorder, ctx.RouterReplayID), "router", "memory_persistence"); receipt.Verdict != "policy_blocked" || receipt.Reason != delegatedCredentialCode {
+		t.Errorf("memory receipt = %s %s, want policy_blocked %s", receipt.Verdict, receipt.Reason, delegatedCredentialCode)
+	}
 }
 
 // The gateway sends a buffered body as one ExtProc message; one larger than

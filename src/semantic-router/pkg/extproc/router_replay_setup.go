@@ -1,7 +1,9 @@
 package extproc
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -11,28 +13,47 @@ import (
 )
 
 func createReplayRuntime(cfg *config.RouterConfig) (map[string]*routerreplay.Recorder, *routerreplay.Recorder, bool, error) {
-	backend := resolveReplayStoreBackend(cfg.RouterReplay)
+	backend := replayBackend(cfg)
 	if usesSharedReplayStorage(backend) {
 		recorders, replayRecorder, err := initializeSharedReplayRecorders(cfg, backend)
 		shareReplayOutcomeQueueWithFallback(recorders, replayRecorder)
 		return recorders, replayRecorder, replayRecorder != nil, err
 	}
 
-	replayRecorders, err := initializeIsolatedReplayRecorders(cfg, backend)
+	replayRecorders, globalRecorder, err := initializeMemoryReplayRecorders(cfg, backend)
 	if err != nil {
 		return nil, nil, false, err
 	}
+	shareReplayOutcomeQueueWithFallback(replayRecorders, globalRecorder)
+	// The memory store a configuration chose; one that keeps text in memory
+	// because the file store holds none has already said so.
+	if cfg.RouterReplay.StoreBackendName() == "memory" && (len(replayRecorders) > 0 || globalRecorder != nil) {
+		logging.Warnf("Router replay store_backend is set to %q — all replay records "+
+			"will be lost on router restart. Use \"postgres\" or \"redis\" for durable storage in production.",
+			backend)
+	}
+	return replayRecorders, globalRecorder, false, nil
+}
 
-	var globalRecorder *routerreplay.Recorder
-	if policy := cfg.EffectiveRouterReplayConfig(nil); policy != nil {
-		globalRecorder, err = createReplayRecorder("global", backend, policy, &cfg.RouterReplay)
-		if err != nil {
-			_ = closeReplayRecorders(nil, replayRecorders, false)
-			return nil, nil, false, fmt.Errorf("failed to initialize global replay recorder: %w", err)
+// activateReplayStores gives the memory stores a generation shares with the
+// one it replaces the generation's max_records, once it serves.
+func (r *OpenAIRouter) activateReplayStores() {
+	if r == nil {
+		return
+	}
+	activate := func(recorder *routerreplay.Recorder) {
+		if recorder == nil {
+			return
+		}
+		if shared, ok := recorder.Reader().(*store.SharedMemoryStore); ok {
+			shared.Activate()
 		}
 	}
-	shareReplayOutcomeQueueWithFallback(replayRecorders, globalRecorder)
-	return replayRecorders, globalRecorder, false, nil
+	activate(r.ReplayRecorder)
+	for _, recorder := range r.ReplayRecorders {
+		activate(recorder)
+	}
+	r.activateReplayToolEvents()
 }
 
 func shareReplayOutcomeQueueWithFallback(recorders map[string]*routerreplay.Recorder, fallback *routerreplay.Recorder) {
@@ -51,40 +72,43 @@ func shareReplayOutcomeQueueWithFallback(recorders map[string]*routerreplay.Reco
 	routerreplay.ShareOutcomeQueue(group...)
 }
 
-// initializeReplayRecorders creates replay recorders for decisions with router_replay plugin configured.
+// initializeReplayRecorders creates replay recorders for the decisions that record replay.
 func initializeReplayRecorders(cfg *config.RouterConfig) map[string]*routerreplay.Recorder {
-	backend := resolveReplayStoreBackend(cfg.RouterReplay)
-	if usesSharedReplayStorage(backend) {
-		recorders, _, _ := initializeSharedReplayRecorders(cfg, backend)
-		return recorders
-	}
-	recorders, _ := initializeIsolatedReplayRecorders(cfg, backend)
+	recorders, _, _, _ := createReplayRuntime(cfg)
 	return recorders
 }
 
-func initializeIsolatedReplayRecorders(
+// initializeMemoryReplayRecorders opens the stores cfg names for records kept
+// in memory, and maps each decision to the recorder of its store.
+func initializeMemoryReplayRecorders(
 	cfg *config.RouterConfig,
 	backend string,
-) (map[string]*routerreplay.Recorder, error) {
+) (map[string]*routerreplay.Recorder, *routerreplay.Recorder, error) {
 	recorders := make(map[string]*routerreplay.Recorder)
-
-	for _, ref := range cfg.RoutingDecisionRefs() {
-		decision := ref.Decision
-		pluginCfg := replayConfigForDecisionRef(cfg, ref)
-		if pluginCfg == nil {
-			continue
+	var globalRecorder *routerreplay.Recorder
+	for _, plan := range cfg.RouterReplayMemoryStores() {
+		// A decision store's name never equals the fallback store's, whatever
+		// the decision is called, so a reload shares each with its own store.
+		name := "decision " + plan.Name
+		if plan.Global {
+			name = plan.Name
 		}
-		key := config.RoutingDecisionKey(ref.Recipe, decision.Name)
-
-		recorder, err := createReplayRecorder(key, backend, pluginCfg, &cfg.RouterReplay)
+		recorder, err := createReplayRecorder(name, backend, plan.Policy, cfg)
 		if err != nil {
-			return nil, fmt.Errorf("failed to initialize replay recorder for decision %s: %w", decision.Name, err)
+			_ = closeReplayRecorders(globalRecorder, recorders, false)
+			if plan.Global {
+				return nil, nil, fmt.Errorf("failed to initialize global replay recorder: %w", err)
+			}
+			return nil, nil, fmt.Errorf("failed to initialize replay recorder for decision %s: %w", plan.Name, err)
 		}
-
-		recorders[key] = recorder
+		if plan.Global {
+			globalRecorder = recorder
+		}
+		for _, decision := range plan.Decisions {
+			recorders[decision] = recorder
+		}
 	}
-
-	return recorders, nil
+	return recorders, globalRecorder, nil
 }
 
 func initializeSharedReplayRecorders(
@@ -98,8 +122,8 @@ func initializeSharedReplayRecorders(
 	)
 
 	// Global capture also covers direct requests and failures before a decision.
-	if policy := cfg.EffectiveRouterReplayConfig(nil); policy != nil {
-		storage, err := createSharedReplayStore(backend, &cfg.RouterReplay)
+	if policy := cfg.RouterReplayPreDecisionPolicy(); policy != nil {
+		storage, err := createSharedReplayStore(backend, cfg, policy)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to initialize global replay store: %w", err)
 		}
@@ -115,7 +139,7 @@ func initializeSharedReplayRecorders(
 		}
 
 		if sharedStore == nil {
-			storage, err := createSharedReplayStore(backend, &cfg.RouterReplay)
+			storage, err := createSharedReplayStore(backend, cfg, pluginCfg)
 			if err != nil {
 				return nil, nil, fmt.Errorf("failed to initialize shared replay store for backend %s: %w", backend, err)
 			}
@@ -137,20 +161,29 @@ func createReplayRecorder(
 	decisionName string,
 	backend string,
 	pluginCfg *config.RouterReplayPluginConfig,
-	globalCfg *config.RouterReplayConfig,
+	cfg *config.RouterConfig,
 ) (*routerreplay.Recorder, error) {
 	maxBodyBytes := resolveReplayMaxBodyBytes(pluginCfg.MaxBodyBytes)
 
-	storage, err := createReplayStore(decisionName, backend, pluginCfg, globalCfg)
+	storage, err := createReplayStore(decisionName, backend, pluginCfg, cfg)
 	if err != nil {
 		return nil, err
 	}
 
 	recorder := routerreplay.NewRecorder(storage)
-	recorder.SetCapturePolicy(pluginCfg.CaptureRequestBody, pluginCfg.CaptureResponseBody, maxBodyBytes)
-	recorder.SetMaxToolTraceBytes(pluginCfg.MaxToolTraceBytes)
-	recorder.SetMaxToolTraceSteps(pluginCfg.MaxToolTraceSteps)
+	recorder.SetCapturePolicy(pluginCfg.CapturesRequestText(), pluginCfg.CapturesResponseText(), maxBodyBytes)
+	setReplayTextLimits(recorder, pluginCfg)
 	return recorder, nil
+}
+
+// setReplayTextLimits gives a recorder the plugin's limits on the prompt and
+// the tool trace.
+func setReplayTextLimits(recorder *routerreplay.Recorder, pluginCfg *config.RouterReplayPluginConfig) {
+	recorder.SetMaxPromptBytes(pluginCfg.PromptByteLimit())
+	recorder.SetMaxToolTraceBytes(pluginCfg.ToolTraceByteLimit())
+	recorder.SetMaxRawToolTraceBytes(pluginCfg.RawToolTraceByteLimit())
+	recorder.SetMaxToolTraceTotalBytes(pluginCfg.ToolTraceTotalByteLimit())
+	recorder.SetMaxToolTraceSteps(pluginCfg.MaxToolTraceSteps)
 }
 
 func createSharedReplayRecorder(
@@ -159,41 +192,32 @@ func createSharedReplayRecorder(
 ) *routerreplay.Recorder {
 	recorder := routerreplay.NewRecorder(storage)
 	recorder.SetCapturePolicy(
-		pluginCfg.CaptureRequestBody,
-		pluginCfg.CaptureResponseBody,
+		pluginCfg.CapturesRequestText(),
+		pluginCfg.CapturesResponseText(),
 		resolveReplayMaxBodyBytes(pluginCfg.MaxBodyBytes),
 	)
-	recorder.SetMaxToolTraceBytes(pluginCfg.MaxToolTraceBytes)
-	recorder.SetMaxToolTraceSteps(pluginCfg.MaxToolTraceSteps)
+	setReplayTextLimits(recorder, pluginCfg)
 	return recorder
 }
 
 func usesSharedReplayStorage(backend string) bool {
 	switch backend {
-	case "postgres", "redis", "milvus", "qdrant":
+	case "file", "postgres", "redis", "milvus", "qdrant":
 		return true
 	default:
 		return false
 	}
 }
 
-func resolveReplayStoreBackend(cfg config.RouterReplayConfig) string {
-	if backend := strings.ToLower(strings.TrimSpace(cfg.StoreBackend)); backend != "" {
-		return backend
+// replayBackend is the backend that keeps the configuration's records, and
+// logs when the records stay in memory because a plugin keeps text.
+func replayBackend(cfg *config.RouterConfig) string {
+	backend := cfg.RouterReplayStoreBackend()
+	if backend != cfg.RouterReplay.StoreBackendName() {
+		logging.Warnf("Router replay keeps prompt or body text, which the file store does not hold; " +
+			"its records stay in memory. Configure postgres or redis to keep them across restarts.")
 	}
-	if cfg.Postgres != nil {
-		return "postgres"
-	}
-	if cfg.Redis != nil {
-		return "redis"
-	}
-	if cfg.Milvus != nil {
-		return "milvus"
-	}
-	if cfg.Qdrant != nil {
-		return "qdrant"
-	}
-	return "memory"
+	return backend
 }
 
 func resolveReplayMaxBodyBytes(maxBodyBytes int) int {
@@ -207,14 +231,12 @@ func createReplayStore(
 	decisionName string,
 	backend string,
 	pluginCfg *config.RouterReplayPluginConfig,
-	globalCfg *config.RouterReplayConfig,
+	cfg *config.RouterConfig,
 ) (store.Storage, error) {
+	globalCfg := &cfg.RouterReplay
 	switch backend {
 	case "memory":
-		logging.Warnf("Router replay store_backend is set to %q — all replay records "+
-			"will be lost on configuration reload or router restart. Use \"postgres\" or \"redis\" for durable storage in production.",
-			"memory")
-		return createReplayMemoryStore(decisionName, pluginCfg, globalCfg), nil
+		return createReplayMemoryStore(decisionName, pluginCfg, cfg), nil
 	case "redis":
 		return createReplayRedisStore(globalCfg)
 	case "postgres":
@@ -225,17 +247,21 @@ func createReplayStore(
 		return createReplayQdrantStore(globalCfg)
 	default:
 		return nil, fmt.Errorf(
-			"unknown store_backend: %s (supported: memory, redis, postgres, milvus, qdrant)",
-			backend,
+			"unknown store_backend: %s (supported: %s)",
+			backend, strings.Join(config.RouterReplayStoreBackends(), ", "),
 		)
 	}
 }
 
 func createSharedReplayStore(
 	backend string,
-	globalCfg *config.RouterReplayConfig,
+	cfg *config.RouterConfig,
+	pluginCfg *config.RouterReplayPluginConfig,
 ) (store.Storage, error) {
+	globalCfg := &cfg.RouterReplay
 	switch backend {
+	case "file":
+		return createReplayFileStore(cfg, pluginCfg), nil
 	case "redis":
 		return createReplayRedisStore(globalCfg)
 	case "postgres":
@@ -249,17 +275,79 @@ func createSharedReplayStore(
 	}
 }
 
+// replayFileMaxRecords caps the records the file store keeps: at about 8 KB a
+// record, 1,000 records make a file of about 8 MB, and 16 MB just before it is
+// rewritten.
+const replayFileMaxRecords = 1000
+
+// preparedReplayFileStore keeps the generation's limit and TTL separate from
+// the underlying file store shared with the serving Router.
+type preparedReplayFileStore struct {
+	*store.FileStore
+	maxRecords int
+	ttlSeconds int
+}
+
+func (r *OpenAIRouter) commitReplayFileRetention() {
+	if r == nil || r.ReplayRecorder == nil {
+		return
+	}
+	if file, ok := r.ReplayRecorder.Reader().(*preparedReplayFileStore); ok {
+		file.CommitRetention(file.maxRecords, file.ttlSeconds)
+	}
+}
+
+// createReplayFileStore keeps the records in .vllm-sr/router-replay.jsonl in
+// the configuration file's directory, at most replayFileMaxRecords of them,
+// or in memory, as before the file store existed, where there is no such
+// file, the directory cannot be written or another process holds the file.
+func createReplayFileStore(cfg *config.RouterConfig, pluginCfg *config.RouterReplayPluginConfig) store.Storage {
+	path := filepath.Join(replayStateDir(cfg.ConfigBaseDir), "router-replay.jsonl")
+	err := errors.New("the configuration was not read from a file")
+	if cfg.ConfigBaseDir != "" {
+		maxRecords := min(pluginCfg.MaxRecords, replayFileMaxRecords)
+		var storage *store.FileStore
+		if storage, err = store.PrepareFileStore(path, replayFileMaxRecords, cfg.RouterReplay.TTLSeconds); err == nil {
+			logging.Infof("Router replay keeps records in %s (max_records=%d, ttl=%ds)",
+				path, maxRecords, cfg.RouterReplay.TTLSeconds)
+			return &preparedReplayFileStore{FileStore: storage, maxRecords: maxRecords, ttlSeconds: cfg.RouterReplay.TTLSeconds}
+		}
+	}
+	logging.Warnf("Router replay cannot keep records in %s (%v); they stay in memory and are lost on restart. "+
+		"Make that directory writable, or configure postgres or redis.", path, err)
+	return store.NewMemoryStore(pluginCfg.MaxRecords, cfg.RouterReplay.TTLSeconds)
+}
+
+// replayStateDir is the .vllm-sr directory of the project whose configuration
+// lives in configDir: configDir itself for a generated
+// .vllm-sr/runtime-config*.yaml, as configsnapshot reads it, else the
+// .vllm-sr directory in configDir.
+func replayStateDir(configDir string) string {
+	if filepath.Base(configDir) == ".vllm-sr" {
+		return configDir
+	}
+	return filepath.Join(configDir, ".vllm-sr")
+}
+
+// createReplayMemoryStore keeps a recorder's records in memory. A reload of a
+// configuration read from a file shares the store of the generation it
+// replaces, keyed by that file's directory and the recorder, so the records
+// are lost only on restart.
 func createReplayMemoryStore(
 	decisionName string,
 	pluginCfg *config.RouterReplayPluginConfig,
-	globalCfg *config.RouterReplayConfig,
+	cfg *config.RouterConfig,
 ) store.Storage {
 	maxRecords := pluginCfg.MaxRecords
 	if maxRecords <= 0 {
 		maxRecords = routerreplay.DefaultMaxRecords
 	}
 	logging.Debugf("Router replay for %s using memory backend (max_records=%d)", decisionName, maxRecords)
-	return store.NewMemoryStore(maxRecords, globalCfg.TTLSeconds)
+	if cfg.ConfigBaseDir == "" {
+		return store.NewMemoryStore(maxRecords, cfg.RouterReplay.TTLSeconds)
+	}
+	key := filepath.Join(replayStateDir(cfg.ConfigBaseDir), "router-replay") + " " + decisionName
+	return store.OpenMemoryStore(key, maxRecords, cfg.RouterReplay.TTLSeconds)
 }
 
 func createReplayRedisStore(globalCfg *config.RouterReplayConfig) (store.Storage, error) {

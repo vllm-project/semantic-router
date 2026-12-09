@@ -1,6 +1,7 @@
 package classification
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -21,14 +22,38 @@ func (c *Classifier) getUsedSignalsForDecisions(decisions []config.Decision) map
 
 	for i := range decisions {
 		c.analyzeRuleCombination(decisions[i].Rules, usedSignals)
-		for _, condition := range c.Config.ResponseGuardRequestConditions(&decisions[i]) {
+		for _, condition := range c.Config.ResponseGuardRequestConditions(decisions[i].Plugins) {
 			c.analyzeRuleCombination(condition, usedSignals)
 		}
+	}
+	// A request that matches no decision runs the default plugins' guard.
+	for _, condition := range c.Config.ResponseGuardRequestConditions(c.Config.DefaultPlugins) {
+		c.analyzeRuleCombination(condition, usedSignals)
 	}
 	// Replay's privacy check reads the PII rules after routing (ReplayPromptEvidence), never here.
 	c.expandTransitiveSignalDependencies(usedSignals)
 
 	return usedSignals
+}
+
+// ReadsToolResults reports whether a request-stage rule this profile's
+// decisions use reads the request's tool results: a systemone rule, or a
+// jailbreak or pii rule, with input.tool_results.
+func (c *Classifier) ReadsToolResults() bool {
+	used := c.getUsedSignals()
+	for _, rule := range c.Config.SystemOneRules {
+		if rule.EffectiveStage() == config.SystemOneStageRequest && rule.Input.ToolResults &&
+			signalRuleUsed(used, config.SignalTypeSystemOne, rule.Name) {
+			return true
+		}
+	}
+	for _, rule := range c.Config.ApplicationRules() {
+		if rule.Rule.EffectiveStage() == config.SystemOneStageRequest && rule.Rule.Input.ToolResults &&
+			signalRuleUsed(used, rule.Type, rule.Rule.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 // collectSignalKeys adds signal keys for a slice of items using a name-extraction function.
@@ -59,6 +84,7 @@ func (c *Classifier) getAllSignalTypes() map[string]bool {
 	collectSignalKeys(allSignals, config.SignalTypeConversation, c.Config.ConversationRules, func(r config.ConversationRule) string { return r.Name })
 	collectSignalKeys(allSignals, config.SignalTypeMetadata, c.Config.MetadataRules, func(r config.MetadataRule) string { return r.Name })
 	collectSignalKeys(allSignals, config.SignalTypeInputModality, c.Config.InputModalityRules, func(r config.InputModalityRule) string { return r.Name })
+	collectSignalKeys(allSignals, config.SignalTypeAgent, c.Config.AgentRules, func(r config.AgentRule) string { return r.Name })
 	collectSignalKeys(allSignals, config.SignalTypeSystemOne, c.Config.SystemOneRules, func(r config.SystemOneRule) string { return r.Name })
 	for _, mapping := range c.Config.Projections.Mappings {
 		for _, output := range mapping.Outputs {
@@ -74,8 +100,23 @@ func (c *Classifier) expandTransitiveSignalDependencies(usedSignals map[string]b
 	for {
 		before := len(usedSignals)
 		c.expandProjectionDependencies(usedSignals)
+		c.expandPartitionMembers(usedSignals)
 		if len(usedSignals) == before {
 			return
+		}
+	}
+}
+
+// expandPartitionMembers marks every member of a partition used once one is:
+// the partition picks its winner, or its default, among all of them.
+func (c *Classifier) expandPartitionMembers(usedSignals map[string]bool) {
+	key := func(member string) string { return strings.ToLower(config.SignalTypeDomain + ":" + member) }
+	for _, partition := range c.Config.Projections.Partitions {
+		if !slices.ContainsFunc(partition.Members, func(member string) bool { return usedSignals[key(member)] }) {
+			continue
+		}
+		for _, member := range partition.Members {
+			usedSignals[key(member)] = true
 		}
 	}
 }

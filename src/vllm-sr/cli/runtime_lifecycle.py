@@ -42,6 +42,17 @@ ServiceStarter = Callable[[], tuple[int, str, str]]
 # curl -f exits with this code when the server answered with an HTTP error.
 CURL_HTTP_ERROR = 22
 
+# Container runtimes word a host-port publish failure differently. Docker Desktop
+# on Windows reports "ports are not available" also when the port is merely inside
+# a range the OS reserves, with nothing listening on it.
+_HOST_PORT_BIND_FAILURE = re.compile(
+    r"ports are not available"
+    r"|port is already allocated"
+    r"|address already in use"
+    r"|bind: an attempt was made to access a socket",
+    re.IGNORECASE,
+)
+
 
 def log_startup_banner(
     config_file, listeners, stack_layout: RuntimeStackLayout
@@ -134,18 +145,21 @@ def start_observability_stack(
     _start_named_service(
         "Jaeger",
         lambda: container_start_jaeger(shared_network_name, stack_layout=stack_layout),
+        host_ports=(stack_layout.jaeger_otlp_port, stack_layout.jaeger_ui_port),
     )
     _start_named_service(
         "Prometheus",
         lambda: container_start_prometheus(
             shared_network_name, config_dir, stack_layout=stack_layout
         ),
+        host_ports=(stack_layout.prometheus_port,),
     )
     _start_named_service(
         "Grafana",
         lambda: container_start_grafana(
             shared_network_name, config_dir, stack_layout=stack_layout
         ),
+        host_ports=(stack_layout.grafana_port,),
     )
 
     env_vars.update(
@@ -548,12 +562,41 @@ def _grafana_access_hint(
     return f"{stack_layout.dashboard_url}/monitoring"
 
 
-def _start_named_service(service_name: str, starter: ServiceStarter) -> None:
+def _start_named_service(
+    service_name: str, starter: ServiceStarter, host_ports: tuple[int, ...] = ()
+) -> None:
     return_code, _stdout, stderr = starter()
     if return_code != 0:
         log.error(f"Failed to start {service_name}: {stderr}")
+        hint = _host_port_bind_hint(service_name, host_ports, stderr)
+        if hint:
+            log.error(hint)
         raise SystemExit(1)
     log.info(f"{service_name} started successfully")
+
+
+def _host_port_bind_hint(
+    service_name: str, host_ports: tuple[int, ...], stderr: str | None
+) -> str | None:
+    """Explain a host-port publish failure in terms the user can act on.
+
+    The runtime's own message names neither the cause nor a way out, and a
+    connect-based preflight cannot catch a Windows-reserved port because nothing
+    listens there, so the explanation has to come after the failure.
+    """
+    if not host_ports or not _HOST_PORT_BIND_FAILURE.search(stderr or ""):
+        return None
+    noun = "port" if len(host_ports) == 1 else "ports"
+    ports = ", ".join(str(port) for port in host_ports)
+    return (
+        f"{service_name} could not publish host {noun} {ports}. Another process "
+        f"may hold it, or on Windows (Docker Desktop or WSL) the {noun} may sit "
+        "in a range the OS reserves although nothing listens there: list those "
+        "ranges with `netsh interface ipv4 show excludedportrange protocol=tcp`; "
+        "they can change after a reboot. Set VLLM_SR_PORT_OFFSET to move every "
+        "host port of this stack, or serve with --minimal to skip Jaeger, "
+        "Prometheus and Grafana."
+    )
 
 
 def _wait_for_setup_dashboard(
@@ -657,16 +700,18 @@ def _routing_disabled(config: dict | None) -> bool:
     ) is False
 
 
+def _takes_keys(listener) -> bool:
+    return bool(listener.get("api_keys") or listener.get("api_key_files"))
+
+
 def _published_native_model(listeners):
-    """The first listener publishing a native model, and that model's public name."""
-    return next(
-        (
-            (listener, listener["systemone"]["models"][0])
-            for listener in listeners
-            if (listener.get("systemone") or {}).get("models")
-        ),
-        None,
-    )
+    """The first listener serving the systemone API, and the first model it names (None for every model)."""
+    for listener in listeners:
+        entry = (listener.get("apis") or {}).get("systemone")
+        if isinstance(entry, dict):
+            models = entry.get("models") or [None]
+            return listener, models[0]
+    return None
 
 
 def _log_engine_ready(
@@ -679,18 +724,15 @@ def _log_engine_ready(
     published = _published_native_model(listeners)
     if published is None:
         success(
-            "Ready, but no listener publishes a native model (listeners[].systemone.models)"
+            "Ready, but no listener serves the systemone API (listeners[].apis.systemone)"
         )
     else:
         listener, model = published
         port = listener.get("port", DEFAULT_LISTENER_PORT) + stack_layout.port_offset
         scheme = "https" if listener.get("tls") else "http"
-        key = (
-            "; send an API key this listener accepts"
-            if listener.get("api_keys")
-            else ""
-        )
-        success(f"Ready: {scheme}://localhost:{port}/v1/systemone (model {model}{key})")
+        key = "; send an API key this listener accepts" if _takes_keys(listener) else ""
+        named = f"model {model}" if model else "every published model"
+        success(f"Ready: {scheme}://localhost:{port}/v1/systemone ({named}{key})")
     extras = []
     if not dashboard_disabled:
         extras.append(("Dashboard", stack_layout.dashboard_url))
@@ -734,16 +776,16 @@ def _print_native_curl_example(listeners, stack_layout: RuntimeStackLayout) -> N
     heading("Try System One")
     if published is None:
         echo("  No native model is published on a configured listener.")
-        echo("  Configure listeners[].systemone.models before calling /v1/systemone.")
+        echo("  Configure listeners[].apis.systemone before calling /v1/systemone.")
         return
     listener, model = published
     port = listener.get("port", DEFAULT_LISTENER_PORT) + stack_layout.port_offset
     scheme = "https" if listener.get("tls") else "http"
-    if listener.get("api_keys"):
+    if _takes_keys(listener):
         echo("  Set VLLM_SR_API_KEY to a key permitted by this listener.")
     payload = json.dumps(
         {
-            "model": model,
+            "model": model or "<a published model>",
             "state": "Explain why a Python function returns None.",
             "questions": {
                 "needs_reasoning": {
@@ -756,6 +798,6 @@ def _print_native_curl_example(listeners, stack_layout: RuntimeStackLayout) -> N
     ).replace("'", "'\"'\"'")
     echo(f"  curl -v {scheme}://localhost:{port}/v1/systemone \\")
     echo('    -H "Content-Type: application/json" \\')
-    if listener.get("api_keys"):
+    if _takes_keys(listener):
         echo('    -H "Authorization: Bearer $VLLM_SR_API_KEY" \\')
     echo("    -d '" + payload.replace("\n", "\n    ") + "'")

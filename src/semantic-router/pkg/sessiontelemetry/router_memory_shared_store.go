@@ -251,10 +251,30 @@ func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrat
 	snapshot.LastPolicy = clonePolicyMap(snapshot.LastPolicy)
 	snapshot.RecentOutcomes = cloneTurnOutcomes(snapshot.RecentOutcomes)
 	snapshot.SwitchTimestamps = cloneInt64Slice(snapshot.SwitchTimestamps)
+	snapshot.LastCacheReceipt = cloneCacheReceipt(snapshot.LastCacheReceipt)
 	if hydrate {
 		hydrateRouterSessionSnapshot(snapshot)
 	}
 	return snapshot, true
+}
+
+// newerSharedRouterSessionSnapshot is the shared store's snapshot of the
+// session when another Router recorded a turn after this one last did, so a
+// session whose requests reach several Routers holds the step its last turn
+// was served with. With mutate it replaces this Router's entry.
+func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time, mutate bool) (RouterSessionSnapshot, bool) {
+	shared, ok := loadSharedRouterSessionSnapshotMode(local.SessionID, now, false)
+	if !ok || (shared.TurnCount <= local.TurnCount && !shared.LastSeen.After(local.LastSeen)) {
+		return RouterSessionSnapshot{}, false
+	}
+	if mutate {
+		s := globalRouterSessionMemory
+		s.mu.Lock()
+		delete(s.sessions, shared.SessionID)
+		s.mu.Unlock()
+		hydrateRouterSessionSnapshot(shared)
+	}
+	return shared, true
 }
 
 func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
@@ -296,7 +316,9 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 		lastDecisionReason:              snapshot.LastDecisionReason,
 		lastCacheAccountingSource:       snapshot.LastCacheAccountingSource,
 		lastPolicy:                      clonePolicyMap(snapshot.LastPolicy),
+		decisionTurn:                    snapshot.DecisionTurn,
 		recentOutcomes:                  cloneTurnOutcomes(snapshot.RecentOutcomes),
+		lastCacheReceipt:                cloneCacheReceipt(snapshot.LastCacheReceipt),
 	}
 }
 

@@ -9,16 +9,34 @@ names one of the rule's options.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .models_predicates import NumericPredicate
-from .models_systemone import MAX_SYSTEMONE_PREVIOUS_TURNS
+from .models_systemone import (
+    MAX_SYSTEMONE_HISTORY_TURNS,
+    MAX_SYSTEMONE_PREVIOUS_TURNS,
+    Render,
+    turnless_input_error,
+)
 
 Stage = Literal["request", "response"]
 # What a jailbreak or pii rule reads as when its deployment gives no answer.
 OnUnknown = Literal["match", "no_match"]
+# What a jailbreak or pii rule reads as when only some windows of a long input
+# were read.
+OnUnscanned = Literal["best_effort", "match", "no_match", "unknown"]
+# The share of a long input's windows a guard rule that read only some of them
+# must have read to decide on them (best_effort); below it the rule is unknown.
+MinCoverage = Annotated[float, Field(ge=0, le=1)]
+
+
+def min_coverage_error(min_coverage: float | None, on_unscanned: str | None) -> str:
+    """Why a rule's min_coverage does not apply to its on_unscanned, or ""."""
+    if min_coverage and on_unscanned not in (None, "best_effort"):
+        return "min_coverage applies to on_unscanned: best_effort, which decides on the windows read"
+    return ""
 
 
 class ApplicationRule(BaseModel):
@@ -67,11 +85,24 @@ class FactCheck(ApplicationRule):
     predicate: NumericPredicate | None = None
 
 
+class UserFeedbackInput(BaseModel):
+    """Adds the last earlier instructions and says how the state goes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    history_turns: int | None = Field(
+        default=None, ge=0, le=MAX_SYSTEMONE_HISTORY_TURNS
+    )
+    render: Render | None = None
+    max_state_bytes: int | None = Field(default=None, ge=0)
+
+
 class UserFeedback(ApplicationRule):
     """The feedback a user turn gives about the previous answer."""
 
     labels: list[str] = Field(default_factory=list)
     predicate: NumericPredicate | None = None
+    input: UserFeedbackInput | None = None
 
 
 class JailbreakInput(BaseModel):
@@ -86,7 +117,15 @@ class JailbreakRule(ApplicationRule):
     predicate: NumericPredicate | None = None
     stage: Stage | None = None
     input: JailbreakInput | None = None
+    on_unscanned: OnUnscanned | None = None
+    min_coverage: MinCoverage | None = None
     on_unknown: OnUnknown | None = None
+
+    @model_validator(mode="after")
+    def validate_min_coverage(self):
+        if error := min_coverage_error(self.min_coverage, self.on_unscanned):
+            raise ValueError(error)
+        return self
 
 
 class SafetyRule(ApplicationRule):
@@ -95,6 +134,7 @@ class SafetyRule(ApplicationRule):
     labels: list[str] = Field(default_factory=list)
     predicate: NumericPredicate | None = None
     stage: Stage | None = None
+    min_coverage: MinCoverage | None = None
 
 
 class PIIInput(BaseModel):
@@ -102,6 +142,8 @@ class PIIInput(BaseModel):
 
     history: bool = False
     tool_results: bool = False
+    # False leaves the current user turn out, as a systemone rule's input does.
+    request: bool | None = None
 
 
 class PIIRule(ApplicationRule):
@@ -110,7 +152,17 @@ class PIIRule(ApplicationRule):
     predicate: NumericPredicate | None = None
     ignore_labels: list[str] = Field(default_factory=list)
     input: PIIInput | None = None
+    on_unscanned: OnUnscanned | None = None
+    min_coverage: MinCoverage | None = None
     on_unknown: OnUnknown | None = None
+
+    @model_validator(mode="after")
+    def validate_input(self):
+        if self.input and (error := turnless_input_error(self.input, None)):
+            raise ValueError(error)
+        if error := min_coverage_error(self.min_coverage, self.on_unscanned):
+            raise ValueError(error)
+        return self
 
 
 class HallucinationRule(ApplicationRule):
@@ -131,6 +183,12 @@ class TurnRelationInput(BaseModel):
     previous_turns: int | None = Field(
         default=None, ge=0, le=MAX_SYSTEMONE_PREVIOUS_TURNS
     )
+    # The last N earlier instructions, in place of the default previous turns.
+    history_turns: int | None = Field(
+        default=None, ge=0, le=MAX_SYSTEMONE_HISTORY_TURNS
+    )
+    render: Render | None = None
+    max_state_bytes: int | None = Field(default=None, ge=0)
 
 
 class TurnRelationRule(ApplicationRule):

@@ -70,8 +70,13 @@ func Parse(configPath string) (*RouterConfig, error) {
 		"resolved":   resolved,
 		"size_bytes": len(data),
 	})
+	return ParseFileBytes(data, resolved)
+}
 
-	baseDir, err := configBaseDir(filepath.Dir(resolved))
+// ParseFileBytes parses an already read configuration using the resolved file
+// path to locate relative configuration assets.
+func ParseFileBytes(data []byte, resolvedPath string) (*RouterConfig, error) {
+	baseDir, err := configBaseDir(filepath.Dir(resolvedPath))
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +116,23 @@ func parseYAMLBytesWithBaseDir(data []byte, baseDir string) (*RouterConfig, erro
 // that must not expose process environment values in normalized output.
 func ParseYAMLBytesWithoutEnvExpansion(data []byte) (*RouterConfig, error) {
 	return parseYAMLBytesWithOptions(data, "", nil)
+}
+
+// ParseGlobalYAMLBytesWithoutEnvExpansion parses a document that holds a
+// global block whose recipes are elsewhere, as ParseYAMLBytesWithoutEnvExpansion
+// does, but runs only the checks of the global settings, as for a Kubernetes
+// source. A check of what the recipes ask, such as which calls reach a
+// delegated upstream, runs when the whole config loads.
+func ParseGlobalYAMLBytesWithoutEnvExpansion(data []byte) (*RouterConfig, error) {
+	cfg, err := decodeYAMLBytes(data, nil)
+	if err != nil {
+		return nil, err
+	}
+	applyParsedConfigDefaults(cfg)
+	if err := validateConfigContractsAtStage(cfg, staticConfigValidation); err != nil {
+		return nil, err
+	}
+	return cfg, nil
 }
 
 // ValidateYAMLBytesDeferringEnv validates a config that another process will
@@ -191,7 +213,6 @@ func parseYAMLBytesWithOptions(
 		return nil, err
 	}
 	cfg.ConfigBaseDir = baseDir
-	cfg.SkipExternalAssetValidation = env == nil
 	if err := finalizeParsedConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -204,7 +225,8 @@ func parseYAMLBytesWithOptions(
 }
 
 // decodeYAMLBytes builds a config without the checks of finalizeParsedConfig.
-// A non-nil expand rewrites the raw document before it is decoded.
+// A non-nil expand rewrites the raw document before it is decoded; a nil one
+// keeps references as written and reads no external asset, such as a key file.
 func decodeYAMLBytes(data []byte, expand func(map[string]interface{})) (*RouterConfig, error) {
 	written := data
 	data, formWarnings, err := applyConfigForms(data, configForms)
@@ -233,7 +255,7 @@ func decodeYAMLBytes(data []byte, expand func(map[string]interface{})) (*RouterC
 	if validationErr := validateKnownFields(raw, reflect.TypeOf(CanonicalConfig{})); validationErr != nil {
 		return nil, validationErr
 	}
-	cfg, err := parseCanonicalConfigPayload(expandedData, raw)
+	cfg, err := parseCanonicalConfigPayload(expandedData, raw, expand == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -243,9 +265,48 @@ func decodeYAMLBytes(data []byte, expand func(map[string]interface{})) (*RouterC
 	return cfg, nil
 }
 
+// ValidateRawFields runs the checks the loader applies to a document before it
+// decodes it: the removed forms fail and renamed forms are rewritten, then the
+// fields the Router rejects by their presence, such as entrypoints[].client_auth,
+// even when they are null. Decoding into the canonical types drops a null field,
+// so a component that decodes a document itself and writes it back runs this
+// check on the original bytes.
+func ValidateRawFields(data []byte) error {
+	_, err := parseValidatedRawFields(data)
+	return err
+}
+
+// ValidateRawCanonicalFields checks field names and presence constraints before
+// a caller decodes a canonical Router document into typed structs. It uses the
+// Router loader's unknown-field diagnostics without resolving runtime settings.
+func ValidateRawCanonicalFields(data []byte) error {
+	raw, err := parseValidatedRawFields(data)
+	if err != nil {
+		return err
+	}
+	return validateKnownFields(raw, reflect.TypeOf(CanonicalConfig{}))
+}
+
+func parseValidatedRawFields(data []byte) (map[string]interface{}, error) {
+	data, err := CanonicalConfigBytes(data)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := parseRawConfigMap(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateAndNormalizeRawConfig(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 func validateAndNormalizeRawConfig(raw map[string]interface{}) error {
 	validators := []func(map[string]interface{}) error{
 		rejectDeprecatedUserConfigFields,
+		checkRawClientAuth,
+		checkRawGuardVerdictEnvNames,
 		rejectRemovedTaxonomyLegacyFields,
 		rejectRemovedDecisionToolFields,
 		rejectRemovedRouterLearningFields,
@@ -479,7 +540,7 @@ func rejectUnsupportedGlobalRouterLearningFields(raw map[string]interface{}) err
 	if err := rejectUnsupportedProtectionLearningFields(
 		"global.router.learning.protection",
 		nestedStringMap(learning["protection"]),
-		[]string{"enabled", "scope", "identity", "tuning", "release"},
+		[]string{"enabled", "scope", "identity", "tuning", "release", "hold_decision_on_tool_turns"},
 	); err != nil {
 		return err
 	}
@@ -561,7 +622,15 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 			"switch_margin",
 			"stability_weight",
 			"progress_gate",
+			"cache_economics",
 		}); err != nil {
+			return err
+		}
+		if err := rejectUnknownMapFields(
+			prefix+".tuning.cache_economics",
+			nestedStringMap(tuningMap["cache_economics"]),
+			[]string{"enabled", "cache_ttl_seconds", "default_remaining_turns"},
+		); err != nil {
 			return err
 		}
 		if gate, ok := tuningMap["progress_gate"]; ok {
@@ -606,7 +675,7 @@ func rejectUnknownMapFields(prefix string, raw map[string]interface{}, allowed [
 	return fmt.Errorf("unsupported Router Learning config fields: %s", strings.Join(unknown, ", "))
 }
 
-func parseCanonicalConfigPayload(data []byte, raw map[string]interface{}) (*RouterConfig, error) {
+func parseCanonicalConfigPayload(data []byte, raw map[string]interface{}, skipExternalAssets bool) (*RouterConfig, error) {
 	canonical := &CanonicalConfig{}
 	if unmarshalErr := yaml.Unmarshal(data, canonical); unmarshalErr != nil {
 		logging.ComponentDebugEvent("config", "config_canonical_parse_failed", map[string]interface{}{
@@ -618,7 +687,7 @@ func parseCanonicalConfigPayload(data []byte, raw map[string]interface{}) (*Rout
 		return nil, err
 	}
 
-	cfg, err := normalizeCanonicalConfig(canonical)
+	cfg, err := normalizeCanonicalConfig(canonical, skipExternalAssets)
 	if err != nil {
 		logging.ComponentDebugEvent("config", "config_normalize_failed", map[string]interface{}{
 			"error": err.Error(),
@@ -632,6 +701,9 @@ func attachCanonicalGlobalOverride(raw map[string]interface{}, canonical *Canoni
 	rawGlobal, ok := raw["global"]
 	if !ok {
 		return nil
+	}
+	if err := refuseEmptyGlobalValue(rawGlobal); err != nil {
+		return err
 	}
 
 	payload, err := NewStructuredPayload(rawGlobal)

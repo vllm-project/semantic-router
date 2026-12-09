@@ -45,7 +45,9 @@ type SemanticRouterSpec struct {
 	// +optional
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 
-	// ServiceAccount configuration
+	// ServiceAccount configuration. When omitted it defaults to an empty object,
+	// so create still takes its default.
+	// +kubebuilder:default={}
 	// +optional
 	ServiceAccount ServiceAccountSpec `json:"serviceAccount,omitempty"`
 
@@ -57,7 +59,10 @@ type SemanticRouterSpec struct {
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 
-	// Persistence configuration
+	// Persistence configuration. When omitted it defaults to an empty object,
+	// so enabled, storageClassName, accessMode and size still take their
+	// defaults.
+	// +kubebuilder:default={}
 	// +optional
 	Persistence PersistenceSpec `json:"persistence,omitempty"`
 
@@ -175,7 +180,10 @@ type ServiceAccountSpec struct {
 	// +optional
 	Create *bool `json:"create,omitempty"`
 
-	// Name of the service account to use
+	// Name of the service account the pods run as. When empty, the pods use the
+	// service account the operator creates, which is named after the
+	// SemanticRouter, or the namespace's default service account when create
+	// is false.
 	// +optional
 	Name string `json:"name,omitempty"`
 
@@ -242,8 +250,8 @@ type PersistenceSpec struct {
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// StorageClassName is the storage class name
-	// +kubebuilder:default="standard"
+	// StorageClassName is the storage class name. Leave it empty to use the
+	// cluster's default StorageClass.
 	// +optional
 	StorageClassName string `json:"storageClassName,omitempty"`
 
@@ -445,10 +453,12 @@ type StreamedBodyConfig struct {
 
 	// MaxBytes caps the accumulated body size. A larger body is rejected and the
 	// ExtProc stream ends; the downstream response follows the gateway's ExtProc
-	// failure policy. Zero disables the limit.
+	// failure policy. The Router refuses an enabled streamed body without a
+	// ceiling, so an omitted value takes the default.
 	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:default=10485760
 	// +optional
-	MaxBytes int64 `json:"max_bytes,omitempty"`
+	MaxBytes *int64 `json:"max_bytes,omitempty"`
 
 	// TimeoutSec caps how long body accumulation may take. A slower body is
 	// rejected and the ExtProc stream ends; the downstream response follows the
@@ -465,7 +475,7 @@ type SemanticCacheConfig struct {
 	// it turns the decisions' response_cache plugins off.
 	// +kubebuilder:default=true
 	// +optional
-	Enabled bool `json:"enabled,omitempty"`
+	Enabled *bool `json:"enabled,omitempty"`
 
 	// BackendType specifies the cache backend to use
 	// Options: "memory" (default), "redis", "valkey", "milvus", "qdrant", "hybrid"
@@ -484,12 +494,12 @@ type SemanticCacheConfig struct {
 	// MaxEntries is the maximum number of cache entries (for memory/hybrid backends)
 	// +kubebuilder:default=1000
 	// +optional
-	MaxEntries int `json:"max_entries,omitempty"`
+	MaxEntries *int `json:"max_entries,omitempty"`
 
 	// TTLSeconds is the time-to-live for cache entries in seconds
 	// +kubebuilder:default=3600
 	// +optional
-	TTLSeconds int `json:"ttl_seconds,omitempty"`
+	TTLSeconds *int `json:"ttl_seconds,omitempty"`
 
 	// EvictionPolicy for in-memory cache ("fifo", "lru", "lfu")
 	// +kubebuilder:default="fifo"
@@ -582,7 +592,7 @@ type RedisCacheConnection struct {
 	// +kubebuilder:default=30
 	// +kubebuilder:validation:Minimum=0
 	// +optional
-	Timeout int `json:"timeout,omitempty"`
+	Timeout *int `json:"timeout,omitempty"`
 
 	// TLS configuration for secure Redis connections
 	// +optional
@@ -694,7 +704,7 @@ type RedisCacheDevelopment struct {
 	// AutoCreateIndex automatically creates the index if it doesn't exist
 	// +kubebuilder:default=true
 	// +optional
-	AutoCreateIndex bool `json:"auto_create_index,omitempty"`
+	AutoCreateIndex *bool `json:"auto_create_index,omitempty"`
 }
 
 // ValkeyCacheConfig defines Valkey cache backend configuration.
@@ -750,7 +760,7 @@ type ValkeyCacheConnection struct {
 	// +kubebuilder:default=30
 	// +kubebuilder:validation:Minimum=0
 	// +optional
-	Timeout int `json:"timeout,omitempty"`
+	Timeout *int `json:"timeout,omitempty"`
 
 	// TLS configuration for secure Valkey connections
 	// +optional
@@ -862,7 +872,7 @@ type ValkeyCacheDevelopment struct {
 	// AutoCreateIndex automatically creates the index if it doesn't exist
 	// +kubebuilder:default=true
 	// +optional
-	AutoCreateIndex bool `json:"auto_create_index,omitempty"`
+	AutoCreateIndex *bool `json:"auto_create_index,omitempty"`
 }
 
 // MilvusCacheConfig defines Milvus cache backend configuration.
@@ -916,7 +926,7 @@ type QdrantCacheConfig struct {
 	// ConnectTimeout is the timeout in seconds for Qdrant connection
 	// +kubebuilder:default=10
 	// +optional
-	ConnectTimeout int `json:"connect_timeout,omitempty"`
+	ConnectTimeout *int `json:"connect_timeout,omitempty"`
 }
 
 // MilvusCacheConnection defines Milvus connection parameters.
@@ -941,7 +951,7 @@ type MilvusCacheConnection struct {
 	// +kubebuilder:default=30
 	// +kubebuilder:validation:Minimum=0
 	// +optional
-	Timeout int `json:"timeout,omitempty"`
+	Timeout *int `json:"timeout,omitempty"`
 
 	// Auth configuration for Milvus authentication
 	// +optional
@@ -1101,7 +1111,7 @@ type MilvusCacheDevelopment struct {
 	// AutoCreateCollection automatically creates the collection if it doesn't exist
 	// +kubebuilder:default=true
 	// +optional
-	AutoCreateCollection bool `json:"auto_create_collection,omitempty"`
+	AutoCreateCollection *bool `json:"auto_create_collection,omitempty"`
 }
 
 // HNSWCacheConfig defines HNSW index configuration for hybrid/in-memory backends.
@@ -1127,7 +1137,7 @@ type HNSWCacheConfig struct {
 	// +kubebuilder:default=1000
 	// +kubebuilder:validation:Minimum=0
 	// +optional
-	MaxMemoryEntries int `json:"max_memory_entries,omitempty"`
+	MaxMemoryEntries *int `json:"max_memory_entries,omitempty"`
 }
 
 // EmbeddingBinding names the deployment that embeds a store's vectors, and
@@ -1361,14 +1371,47 @@ type RuleCombinationConfig struct {
 	Conditions []RuleConditionConfig `json:"conditions" yaml:"conditions"`
 }
 
-// RuleConditionConfig references a specific rule by type and name
+// RuleConditionConfig is one condition of a decision's rules: a leaf that
+// references a rule by type and name, or a subtree that combines its own
+// conditions with an operator.
 type RuleConditionConfig struct {
-	// Type specifies the signal or projection type referenced by this condition.
-	// +kubebuilder:validation:Enum=authz;complexity;context;conversation;domain;fact_check;hallucination;input_modality;jailbreak;keyword;language;metadata;modality;pii;projection;refusal;safety;systemone;turn_relation;user_feedback
-	Type string `json:"type" yaml:"type"`
+	// Type specifies the signal or projection type a leaf references: a type
+	// the router accepts in decision rules.
+	// +optional
+	// +kubebuilder:validation:Enum=agent;authz;complexity;context;conversation;domain;fact_check;input_modality;jailbreak;keyword;language;metadata;modality;pii;projection;safety;systemone;turn_relation;user_feedback
+	Type string `json:"type,omitempty" yaml:"type,omitempty"`
 
-	// Name is the name of the rule to reference
-	Name string `json:"name" yaml:"name"`
+	// Name is the name of the rule a leaf references
+	// +optional
+	Name string `json:"name,omitempty" yaml:"name,omitempty"`
+
+	// Label matches one label of the referenced rule (systemone and
+	// application signal conditions)
+	// +optional
+	Label string `json:"label,omitempty" yaml:"label,omitempty"`
+
+	// Predicate bounds the referenced rule's score, as {gt, gte, lt, lte}.
+	// The router checks it when it loads the configuration.
+	// +optional
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Type=object
+	Predicate *apiextensionsv1.JSON `json:"predicate,omitempty" yaml:"predicate,omitempty"`
+
+	// OnError resolves a systemone leaf whose model backend fails
+	// +optional
+	// +kubebuilder:validation:Enum=no_match;match
+	OnError string `json:"on_error,omitempty" yaml:"on_error,omitempty"`
+
+	// Operator combines a subtree's conditions: "AND", "OR", or "NOT" (unary)
+	// +optional
+	// +kubebuilder:validation:Enum=AND;OR;NOT
+	Operator string `json:"operator,omitempty" yaml:"operator,omitempty"`
+
+	// Conditions are a subtree's conditions, each of this same shape. They
+	// are preserved as router-owned objects, since a CRD schema cannot
+	// recurse; the router validates them when it loads the configuration.
+	// +optional
+	Conditions []runtime.RawExtension `json:"conditions,omitempty" yaml:"conditions,omitempty"`
 }
 
 // ModelRefConfig defines a model reference for routing
@@ -1405,7 +1448,7 @@ type APIConfig struct {
 type BatchClassificationConfig struct {
 	// +kubebuilder:default=100
 	// +optional
-	MaxBatchSize int `json:"max_batch_size,omitempty"`
+	MaxBatchSize *int `json:"max_batch_size,omitempty"`
 	// +optional
 	Metrics *BatchMetricsConfig `json:"metrics,omitempty"`
 }
@@ -1414,10 +1457,10 @@ type BatchClassificationConfig struct {
 type BatchMetricsConfig struct {
 	// +kubebuilder:default=true
 	// +optional
-	Enabled bool `json:"enabled,omitempty"`
+	Enabled *bool `json:"enabled,omitempty"`
 	// +kubebuilder:default=true
 	// +optional
-	DetailedGoroutineTracking bool `json:"detailed_goroutine_tracking,omitempty"`
+	DetailedGoroutineTracking *bool `json:"detailed_goroutine_tracking,omitempty"`
 	// +kubebuilder:default=false
 	// +optional
 	HighResolutionTiming bool `json:"high_resolution_timing,omitempty"`
@@ -1466,7 +1509,7 @@ type ExporterConfig struct {
 	Endpoint string `json:"endpoint,omitempty"`
 	// +kubebuilder:default=true
 	// +optional
-	Insecure bool `json:"insecure,omitempty"`
+	Insecure *bool `json:"insecure,omitempty"`
 }
 
 // SamplingConfig defines sampling configuration
@@ -1669,7 +1712,7 @@ type VLLMEndpointSpec struct {
 	// Weight for load balancing (default: 1)
 	// +optional
 	// +kubebuilder:default=1
-	Weight int `json:"weight,omitempty"`
+	Weight *int `json:"weight,omitempty"`
 }
 
 // ModelReasoningSpec selects a catalog reasoning family or defines the request

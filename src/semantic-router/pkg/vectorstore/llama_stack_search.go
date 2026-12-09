@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // Search performs a text-based similarity search in a Llama Stack vector store.
@@ -77,11 +78,17 @@ func (l *LlamaStackBackend) searchRequestBody(
 		body["search_mode"] = "hybrid"
 		body["ranking_options"] = map[string]interface{}{"ranker": "rrf"}
 	}
-	if fid, ok := filter["file_id"].(string); ok && fid != "" {
+	if fileIDs := filterFileIDs(filter); len(fileIDs) == 1 {
 		body["filters"] = map[string]interface{}{
 			"type":  "eq",
 			"key":   "file_id",
-			"value": fid,
+			"value": fileIDs[0],
+		}
+	} else if len(fileIDs) > 1 {
+		body["filters"] = map[string]interface{}{
+			"type":  "in",
+			"key":   "file_id",
+			"value": fileIDs,
 		}
 	}
 	return body
@@ -122,14 +129,15 @@ func parseLlamaStackSearchResults(
 }
 
 func llamaStackTextContent(content []map[string]interface{}) string {
+	var textBlocks []string
 	for _, item := range content {
 		if item["type"] != "text" {
 			continue
 		}
 		text, ok := item["text"].(string)
 		if ok {
-			return text
+			textBlocks = append(textBlocks, text)
 		}
 	}
-	return ""
+	return strings.Join(textBlocks, "\n")
 }

@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemonecodec"
 )
 
 // validateSystemOneContracts checks systemone rules, the systemone selector
@@ -44,11 +46,22 @@ func validateSystemOneContracts(cfg *RouterConfig) (err error) {
 }
 
 // validateDecisionSystemOneQuestions checks the deployment that answers a
-// decision's own System One question: the systemone selector's choice, or a
-// Chat escalation's answer_check (yes/no) or refusal (choice).
+// decision's own System One question: the systemone selector's choice, a
+// Chat escalation's answer_check (yes/no) or refusal (choice), or
+// multi_factor's candidate estimates (yes/no and choice).
 func validateDecisionSystemOneQuestions(cfg *RouterConfig, decision Decision) error {
 	algorithm := decision.Algorithm
 	switch {
+	case algorithm.MultiFactorEstimates() != nil:
+		estimates := algorithm.MultiFactorEstimates()
+		if err := validateQuestionDeployment(cfg, estimates.Deployment, "candidate estimate"); err != nil {
+			return fmt.Errorf("decision '%s', algorithm.multi_factor.estimates: %w", decision.Name, err)
+		}
+		for _, questionType := range []string{SystemOneQuestionNoul, SystemOneQuestionChoice} {
+			if err := validateDeclaredQuestionType(cfg, cfg.MultiFactorEstimatesDeployment(*estimates), questionType); err != nil {
+				return fmt.Errorf("decision '%s', algorithm.multi_factor.estimates: %w", decision.Name, err)
+			}
+		}
 	case algorithm != nil && strings.EqualFold(strings.TrimSpace(algorithm.Type), DecisionAlgorithmSystemOne) && algorithm.SystemOne != nil:
 		if err := validateQuestionDeployment(cfg, algorithm.SystemOne.Deployment, "selector"); err != nil {
 			return fmt.Errorf("decision '%s', algorithm.systemone: %w", decision.Name, err)
@@ -67,6 +80,13 @@ func validateDecisionSystemOneQuestions(cfg *RouterConfig, decision Decision) er
 		}
 		if err := validateDeclaredQuestionType(cfg, cfg.EscalateCheckDeployment(accept), questionType); err != nil {
 			return fmt.Errorf("decision '%s', %s: %w", decision.Name, path, err)
+		}
+		// An answer check reads the whole answer, which only a schema that
+		// reports input coverage can prove.
+		if name := cfg.EscalateCheckDeployment(accept); accept.SystemOne != nil && cfg.IsSystemOneDeployment(name) {
+			if capabilities, known := cfg.ModelDeployments[name].SchemaCapabilities(); known && !capabilities.Has(systemonecodec.CapabilityFullInput) {
+				return fmt.Errorf("decision '%s', %s: deployment %q speaks %s, which has no input_coverage to prove an answer check read the whole answer; bind the check to a deployment whose schema reports coverage (vllm-sr/5.0)", decision.Name, path, name, cfg.ModelDeployments[name].EffectiveSchema())
+			}
 		}
 	}
 	return nil
@@ -171,8 +191,20 @@ func validateSystemOneInput(rule SystemOneRule) error {
 	if input.PreviousTurns < 0 || input.PreviousTurns > MaxSystemOnePreviousTurns {
 		return fmt.Errorf("input.previous_turns must be within [0, %d]", MaxSystemOnePreviousTurns)
 	}
+	if input.HistoryTurns < 0 || input.HistoryTurns > MaxSystemOneHistoryTurns {
+		return fmt.Errorf("input.history_turns must be within [0, %d]", MaxSystemOneHistoryTurns)
+	}
+	if input.MaxStateBytes < 0 {
+		return fmt.Errorf("input.max_state_bytes must be >= 0, got %d", input.MaxStateBytes)
+	}
 	if rule.EffectiveStage() == SystemOneStageRequest && (input.Answer || input.Context) {
 		return fmt.Errorf("input.answer and input.context read the model's answer and its grounding context, which a request-stage rule does not have; set stage: response, or read the request's tool results with input.tool_results")
+	}
+	if err := validateTurnlessInput(rule); err != nil {
+		return err
+	}
+	if err := validateRender(rule); err != nil {
+		return err
 	}
 	switch rule.Coverage {
 	case "", SystemOneCoverageTruncate, SystemOneCoverageFull:
@@ -181,12 +213,55 @@ func validateSystemOneInput(rule SystemOneRule) error {
 	}
 	switch rule.OnUnscanned {
 	case "":
-	case SystemOneUnscannedMatch, SystemOneUnscannedNoMatch, SystemOneUnscannedUnknown:
+	case SystemOneUnscannedBestEffort, SystemOneUnscannedMatch, SystemOneUnscannedNoMatch, SystemOneUnscannedUnknown:
 		if !rule.FullCoverage() {
 			return fmt.Errorf("on_unscanned applies only to a rule with coverage: %s", SystemOneCoverageFull)
 		}
 	default:
-		return fmt.Errorf("on_unscanned must be %s, %s or %s", SystemOneUnscannedMatch, SystemOneUnscannedNoMatch, SystemOneUnscannedUnknown)
+		return fmt.Errorf("on_unscanned must be %s, %s, %s or %s", SystemOneUnscannedBestEffort, SystemOneUnscannedMatch, SystemOneUnscannedNoMatch, SystemOneUnscannedUnknown)
+	}
+	return nil
+}
+
+// validateTurnlessInput checks a rule that leaves the current user turn out:
+// it reads the request's earlier user turns or tool results, and nothing that
+// belongs to the turn or to the answer.
+func validateTurnlessInput(rule SystemOneRule) error {
+	input := rule.Input
+	if input.ReadsRequest() {
+		return nil
+	}
+	if rule.EffectiveStage() != SystemOneStageRequest {
+		return fmt.Errorf("input.request: false applies to a request-stage rule")
+	}
+	if !input.ReadsHistory() && !input.ToolResults {
+		return fmt.Errorf("input.request: false leaves the current user turn out, so the rule reads input.history or input.tool_results")
+	}
+	if input.PreviousTurns > 0 || input.Image || input.Audio || input.Video {
+		return fmt.Errorf("input.request: false reads only the earlier user turns and the tool results; drop input.previous_turns and the media inputs")
+	}
+	return nil
+}
+
+// validateRender checks how a rule's state goes. A text state is a request's
+// conversation as labelled plain text: the user's instructions and the
+// answers between them, never tool results, and no span question, whose
+// spans are places in the text it reads.
+func validateRender(rule SystemOneRule) error {
+	switch rule.Input.Render {
+	case "", SystemOneRenderParts:
+		return nil
+	case SystemOneRenderText:
+	default:
+		return fmt.Errorf("input.render must be %s or %s", SystemOneRenderParts, SystemOneRenderText)
+	}
+	switch {
+	case rule.EffectiveStage() != SystemOneStageRequest:
+		return fmt.Errorf("input.render: %s applies to a request-stage rule", SystemOneRenderText)
+	case rule.Input.ToolResults:
+		return fmt.Errorf("input.render: %s carries the user's instructions and the answers before them, never tool results; drop input.tool_results", SystemOneRenderText)
+	case rule.Question.Type == SystemOneQuestionSpan:
+		return fmt.Errorf("input.render: %s labels the text a span question locates its spans in; drop it", SystemOneRenderText)
 	}
 	return nil
 }
@@ -272,10 +347,16 @@ func validateSystemOneQuestion(question SystemOneQuestion) error {
 		if len(question.Levels) < MinSystemOneLevels || len(question.Levels) > MaxSystemOneLevels {
 			return fmt.Errorf("a score question needs %d..%d levels", MinSystemOneLevels, MaxSystemOneLevels)
 		}
+		seen := make(map[string]struct{}, len(question.Levels))
 		for index, level := range question.Levels {
-			if strings.TrimSpace(level) == "" {
+			trimmed := strings.TrimSpace(level)
+			if trimmed == "" {
 				return fmt.Errorf("level %d needs a description", index)
 			}
+			if _, exists := seen[trimmed]; exists {
+				return fmt.Errorf("level %d repeats %q; a score question's levels must differ", index, trimmed)
+			}
+			seen[trimmed] = struct{}{}
 		}
 		return nil
 	default:
@@ -321,6 +402,11 @@ func validateSystemOneChoiceKeys(choices []SystemOneOption, allowed map[string]s
 	for _, choice := range choices {
 		if strings.TrimSpace(choice.Key) == "" || strings.TrimSpace(choice.Key) != choice.Key {
 			return fmt.Errorf("choice keys must be nonempty and trimmed")
+		}
+		// An empty description is left out, a blank one would be sent as
+		// written, and the runtime refuses it.
+		if choice.Description != "" && strings.TrimSpace(choice.Description) == "" {
+			return fmt.Errorf("choice %q has a blank description", choice.Key)
 		}
 		if allowed != nil {
 			if _, ok := allowed[choice.Key]; !ok {
@@ -387,6 +473,9 @@ func validateSystemOneLeaf(cfg *RouterConfig, decisionName string, node *RuleNod
 	}
 	if slices.Contains(rule.IgnoreLabels, node.Label) {
 		return fmt.Errorf("decision '%s': systemone condition %q names label %q, which the rule's ignore_labels never count", decisionName, node.Name, node.Label)
+	}
+	if rule.Question.Type != SystemOneQuestionChoice && !slices.Contains(rule.CountedLabels(), node.Label) {
+		return fmt.Errorf("decision '%s': systemone condition %q names label %q, which is not one of the rule's labels (%s)", decisionName, node.Name, node.Label, strings.Join(rule.Labels, ", "))
 	}
 	return nil
 }

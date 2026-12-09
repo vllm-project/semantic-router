@@ -16,6 +16,10 @@ MAX_SYSTEMONE_LEVELS = 10
 MIN_SYSTEMONE_LABELS = 1
 MAX_SYSTEMONE_LABELS = 255
 MAX_SYSTEMONE_PREVIOUS_TURNS = 32
+MAX_SYSTEMONE_HISTORY_TURNS = 32
+# How a state that reads more than the current turn goes: named parts, or one
+# labelled plain text.
+Render = Literal["parts", "text"]
 NOUL_CHOICE_KEYS = frozenset({"false", "true"})
 LABELLED_QUESTION_TYPES = frozenset({"set", "span"})
 SYSTEMONE_QUESTION_TYPES = ("choice", "noul", "score", "set", "span")
@@ -112,6 +116,10 @@ class SystemOneInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     history: bool = False
+    # Only the last N earlier user instructions; reads history on its own.
+    history_turns: int | None = Field(
+        default=None, ge=0, le=MAX_SYSTEMONE_HISTORY_TURNS
+    )
     previous_turns: int = Field(default=0, ge=0, le=MAX_SYSTEMONE_PREVIOUS_TURNS)
     # The model's answer and its grounding context: response stage only.
     answer: bool = False
@@ -121,6 +129,55 @@ class SystemOneInput(BaseModel):
     image: bool = False
     audio: bool = False
     video: bool = False
+    # False leaves the current user turn out: the rule reads only the earlier
+    # user turns or the tool results it names, and is not asked before they
+    # hold text.
+    request: bool | None = None
+    render: Render | None = None
+    # Caps, tail-first, each conversation-sized part the rule reads.
+    max_state_bytes: int | None = Field(default=None, ge=0)
+
+
+def turnless_input_error(reads, stage: str | None) -> str | None:
+    """What is wrong with an input that leaves the current user turn out."""
+    if reads.request is not False:
+        return None
+    if (stage or "request") != "request":
+        return "input.request: false applies to a request-stage rule"
+    if (
+        not reads.history
+        and not getattr(reads, "history_turns", None)
+        and not reads.tool_results
+    ):
+        return (
+            "input.request: false leaves the current user turn out, so the rule "
+            "reads input.history or input.tool_results"
+        )
+    media = (getattr(reads, key, False) for key in ("image", "audio", "video"))
+    if getattr(reads, "previous_turns", 0) > 0 or any(media):
+        return (
+            "input.request: false reads only the earlier user turns and the tool "
+            "results; drop input.previous_turns and the media inputs"
+        )
+    return None
+
+
+def text_render_error(
+    render: str | None, stage: str | None, tool_results: bool, question_type: str
+) -> str | None:
+    """What is wrong with a rule whose state goes as one labelled text."""
+    if render != "text":
+        return None
+    if (stage or "request") != "request":
+        return "input.render: text applies to a request-stage rule"
+    if tool_results:
+        return (
+            "input.render: text carries the user's instructions and the answers "
+            "before them, never tool results; drop input.tool_results"
+        )
+    if question_type == "span":
+        return "input.render: text labels the text a span question locates its spans in; drop it"
+    return None
 
 
 class SystemOneRule(BaseModel):
@@ -142,7 +199,7 @@ class SystemOneRule(BaseModel):
     stage: Literal["request", "response"] | None = None
     input: SystemOneInput | None = None
     coverage: Literal["truncate", "full"] | None = None
-    on_unscanned: Literal["match", "no_match", "unknown"] | None = None
+    on_unscanned: Literal["best_effort", "match", "no_match", "unknown"] | None = None
     timeout_ms: int | None = Field(default=None, ge=0, le=MAX_SYSTEMONE_TIMEOUT_MS)
 
     @model_validator(mode="after")
@@ -199,6 +256,12 @@ class SystemOneRule(BaseModel):
                 "set stage: response, or read the request's tool results with "
                 "input.tool_results"
             )
+        if error := turnless_input_error(reads, self.stage):
+            raise ValueError(error)
+        if error := text_render_error(
+            reads.render, self.stage, reads.tool_results, self.question.type
+        ):
+            raise ValueError(error)
         if self.on_unscanned is not None and self.coverage != "full":
             raise ValueError("on_unscanned applies only to a rule with coverage: full")
 

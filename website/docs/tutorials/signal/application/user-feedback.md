@@ -4,7 +4,7 @@
 
 `user_feedbacks` reads what the current user turn says about the previous answer.
 It asks the `feedback`
-[preset](../../../system-one/reference#preset-catalog), "What feedback does
+[preset](../../../system-one/reference/presets#preset-catalog), "What feedback does
 this user turn give about the previous answer?", over five options: `SAT`,
 `NEED_CLARIFICATION`, `WRONG_ANSWER`, `WANT_DIFFERENT` and `NO_FEEDBACK`.
 
@@ -58,6 +58,9 @@ recipes:
 | `name` | The rule's name, which `{type: user_feedback, name: ...}` conditions use |
 | `labels` | The feedback options the rule matches; a rule without `labels` matches nothing itself, and its conditions name one with `label` |
 | `predicate` | The least probability of the chosen option; by default the model's calibrated threshold (0.47 on vela3-fast), else 0.5 |
+| `input.history_turns` | The last N earlier user instructions the question reads beside the answer (0 to 32, default none) |
+| `input.render` | `text` sends the turn, the answer and those instructions as one labelled text, for a deployment that takes only text states; see [Send the conversation as one text](../systemone#send-the-conversation-as-one-text) |
+| `input.max_state_bytes` | Caps each turn the question reads to its last N bytes (default whole) |
 | `deployment`, `timeout_ms` | The deployment that answers, and the answer's deadline |
 
 A rule's name does not choose its feedback: name it in `labels`. A
@@ -72,7 +75,7 @@ as feedback; validate that case before feedback changes the selected model.
 
 The decision model answers every feedback rule, unless the `user_feedback`
 binding or the rule's `deployment` names another; see
-[Choose a deployment](../../../system-one/deployments). vela3-fast, the Vela
+[Choose a deployment](../../../system-one/deploy/deployments). vela3-fast, the Vela
 3.0 d3 sizes and Vela 2.0 have trained forms of the question.
 
 See a complete example:

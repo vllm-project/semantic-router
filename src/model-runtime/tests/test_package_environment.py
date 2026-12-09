@@ -24,11 +24,18 @@ DEFAULTS = {
     "OPENBLAS_NUM_THREADS": "1",
 }
 SPIN = "GOMP_SPINCOUNT"
-# `vllm-srun serve` with the server replaced: what the server would start with.
+# `vllm-srun serve` with the server replaced: what the server would start with,
+# and the spin count when PyTorch loaded, if it did.
 SERVE_PROBE = """
 import json, os, sys, types
+at_torch_load = []
+class WatchTorch:
+    def find_spec(self, name, path=None, target=None):
+        if name == "torch" and not at_torch_load:
+            at_torch_load.append(os.environ.get("GOMP_SPINCOUNT"))
+sys.meta_path.insert(0, WatchTorch())
 sys.modules["vllm_srun.api.server"] = types.SimpleNamespace(
-    serve=lambda config: print(json.dumps([os.environ.get("GOMP_SPINCOUNT"), "torch" in sys.modules]))
+    serve=lambda config: print(json.dumps([os.environ.get("GOMP_SPINCOUNT"), at_torch_load]))
 )
 from vllm_srun.cli import main
 main(sys.argv[1:])
@@ -67,8 +74,8 @@ def served_spin_count(arguments: list[str], env: dict[str, str]) -> str | None:
         text=True,
         check=True,
     ).stdout.splitlines()
-    value, torch_loaded = json.loads(out[-1])
-    assert not torch_loaded, "the spin count must be chosen before PyTorch loads"
+    value, at_torch_load = json.loads(out[-1])
+    assert at_torch_load in ([], [value]), "PyTorch loaded before the spin count"
     return value
 
 
@@ -134,6 +141,15 @@ def test_serve_reads_the_models_file_and_keeps_a_value_the_caller_set(
     env = clean_environment()
     assert served_spin_count(["--models", str(models)], env) == "10000"
     assert served_spin_count(["--models", str(models)], {**env, SPIN: "300"}) == "300"
+
+
+def test_serve_counts_the_engine_flag_for_models_file_entries_without_one(
+    tmp_path,
+) -> None:
+    models = tmp_path / "models.yaml"
+    models.write_text("models:\n  - {model: ./omni, name: omni}\n")
+    flags = ["--models", str(models), "--engine", "onnxruntime", "--device", "cpu"]
+    assert served_spin_count(flags, clean_environment()) == "10000"
 
 
 def test_auto_plans_no_built_in_model_on_onnx_runtime_on_the_cpu() -> None:

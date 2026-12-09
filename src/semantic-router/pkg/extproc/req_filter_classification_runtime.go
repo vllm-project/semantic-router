@@ -41,6 +41,9 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 		return nil, fmt.Errorf("classifier for routing recipe %q is unavailable", ctx.Routing.RecipeName())
 	}
 
+	facts := signalInput.requestFacts
+	var release func()
+	facts.Context, release = ctx.contextAdmission.signals(facts.Context)
 	signals, authzErr := classifier.EvaluateAllSignalsWithHeaders(classification.SignalEvaluationInput{
 		ToolResultTexts:          signalInput.toolResultTexts,
 		ToolResultScanIncomplete: signalInput.toolResultScanIncomplete,
@@ -56,8 +59,15 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 		UncompressedText:         signalInput.evaluationText,
 		SkipCompressionSignals:   signalInput.skipCompressionSignals,
 		ConversationFacts:        signalInput.conversationFacts,
-		RequestFacts:             signalInput.requestFacts,
+		RequestFacts:             facts,
 	})
+	release()
+	if admission := ctx.contextAdmission; admission != nil && admission.finished() {
+		if refusal := r.contextAdmissionRefusal(ctx); refusal != nil {
+			signalSpan.SetStatus(codes.Error, "context_window_exceeded")
+			return nil, refusal
+		}
+	}
 	if authzErr != nil {
 		signalSpan.SetStatus(codes.Error, "signal_evaluation_failed")
 		logging.ComponentErrorEvent("extproc", "signal_evaluation_failed", map[string]interface{}{
@@ -70,18 +80,25 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 
 	signalLatency := time.Since(signalStart).Milliseconds()
 	r.applySignalResultsToContext(ctx, signals)
-	ctx.ResponseStage = classification.ResponseInput{
-		Request: signalInput.currentUserText, PriorUserMessages: signalInput.priorUserMessages,
-		Turns: signalInput.requestFacts.Turns, ToolResultTexts: signalInput.toolResultTexts,
-		Images: signalInput.requestFacts.Images, Videos: signalInput.requestFacts.Videos,
-	}
+	ctx.ResponseStage = responseStageInput(signalInput)
 	ensureContextTokenCount(ctx, signalInput)
 	logSignalEvaluationResults(ctx, signalLatency, signals)
 	logSignalPhaseTiming(ctx, signalLatency, signals)
 	observeSignalEvidence(ctx, signalSpan)
+	observeSignalDeployments(signalSpan, ctx.VSRSignalDeployments)
 	observeProjectionResults(ctx, signalSpan)
 	tracing.EndSignalSpan(signalSpan, collectMatchedSignalRules(signals), 0, signalLatency, false)
 	return signals, nil
+}
+
+// responseStageInput is what the request gives its response-stage rules.
+func responseStageInput(signalInput signalEvaluationInput) classification.ResponseInput {
+	return classification.ResponseInput{
+		Request: signalInput.currentUserText, PriorUserMessages: signalInput.priorUserMessages,
+		Turns: signalInput.requestFacts.Turns, ToolResultTexts: signalInput.toolResultTexts,
+		ToolResultsIncomplete: signalInput.toolResultScanIncomplete,
+		Images:                signalInput.requestFacts.Images, Videos: signalInput.requestFacts.Videos,
+	}
 }
 
 func ensureContextTokenCount(ctx *RequestContext, signalInput signalEvaluationInput) {
@@ -150,6 +167,7 @@ func logSignalEvaluationResults(ctx *RequestContext, signalLatencyMs int64, sign
 		"conversation":   signals.MatchedConversationRules,
 		"metadata":       signals.MatchedMetadataRules,
 		"input_modality": signals.MatchedInputModalityRules,
+		"agent":          signals.MatchedAgentRules,
 		"decision":       signals.MatchedSystemOneRules,
 		"projection":     signals.MatchedProjectionRules,
 		"context_tokens": signals.TokenCount,
@@ -257,12 +275,29 @@ func (r *OpenAIRouter) runDecisionEngine(
 	}
 	if result == nil || result.Decision == nil {
 		tracing.EndDecisionSpan(decisionSpan, 0.0, []string{}, string(strategy), false)
+		ctx.VSRGuardOverload = overloadedRules(classifier, signals, candidates, nil)
 		return nil, r.defaultModelForUnmatchedDecision(originalModel), nil
 	}
 
 	observeDecisionIdentity(ctx, decisionSpan, result.Decision)
 	tracing.EndDecisionSpan(decisionSpan, result.Confidence, result.MatchedRules, string(strategy), result.ConfidenceScored)
+	ctx.VSRGuardOverload = overloadedRules(classifier, signals, candidates, result)
 	return result, "", nil
+}
+
+// overloadedRules are, with on_signal_overload retry, the rules that failed
+// on an overloaded decision runtime and decide the request: alone they make
+// it refused, or it is not refused but one of them would have refused it.
+// The request keeps its decision: answering the retryable error instead is
+// guardOverloadResponse's, and nothing forwards it.
+func overloadedRules(classifier *classification.Classifier, signals *classification.SignalResults, candidates []config.Decision, result *decision.DecisionResult) []string {
+	if !classifier.Config.SignalOverloadRetries() {
+		return nil
+	}
+	if rules := classifier.OverloadedRefusal(signals, candidates, result); rules != nil {
+		return rules
+	}
+	return classifier.OverloadedUnread(signals, candidates, result)
 }
 
 func (r *OpenAIRouter) defaultModelForUnmatchedDecision(originalModel string) string {
@@ -379,14 +414,14 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		ctx.VSRSelectionMethod = "fast_response"
 		return "", entropy.ReasoningDecision{}, nil
 	}
-	if ineligible := r.contextIneligibleAlgorithmModelCount(result.Decision, contextTokensWithoutReserves(ctx, ctx.VSRContextTokenCount)); !decisionUsesAutomaticOutput(ctx.SemanticRequest, result.Decision) && !selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) && ineligible > 0 {
-		return "", entropy.ReasoningDecision{}, fmt.Errorf(
-			"%w: decision %q requires %d request tokens but %d explicitly configured algorithm model(s) have smaller context windows",
-			errNoContextEligibleDecisionModel,
-			decisionName,
-			ctx.VSRContextTokenCount,
-			ineligible,
-		)
+	if !decisionUsesAutomaticOutput(ctx.SemanticRequest, result.Decision) && !selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
+		withoutReserves := contextTokensWithoutReserves(ctx, ctx.VSRContextTokenCount)
+		if ineligible := r.contextIneligibleAlgorithmModels(ctx, result.Decision, withoutReserves); len(ineligible) > 0 {
+			scope := fmt.Sprintf("an algorithm model of decision %q", decisionName)
+			if refusal := r.contextLengthRefusal(ctx, ineligible, withoutReserves, scope); refusal != nil {
+				return "", entropy.ReasoningDecision{}, refusal
+			}
+		}
 	}
 	if len(result.Decision.ModelRefs) == 0 && !selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
 		return r.selectDecisionDefaultRuntimeModel(result.Decision, decisionName, ctx)
@@ -395,6 +430,12 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	eligibleModelRefs, err := r.decisionEligibleModelRefs(result.Decision, ctx)
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
+	}
+	move, moving := ctx.retentionMoves[decisionName]
+	if moving {
+		if eligibleModelRefs, err = rungCandidates(move, eligibleModelRefs, decisionName); err != nil {
+			return "", entropy.ReasoningDecision{}, err
+		}
 	}
 	if minimumErr := validateMinimumEligibleDecisionModels(
 		result.Decision,
@@ -412,19 +453,31 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		result.Decision.CandidateIterations,
 		ctx,
 	)
-	if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
-		demand := candidateSelectionDemand(ctx, result.Decision)
+	// The context count adds the request's output limit for the window
+	// filters. Selection prices that limit as output, so it reads the input
+	// from the demand, which leaves the limit out.
+	demand := candidateSelectionDemand(ctx, result.Decision)
+	if demand.Known {
 		selCtx.InputTokens = demand.InputTokens
+	}
+	if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
 		if demand.MaxOutputTokens != nil {
 			selCtx.ExpectedOutputTokens = int(*demand.MaxOutputTokens)
 		}
+	} else {
+		selCtx.ExpectedOutputTokens = decisionOutputBudget(ctx.SemanticRequest, result.Decision)
 	}
 	selCtx.CandidateDemands = ctx.AutomaticCandidateDemands
-	selectedModelRef, usedMethod, err := r.selectModelFromCandidates(
-		selCtx,
-		result.Decision.Algorithm,
-		ctx,
-	)
+	var selectedModelRef *config.ModelRef
+	var usedMethod string
+	switch hold := ctx.toolTurnHold; {
+	case hold != nil:
+		selectedModelRef, usedMethod, err = r.selectHeldCandidate(selCtx, hold, ctx)
+	case moving:
+		selectedModelRef, usedMethod, err = r.selectRungCandidate(selCtx, move, ctx)
+	default:
+		selectedModelRef, usedMethod, err = r.selectModelFromCandidates(selCtx, result.Decision.Algorithm, ctx)
+	}
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
@@ -454,15 +507,14 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	logging.ComponentDebugEvent("extproc", "decision_model_selected", selectionFields)
 	ctx.VSRSelectedModel = selectedModel
 	ctx.VSRSelectionMethod = usedMethod
-	if orch := r.fallbackOrchestratorForContext(ctx); orch != nil && orch.Policy().Enabled {
-		ctx.FallbackRecord = orch.NewExecutionRecord(ctx.RequestID, decisionName, selectedModel)
+	reasoning = applyReasoningModeFromSelectedModel(selectedModelRef, decisionName, evaluationConfidence, ctx)
+	if reasoning.UseReasoning {
+		if reason := r.unstatedReasoningOffReason(ctx, selectedModelRef.Model); reason != "" {
+			reasoning.UseReasoning = false
+			ctx.VSRReasoningMode, ctx.VSRReasoningReason = "off", reason
+		}
 	}
-	return selectedModel, applyReasoningModeFromSelectedModel(
-		selectedModelRef,
-		decisionName,
-		evaluationConfidence,
-		ctx,
-	), nil
+	return selectedModel, reasoning, nil
 }
 
 func applyReasoningModeFromSelectedModel(

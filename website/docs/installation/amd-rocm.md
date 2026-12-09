@@ -120,7 +120,7 @@ curl --fail http://127.0.0.1:8000/v1/chat/completions \
   -d '{
     "model": "qwen/qwen3.5-rocm",
     "messages": [{"role": "user", "content": "Reply with: ready"}],
-    "max_tokens": 16
+    "max_tokens": 256
   }'
 ```
 
@@ -134,7 +134,7 @@ install only the CLI, without starting the stack:
 
 ```bash
 curl -fsSL https://vllm-sr.ai/install.sh | \
-  bash -s -- --mode cli --runtime skip --no-launch
+  bash -s -- --channel dev --mode cli --runtime skip --no-launch
 ```
 
 For a simple one-model deployment, start the stack. Use `--platform cpu` to
@@ -188,15 +188,15 @@ answer quality and operating behavior on the actual deployment.
 
 ## Run Vela routing models on AMD
 
-The Router's own models (the Vela classifiers, embeddings and decision
-models) run in the [model runtime](model-runtime/overview.md). On
+The Router's own models (the decision model and the embedding model) run in
+the [model runtime](model-runtime/get-started/overview.md). On
 AMD Instinct MI300X and MI325X GPUs it runs them through PyTorch for ROCm,
 which is validated. `--platform rocm` selects the AMD image, which ships the
 runtime with the validated stack (PyTorch 2.12 for ROCm 7.2, FLA 0.5.2, and
 `causal-conv1d` 1.7.0 built for ROCm), and passes the GPUs to the Router.
 Every model checks its answers against references verified on that stack
 when it loads; see
-[Choose a model](model-runtime/choose-a-model.md#hardware).
+[Choose a model](../model-runtime/get-started/choose-a-model.md#hardware).
 
 The [Vela AMD Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)
 and complete config place the decision model and the embedding model on `rocm:0`. Connect an existing
@@ -257,12 +257,43 @@ The jailbreak, safety, PII and hallucination questions read the whole input,
 in windows; the others read what fits the model's input. The limit applies to
 the decision model only; it does not shorten the chat request or change the
 generation model's context window. See
-[Long inputs](../system-one/performance#long-inputs).
+[Long inputs](../system-one/deploy/performance#long-inputs).
 
 Earlier releases selected fixed ONNX Runtime graphs (`head:
 onnx/model_rocm_32k.onnx`) and MIGraphX compilation caches here.
 `vllm-sr config migrate` removes those settings; see
-[Migrate from the native bindings](model-runtime/migrate.md).
+[Migrate from the native bindings](../model-runtime/deploy/migrate.md).
+
+### Reduce allocator fragmentation for long Decision 3.0 inputs
+
+For a standalone [d3-ultra model runtime](../model-runtime/supported-models/decision-3/d3-ultra.md)
+on PyTorch 2.12 with ROCm 7.2, opt in to expandable allocator segments before
+starting the model runtime:
+
+```bash
+PYTORCH_HIP_ALLOC_CONF=expandable_segments:True \
+  vllm-srun serve vllm-sr/d3-ultra --device rocm:0 --port 8100
+```
+
+When running in a container, pass the variable to the container that runs
+`vllm-srun`. Expandable segments let the PyTorch caching allocator grow a
+segment by mapping physical GPU memory as needed. This can reduce the
+amount of VRAM held in gaps between live allocations.
+See the [PyTorch 2.12 ROCm notes](https://pytorch.org/blog/pytorch-2-12-release-blog/).
+
+A single AMD Instinct MI300X running BF16 d3-ultra at 130,962 input tokens
+gave these medians across three sequential requests after one warmup per
+setting:
+
+| Allocator setting | PyTorch allocated peak | PyTorch reserved peak | Device VRAM sampled peak |
+| --- | ---: | ---: | ---: |
+| Default | 73.89 GiB | 86.65 GiB | 88.37 GiB |
+| Expandable segments | 73.88 GiB | 75.25 GiB | 77.17 GiB |
+
+The measurement sampled the device's VRAM usage approximately every 20 ms
+and recorded PyTorch allocator peaks separately. Choice labels and scores
+matched for all three inputs. Size deployments using the peaks measured with
+their own model precision, input lengths, and concurrency.
 
 ## Compare with the 98x paper setup
 
