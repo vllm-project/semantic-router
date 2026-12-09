@@ -58,7 +58,7 @@ def test_truncated_length_prefix_is_still_a_package_error(tmp_path: Path) -> Non
     path.write_bytes(b"\x10\x00")
 
     with pytest.raises(
-        PackageError, match="truncated safetensors header: model.safetensors"
+        PackageError, match=r"truncated safetensors header: model\.safetensors"
     ):
         safetensors_header(path)
 
@@ -68,7 +68,7 @@ def test_truncated_payload_is_still_a_package_error(tmp_path: Path) -> None:
     path.write_bytes(struct.pack("<Q", 64) + b'{"__metadata__": {}}')
 
     with pytest.raises(
-        PackageError, match="truncated safetensors header: model.safetensors"
+        PackageError, match=r"truncated safetensors header: model\.safetensors"
     ):
         safetensors_header(path)
 
@@ -81,7 +81,7 @@ def test_invalid_header_size_is_still_a_package_error(
     path.write_bytes(struct.pack("<Q", size) + b"{}")
 
     with pytest.raises(
-        PackageError, match="invalid safetensors header: model.safetensors"
+        PackageError, match=r"invalid safetensors header: model\.safetensors"
     ):
         safetensors_header(path)
 
@@ -91,7 +91,7 @@ def test_non_object_header_keeps_its_existing_error(
     tmp_path: Path, payload: bytes
 ) -> None:
     with pytest.raises(
-        PackageError, match="invalid safetensors header: model.safetensors"
+        PackageError, match=r"invalid safetensors header: model\.safetensors"
     ):
         safetensors_header(write_header(tmp_path, payload))
 
