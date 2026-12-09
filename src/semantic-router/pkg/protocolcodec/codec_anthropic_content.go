@@ -105,14 +105,14 @@ func decodeAnthropicContentBlock(
 		return llmprotocol.Content{}, err
 	}
 	rules := anthropicContentFieldRules(typeName, providerOutput)
-	if err := validateAnthropicContentVariant(body, typeName, rules, providerOutput); err != nil {
+	if err = validateAnthropicContentVariant(body, typeName, rules, providerOutput); err != nil {
 		return llmprotocol.Content{}, err
 	}
 	citations, err := anthropicTextCitations(typeName, block.Citations)
 	if err != nil {
 		return llmprotocol.Content{}, err
 	}
-	if err := validateAnthropicContentExtensions(block, rules, providerOutput); err != nil {
+	if err = validateAnthropicContentExtensions(block, rules, providerOutput); err != nil {
 		return llmprotocol.Content{}, err
 	}
 	content, err := decodeAnthropicTypedContent(typeName, block, policy)
