@@ -58,7 +58,7 @@ def test_resolve_listener_host_port_with_offset(
     cfg.write_text(
         yaml.safe_dump(
             {
-                "version": "v0.3",
+                "version": "v0.5",
                 "listeners": [
                     {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
                 ],
@@ -72,6 +72,48 @@ def test_resolve_listener_host_port_with_offset(
     host, port = chat_client.resolve_listener_host_port(str(cfg))
     assert host == "localhost"
     assert port == 8899 + 10
+
+
+_PLAIN_LISTENER = {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
+_TLS_LISTENER = {
+    "name": "https-local",
+    "address": "127.0.0.1",
+    "port": 19881,
+    "tls": {"cert_file": "certs/tls.crt", "key_file": "certs/tls.key"},
+}
+
+
+def _write_listeners(tmp_path: Path, listeners: list[dict]) -> Path:
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        yaml.safe_dump({"version": "v0.5", "listeners": listeners}, sort_keys=False),
+        encoding="utf-8",
+    )
+    return cfg
+
+
+@pytest.mark.parametrize(
+    ("listeners", "expected"),
+    [
+        ([_PLAIN_LISTENER], "http://localhost:8909"),
+        ([_TLS_LISTENER], "https://localhost:19891"),
+        ([_TLS_LISTENER, _PLAIN_LISTENER], "https://localhost:19891"),
+        ([_PLAIN_LISTENER, _TLS_LISTENER], "http://localhost:8909"),
+    ],
+    ids=["plain", "tls-only", "tls-first", "plain-first"],
+)
+def test_resolve_chat_base_url_follows_the_first_listeners_tls(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    listeners: list[dict],
+    expected: str,
+):
+    cfg = _write_listeners(tmp_path, listeners)
+    _patch_stack_layout(monkeypatch, 10)
+
+    assert (
+        chat_client.resolve_chat_base_url(config_path=str(cfg), target=None) == expected
+    )
 
 
 def test_build_chat_payload_and_extract():
@@ -137,7 +179,7 @@ def test_cli_chat_invokes_post(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     cfg.write_text(
         yaml.safe_dump(
             {
-                "version": "v0.3",
+                "version": "v0.5",
                 "listeners": [
                     {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
                 ],
@@ -172,6 +214,32 @@ def test_cli_chat_invokes_post(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     assert "json" in call_kw
     assert call_kw["json"]["model"] == "vllm-sr/auto"
     assert call_kw["json"]["messages"][-1]["content"] == "hello"
+
+
+def test_cli_chat_reaches_a_tls_listener_over_https(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    cfg = _write_listeners(tmp_path, [_TLS_LISTENER])
+    _patch_stack_layout(monkeypatch, 0)
+    monkeypatch.setattr(chat_command.ContainerBackend, "is_running", lambda self: True)
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"choices": [{"message": {"content": "over tls"}}]}
+    mock_post = MagicMock(return_value=mock_resp)
+    monkeypatch.setattr(chat_command.requests, "post", mock_post)
+
+    result = CliRunner().invoke(
+        main, ["request", "chat", "hello", "--config", str(cfg)]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "over tls"
+    assert mock_post.call_args.args[0] == (
+        "https://localhost:19881/v1/chat/completions"
+    )
+    # The certificate is still verified: requests' default is left in place.
+    assert "verify" not in mock_post.call_args.kwargs
 
 
 def test_cli_chat_base_url_skips_local_container_check(
@@ -210,7 +278,7 @@ def test_cli_chat_json_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     cfg.write_text(
         yaml.safe_dump(
             {
-                "version": "v0.3",
+                "version": "v0.5",
                 "listeners": [
                     {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
                 ],
@@ -245,7 +313,7 @@ def test_cli_chat_not_running(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     cfg.write_text(
         yaml.safe_dump(
             {
-                "version": "v0.3",
+                "version": "v0.5",
                 "listeners": [
                     {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
                 ],
@@ -271,7 +339,7 @@ def test_cli_chat_connection_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     cfg.write_text(
         yaml.safe_dump(
             {
-                "version": "v0.3",
+                "version": "v0.5",
                 "listeners": [
                     {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
                 ],

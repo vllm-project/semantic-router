@@ -4,6 +4,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from cli.execution_platform import ROCM_IMAGE_GPU_ARCHS
+
 try:
     import tomllib
 except ImportError:  #  Python 3.10: tomllib was added in 3.11
@@ -16,9 +18,9 @@ MODEL_RUNTIME = REPO_ROOT / "src" / "model-runtime"
 STAGE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)\s+AS\s+(\S+)\s*$", re.M)
 STAGES = (
     "router-build",
-    "image-routing-assets",
     "python-base",
     "torch-cpu",
+    "torch-rocm-wheel",
     "torch-rocm-base",
     "causal-conv1d-rocm",
     "rocm-torch-release",
@@ -59,7 +61,7 @@ def test_every_router_image_comes_from_one_stage_graph() -> None:
     # vllm-sr is the only image stage, and the default target of every build.
     assert tuple(graph) == STAGES
     assert graph["runtime"][0] == "torch-${ACCELERATOR}"
-    for stage in ("torch-cpu", "torch-rocm-base", "torch-cuda"):
+    for stage in ("torch-cpu", "torch-rocm-wheel", "torch-rocm-base", "torch-cuda"):
         assert graph[stage][0] == "python-base", stage
     assert graph["causal-conv1d-rocm"][0] == "torch-rocm-base"
     assert graph["rocm-torch-release"][0] == "${IMAGE_REGISTRY}${ROCM_TORCH_IMAGE}"
@@ -67,6 +69,12 @@ def test_every_router_image_comes_from_one_stage_graph() -> None:
     assert graph["torch-rocm"][0] == "python-base"
     assert graph["vllm-sr"][0] == "runtime"
     assert "ARG ACCELERATOR=cpu" in router_dockerfile()
+
+
+def test_causal_conv1d_compiles_its_gpu_targets_in_parallel() -> None:
+    # Compiled one after another, one source's four GPU targets took 515 of
+    # the stage's 571 seconds on four cores.
+    assert "-parallel-jobs=$(nproc)" in stages()["causal-conv1d-rocm"][1]
 
 
 def test_router_images_carry_no_native_model_bindings() -> None:
@@ -108,13 +116,22 @@ def test_runtime_takes_pytorch_from_the_accelerator_wheels() -> None:
     graph = stages()
 
     assert "https://download.pytorch.org/whl/cpu" in graph["torch-cpu"][1]
-    assert "https://download.pytorch.org/whl/rocm7.2" in graph["torch-rocm-base"][1]
+    assert (
+        "ARG TORCH_ROCM_INDEX=https://download.pytorch.org/whl/rocm7.2"
+        in router_dockerfile()
+    )
+    rocm_wheel = graph["torch-rocm-wheel"][1]
+    assert "pip download" in rocm_wheel
+    assert '--index-url "$TORCH_ROCM_INDEX"' in rocm_wheel
+    wheel_mount = "from=torch-rocm-wheel,source=/wheels"
+    for consumer in ("torch-rocm-base", "torch-rocm"):
+        assert wheel_mount in graph[consumer][1], consumer
     assert "https://download.pytorch.org/whl/cu" in graph["torch-cuda"][1]
     assert "fla-core" not in graph["torch-cpu"][1]
+    assert 'test "$TARGETARCH" = amd64' in graph["torch-rocm-base"][1]
+    assert 'test "$TARGETARCH" = amd64' not in graph["torch-cuda"][1]
     for stage in ("torch-rocm-base", "torch-cuda"):
-        body = graph[stage][1]
-        assert 'test "$TARGETARCH" = amd64' in body, stage
-        assert "fla-core==" in body, stage
+        assert "fla-core==" in graph[stage][1], stage
 
 
 def test_rocm_image_builds_causal_conv1d_with_the_released_rocm_sdk() -> None:
@@ -182,10 +199,6 @@ def test_router_images_carry_no_onnx_runtime_or_prepared_bundles() -> None:
 def test_router_images_share_the_model_assets() -> None:
     router = stages()["vllm-sr"][1]
 
-    assert (
-        "COPY --link --from=image-routing-assets /out/ /app/share/image-routing/"
-        in (router)
-    )
     assert "COPY config/knowledge_bases/ /app/config/knowledge_bases/" in router
     assert "ENV VLLM_SRUN_CACHE_DIR=/app/models/model-runtime" in router
     # The charts' root filesystem is read-only: GPU caches live in the model volume.
@@ -208,8 +221,8 @@ def test_vllm_sr_image_ships_the_cli_runtime_sync_and_catalog() -> None:
     ) in vllm_sr
     assert "config/recipes/privacy/" not in vllm_sr
     assert (
-        "COPY src/semantic-router/pkg/configschema/router-config-v0.3.schema.json "
-        "/app/cli/config_schema/router-config-v0.3.schema.json"
+        "COPY src/semantic-router/pkg/configschema/router-config-v0.5.schema.json "
+        "/app/cli/config_schema/router-config-v0.5.schema.json"
     ) in vllm_sr
     # The script is not executable in git; the entrypoint needs the bit.
     assert (
@@ -247,7 +260,7 @@ def test_entrypoint_dispatches_flags_and_config_paths(tmp_path: Path) -> None:
     entrypoint = tmp_path / "start-router.sh"
     entrypoint.write_text(script, encoding="utf-8")
     config = tmp_path / "config.yaml"
-    config.write_text("version: v0.3\n", encoding="utf-8")
+    config.write_text("version: v0.5\n", encoding="utf-8")
 
     def run(*args: str) -> str:
         return (
@@ -319,6 +332,8 @@ def test_rocm_image_keeps_the_gemm_kernels_of_every_gpu_it_serves() -> None:
     conv = re.search(r"^ARG CAUSAL_CONV1D_ARCHS=(\S+)$", dockerfile, re.M)
     assert archs and conv
     assert set(archs.group(1).split(",")) == set(conv.group(1).split(","))
+    # --platform auto picks this image only for a GPU it serves.
+    assert set(ROCM_IMAGE_GPU_ARCHS) == set(archs.group(1).split(","))
     for kept in ("lib/rocblas/library", "lib/hipblaslt/library", "share/miopen/db"):
         assert kept in slim
     assert "find lib -xtype l -delete" in slim

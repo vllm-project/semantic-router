@@ -6,7 +6,8 @@ apply the next serve keeps the CLI's access to the management API (#4698). A
 change the running Router can't take is saved for the next serve, as the
 Dashboard saves one (#4699). `vllm-sr config validate` runs the Router's own
 validation from the stack's image, and prints the warnings the Router logs
-(#4696, #4697).
+(#4696, #4697). `vllm-sr serve` refuses a listener on the management API's
+port before it stops the running Router (#7428).
 """
 
 import json
@@ -15,7 +16,7 @@ import unittest
 from pathlib import Path
 
 import yaml
-from cli.pending_activation import ORIGIN_CLI, read_pending_activation
+from cli.pending_activation import ORIGIN_CLI, read_pending_activation, record_file
 from cli_test_base import CLITestBase
 from mock_upstream import PROVIDER_MOCKER_PORT, MockUpstreamMixin
 from serve_session import ServeSessionMixin
@@ -40,9 +41,9 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
         with open(self._config_path(), "w", encoding="utf-8") as handle:
             yaml.safe_dump(document, handle, sort_keys=False)
 
-    def _serve(self) -> str:
+    def _serve(self, *extra: str) -> str:
         process = self._start_serve_background(
-            env=os.environ.copy(), arguments=("--config", "config.yaml")
+            env=os.environ.copy(), arguments=("--config", "config.yaml", *extra)
         )
         try:
             stdout, stderr = self._wait_for_serve_success(process)
@@ -58,7 +59,7 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
     def _write_config(self, mock_container: str) -> None:
         self.write_minimal_canonical_config(
             provider="openai",
-            base_url=f"http://{mock_container}:{PROVIDER_MOCKER_PORT}/v1",
+            endpoint=f"http://{mock_container}:{PROVIDER_MOCKER_PORT}/v1",
         )
 
     def test_status_uses_the_active_management_port(self):
@@ -210,7 +211,7 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
                 self._send_mock_chat_completion(mock_container)
 
                 def describe(document):
-                    document["routing"]["decisions"][0]["description"] = "Applied"
+                    document["recipes"][0]["decisions"][0]["description"] = "Applied"
 
                 self._edit_config(describe)
                 applied = self._cli_json("config", "apply", "--config", "config.yaml")
@@ -224,12 +225,83 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
                 self._cli_json("config", "versions")
                 active = self._cli_json("config", "get", "--format", "json")["config"]
                 self.assertEqual(
-                    active["routing"]["decisions"][0]["description"], "Applied"
+                    active["recipes"][0]["decisions"][0]["description"], "Applied"
                 )
                 self._send_mock_chat_completion(mock_container)
         finally:
             self.run_cli(["stop"], timeout=120)
         self.print_test_result(True, "apply and serve kept the management API")
+
+    def test_apply_to_a_minimal_stack_activates_without_a_restart(self):
+        self.print_test_header(
+            "config apply on a --minimal stack",
+            "A routing change goes live; tracing stays off as serve left it",
+        )
+        self._write_config(f"{self.runtime_stack.stack_name}-minimal-upstream")
+        self._serve("--minimal")
+        try:
+
+            def describe(document):
+                document["recipes"][0]["decisions"][0]["description"] = "Applied"
+
+            self._edit_config(describe)
+            # Before #6768 the Router refused this with RESTART_REQUIRED: apply
+            # turned tracing back on, which serve had turned off.
+            applied = self._cli_json("config", "apply", "--config", "config.yaml")
+            self.assertTrue(applied["applied"], applied)
+            active = self._cli_json("config", "get", "--format", "json")["config"]
+            self.assertEqual(
+                active["recipes"][0]["decisions"][0]["description"], "Applied"
+            )
+            tracing = active["global"]["services"]["observability"]["tracing"]
+            self.assertFalse(tracing["enabled"], tracing)
+        finally:
+            self.run_cli(["stop"], timeout=120)
+        self.print_test_result(True, "apply activated on a --minimal stack")
+
+    def test_serve_refuses_a_listener_on_the_management_port_before_stopping(self):
+        self.print_test_header(
+            "serve with a listener on the management API port",
+            "serve refuses the port clash and the running Router keeps serving",
+        )
+        self._write_config(f"{self.runtime_stack.stack_name}-port-upstream")
+        self._serve("--minimal")
+        try:
+            served = self._cli_json("config", "get", "--format", "json")["config"]
+
+            def move_listener(document):
+                # The config sets no management API port, so the API keeps
+                # its default port (8080, `DEFAULT_API_PORT` in `cli.consts`).
+                document["listeners"][0]["port"] = 8080
+
+            self._edit_config(move_listener)
+            code, stdout, stderr = self.run_cli(
+                [
+                    "serve",
+                    "--gateway",
+                    self.SERVE_GATEWAY,
+                    "--config",
+                    "config.yaml",
+                    "--minimal",
+                    "--image-pull-policy",
+                    "ifnotpresent",
+                ],
+                timeout=300,
+            )
+            self.assertNotEqual(code, 0, stdout + stderr)
+            self.assertIn(
+                "management API host port conflicts with a listener host port",
+                stdout + stderr,
+            )
+            # Before #7428 serve stopped and removed the Router, then refused.
+            self.assertEqual(
+                self.container_status(self.ROUTER_CONTAINER_NAME), "running"
+            )
+            active = self._cli_json("config", "get", "--format", "json")["config"]
+            self.assertEqual(active["listeners"], served["listeners"])
+        finally:
+            self.run_cli(["stop"], timeout=120)
+        self.print_test_result(True, "serve refused the clash and kept the Router")
 
     def test_a_restart_required_apply_waits_for_serve(self):
         self.print_test_header(
@@ -277,6 +349,54 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
             self.run_cli(["stop"], timeout=120)
         self.print_test_result(True, "the next serve applied the change apply saved")
 
+    def test_failed_serve_preserves_pending_restart(self):
+        self.write_minimal_canonical_config(provider="openai")
+
+        def disable_tracing(document):
+            services = document.setdefault("global", {}).setdefault("services", {})
+            services["observability"] = {"tracing": {"enabled": False}}
+
+        self._edit_config(disable_tracing)
+        try:
+            self._serve()
+            self._edit_config(
+                lambda document: document["listeners"][0].update(port=65100)
+            )
+            saved = self._cli_json("config", "apply", "--config", "config.yaml")
+            self.assertEqual(saved["status"], "restart_required", saved)
+            runtime_config = Path(saved["saved"])
+            staged = runtime_config.read_bytes()
+            pending_file = record_file(runtime_config)
+            pending = pending_file.read_bytes()
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "serve",
+                    "--target",
+                    "docker",
+                    "--gateway",
+                    "standalone",
+                    "--config",
+                    "config.yaml",
+                    "--image-pull-policy",
+                    "never",
+                ],
+                env={"VLLM_SR_PORT_OFFSET": "500"},
+            )
+            self.assertEqual(code, 1, f"{stdout}\n{stderr}")
+            self.assertIn("host port 65600", stderr)
+
+            code, status, stderr = self.run_cli(
+                ["status", "router", "--target", "docker"]
+            )
+            self.assertEqual(code, 0, f"{status}\n{stderr}")
+            self.assertRegex(status, r"Router\s+Running")
+            self.assertIn("Restart required", status)
+            self.assertEqual(pending_file.read_bytes(), pending)
+            self.assertEqual(runtime_config.read_bytes(), staged)
+        finally:
+            self.run_cli(["stop"], timeout=120)
+
     def test_validate_runs_the_routers_own_validation(self):
         self.print_test_header(
             "config validate",
@@ -284,47 +404,70 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
         )
         self.write_minimal_canonical_config()
 
-        def image_generation(condition):
+        # Only the Router knows the headers it owns and which models have a
+        # calibrated threshold, so both verdicts below are the Router's.
+        def guarded(header):
             def edit(document):
-                routing = document["routing"]
+                document["global"] = {
+                    "model_catalog": {
+                        "deployments": {
+                            "custom-judge": {
+                                "provider": "model_runtime",
+                                "artifact": "acme/custom-judge",
+                                "revision": "0123456789abcdef0123456789abcdef01234567",
+                            }
+                        }
+                    }
+                }
+                routing = document["recipes"][0]
                 routing["signals"] = {
-                    "modality": [
-                        {"name": "AR", "description": "Text requests."},
-                        {"name": "BOTH", "description": "Text and image requests."},
-                    ]
+                    "jailbreak": [{"name": "attack", "deployment": "custom-judge"}]
                 }
                 routing["decisions"].insert(
                     0,
                     {
-                        "name": "image-gen",
-                        "description": "Image generation",
+                        "name": "guarded",
+                        "description": "Requests that attack the assistant",
                         "priority": 200,
                         "rules": {
                             "operator": "AND",
-                            "conditions": [{"type": "modality", "name": condition}],
+                            "conditions": [{"type": "jailbreak", "name": "attack"}],
                         },
                         "modelRefs": [{"model": "test-model", "use_reasoning": False}],
+                        "plugins": [
+                            {
+                                "type": "header_mutation",
+                                "configuration": {
+                                    "add": [{"name": header, "value": "guarded"}]
+                                },
+                            }
+                        ],
                     },
                 )
 
             return edit
 
-        self._edit_config(image_generation("BOTH"))
+        self._edit_config(guarded("Authorization"))
         code, stdout, stderr = self.run_cli(
             ["config", "validate", "--config", "config.yaml"], timeout=240
         )
         self.assertEqual(code, 1, f"{stdout}\n{stderr}")
-        self.assertIn('uses modality condition "BOTH"', stderr)
+        self.assertIn(
+            "Authorization is owned by the Router or Envoy", " ".join(stderr.split())
+        )
         self.assertNotIn("Configuration is valid", stdout)
 
         self.write_minimal_canonical_config()
-        self._edit_config(image_generation("AR"))
+        self._edit_config(guarded("X-Guarded"))
         code, stdout, stderr = self.run_cli(
             ["config", "validate", "--config", "config.yaml"], timeout=240
         )
         self.assertEqual(code, 0, f"{stdout}\n{stderr}")
         self.assertIn("Checked by the Router in", stdout)
-        self.assertIn("the modality signal never matches", stderr)
+        self.assertIn(
+            "has no calibrated threshold for the jailbreak preset",
+            " ".join(stderr.split()),
+        )
         self.print_test_result(True, "validate gave the Router's verdict and warnings")
 
 

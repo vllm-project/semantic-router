@@ -9,6 +9,8 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 )
 
@@ -20,7 +22,8 @@ type Options struct {
 	// so do the pools of unchanged security domains; RootCAs and Dial are then
 	// inherited from Previous. The caller still closes Previous.
 	Previous *Set
-	// RootCAs replaces the system certificate pool for upstream TLS.
+	// RootCAs replaces the system certificate pool for upstream TLS; a
+	// cluster's CA file replaces it in turn.
 	RootCAs *x509.CertPool
 	// Dial opens connections; nil uses a net.Dialer.
 	Dial DialFunc
@@ -151,6 +154,10 @@ func (s *Set) Warm(ctx context.Context) error {
 // *Error only when there is nothing to answer: the request is invalid or
 // unroutable, the caller went away, or the Set is closed.
 func (s *Set) Do(ctx context.Context, req *Request) (*Response, error) {
+	return s.do(ctx, req, false)
+}
+
+func (s *Set) do(ctx context.Context, req *Request, fallbackCandidate bool) (*Response, error) {
 	if err := req.validate(); err != nil {
 		return nil, err
 	}
@@ -164,14 +171,39 @@ func (s *Set) Do(ctx context.Context, req *Request) (*Response, error) {
 	}
 	policy := s.policy(req, c)
 	callCtx, endCall := s.callContext(ctx, policy.Timeouts.Total)
+	startCtx, stopStartDeadline, endStart := responseStartContext(callCtx, req.ResponseStartDeadline)
 	cl := &call{req: req, cluster: c, defaultRoute: defaultRoute, policy: policy, rnd: s.rnd, clock: s.clock}
 	done := func() {
+		endStart()
 		endCall()
 		s.exit()
 	}
-	resp, failure := cl.run(callCtx)
+	resp, failure := cl.run(startCtx)
+	bounded := !req.ResponseStartDeadline.IsZero()
+	buffered := failure == nil && bounded && fallbackCandidate && failed(resp)
+	if buffered {
+		bufferFailedCandidate(resp)
+	}
+	stopStartDeadline()
+	// If only the candidate deadline expired while buffering, keep the HTTP
+	// status for fallback. The parent still owns request cancellation.
+	keepCandidateStatus := buffered && callCtx.Err() == nil
+	if bounded && !keepCandidateStatus && startCtx.Err() != nil && (failure == nil || failure.answered()) {
+		cl.discard(resp)
+		ended := contextError(startCtx)
+		ended.Cluster = c.spec.Name
+		if failure != nil {
+			ended.Endpoint = failure.Endpoint
+		}
+		failure = ended
+	}
 	if failure == nil {
-		cl.served.onEnd = done
+		if buffered {
+			done()
+		} else {
+			cl.served.onEnd = done
+		}
+		resp.Deadline, _ = callCtx.Deadline()
 		metrics.RecordUpstreamRequest(c.spec.Name, statusClass(resp.StatusCode))
 		return resp, nil
 	}
@@ -180,6 +212,14 @@ func (s *Set) Do(ctx context.Context, req *Request) (*Response, error) {
 		return nil, failure
 	}
 	metrics.RecordUpstreamRequest(c.spec.Name, string(failure.Kind))
+	logging.ComponentWarnEvent("upstream", "upstream_call_failed", map[string]interface{}{
+		"request_id": req.Header.Get(headers.RequestID),
+		"cluster":    c.spec.Name,
+		"endpoint":   failure.Endpoint,
+		"kind":       string(failure.Kind),
+		"attempts":   len(cl.attempts),
+		"error":      failure.Error(),
+	})
 	return cl.localReply(failure), nil
 }
 
@@ -217,6 +257,30 @@ func (s *Set) callContext(parent context.Context, total time.Duration) (context.
 	}
 	timed, stopTimer := context.WithTimeoutCause(ctx, total, &timeoutCause{stage: StageTotal})
 	return timed, func() { stopAbort(); stopTimer(); cancel(nil) }
+}
+
+var errResponseStartDeadline = &timeoutCause{stage: StageTotal}
+
+// responseStartContext lets a selected response keep using its transport
+// context after the deadline is disarmed. The caller still cancels the context
+// when the response body ends, and the parent retains its total timeout.
+func responseStartContext(parent context.Context, deadline time.Time) (context.Context, func(), func()) {
+	if deadline.IsZero() {
+		return parent, func() {}, func() {}
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	var finish sync.Once
+	expire := func() { cancel(errResponseStartDeadline) }
+	timer := time.AfterFunc(time.Until(deadline), func() { finish.Do(expire) })
+	stop := func() {
+		finish.Do(func() {
+			if !time.Now().Before(deadline) {
+				expire()
+			}
+		})
+		timer.Stop()
+	}
+	return ctx, stop, func() { cancel(nil) }
 }
 
 func (s *Set) enter() bool {
@@ -312,6 +376,11 @@ func (c *ClusterSpec) validate() error {
 	}
 	if h := c.HealthCheck; h != nil && (len(h.Path) == 0 || h.Path[0] != '/') {
 		return fmt.Errorf("health check path %q must start with /", h.Path)
+	}
+	if c.TLS != nil {
+		if _, _, err := c.TLS.clientFiles(); err != nil {
+			return err
+		}
 	}
 	for _, ep := range c.Endpoints {
 		wantTLS := ep.Scheme == schemeHTTPS

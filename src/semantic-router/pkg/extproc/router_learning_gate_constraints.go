@@ -20,7 +20,7 @@ func (r *OpenAIRouter) progressCandidateReason(ctx *RequestContext, selCtx *sele
 	if ctx == nil {
 		return "request_context_missing"
 	}
-	if r.modelRefExceedsContextWindow(ref, ctx.VSRContextTokenCount) {
+	if r.modelRefExceedsContextWindow(ctx, ref, ctx.VSRContextTokenCount) {
 		return "context_limit"
 	}
 	if ctx.SemanticRequest != nil {
@@ -28,7 +28,7 @@ func (r *OpenAIRouter) progressCandidateReason(ctx *RequestContext, selCtx *sele
 		if err != nil {
 			return "capability"
 		}
-		projected, err := r.projectRequestForBackend(*ctx.SemanticRequest, ref.Model, format)
+		projected, err := r.projectRequestForBackend(ctx, *ctx.SemanticRequest, ref.Model, format)
 		if err != nil || !r.modelCanServeCapabilities(ref.Model, llmprotocol.RequiredCapabilities(projected)) {
 			return "capability"
 		}

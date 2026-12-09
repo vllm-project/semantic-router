@@ -106,6 +106,9 @@ the locked chart dependencies.
 | dashboard.image.pullPolicy | string | `"IfNotPresent"` | Dashboard image pull policy |
 | dashboard.image.repository | string | `"ghcr.io/vllm-project/semantic-router/dashboard"` | Dashboard image repository |
 | dashboard.image.tag | string | `""` | Dashboard image tag (defaults to the chart appVersion) |
+| dashboard.managementApi.enabled | bool | `true` | Configure authenticated management access when the Dashboard is deployed. |
+| dashboard.managementApi.existingSecret | string | `""` | Existing Secret holding the Dashboard management token. Empty generates a release-scoped Secret. |
+| dashboard.managementApi.existingSecretKey | string | `"token"` | Secret key holding the Dashboard management token. |
 | dashboard.jwtSecret | object | `{"existingSecret":"","existingSecretKey":"jwt-secret"}` | JWT signing secret for dashboard auth sessions. Point this at a Secret you manage (ideally an ExternalSecret) so the signing key is stable. If you leave it unset, the dashboard binary falls back to generating a random secret on every pod start, which invalidates all login sessions on each restart (rolling update, chart bump, or node move forces a re-login). A zero-config install still works (the random fallback is a valid signing key, you can log in and use the dashboard); you just lose existing sessions whenever the pod restarts, so leaving it unset is fine for demos but set this for any deployment where sessions need to survive restarts. |
 | dashboard.jwtSecret.existingSecret | string | `""` | Name of an existing Secret holding the JWT signing key. When set, the dashboard reads DASHBOARD_JWT_SECRET from it via secretKeyRef. When empty, no env is injected and the binary uses its per-start random fallback. |
 | dashboard.jwtSecret.existingSecretKey | string | `"jwt-secret"` | Key within existingSecret holding the JWT signing secret. |
@@ -122,7 +125,7 @@ the locked chart dependencies.
 | dashboard.resources.limits | object | `{"cpu":"500m","memory":"512Mi"}` |  |
 | dashboard.resources.requests | object | `{"cpu":"100m","memory":"128Mi"}` |  |
 | dashboard.service.port | int | `8700` | Dashboard service port |
-| dashboard.service.targetPort | int | `8700` | Dashboard target port |
+| dashboard.service.targetPort | int | `8700` | Port the Dashboard container listens on, always passed to the image as DASHBOARD_PORT (a DASHBOARD_PORT in extraEnv is ignored) |
 | dashboard.service.type | string | `"ClusterIP"` | Dashboard service type |
 | data.persistence.accessMode | string | `"ReadWriteOnce"` | Access mode. Several Router replicas share the data directory only through ReadWriteMany. |
 | data.persistence.annotations | object | `{}` | Annotations for the PVC |
@@ -143,18 +146,18 @@ the locked chart dependencies.
 | config.providers.models[0].backend_refs[0].weight | int | `100` |  |
 | config.providers.models[0].name | string | `"replace-with-your-model"` |  |
 | config.providers.models[0].provider_model_id | string | `"replace-with-your-model"` |  |
-| config.routing.decisions[0].description | string | `"Default route for every request while you wire real backends."` |  |
-| config.routing.decisions[0].modelRefs[0].model | string | `"replace-with-your-model"` |  |
-| config.routing.decisions[0].modelRefs[0].use_reasoning | bool | `false` |  |
-| config.routing.decisions[0].name | string | `"default-route"` |  |
-| config.routing.decisions[0].priority | int | `100` |  |
-| config.routing.decisions[0].rules.conditions | list | `[]` |  |
-| config.routing.decisions[0].rules.operator | string | `"AND"` |  |
-| config.routing.modelCards[0].name | string | `"replace-with-your-model"` |  |
-| config.routing.signals.domains[0].description | string | `"Catch-all domain"` |  |
-| config.routing.signals.domains[0].mmlu_categories[0] | string | `"other"` |  |
-| config.routing.signals.domains[0].name | string | `"general"` |  |
-| config.version | string | `"v0.3"` |  |
+| config.recipes[0].decisions[0].description | string | `"Default route for every request while you wire real backends."` |  |
+| config.recipes[0].decisions[0].modelRefs[0].model | string | `"replace-with-your-model"` |  |
+| config.recipes[0].decisions[0].modelRefs[0].use_reasoning | bool | `false` |  |
+| config.recipes[0].decisions[0].name | string | `"default-route"` |  |
+| config.recipes[0].decisions[0].priority | int | `100` |  |
+| config.recipes[0].decisions[0].rules.conditions | list | `[]` |  |
+| config.recipes[0].decisions[0].rules.operator | string | `"AND"` |  |
+| config.recipes[0].name | string | `"default"` |  |
+| config.recipes[0].signals.domains[0].description | string | `"Catch-all domain"` |  |
+| config.recipes[0].signals.domains[0].labels[0] | string | `"other"` |  |
+| config.recipes[0].signals.domains[0].name | string | `"general"` |  |
+| config.version | string | `"v0.5"` |  |
 | dependencies.observability.grafana.adminPassword | string | `"admin"` |  |
 | dependencies.observability.grafana.adminUser | string | `"admin"` |  |
 | dependencies.observability.grafana.enabled | bool | `false` |  |
@@ -245,6 +248,7 @@ the locked chart dependencies.
 | ingress.hosts | list | `[{"host":"semantic-router.local","paths":[{"path":"/","pathType":"Prefix"}]}]` | Ingress hosts configuration. A path without `servicePort` goes to the first listener without TLS in standalone mode, and to `service.api.port` in extproc mode. |
 | ingress.tls | list | `[]` | Ingress TLS configuration |
 | jaeger.allInOne.image.tag | string | `"latest"` |  |
+| lifecycle | object | `{}` | The Router container's lifecycle hooks, such as a preStop sleep that gives load balancers time to take the pod out of rotation before its listeners close. |
 | livenessProbe.enabled | bool | `true` | Enable liveness probe |
 | livenessProbe.failureThreshold | int | `5` | Failure threshold |
 | livenessProbe.initialDelaySeconds | int | `30` | Initial delay seconds |
@@ -261,7 +265,7 @@ the locked chart dependencies.
 | observability.alerts.thresholds.requestErrorRate | float | `0.05` |  |
 | observability.alerts.thresholds.responseDurationPerOutputTokenP95Seconds | float | `0.25` |  |
 | observability.alerts.thresholds.routingLatencyP95Seconds | float | `0.1` |  |
-| persistence.accessMode | string | `"ReadWriteOnce"` | Access mode |
+| persistence.accessMode | string | `"ReadWriteOnce"` | Model PVC access mode. Set to auto to detect the mode of an existing claim. For chart-created claims, auto uses ReadWriteOnce. |
 | persistence.annotations | object | `{}` | Annotations for PVC |
 | persistence.enabled | bool | `true` | Enable persistent volume |
 | persistence.existingClaim | string | `""` | Existing claim name (if provided, will use existing PVC instead of creating new one) |
@@ -282,6 +286,7 @@ the locked chart dependencies.
 | response-api-redis.architecture | string | `"standalone"` |  |
 | response-api-redis.auth.enabled | bool | `false` |  |
 | safetyGuards.rejectMultiReplicaLocalLearningState | bool | `true` | Reject multi-replica router deployments when config enables Router Learning request-time local state. Disable only when accepting replica-local learning divergence or using sticky routing. |
+| safetyGuards.requirePinnedImages | bool | `false` | Require versioned Router and Dashboard image tags. `make helm-prod` enables this guard. |
 | securityContext.allowPrivilegeEscalation | bool | `false` | Allow privilege escalation |
 | securityContext.runAsNonRoot | bool | `false` | Run as non-root user |
 | semantic-cache-milvus.cluster.enabled | bool | `false` |  |
@@ -305,6 +310,7 @@ the locked chart dependencies.
 | startupProbe.failureThreshold | int | `360` | Failure threshold (360 * 10s = 60 minutes total timeout for model downloads) |
 | startupProbe.periodSeconds | int | `10` | Period seconds |
 | startupProbe.timeoutSeconds | int | `5` | Timeout seconds |
+| terminationGracePeriodSeconds | int | `nil` | Seconds Kubernetes waits, once it signals the Router to stop, before it kills it. Unset, Kubernetes waits 30 s, which fits the standalone gateway's default drain (config global.router.drain_timeout_seconds, 25 s) and the 5 s after it. A longer drain or a preStop delay needs at least preStop delay + drain + 5 s, with some margin. |
 | tolerations | list | `[]` |  |
 | toolsDb[0].category | string | `"weather"` |  |
 | toolsDb[0].description | string | `"Get current weather information, temperature, conditions, forecast for any location, city, or place. Check weather today, now, current conditions, temperature, rain, sun, cloudy, hot, cold, storm, snow"` |  |
@@ -400,6 +406,30 @@ the locked chart dependencies.
 ----------------------------------------------
 Autogenerated from chart metadata using [helm-docs v1.14.2](https://github.com/norwoodj/helm-docs/releases/v1.14.2)
 
+### Dashboard management access
+
+When the Dashboard is enabled, the chart makes the Router management API
+reachable at the Service address using bearer authentication.
+`service.api.port` is the Service port and `service.api.targetPort` is the
+Router management listener port. The chart retains other configured tokens and
+roles and gives the Dashboard its scoped control-plane role.
+Keep the management port on a trusted network. The Service uses HTTP, so use
+TLS termination before sending management traffic over an untrusted network.
+
+Helm keeps the token in a release-scoped Kubernetes Secret and reuses it on a
+server-side upgrade. For render-only or GitOps deployments, set
+`dashboard.managementApi.existingSecret` to a Secret you manage. Its
+`existingSecretKey` must hold 64 lowercase hexadecimal characters. Restart the
+Router and Dashboard after rotating an externally managed token. Remove any
+manual `VLLM_SR_DASHBOARD_RECIPE_TOKEN` entries from container environment
+overrides when switching to the chart-managed Secret. To supply the
+entire management configuration independently, set
+`dashboard.managementApi.enabled=false` and wire your listener and credential.
+When disabling the Dashboard or turning off its chart-managed management API
+in an existing release, set a new `configMap.applyValuesRevision` and include
+any live edits you want to retain in the chart values. This replaces the live
+management configuration before Helm removes its credential.
+
 ### Gateway modes
 
 `gateway.mode` selects what serves client traffic.
@@ -408,8 +438,9 @@ Autogenerated from chart metadata using [helm-docs v1.14.2](https://github.com/n
   on every listener in `config.listeners`, with no Envoy. The container, the
   Service and the probes take their ports from that one list, and each listener
   binds all of the Pod's addresses. Startup and readiness probe `/ready`, and
-  liveness probes `/health`, on the first listener without TLS. The Dashboard
-  sends Playground requests to that listener. A listener port that the Router
+  liveness probes `/health`, on the first listener without TLS, or the first
+  listener when all use TLS. The Dashboard sends Playground requests to that
+  listener with its configured scheme. A listener port that the Router
   API, metrics or ext_proc port (50051) already use fails the render.
 * **`extproc`.** The Router serves Envoy's ext_proc gRPC on
   `service.grpc.port` (50051) for a gateway you run: Envoy Gateway, Envoy AI
@@ -420,6 +451,11 @@ Autogenerated from chart metadata using [helm-docs v1.14.2](https://github.com/n
 The chart passes the mode to the Router (`-gateway=standalone` or
 `-gateway=extproc`); `vllm-sr serve --target kubernetes --gateway ...` writes
 the same value.
+
+The primary Service rejects duplicate port and protocol pairs, including an
+overlap between `service.api.port` and a standalone listener or the ext_proc
+Service port. `service.api.targetPort` remains the Router container port and
+can differ from the Service port.
 
 **Listener TLS.** A standalone listener serves TLS when its `tls` names a
 certificate and key. Put them in a `kubernetes.io/tls` Secret and set
@@ -436,7 +472,7 @@ in front of the Service sets them, add `identity: {trust_headers: true}` to that
 listener in `config.listeners`, with `trusted_peers` set to the proxy's Pod or
 node CIDRs; memory, authz signals and per-user rate limits then see the user.
 
-**GPU platforms.** `vllm-sr serve --target kubernetes --platform amd|nvidia`
+**GPU platforms.** `vllm-sr serve --target kubernetes --platform rocm|cuda`
 sets `image.repository` to `vllm-sr-rocm` or `vllm-sr-cuda` and adds
 `amd.com/gpu: 1` or `nvidia.com/gpu: 1` to `resources.limits`. Set the same
 values yourself to run the built-in models on a GPU node. The Router runs as
@@ -481,8 +517,11 @@ ConfigMap through the Kubernetes API. A successful write returns HTTP 202 with
 `activation_status: persisted`; the existing `subPath` mount and active Router
 generation stay on the prior document until the Router deployment is rolled
 out. `/api/v1/config/hash` reads the saved ConfigMap and reports when activation
-becomes active. A second mutation on a stale Pod returns HTTP 409
-`CONFIG_ROLLOUT_REQUIRED`, preventing it from overwriting the saved change.
+becomes active. The Dashboard reads the saved ConfigMap through the same API,
+so its configuration pages, model health and topology follow a saved document
+within a few seconds, without a Dashboard restart. A second mutation on a
+stale Pod returns HTTP 409 `CONFIG_ROLLOUT_REQUIRED`, preventing it from
+overwriting the saved change.
 Kubernetes CR-managed configuration remains read-only through this API. Helm
 upgrades preserve the live `config.yaml` by default, including Dashboard and
 Router API edits. Chart values seed the first install. To intentionally replace

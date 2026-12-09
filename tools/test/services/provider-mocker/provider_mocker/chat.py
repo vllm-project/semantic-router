@@ -1,6 +1,5 @@
 """Native Chat Completions HTTP boundary and fixture selection."""
 
-import json
 import time
 from typing import Any
 
@@ -8,7 +7,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
-from . import ollama_fixture, openrouter_fixture, vllm_fixture, workflow_chat
+from . import (
+    held_stream,
+    ollama_fixture,
+    openrouter_fixture,
+    signed_tool_call_fixture,
+    vllm_fixture,
+    workflow_chat,
+)
 from .chat_request import ChatRequest, build_chat_content
 from .chat_wire import (
     build_chat_custom_tool_response,
@@ -41,40 +47,6 @@ CUSTOM_TOOL_KIND_STREAM_MARKERS = {
     "__mock_custom_kind_function_to_custom__": "function_to_custom",
     "__mock_custom_kind_valid_custom__": "valid_custom",
 }
-
-
-def is_hallucination_detection_request(req: ChatRequest) -> bool:
-    if not req.response_format or req.response_format.get("type") != "json_schema":
-        return False
-    schema = req.response_format.get("json_schema", {})
-    return schema.get("name") == "hallucination_detection"
-
-
-def extract_answer_under_review(req: ChatRequest) -> str:
-    for m in req.messages:
-        if (
-            m.role == "user"
-            and isinstance(m.content, str)
-            and "Answer to verify:\n" in m.content
-        ):
-            return m.content.split("Answer to verify:\n")[-1]
-    return ""
-
-
-def build_hallucination_detection_content(req: ChatRequest) -> str:
-    answer = extract_answer_under_review(req)
-    flagged_text = answer[:80] if answer else "mocked hallucination"
-    return json.dumps(
-        {
-            "hallucinated_spans": [
-                {
-                    "text": flagged_text,
-                    "category": "unsupported_addition",
-                    "subcategory": "claim",
-                }
-            ]
-        }
-    )
 
 
 _chat_control = workflow_chat.ChatControlHelpers(
@@ -118,6 +90,18 @@ async def chat_completions(request: Request):
     scenario_response = await respond_to_scenario(request, req, created_ts)
     if scenario_response is not None:
         return scenario_response
+    if chat_contains(req, signed_tool_call_fixture.MARKER):
+        if signed_tool_call_fixture.follow_up(
+            req
+        ) and not signed_tool_call_fixture.signatures_intact(req):
+            return signed_tool_call_fixture.missing_signature_response()
+        if req.stream:
+            return StreamingResponse(
+                signed_tool_call_fixture.streamed_reply(req, created_ts),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+            )
+        return signed_tool_call_fixture.buffered_reply(req, created_ts)
     if chat_contains(req, openrouter_fixture.MARKER) or chat_contains(
         req, openrouter_fixture.REASONING_MARKER
     ):
@@ -197,8 +181,6 @@ async def chat_completions(request: Request):
         if shadow_response is not None:
             return shadow_response
         content = f"Hello from {req.model}."
-    elif is_hallucination_detection_request(req):
-        content = build_hallucination_detection_content(req)
     else:
         content = build_chat_content(req)
     usage = build_chat_usage(req, content)
@@ -213,15 +195,18 @@ async def chat_completions(request: Request):
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
 
+    chunks = generate_chat_stream(
+        req,
+        response,
+        content,
+        usage,
+        created_ts,
+        complete=not chat_contains(req, "__mock_incomplete_stream__"),
+    )
+    if chat_contains(req, held_stream.MARKER):
+        chunks = held_stream.hold(request.headers.get(SESSION_HEADER, ""), chunks)
     return StreamingResponse(
-        generate_chat_stream(
-            req,
-            response,
-            content,
-            usage,
-            created_ts,
-            complete=not chat_contains(req, "__mock_incomplete_stream__"),
-        ),
+        chunks,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

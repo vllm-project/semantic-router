@@ -4,23 +4,20 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/config"
 	"github.com/vllm-project/semantic-router/dashboard/backend/handlers"
-	"github.com/vllm-project/semantic-router/dashboard/backend/mlpipeline"
 	"github.com/vllm-project/semantic-router/dashboard/backend/recipe"
-	"github.com/vllm-project/semantic-router/dashboard/backend/routercontract"
 	"github.com/vllm-project/semantic-router/dashboard/backend/setupmode"
-	"github.com/vllm-project/semantic-router/dashboard/backend/workflowstore"
 )
 
 type coreRouteOptions struct {
 	recipeStore              *recipe.Store
 	modelVerificationAuditor handlers.ModelVerificationAuditor
 	statusHandler            http.HandlerFunc
+	clientNetworks           handlers.ClientNetworkResolver
 }
 
 type configRouteOptions struct {
@@ -46,11 +43,11 @@ func registerCoreRoutes(mux routeRegistrar, cfg *config.Config, setupResolver *s
 		registerRouteFunc(mux, auth.ProtectedBoundedRoute("/api/dsl/"+operation, auth.PermConfigRead, auth.SensitivitySensitive, auth.ResourceOwnerConfig, 2<<20, http.MethodPost), handlers.DSLEditorHandler(operation))
 	}
 	registerStatusRoutes(mux, cfg, options.statusHandler, stackState(cfg, setupResolver), store)
-	registerTopologyRoutes(mux, cfg, store)
+	registerTopologyRoutes(mux, cfg, options.clientNetworks, store)
 	registerRecipeRoutes(mux, cfg, store)
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/instance", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet), handlers.InstanceHandler())
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/instance/models", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet), handlers.InstanceHandler())
-	for _, path := range []string{"/v1/systemone", "/v1/decisions"} {
+	for _, path := range []string{"/v1/systemone", "/v1/systemone/batch", "/v1/decisions", "/v1/systemone/rules"} {
 		registerRouteFunc(mux, auth.PublicRoute(path, http.MethodPost), handlers.PublicSystemOneHandler(cfg.RouterAPIURL, store))
 	}
 	registerRouteFunc(mux, auth.PublicRoute("/v1/systemone/models", http.MethodGet), handlers.PublicSystemOneHandler(cfg.RouterAPIURL, store))
@@ -142,6 +139,7 @@ func registerConfigRoutes(mux routeRegistrar, cfg *config.Config, routeOptions .
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/decision-model/tasks", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet), handlers.DecisionTaskCatalogHandler(cfg.AbsConfigPath, cfg.RouterAPIURL, store))
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/decision-model/capabilities", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet), decisionModel)
 	registerRouteFunc(mux, auth.ProtectedBoundedRoute("/api/decision-model/test", auth.PermEvalRun, auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 2<<20, http.MethodPost), decisionModel)
+	registerRouteFunc(mux, auth.ProtectedBoundedRoute("/api/vsr/rules/try", auth.PermConfigWrite, auth.SensitivitySensitive, auth.ResourceOwnerConfig, 1<<20, http.MethodPost), handlers.VSRRulesTryHandler(cfg.AbsConfigPath, cfg.RouterAPIURL, store))
 	nativeRoutes := auth.ProtectedRoute("/api/decision-model/routes", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet)
 	nativeRoutes.Policies = append(nativeRoutes.Policies, auth.ProtectedBoundedRoute("/api/decision-model/routes", auth.PermEvalRun, auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 2<<20, http.MethodPost).Policies...)
 	nativeRoutes = nativeRoutes.Describe(http.MethodGet, decisionRoutesOperation).Describe(http.MethodPost, decisionRouteRunOperation)
@@ -152,6 +150,7 @@ func registerConfigRoutes(mux routeRegistrar, cfg *config.Config, routeOptions .
 	registerRouteFunc(mux, auth.ProtectedBoundedRoute("/api/recipes/builtin/compose", auth.PermConfigWrite, auth.SensitivitySensitive, auth.ResourceOwnerConfig, 64<<10, http.MethodPost).Describe(http.MethodPost, composeBuiltinRecipeOperation), handlers.BuiltinRecipeComposeHandler(builtinRecipes, cfg.AbsConfigPath, runtimeConfigReadonly))
 	registerRouteFunc(mux, auth.ProtectedMutationRoute("/api/models/discover", auth.PermConfigWrite, "model.discover", auth.SensitivitySensitive, auth.ResourceOwnerConfig, 2<<20, http.MethodPost), handlers.ModelDiscoveryHandler(nil))
 	registerRouteFunc(mux, auth.ProtectedDelegatedAuditRoute("/api/models/verify", auth.PermEvalRun, "model.inference_verify", auth.SensitivitySensitive, auth.ResourceOwnerInference, 2<<20, http.MethodPost), handlers.ModelVerificationHandler(cfg.AbsConfigPath, options.modelVerificationAuditor))
+	registerRouteFunc(mux, auth.ProtectedRoute("/api/models/health", auth.PermConfigRead, auth.SensitivityOperational, auth.ResourceOwnerConfig, http.MethodGet).Describe(http.MethodGet, modelHealthOperation), handlers.ModelHealthHandler(cfg.AbsConfigPath))
 	for _, route := range []struct {
 		path    string
 		handler http.HandlerFunc
@@ -159,6 +158,7 @@ func registerConfigRoutes(mux routeRegistrar, cfg *config.Config, routeOptions .
 		{"/api/router/config/all", handlers.ConfigHandler(cfg.AbsConfigPath, runtimeConfigReadonly)},
 		{"/api/router/config/schema", handlers.ConfigSchemaHandler(cfg.RouterAPIURL, store)},
 		{"/api/router/config/yaml", handlers.ConfigYAMLHandler(cfg.AbsConfigPath, runtimeConfigReadonly)},
+		{"/api/router/config/catalog-prices", handlers.CatalogPricesHandler(cfg.AbsConfigPath)},
 		{"/api/router/config/versions", handlers.ConfigVersionsHandler(cfg.AbsConfigPath)},
 		{"/api/router/config/deployments", handlers.ConfigDeploymentsHandler()},
 		{"/api/router/config/deployments/", handlers.ConfigDeploymentDetailHandler()},
@@ -170,7 +170,7 @@ func registerConfigRoutes(mux routeRegistrar, cfg *config.Config, routeOptions .
 	registerRouteFunc(mux, auth.ProtectedBoundedRoute("/api/router/config/deploy/preview", auth.PermConfigDeploy, auth.SensitivitySensitive, auth.ResourceOwnerConfig, 16<<20, http.MethodPost), handlers.DeployPreviewHandler(cfg.AbsConfigPath, runtimeConfigReadonly))
 	registerRouteFunc(mux, auth.ProtectedMutationRoute("/api/router/config/deploy", auth.PermConfigDeploy, "config.deploy", auth.SensitivitySecret, auth.ResourceOwnerConfig, 16<<20, http.MethodPost), handlers.DeployHandler(cfg.AbsConfigPath, runtimeConfigReadonly, cfg.ConfigDir))
 	registerRouteFunc(mux, auth.ProtectedMutationRoute("/api/router/config/rollback", auth.PermConfigDeploy, "config.rollback", auth.SensitivitySecret, auth.ResourceOwnerConfig, 16<<20, http.MethodPost), handlers.RollbackHandler(cfg.AbsConfigPath, runtimeConfigReadonly, cfg.ConfigDir))
-	log.Printf("Config API endpoints registered: /api/models/catalog, /api/recipes/builtin, /api/recipes/builtin/compose, /api/models/discover, /api/models/verify, /api/router/config/all, /api/router/config/schema, /api/router/config/yaml, /api/router/config/update, /api/router/config/deploy, /api/router/config/deploy/preview, /api/router/config/rollback, /api/router/config/versions, /api/router/config/deployments, /api/router/config/active-projection")
+	log.Printf("Config API endpoints registered: /api/models/catalog, /api/recipes/builtin, /api/recipes/builtin/compose, /api/models/discover, /api/models/verify, /api/models/health, /api/router/config/all, /api/router/config/schema, /api/router/config/yaml, /api/router/config/catalog-prices, /api/router/config/update, /api/router/config/deploy, /api/router/config/deploy/preview, /api/router/config/rollback, /api/router/config/versions, /api/router/config/deployments, /api/router/config/active-projection")
 
 	registerRouteFunc(mux, auth.ProtectedRoute("/api/router/config/global", auth.PermConfigRead, auth.SensitivitySensitive, auth.ResourceOwnerConfig, http.MethodGet), handlers.RouterDefaultsHandler(cfg.AbsConfigPath))
 	registerRouteFunc(mux, auth.ProtectedMutationRoute("/api/router/config/global/update", auth.PermConfigWrite, "config.global.update", auth.SensitivitySecret, auth.ResourceOwnerConfig, 16<<20, http.MethodPost, http.MethodPut), handlers.UpdateRouterDefaultsHandler(cfg.AbsConfigPath, runtimeConfigReadonly, cfg.ConfigDir))
@@ -212,7 +212,7 @@ func resolveToolsDBPath(cfg *config.Config) string {
 	projectRoot := cfg.ConfigBaseDir
 	fallback := filepath.Join(projectRoot, defaultToolsDBPath)
 
-	toolSelection, err := routercontract.ReadToolSelection(cfg.AbsConfigPath)
+	toolSelection, err := handlers.ReadToolSelection(cfg.AbsConfigPath)
 	if err != nil {
 		log.Printf("Warning: failed to parse config for tools_db_path, use the default path %s: %v", fallback, err)
 		return fallback
@@ -234,7 +234,7 @@ func registerStatusRoutes(mux routeRegistrar, cfg *config.Config, statusHandler 
 	registerRouteFunc(mux, auth.PublicRoute("/api/status", http.MethodGet), statusHandler)
 	log.Printf("Status API endpoint registered: /api/status")
 
-	registerRouteFunc(mux, auth.ProtectedRoute("/api/logs", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet), handlers.LogsHandler(cfg.RouterAPIURL))
+	registerRouteFunc(mux, auth.ProtectedRoute("/api/logs", auth.PermLogsRead, auth.SensitivitySensitive, auth.ResourceOwnerObservability, http.MethodGet).Requiring(auth.PermRequestContentRead), handlers.LogsHandler(cfg.RouterAPIURL))
 	log.Printf("Logs API endpoint registered: /api/logs")
 }
 
@@ -242,59 +242,11 @@ func stackState(cfg *config.Config, setupResolver *setupmode.Resolver) handlers.
 	return handlers.StackState{ConfigPath: cfg.AbsConfigPath, Setup: setupResolver}
 }
 
-func registerTopologyRoutes(mux routeRegistrar, cfg *config.Config, credentialProvider ...*recipe.Store) {
+// registerTopologyRoutes registers the routing preview. It needs
+// routing.preview, not inference.run: a dry run calls no model, and the
+// handler refuses every other mode to a caller without inference.run.
+func registerTopologyRoutes(mux routeRegistrar, cfg *config.Config, networks handlers.ClientNetworkResolver, credentialProvider ...*recipe.Store) {
 	store := selectedRecipeStore(cfg, credentialProvider)
-	registerRouteFunc(mux, auth.ProtectedMutationRoute("/api/topology/test-query", auth.PermTopologyRead, "topology.test_query", auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 2<<20, http.MethodPost), handlers.TopologyTestQueryHandler(cfg.AbsConfigPath, cfg.RouterAPIURL, store))
+	registerRouteFunc(mux, auth.ProtectedMutationRoute("/api/topology/test-query", auth.PermTopologyRead, "topology.test_query", auth.SensitivitySensitive, auth.ResourceOwnerEvaluation, 2<<20, http.MethodPost).Requiring(auth.PermRoutingPreview), handlers.GuardRoutingPreview(networks, handlers.TopologyTestQueryHandler(cfg.AbsConfigPath, cfg.RouterAPIURL, store)))
 	log.Printf("Topology Test Query API endpoint registered: /api/topology/test-query (Router API: %s)", cfg.RouterAPIURL)
-}
-
-func registerMLPipelineRoutes(mux routeRegistrar, cfg *config.Config, wf *workflowstore.Store) {
-	if !cfg.MLPipelineEnabled {
-		log.Printf("ML Pipeline feature disabled")
-		return
-	}
-
-	trainingDir := resolveMLTrainingDir(cfg)
-	mlRunner, err := mlpipeline.NewRunner(mlpipeline.RunnerConfig{
-		DataDir:      cfg.MLPipelineDataDir,
-		TrainingDir:  trainingDir,
-		PythonPath:   cfg.PythonPath,
-		MLServiceURL: cfg.MLServiceURL,
-		Workflow:     wf,
-	})
-	if err != nil {
-		log.Fatalf("ML pipeline runner: %v", err)
-	}
-	if err := wf.RecoverInterruptedMLJobs("interrupted by dashboard restart"); err != nil {
-		log.Printf("ML pipeline: recover running jobs: %v", err)
-	}
-	mlHandler := handlers.NewMLPipelineHandler(mlRunner)
-
-	registerRouteFunc(mux, auth.ProtectedRoute("/api/ml-pipeline/jobs", auth.PermMlPipeline, auth.SensitivitySensitive, auth.ResourceOwnerML, http.MethodGet), mlHandler.ListJobsHandler())
-	registerRouteFunc(mux, auth.ProtectedRoute("/api/ml-pipeline/jobs/", auth.PermMlPipeline, auth.SensitivitySensitive, auth.ResourceOwnerML, http.MethodGet), mlHandler.GetJobHandler())
-	registerRouteFunc(mux, auth.ProtectedStreamingMutationRoute("/api/ml-pipeline/benchmark", auth.PermMlPipeline, "ml.benchmark", auth.SensitivitySensitive, auth.ResourceOwnerML, handlers.MLBenchmarkUploadMaxBytes, http.MethodPost), mlHandler.RunBenchmarkHandler())
-	registerRouteFunc(mux, auth.ProtectedStreamingMutationRoute("/api/ml-pipeline/train", auth.PermMlPipeline, "ml.train", auth.SensitivitySensitive, auth.ResourceOwnerML, handlers.MLTrainUploadMaxBytes, http.MethodPost), mlHandler.RunTrainHandler())
-	registerRouteFunc(mux, auth.ProtectedMutationRoute("/api/ml-pipeline/config", auth.PermMlPipeline, "ml.config", auth.SensitivitySensitive, auth.ResourceOwnerML, 4<<20, http.MethodPost), mlHandler.GenerateConfigHandler())
-	registerRouteFunc(mux, auth.ProtectedRoute("/api/ml-pipeline/download/", auth.PermMlPipeline, auth.SensitivitySecret, auth.ResourceOwnerML, http.MethodGet), mlHandler.DownloadOutputHandler())
-	registerRouteFunc(mux, auth.ProtectedRoute("/api/ml-pipeline/stream/", auth.PermMlPipeline, auth.SensitivitySensitive, auth.ResourceOwnerML, http.MethodGet), mlHandler.StreamProgressHandler())
-	log.Printf("ML Pipeline API endpoints registered: /api/ml-pipeline/*")
-
-	if trainingDir != "" {
-		log.Printf("ML Training scripts directory: %s", trainingDir)
-		return
-	}
-	log.Printf("Warning: ML training scripts directory not configured (set ML_TRAINING_DIR)")
-}
-
-func resolveMLTrainingDir(cfg *config.Config) string {
-	if cfg.MLTrainingDir != "" {
-		return cfg.MLTrainingDir
-	}
-
-	projectRoot := filepath.Dir(cfg.ConfigDir)
-	candidate := filepath.Join(projectRoot, "src", "training", "ml_model_selection")
-	if _, err := os.Stat(candidate); err == nil {
-		return candidate
-	}
-	return ""
 }

@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "2b7519a84aec96963b02a3534e82908beba33f76"
+  source_commit: "9562fd866077bf5f82142a31c03fddf0f63182cc"
   source_file: "docs/tutorials/algorithm/selection/multi-factor.md"
   outdated: false
 ---
@@ -15,17 +15,17 @@ translation:
 | 因素 | 来源 | 方向 |
 | --- | --- | --- |
 | 质量 | 版本化 Overall、能力或运维人员索引 | 越高越好 |
-| 延迟 | 所选百分位的 TTFT 或 TPOT 观测值 | 越低越好 |
+| 延迟 | 成功响应上观测到的 TTFT 或 TPOT，取所选百分位 | 越低越好 |
 | 成本 | 按本次请求 token 预算应用的输入/输出定价 | 越低越好 |
 | 负载 | 该 Router 进程中当前进行中的请求 | 越低越好 |
 
-质量按候选的确切推理 effort 解析。绝不会借用不同 effort 的分数。
+质量按候选的确切推理 effort 解析。绝不会借用不同 effort 的分数。覆盖率不属于目标；当最终目标值和智能分数都相同时，以更高的覆盖率作为确定性的平局决胜依据。
 
-设置 `latency_metric: ttft` 优先缩短首字等待时间，设置 `tpot` 优先提高开始生成后的输出速度。
-指定指标后，缺失的观测值保持未知，不会用另一种指标代替。只有当前剩余候选都具有观测值时，
-字典序选择才比较延迟；完全没有观测或只有部分观测时，会跳过延迟，继续比较下一个优先级。
-模型不会仅因为启动后先收到请求、先产生测量，就排除尚未测量的候选。
-省略此设置时保留原有的 TPOT 优先、缺失时使用 TTFT 的行为。
+设置 `latency_metric: ttft` 优先缩短首字等待时间，设置 `tpot` 优先提高开始生成后的输出速度。省略此设置时，保留原有的 TPOT 优先、缺失时使用 TTFT 的行为。
+
+- **不做替代。** 无论哪种设置，缺失的观测值都保持未知，不会用另一种指标代替。
+- **字典序需要完整覆盖。** 只有当前剩余的每个候选都有观测值时，它才比较延迟；否则跳过延迟，继续比较下一个优先级。
+- **先收到请求没有优势。** 因此，已测量的模型不会仅因为启动后先收到请求，就排除尚未测量的候选。
 
 ## 解决什么问题？
 
@@ -33,7 +33,7 @@ translation:
 
 ## 何时使用
 
-当决策至少有两个候选模型，并且必须优化质量/延迟/成本/负载权衡时，使用 `multi_factor`。当顺序本身就是策略时使用 `static`；当延迟是唯一选择信号时使用 `latency_aware`。
+当决策至少有两个候选模型，并且必须优化质量/延迟/成本/负载权衡时，使用 `multi_factor`。当顺序本身就是策略时使用 `static`；当延迟是唯一选择信号时，只按延迟为 `multi_factor` 加权，见[按延迟选择](./latency-aware)。
 
 ## 配置
 
@@ -72,7 +72,16 @@ algorithm:
 
 只有通过全部优先级筛选的候选才能参与后续自适应、会话防护和派发。这些步骤不能重新引入被先前质量或成本容差排除的模型。记录的分数仍可包含已排除模型，用于解释选择结果。
 
-Preview 通过 `selection_trace` 返回字典序选择过程，Insights 在 `route_diagnostics.selection_trace` 中保存同样的结构：实际执行到的阶段、测量覆盖率、可用值、跳过原因、淘汰原因及最终保留的候选。未知值保持缺失，真实零值保留为零。这些是 Router Learning 之前的基础选择证据，实际选中的模型单独报告。实时测量可能在 Preview 后变化，因此 trace 用于解释当时的选择，不保证之后仍选择同一模型。
+Preview 通过 `selection_trace` 返回字典序选择过程，Dashboard 的 **Requests** 页面所显示的请求记录在 `route_diagnostics.selection_trace` 中保存同样的结构：
+
+- 执行到和跳过的阶段，以及测量覆盖率和可用值；
+- 淘汰原因，以及最终保留的候选。
+
+未知值保持缺失，真实零值保留为零。trace 展示的是 Router Learning 之前基础选择器的候选；实际选中的模型单独报告。
+
+:::note
+实时测量可能在 Preview 之后变化，因此 trace 解释的是当时的观测，并不保证之后的路由。
+:::
 
 ```yaml
 algorithm:
@@ -130,12 +139,19 @@ quality:
 - `min_score` 是索引声明量表上的硬下限，并要求 `on_missing: exclude`。
 - `exclude` 会移除没有合格的精确 effort 证据的候选。
 - `disable_quality` 保留池，但一个缺失候选会禁用整次比较的质量。它从不为单个模型改权重。
+- 选择诊断会报告所选候选的智能分数和覆盖率，或将智能证据标记为不可用；缺失的证据不会显示为零。
 
 内置层级见 [Open Intelligence Index](../../../benchmarking/open-intelligence-index)，运维人员定义的证据见 [Custom evaluations](../../../benchmarking/custom-evaluations)。
 
 ## 成本与 SLO
 
-输入成本按请求的预路由 token 估计计算。输出成本在调用方提供时使用 `max_output_tokens`。如果两者都不知道，选择器回退到配置的每百万 token 费率。同一请求混合用于成本因素、`max_cost_per_1m` 和 `cheapest` 回退。
+| 成本部分 | 来源 |
+| --- | --- |
+| 输入 | 请求在路由前的 token 估计 |
+| 输出 | 后端收到的输出上限：有设置时，为应用决策的 `request_params` 之后调用方的 `max_tokens` 或 `max_completion_tokens` |
+| 两者都不知道 | 配置的每百万 token 费率 |
+
+同一请求组合同时用于成本因素、`max_cost_per_1m` 和 `cheapest` 回退。没有费率的候选对这三者都没有成本，但未设置 `pricing` 的 Model 可能带有目录中的[标价](../../../installation/catalog-backed-models#list-prices)，三者会像读取其他费率一样读取它。
 
 ```yaml
 multi_factor:
@@ -148,14 +164,90 @@ multi_factor:
   on_no_candidates: cheapest
 ```
 
-仅当对应观测可用时，才强制 SLO 上限。
-如果每个候选都被排除，`on_no_candidates` 选择 `cheapest`、`first` 或 `fail`。`fail` 是严格策略：Router 返回 HTTP 503，绝不会替换成第一个配置候选。Eval 干跑会对同一请求把选择报告为不可用。
+仅当对应观测可用时，才强制 SLO 上限。如果每个候选都被排除，`on_no_candidates` 选择：
+
+- `cheapest` 或 `first`；
+- `fail`，一种严格策略：Router 返回 HTTP 503，绝不会替换成第一个配置的候选。Eval 干跑会对同一请求把选择报告为不可用。
+
+## 缓存亲和性 {#cache-affinity}
+
+提供方的提示缓存属于某一个模型，所以在对话中途切换模型会重新计算整个上下文。在持续的对话中（后续轮次、携带的历史、`previous_response_id` 或 `prompt_cache_key`），加权目标会给为会话之前轮次提供服务的候选加上一个有界的奖励：
+
+- **平局决胜因素。** 它随缓存可复用的请求比例增长，但绝不会压过明显的质量、成本或 SLO 差异。
+- **字典序保持不变。** 奖励只在最后一个区间内生效。
+
+## 候选估计 {#candidate-estimates}
+
+`estimates` 针对 SLO 上限内的每个候选，询问决策模型它答对这个请求的可能性有多大、回答会有多长。设计见 [CONCUR 策略路由](../../../proposals/concur-strategy-routing)。
+
+- **`observe`**：只记录估计，选择结果、分数和目标阶段都不变。
+- **`apply`**（实验性）：目标用估计来选择。由于这些估计是决策模型自己给出、未经校准的回答，Router 会在加载时记录一条警告。
+
+```yaml
+multi_factor:
+  estimates:
+    mode: observe
+    # deployment: estimator   # 默认使用决策模型
+    # timeout_ms: 1000
+```
+
+决策模型对每个候选回答两个零样本预设：
+
+| 预设 | 类型 | 记录为 |
+| --- | --- | --- |
+| `candidate_success` | 是/否 | `success_probability`，即回答“是”的概率 |
+| `output_length` | 四个区间选一 | `expected_output_tokens`，每个区间的概率记录在 `output_length_probabilities` 中 |
+
+- **精确到候选。** 每个候选是一个独立状态，由模型、描述、adapter 和推理设置描述，因此同一模型的两个推理 effort 会分别估计。所有状态在一次调用中完成。
+- **预期输出 token。** 四个区间分别代表 128、640、2,560 和 8,192 个 token。每个值先截断到候选的输出容量（后端收到的输出上限、提供方渲染的预算和模型的 `max_output_tokens` 三者中的最小值），再按概率加权。输出上限是应用决策的 `request_params` 之后调用方的 `max_tokens` 或 `max_completion_tokens`，所以 `max_tokens_limit` 会限制它，实时选择和 Preview 都是如此。该容量记录为 `output_capacity`，离线评估可以据此为其他区间代表值重新计算预期 token 和成本。
+- **估计成本。** 请求的输入 token 加上预期输出 token，按模型配置的费率计算。没有费率的模型没有估计成本。
+- **未校准。** `success_probability` 是模型自己的回答，`calibrated` 保持为 `false`。
+
+`timeout_ms` 限制整次调用，所以带估计的决策最多会多等这么久。在 `observe` 模式下，估计在选择完成后才询问，因此不会改变选择所读的负载和延迟信号。在 `apply` 模式下，估计先询问，目标在回答到达后再读取这些信号。回答超时的候选记录为 `deadline_exceeded`，模型无法回答的候选记录为 `unavailable` 并附上原因。两者都不会让请求失败。
+
+估计保存在 `route_diagnostics.selection_trace.estimates` 中，并由 Preview 返回，与字典序目标的各阶段并列。加权或 utility 目标记录的 trace 只包含估计。回答估计的部署必须能回答是/否题和选择题。
+
+### 用估计来选择 {#choosing-with-the-estimates}
+
+在 `apply` 模式下，估计只替换目标比较的两个值，其他不变：
+
+| 因素 | 不用估计 | 应用估计后 |
+| --- | --- | --- |
+| 质量 | 目录索引分数 | `success_probability` |
+| 成本 | 按成本预测套用配置费率 | `estimated_cost` |
+| 延迟、负载 | 实时信号 | 实时信号 |
+
+- **资格不变**，下面的估计成本上限除外。SLO 上限、质量下限（`quality.min_score`）和 `quality.on_missing: exclude` 仍按目录索引决定哪些候选参与。
+- **目标的含义不变。** `weighted` 在池内对估计值做归一化，`lexicographic` 按优先级顺序比较它们。
+- **有两个设置只读估计**，没有 `estimates` 时会在加载时被拒绝：
+  - `objective.strategy: utility` 配合 `objective.value_per_success`；
+  - `slo.max_estimated_cost`。
+
+```yaml
+multi_factor:
+  objective:
+    strategy: utility
+    value_per_success: 0.01   # 一次正确回答的价值，以定价币种计
+  slo:
+    max_estimated_cost: 0.002
+  estimates:
+    mode: apply
+```
+
+**Utility** 选择 `value_per_success * success_probability - estimated_cost` 最高的候选，这是 CONCUR 在准确率和成本之间权衡的规则。它比较原始值，因此一个候选的 utility 与池中还有哪些候选无关。没有应用估计时，utility 目标像 `weighted` 一样按 `weights` 比较。缓存亲和性不作用于它。
+
+**估计成本上限**在目标运行前移除 `estimated_cost` 超过上限的候选。配合第一优先级为质量的字典序目标，它会在预算内选出最可能答对的候选。没有候选满足上限时按 `on_no_candidates` 处理：`cheapest` 选估计成本最低的候选，它仍可能超过上限，所以绝不能超出上限的决策应设置 `fail`。
+
+**回退。** 估计值和目录值绝不会在同一个池中混用。只要 SLO 上限内有任何候选缺少可用估计，或者在 utility 或上限场景下缺少估计成本（没有费率的模型），决策就完全按不用估计时的方式选择。此时估计成本上限不生效，`max_cost_per_1m` 仍然生效。
+
+trace 记录基础选择（`base_choice`）、用估计的选择（`estimate_choice`）、估计是否被应用（`applied`），以及未应用时的原因（`fallback_reason`：`estimate_unavailable` 或 `estimated_cost_unavailable`）。在 `observe` 模式下，`estimate_choice` 是目标本会选择的候选，基于与本次选择相同的实时信号，所以切换前可以比较两种模式。之后 Router Learning 和会话策略仍可能在合格候选中另作选择。
 
 ## 参数
 
 | 参数 | 默认值 | 含义 |
 | --- | --- | --- |
-| `objective.strategy` | `weighted` | `weighted` 或 `lexicographic` |
+| `objective.strategy` | `weighted` | `weighted`、`lexicographic` 或 `utility`（需要 `estimates`） |
+| `objective.value_per_success` | — | 仅用于 utility：一次正确回答的价值，以定价币种计 |
 | `objective.priorities[].factor` | — | `quality`、`latency`、`cost` 或 `load` |
 | `objective.priorities[].tolerance` | `0` | 相对最佳值的带，范围 0 到 1 |
 | `quality.index` | 目录默认值 | 版本化质量索引 |
@@ -166,6 +258,10 @@ multi_factor:
 | `latency_percentile` | `95` | 观测延迟百分位，范围 1 到 100 |
 | `latency_metric` | TPOT，其次 TTFT | 统一使用 `ttft` 或 `tpot` 比较候选 |
 | `on_no_candidates` | `cheapest` | `cheapest`、`first` 或 `fail` |
+| `slo.max_estimated_cost` | 关闭 | 应用估计时，请求估计成本的上限 |
+| `estimates.mode` | 关闭 | `observe` 记录候选估计；`apply`（实验性）用估计来选择 |
+| `estimates.deployment` | 决策模型 | 回答估计的部署 |
+| `estimates.timeout_ms` | `1000`，或 `systemone` 部署自己的值 | 估计调用的时限，最多 `60000` |
 
 延迟和负载观测是每个 Router 进程本地的。因此副本可能做出不同选择。需要集群级容量时，使用共享遥测或基础设施路由器。
 

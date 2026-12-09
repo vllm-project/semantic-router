@@ -1,18 +1,18 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "ee350c76c2d43e884fe8db7af1ba1aba539588c3"
+  source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
   source_file: "docs/tutorials/learning/protection.md"
   outdated: true
 ---
 
-# 防护
+# 防护 {#protection}
 
-## 概览
+## 概览 {#overview}
 
 防护在不把连续性做成语义路由的情况下，保持智能体对话稳定。每个请求仍先经过正常决策路由。自适应提出模型后，防护决定是保持当前模型、允许切换，还是执行有界救援切换。
 
-## 主要优势
+## 主要优势 {#key-advantages}
 
 - 在智能体对话或整段会话内保持模型选择稳定。
 - 保护前缀缓存、工具循环连续性和交接成本。
@@ -20,18 +20,18 @@ translation:
 - 在证据足够强时，仍允许确定性切换和有界救援。
 - 让敏感决策通过决策局部控制绕过防护。
 
-## 解决什么问题？
+## 解决什么问题？ {#what-problem-does-it-solve}
 
-智能体请求并非彼此独立。工具调用、提供商状态、前缀缓存和用户可见的连续性，可能让不必要的模型切换变得昂贵或令人困惑。防护为路由器提供有范围的稳定性守卫，而不把会话连续性变成语义决策规则。
+智能体请求并非彼此独立。工具调用、提供方状态、前缀缓存和用户可见的连续性，可能让不必要的模型切换变得昂贵或令人困惑。防护为路由器提供有范围的稳定性守卫，而不把会话连续性变成语义决策规则。
 
-## 何时使用
+## 何时使用 {#when-to-use}
 
 - 对话应继续使用同一模型，除非切换值得付出稳定性成本。
 - 整段会话应在多次用户发起的运行中保持稳定。
 - 工具循环或协议状态使随机探索不安全。
 - 较弱的受保护模型仍应能通过有界救援退出。
 
-## 配置
+## 配置 {#configuration}
 
 ```yaml
 global:
@@ -54,25 +54,170 @@ global:
           stability_weight: 1.0
 ```
 
-此配置独立启用防护，不启用在线模型选择自适应。若仅打开总开关而省略两个组件的开关，它们默认都会启用。
+这样可以独立于在线模型选择自适应来启用防护。否则，在总开关启用时，两个组件默认都会启用。
 
 ## 范围 {#scopes}
 
 | 范围 | 保护什么 | 什么可以重新路由 |
 | --- | --- | --- |
-| `conversation` | 共享同一 `x-conversation-id` 的轮次。 | 同一 `x-session-id` 中的新 `x-conversation-id`。 |
-| `session` | 共享同一 `x-session-id` 的轮次。 | 空闲超时，或带 `adaptations.mode: bypass` 的决策。 |
+| `conversation` | 共享同一个 `x-conversation-id` 的轮次；没有该请求头时，为同一个 Codex 线程（`thread-id`）的轮次，或同一 session 中对话开头相同的轮次。 | 同一 `x-session-id` 中新的 `x-conversation-id` 或新的对话，或显式释放。 |
+| `session` | 共享同一个 `x-session-id` 的轮次。 | 空闲超时、带 `adaptations.mode: bypass` 的决策，或显式释放。 |
 
-当每次智能体运行应独立路由时，使用 `conversation`。当一次会话级模型选择应在多次用户发起的运行中保持稳定时，使用 `session`。在 `conversation` 范围内，决策变化会重置最少轮次和连续性成本偏好。在 `session` 范围内，仅改变决策或对话不会释放仍合格的当前模型；空闲超时、绕过防护、候选排除或满足条件的救援可以释放它。任何范围都不能在合格候选集之外保留先前模型。
+- **使用 `conversation`**：每次 agent 运行都应单独路由。决策变化会重置最少轮次和连续性成本的偏好。
+- **使用 `session`**：一个模型选择应在多次用户发起的运行中保持不变。仅仅是决策或对话发生变化，不会释放一个仍合格的当前模型；空闲超时、绕过、候选被排除、符合条件的救援或显式释放才可以。
+- **两种范围**都不能把之前的模型保留在已准入的候选集合之外。
 
-若配置的身份请求头缺失，防护会失败开放并记录诊断，而不是让请求失败。
+如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，只有当请求携带完整的对话、带有 `store: false` 且没有 `previous_response_id` 时（Codex 就是这样发送的），才会以这两种方式之一为请求命名；延续存储状态的请求需要对话请求头。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
+
+### 委派子代理的 Agent {#agents-that-delegate-to-subagents}
+
+Claude Code 这样的 harness 会为一次运行及其子代理发送同一个 session ID。防护读取每个请求所属的 agent，并把每个 agent 保持在它自己的模型上：子代理按与会话相同的规则，保持在为它的第一个请求所选的模型上，而父代理保持自己的模型。Claude Code、Codex CLI 和 OpenCode 无需为此配置任何身份请求头：
+
+```yaml
+protection:
+  enabled: true
+  scope: session
+```
+
+- **Claude Code** 在每个请求上发送 `x-claude-code-session-id`，只在子代理的请求上发送 `x-claude-code-agent-id`，因此主代理保留自己的会话键，每个子代理获得各自的键。
+- **Codex CLI** 在每个请求上都发送 `session-id` 和 `thread-id`。根线程在两者中都发送自己的 ID，Codex 在它上面启动的子代理或评审子线程保留根线程的 `session-id`，并发送自己的 `thread-id`。因此根线程就是主代理，保留自己的会话键，即使请求固定了另一个会话也是如此，而每个子线程获得各自的键。
+- **两个 Codex ID 都保持不变**，无论是工具续接，还是 `codex exec resume` 之后的轮次，因此防护在整个会话中把根线程和每个子线程保持在各自的模型上。`codex exec review` 会启动新的会话，因此它的评审子线程无论如何都会获得自己的键。
+- **Codex 的旁路调用**，即它的上下文压缩（最后一条用户消息是其检查点提示词、且不带工具的调用）和标题线程，会以自己类别的键保持，与 Claude Code 的旁路请求相同，因此它们永远不会设置或移动其所服务线程的模型。
+- **Claude Code 的旁路请求**，例如会话标题和上下文压缩，携带它们所服务的 agent 的 session ID。设置 `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` 时，Claude Code 还会发送 `x-claude-code-request-class`，类别不是 `main`、`subagent` 或 `workflow` 的请求，会在其 agent 的键旁边、以自己类别的键保持。每个类别保持其第一个请求获得的模型；旁路请求绝不会设置或移动其 agent 的模型，也不会替换其缓存回执，即使标题请求是会话的第一次调用也是如此。可以用 `agent` 信号的 `request_classes` 路由它们。
+- **OpenCode** 在每个请求上用 `x-session-id` 发送其会话。子代理运行在自己的子会话中，并在 `x-parent-session-id` 中发送派生它的会话。除非请求在 `x-vsr-session-id` 中固定了会话，子代理会以自己的子会话 ID 作为该会话的一个 agent 来生成键，而主代理保留会话键。
+
+[会话识别](../../api/session-identification#choose-the-identity-you-need)列出了默认读取的请求头。`identity.headers` 会替换它们：指定 `agent` 后只按该请求头区分 agent；如果指定的 `agent` 请求头是你的 harness 不发送的，每个子代理都会保持在其父代理获得的模型上，即使某个决策把子代理的请求路由到别处。
+
+这些请求头已在 Codex CLI 0.167.0 和 0.166.0、Claude Code 2.1.325 以及 OpenCode 1.18.10 上验证，配置方式见[协议兼容性指南](../../installation/protocol-compatibility)。
+
+要按子代理的类型选择其模型和推理强度，例如让探索类子代理使用小模型、低推理强度，让评审使用强模型、高推理强度，请基于 [`agent`](../signal/heuristic/agent) 信号路由。它读取同样的 agent 身份，因此防护随后会把每个子代理保持在其第一个请求获得的模型上。
+
+### 显式释放 {#explicit-release}
+
+知道任务已进入新阶段的 harness，可以在不开启新会话的情况下请求一次新的决策。它在一个请求上发送释放请求头；防护释放该请求的键上的保持，再次运行配方，并保持配方选出的模型。
+
+- **仍是一次运行。** session ID 不变，因此 Replay 和按运行的报告仍记为一次运行。
+- **是新的决策，而不是新的模型。** 配方可以再次选出同一个模型。
+
+```yaml
+protection:
+  release:
+    enabled: true                        # default
+    header: x-vsr-protection-release     # default
+    min_user_turns_between: 2            # default; 0 removes the limit
+```
+
+只有 `true` 或 `1`（不区分大小写）表示请求释放；Router 会忽略其他值，例如 `false` 或 `0`。释放只作用于该请求的防护键：配置了 `agent` 请求头时，释放一个子代理不会影响主代理和其他子代理的保持。
+
+无论该请求头的值是什么、是否启用释放，Router 都会在请求到达后端之前删除它。因此，加载配置时只接受 `x-` 开头的请求头名，并拒绝：
+
+- 身份请求头，包括 `global.services.authz.identity` 下的 `user_id_header` 和 `user_groups_header`；
+- 凭据请求头，例如 `x-api-key` 或 `x-goog-api-key`；
+- 网关请求头：`x-envoy-*`、`x-authz-*`、`x-forwarded-*`、`x-request-id`；
+- 其他 `x-vsr-` 控制请求头。
+
+只有同时满足以下条件，释放才会被接受：
+
+| 条件 | 否则 |
+| --- | --- |
+| 该键已经保持了一个模型。新的会话或 agent 会获得正常的首次决策。 | — |
+| 请求处于可迁移的轮次边界，没有进行中的工具循环，也没有不可迁移的上下文。 | `release_not_at_turn_boundary` |
+| 该键上一次被接受的释放与本次之间，至少相隔 `min_user_turns_between` 个用户轮次。 | `release_interval` |
+| `release.enabled` 不是 `false`。 | `release_disabled` |
+| 防护对该请求以 `apply` 模式运行。 | `protection_bypassed`（带 `adaptations.mode: bypass` 的决策）、`protection_disabled`、`missing_identity`，或 `release_observe_only`（`protection.mode: observe`） |
+
+在默认的 `min_user_turns_between: 2` 下，第 3 轮的释放允许下一次释放在第 6 轮，`0` 则取消该限制。用户轮次是工具循环之外的请求；工具跳转不计入。
+
+释放的效果：
+
+- **被拒绝：** 当前的保持不变，间隔不会被消耗。原因作为 `protocol` 成员出现在 `x-vsr-warnings` 中，位于所有翻译警告之后，且不计入 `llm_translation_lossy_total`。由于它排在最后，当该请求头在 4 KB 上限处被截断时，它会先于任何翻译警告被省略，并计入 `truncated;count=N`。防护评估了该请求时，Replay 会记录原因。
+- **被接受：** 跳过“保持模型”的捷径和救援。硬性的候选资格仍然适用，Replay 记录 `release_switch`，以及之前和选中的模型。
+- **被接受但选中同一模型：** 当配方再次选出被保持的模型时，间隔仍会被消耗，Replay 记录 `hold_current`，原因为 `release_kept_current`。
+- **启用了进度门控时：** 它的证据、冷却和振荡规则不会抑制释放；间隔取代了它们，门控追踪记录 `bypassed_by_release`。
+- **在 `protection.mode: observe` 下：** 路由不变，释放被记录为未接受，且不消耗间隔。
+
+:::warning
+不要把释放请求头放进 Claude Code 的 `ANTHROPIC_CUSTOM_HEADERS`。该设置在启动时固定，并在每个请求上发送，于是每个请求都会请求释放。防护随后每隔 `min_user_turns_between + 1` 个用户轮次就重新决策一次，这实际上关闭了保持。
+:::
+
+### 在工具轮次保持决策 {#hold-the-decision-on-tool-turns}
+
+智能体用一串工具调用来完成一条用户指令，每个工具结果都会作为一个新请求返回。没有保持时，这些请求都会再次运行配方的信号：每个工具轮次都会就同一条指令询问决策模型，而一旦回答发生变化，循环就会在任务中途转到另一个决策。
+
+```yaml
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true   # 默认 false
+```
+
+开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
+
+- **不调用决策模型。** 该轮次的请求阶段信号和决策的算法都不会运行。决策的插件、模型的回退和响应阶段守卫照常运行。
+- **新的指令就是新的决策。** 用户消息为新的请求照常评估，其决策可以与上一个不同。
+- **可追踪。** Replay 和 `x-vsr-trace` 记录 `action=hold_decision`，原因为 `tool_loop_continuation`，路由的选择方法为 `hold_decision`。
+
+只有满足以下全部条件时，工具轮次才会被保持；其他情况照常评估：
+
+| 条件 | 目的 |
+| --- | --- |
+| 该键保持着来自同一用户轮次、为同一已认证用户做出的决策 | 一个轮次只复用它自己指令的决策，绝不复用其他键、其他轮次或其他用户的决策 |
+| 该决策仍在配方中，列出了被保持的模型，并在 `apply` 或 `bypass` 模式下选择模型 | 配置变更、路由动作或执行器算法会被重新评估 |
+| 被保持的模型能够服务该请求：其上下文窗口、能力以及配方的候选要求 | 超出模型能力的循环会被重新评估，并可转到适合它的决策 |
+| 配方决策使用的请求阶段规则都不读取工具结果（`input.tool_results`） | 针对工具输出的守卫会在每个工具轮次继续检查 |
+
+被保持轮次的信号不会运行，因此其匹配信号的请求头和 Replay 的信号字段为空；其回答也不会写入响应缓存，因为响应缓存的 PII 检查没有运行。配方的 `authz` 绑定仍会运行。
+
+### 智能体会话路由 {#agent-session-routing}
+
+对于智能体 harness，以下两个选项让每条用户指令只做一次路由决策：
+
+- `hold_decision_on_tool_turns: true` 让每条指令只询问一次决策模型，并在该指令的整个工具循环中保持模型。
+- 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention#move-along-a-ladder)，会在任一范围下从对话持有的模型出发路由：续接（“continue”、“looks good”）用 `keep`，用户否定回答时用 `up`，快速提问用 `down`。
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      turn_relation:
+        - name: continues
+          labels: [continue]
+      user_feedbacks:
+        - name: rejects
+          labels: [WRONG_ANSWER, WANT_DIFFERENT]
+    decisions:
+      - name: escalate
+        priority: 300
+        rules: {type: user_feedback, name: rejects}
+        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        retention: {move: up}
+      - name: keep
+        priority: 200
+        rules: {type: turn_relation, name: continues}
+        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        retention: {move: keep}
+      - name: default
+        priority: 100
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: general-model}]
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true
+```
 
 ## 守卫 {#guards}
 
 防护有两个守卫点：
 
-- **preflight** 在工具/协议/例行延续步骤中抑制随机采样。
-- **switch guard** 使用缓存、交接、工具循环、会话和切换历史成本，接受或拒绝自适应提议的模型。
+- **preflight** 在工具、协议或常规续接步骤中抑制随机采样。
+- **switch guard** 使用缓存、交接、工具循环、会话和切换历史成本，接受或拒绝自适应提出的模型。
 
 切换规则是：
 
@@ -80,29 +225,225 @@ global:
 switch if proposal_gain >= switch_margin + stability_weight * switch_cost
 ```
 
-后端重复失败，或关联 Replay 的结果表明当前模型能力不足时，防护还可以允许确定性的 `rescue_switch`。防护身份齐备时，即使自适应关闭，后端 `429` 和 `5xx` 响应也会提供失败观测；这不会启用自适应模型选择或质量更新。纠错或重试提示本身不算归属于模型的结果证据，但它的信号可能改变匹配的决策。救援需要另一个合格的提议模型以及足够证据，并不等于立即后端故障转移。
+当上一个响应的缓存计数和两个模型的缓存价格都已知时，`switch_cost` 中的缓存部分改为按金额计价；见[缓存经济性](#cache-economics)。
 
-救援仅能在上下文可移植的轮次边界选择合格模型，不能覆盖活动工具循环或不可移植上下文的锁定。不存在这些硬边界时，最少轮次和会话连续性偏好可让位于救援。自适应与防护也保留决策选择器施加的候选限制，包括词典序容差范围。
+当反复出现的后端失败或与回放关联的结果表明当前模型能力不足时，防护还可以允许确定性的 `rescue_switch`：
 
-防护处于 `apply` 模式且所配置的身份齐备时，若硬锁定的原模型不在合格候选池内，请求返回 `503`，不会转移所有权或强行使用该模型。Router 自有 Responses 历史展开为完整无状态请求后，上下文可移植；保留的 `previous_response_id` 本身不构成锁定，但活动工具循环仍会锁定。未知响应 ID 在读取历史时失败，不进入模型选择。
+- **失败证据。** 存在防护身份时，后端的 `429` 和 `5xx` 响应会提供失败观测，即使自适应被关闭。这不会启用自适应模型选择或质量更新。
+- **不是结果。** 仅有纠正或重试提示并不是归属于模型的结果，不过它的信号可以改变匹配的决策。
+- **不是故障转移。** 救援需要另一个合格的提议和足够的证据；它不是即时的后端故障转移。
+- **回退之后。** 当决策的[回退](../../installation/model-configuration#fall-back-to-another-model)候选代替失败的模型作答时，该键转给这个候选，因此下一个请求会保持在实际作答、并持有其缓存的模型上，而不会再次发往失败的模型。
+
+救援的边界：
+
+- 救援仅限于可迁移轮次边界上的合格模型。它不能越过进行中的工具循环锁或不可迁移上下文锁。
+- 没有这些硬性锁时，最少轮次和会话连续性的偏好可以让位于救援。
+- 自适应和防护会保留决策选择器施加的候选限制，包括字典序区间。
+
+所有权锁（防护处于 `apply` 模式且存在所配置的身份时）：
+
+- **超出模型池：** 如果硬性锁的之前模型不在已准入的模型池中，返回 `503`，而不是转移所有权或强制使用该模型。
+- **Responses 历史**在 Router 把它展开为完整的无状态请求后就变为可迁移；仅保留的 `previous_response_id` 不会产生锁。未知的 response ID 会在历史查找时失败，早于选择。
+- **进行中的工具循环**在对话仍停留在准入该循环的决策上时会加锁。当分类转到另一个决策时，锁会释放，新决策从自己的候选中路由，追踪记录为 `decision_drift`。启用 [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns) 时，工具轮次不会再次分类，因此其决策不会变化。
+- **不透明的提供方状态**始终绑定在创建它的模型上。
+
+## 缓存经济性 {#cache-economics}
+
+提示词缓存属于写入它的模型。当防护要把对话或 agent 转到另一个模型时，它会根据该防护键上最近一个响应的用量，把这次切换与将要丢弃的缓存进行比价：
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        tuning:
+          cache_economics:
+            enabled: true                # 默认
+            cache_ttl_seconds: 300       # 默认
+            default_remaining_turns: 3   # 默认
+```
+
+| 数值 | 含义 |
+| --- | --- |
+| prefix | 上一个响应的缓存读取加缓存写入：下一个请求在当前模型上将读取的内容。 |
+| current turn cost | 按当前模型的费率为上一个响应计价，其缓存 token 按缓存读取费率计价。 |
+| proposed turn cost | 按提议模型的费率为同一个响应计价，假定其缓存已持有该前缀。 |
+| rewrite cost | prefix ×（提议模型的缓存写入费率 − 提议模型的缓存读取费率）：提议模型的第一个请求要写入前缀，而不是读取它。上一个响应写入的是 1 小时缓存条目时，使用 1 小时写入费率。 |
+| saving | （current turn cost − proposed turn cost）× 剩余轮次。 |
+
+剩余轮次取自防护在适用时已读取的剩余轮次先验，否则取 `default_remaining_turns`。
+
+满足以下任一条件时，切换照常进行：
+
+- 节省覆盖了重写成本（`switch_pays`）；
+- 提议模型每轮的成本并不更低，说明路由选择它是为了质量而不是价格（`proposal_not_cheaper`）；成本仍会被记录；
+- 上一个响应早于缓存存活时间（`cache_expired`）；
+- 没有任何缓存（`no_warm_cache`）。
+
+否则防护保持当前模型（`switch_does_not_pay`）。例如，某模型的价格为每百万 token 输入 3 美元、缓存读取 0.30 美元、缓存写入 3.75 美元、输出 15 美元，其上缓存了 19,000 个 token；一个有 1,000 个未缓存输入 token 和 500 个输出 token 的上一个响应成本为 0.01965 美元：
+
+- 价格为其三分之一的模型，同一轮成本为 0.00655 美元，3 轮可节省 0.0393 美元，重写前缀需要 0.02185 美元：切换照常进行。
+- 价格为其 90% 的模型，3 轮节省 0.0059 美元，但重写前缀需要 0.0590 美元：保持当前模型。
+
+缓存存活时间：
+
+- **`cache_ttl_seconds`** 从上一个响应开始计算，因为提供方每次读取条目时都会刷新它。写入了 1 小时条目的响应会把存活时间延长到 3600 秒。
+- **与你的提供方保持一致。** Anthropic 默认在条目最后一次使用后保留 5 分钟，按请求可保留 1 小时（[prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)）；OpenAI 在空闲时保留 5 到 10 分钟、最长一小时，启用扩展保留时最长 24 小时（[prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)）。
+
+当回执决定一次切换时，switch guard 估算的前缀缓存惩罚和收益不再参与这次切换；停留偏好、交接、切换余量、切换历史和工具循环项仍然适用。缺少某个值时，switch guard 照旧决定，回放会记录原因：
+
+| 原因 | 缺少的值 |
+| --- | --- |
+| `no_receipt` | 该键上还没有记录任何响应。 |
+| `receipt_other_model` | 上一个响应来自另一个模型。 |
+| `cache_not_reported` | 后端没有报告缓存读取或写入。 |
+| `no_cache_price` | 某个模型没有 `pricing`，或者 `cached_input_per_1m` 和 `cache_write_per_1m` 都没有。 |
+| `currency_mismatch` | 两个模型以不同的币种计价。 |
+
+经济性不适用于被接受的释放、救援切换或硬性锁。在 `scope: session` 下，会话、每个子代理和每个旁路请求都会在 switch guard 运行之前保持在当前模型上，如[委派子代理的 Agent](#agents-that-delegate-to-subagents) 所述，因此经济性在空闲超时释放保持之后才适用。在 `scope: conversation` 下，每一次提议的切换都会被计价，包括子代理的切换。长上下文的价格档位不在模型之内。
+
+回放在 `session_policy.cache_economics` 中记录提议的切换，并在 `session_policy.candidate_traces.<model>.cache_economics` 中记录每个被计价的候选：
+
+```json
+{
+  "decision": "hold",
+  "reason": "switch_does_not_pay",
+  "current_model": "premium",
+  "proposed_model": "near",
+  "currency": "USD",
+  "cached_prefix_tokens": 19000,
+  "cache_age_seconds": 60,
+  "cache_ttl_seconds": 300,
+  "remaining_turns": 3,
+  "remaining_turns_source": "default",
+  "current_turn_cost": 0.01965,
+  "proposed_turn_cost": 0.017685,
+  "rewrite_cost": 0.058995,
+  "saving": 0.005895
+}
+```
+
+`decision` 为 `hold`、`switch` 或 `fallback`。被回执拒绝的切换在 `x-vsr-trace` 的 `learning` 成员中显示 `reason=cache_switch_does_not_pay`，因价格被允许的切换显示 `reason=cache_switch_pays`。
+
+## 进度门控 {#progress-gate}
+
+进度门控在接受防护或救援提出的模型切换之前，评估最近的结果。它不选择模型，不调用模型或工具，也不替代请求的授权和路由策略。
+
+### 配置 {#configuration-1}
+
+```yaml
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        scope: conversation
+        identity:
+          headers: {session: x-session-id, conversation: x-conversation-id}
+        tuning:
+          progress_gate:
+            enabled: true
+            mode: observe
+            calibration_id: ""
+            window_size: 8
+            window_ttl_seconds: 900
+            min_window_outcomes: 3
+            min_consecutive_regressions: 2
+            min_consecutive_recoveries: 2
+            cooldown_seconds: 120
+            max_switches_per_window: 2
+```
+
+- **默认关闭。** 省略该节或 `enabled` 时，门控处于关闭状态。
+- **模式。** `enabled` 和 `mode` 相互独立：`observe` 只记录软性的证据决定而不应用，`enforce` 会应用它们。两者都不会放宽硬性约束，外层防护的 `apply`/`observe`/`bypass` 模式也保持独立。
+
+`calibration_id` 以 `name@version` 的形式指明提供阈值的外部配置档：
+
+- 启用 `enforce` 时必须设置；在 `observe` 下为空值，表示使用未校准的默认值。
+- `team/session-policy@2026-09` 是一个标识，而不是校准结果：Router 既不训练校准器，也不检查该配置档的质量。
+- 不要把合成的 E2E 测试夹具标识用作生产校准。
+
+窗口与校验：
+
+- `window_size` 接受 1–256 个样本，`window_ttl_seconds` 接受 1–86400 秒。
+- 阈值之间的关系在省略的字段取得默认值之后校验：把窗口减少到两个样本，也意味着要调低默认的 `min_window_outcomes: 3`。
+- 证据 TTL 与会话空闲过期以及共享存储的保留 TTL 相互独立。之后调大窗口也无法恢复已经过期的历史。
+
+### 证据与决定 {#evidence-and-decisions}
+
+每种结果的含义：
+
+| 结果 | 来源 |
+| --- | --- |
+| `progress` | 响应采集中的正输出：一个传输层面的近似信号，而不是回答正确的证明。经过认证的归属结果接入也可以设置它。 |
+| `no_progress` | 明确报告的零输出。 |
+| `missing` | 用量不可用。 |
+| `regression` | 经过认证的归属结果接入。 |
+| `tool_error` | 一个类型化的事实；响应路径不会根据工具消息是否存在来猜测工具是否成功。 |
+
+已知的提供方失败保持不可归因，即使之后的判定是 `failed`。
+
+事实如何组合：
+
+- **有界**：按数量和事件时间限定。重复的请求/模型样本会合并；不同的模型和未知的请求身份不会合并。
+- **归属。** 接入拥有质量判定，采集拥有测得的用量，已知基础设施失败的来源优先于两者。
+- **未知保持未知。** 缺失的置信度、成本或延迟绝不会被编造成零。
+- **趋势。** 成本趋势使用配置的定价，延迟趋势使用观测到的首 token 时间。它们供回放查看，而不会被用作隐藏的选择分数。
+
+| 原因 | 条件 |
+| --- | --- |
+| `hard_constraint_conflict` | 进行中的工具循环或不可迁移的上下文 |
+| `cold_start` | 没有可观测的证据，包括整个窗口都已过期 |
+| `insufficient_evidence` | 可归因的样本太少，或未满足连续次数/趋势阈值 |
+| `cooldown` | 距上一次记录的模型变更的时间低于配置的间隔 |
+| `oscillation_guard` | 按时效限定的窗口中已包含配置的最大切换次数 |
+
+连续次数：
+
+- **升级**需要连续的同类负面结果和非正的进度趋势；**降级**需要连续的恢复。
+- **方向**由同一个质量指标和候选的确切推理强度决定。缺失或不可比较的质量证据会走保守的升级路径。
+- **空缺。** 缺失和不可归因的结果既不会延长也不会打断连续次数，也不计入可归因的覆盖率。
+
+### 硬性约束与 Replay {#hard-constraints-and-replay}
+
+在应用提议或恢复当前模型之前，集成会重新检查：
+
+- 现有的候选边界和配置的后端；
+- 上下文上限和协议能力；
+- 可迁移性锁；
+- 所选算法的硬性 SLO 和质量过滤条件。
+
+门控不能引入被策略排除的候选。如果当前模型已不再合格，软性抑制也无法恢复它；当没有合格的结果时，请求通过现有的选择错误路径失败关闭。
+
+Replay 的 `session_policy.switch_gate` 记录：
+
+- 证据版本、`calibration_id`、证据指标及其可用性；
+- 决定和原因、切换方向、候选名称和切换历史；
+- 实际发生了什么：`enforced` 描述门控模式，而 `applied`、`application_reason` 和 `final_model` 描述结果。硬性锁在两种模式下都可能生效。
+
+被拒绝的救援保存在 `rescue_switch_gate` 中，与最终的主路径决定并列。没有发生切换时，不会编造门控判定。
+
+维护中的 `progress-gate` E2E 配置档通过 HTTP 覆盖请求采集、经过认证的幂等反馈、抑制、允许的切换、冷却、振荡和 Replay。它的专用部署不改变 `router-replay` 的测试。
 
 ## 决策边界 {#decision-boundaries}
 
-大多数决策不需要局部配置。硬策略边界使用 `bypass`：
+大多数决策不需要局部配置。对硬性的策略边界使用 `bypass`：
 
 ```yaml
-routing:
-  decisions:
-    - name: local_privacy_policy
-      description: Keep privacy-sensitive traffic on the local model.
-      priority: 200
-      modelRefs:
-        - model: local-private-model
-      adaptations:
-        mode: bypass
+recipes:
+  - name: default
+    decisions:
+      - name: local_privacy_policy
+        description: Keep privacy-sensitive traffic on the local model.
+        priority: 200
+        modelRefs:
+          - model: local-private-model
+        adaptations:
+          mode: bypass
 ```
 
-使用 `observe` 收集诊断而不更改最终模型：
+使用 `observe` 收集诊断信息，而不改变最终的模型：
 
 ```yaml
 adaptations:
@@ -113,12 +454,21 @@ adaptations:
 ## 诊断 {#diagnostics}
 
 ```http
-x-vsr-learning-methods: protection
-x-vsr-learning-actions: protection=hold_current
-x-vsr-learning-scopes: protection=conversation
-x-vsr-learning-reasons: protection=cache_cost_high
+x-vsr-trace: session_phase=user_turn, learning=(protection;action=hold_current;scope=conversation;reason=cache_cost_high)
 ```
 
-客户端 UI 应将原始 action 翻译成面向用户的文本。例如，`hold_current` 可显示为“保持运行模型”，`allow_switch` 为“允许切换”，`rescue_switch` 为“救援切换”，`bypass` 为“已绕过学习”。
+客户端界面应把原始动作转换为面向用户的文字：
 
-路由回放存储完整防护 trace：身份来源和哈希、受保护模型、基础模型、提案模型、最终模型、切换成本、缓存证据、工具循环状态、模式、范围、action 和原因。
+| 动作 | 显示为 |
+| --- | --- |
+| `hold_current` | “保持运行模型” |
+| `hold_decision` | “保持该指令的路由” |
+| `move_up` | “上移一级” |
+| `move_down` | “下移一级” |
+| `allow_switch` | “允许切换” |
+| `rescue_switch` | “救援切换” |
+| `bypass` | “已绕过学习” |
+
+保留设置为保持当前模型的决策会记录 `hold_current`，原因为 `retention_keep_current_model`。保留设置为移动的决策会记录 `move_up` 或 `move_down`，梯级不变时记录 `hold_current`，原因为 `retention_move`。
+
+Router Replay 存储完整的防护追踪：身份来源和哈希、受保护的模型、基础模型、提议的模型、最终模型、切换成本、缓存证据、工具循环状态、模式、范围、动作和原因。

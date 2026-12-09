@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -75,7 +76,7 @@ func NewValkeyStore(options ValkeyStoreOptions) (*ValkeyStore, error) {
 	}
 
 	cfg := options.Config
-	if cfg.EmbeddingModel == "" {
+	if reflect.ValueOf(cfg).IsZero() {
 		cfg = DefaultMemoryConfig()
 	}
 
@@ -83,7 +84,7 @@ func NewValkeyStore(options ValkeyStoreOptions) (*ValkeyStore, error) {
 	if options.EmbeddingConfig != nil {
 		embeddingCfg = *options.EmbeddingConfig
 	} else {
-		embeddingCfg = EmbeddingConfig{Model: EmbeddingModelMMBERT}
+		embeddingCfg = defaultEmbeddingConfig()
 	}
 
 	vc := options.ValkeyConfig
@@ -135,8 +136,8 @@ func NewValkeyStore(options ValkeyStoreOptions) (*ValkeyStore, error) {
 		return nil, err
 	}
 
-	logging.Infof("ValkeyStore: initialized with index='%s', prefix='%s', embedding_model='%s', dimension=%d",
-		store.indexName, store.collectionPrefix, store.embeddingConfig.Model, store.dimension)
+	logging.Infof("ValkeyStore: initialized with index='%s', prefix='%s', embedding='%s', dimension=%d",
+		store.indexName, store.collectionPrefix, store.embeddingConfig.Deployment, store.dimension)
 
 	return store, nil
 }
@@ -421,10 +422,7 @@ func (v *ValkeyStore) Retrieve(ctx context.Context, opts RetrieveOptions) ([]*Re
 		limit = v.config.DefaultRetrievalLimit
 	}
 
-	threshold := opts.Threshold
-	if threshold <= 0 {
-		threshold = v.config.DefaultSimilarityThreshold
-	}
+	threshold := opts.minSimilarity(v.config.DefaultSimilarityThreshold)
 
 	if err := valkeyValidateRetrieveOpts(opts); err != nil {
 		status = "error"
@@ -522,23 +520,18 @@ func (v *ValkeyStore) Update(ctx context.Context, id string, memory *Memory) err
 		return fmt.Errorf("memory ID is required")
 	}
 
-	logging.Debugf("ValkeyStore.Update: upserting memory id=%s", id)
+	logging.Debugf("ValkeyStore.Update: updating memory id=%s", id)
 
+	// HSET would also create a missing hash, even when all fields are supplied.
+	existing, err := v.Get(ctx, id)
+	if err != nil {
+		status = "error"
+		return err
+	}
 	memory.ID = id
 	memory.UpdatedAt = time.Now()
-
-	// If CreatedAt or Embedding are missing, fetch from the existing row so we don't lose data
-	var existing *Memory
-	if memory.CreatedAt.IsZero() || len(memory.Embedding) == 0 {
-		var err error
-		existing, err = v.Get(ctx, id)
-		if err != nil {
-			status = "error"
-			return fmt.Errorf("memory not found: %s", id)
-		}
-		if memory.CreatedAt.IsZero() {
-			memory.CreatedAt = existing.CreatedAt
-		}
+	if memory.CreatedAt.IsZero() {
+		memory.CreatedAt = existing.CreatedAt
 	}
 	embedding, err := memoryUpdateEmbedding(ctx, memory, existing, v.embeddingConfig)
 	if err != nil {

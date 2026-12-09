@@ -17,11 +17,16 @@ def _capture_serve_deployment(monkeypatch, tmp_path: Path):
     config_path.write_text(
         yaml.safe_dump(
             {
-                "version": "v0.3",
+                "version": "v0.5",
                 "listeners": [
                     {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
                 ],
-                "routing": {"decisions": [{"name": "default", "priority": 1}]},
+                "recipes": [
+                    {
+                        "name": "default",
+                        "decisions": [{"name": "default", "priority": 1}],
+                    }
+                ],
             },
             sort_keys=False,
         )
@@ -78,7 +83,9 @@ def test_serve_uses_algorithm_translated_config(monkeypatch, tmp_path: Path):
     )
     assert "VLLM_SR_STATE_ROOT_DIR" not in captured["env_vars"]
     assert captured["env_vars"]["VLLM_SR_ALGORITHM_OVERRIDE"] == "multi_factor"
-    assert translated["routing"]["decisions"][0]["algorithm"]["type"] == "multi_factor"
+    assert (
+        translated["recipes"][0]["decisions"][0]["algorithm"]["type"] == "multi_factor"
+    )
     assert captured["pull_policy"] == "never"
 
 
@@ -136,14 +143,19 @@ def test_serve_rejects_invalid_startup_timeout_before_mutation(monkeypatch, seco
     assert "--startup-timeout" in result.output
 
 
-def test_serve_rejects_startup_timeout_for_kubernetes_before_mutation(monkeypatch):
-    def unexpected(*args, **kwargs):
-        pytest.fail("unsupported timeout reached workspace or backend mutation")
-
-    monkeypatch.setattr(runtime_commands, "_resolve_serve_config", unexpected)
-    monkeypatch.setattr(runtime_commands, "_build_backend", unexpected)
+def test_serve_forwards_startup_timeout_for_kubernetes(monkeypatch, tmp_path):
+    config_path, captured = _capture_serve_deployment(monkeypatch, tmp_path)
     result = CliRunner().invoke(
-        main, ["serve", "--target", "k8s", "--startup-timeout", "7200"]
+        main,
+        [
+            "serve",
+            "--config",
+            str(config_path),
+            "--target",
+            "k8s",
+            "--startup-timeout",
+            "7200",
+        ],
     )
-    assert result.exit_code == 2
-    assert "--startup-timeout applies to the docker target" in result.output
+    assert result.exit_code == 0, result.output
+    assert captured.get("startup_timeout") == 7200
