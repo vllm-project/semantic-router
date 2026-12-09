@@ -14,6 +14,9 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 		usage.promptTokens += int(ctx.LooperIntermediateUsage.PromptTokens)
 		usage.completionTokens += int(ctx.LooperIntermediateUsage.CompletionTokens)
 		usage.totalTokens += int(ctx.LooperIntermediateUsage.TotalTokens)
+		// The usage now spans the Looper's calls; the last call's charge is
+		// not their cost.
+		usage.billedCost = nil
 	}
 	return usage
 }
@@ -47,6 +50,7 @@ func responseUsageFromSemanticUsage(usage llmprotocol.Usage) responseUsageMetric
 		cacheWriteTokens: cacheWrite, cacheWriteTokensReported: cacheWriteReported,
 		cacheWrite5mTokens: cacheWrite5m, cacheWrite5mTokensReported: cacheWrite5mReported,
 		cacheWrite1hTokens: cacheWrite1h, cacheWrite1hTokensReported: cacheWrite1hReported,
+		billedCost: llmprotocol.ProviderBilledCost(usage.BilledCost),
 	})
 }
 

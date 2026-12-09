@@ -99,13 +99,13 @@ verifies both the server certificate chain and its DNS hostname:
 
 ### Response fields the Router does not model
 
-Providers and gateways add fields of their own to replies: a gateway's cost or
-trace ID, provider metadata, or a field a provider ships before the Router
-models it. Any backend can send them, and no setting is needed. These two
-backends, one serving the Anthropic Messages format through a gateway and one
-serving Chat Completions through a relay, need nothing beyond their addresses,
-even when every reply carries a field such as `"total_cost": 3e-05` inside
-`usage`:
+Providers and gateways add fields of their own to replies: a gateway's trace
+ID or credits, provider metadata, or a field a provider ships before the
+Router models it. Any backend can send them, and no setting is needed. These
+two backends, one serving the Anthropic Messages format through a gateway and
+one serving Chat Completions through a relay, need nothing beyond their
+addresses, even when every reply carries a field such as `"credits_used": 7`
+inside `usage`:
 
 ```yaml
 providers:
@@ -150,6 +150,33 @@ providers:
 This applies to the first attempt and to native fallback, and to buffered,
 streamed, and gzip-compressed replies.
 
+### A gateway's charge for a call
+
+A gateway that bills per call can report its charge in the reply's usage as
+`total_cost`, such as `"total_cost": 3e-05`, on Chat Completions, Responses
+and Messages: in a buffered reply, and in a stream's usage, Chat's final usage
+chunk, Responses' `response.completed`, or Messages' `message_start` and
+`message_delta`, where the last one stands. The Router reads it as the call's
+billed cost:
+
+- `x-vsr-cost` reports it in place of the usage at the model's pricing, and
+  `x-vsr-cost-source` says `billed`. Without a charge the usage is priced as
+  before, cache reads and writes at their own rates, and the source is
+  `priced`. A stream sends its headers before its usage exists, so it carries
+  neither header.
+- Router Replay records it as the call's `actual_cost`, with
+  `cost_accounting.cost_source: billed`. Spend budgets, session telemetry, and
+  the `llm_usage` log event count the same figure.
+- It is read in the model's `pricing.currency`, USD when the model has no
+  pricing.
+- A client of any format receives it as `total_cost` in its own usage
+  object, so a client that reads a stream's usage finds the charge beside the
+  tokens.
+- A negative charge is ignored. A Looper answer, whose usage spans several
+  calls, takes no billed cost. A response cache hit made no call, so the
+  Router counts no cost for it, although the stored reply's usage still shows
+  the original call's tokens and charge.
+
 The backend-ref setting `compat_gateway`, also spelled
 `openai_compat_gateway`, no longer exists. A configuration that still sets
 it:
@@ -193,7 +220,10 @@ supports the requested capability.
 
 The Router checks required semantics before encoding a backend request. A
 feature that the selected backend format cannot represent fails explicitly
-instead of being silently dropped.
+instead of being silently dropped. An optional sampling control is the
+exception: it is left out for that backend and reported as `dropped`, so a
+model is never passed over for one (see
+[Optional sampling controls](#optional-sampling-controls)).
 
 | Semantic feature | Chat Completions | Responses | Messages |
 | --- | --- | --- | --- |
@@ -212,10 +242,11 @@ instead of being silently dropped.
 | Prompt-cache directives | Supported | Not supported | Supported |
 | Prompt cache key (`prompt_cache_key`) | Supported | Supported | Not forwarded; reported as `dropped` |
 | Reasoning token budget | Supported extension | Not supported | Supported |
-| Seed and frequency or presence penalties | Supported | Not supported | Not supported |
-| `top_k` sampling | Supported extension | Not supported | Supported for nonnegative values |
-| `min_p`, repetition penalty, and cache salt | Supported extensions | Not supported | Not supported |
-| Token logit bias (`logit_bias`) | Supported | Not supported | Not supported |
+| Seed and frequency or presence penalties | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
+| `top_k` sampling | Supported extension | Not forwarded; reported as `dropped` | Supported for nonnegative values; `-1` (no limit, the Messages default) is not forwarded and is reported as `dropped` |
+| `min_p` and repetition penalty | Supported extensions | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
+| Cache salt | Supported extension | Not supported | Not supported |
+| Token logit bias (`logit_bias`) | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | Stop sequences | Supported | Not supported | Supported |
 | Native response or conversation state fields | Not supported | Supported | Not supported |
 | Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full |
@@ -503,6 +534,25 @@ as ordinary `tool_use` blocks:
 The request field `container`, which picks up a code execution container
 again, stays unsupported, so each request starts in a new one.
 
+### Optional sampling controls
+
+`seed`, `top_k`, `frequency_penalty`, `presence_penalty`,
+`repetition_penalty`, `min_p` and `logit_bias` shape only how a model
+samples its answer. A model is never passed over for one, so a route pinned
+to a Messages model still answers from it when a client sends `seed`:
+
+- **Left out for that model.** Toward a backend whose API cannot carry a
+  control (the table above), as the decision's choice or as a fallback
+  candidate, the request goes without it.
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for each
+  field left out, for example
+  `protocol;action=dropped;reason="Anthropic Messages has no seed control";field="seed"`.
+- **Other models are unaffected.** A model whose API carries the control
+  still receives it, and the client's request keeps it.
+
+Stop sequences, structured output, `n`, `cache_salt`, tools, inputs such as
+images, and the context window still decide which models can serve a request.
+
 ### Sampling controls a backend rejects
 
 Some backends reject a sampling control their wire format defines. A vLLM
@@ -525,12 +575,16 @@ providers:
 - **Left out for that model.** A request sent to the model, as the decision's
   choice or as a fallback candidate, reaches it without the listed fields.
 - **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for each field
-  left out, `min_p` or `logit_bias`.
+  left out, with the reason `the selected model does not support min_p`.
 - **Other models are unaffected.** Another model of the same decision still
   receives the fields.
 
-The list accepts `sampling_min_p`, `sampling_logit_bias` and `developer_role`
-([below](#developer-messages-a-backend-drops)); any other name fails at load. The gateway spreads a model's requests across its
+The list accepts the optional sampling controls, `sampling_seed`,
+`sampling_top_k`, `sampling_penalties` (both penalties),
+`repetition_penalty`, `sampling_min_p` and `sampling_logit_bias`, and
+`developer_role` ([below](#developer-messages-a-backend-drops)); any other
+name fails at load. A Chat Completions gateway in front of a model that
+rejects `seed`, for example, lists `sampling_seed`. The gateway spreads a model's requests across its
 `backend_refs`, so list a control when any of them rejects it. To remove a
 control for every model a decision routes to, list it in the decision's
 [`request_params`](../tutorials/plugin/request-params) `blocked_params`
@@ -669,7 +723,7 @@ Completions or Responses backend, the request fails before routing with
 `unsupported_capability`, and the message names the first signed block:
 
 ```text
-messages[1].content[0].signature: the selected model cannot accept signed thinking; an operator can accept this loss by listing reasoning.signature in global.router.allow_lossy_translation
+messages[1].content[0].signature: the selected model cannot accept signed thinking; an operator can accept this loss by listing reasoning.signature in global.router.allow_lossy_translation or, for an entrypoint that sets its own list, in that entrypoint's allow_lossy_translation
 ```
 
 The same setting lets these requests through:
@@ -715,6 +769,19 @@ provider's default reasoning behavior applies after the budget is removed.
 This also applies when an Anthropic Messages request is routed to a non-vLLM
 Chat provider.
 
+### Chat reasoning display
+
+A Chat client can ask to see a model's reasoning with `reasoning_display`,
+Anthropic's thinking display: `summarized` or `omitted`. It is a preference,
+not a requirement:
+
+- A Messages backend gets it as `thinking.display`, with adaptive thinking when
+  the request sets no budget, so a Claude model returns its thinking, which a
+  Chat client reads as `reasoning_content`.
+- A Chat or Responses backend has no display control and gets the request
+  without it, so the decision's candidates stay as they are, as they do for an
+  Anthropic Messages client's `thinking.display`.
+
 ### Responses state, custom tools and verbosity
 
 - **Stored state.** A Responses client can still use `previous_response_id`
@@ -726,6 +793,23 @@ Chat provider.
   current input follows the stored turns, so its developer and system items
   stay in their place there, at its start or later. The earlier request's
   top-level `instructions` are not carried over.
+- **Access to stored Responses.** Use the creation entrypoint's exact alias
+  for every continuation, including requests with `store: false`. Two aliases
+  that share a recipe or keys still have separate histories. Requests made
+  directly to a model can continue through that same model name. The Router
+  applies these checks even when the client asks to skip processing.
+  Retrieval, input-item listing, and deletion use the creation alias's
+  current access policy. Removing an alias denies access to its retained
+  Responses. Recreating it before expiry restores access under its current
+  policy. Strict routing does not change object access.
+  An access denial returns `401`. Missing or expired history returns `404`,
+  and an unavailable store returns a server error.
+- **Upgrades and rollback.** The Router keeps the origin in the existing
+  stored JSON record. Records from older versions have no origin and are
+  accessible only while every entrypoint is public. Older binaries ignore
+  the origin and may discard it when rewriting a record. Rolling back restores
+  the older access behavior. The public configuration still reserves
+  `entrypoints[].client_auth` for a later step.
 - **Conversations.** The Router keeps no Conversations objects, so it can
   neither load a conversation's items nor add a response to them. A request
   that names a `conversation`, as an ID or an object, fails with `400`
@@ -812,7 +896,10 @@ one tool, and a `tool_choice` other than `none`:
   Envoy, the ext_proc `message_timeout` bounds it too.
 
 Every backend format takes the two calls, including APIs that already allow
-tool calls beside an output format. `x-vsr-warnings` still reports what the
+tool calls beside an output format, except OpenAI's own Responses API
+(`api.openai.com`, `chatgpt.com` and Azure OpenAI). That API holds only the
+final answer to the format, and its ChatGPT login refuses a call that does
+not stream, so it receives the tools and the format in one call. `x-vsr-warnings` still reports what the
 format loses toward the backend, such as `output_format.name` toward Messages,
 although the first call carries no format. A format the backend can't carry is
 refused before any call, as without tools.
@@ -915,7 +1002,8 @@ tools or error translation.
   that cannot be represented return a typed protocol error. A
   `lossy_translation` error for a loss an operator may accept, such as
   `tool_result.is_error`, names the `global.router.allow_lossy_translation`
-  setting that accepts it, and so do the `unsupported_tools_defer_loading`
+  setting and the entrypoint's own `allow_lossy_translation` that accept it,
+  and so do the `unsupported_tools_defer_loading`
   error and the `unsupported_capability` error for signed thinking in a
   request. The `unsupported_capability` errors for files, signed reasoning in
   a response and stored completions don't; their sections above name the
@@ -944,6 +1032,9 @@ tools or error translation.
   request's history (see signed reasoning above), `store` (see stored
   completions above), and `reasoning_budget_tokens` (see Chat reasoning budgets
   above). Every other lossy translation still fails closed.
+  An entrypoint's own `allow_lossy_translation` replaces the global list for
+  the requests that name it, and `[]` accepts no loss; see
+  [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
 - The response keeps the client protocol's JSON or SSE shape. Provider
   transport errors and incomplete streams are translated separately from
   successful model responses.
@@ -1076,6 +1167,12 @@ tools or error translation.
   `stream_terminal_output_mismatch`. For Responses clients, the Router keeps
   the item-done ciphertext and reuses it in terminal output. Other client
   formats omit it with the reasoning continuity diagnostic.
+- A Responses terminal event whose `output` list is empty ends the stream
+  normally. ChatGPT's Codex backend sends one for a request that carries
+  namespace tools, and the items streamed before it are the answer, so a
+  Responses client gets them in its terminal event. A terminal output that
+  lists some streamed items but not all still fails with
+  `stream_terminal_output_mismatch`.
 - `x-vsr-warnings` and the `client_protocol` and `upstream_protocol` members of
   `x-vsr-trace` expose translation details when applicable. See
   [VSR routing headers](../api/headers).
@@ -1133,6 +1230,18 @@ count. Reported zero and positive counts are preserved. Codex CLI fails a turn
 on a `null` count (0.163.0 for `cache_write_tokens`, 0.166.0 for
 `cached_tokens`) and on a details object without `cached_tokens`.
 
+Every output item a Responses client receives has the id prefix the
+Responses API gives its type: `msg_` for a message, `rs_` for reasoning, `fc_`
+for a function call, `ctc_` for a custom tool call and `ig_` for an image
+generation call. A backend's id that has its type's prefix, as an OpenAI
+backend's does, passes unchanged. Any other item is named by the Router, the
+same way for the same answer: the items of a Chat or Messages backend's
+answer, which the Router splits into reasoning, message and call items, and
+those of an answer the Router makes itself. A call keeps its `call_id`. Codex
+sends the items back with their ids, and an OpenAI backend refuses an id whose
+prefix is not its type's, so a session whose turn a local Chat model answered
+can go on with a model on the ChatGPT backend.
+
 Codex sends each step of its history as separate items: reasoning, the
 assistant message and every call. Toward Chat and Messages backends, the
 Router joins adjacent items in that order into one assistant turn, as those
@@ -1189,10 +1298,16 @@ MCP server's tools arrive in a namespace named `mcp__<server>` by default. The
 Router accepts them, so `multi_agent` no longer needs to be disabled. This was
 checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
 
-- Every backend, a Responses backend included, receives each namespaced tool as
-  one tool named `<namespace>__<name>`, for example `mcp__echo__echo` or
-  `multi_agent_v1__spawn_agent`. The namespace's description precedes the
-  tool's own.
+- Every backend, a compatible Responses backend included, receives each
+  namespaced tool as one tool named `<namespace>__<name>`, for example
+  `mcp__echo__echo` or `multi_agent_v1__spawn_agent`. The namespace's
+  description precedes the tool's own.
+- An OpenAI-hosted Responses backend (provider `openai` at `api.openai.com`,
+  `chatgpt.com` or an Azure OpenAI host) reads namespaces, and receives them as
+  Codex declared them, as it would without the gateway. Its models are trained
+  on that surface: through a flat name, `gpt-6-luna` on a ChatGPT login did not
+  use the `Agent` tool that `vllm-sr connect codex --delegate claude-code`
+  registers, and said the tool was not available.
 - A flat name keeps to 64 characters of letters, digits, `_` and `-`. A longer
   name, or one with other characters, is shortened and made unique with a hash
   of the namespace and name; a call in a later turn maps to the same name.
@@ -1206,7 +1321,7 @@ checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
 - The model's calls reach Codex with `namespace` and the tool's own `name`,
   buffered and streamed. Calls in the input history, including history
   retained behind `previous_response_id`, are sent to the backend under the
-  flat name.
+  flat name, or under their namespace to an OpenAI-hosted backend.
 - A custom tool inside a namespace follows the custom-tool rules above, so it
   cannot reach a Messages backend.
 - Tool filters, conversation signals and Router Replay see the flat name.

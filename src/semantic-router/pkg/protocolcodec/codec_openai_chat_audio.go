@@ -164,7 +164,6 @@ func (state *chatMessageEncodingState) appendAudio(content llmprotocol.Content) 
 		}
 		state.wire.Audio = &chatAudioOutputWire{
 			ID: audio.ID, Data: audio.Data, ExpiresAt: audio.ExpiresAt, Transcript: audio.Transcript,
-			artifact: audio.Data != "",
 		}
 		return nil
 	}

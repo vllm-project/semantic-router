@@ -83,6 +83,7 @@ func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing 
 		CacheAccountingSource:       accounting.source,
 		CacheAccountingConfidence:   accounting.confidence,
 		Pricing:                     pricing,
+		BilledCost:                  usage.billedCost,
 		RoutingScope:                ctx.Routing.RecipeName(),
 		SkipRoutingState:            true,
 	}
@@ -275,7 +276,12 @@ func minInt(a, b int) int {
 	return b
 }
 
+// sessionTurnCost is the turn's cost: the provider's charge when its usage
+// reported one, else the usage at pricing.
 func sessionTurnCost(usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) float64 {
+	if usage.billedCost != nil {
+		return *usage.billedCost
+	}
 	if !pricing.IsConfigured() || !responseUsagePricable(usage) {
 		// A reply carrying audio output has no cost these rates express, so
 		// the session reports none rather than a text-rate figure.

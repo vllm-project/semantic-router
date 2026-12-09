@@ -154,9 +154,10 @@ func TestChatAudioOutputStreamDeltaRemainsUnsupported(t *testing.T) {
 
 func TestChatAudioOutputMessageReference(t *testing.T) {
 	engine := NewBuiltinEngine()
-	// An assistant turn references a previous answer by id alone; re-encoding it
-	// must not invent empty data, expiry or transcript.
+	// An assistant turn references a previous answer by id alone. The wire
+	// carries all four members, as the OpenAI audio object declares them.
 	fixture := `{"model":"m","messages":[{"role":"user","content":"say hi"},{"role":"assistant","content":"hi","audio":{"id":"audio_abc"}}]}`
+	want := `{"model":"m","messages":[{"role":"user","content":"say hi"},{"role":"assistant","content":"hi","audio":{"id":"audio_abc","data":"","expires_at":0,"transcript":""}}]}`
 	request, _, _, err := engine.DecodeRequest(llmprotocol.OpenAIChatV1, []byte(fixture))
 	require.NoError(t, err)
 	require.Len(t, request.Messages, 2)
@@ -170,7 +171,7 @@ func TestChatAudioOutputMessageReference(t *testing.T) {
 
 	encoded, err := engine.EncodeRequest(llmprotocol.OpenAIChatV1, request, llmprotocol.Envelope{})
 	require.NoError(t, err)
-	require.JSONEq(t, fixture, string(encoded.Body))
+	require.JSONEq(t, want, string(encoded.Body))
 }
 
 func TestChatAudioOutputMessageRoleAndArtifactGates(t *testing.T) {

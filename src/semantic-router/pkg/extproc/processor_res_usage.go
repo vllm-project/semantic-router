@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -30,8 +31,11 @@ type responseUsageMetrics struct {
 	completionAudioUnknown     bool
 	totalTokens                int
 	totalTokensReported        bool
-	invalid                    bool
-	invalidReason              string
+	// billedCost is the provider's own charge for the call, nil when its
+	// usage reported none.
+	billedCost    *float64
+	invalid       bool
+	invalidReason string
 }
 
 func responseUsageTotal(usage responseUsageMetrics) int {
@@ -39,18 +43,6 @@ func responseUsageTotal(usage responseUsageMetrics) int {
 		return usage.totalTokens
 	}
 	return usage.promptTokens + usage.completionTokens
-}
-
-func responseUsageHasPricableBreakdown(usage responseUsageMetrics) bool {
-	componentTotal := usage.promptTokens + usage.completionTokens
-	componentsReported := usage.promptTokensReported && usage.completionTokensReported
-	// Preserve the internal metrics seam for older callers that construct a
-	// positive breakdown directly. Wire accounting additionally retains field
-	// presence so an explicit 0/0 is authoritative while omitted fields are not.
-	if !componentsReported && componentTotal <= 0 {
-		return false
-	}
-	return !usage.totalTokensReported || usage.totalTokens == componentTotal
 }
 
 // responseUsagePricable reports whether the configured rates can price the
@@ -89,6 +81,18 @@ func responseHasAudioArtifact(response *llmprotocol.Response) bool {
 		}
 	}
 	return false
+}
+
+func responseUsageHasPricableBreakdown(usage responseUsageMetrics) bool {
+	componentTotal := usage.promptTokens + usage.completionTokens
+	componentsReported := usage.promptTokensReported && usage.completionTokensReported
+	// Preserve the internal metrics seam for older callers that construct a
+	// positive breakdown directly. Wire accounting additionally retains field
+	// presence so an explicit 0/0 is authoritative while omitted fields are not.
+	if !componentsReported && componentTotal <= 0 {
+		return false
+	}
+	return !usage.totalTokensReported || usage.totalTokens == componentTotal
 }
 
 func recordModelUsageTokens(model string, usage responseUsageMetrics) {
@@ -332,30 +336,37 @@ func (r *OpenAIRouter) recordResponseCost(
 		return replayUsage
 	}
 
+	var pricing config.ModelPricing
+	var rates *config.ModelPricing
 	if r.Config != nil {
-		pricing, ok := r.Config.GetFullModelPricing(ctx.RequestModel)
-		if ok {
-			if !responseUsagePricable(usage) {
-				eventFields["pricing"] = "usage_breakdown_unavailable"
-				logging.LogEvent("llm_usage", eventFields)
-				return replayUsage
-			}
-			costAmount := costForResponseUsage(usage, pricing)
-			currency := pricing.Currency
-			metrics.RecordModelCost(ctx.RequestModel, currency, costAmount)
-			ctx.RequestCost = costAmount
-			ctx.RequestCostCurrency = currency
-			ctx.RequestCostPriced = true
-			eventFields["cost"] = costAmount
-			eventFields["currency"] = currency
+		var priced bool
+		if pricing, priced = r.Config.GetFullModelPricing(ctx.RequestModel); priced {
+			rates = &pricing
+		}
+	}
+	if rates != nil && usage.billedCost == nil && !responseUsageHasPricableBreakdown(usage) {
+		eventFields["pricing"] = "usage_breakdown_unavailable"
+		logging.LogEvent("llm_usage", eventFields)
+		return replayUsage
+	}
+	if costAmount, currency, source, ok := responseCost(usage, rates); ok {
+		metrics.RecordModelCost(ctx.RequestModel, currency, costAmount)
+		ctx.RequestCost = costAmount
+		ctx.RequestCostCurrency = currency
+		ctx.RequestCostPriced = true
+		ctx.RequestCostSource = source
+		eventFields["cost"] = costAmount
+		eventFields["currency"] = currency
+		eventFields["cost_source"] = source
+		if rates != nil {
 			eventFields["pricing_prompt_per_1m"] = pricing.PromptPer1M
 			eventFields["pricing_cached_input_per_1m"] = pricing.CachedInputPer1M
 			eventFields["pricing_cache_write_per_1m"] = effectiveCacheWriteRate(pricing)
 			eventFields["pricing_cache_write_1h_per_1m"] = effectiveCacheWrite1hRate(pricing)
 			eventFields["pricing_completion_per_1m"] = pricing.CompletionPer1M
-			logging.LogEvent("llm_usage", eventFields)
-			return replayUsage
 		}
+		logging.LogEvent("llm_usage", eventFields)
+		return replayUsage
 	}
 
 	eventFields["cost"] = 0.0

@@ -50,14 +50,16 @@ export function agentTypeText(agent: Pick<RunAgent, 'type' | 'kind'>): string | 
 }
 
 /**
- * A session the Router keyed itself, from how the conversation starts,
- * because the client sent no session id: cc-start-, or cursor-start- and
- * openclaw-start- for those harnesses.
+ * A session the Router keyed itself, because the client sent no session id:
+ * from how the conversation starts (cc-start-, or cursor-start- and
+ * openclaw-start- for those harnesses), or from a Responses API call's own
+ * response id or chain (respapi:standalone:, respapi:lineage:).
  */
 export function isDerivedSession(sessionId: string): boolean {
   return (
     /(^|:)(cc|cursor|openclaw)-start-[0-9a-f]{8,}$/.test(sessionId) ||
-    /(^|:)cc-[0-9a-f]{8,}$/.test(sessionId)
+    /(^|:)cc-[0-9a-f]{8,}$/.test(sessionId) ||
+    /(^|:)respapi:(standalone|lineage):/.test(sessionId)
   )
 }
 

@@ -105,9 +105,13 @@ func recordSessionTurnOutcome(ctx *RequestContext, usage responseUsageMetrics, p
 		LatencyMs: int64(ctx.TTFTSeconds * 1000), LatencyKnown: ctx.TTFTRecorded,
 		Source: sessiontelemetry.TurnSourceRouterObserved,
 	}
-	if len(pricing) > 0 && (pricing[0].PromptPer1M > 0 || pricing[0].CompletionPer1M > 0) &&
-		!usage.invalid && responseUsagePricable(usage) {
-		outcome.Cost = sessionTurnCost(usage, pricing[0])
+	var rates sessiontelemetry.TurnPricing
+	if len(pricing) > 0 {
+		rates = pricing[0]
+	}
+	if !usage.invalid && (usage.billedCost != nil ||
+		(rates.PromptPer1M > 0 || rates.CompletionPer1M > 0) && responseUsagePricable(usage)) {
+		outcome.Cost = sessionTurnCost(usage, rates)
 		outcome.CostKnown = true
 	}
 	sessiontelemetry.RecordTurnOutcome(key, outcome, at)

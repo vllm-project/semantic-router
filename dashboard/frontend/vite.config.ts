@@ -5,6 +5,9 @@ import path from 'node:path'
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Relative asset URLs resolve against the <base href> the dashboard backend
+  // writes into index.html, so one build serves at the root or under a prefix.
+  base: './',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

@@ -79,8 +79,16 @@ log_info "Testing the Router's writable data directory..."
 python3 -m unittest discover -s deploy/helm -p test_data_volume.py -v
 echo ""
 
+log_info "Testing the Router's model PVC rollout strategy..."
+python3 -m unittest discover -s deploy/helm -p test_model_claim_rollout.py -v
+echo ""
+
 log_info "Testing the Router pod's grace period and lifecycle hooks..."
 python3 -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
+echo ""
+
+log_info "Testing Dashboard management access..."
+python3 -m unittest discover -s deploy/helm -p test_dashboard_management.py -v
 echo ""
 
 # A Dashboard config edit on Kubernetes is saved to a ConfigMap and activated
@@ -232,6 +240,14 @@ echo ""
 
 log_info "Testing Router Service port conflicts..."
 python3 -m unittest discover -s deploy/helm -p test_service_ports.py -v
+echo ""
+
+log_info "Testing Service names stay within 63 characters..."
+python3 -m unittest discover -s deploy/helm -p test_service_names.py -v
+echo ""
+
+log_info "Testing the Dashboard listens on its target port..."
+python3 -m unittest discover -s deploy/helm -p test_dashboard_port.py -v
 echo ""
 
 log_info "Testing custom workspace models mount rendering..."

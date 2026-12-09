@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
@@ -301,5 +302,212 @@ func TestValidateConfigLeavesEnvironmentReferencesToTheServingRouter(t *testing.
 				t.Fatalf("status %d, report %+v: want the startup error containing %q", status, report, tc.refused)
 			}
 		})
+	}
+}
+
+// -validate-config refuses any keyword rule that NewKeywordClassifier refuses
+// at startup — including an unsupported method without count/density, an
+// invalid regex pattern, and an unsupported operator — across every recipe.
+func TestValidateConfigRefusesInvalidKeywordRules(t *testing.T) {
+	makeDoc := func(keywordBlock string) string {
+		return `version: v0.5
+listeners:
+  - name: http-8899
+    address: 127.0.0.1
+    port: 8899
+providers:
+  defaults:
+    model: text-model
+  models:
+    - name: text-model
+      backend_refs:
+        - endpoint: 127.0.0.1:8000
+recipes:
+  - name: default
+    signals:
+      keywords:
+` + keywordBlock + `
+    decisions:
+      - name: route
+        rules:
+          operator: OR
+          conditions:
+            - type: keyword
+              name: sensitive
+        modelRefs:
+          - model: text-model
+`
+	}
+
+	cases := []struct {
+		name  string
+		block string
+		want  string
+	}{
+		{
+			name: "fuzzy match without method is accepted",
+			block: `        - name: sensitive
+          operator: OR
+          keywords: ["social security", "password"]
+          case_sensitive: false
+          fuzzy_match: true
+          fuzzy_threshold: 82`,
+		},
+		{
+			name: "method fuzzy is refused",
+			block: `        - name: sensitive
+          operator: OR
+          method: fuzzy
+          keywords: ["social security", "password"]
+          case_sensitive: false
+          fuzzy_match: true
+          fuzzy_threshold: 82`,
+			want: "fuzzy",
+		},
+		{
+			name: "unknown method without count is refused",
+			block: `        - name: sensitive
+          operator: OR
+          method: bogus
+          keywords: ["password"]`,
+			want: `unsupported keyword rule method: "bogus"`,
+		},
+		{
+			name: "invalid regex pattern is refused",
+			block: `        - name: sensitive
+          operator: OR
+          method: regex
+          keywords: ["[unclosed"]`,
+			want: "invalid regex",
+		},
+		{
+			name: "unsupported operator is refused",
+			block: `        - name: sensitive
+          operator: XOR
+          keywords: ["password"]`,
+			want: `unsupported keyword rule operator: "XOR"`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, report := runValidation(t, makeDoc(tc.block))
+			if tc.want == "" {
+				if status != 0 || !report.Valid {
+					t.Fatalf("status %d, report %+v: want valid config", status, report)
+				}
+				return
+			}
+			if status != 1 || report.Valid || !strings.Contains(report.Error, tc.want) {
+				t.Fatalf("status %d, report %+v: want refusal containing %q", status, report, tc.want)
+			}
+		})
+	}
+
+	t.Run("non-default recipe invalid keyword operator is refused", func(t *testing.T) {
+		doc := `version: v0.5
+listeners:
+  - name: http-8899
+    address: 127.0.0.1
+    port: 8899
+providers:
+  defaults:
+    model: text-model
+  models:
+    - name: text-model
+      backend_refs:
+        - endpoint: 127.0.0.1:8000
+entrypoints:
+  - model_names: ["vllm-sr/default"]
+    recipe: default
+    default: true
+  - model_names: ["vllm-sr/secondary"]
+    recipe: secondary
+recipes:
+  - name: default
+    decisions:
+      - name: route-default
+        modelRefs:
+          - model: text-model
+  - name: secondary
+    signals:
+      keywords:
+        - name: bad_op
+          operator: XOR
+          keywords: ["secret"]
+    decisions:
+      - name: route-secondary
+        rules:
+          operator: OR
+          conditions:
+            - type: keyword
+              name: bad_op
+        modelRefs:
+          - model: text-model
+`
+		status, report := runValidation(t, doc)
+		if status != 1 || report.Valid || !strings.Contains(report.Error, `unsupported keyword rule operator: "XOR"`) {
+			t.Fatalf("status %d, report %+v: want refusal for non-default recipe keyword rule", status, report)
+		}
+	})
+}
+
+// The shipped reference config/config.yaml must pass both -validate-config and
+// keyword classifier compilation across every declared recipe.
+func TestValidateConfigReferenceConfigBuildsKeywordClassifiers(t *testing.T) {
+	referencePath := filepath.Join("..", "..", "..", "config", "config.yaml")
+	var out bytes.Buffer
+	status := validateConfigFile(referencePath, config.GatewayStandalone, false, &out)
+	var report configValidationReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatalf("stdout is not one JSON report: %q", out.String())
+	}
+	if status != 0 || !report.Valid {
+		t.Fatalf("reference config failed -validate-config: status=%d report=%+v", status, report)
+	}
+
+	data, err := os.ReadFile(referencePath)
+	if err != nil {
+		t.Fatalf("read reference config: %v", err)
+	}
+	cfg, err := config.ParseYAMLBytesWithoutEnvExpansion(data)
+	if err != nil {
+		t.Fatalf("parse reference config: %v", err)
+	}
+	for i := range cfg.Recipes {
+		recipe := &cfg.Recipes[i]
+		if len(recipe.Profile.Signals.KeywordRules) == 0 {
+			continue
+		}
+		if _, err := classification.NewKeywordClassifier(recipe.Profile.Signals.KeywordRules); err != nil {
+			t.Fatalf("recipe %q keyword classifier failed to build: %v", recipe.Name, err)
+		}
+	}
+}
+
+// -validate-config refuses a local rate-limit unit the limiter would read as
+// a minute.
+func TestValidateConfigRefusesUnknownRateLimitUnit(t *testing.T) {
+	withUnit := func(unit string) string {
+		return strings.NewReplacer("CONDITION", "wants_text", "OUTPUT", "").Replace(outputValidationConfig) + `global:
+  services:
+    ratelimit:
+      providers:
+        - type: local-limiter
+          rules:
+            - name: per-model
+              match:
+                model: text-model
+              requests_per_unit: 1000
+              unit: ` + unit + "\n"
+	}
+	for _, unit := range []string{"hour", "${RATE_LIMIT_UNIT:-hour}"} {
+		if status, report := runValidation(t, withUnit(unit)); status != 0 || !report.Valid {
+			t.Fatalf("status %d, report %+v: unit %s must validate", status, report, unit)
+		}
+	}
+	status, report := runValidation(t, withUnit("hours"))
+	if status != 1 || report.Valid || !strings.Contains(report.Error, `unknown unit "hours"`) {
+		t.Fatalf("status %d, report %+v: want the unknown unit refused", status, report)
 	}
 }

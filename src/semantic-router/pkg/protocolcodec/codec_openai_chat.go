@@ -54,6 +54,7 @@ type chatRequestWire struct {
 	ResponseFormat       *chatOutputWire        `json:"response_format,omitempty"`
 	ReasoningEffort      string                 `json:"reasoning_effort,omitempty"`
 	ReasoningBudget      *int64                 `json:"reasoning_budget_tokens,omitempty"`
+	ReasoningDisplay     string                 `json:"reasoning_display,omitempty"`
 	Stream               bool                   `json:"stream,omitempty"`
 	StreamOptions        *chatStreamOptionsWire `json:"stream_options,omitempty"`
 	Metadata             map[string]string      `json:"metadata,omitempty"`
@@ -109,30 +110,11 @@ type chatMessageWire struct {
 	Name                   json.RawMessage      `json:"name,omitempty"`
 }
 
-// chatAudioOutputWire is both a produced artifact and, on an assistant request
-// message, an id-only reference to one. The payload fields are therefore
-// optional: re-encoding a reference must not invent empty data for it.
 type chatAudioOutputWire struct {
-	ID         string `json:"id,omitempty"`
-	Data       string `json:"data,omitempty"`
-	ExpiresAt  int64  `json:"expires_at,omitempty"`
-	Transcript string `json:"transcript,omitempty"`
-	// artifact marks a produced artifact, whose four members the OpenAI audio
-	// object requires, over a reference, whose payload fields stay optional.
-	artifact bool
-}
-
-func (wire chatAudioOutputWire) MarshalJSON() ([]byte, error) {
-	if !wire.artifact {
-		type plain chatAudioOutputWire
-		return json.Marshal(plain(wire))
-	}
-	return json.Marshal(struct {
-		ID         string `json:"id"`
-		Data       string `json:"data"`
-		ExpiresAt  int64  `json:"expires_at"`
-		Transcript string `json:"transcript"`
-	}{wire.ID, wire.Data, wire.ExpiresAt, wire.Transcript})
+	ID         string `json:"id"`
+	Data       string `json:"data"`
+	ExpiresAt  int64  `json:"expires_at"`
+	Transcript string `json:"transcript"`
 }
 
 type chatAudioRequestWire struct {
@@ -236,10 +218,11 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
 	request := decodeChatBaseRequest(wire)
-	request.AudioOutput, err = decodeChatAudioOutputOptions(wire.Modalities, wire.Audio, wire.Stream)
+	audioOutput, err := decodeChatAudioOutputOptions(wire.Modalities, wire.Audio, wire.Stream)
 	if err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
+	request.AudioOutput = audioOutput
 	if err := decodeTextVerbosity(wire.Verbosity, &request.TextVerbosity); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
@@ -297,6 +280,7 @@ func validateChatRequestWire(wire chatRequestWire) error {
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"prompt_cache_retention": wire.PromptCacheRetention,
 		"prompt_cache_options":   wire.PromptCacheOptions, "safety_identifier": wire.SafetyIdentifier,
+		// audio output is read into the neutral options, not refused here.
 		"function_call": wire.FunctionCall, "functions": wire.Functions,
 		"logprobs":   logprobs,
 		"moderation": wire.Moderation, "prediction": wire.Prediction, "service_tier": wire.ServiceTier,
@@ -338,7 +322,7 @@ func decodeChatBaseRequest(wire chatRequestWire) llmprotocol.Request {
 		Generation: 1, Model: wire.Model, Stream: wire.Stream, Metadata: wire.Metadata,
 		EndUserID: wire.User, Store: wire.Store,
 		ParallelToolCalls: wire.ParallelToolCalls, CandidateCount: wire.CandidateCount,
-		ReasoningEffort: wire.ReasoningEffort, ReasoningBudgetTokens: wire.ReasoningBudget,
+		ReasoningEffort: wire.ReasoningEffort, ReasoningBudgetTokens: wire.ReasoningBudget, ReasoningDisplay: wire.ReasoningDisplay,
 		Sampling: llmprotocol.Sampling{
 			Temperature: wire.Temperature, TopP: wire.TopP, Seed: wire.Seed,
 			TopK: wire.TopK, MinP: wire.MinP, LogitBias: wire.LogitBias, RepetitionPenalty: wire.RepetitionPenalty,
@@ -461,7 +445,7 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 	}
 	// Returned history carries the same text in both forms. The typed blocks
 	// are what the provider needs back, so the alias is not forwarded twice.
-	return assembleChatMessage(wire, index, role, false, details, len(details) == 0, contents, policy)
+	return assembleChatMessage(wire, index, role, details, len(details) == 0, contents, policy, false)
 }
 
 func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotocol.Policy) (llmprotocol.Message, error) {
@@ -478,7 +462,7 @@ func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotoc
 	if audioErr := validateChatResponseAudio(wire.Audio); audioErr != nil {
 		return llmprotocol.Message{}, audioErr
 	}
-	contents, err := decodeChatResponseMessageContent(wire.Content)
+	contents, err := decodeChatResponseMessageContent(wire.Content, policy)
 	if err != nil {
 		return llmprotocol.Message{}, err
 	}
@@ -488,7 +472,7 @@ func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotoc
 	}
 	// Clients render the plain reasoning text, and a format that cannot carry
 	// the typed blocks still translates it, so a reply keeps both.
-	message, err := assembleChatMessage(wire, index, role, true, details, true, contents, policy)
+	message, err := assembleChatMessage(wire, index, role, details, true, contents, policy, true)
 	if err != nil {
 		return llmprotocol.Message{}, err
 	}
@@ -516,11 +500,11 @@ func assembleChatMessage(
 	wire chatMessageWire,
 	index int,
 	role llmprotocol.Role,
-	fromResponse bool,
 	details []llmprotocol.Content,
 	keepReasoningText bool,
 	contents []llmprotocol.Content,
 	policy llmprotocol.Policy,
+	fromResponse bool,
 ) (llmprotocol.Message, error) {
 	// Reasoning first, the order vLLM's own Messages and Responses output uses.
 	message := llmprotocol.Message{ID: wire.ID, Role: role, Content: details}
@@ -537,7 +521,9 @@ func assembleChatMessage(
 	if reasoning == nil {
 		reasoning = wire.AlternateReasoning
 	}
-	if reasoning != nil && keepReasoningText {
+	// LM Studio sends "reasoning_content":"" with a message that carries no
+	// reasoning. That empty string is not reasoning, so it makes no part.
+	if reasoning != nil && *reasoning != "" && keepReasoningText {
 		message.Content = append(message.Content, llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: *reasoning, Reasoning: llmprotocol.ReasoningScopeText,
 		})
@@ -630,18 +616,24 @@ func decodeChatRequestMessageContent(
 	return contents, nil
 }
 
-func decodeChatResponseMessageContent(raw json.RawMessage) ([]llmprotocol.Content, error) {
-	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+const invalidChatResponseContentMessage = "Chat Completions response content must be a string, null, or Mistral thinking/text blocks"
+
+func decodeChatResponseMessageContent(raw json.RawMessage, policy llmprotocol.Policy) ([]llmprotocol.Content, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if json.Unmarshal(trimmed, &text) == nil {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
+	}
+	if hasJSONArrayEnvelope(trimmed) {
+		return decodeChatMistralResponseContent(trimmed, policy)
 	}
 	return nil, llmprotocol.NewError(
 		llmprotocol.ErrorUpstreamUnavailable,
 		"invalid_response_content",
-		"Chat Completions response content must be a string or null",
+		invalidChatResponseContentMessage,
 		nil,
 	)
 }

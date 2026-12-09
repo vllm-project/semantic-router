@@ -29,25 +29,25 @@ func testHandoff(t *testing.T) (Request, SourceCache, Mapper) {
 	sourceModel := testModel("Qwen/Qwen3-14B", strings.Repeat("a", 40))
 	targetModel := testModel("Qwen/Qwen3-32B", strings.Repeat("b", 40))
 	return Request{
-			AuthenticatedPrincipal: "tenant-a",
-			SessionProvenance:      "header",
-			SessionID:              "session-1",
-			Target:                 targetModel,
-			SourceCanExport:        true,
-			TargetCanLoad:          true,
-			Now:                    now,
-		}, SourceCache{
-			Namespace: cache.UserScopeNamespace("tenant-a"),
-			SessionID: "session-1",
-			CacheID:   "opaque-cache-1",
-			Endpoint:  "10.0.1.5:8000",
-			Model:     sourceModel,
-			ExpiresAt: now.Add(time.Minute),
-		}, Mapper{
-			ID:     "published-mapper-1",
-			Source: sourceModel,
-			Target: targetModel,
-		}
+		AuthenticatedPrincipal: "tenant-a",
+		SessionProvenance:      "header",
+		SessionID:              "session-1",
+		Target:                 targetModel,
+		SourceCanExport:        true,
+		TargetCanLoad:          true,
+		Now:                    now,
+	}, SourceCache{
+		Namespace: cache.UserScopeNamespace("tenant-a"),
+		SessionID: "session-1",
+		CacheID:   "opaque-cache-1",
+		Endpoint:  "10.0.1.5:8000",
+		Model:     sourceModel,
+		ExpiresAt: now.Add(time.Minute),
+	}, Mapper{
+		ID:     "published-mapper-1",
+		Source: sourceModel,
+		Target: targetModel,
+	}
 }
 
 func TestPlanHandoffReturnsCandidateForExactIdentity(t *testing.T) {
