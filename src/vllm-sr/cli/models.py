@@ -13,6 +13,7 @@ from .api_registry import (
     DEFAULT_LISTENER_APIS,
     LISTENER_SCHEMAS,
     SCHEMAS,
+    UPSTREAM_ONLY,
     canonical_api,
     upstream_schema,
 )
@@ -369,6 +370,11 @@ class Listener(BaseModel):
         named: dict[str, str] = {}
         for key in sorted(apis):
             name = canonical_api(key)
+            if name in UPSTREAM_ONLY:
+                raise ValueError(
+                    f"apis.{key}: the {name} API is upstream-only: name it in "
+                    "providers.models[].api_format, not in listeners[].apis"
+                )
             if name in named:
                 first, second = named[name], key
                 if first == name:
@@ -2855,7 +2861,8 @@ class Model(ModelFacts):
     api_format: Optional[str] = Field(
         default=None,
         description="The API the model's backends serve: chat_completions "
-        "(the default), responses, messages, images, speech or systemone; openai and "
+        "(the default), responses, messages, images, speech, embeddings or systemone; "
+        "openai and "
         "anthropic are aliases of chat_completions and messages.",
     )
     schema_: Optional[str] = Field(

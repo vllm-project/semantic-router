@@ -14,6 +14,7 @@ func TestProtocolMarkerNamesUsePublicWireTokens(t *testing.T) {
 		llmprotocol.AnthropicMessagesV1: "anthropic",
 		llmprotocol.OpenAIImagesV1:      "images",
 		llmprotocol.OpenAISpeechV1:      "speech",
+		llmprotocol.OpenAIEmbeddingsV1:  "embeddings",
 		"":                              "openai",
 	}
 	for format, want := range tests {

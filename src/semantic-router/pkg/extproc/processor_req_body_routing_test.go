@@ -517,6 +517,8 @@ func routingTestRouterForFormat(format llmprotocol.WireFormat) (*OpenAIRouter, s
 		apiFormat = config.APIFormatSpeech
 	case llmprotocol.OpenAIImagesV1:
 		apiFormat = config.APIFormatImages
+	case llmprotocol.OpenAIEmbeddingsV1:
+		apiFormat = config.APIFormatEmbeddings
 	}
 	cfg := &config.RouterConfig{
 		BackendModels: config.BackendModels{

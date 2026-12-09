@@ -27,7 +27,10 @@ export interface SetupProviderOption {
   description: string
   placeholder: string
   initialBaseUrl: string
-  apiFormat: Exclude<ModelProviderPreset['apiFormat'], 'images' | 'speech' | 'systemone'>
+  apiFormat: Exclude<
+    ModelProviderPreset['apiFormat'],
+    'images' | 'speech' | 'embeddings' | 'systemone'
+  >
   supportTier: ModelProviderPreset['supportTier']
 }
 
@@ -54,6 +57,7 @@ function projectSetupProvider(id: ProviderKind): SetupProviderOption {
   if (
     provider.apiFormat === 'images' ||
     provider.apiFormat === 'speech' ||
+    provider.apiFormat === 'embeddings' ||
     provider.apiFormat === 'systemone'
   ) {
     throw new Error('Chat setup requires a Chat provider.')

@@ -306,8 +306,8 @@ func setCoreEnums(root *jsonschema.Schema) {
 	setDefinitionPropertyEnum(root, "CanonicalProviderModel", "api_format", apiregistry.AcceptedNames())
 	setDefinitionPropertyEnum(root, "CanonicalProviderModel", "schema", apiregistry.SchemaIDs())
 	if apis := definitionProperty(root, "Listener", "apis"); apis != nil {
-		names := make([]any, 0, len(apiregistry.AcceptedNames()))
-		for _, name := range apiregistry.AcceptedNames() {
+		names := make([]any, 0, len(apiregistry.ListenerNames()))
+		for _, name := range apiregistry.ListenerNames() {
 			names = append(names, name)
 		}
 		apis.PropertyNames = &jsonschema.Schema{Enum: names}

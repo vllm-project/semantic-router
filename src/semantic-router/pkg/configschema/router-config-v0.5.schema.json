@@ -926,6 +926,7 @@
             "messages",
             "images",
             "speech",
+            "embeddings",
             "systemone",
             "openai",
             "anthropic"

@@ -221,6 +221,8 @@ func normalizeProtocol(value string) string {
 		return "images"
 	case llmprotocol.OpenAISpeechV1:
 		return "speech"
+	case llmprotocol.OpenAIEmbeddingsV1:
+		return "embeddings"
 	case llmprotocol.OpenAIChatV1, "":
 		return protocolDefault
 	default:

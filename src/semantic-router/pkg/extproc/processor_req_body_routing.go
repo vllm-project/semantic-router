@@ -348,6 +348,8 @@ func wireFormatForModel(apiFormat string) (llmprotocol.WireFormat, error) {
 		return llmprotocol.OpenAIImagesV1, nil
 	case config.APIFormatSpeech, "openai.speech", string(llmprotocol.OpenAISpeechV1):
 		return llmprotocol.OpenAISpeechV1, nil
+	case config.APIFormatEmbeddings, "openai.embeddings", string(llmprotocol.OpenAIEmbeddingsV1):
+		return llmprotocol.OpenAIEmbeddingsV1, nil
 	default:
 		return "", fmt.Errorf("unsupported API format %q", apiFormat)
 	}

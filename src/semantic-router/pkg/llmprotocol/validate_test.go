@@ -41,7 +41,7 @@ func TestCapabilityNamesAndParserStayClosed(t *testing.T) {
 		CapabilityMatchedStopSequence,
 		CapabilityImageGeneration,
 		CapabilitySamplingMinP, CapabilitySamplingLogitBias, CapabilityRepetitionPenalty, CapabilityCacheIsolation,
-		CapabilitySpeechGeneration,
+		CapabilitySpeechGeneration, CapabilityEmbeddings,
 	)
 	names := all.Names()
 	seen := make(map[string]struct{}, len(names))

@@ -1,0 +1,319 @@
+package protocolcodec
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+)
+
+const embeddingsBackendModel = "BAAI/bge-m3"
+
+func embeddingsRoundTrip(t *testing.T, body string) []byte {
+	t.Helper()
+	codec := EmbeddingsCodec{}
+	request, _, _, err := codec.DecodeRequest([]byte(body), llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("DecodeRequest(%s): %v", body, err)
+	}
+	request.Model = embeddingsBackendModel
+	encoded, _, err := codec.EncodeRequest(request, llmprotocol.Envelope{}, llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("EncodeRequest(%s): %v", body, err)
+	}
+	return encoded
+}
+
+func assertOnlyEmbeddingsModelChanged(t *testing.T, original string, encoded []byte) {
+	t.Helper()
+	want := decodeJSONForCompare(t, []byte(original))
+	want["model"] = embeddingsBackendModel
+	got := decodeJSONForCompare(t, encoded)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("encoded body changed more than model:\n got  %s\n from %s", encoded, original)
+	}
+}
+
+func TestEmbeddingsCodecRoundTripSwapsOnlyTheModel(t *testing.T) {
+	cases := map[string]string{
+		"one string":                `{"model":"embed","input":"The food was delicious"}`,
+		"strings":                   `{"model":"embed","input":["first","second"]}`,
+		"token ids":                 `{"model":"embed","input":[1212,318,257,1332]}`,
+		"token id arrays":           `{"model":"embed","input":[[1212,318],[0,257]]}`,
+		"every standard field":      `{"model":"embed","input":"x","encoding_format":"base64","dimensions":256,"user":"user-1"}`,
+		"float encoding":            `{"model":"embed","input":"x","encoding_format":"float"}`,
+		"no model":                  `{"input":"x"}`,
+		"unicode keeps every rune":  `{"model":"embed","input":["你好","été"]}`,
+		"large token id keeps text": `{"model":"embed","input":[9007199254740993]}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			assertOnlyEmbeddingsModelChanged(t, body, embeddingsRoundTrip(t, body))
+		})
+	}
+}
+
+// An explicit null is read as the field not being set, so it is not sent:
+// vLLM refuses a null encoding_format.
+func TestEmbeddingsCodecDropsNullOptionalFields(t *testing.T) {
+	encoded := embeddingsRoundTrip(t, `{"model":"embed","input":"x","encoding_format":null,"dimensions":null,"user":null}`)
+	got := decodeJSONForCompare(t, encoded)
+	want := map[string]any{"model": embeddingsBackendModel, "input": "x"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("encoded = %s, want only model and input", encoded)
+	}
+}
+
+func TestEmbeddingsCodecDecodeRequestKeepsInputOutOfMessages(t *testing.T) {
+	body := []byte(`{"model":"embed","input":["private text"],"dimensions":8}`)
+	request, _, _, err := EmbeddingsCodec{}.DecodeRequest(body, llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("DecodeRequest: %v", err)
+	}
+	if request.Model != "embed" {
+		t.Fatalf("model = %q, want the client model", request.Model)
+	}
+	if len(request.Messages) != 0 || len(request.Instructions) != 0 {
+		t.Fatalf("embeddings input must not become request text, got %+v", request.Messages)
+	}
+	if request.Embeddings == nil || string(request.Embeddings.Input) != `["private text"]` {
+		t.Fatalf("embeddings options = %+v, want the raw input", request.Embeddings)
+	}
+	for _, name := range []string{"input", "model"} {
+		if _, stored := request.Embeddings.Fields[name]; stored {
+			t.Fatalf("%q must not be duplicated in the embeddings fields", name)
+		}
+	}
+	if got := string(request.Embeddings.Fields["dimensions"]); got != `8` {
+		t.Fatalf("dimensions = %s, want the raw client value", got)
+	}
+}
+
+func TestEmbeddingsCodecDecodeRequestRejectsInvalidRequests(t *testing.T) {
+	cases := map[string]string{
+		"unknown top-level field":       `{"input":"x","foo":1}`,
+		"vllm extension field":          `{"input":"x","truncate_prompt_tokens":8}`,
+		"field name with another case":  `{"input":"x","Dimensions":8}`,
+		"missing input":                 `{"model":"embed"}`,
+		"null input":                    `{"input":null}`,
+		"empty string":                  `{"input":""}`,
+		"empty array":                   `{"input":[]}`,
+		"empty string in array":         `{"input":["a",""]}`,
+		"empty token id array in array": `{"input":[[1],[]]}`,
+		"mixed strings and token ids":   `{"input":["a",1]}`,
+		"mixed token ids and arrays":    `{"input":[1,[2]]}`,
+		"negative token id":             `{"input":[-1]}`,
+		"fractional token id":           `{"input":[1.5]}`,
+		"exponent token id":             `{"input":[1e3]}`,
+		"object input":                  `{"input":{"text":"x"}}`,
+		"number input":                  `{"input":7}`,
+		"nested three deep":             `{"input":[[[1]]]}`,
+		"unknown encoding format":       `{"input":"x","encoding_format":"bytes"}`,
+		"encoding format not a string":  `{"input":"x","encoding_format":1}`,
+		"zero dimensions":               `{"input":"x","dimensions":0}`,
+		"negative dimensions":           `{"input":"x","dimensions":-4}`,
+		"fractional dimensions":         `{"input":"x","dimensions":2.5}`,
+		"dimensions as a string":        `{"input":"x","dimensions":"8"}`,
+		"user not a string":             `{"input":"x","user":42}`,
+		"model is not a string":         `{"input":"x","model":7}`,
+		"duplicate field":               `{"input":"x","input":"y"}`,
+		"trailing json":                 `{"input":"x"} {}`,
+		"not an object":                 `["x"]`,
+		"stream is not a field":         `{"input":"x","stream":false}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, _, err := EmbeddingsCodec{}.DecodeRequest([]byte(body), llmprotocol.DefaultPolicy())
+			assertProtocolErrorCategory(t, err, llmprotocol.ErrorInvalidRequest)
+		})
+	}
+}
+
+// Unknown top-level fields return 400 even when the caller's policy would
+// otherwise preserve them for same-format replay.
+func TestEmbeddingsCodecRejectsUnknownFieldsUnderAnyPolicy(t *testing.T) {
+	policy := llmprotocol.DefaultPolicy()
+	policy.UnknownFields = llmprotocol.UnknownPreserveSameFormat
+	_, _, _, err := EmbeddingsCodec{}.DecodeRequest([]byte(`{"input":"x","foo":1}`), policy)
+	assertProtocolErrorCategory(t, err, llmprotocol.ErrorInvalidRequest)
+}
+
+func TestEmbeddingsCodecLimitsTheNumberOfInputs(t *testing.T) {
+	inputs := func(count int, item string) string {
+		return `{"input":[` + strings.TrimSuffix(strings.Repeat(item+",", count), ",") + `]}`
+	}
+	for name, item := range map[string]string{"strings": `"a"`, "token id arrays": `[1]`} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, _, err := (EmbeddingsCodec{}).DecodeRequest([]byte(inputs(MaxEmbeddingsInputs, item)), llmprotocol.DefaultPolicy()); err != nil {
+				t.Fatalf("%d inputs must be accepted: %v", MaxEmbeddingsInputs, err)
+			}
+			_, _, _, err := EmbeddingsCodec{}.DecodeRequest([]byte(inputs(MaxEmbeddingsInputs+1, item)), llmprotocol.DefaultPolicy())
+			assertProtocolErrorCategory(t, err, llmprotocol.ErrorInvalidRequest)
+			if !strings.Contains(err.Error(), fmt.Sprint(MaxEmbeddingsInputs)) {
+				t.Fatalf("error = %v, want it to name the limit", err)
+			}
+		})
+	}
+	// A flat token id array is one input, whatever its length.
+	if _, _, _, err := (EmbeddingsCodec{}).DecodeRequest([]byte(inputs(MaxEmbeddingsInputs+1, `7`)), llmprotocol.DefaultPolicy()); err != nil {
+		t.Fatalf("one tokenized input longer than %d ids must be accepted: %v", MaxEmbeddingsInputs, err)
+	}
+}
+
+func TestEmbeddingsCodecCapabilitiesMatchDecodedRequests(t *testing.T) {
+	codec := EmbeddingsCodec{}
+	set := codec.Capabilities()
+	if !set.Supports(llmprotocol.CapabilityEmbeddings) {
+		t.Fatal("embeddings codec must advertise embeddings")
+	}
+	for _, capability := range []llmprotocol.Capability{llmprotocol.CapabilityText, llmprotocol.CapabilityStreaming} {
+		if set.Supports(capability) {
+			t.Fatalf("embeddings codec must not advertise %v", llmprotocol.Capabilities(capability).Names())
+		}
+	}
+	request, _, _, err := codec.DecodeRequest([]byte(`{"input":"x"}`), llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("DecodeRequest: %v", err)
+	}
+	if required := llmprotocol.RequiredCapabilities(request); !set.Contains(required) {
+		t.Fatalf("embeddings capabilities %v must contain required %v", set.Names(), required.Names())
+	}
+}
+
+func TestEmbeddingsCodecEncodeRequestFailsClosed(t *testing.T) {
+	userText := []llmprotocol.Message{{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{
+		{Kind: llmprotocol.ContentText, Text: "hi"},
+	}}}
+	input := json.RawMessage(`"x"`)
+	cases := map[string]llmprotocol.Request{
+		"chat request without embeddings options": {Messages: userText},
+		"no input": {Embeddings: &llmprotocol.EmbeddingsOptions{}},
+		"unknown field": {Embeddings: &llmprotocol.EmbeddingsOptions{
+			Input: input, Fields: map[string]json.RawMessage{"truncate_prompt_tokens": json.RawMessage(`8`)},
+		}},
+		"field overriding input": {Embeddings: &llmprotocol.EmbeddingsOptions{
+			Input: input, Fields: map[string]json.RawMessage{"input": json.RawMessage(`"other"`)},
+		}},
+		"streaming request": {Stream: true, Embeddings: &llmprotocol.EmbeddingsOptions{Input: input}},
+	}
+	for name, request := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := EmbeddingsCodec{}.EncodeRequest(request, llmprotocol.Envelope{}, llmprotocol.DefaultPolicy())
+			assertProtocolErrorCategory(t, err, llmprotocol.ErrorUnsupportedFeature)
+		})
+	}
+}
+
+func TestEmbeddingsCodecResponsesBypassTheNeutralResponse(t *testing.T) {
+	codec := EmbeddingsCodec{}
+	policy := llmprotocol.DefaultPolicy()
+	body := []byte(`{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1]}],"model":"m","usage":{"prompt_tokens":1,"total_tokens":1}}`)
+	if _, _, _, err := codec.DecodeResponse(body, policy); err == nil {
+		t.Fatal("DecodeResponse must refuse an embeddings body")
+	}
+	if _, _, err := codec.EncodeResponse(llmprotocol.Response{}, llmprotocol.Envelope{}, policy); err == nil {
+		t.Fatal("EncodeResponse must refuse to render a neutral response as embeddings")
+	}
+	if _, _, err := codec.NewDecoder(llmprotocol.StreamContext{}, policy).Push([]byte("chunk")); err == nil {
+		t.Fatal("embeddings stream decoder must fail")
+	}
+	if _, _, err := codec.NewEncoder(llmprotocol.StreamContext{}, policy).Push(llmprotocol.Event{}); err == nil {
+		t.Fatal("embeddings stream encoder must fail")
+	}
+}
+
+func TestEmbeddingsCodecDecodeTransportErrorKeepsBackendMessage(t *testing.T) {
+	cases := map[string]struct {
+		body    string
+		message string
+		code    string
+	}{
+		"vllm numeric code": {
+			body:    `{"error":{"message":"This model's maximum context length is 512 tokens.","type":"BadRequestError","param":null,"code":400}}`,
+			message: "This model's maximum context length is 512 tokens.",
+			code:    "embeddings_upstream_error",
+		},
+		"string code": {
+			body:    `{"error":{"message":"rate limited","type":"rate_limit","code":"rate_limit_exceeded"}}`,
+			message: "rate limited",
+			code:    "rate_limit_exceeded",
+		},
+		"empty body": {
+			body:    ``,
+			message: "embeddings service returned an error",
+			code:    "embeddings_upstream_error",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			transportErr, _, err := EmbeddingsCodec{}.DecodeTransportError([]byte(tc.body), llmprotocol.DefaultPolicy())
+			if err != nil {
+				t.Fatalf("DecodeTransportError: %v", err)
+			}
+			if transportErr.Error == nil || transportErr.Error.Message != tc.message || transportErr.Error.Code != tc.code {
+				t.Fatalf("transport error = %+v, want message %q code %q", transportErr.Error, tc.message, tc.code)
+			}
+		})
+	}
+	if _, _, err := (EmbeddingsCodec{}).DecodeTransportError([]byte(`not json`), llmprotocol.DefaultPolicy()); err == nil {
+		t.Fatal("a body that is not JSON must be an invalid upstream response")
+	}
+}
+
+func TestEmbeddingsEngineTranslateSwapsOnlyTheModel(t *testing.T) {
+	body := `{"model":"public-embed","input":["a","b"],"encoding_format":"base64","dimensions":64,"user":"u"}`
+	result, err := NewBuiltinEngine().TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, []byte(body), func(request *llmprotocol.Request) error {
+		request.Model = embeddingsBackendModel
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("TranslateRequest: %v", err)
+	}
+	assertOnlyEmbeddingsModelChanged(t, body, result.Body)
+}
+
+// Chat and embeddings never translate into each other: a chat request to an
+// embedding model and an embeddings request to a chat model both fail closed.
+func TestEmbeddingsEngineRefusesCrossFormatTranslation(t *testing.T) {
+	engine := NewBuiltinEngine()
+	chat := `{"model":"m","messages":[{"role":"user","content":"hi"}]}`
+	if _, err := engine.TranslateRequest(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIEmbeddingsV1, []byte(chat), nil); err == nil {
+		t.Fatal("a chat request must not translate to the embeddings wire")
+	}
+	embeddings := `{"model":"m","input":"hi"}`
+	if _, err := engine.TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIChatV1, []byte(embeddings), nil); err == nil {
+		t.Fatal("an embeddings request must not translate to the chat wire")
+	}
+}
+
+// A name whitelisted as a request extension for chat stays a 400 on the
+// Embeddings API, and cannot carry a field past the codec's checks.
+func TestEmbeddingsIgnoresTheRequestExtensionWhitelist(t *testing.T) {
+	policy := llmprotocol.DefaultPolicy()
+	policy.AllowedRequestExtensions = []string{"truncate_prompt_tokens", "dimensions", "model"}
+	engine, err := NewEngine(NewBuiltinRegistry(), policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"extension field":    `{"model":"m","input":"hi","truncate_prompt_tokens":5}`,
+		"invalid dimensions": `{"model":"m","input":"hi","dimensions":-3}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, translateErr := engine.TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, []byte(body), nil)
+			assertProtocolErrorCategory(t, translateErr, llmprotocol.ErrorInvalidRequest)
+		})
+	}
+	body := `{"model":"m","input":"hi","dimensions":8}`
+	result, err := engine.TranslateRequest(llmprotocol.OpenAIEmbeddingsV1, llmprotocol.OpenAIEmbeddingsV1, []byte(body), func(request *llmprotocol.Request) error {
+		request.Model = embeddingsBackendModel
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("a whitelisted standard field must still decode normally: %v", err)
+	}
+	assertOnlyEmbeddingsModelChanged(t, body, result.Body)
+}

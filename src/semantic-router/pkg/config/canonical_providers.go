@@ -40,8 +40,8 @@ type CanonicalProviderModel struct {
 	Pricing         ModelPricing          `yaml:"pricing,omitempty"`
 	Reliability     ProviderReliability   `yaml:"reliability,omitempty"`
 	// APIFormat is the API the model's backends serve, by API name:
-	// chat_completions (the default), responses, messages, images, speech or
-	// systemone. openai and anthropic are accepted as aliases of
+	// chat_completions (the default), responses, messages, images, speech,
+	// embeddings or systemone. openai and anthropic are accepted as aliases of
 	// chat_completions and messages.
 	APIFormat string `yaml:"api_format,omitempty"`
 	// Schema is the version of that API the backends speak, one of the API's

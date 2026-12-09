@@ -34,6 +34,11 @@ const (
 	// router reads the input text and forwards the other request fields, and
 	// the audio response bypasses the neutral response.
 	OpenAISpeechV1 WireFormat = "openai.speech.v1"
+	// OpenAIEmbeddingsV1 is the OpenAI Embeddings API dialect
+	// (POST /v1/embeddings). It is a sink dialect: the router swaps the model
+	// and forwards the other request fields, and the embeddings response
+	// bypasses the neutral response.
+	OpenAIEmbeddingsV1 WireFormat = "openai.embeddings.v1"
 )
 
 // APIName is the API a wire format serves, as clients and operators call it;
@@ -48,6 +53,8 @@ func (format WireFormat) APIName() string {
 		return "Anthropic Messages"
 	case OpenAIImagesV1:
 		return "Images"
+	case OpenAIEmbeddingsV1:
+		return "Embeddings"
 	default:
 		return string(format)
 	}
@@ -336,7 +343,11 @@ type Request struct {
 	ImageGeneration *ImageGenerationOptions
 	// SpeechGeneration is set for a Speech API request. Its presence requires
 	// CapabilitySpeechGeneration. The text to speak is the last user message.
-	SpeechGeneration  *SpeechGenerationOptions
+	SpeechGeneration *SpeechGenerationOptions
+	// Embeddings is set for an Embeddings API request. Its presence requires
+	// CapabilityEmbeddings. The input is not a message: no routing signal
+	// reads it.
+	Embeddings        *EmbeddingsOptions
 	ToolChoice        ToolChoice
 	ParallelToolCalls *bool
 	CandidateCount    *int64
