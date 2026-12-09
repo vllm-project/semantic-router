@@ -216,7 +216,7 @@ providers:
 | `retry_after_max` | none | Wait the `Retry-After` seconds a response asks for, up to this bound. |
 | `retry_budget_percent`, `retry_budget_min_concurrency` | three retries at once | Limit concurrent retries to a share of the requests in flight instead (20% and 3 once either is set). |
 | `consecutive_5xx` | none | Failures in a row that take a replica out of rotation. Needs two or more replicas. |
-| `base_ejection_time`, `max_ejection_percent` | `30s`, `50` | How long an ejected replica stays out (longer each time in a row), and the share that can be out at once. A pool too small for that share to allow even one replica (two replicas at 10%) still ejects the first one in standalone mode; behind Envoy, set `always_eject_one_host: true` for the same behavior, since Envoy 1.35 defaults it to false. |
+| `base_ejection_time`, `max_ejection_percent` | `30s`, `50` | How long an ejected replica stays out (longer each time in a row), and the share that can be out at once. A pool too small for that share to allow even one replica (two replicas at 10%) still ejects the first one in standalone mode. The Envoy template does not set `always_eject_one_host`, which Envoy 1.35 defaults to false, so an Envoy deployment keeps the strict cap and may never eject on such a small pool. |
 | `health_check_path`, `health_check_interval`, `health_check_timeout` | none, `10s`, `2s` | Active `GET` checks; only a `200` passes. |
 
 A provider model whose block sets neither `retry_count` nor `retry_on`, or
