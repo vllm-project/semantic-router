@@ -153,6 +153,10 @@ def create_app(runtime: Runtime, systemone_schema: str | None = None) -> Starlet
                 refused = JSON(failure, status_code=status)
                 refused.headers.update(headers)
                 return stamped(refused, timing, started)
+            except Exception:
+                # Starlette answers an exception that leaves the handler with 500.
+                status = 500
+                raise
             finally:
                 observe(endpoint, status, started)
 
@@ -183,6 +187,10 @@ def create_app(runtime: Runtime, systemone_schema: str | None = None) -> Starlet
         except RuntimeServiceError as exc:
             status = exc.status
             return stamped(JSON(exc.body(), status_code=exc.status), timing, started)
+        except Exception:
+            # Starlette answers an exception that leaves the handler with 500.
+            status = 500
+            raise
         finally:
             observe(request.url.path, status, started)
 
@@ -288,7 +296,8 @@ async def until_disconnect(request: Request, work: Awaitable[T]) -> T | None:
     """``work``'s result, or None once the client disconnects first.
 
     Then ``work`` is cancelled, which cancels its jobs' futures, so the
-    scheduler skips their batches that have not run yet.
+    scheduler skips their batches that have not run yet and stops the one
+    running at its next layer.
     """
     task = asyncio.ensure_future(work)
     left = asyncio.ensure_future(_disconnected(request))
@@ -372,6 +381,11 @@ async def _read_json(
     except (UnicodeDecodeError, ValueError) as exc:
         raise RuntimeServiceError(
             "invalid_request", f"the request body is not JSON: {exc}"
+        ) from exc
+    except RecursionError as exc:
+        # How deep a body may nest is the interpreter's limit, not the contract's.
+        raise RuntimeServiceError(
+            "invalid_request", "the request body is nested too deeply"
         ) from exc
     if files is not None:
         try:

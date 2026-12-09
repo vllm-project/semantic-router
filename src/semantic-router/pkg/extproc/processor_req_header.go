@@ -70,6 +70,13 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		return r.createErrorResponse(404, "endpoint not found"), nil
 	}
 
+	// Model discovery is a Router-owned response and always checks visibility.
+	if modelsResp := r.handleModelsRequestHeaders(method, path, ctx); modelsResp != nil {
+		ctx.SkipProcessing = false
+		detectStreamingExpectation(ctx)
+		return modelsResp, nil
+	}
+
 	// Honor x-vsr-skip-processing as early as possible: once captured we bypass
 	// every router-side header check (replay API, validation, response-API
 	// translation) and emit a plain CONTINUE so the request flows through.
@@ -101,9 +108,6 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	}
 
 	detectStreamingExpectation(ctx)
-	if modelsResp, err := r.handleModelsRequestHeaders(method, path, ctx); err != nil || modelsResp != nil {
-		return modelsResp, err
-	}
 	if responseAPIResp, err := r.handleResponseAPIRequestHeaders(method, path, ctx); err != nil || responseAPIResp != nil {
 		if method == "GET" || method == "DELETE" {
 			// A cached object would outlive key rotation or removal of its alias.
@@ -133,14 +137,22 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 }
 
 // apiRequestTarget is path as the API the request asks for answers it: under
-// the prefixes of the listener the request arrived on where the session knows
-// them, else under any listener's.
+// the prefixes of the listener the request arrived on. A standalone session
+// knows them, and an Envoy gateway names the listener in x-vsr-listener. A
+// request with neither is read under any listener's, so a client that an
+// Envoy lets name the listener can only narrow the prefixes it is read under.
 func (r *OpenAIRouter) apiRequestTarget(ctx *RequestContext, path string) string {
 	if ctx != nil && ctx.APIPath != nil {
 		return config.PrefixedRequestTarget(path, ctx.APIPath)
 	}
 	if r.Config == nil {
 		return path
+	}
+	if ctx != nil && ctx.GatewayListener != "" {
+		// A name the configuration does not have mounts no prefix; the
+		// listener's grant answers it 503 (listenerPathRejection).
+		listener, _ := r.Config.ListenerByName(ctx.GatewayListener)
+		return config.PrefixedRequestTarget(path, listener.APIPath)
 	}
 	return r.Config.APIRequestTarget(path)
 }

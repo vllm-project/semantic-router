@@ -100,6 +100,22 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  {{- if and .Values.persistence.enabled (not $customModelsMount) }}
+  {{- $modelAccessMode := default "" .Values.persistence.accessMode }}
+  {{- $modelClaimIsExclusive := eq $modelAccessMode "ReadWriteOncePod" }}
+  {{- if and .Values.persistence.existingClaim (eq $modelAccessMode "auto") }}
+  {{- $claim := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) .Values.persistence.existingClaim }}
+  {{- if $claim }}
+  {{- $modelClaimIsExclusive = has "ReadWriteOncePod" $claim.spec.accessModes }}
+  {{- end }}
+  {{- end }}
+  {{- if $modelClaimIsExclusive }}
+  strategy:
+    type: Recreate
+    {{- /* Remove server-defaulted rolling parameters from existing Deployments. */}}
+    rollingUpdate: null
+  {{- end }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "semantic-router.selectorLabels" . | nindent 6 }}

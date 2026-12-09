@@ -241,7 +241,7 @@ func TestResponseGuardHoldsStreamWithIncompleteGrounding(t *testing.T) {
 				t.Fatalf("model calls = %+v, want one with the readable context", *calls)
 			}
 			if partial {
-				assertRefusedStream(t, llmprotocol.OpenAIChatV1, client, "Response blocked by the response guard", inventoryText)
+				assertBlockedStream(t, llmprotocol.OpenAIChatV1, client, "Response blocked by the response guard", inventoryText)
 				if reason := ctx.ResponseGuard.observed().Errors[inventoryKey]; reason != "systemone_unreadable_tool_result" {
 					t.Fatalf("signal error = %q, want unreadable tool result", reason)
 				}
