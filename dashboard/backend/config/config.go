@@ -68,6 +68,9 @@ type Config struct {
 	// Platform branding (e.g., "amd" for AMD GPU deployments)
 	Platform string
 
+	// Signup is self-service sign-up for viewer accounts (off by default).
+	Signup SignupConfig
+
 	// sr-bench is a separate durable service shared by CLI and Dashboard.
 	SRBenchURL      string
 	SRBenchTokenEnv string
@@ -356,6 +359,9 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if err := resolveConfigPaths(cfg); err != nil {
+		return nil, err
+	}
+	if err := applySignupConfig(cfg); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(cfg.StatusDBPath) == "" {

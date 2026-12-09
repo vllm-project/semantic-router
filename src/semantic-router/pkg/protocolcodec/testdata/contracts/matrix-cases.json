@@ -56,6 +56,15 @@
       }
     },
     {
+      "name": "billed cost response",
+      "kind": "response",
+      "inputs": {
+        "chat": "247-chat-billed-cost-in.json",
+        "responses": "248-responses-billed-cost-in.json",
+        "anthropic": "249-anthropic-billed-cost-in.json"
+      }
+    },
+    {
       "name": "transport error",
       "kind": "error",
       "inputs": {
@@ -71,6 +80,15 @@
         "chat": "001-chat-text-in.json",
         "responses": "002-responses-text-in.json",
         "anthropic": "003-anthropic-text-in.json"
+      }
+    },
+    {
+      "name": "billed cost stream",
+      "kind": "stream",
+      "inputs": {
+        "chat": "252-chat-billed-cost-in.json",
+        "responses": "253-responses-billed-cost-in.json",
+        "anthropic": "254-anthropic-billed-cost-in.json"
       }
     },
     {

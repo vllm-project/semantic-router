@@ -296,7 +296,8 @@ async def until_disconnect(request: Request, work: Awaitable[T]) -> T | None:
     """``work``'s result, or None once the client disconnects first.
 
     Then ``work`` is cancelled, which cancels its jobs' futures, so the
-    scheduler skips their batches that have not run yet.
+    scheduler skips their batches that have not run yet and stops the one
+    running at its next layer.
     """
     task = asyncio.ensure_future(work)
     left = asyncio.ensure_future(_disconnected(request))
