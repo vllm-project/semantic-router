@@ -241,9 +241,10 @@ func TestFallbackDeadlineCountsFailedCandidateOnceForOutlierDetection(t *testing
 	}
 }
 
-// TestOutlierEjectsAtLeastOneEndpointBelowThePercentageCap covers Envoy's rule
-// that max_ejection_percent always ejects at least one host. Without it, a low
-// cap on a small cluster would silently disable outlier detection.
+// TestOutlierEjectsAtLeastOneEndpointBelowThePercentageCap covers the standalone
+// gateway's rule that the first ejection is allowed below the percentage cap.
+// Envoy 1.35 only does this when always_eject_one_host is enabled (default
+// false), so do not "fix" this back to Envoy parity.
 func TestOutlierEjectsAtLeastOneEndpointBelowThePercentageCap(t *testing.T) {
 	spec := ClusterSpec{
 		Name: "outlier-at-least-one", Endpoints: endpointSpecs("a", "b"), LBPolicy: LBRoundRobin,
