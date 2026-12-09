@@ -87,6 +87,7 @@ var requestContentRoutes = []contentRoute{
 // Routes of those owners that answer only with aggregates, names from the
 // configuration or the caller's own input.
 var contentFreeRoutes = map[string]string{
+	playgroundModelsPath:                        "protected model catalog entries contain configuration metadata only",
 	"/api/router/api/v1/observability/audit":    "the Router's management audit: config changes, no request text",
 	"/api/router/api/v1/observability/outcomes": "a feedback submission; answers with the Router's acknowledgement",
 	"/api/decision-model/observations":          "counts per model, question and answer label",

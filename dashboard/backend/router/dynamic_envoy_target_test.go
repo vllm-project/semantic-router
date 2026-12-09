@@ -1,10 +1,6 @@
 package router
 
-import (
-	"os"
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
 func TestResolveDynamicEnvoyTargetSelectsStandalonePrimaryListener(t *testing.T) {
 	t.Setenv("VLLM_SR_GATEWAY", "standalone")
@@ -22,11 +18,8 @@ func TestResolveDynamicEnvoyTargetSelectsStandalonePrimaryListener(t *testing.T)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			configPath := filepath.Join(t.TempDir(), "runtime.yaml")
-			if err := os.WriteFile(configPath, []byte("version: v0.5\nlisteners:\n"+tc.listeners), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			target, err := resolveDynamicEnvoyTarget(tc.configured, configPath)
+			data := []byte("version: v0.5\nlisteners:\n" + tc.listeners)
+			target, err := resolveDynamicEnvoyTarget(tc.configured, data)
 			if err != nil || target.String() != tc.want {
 				t.Fatalf("target = %v, err = %v, want %s", target, err, tc.want)
 			}
@@ -37,38 +30,27 @@ func TestResolveDynamicEnvoyTargetSelectsStandalonePrimaryListener(t *testing.T)
 func TestResolveDynamicEnvoyTargetPreservesExtprocScheme(t *testing.T) {
 	t.Setenv("VLLM_SR_GATEWAY", "extproc")
 	t.Setenv("VLLM_SR_PORT_OFFSET", "0")
-	configPath := filepath.Join(t.TempDir(), "runtime.yaml")
-	if err := os.WriteFile(configPath, []byte("listeners:\n  - port: 18899\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	target, err := resolveDynamicEnvoyTarget("https://custom-gateway:18443", configPath)
+	data := []byte("listeners:\n  - port: 18899\n")
+	target, err := resolveDynamicEnvoyTarget("https://custom-gateway:18443", data)
 	if err != nil || target.String() != "https://custom-gateway:18899" {
 		t.Fatalf("target = %v, err = %v, want https://custom-gateway:18899", target, err)
 	}
 }
 
 func TestResolveDynamicEnvoyTargetFollowsManagedListenerPort(t *testing.T) {
-	directory := t.TempDir()
-	configPath := filepath.Join(directory, "runtime.yaml")
-	if err := os.WriteFile(configPath, []byte("version: v0.5\nlisteners:\n  - name: public\n    address: 0.0.0.0\n    port: 9999\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	data := []byte("version: v0.5\nlisteners:\n  - name: public\n    address: 0.0.0.0\n    port: 9999\n")
 	t.Setenv("VLLM_SR_ENVOY_CONTAINER_NAME", "demo-envoy")
-	target, err := resolveDynamicEnvoyTarget("http://demo-envoy:8899", configPath)
+	target, err := resolveDynamicEnvoyTarget("http://demo-envoy:8899", data)
 	if err != nil || target.String() != "http://demo-envoy:9999" {
 		t.Fatalf("target=%v err=%v", target, err)
 	}
 }
 
 func TestResolveDynamicEnvoyTargetAppliesHostPortOffset(t *testing.T) {
-	directory := t.TempDir()
-	configPath := filepath.Join(directory, "runtime.yaml")
-	if err := os.WriteFile(configPath, []byte("version: v0.5\nlisteners:\n  - name: public\n    address: 0.0.0.0\n    port: 9999\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	data := []byte("version: v0.5\nlisteners:\n  - name: public\n    address: 0.0.0.0\n    port: 9999\n")
 	t.Setenv("VLLM_SR_ENVOY_CONTAINER_NAME", "demo-envoy")
 	t.Setenv("VLLM_SR_PORT_OFFSET", "100")
-	target, err := resolveDynamicEnvoyTarget("http://127.0.0.1:8899", configPath)
+	target, err := resolveDynamicEnvoyTarget("http://127.0.0.1:8899", data)
 	if err != nil || target.String() != "http://127.0.0.1:10099" {
 		t.Fatalf("target=%v err=%v", target, err)
 	}
@@ -89,15 +71,12 @@ func TestResolveDynamicEnvoyTargetSkipsOffsetForManagedRouter(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			configPath := filepath.Join(t.TempDir(), "runtime.yaml")
-			if err := os.WriteFile(configPath, []byte("version: v0.5\nlisteners:\n  - name: public\n    address: 0.0.0.0\n    port: 9999\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			data := []byte("version: v0.5\nlisteners:\n  - name: public\n    address: 0.0.0.0\n    port: 9999\n")
 			t.Setenv("VLLM_SR_STACK_NAME", tc.stack)
 			t.Setenv("VLLM_SR_ROUTER_CONTAINER_NAME", tc.routerName)
 			t.Setenv("VLLM_SR_ENVOY_CONTAINER_NAME", "")
 			t.Setenv("VLLM_SR_PORT_OFFSET", "100")
-			target, err := resolveDynamicEnvoyTarget(tc.target, configPath)
+			target, err := resolveDynamicEnvoyTarget(tc.target, data)
 			if err != nil || target.String() != tc.want {
 				t.Fatalf("target=%v err=%v", target, err)
 			}

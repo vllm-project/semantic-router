@@ -154,6 +154,7 @@ Feature controls:
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |
 | `DASHBOARD_ALLOWED_ORIGINS` | Comma-separated browser origins permitted for cookie-authenticated writes; default empty (own request origin only). See [Authentication and write safety](#authentication-and-write-safety). |
+| `DASHBOARD_PLAYGROUND_CLIENT_KEY_ENVS` | Comma-separated environment variable names the Dashboard may use for protected Playground calls. Inject the key values into the Dashboard process as secrets. |
 | `DASHBOARD_JWT_EXPIRY_HOURS` | Session JWT lifetime in hours; default `12`. |
 | `DASHBOARD_PLATFORM` | Platform branding, e.g. `rocm` for AMD GPU deployments; default empty. |
 | `DASHBOARD_STATUS_DB_PATH` | SQLite path for durable hourly service history. Empty selects `status.sqlite` beside `DASHBOARD_AUTH_DB_PATH`, which is `./data/status.sqlite` with the default auth path. |
@@ -322,6 +323,14 @@ test request make a model answer and need `inference.run` (a model probe
 needs `evaluation.run`), so a viewer's Playground previews routes only.
 Previews are limited to 30 a minute per account and, behind
 `DASHBOARD_TRUSTED_PROXIES`, 120 a minute per network.
+
+When the connected Router supports `entrypoints[].client_auth`, a protected
+chat model is available in Playground to admins with both `inference.run` and
+`playground.protected.run`. The Dashboard uses the first usable `api_key_envs`
+reference listed in `DASHBOARD_PLAYGROUND_CLIENT_KEY_ENVS` and provisioned in its
+own environment. The key stays on the server. A missing key makes the model
+unavailable in Playground. A Router `401` reports a model authorization error
+and keeps the Dashboard session signed in.
 
 ### Self-service sign-up
 
