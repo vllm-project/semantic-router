@@ -449,7 +449,11 @@ def _validated_env_entries(
     return entries
 
 
-def _router_environment_reference_names(value: str) -> set[str]:
+def _router_environment_reference_names(
+    value: str,
+    *,
+    include_defaulted: bool = True,
+) -> set[str]:
     """Extract environment references using the Router's expansion rules."""
 
     names: set[str] = set()
@@ -478,12 +482,15 @@ def _router_environment_reference_names(value: str) -> set[str]:
                 continue
 
             inner = value[index + 2 : closing]
-            name, separator, _default = inner.partition("-")
+            name, separator, default_value = inner.partition("-")
 
             if separator and name.endswith(":"):
                 name = name[:-1]
 
-            if _ENV_NAME.fullmatch(name):
+            has_usable_default = bool(separator and default_value)
+            if _ENV_NAME.fullmatch(name) and (
+                include_defaulted or not has_usable_default
+            ):
                 names.add(name)
 
             index = closing + 1
@@ -512,7 +519,11 @@ def _router_environment_reference_names(value: str) -> set[str]:
     return names
 
 
-def _environment_reference_names(value: object) -> set[str]:
+def _environment_reference_names(
+    value: object,
+    *,
+    include_defaulted: bool = True,
+) -> set[str]:
     """Collect Router environment references from in-memory Helm values."""
 
     names: set[str] = set()
@@ -527,7 +538,12 @@ def _environment_reference_names(value: object) -> set[str]:
         elif isinstance(node, list):
             pending.extend(node)
         elif isinstance(node, str):
-            names.update(_router_environment_reference_names(node))
+            names.update(
+                _router_environment_reference_names(
+                    node,
+                    include_defaulted=include_defaulted,
+                )
+            )
     return names
 
 

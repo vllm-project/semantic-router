@@ -596,6 +596,7 @@ def test_environment_reference_names_match_router_expansion_rules():
         "unbraced": "$UNBRACED_KEY",
         "colon_default": "${COLON_DEFAULT_KEY:-fallback}",
         "dash_default": "${DASH_DEFAULT_KEY-fallback}",
+        "empty_default": "${EMPTY_DEFAULT:-}",
         "escaped": "$${ESCAPED_KEY}",
         "lowercase": "${user_content}",
         "price": "$100",
@@ -610,5 +611,155 @@ def test_environment_reference_names_match_router_expansion_rules():
         "UNBRACED_KEY",
         "COLON_DEFAULT_KEY",
         "DASH_DEFAULT_KEY",
+        "EMPTY_DEFAULT",
         "EXPLICIT_API_KEY",
     }
+
+    assert _environment_reference_names(
+        config,
+        include_defaulted=False,
+    ) == {
+        "BRACED_KEY",
+        "UNBRACED_KEY",
+        "EMPTY_DEFAULT",
+        "EXPLICIT_API_KEY",
+    }
+
+
+@pytest.mark.parametrize(
+    ("replacement_keys", "expect_error"),
+    [
+        pytest.param({"OLD_PROVIDER_KEY"}, False, id="complete-replacement"),
+        pytest.param({"NEW_PROVIDER_KEY"}, True, id="incomplete-replacement"),
+    ],
+)
+def test_recovers_when_legacy_secret_was_deleted(
+    credential_validation_backend,
+    monkeypatch,
+    replacement_keys,
+    expect_error,
+):
+    backend, _ = credential_validation_backend
+    original_run = backend._run
+
+    monkeypatch.setattr(
+        backend,
+        "_current_release_env_secret_refs",
+        lambda: {LEGACY_ENV_SECRET_NAME},
+    )
+    monkeypatch.setattr(backend, "_list_managed_env_secrets", set)
+
+    def fake_run(cmd, **kwargs):
+        if cmd[2] == "secret":
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return original_run(cmd, **kwargs)
+
+    monkeypatch.setattr(backend, "_run", fake_run)
+
+    replacement_plan = EnvSecretPlan(
+        owner="test-release",
+        name="vllm-sr-env-new",
+        manifest="",
+        key_count=len(replacement_keys),
+        keys=frozenset(replacement_keys),
+    )
+
+    if expect_error:
+        with pytest.raises(RuntimeError, match="OLD_PROVIDER_KEY"):
+            backend._validate_preserved_config_credentials(
+                values={"configMap": {"applyValuesRevision": "revision-1"}},
+                replacement_secret_plan=replacement_plan,
+            )
+    else:
+        backend._validate_preserved_config_credentials(
+            values={"configMap": {"applyValuesRevision": "revision-1"}},
+            replacement_secret_plan=replacement_plan,
+        )
+
+
+def test_allows_defaulted_host_during_legacy_secret_recovery(
+    credential_validation_backend,
+    monkeypatch,
+):
+    backend, live_config_map = credential_validation_backend
+    original_run = backend._run
+
+    live_config_map["data"]["config.yaml"] = (
+        "providers:\n"
+        "  models:\n"
+        "    - name: test-model\n"
+        '      endpoint: "${OPTIONAL_PROVIDER_HOST:-127.0.0.1}:8000"\n'
+        "      auth:\n"
+        "        api_key_env: OLD_PROVIDER_KEY\n"
+    )
+
+    monkeypatch.setattr(
+        backend,
+        "_current_release_env_secret_refs",
+        lambda: {LEGACY_ENV_SECRET_NAME},
+    )
+    monkeypatch.setattr(backend, "_list_managed_env_secrets", set)
+
+    def fake_run(cmd, **kwargs):
+        if cmd[2] == "secret":
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return original_run(cmd, **kwargs)
+
+    monkeypatch.setattr(backend, "_run", fake_run)
+
+    replacement_plan = EnvSecretPlan(
+        owner="test-release",
+        name="vllm-sr-env-new",
+        manifest="",
+        key_count=1,
+        keys=frozenset({"OLD_PROVIDER_KEY"}),
+    )
+
+    backend._validate_preserved_config_credentials(
+        values={"configMap": {"applyValuesRevision": "revision-1"}},
+        replacement_secret_plan=replacement_plan,
+    )
+
+
+def test_fails_closed_when_legacy_secret_lookup_is_forbidden(
+    credential_validation_backend,
+    monkeypatch,
+):
+    backend, _ = credential_validation_backend
+    original_run = backend._run
+
+    monkeypatch.setattr(
+        backend,
+        "_current_release_env_secret_refs",
+        lambda: {LEGACY_ENV_SECRET_NAME},
+    )
+    monkeypatch.setattr(backend, "_list_managed_env_secrets", set)
+
+    def fake_run(cmd, **kwargs):
+        if cmd[2] == "secret":
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout="",
+                stderr="Error from server (Forbidden): secrets is forbidden",
+            )
+        return original_run(cmd, **kwargs)
+
+    monkeypatch.setattr(backend, "_run", fake_run)
+
+    replacement_plan = EnvSecretPlan(
+        owner="test-release",
+        name="vllm-sr-env-new",
+        manifest="",
+        key_count=1,
+        keys=frozenset({"OLD_PROVIDER_KEY"}),
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Failed to inspect Kubernetes Secret",
+    ):
+        backend._validate_preserved_config_credentials(
+            values={"configMap": {"applyValuesRevision": "revision-1"}},
+            replacement_secret_plan=replacement_plan,
+        )

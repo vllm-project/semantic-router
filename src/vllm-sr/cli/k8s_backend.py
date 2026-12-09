@@ -430,7 +430,12 @@ class K8sBackend:
         config_text = live_config_map.get("data", {}).get("config.yaml", "")
         live_config = yaml.safe_load(config_text) or {}
 
-        required_env_names = _environment_reference_names(live_config)
+        # References with non-empty Router defaults can resolve without a
+        # Secret binding, so they are not required during credential recovery.
+        required_env_names = _environment_reference_names(
+            live_config,
+            include_defaulted=False,
+        )
 
         if not required_env_names:
             return
@@ -532,6 +537,12 @@ class K8sBackend:
             )
 
             if secret_payload is None:
+                if secret_name in legacy_secret_refs:
+                    # The legacy Secret was deleted. Its previous keys are
+                    # unavailable, so require replacement coverage for every
+                    # required reference in the preserved ConfigMap.
+                    previous_managed_keys.update(required_env_names)
+                    continue
                 raise RuntimeError(
                     "Cannot validate preserved Router ConfigMap credentials: "
                     f"referenced Secret {secret_name} no longer exists."
