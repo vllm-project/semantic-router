@@ -288,6 +288,8 @@ export interface TestQueryResult {
   signalErrorMatches?: Record<string, boolean>
   isFallbackDecision?: boolean // True if matched decision is a system fallback
   fallbackReason?: string // Reason for fallback (e.g., "low_confidence", "no_match")
+  /** The Dashboard refused the preview: the account may not run it, or ran too many. */
+  refused?: boolean
 }
 
 export interface MatchedSignal {

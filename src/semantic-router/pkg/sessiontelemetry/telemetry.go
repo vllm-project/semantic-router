@@ -147,9 +147,12 @@ type TurnParams struct {
 	CacheAccountingConfidence   float64
 
 	// Pricing holds the active per-1M token rates for this dispatch.
-	// When zero, cost fields are omitted from the log event and no cost
-	// histogram observation is recorded.
+	// When zero and BilledCost is nil, cost fields are omitted from the log
+	// event and no cost histogram observation is recorded.
 	Pricing TurnPricing
+	// BilledCost is the provider's own charge for the turn, which stands for
+	// the turn's cost instead of its tokens at Pricing; nil when none.
+	BilledCost *float64
 
 	ResponseAPI *ResponseAPIInput
 	Chat        *ChatInput
@@ -203,6 +206,9 @@ func RecordTurn(p TurnParams) {
 	domain := normalizeDomain(p.Domain)
 
 	costThisTurn := computeCost(p.PromptTokens, p.CachedPromptTokens, p.CacheWriteTokens, p.CacheWrite1hTokens, p.CompletionTokens, p.Pricing)
+	if p.BilledCost != nil {
+		costThisTurn = *p.BilledCost
+	}
 
 	t := nowFn()
 	stateKey := scopedTelemetrySessionID(p.RoutingScope, key)
@@ -214,7 +220,7 @@ func RecordTurn(p TurnParams) {
 
 	metrics.RecordSessionTurnTokens(model, domain, float64(p.PromptTokens), float64(p.CompletionTokens))
 	currency := pricingCurrency(p.Pricing)
-	if p.Pricing.IsConfigured() {
+	if p.Pricing.IsConfigured() || p.BilledCost != nil {
 		metrics.RecordSessionTurnCost(model, domain, currency, costThisTurn)
 	}
 	logSessionTurn(p, publicSessionID, turn, apiKind, model, domain, currency, costThisTurn, cumulative, t)
@@ -343,9 +349,15 @@ func logSessionTurn(
 		fields["pricing_cached_input_per_1m"] = p.Pricing.CachedInputPer1M
 		fields["pricing_cache_write_per_1m"] = p.Pricing.EffectiveCacheWritePer1M()
 		fields["pricing_cache_write_1h_per_1m"] = p.Pricing.EffectiveCacheWrite1hPer1M()
+	}
+	if p.Pricing.IsConfigured() || p.BilledCost != nil {
 		fields["pricing_currency"] = currency
 		fields["cost_this_turn"] = costThisTurn
 		fields["cumulative_cost"] = cumulative.cost
+		fields["cost_source"] = "priced"
+		if p.BilledCost != nil {
+			fields["cost_source"] = "billed"
+		}
 	}
 	logging.LogEvent("session_turn_tokens", fields)
 }

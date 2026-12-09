@@ -246,6 +246,10 @@ log_info "Testing Service names stay within 63 characters..."
 python3 -m unittest discover -s deploy/helm -p test_service_names.py -v
 echo ""
 
+log_info "Testing the Dashboard listens on its target port..."
+python3 -m unittest discover -s deploy/helm -p test_dashboard_port.py -v
+echo ""
+
 log_info "Testing custom workspace models mount rendering..."
 cat > "$TEMP_DIR/workspace-models-values.yaml" <<'YAML'
 extraVolumes:
