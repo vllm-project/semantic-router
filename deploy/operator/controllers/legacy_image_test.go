@@ -320,3 +320,267 @@ func TestRetiredEnvoyConfigKeptWhileLegacyPodTemplateMountsIt(t *testing.T) {
 		t.Fatal("retired Envoy ConfigMap survived after the Pod template stopped referencing it")
 	}
 }
+
+// TestDeferredLegacyTemplateKeepsRecreateStrategy covers the follow-up on
+// issue #7485: disabling persistence in the CR must not drop the Recreate
+// strategy while the deferred legacy Pod template still mounts the old
+// ReadWriteOncePod claim. Otherwise a single-replica rollout stalls because the
+// replacement Pod cannot attach the claim until the old Pod exits.
+func TestDeferredLegacyTemplateKeepsRecreateStrategy(t *testing.T) {
+	ctx := context.Background()
+	legacyImage := "example.test/router:legacy"
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default"},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Image: vllmv1alpha1.ImageSpec{Repository: legacyImage},
+			// Persistence is disabled, so the desired standalone template has
+			// no model volume; the deferred legacy template still mounts one.
+		},
+	}
+	claimName := sr.Name + "-models"
+	existing := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "semantic-router",
+						Image: legacyImage,
+						Args:  []string{"-config=/etc/config.yaml"},
+					}},
+					Volumes: []corev1.Volume{{
+						Name: "model-storage",
+						VolumeSource: corev1.VolumeSource{
+							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName},
+						},
+					}},
+				},
+			},
+		},
+	}
+	claim := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: claimName, Namespace: sr.Namespace},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod},
+		},
+	}
+	s := newOperatorTestScheme(t)
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, existing, claim, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-config", Namespace: sr.Namespace},
+	}).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	if err := r.reconcileDeployment(ctx, sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("reconcileDeployment: %v", err)
+	}
+
+	got := &appsv1.Deployment{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+		t.Fatalf("Deployment strategy = %q, want Recreate for the deferred ReadWriteOncePod claim", got.Spec.Strategy.Type)
+	}
+	if len(got.Spec.Template.Spec.Volumes) != 1 ||
+		got.Spec.Template.Spec.Volumes[0].PersistentVolumeClaim == nil {
+		t.Fatalf("deferred legacy model volume was lost: %+v", got.Spec.Template.Spec.Volumes)
+	}
+}
+
+// TestRetryAfterStandaloneTemplateWrittenRevertsToLegacyReplicaSet covers the
+// retry case on issue #7485: an earlier Operator release already wrote the
+// incompatible standalone template, so the ready legacy Pods belong to the
+// previous ReplicaSet. The reconciler must keep that template and target the
+// numeric listener port, or the ready legacy Pod drops out of the Service
+// endpoints while the new Pod cannot start.
+func TestRetryAfterStandaloneTemplateWrittenRevertsToLegacyReplicaSet(t *testing.T) {
+	ctx := context.Background()
+	legacyImage := "example.test/router:legacy"
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default", UID: types.UID("sr-uid")},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Image: vllmv1alpha1.ImageSpec{Repository: legacyImage},
+		},
+	}
+	labels := semanticRouterLabels(sr)
+
+	// The Deployment was already overwritten with the standalone template that
+	// a pinned legacy image cannot run.
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace, UID: types.UID("deploy-uid")},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "semantic-router",
+						Image: legacyImage,
+						Args:  []string{"-gateway=standalone"},
+						Ports: []corev1.ContainerPort{{Name: DefaultListenerName, ContainerPort: DefaultListenerPort}},
+					}},
+				},
+			},
+		},
+	}
+
+	// The ready legacy Pods belong to the previous ReplicaSet.
+	legacyTemplate := corev1.PodTemplateSpec{
+		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{
+			"app.kubernetes.io/name":     "semantic-router",
+			"app.kubernetes.io/instance": sr.Name,
+			"pod-template-hash":          "legacy",
+		}},
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{
+				{
+					Name:  "semantic-router",
+					Image: legacyImage,
+					Args:  []string{"-config=/etc/config.yaml"},
+				},
+				{
+					Name:  "envoy-proxy",
+					Image: "envoyproxy/envoy:v1.35.3",
+					Ports: []corev1.ContainerPort{{Name: "envoy-http", ContainerPort: DefaultListenerPort}},
+				},
+			},
+		},
+	}
+	replicaSet := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      sr.Name + "-legacy",
+			Namespace: sr.Namespace,
+			Labels:    legacyTemplate.Labels,
+		},
+		Spec:   appsv1.ReplicaSetSpec{Template: legacyTemplate},
+		Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1},
+	}
+
+	// An earlier Operator also wrote the standalone named port into the Service.
+	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
+		Spec: corev1.ServiceSpec{
+			Ports: []corev1.ServicePort{{
+				Name:       DefaultListenerName,
+				Port:       DefaultListenerPort,
+				TargetPort: intstr.FromString(DefaultListenerName),
+			}},
+		},
+	}
+
+	s := newOperatorTestScheme(t)
+	if err := controllerutil.SetControllerReference(deployment, replicaSet, s); err != nil {
+		t.Fatal(err)
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).
+		WithObjects(sr, deployment, replicaSet, service, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-config", Namespace: sr.Namespace},
+		}).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	if err := r.reconcileDeployment(ctx, sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("reconcileDeployment: %v", err)
+	}
+	if err := r.reconcileService(ctx, sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("reconcileService: %v", err)
+	}
+
+	gotDeployment := &appsv1.Deployment{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, gotDeployment); err != nil {
+		t.Fatal(err)
+	}
+	containers := gotDeployment.Spec.Template.Spec.Containers
+	if len(containers) != 2 || containers[1].Name != "envoy-proxy" {
+		t.Fatalf("ready legacy template was not restored: %+v", containers)
+	}
+	for _, arg := range containers[0].Args {
+		if arg == "-gateway=standalone" {
+			t.Fatalf("standalone args were re-applied to a pinned legacy image: %v", containers[0].Args)
+		}
+	}
+
+	gotService := &corev1.Service{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, gotService); err != nil {
+		t.Fatal(err)
+	}
+	var port *corev1.ServicePort
+	for i := range gotService.Spec.Ports {
+		if gotService.Spec.Ports[i].Port == DefaultListenerPort {
+			port = &gotService.Spec.Ports[i]
+			break
+		}
+	}
+	if port == nil {
+		t.Fatalf("inference port %d missing from the Service: %+v", DefaultListenerPort, gotService.Spec.Ports)
+	}
+	if port.TargetPort != intstr.FromInt32(DefaultListenerPort) {
+		t.Fatalf("Service targetPort = %v, want the numeric listener port %d so the legacy Pod stays reachable",
+			port.TargetPort, DefaultListenerPort)
+	}
+
+	// The numeric targetPort must match a port the restored template exposes.
+	if !podTemplateExposesPortNumber(&gotDeployment.Spec.Template, int32(port.TargetPort.IntValue())) {
+		t.Fatalf("Service targetPort %d is not exposed by the restored legacy template", port.TargetPort.IntValue())
+	}
+}
+
+func podTemplateExposesPortNumber(template *corev1.PodTemplateSpec, number int32) bool {
+	for i := range template.Spec.Containers {
+		for _, port := range template.Spec.Containers[i].Ports {
+			if port.ContainerPort == number {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestRetiredEnvoyConfigKeptWhileProjectedVolumeMountsIt covers the follow-up
+// on issue #7485 for projected volumes: cleanup must also see ConfigMap sources
+// under volumes[].projected.sources[], or it deletes the ConfigMap while the
+// Pod template still mounts it.
+func TestRetiredEnvoyConfigKeptWhileProjectedVolumeMountsIt(t *testing.T) {
+	ctx := context.Background()
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default"},
+	}
+	configMapName := sr.Name + retiredEnvoyConfigSuffix
+
+	template := corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+		Volumes: []corev1.Volume{{
+			Name: "projected-envoy-config",
+			VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+				Sources: []corev1.VolumeProjection{{
+					ConfigMap: &corev1.ConfigMapProjection{
+						LocalObjectReference: corev1.LocalObjectReference{Name: configMapName},
+					},
+				}},
+			}},
+		}},
+		Containers: []corev1.Container{{
+			Name:  "semantic-router",
+			Image: "example.test/router:legacy",
+			Args:  []string{"-config=/etc/config.yaml"},
+		}},
+	}}
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace, Generation: 1},
+		Spec:       appsv1.DeploymentSpec{Template: template},
+		Status:     appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 1, UpdatedReplicas: 1},
+	}
+	retired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: configMapName, Namespace: sr.Namespace}}
+
+	s := newOperatorTestScheme(t)
+	if err := controllerutil.SetControllerReference(sr, retired, s); err != nil {
+		t.Fatal(err)
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment, retired).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	if err := r.deleteRetiredEnvoyConfig(ctx, sr); err != nil {
+		t.Fatalf("deleteRetiredEnvoyConfig() failed: %v", err)
+	}
+	if err := cl.Get(ctx, types.NamespacedName{Name: configMapName, Namespace: sr.Namespace}, &corev1.ConfigMap{}); err != nil {
+		t.Fatalf("retired Envoy ConfigMap was removed while a projected volume still mounts it: %v", err)
+	}
+}

@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -127,35 +128,75 @@ func legacyRouterArgs(args []string) bool {
 	return true
 }
 
-// deferLegacyPodSpec reports whether the pinned image is a pre-standalone
-// Router that cannot accept the new Pod template. It keeps the whole running
-// Pod spec — not just the args — because the old Pod also carried the Envoy
-// sidecar and gRPC/TCP probes; applying standalone HTTP probes on 8801 to a
-// legacy image would keep the rollout stalled even with the old args (issue
-// #7485). Only the identity fields the reconciler manages (replicas and pod
-// annotations) are applied afterwards.
-func deferLegacyPodSpec(found *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) bool {
-	if gatewayMode != GatewayModeStandalone || sr.Spec.Image.Repository == "" {
+// isLegacyPodTemplate reports whether the template runs a pre-standalone
+// Router image pinned by spec.image. Such an image cannot accept the new Pod
+// template: it has no -gateway flag and no HTTP listener on 8801.
+func isLegacyPodTemplate(template *corev1.PodTemplateSpec, image string) bool {
+	if template == nil || len(template.Spec.Containers) == 0 {
 		return false
 	}
-	if len(found.Spec.Template.Spec.Containers) == 0 {
-		return false
-	}
-	image := semanticRouterImage(sr)
-	old := found.Spec.Template.Spec.Containers[0]
+	old := template.Spec.Containers[0]
 	if old.Image != image {
 		return false // image changed together with the mode: assume compatible
 	}
 	return legacyRouterArgs(old.Args)
 }
 
+// legacyPodTemplate returns the Pod template to keep for a pinned legacy image,
+// or nil when the desired template should be applied. It keeps the whole
+// running Pod spec — not just the args — because the old Pod also carried the
+// Envoy sidecar and gRPC/TCP probes; applying standalone HTTP probes on 8801 to
+// a legacy image would keep the rollout stalled even with the old args (issue
+// #7485). Only the identity fields the reconciler manages (replicas and pod
+// annotations) are applied afterwards.
+//
+// When an earlier Operator release already overwrote the Deployment with the
+// incompatible standalone template, the ready legacy Pods still belong to the
+// previous ReplicaSet. Its template is the one those Pods are running, so keep
+// it until the image is updated instead of replacing the Pods with a template
+// that cannot start.
+func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) (*corev1.PodTemplateSpec, error) {
+	if gatewayMode != GatewayModeStandalone || sr.Spec.Image.Repository == "" {
+		return nil, nil
+	}
+	image := semanticRouterImage(sr)
+	if isLegacyPodTemplate(&found.Spec.Template, image) {
+		return &found.Spec.Template, nil
+	}
+
+	replicaSets := &appsv1.ReplicaSetList{}
+	listOptions := []client.ListOption{client.InNamespace(found.Namespace)}
+	if found.Spec.Selector != nil && len(found.Spec.Selector.MatchLabels) > 0 {
+		listOptions = append(listOptions, client.MatchingLabels(found.Spec.Selector.MatchLabels))
+	}
+	if err := r.List(ctx, replicaSets, listOptions...); err != nil {
+		return nil, fmt.Errorf("list ReplicaSets for legacy Pod template: %w", err)
+	}
+
+	// Pick the ReplicaSet with the most ready Pods so the kept template matches
+	// what the Service currently routes to.
+	var best *appsv1.ReplicaSet
+	for i := range replicaSets.Items {
+		rs := &replicaSets.Items[i]
+		if rs.Status.ReadyReplicas == 0 || !metav1.IsControlledBy(rs, found) {
+			continue
+		}
+		if !isLegacyPodTemplate(&rs.Spec.Template, image) {
+			continue
+		}
+		if best == nil || rs.Status.ReadyReplicas > best.Status.ReadyReplicas {
+			best = rs
+		}
+	}
+	if best == nil {
+		return nil, nil
+	}
+	return &best.Spec.Template, nil
+}
+
 func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) error {
 	deployment := r.generateDeployment(sr, gatewayMode)
 	hpaEnabled := sr.Spec.Autoscaling.Enabled != nil && *sr.Spec.Autoscaling.Enabled
-	if err := r.setDeploymentStrategyForClaims(ctx, deployment); err != nil {
-		return err
-	}
-	updateModelStorageCondition(sr, deployment, hpaEnabled)
 	if err := r.annotateDeploymentConfig(ctx, sr, deployment); err != nil {
 		return err
 	}
@@ -170,6 +211,9 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	found := &appsv1.Deployment{}
 	err := r.Get(ctx, types.NamespacedName{Name: deployment.Name, Namespace: deployment.Namespace}, found)
 	if err != nil && errors.IsNotFound(err) {
+		if strategyErr := r.applyDeploymentStrategy(ctx, deployment, sr, hpaEnabled); strategyErr != nil {
+			return strategyErr
+		}
 		deployment.Annotations = recordManagedAnnotations(nil, managedPodAnnotationsAnnotation, podAnnotations)
 		return r.Create(ctx, deployment)
 	} else if err != nil {
@@ -180,11 +224,23 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	// template. Keep the running Pod spec — args, the Envoy sidecar, and the
 	// gRPC/TCP probes — so the Pod stays ready and the Service keeps its
 	// inference endpoint until spec.image is updated.
-	if deferLegacyPodSpec(found, sr, gatewayMode) {
-		deployment.Spec.Template.Spec = *found.Spec.Template.Spec.DeepCopy()
+	legacyTemplate, err := r.legacyPodTemplate(ctx, found, sr, gatewayMode)
+	if err != nil {
+		return err
+	}
+	if legacyTemplate != nil {
+		deployment.Spec.Template.Spec = *legacyTemplate.Spec.DeepCopy()
 		log.FromContext(ctx).Info(
 			"Deferring standalone Pod template for a pinned legacy image; update spec.image to complete the migration",
 			"image", semanticRouterImage(sr))
+	}
+
+	// Calculate the strategy from the final Pod template. A deferred legacy
+	// template can still mount a ReadWriteOncePod claim even when the CR has
+	// already disabled persistence, and without Recreate the replacement Pod
+	// cannot attach the claim while the old Pod is still running.
+	if strategyErr := r.applyDeploymentStrategy(ctx, deployment, sr, hpaEnabled); strategyErr != nil {
+		return strategyErr
 	}
 
 	// The HPA owns Deployment replicas while autoscaling is enabled. Keep the
@@ -216,6 +272,17 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 		})
 	}
 
+	return nil
+}
+
+// applyDeploymentStrategy derives the rollout strategy and the model-storage
+// condition from the Deployment's final Pod template.
+func (r *SemanticRouterReconciler) applyDeploymentStrategy(ctx context.Context, deployment *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter, hpaEnabled bool) error {
+	deployment.Spec.Strategy = appsv1.DeploymentStrategy{}
+	if err := r.setDeploymentStrategyForClaims(ctx, deployment); err != nil {
+		return err
+	}
+	updateModelStorageCondition(sr, deployment, hpaEnabled)
 	return nil
 }
 
@@ -270,14 +337,36 @@ func keepOtherPodAnnotations(desired, found *appsv1.Deployment, podAnnotations m
 // Operator releases before standalone mode read.
 const retiredEnvoyConfigSuffix = "-envoy-config"
 
+// podTemplateExposesPort reports whether any container in the template declares
+// the named container port. A Service targetPort that names a port no container
+// exposes resolves to no endpoints.
+func podTemplateExposesPort(template *corev1.PodTemplateSpec, name string) bool {
+	for i := range template.Spec.Containers {
+		for _, port := range template.Spec.Containers[i].Ports {
+			if port.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // podTemplateReferencesConfigMap reports whether the Pod template still mounts
 // or reads the named ConfigMap. A deferred legacy template keeps the Envoy
 // sidecar and its ConfigMap volume, so the retired ConfigMap must stay until
 // the template itself is replaced.
 func podTemplateReferencesConfigMap(template *corev1.PodTemplateSpec, name string) bool {
 	for i := range template.Spec.Volumes {
-		if ref := template.Spec.Volumes[i].ConfigMap; ref != nil && ref.Name == name {
+		volume := &template.Spec.Volumes[i]
+		if ref := volume.ConfigMap; ref != nil && ref.Name == name {
 			return true
+		}
+		if projected := volume.Projected; projected != nil {
+			for j := range projected.Sources {
+				if ref := projected.Sources[j].ConfigMap; ref != nil && ref.Name == name {
+					return true
+				}
+			}
 		}
 	}
 	containers := make([]corev1.Container, 0, len(template.Spec.InitContainers)+len(template.Spec.Containers))
@@ -356,6 +445,26 @@ func (r *SemanticRouterReconciler) reconcileService(ctx context.Context, sr *vll
 			svc.Spec.Ports[i].TargetPort = old.TargetPort
 			if old.NodePort != 0 {
 				svc.Spec.Ports[i].NodePort = old.NodePort
+			}
+		}
+	}
+
+	// An earlier Operator may already have written the standalone named port
+	// into the Service before the Pod template was deferred back to a legacy
+	// image. A named targetPort resolves only when a container declares it, and
+	// a legacy Pod has no "http-8801" port, so it would silently drop out of the
+	// Service endpoints. Target the numeric listener port the Envoy sidecar
+	// still serves until the image update completes the migration.
+	deployment := &appsv1.Deployment{}
+	if err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, deployment); err == nil &&
+		isLegacyPodTemplate(&deployment.Spec.Template, semanticRouterImage(sr)) {
+		for i := range svc.Spec.Ports {
+			if svc.Spec.Ports[i].Port != DefaultListenerPort {
+				continue
+			}
+			target := svc.Spec.Ports[i].TargetPort
+			if target.Type == intstr.String && !podTemplateExposesPort(&deployment.Spec.Template, target.StrVal) {
+				svc.Spec.Ports[i].TargetPort = intstr.FromInt32(DefaultListenerPort)
 			}
 		}
 	}
