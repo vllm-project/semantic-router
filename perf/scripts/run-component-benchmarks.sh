@@ -16,7 +16,15 @@ run_group() {
   local group="$1"
   shift
   printf 'Running %s benchmarks\n' "$group"
-  go test -run '^$' "$@" -benchmem -benchtime="$benchtime" -timeout="$timeout" ./benchmarks/...
+  # Spaces are not valid in a benchmark group name, so the recorder's checkpoint
+  # path stays a single token.
+  local id="${group// /-}"
+  if [[ -n "${PERF_PROGRESS_DIR:-}" ]]; then
+    bash scripts/benchmark-progress.sh "$PERF_PROGRESS_DIR" "$id" -- \
+      go test -run '^$' "$@" -benchmem -benchtime="$benchtime" -timeout="$timeout" ./benchmarks/...
+  else
+    go test -run '^$' "$@" -benchmem -benchtime="$benchtime" -timeout="$timeout" ./benchmarks/...
+  fi
 }
 
 # TestMain releases the model-runtime lease when each Go test process exits.

@@ -77,6 +77,7 @@ import InsightsRoutingTrace from './InsightsRoutingTrace'
 import InsightsSessionRoutes, { InsightsSessionPosition } from './InsightsSessionRoutes'
 import { useSessionRun } from './insightsRunsData'
 import { getRunPath } from './insightsRunSupport'
+import { withBasePath } from '../utils/basePath'
 
 // One record, its models read by their labels.
 export default function InsightsRecordPage() {
@@ -366,7 +367,7 @@ function RecordInsight() {
               <DropdownMenuContent align="end" className="w-48">
                 <DropdownMenuItem
                   onSelect={() =>
-                    copy(`${window.location.origin}${getInsightsRecordPath(record.id)}`, 'Link')
+                    copy(`${window.location.origin}${withBasePath(getInsightsRecordPath(record.id))}`, 'Link')
                   }
                 >
                   <Link2 />

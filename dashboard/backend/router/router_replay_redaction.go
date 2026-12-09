@@ -84,7 +84,7 @@ func requestCanViewReplayFlowDetails(r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	return ac.Perms[auth.PermConfigWrite]
+	return ac.Perms[auth.PermRequestContentRead]
 }
 
 func redactReplayResponseBody(body []byte) ([]byte, bool, error) {

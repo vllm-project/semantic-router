@@ -69,10 +69,11 @@ and token sources in the management API configuration. Then send:
 Authorization: Bearer <token>
 ```
 
-`GET /health` remains public. Other routes enforce their assigned permission
-when bearer authentication is enabled. Configuration and replay responses can
-also redact sensitive fields unless the principal has the corresponding detail
-permission.
+`GET /health` remains public. When bearer authentication is enabled, other
+routes enforce their assigned permission. On the management port,
+`GET /v1/models` requires `config.read` and returns a catalog with
+`Cache-Control: no-store`. Configuration and replay responses can redact
+sensitive fields according to the principal's detail permission.
 
 ## Health and discovery
 
@@ -346,6 +347,10 @@ keep the replaced document in the configuration history, write the config
 file with the mode, owner and group it had, and trigger reload;
 an active config still does not prove that upstream model backends are
 healthy. Check `/ready` and send a representative request after a change.
+One mutation runs at a time; another meanwhile answers `409
+DEPLOY_IN_PROGRESS`. A `PUT` or `PATCH` of `/api/v1/config` whose client
+disconnects before the new document is validated, such as a process restarted
+mid-request, changes nothing and releases the lock at once.
 
 For file-backed configuration, the Router uses filesystem notifications when
 available for paths with no symbolic links. If the config file or a parent
@@ -692,7 +697,7 @@ Inspect configured and loaded model and classifier resources.
 | `GET` | `/api/v1/inventory/classifier` | Get classifier information and status (secrets redacted without secret_view) |
 | `GET` | `/api/v1/inventory/embedding-models` | Get information about loaded embedding models |
 | `GET` | `/api/v1/inventory/model-runtime` | Get the model_runtime deployments: process, readiness, restarts and served model cards |
-| `GET` | `/v1/models` | OpenAI-compatible public model and Entrypoint listing |
+| `GET` | `/v1/models` | List OpenAI-compatible models visible to the caller |
 
 ### observability
 

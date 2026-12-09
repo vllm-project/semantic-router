@@ -1140,15 +1140,19 @@ class NativeEngineModel(EngineModel):
         stack's reduced copy when one is loaded, and every stack has its graphs.
         A batch that names a tower runs it on its named inputs. Towers carry
         image/audio inputs with no token count, so they run the configured
-        count and stay out of the token-size learning.
+        count and stay out of the token-size learning, as does a batch whose
+        images run the tower inside it (pixel values without features).
         """
-        if batch.tower is not None:
+        images = batch.images
+        if batch.tower is not None or (images is not None and images.features is None):
             return self._untimed(lambda: self._encode(batch))
         return self._with_threads(batch.input_ids.numel(), lambda: self._encode(batch))
 
     def _encode(self, batch: EncoderBatch) -> EncoderOutput:
         if batch.tower is not None:
             return self._encode_tower(batch)
+        if batch.images is not None:
+            return self._encode_images(batch)
         stack = self.backbone if batch.branch is None else self.branches[batch.branch]
         if not hasattr(stack, "encode"):
             return self._encode_decoder(batch)
@@ -1193,6 +1197,42 @@ class NativeEngineModel(EngineModel):
             layout = backbone.padded(batch.attention_mask, rows, width, self.device)
         with torch.inference_mode(), context():
             hidden = backbone.encode(input_ids, layout, exits, batch.normalize_exits)
+        return EncoderOutput(hidden=hidden)
+
+    def _encode_images(self, batch: EncoderBatch) -> EncoderOutput:
+        """Padded rows whose image placeholders read the vision tower's features (``EncoderBatch.images``)."""
+        images = cast(ImageInputs, batch.images)
+        if batch.lengths is not None or batch.branch is not None or batch.reduced:
+            raise ValueError(
+                "image inputs run padded rows on the backbone's own stack: "
+                "never packed, branched or reduced"
+            )
+        if images.videos is not None:
+            raise ValueError("encoder batches read no videos")
+        if not hasattr(self.backbone, "encode"):
+            raise ValueError(f"the {self.spec.name} backbone is not an encoder")
+        backbone = cast(models.ImageEncoderBackbone, self.backbone)
+        exits = tuple(batch.layers) or (backbone.num_layers,)
+        input_ids = batch.input_ids.to(self.device)
+        rows, width = input_ids.shape
+        layout = backbone.padded(batch.attention_mask, rows, width, self.device)
+        placeholders = int((batch.input_ids == images.token_id).sum())
+        with torch.inference_mode(), self.autocast():
+            (features, token_id), _videos, _merge = self._media_inputs(
+                images, batch.input_ids
+            )
+            if features.shape[0] != placeholders:
+                raise ValueError(
+                    f"{placeholders} image tokens but the features hold {features.shape[0]}"
+                )
+            embeds = backbone.embed(input_ids, (features, token_id))
+            hidden = backbone.encode(
+                input_ids,
+                layout,
+                exits,
+                batch.normalize_exits,
+                inputs_embeds=embeds,
+            )
         return EncoderOutput(hidden=hidden)
 
     def _encode_tower(self, batch: EncoderBatch) -> EncoderOutput:
@@ -1331,6 +1371,17 @@ class NativeEngineModel(EngineModel):
         if self._lays_out_linears:
             lay_out_linears(module, self.linear.fn)
         return module
+
+    def stop_points(self) -> list[nn.Module]:
+        """Every layer of the stacks, towers and reduced copies: the children of their layer lists."""
+        layers = {
+            id(layer): layer
+            for stack in (*self._modules(), *self.reduced.values())
+            for module in stack.modules()
+            if isinstance(module, nn.ModuleList)
+            for layer in module
+        }
+        return list(layers.values())
 
     def close(self) -> None:
         self.backbone = None  # type: ignore[assignment]  # close() releases the backbone; a closed model runs nothing
