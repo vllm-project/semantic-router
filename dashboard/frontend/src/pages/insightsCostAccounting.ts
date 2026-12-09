@@ -159,6 +159,26 @@ export function describePricingSource(accounting?: InsightsCostAccounting): stri
     : 'configured model rates'
 }
 
+/** A priced record's cost basis in a few words, chosen as its Cost basis field chooses it. */
+export function costBasisHint(accounting?: InsightsCostAccounting): string {
+  if (accounting?.caller_login) return 'API-price equivalent'
+  return accounting?.pricing_source === 'catalog_list_price'
+    ? 'Catalog list-price estimate'
+    : 'Configured-rate estimate'
+}
+
+/** A range's cost basis in a few words; without coverage the basis is not known. */
+export function aggregateCostBasisHint(
+  coverage?: Pick<InsightsAggregateCostCoverage, 'list_price_records' | 'caller_login_records'>,
+): string {
+  if (!coverage) return 'Estimate from recorded tokens'
+  const others = [
+    coverage.list_price_records ? 'list-price estimates' : '',
+    coverage.caller_login_records ? 'login API-price equivalents' : '',
+  ].filter(Boolean)
+  return others.length ? `Includes ${others.join(' and ')}` : 'Configured-rate estimate'
+}
+
 /** Why a completed record shows no model cost, with how to fix it when the fix is pricing. */
 export function describeMissingModelCost(
   record: InsightsRecord,
@@ -287,6 +307,18 @@ function plural(count: number, noun: string): string {
   return `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`
 }
 
+/** The requests that cost nothing because no model answered them, as sentences. */
+export function describeFreeRecords(coverage: InsightsAggregateCostCoverage): string {
+  return (
+    (coverage.refused_records
+      ? ` ${plural(coverage.refused_records, 'request')} refused before any model answered cost nothing.`
+      : '') +
+    (coverage.unanswered_records
+      ? ` ${plural(coverage.unanswered_records, 'request')} no provider answered cost nothing.`
+      : '')
+  )
+}
+
 /** Sentences that state how much of the filtered traffic the estimates cover. */
 export function buildCostCoverageLines(
   coverage: InsightsAggregateCostCoverage,
@@ -353,7 +385,8 @@ export function describeEstimateMethod(
         (coverage.partly_priced_records
           ? `, ${coverage.partly_priced_records.toLocaleString('en-US')} partly`
           : '') +
-        '.',
+        '.' +
+        describeFreeRecords(coverage),
     )
   }
   if (summary.excluded_record_count > 0) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
@@ -21,13 +22,12 @@ import (
 func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_RequestHeaders, ctx *RequestContext) (*ext_proc.ProcessingResponse, error) {
 	ctx.StartTime = time.Now()
 
-	// The skip-processing opt-out would bypass a listener's model allow-list
-	// and an entrypoint's client keys, so a restricted listener and a
-	// configuration with client keys do not honor it.
-	method, path := captureRequestHeaders(v, ctx, r.skipProcessingEnabled() && ctx.ListenerModels == nil && !r.clientKeysRequired())
+	// Skip-processing would bypass the listener's model allow-list,
+	// strict entrypoint names, and entrypoint client keys.
+	method, path := captureRequestHeaders(v, ctx, r.skipProcessingEnabled() && ctx.ListenerModels == nil && !r.targetAdmissionRequired())
 	clientTarget := path
-	// A path under a listener's API prefix is read as the API's own path.
-	if canonical := r.Config.APIRequestTarget(path); canonical != path {
+	// A path under the listener's API prefix is read as the API's own path.
+	if canonical := r.apiRequestTarget(ctx, path); canonical != path {
 		ctx.Headers[":path"] = canonical
 		path = canonical
 	}
@@ -46,11 +46,21 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 		span.SetAttributes(run.Attributes()...)
 	}
 	setRequestHeaderSpanAttributes(span, ctx, method, path)
+	// The listener's grant reads the path the client sent, before the
+	// skip-processing opt-out and before any phase rewrites it.
+	if rejected := r.listenerPathRejection(method, clientTarget, ctx); rejected != nil {
+		return rejected, nil
+	}
 	if rejected := r.benchmarkConfigPrecondition(ctx); rejected != nil {
 		return rejected, nil
 	}
 
 	detectSourceFormat(path, ctx)
+	// With Router-owned Responses, even a public request may name retained
+	// history belonging to another alias. Its object operation needs admission.
+	if ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 && (r.ResponseAPIFilter != nil || (r.Config != nil && r.Config.ResponseAPI.Enabled)) {
+		ctx.SkipProcessing = false
+	}
 	applyHeaderPassThroughPolicy(ctx)
 
 	// Router Replay contains captured request, response, and tool data. It is a
@@ -58,6 +68,13 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	// when a caller supplies the otherwise valid skip-processing opt-out.
 	if isRouterReplayRequestTarget(path) {
 		return r.createErrorResponse(404, "endpoint not found"), nil
+	}
+
+	// Model discovery is a Router-owned response and always checks visibility.
+	if modelsResp := r.handleModelsRequestHeaders(method, path, ctx); modelsResp != nil {
+		ctx.SkipProcessing = false
+		detectStreamingExpectation(ctx)
+		return modelsResp, nil
 	}
 
 	// Honor x-vsr-skip-processing as early as possible: once captured we bypass
@@ -91,10 +108,11 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	}
 
 	detectStreamingExpectation(ctx)
-	if modelsResp, err := r.handleModelsRequestHeaders(method, path, ctx); err != nil || modelsResp != nil {
-		return modelsResp, err
-	}
 	if responseAPIResp, err := r.handleResponseAPIRequestHeaders(method, path, ctx); err != nil || responseAPIResp != nil {
+		if method == "GET" || method == "DELETE" {
+			// A cached object would outlive key rotation or removal of its alias.
+			appendImmediateResponseHeader(responseAPIResp, "cache-control", "no-store")
+		}
 		return responseAPIResp, err
 	}
 	if videosResp, err := r.handleVideosRequestHeaders(method, path, ctx); err != nil || videosResp != nil {
@@ -124,6 +142,27 @@ func (r *OpenAIRouter) buildRequestHeadersMutation(ctx *RequestContext, path str
 		mutation.RemoveHeaders = append(mutation.RemoveHeaders, azureAPIKeyHeader)
 	}
 	return mutation
+}
+
+// apiRequestTarget is path as the API the request asks for answers it: under
+// the prefixes of the listener the request arrived on. A standalone session
+// knows them, and an Envoy gateway names the listener in x-vsr-listener. A
+// request with neither is read under any listener's, so a client that an
+// Envoy lets name the listener can only narrow the prefixes it is read under.
+func (r *OpenAIRouter) apiRequestTarget(ctx *RequestContext, path string) string {
+	if ctx != nil && ctx.APIPath != nil {
+		return config.PrefixedRequestTarget(path, ctx.APIPath)
+	}
+	if r.Config == nil {
+		return path
+	}
+	if ctx != nil && ctx.GatewayListener != "" {
+		// A name the configuration does not have mounts no prefix; the
+		// listener's grant answers it 503 (listenerPathRejection).
+		listener, _ := r.Config.ListenerByName(ctx.GatewayListener)
+		return config.PrefixedRequestTarget(path, listener.APIPath)
+	}
+	return r.Config.APIRequestTarget(path)
 }
 
 // forwardAPIPath makes a request-header reply forward the API's own path when

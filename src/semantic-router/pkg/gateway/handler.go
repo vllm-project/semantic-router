@@ -265,6 +265,7 @@ func (h *Handler) serveListing(w http.ResponseWriter, r *http.Request, serving S
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }
@@ -273,11 +274,11 @@ func (h *Handler) serveListing(w http.ResponseWriter, r *http.Request, serving S
 // request models in models (nil accepts every model) and routing any other
 // as route when one is set.
 func (h *Handler) serveRouted(w http.ResponseWriter, r *http.Request, serving Serving, x *exchange, models []string, route string) {
-	ctx := routing.WithUnservedModelRoute(routing.WithListenerModels(r.Context(), models), route)
+	ctx := routing.WithUnservedModelRoute(routing.WithAPIPath(routing.WithListenerModels(r.Context(), models), serving.APIPath), route)
 	x.record.RequestID = r.Header.Get(headers.RequestID)
 	body, err := readBody(r, h.opts.MaxRequestBodyBytes)
 	if err != nil {
-		writeBodyReadError(w, err)
+		writeBodyReadError(w, r, err)
 		return
 	}
 	var strip map[string]bool
@@ -302,11 +303,27 @@ func (h *Handler) serveRouted(w http.ResponseWriter, r *http.Request, serving Se
 
 var errResponseStarted = errors.New("the response failed after it started")
 
+// writeEarlyHints sends hints as a 103 Early Hints response, then takes them
+// off the header map the final response starts from.
+func writeEarlyHints(w http.ResponseWriter, hints routing.Header) {
+	header := w.Header()
+	for _, field := range hints {
+		header.Add(field.Name, field.Value)
+	}
+	w.WriteHeader(http.StatusEarlyHints)
+	for _, field := range hints {
+		header.Del(field.Name)
+	}
+}
+
 // serve answers a plan and returns why the exchange ended early, the local
 // reply it answered with, or nil.
 func (h *Handler) serve(ctx context.Context, w http.ResponseWriter, serving Serving, plan *routing.Plan, x *exchange) error {
 	if plan.Immediate != nil {
 		return transportError(ctx, writeResponse(w, plan.Immediate))
+	}
+	if len(plan.EarlyHints) > 0 {
+		writeEarlyHints(w, plan.EarlyHints)
 	}
 	resp, closeBody, err := h.forward(ctx, serving, plan, x)
 	if err != nil {
@@ -438,6 +455,13 @@ func writeResponse(w http.ResponseWriter, resp *routing.Response) error {
 	}
 	w.WriteHeader(resp.Status)
 	if resp.Stream == nil {
+		// Go refuses any write after a status that carries no body, and wraps
+		// the refusal as a failure after the headers went out. A 204 or 304
+		// has no body to send, so stop at the status rather than reporting the
+		// refusal as a broken response.
+		if !statusAllowsBody(resp.Status) {
+			return nil
+		}
 		if _, err := w.Write(resp.Body); err != nil {
 			return errors.Join(errResponseStarted, err)
 		}
@@ -464,6 +488,13 @@ func writeResponse(w http.ResponseWriter, resp *routing.Response) error {
 	}
 }
 
+// statusAllowsBody reports whether a response status may carry a body. Go's
+// ResponseWriter rejects a write after 204 and 304, so writeResponse must stop
+// at the status for those rather than treat the refusal as a broken response.
+func statusAllowsBody(status int) bool {
+	return status != http.StatusNoContent && status != http.StatusNotModified
+}
+
 // transportError reports why the exchange ended early: the client's
 // cancellation or deadline wins over the write error it caused.
 func transportError(ctx context.Context, err error) error {
@@ -478,9 +509,10 @@ func transportError(ctx context.Context, err error) error {
 
 var errBodyTooLarge = errors.New("request body too large")
 
-// writeBodyReadError is shared by normal ingress and the h2c adapter, which
-// must consume the initial Upgrade body before it can enter the Handler.
-func writeBodyReadError(w http.ResponseWriter, err error) {
+func writeBodyReadError(w http.ResponseWriter, r *http.Request, err error) {
+	if r != nil && r.ProtoMajor == 1 {
+		w.Header().Set("Connection", "close")
+	}
 	var sizeErr *http.MaxBytesError
 	switch {
 	case errors.Is(err, errBodyTooLarge), errors.As(err, &sizeErr):
@@ -495,6 +527,9 @@ func writeBodyReadError(w http.ResponseWriter, err error) {
 func readBody(r *http.Request, limit int64) ([]byte, error) {
 	if r.Body == nil || r.Body == http.NoBody {
 		return nil, nil
+	}
+	if r.ContentLength > limit {
+		return nil, errBodyTooLarge
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {

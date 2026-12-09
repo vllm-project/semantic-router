@@ -61,7 +61,7 @@ import { useDashboardObservation } from '../utils/useDashboardObservation'
 import { decisionModelHealth } from './dashboardRouterIntelligenceSupport'
 import type { ModelRuntimeInventory } from './decisionModelManagement'
 import { formatLatency, timeAgo } from './insightsDisplayFormat'
-import { HarnessLogo } from './InsightsHarness'
+import { HarnessLogo } from './InsightsHarness.tsx'
 import { formatInsightsDecisionName, getInsightsRecordPath } from './insightsPageSupport'
 import type { InsightsRecord } from './insightsPageTypes'
 import { buildModelProviders, modelProviderId, type ConfigDocument } from './insightsConfigFacts'
@@ -85,6 +85,10 @@ import {
   useGetStartedData,
   type TestRequestResult,
 } from './useGetStartedData'
+import { runTestQueryPreview } from './topology/hooks/useTestQuery'
+import type { TestQueryResult } from './topology/types'
+import { useAuth } from '../contexts/AuthContext'
+import { canPreviewRouting, canRunInference } from '../utils/accessControl'
 
 const GUIDE_URL = 'https://vllm-sr.ai/docs/installation/agent-harness'
 const AGENT_GUIDES: Partial<Record<AgentHarnessId, string>> = {
@@ -465,6 +469,28 @@ function resultCells(result: TestRequestResult, providers: Record<string, string
   ]
 }
 
+function previewCells(result: TestQueryResult, providers: Record<string, string>): RouteCell[] {
+  const signals = result.matchedSignals.map((signal) => signal.name)
+  const model = result.selectedModel ?? result.matchedModels[0]
+  return [
+    {
+      label: 'Signals matched',
+      value: signals.length ? signals.slice(0, 3).join(' · ') : 'None matched',
+    },
+    {
+      label: 'Decision',
+      value: result.matchedDecision
+        ? formatInsightsDecisionName(result.matchedDecision)
+        : 'None matched',
+    },
+    {
+      label: 'Model',
+      value: model ? <ModelValue name={model} providers={providers} /> : 'Not selected',
+    },
+    { label: 'Routing time', value: formatLatency(result.routingLatency ?? 0) },
+  ]
+}
+
 function recordCells(record: InsightsRecord, providers: Record<string, string>): RouteCell[] {
   return [
     { label: 'Public model', value: record.original_model || '—' },
@@ -495,13 +521,28 @@ function WatchStep({
   replay: ReturnType<typeof useGetStartedData>['replay']
   providers: Record<string, string>
 }) {
+  const { user } = useAuth()
+  // An account that may not make a model answer previews the route instead.
+  const previewOnly = !canRunInference(user) && canPreviewRouting(user)
   const [phase, setPhase] = useState<'idle' | 'sending' | 'done' | 'failed'>('idle')
   const [result, setResult] = useState<TestRequestResult | null>(null)
+  const [preview, setPreview] = useState<TestQueryResult | null>(null)
   const [error, setError] = useState<PlaygroundErrorPresentation | null>(null)
 
   const send = async () => {
     setPhase('sending')
     setError(null)
+    if (previewOnly) {
+      const routed = await runTestQueryPreview('Hello!', model)
+      if (routed.isAccurate) {
+        setPreview(routed)
+        setPhase('done')
+      } else {
+        setError({ message: routed.warning ?? 'The route preview is unavailable.' })
+        setPhase('failed')
+      }
+      return
+    }
     try {
       setResult(await sendGatewayTestRequest(model))
       setPhase('done')
@@ -512,32 +553,42 @@ function WatchStep({
   }
 
   const replayId = result?.headers[X_VSR_REPLAY_ID]
-  const traceId = result ? replayId : latest?.id
-  const cells = result
-    ? resultCells(result, providers)
-    : latest
-      ? recordCells(latest, providers)
-      : null
+  const traceId = preview ? undefined : result ? replayId : latest?.id
+  const cells = preview
+    ? previewCells(preview, providers)
+    : result
+      ? resultCells(result, providers)
+      : latest
+        ? recordCells(latest, providers)
+        : null
   const headline =
     phase === 'sending'
-      ? 'Routing your test request…'
-      : result
-        ? `Routed in ${formatLatency(result.latencyMs)}`
-        : latest
-          ? `Last request ${timeAgo(latest.timestamp)}`
-          : replay.state === 'unavailable'
-            ? replay.reason === 'replay_off'
-              ? 'Router Replay is not recording requests'
-              : replay.reason === 'forbidden'
-                ? 'Your role cannot read recorded requests'
-                : 'The router is not reachable'
-            : 'Listening for your first request…'
-  const tone = result || latest ? 'success' : replay.state === 'unavailable' ? 'warning' : 'info'
+      ? previewOnly
+        ? 'Previewing the route…'
+        : 'Routing your test request…'
+      : preview
+        ? `Previewed in ${formatLatency(preview.routingLatency ?? 0)}; no model was called`
+        : result
+          ? `Routed in ${formatLatency(result.latencyMs)}`
+          : latest
+            ? `Last request ${timeAgo(latest.timestamp)}`
+            : replay.state === 'unavailable'
+              ? replay.reason === 'replay_off'
+                ? 'Router Replay is not recording requests'
+                : replay.reason === 'forbidden'
+                  ? 'Your role cannot read recorded requests'
+                  : 'The router is not reachable'
+              : 'Listening for your first request…'
+  const tone =
+    preview || result || latest ? 'success' : replay.state === 'unavailable' ? 'warning' : 'info'
 
   return (
     <Card className="overflow-hidden" data-testid="get-started-watch">
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
-        <StatusDot tone={tone} pulse={!result && !latest && replay.state !== 'unavailable'} />
+        <StatusDot
+          tone={tone}
+          pulse={!preview && !result && !latest && replay.state !== 'unavailable'}
+        />
         <span className="text-[13px] font-medium" aria-live="polite">
           {headline}
         </span>
@@ -546,15 +597,24 @@ function WatchStep({
           className="ml-auto"
           onClick={() => void send()}
           loading={phase === 'sending'}
-          variant={result ? 'outline' : 'default'}
+          variant={result || preview ? 'outline' : 'default'}
         >
           {phase === 'sending' ? null : <Play />}
-          {result ? 'Send another' : 'Send test request'}
+          {previewOnly
+            ? preview
+              ? 'Preview again'
+              : 'Preview the route'
+            : result
+              ? 'Send another'
+              : 'Send test request'}
         </Button>
       </div>
       {error ? (
         <div className="border-b border-border px-4 py-3">
-          <Alert tone="danger" title="The test request failed">
+          <Alert
+            tone="danger"
+            title={previewOnly ? 'The route preview failed' : 'The test request failed'}
+          >
             <span className="block">{error.message}</span>
             {error.technicalDetails ? (
               <span className="mt-1 block whitespace-pre-wrap font-mono text-[11.5px] text-subtle-foreground">
@@ -567,7 +627,7 @@ function WatchStep({
       <AnimatePresence mode="wait" initial={false}>
         {cells ? (
           <motion.div
-            key={result ? 'result' : `record-${latest?.id}`}
+            key={preview ? 'preview' : result ? 'result' : `record-${latest?.id}`}
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}

@@ -141,6 +141,8 @@ type RouterConfig struct {
 	// records for canonical export. Compiled results live in
 	// EffectiveModelRegistry.
 	Evaluation *CanonicalEvaluation `yaml:"-" json:"-"`
+	// Tag is the operator-chosen tag of the document (CanonicalConfig.Tag).
+	Tag string `yaml:"-" json:"-"`
 }
 
 // AuthzConfig configures how the router resolves per-user LLM API keys.
@@ -292,6 +294,7 @@ type LLMObservability struct {
 
 type RouterOptions struct {
 	RouterEnabled               *bool                `yaml:"router_enabled,omitempty"`
+	EntrypointsOnly             bool                 `yaml:"entrypoints_only,omitempty"`
 	ListBackendModels           bool                 `yaml:"list_backend_models,omitempty"`
 	ClearRouteCache             bool                 `yaml:"clear_route_cache"`
 	StreamedBodyMode            bool                 `yaml:"streamed_body_mode,omitempty"`

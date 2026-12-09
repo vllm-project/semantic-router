@@ -198,6 +198,79 @@ func TestResponseCacheServiceFlushAdvancesEpoch(t *testing.T) {
 	}
 }
 
+func TestResponseCacheServiceAdoptEpochsKeepsFlushAcrossRebuild(t *testing.T) {
+	ctx := context.Background()
+	store := newServiceTestStore()
+	previous := NewResponseCacheService(store, DefaultResponseCacheServiceOptions())
+	flushed := serviceTestIdentity("flushed")
+	invalidated := serviceTestIdentity("invalidated")
+	invalidated.Partition.Namespace = "team"
+	for _, identity := range []CacheIdentity{flushed, invalidated} {
+		if err := previous.StoreExact(ctx, CacheWrite{
+			Identity:     identity,
+			ResponseBody: []byte("old"),
+			TTL:          TTL(time.Minute),
+		}); err != nil {
+			t.Fatalf("StoreExact() error = %v", err)
+		}
+	}
+	if _, err := previous.Flush(ctx, CacheSelector{}); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+	partition := invalidated.Partition
+	if _, err := previous.Invalidate(ctx, CacheSelector{Partition: &partition}, false); err != nil {
+		t.Fatalf("Invalidate() error = %v", err)
+	}
+
+	rebuilt := NewResponseCacheService(store, DefaultResponseCacheServiceOptions())
+	rebuilt.AdoptEpochs(previous)
+	for _, identity := range []CacheIdentity{flushed, invalidated} {
+		result, err := rebuilt.LookupExact(ctx, ExactLookup{Identity: identity})
+		if err != nil {
+			t.Fatalf("LookupExact() error = %v", err)
+		}
+		if result.Found {
+			t.Fatalf("LookupExact(%s) served an entry flushed before the rebuild", identity.ExactFingerprint)
+		}
+	}
+	if got := rebuilt.CurrentEpoch(); got != "1" {
+		t.Fatalf("CurrentEpoch() = %q, want 1", got)
+	}
+
+	fresh := serviceTestIdentity("fresh")
+	if err := rebuilt.StoreExact(ctx, CacheWrite{
+		Identity:     fresh,
+		ResponseBody: []byte("new"),
+		TTL:          TTL(time.Minute),
+	}); err != nil {
+		t.Fatalf("StoreExact() error = %v", err)
+	}
+	// A flush that reaches the retired service while the swap completes still applies.
+	if _, err := previous.Flush(ctx, CacheSelector{}); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+	result, err := rebuilt.LookupExact(ctx, ExactLookup{Identity: fresh})
+	if err != nil {
+		t.Fatalf("LookupExact() error = %v", err)
+	}
+	if result.Found {
+		t.Fatalf("LookupExact() served an entry flushed on the retired service")
+	}
+}
+
+func TestResponseCacheServiceAdoptEpochsIgnoresNil(t *testing.T) {
+	service := NewResponseCacheService(newServiceTestStore(), DefaultResponseCacheServiceOptions())
+	service.AdoptEpochs(nil)
+	var missing *ResponseCacheService
+	missing.AdoptEpochs(service)
+	if _, err := service.Flush(context.Background(), CacheSelector{}); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+	if got := service.CurrentEpoch(); got != "1" {
+		t.Fatalf("CurrentEpoch() = %q, want 1", got)
+	}
+}
+
 func serviceTestIdentity(fingerprint string) CacheIdentity {
 	return CacheIdentity{
 		Partition: CachePartition{
