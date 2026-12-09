@@ -7,6 +7,7 @@ from pathlib import Path
 
 from recipe_lab.core.loop_evidence import check, digest, sha
 from recipe_lab.planning.headroom import named, read_matrix, unique_fields
+from recipe_lab.planning.objective import evaluate_objective
 
 
 def required_costs(path, manifest, controls):
@@ -182,6 +183,13 @@ def screen_dev(args):
         manifest, manifest_hash, fixed = read_matrix(
             args.manifest, "dev", minimum_arms=1
         )
+    # A frozen objective seals its holdout tasks. Screen the measured cohort with
+    # the same declaration headroom uses instead of ranking a sealed task.
+    objective = (
+        evaluate_objective(args.manifest, manifest, fixed)
+        if manifest["tasks"]
+        else {"status": "not_declared"}
+    )
     controls = {
         t: fixed[manifest["arms"][0]][t, manifest["repeats"][0]]["controls_sha256"]
         for t in manifest["tasks"]
@@ -213,6 +221,7 @@ def screen_dev(args):
         "study": manifest["study"],
         "split": "dev",
         "source_manifest_sha256": manifest_hash,
+        "objective": objective,
         "baseline_arms": manifest["arms"],
         "reference_seconds": limit,
         "by_task": tasks,

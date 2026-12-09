@@ -385,11 +385,19 @@ def inventory_for(doc, source_sha, public, strong, args):
                 fallback = next(
                     d["name"] for d in actual["decisions"] if not d.get("rules")
                 )
-                item["public_probe_predicate"] = {
+                probe_predicate = {
                     **effective["predicate"],
                     "decision": effective["decision"],
                     "fallback_decision": fallback,
+                    "parent_sha": source_sha,
                 }
+                if item.get("predicate_scope") == "changed_window_only":
+                    probe_predicate.update(
+                        parent_lower=item["edit"]["lower"],
+                        parent_upper=item["edit"]["before_upper"],
+                        changed=item["affected_interval"],
+                    )
+                item["public_probe_predicate"] = probe_predicate
     input_config = doc.get("global", {}).get("router", {}).get("routing_input", {})
     return {
         **space,
@@ -876,11 +884,16 @@ def next_probe(choices, evidence, space, feedback):
             )
         }
     )
+    selected = next(c for c in space["candidates"] if c["id"] == best["candidate"])
+    if not best["candidate_sha256"]:
+        action = "adapt_reference"
+    elif selected.get("public_probe_predicate"):
+        action = "probe_public_route"
+    else:
+        action = "compare_gateway_decisions"
     return {
         **best,
-        "action": (
-            "probe_public_route" if best["candidate_sha256"] else "adapt_reference"
-        ),
+        "action": action,
         "reason": (
             "probe the nominated reference before tuning alternatives"
             if best["anchor"]
@@ -913,22 +926,33 @@ def routing_projection(raw):
 
 
 def after_gateway(path, step, space, evidence, cards, source_config, projected_config):
-    from recipe_lab.planning.planning_probe import assess_probe  # noqa: PLC0415
+    from recipe_lab.planning.planning_probe import (  # noqa: PLC0415
+        assess_comparison,
+        assess_probe,
+    )
 
     check(
-        step["action"] == "probe_public_route",
+        step["action"] in ("probe_public_route", "compare_gateway_decisions"),
         "no current candidate probe to reconcile",
     )
     c = next(c for c in space["candidates"] if c["id"] == step["candidate"])
     fast, strong = space["fast"], space["strong"]
-    check(
-        c.get("public_probe_predicate"),
-        "this action needs a gateway comparison specific to its decision rules",
-    )
-    probe_predicate = {
-        **c["public_probe_predicate"],
-        "skip_user_messages_matching": space["filters_user_messages"],
-    }
+    if step["action"] == "probe_public_route":
+        check(
+            c.get("public_probe_predicate"),
+            "this action needs a gateway comparison specific to its decision rules",
+        )
+        probe_predicate = {
+            **c["public_probe_predicate"],
+            "skip_user_messages_matching": space["filters_user_messages"],
+        }
+    else:
+        probe_predicate = {
+            "parent_sha": space["base_config_sha256"],
+            "predicate_scope": c.get("predicate_scope"),
+            "affected_interval": c.get("affected_interval"),
+            "edit": c.get("edit"),
+        }
     fast_limit, strong_limit = (
         cards[m].get("context_window_size") for m in (fast, strong)
     )
@@ -937,7 +961,7 @@ def after_gateway(path, step, space, evidence, cards, source_config, projected_c
         and type(strong_limit) is int
         and strong_limit > fast_limit > 0
     )
-    if probe_predicate["feature"] == "semantic_depth":
+    if probe_predicate.get("feature") == "semantic_depth":
         require_fallback = (
             require_fallback
             and strong in probe_predicate["bindings"][probe_predicate["fallback"]]
@@ -949,20 +973,30 @@ def after_gateway(path, step, space, evidence, cards, source_config, projected_c
         for cap in cards[model].get("capabilities", [])
     )
     output_limits = [cards[model].get("max_output_tokens") for model in (fast, strong)]
-    report = assess_probe(
-        path,
-        candidate_sha=step["candidate_sha256"],
-        predicate=probe_predicate,
-        public_model=space["public_model"],
-        fast=fast,
-        strong=strong,
-        backend_aliases={m: upstream(cards[m]) for m in (strong, fast)},
-        require_context_fallback=require_fallback,
-        require_image_refusal=not image_supported,
-        require_output_refusal=all(
-            type(limit) is int and limit > 0 for limit in output_limits
-        ),
-    )
+    aliases = {m: upstream(cards[m]) for m in (strong, fast)}
+    if step["action"] == "probe_public_route":
+        report = assess_probe(
+            path,
+            candidate_sha=step["candidate_sha256"],
+            predicate=probe_predicate,
+            public_model=space["public_model"],
+            fast=fast,
+            strong=strong,
+            backend_aliases=aliases,
+            require_context_fallback=require_fallback,
+            require_image_refusal=not image_supported,
+            require_output_refusal=all(
+                type(limit) is int and limit > 0 for limit in output_limits
+            ),
+        )
+    else:
+        report = assess_comparison(
+            path,
+            candidate_sha=step["candidate_sha256"],
+            predicate=probe_predicate,
+            public_model=space["public_model"],
+            backend_aliases=aliases,
+        )
     projected_sha = report.get("projected_sha")
     issue = None
     if projected_config is not None:
@@ -993,9 +1027,10 @@ def after_gateway(path, step, space, evidence, cards, source_config, projected_c
             report["status"] = severity
     report["deployment_config_verified"] = issue is None
     if report["status"] == "real_pass":
+        guard_options = step.get("guard_options", [])
         observations = defaultdict(list)
         for e in evidence[c["id"]]:
-            if e["task"] in step["guard_options"]:
+            if e["task"] in guard_options:
                 observations[e["task"]].append(e)
         repeatable = [
             t
@@ -1005,7 +1040,7 @@ def after_gateway(path, step, space, evidence, cards, source_config, projected_c
                 r["parent_strict"]
                 and r["parent_termination"] == "natural_completion"
                 and (
-                    probe_predicate["feature"] != "semantic_depth"
+                    probe_predicate.get("feature") != "semantic_depth"
                     or (not r["unknown_calls"] and not r["changed_decision_calls"])
                 )
                 for r in rows
@@ -1016,7 +1051,7 @@ def after_gateway(path, step, space, evidence, cards, source_config, projected_c
                 "plan_paired_development",
                 "real boundary verified and a separate parent guard reproduced",
             )
-        elif step["guard_options"]:
+        elif guard_options:
             action, reason = (
                 "verify_guard_repeatability",
                 "confirm the separate parent control before spending on the candidate",
