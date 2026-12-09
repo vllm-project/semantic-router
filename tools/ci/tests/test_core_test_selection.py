@@ -299,12 +299,13 @@ class CoreTestSelectionTest(unittest.TestCase):
             "-json",
             "./...",
         ]
-        assert go.call_args.kwargs["timeout"] == 120
+        assert go.call_args.kwargs["timeout"] == selection.GO_LIST_TIMEOUT_SECONDS
+        longer = selection.GO_LIST_TIMEOUT_SECONDS * 4
         with mock.patch.object(
             selection.subprocess, "check_output", return_value=raw
         ) as go:
-            selection.load_graph(ROOT, {}, timeout=300)
-        assert go.call_args.kwargs["timeout"] == 300
+            selection.load_graph(ROOT, {}, timeout=longer)
+        assert go.call_args.kwargs["timeout"] == longer
 
     def test_failed_run_ignores_stale_logs_and_reports_no_comparison(self):
         (self.tmp_path / "unit-old.jsonl").write_text(

@@ -880,9 +880,11 @@ class LoadRouterGraphTests(unittest.TestCase):
 
     def test_a_package_outside_the_checkout_raises_a_graph_error(self) -> None:
         records = [{"ImportPath": "x", "Dir": str(Path("/elsewhere/pkg"))}]
-        with mock.patch.object(stale_base, "load_graph", return_value=records):
-            with self.assertRaises(stale_base.GRAPH_ERRORS):
-                stale_base.load_router_graph()
+        with (
+            mock.patch.object(stale_base, "load_graph", return_value=records),
+            self.assertRaises(stale_base.GRAPH_ERRORS),
+        ):
+            stale_base.load_router_graph()
 
 
 class TruncationTests(unittest.TestCase):
