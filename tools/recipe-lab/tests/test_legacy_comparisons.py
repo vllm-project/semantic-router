@@ -76,6 +76,52 @@ def doc(with_condition=False, upper=3):
     }
 
 
+def systemone_doc(with_branch=True):
+    conditions = [{"type": "systemone", "name": "hard", "label": "deep"}]
+    if with_branch:
+        conditions.append({"type": "systemone", "name": "failed"})
+    return {
+        "version": "v0.5",
+        "entrypoints": [{"model_names": ["public"], "recipe": "main"}],
+        "providers": {"models": [{"name": "A"}, {"name": "B"}]},
+        "recipes": [
+            {
+                "name": "main",
+                "signals": {
+                    "conversation": [
+                        {
+                            "name": "has_tools",
+                            "feature": {
+                                "type": "count",
+                                "source": {"type": "tool_definition"},
+                            },
+                            "predicate": {"gte": 1},
+                        }
+                    ],
+                    "systemone": [
+                        {"name": "hard", "question": {"type": "choice"}},
+                        {"name": "failed", "question": {"type": "choice"}},
+                    ],
+                },
+                "decisions": [
+                    {
+                        "name": "strong",
+                        "priority": 20,
+                        "rules": {"operator": "OR", "conditions": conditions},
+                        "modelRefs": [{"model": "B"}],
+                    },
+                    {
+                        "name": "fast",
+                        "priority": 1,
+                        "rules": {"operator": "AND", "conditions": []},
+                        "modelRefs": [{"model": "A"}],
+                    },
+                ],
+            }
+        ],
+    }
+
+
 class LegacyComparisonTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -165,6 +211,19 @@ class LegacyComparisonTest(unittest.TestCase):
         self.assertEqual(
             (studies[0]["family"], studies[0]["class_id"]),
             ("condition", "condition:fast:assistant_messages:negated"),
+        )
+
+    def test_systemone_branch_is_inferred(self):
+        base = self.write("base.yaml", systemone_doc(with_branch=True))
+        candidate = self.write("candidate.yaml", systemone_doc(with_branch=False))
+        first = self.measurement("base", base, 10)
+        second = self.measurement("candidate", candidate, 8)
+        self.comparison(first, second)
+        studies, report = legacy_comparisons.normalize(self.ledger, second["record_id"])
+        self.assertEqual(report["included"], 1, report)
+        self.assertEqual(
+            (studies[0]["family"], studies[0]["class_id"]),
+            ("branch", "branch:strong:systemone:failed"),
         )
 
     def test_conflicting_wins_are_excluded(self):

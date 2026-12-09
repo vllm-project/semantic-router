@@ -152,6 +152,40 @@ def _condition_edit(parent_recipe, child_recipe):
     return "condition", f"condition:{decision}:{name}:negated", decision
 
 
+def _systemone_conditions(decision):
+    return {
+        item["name"]
+        for item in ((decision.get("rules") or {}).get("conditions") or [])
+        if isinstance(item, dict)
+        and item.get("type") == "systemone"
+        and isinstance(item.get("name"), str)
+    }
+
+
+def _systemone_branch_edit(parent_recipe, child_recipe):
+    """One systemone condition added to or removed from a decision."""
+    parent_lanes = {item["name"]: item for item in parent_recipe.get("decisions") or []}
+    child_lanes = {item["name"]: item for item in child_recipe.get("decisions") or []}
+    if set(parent_lanes) != set(child_lanes):
+        return None
+    changed = [
+        (name, _systemone_conditions(parent_lanes[name]))
+        for name in sorted(parent_lanes)
+        if _systemone_conditions(parent_lanes[name])
+        != _systemone_conditions(child_lanes[name])
+    ]
+    if len(changed) != 1:
+        return None
+    decision, before = changed[0]
+    after = _systemone_conditions(child_lanes[decision])
+    added = sorted(after - before)
+    removed = sorted(before - after)
+    if len(added) + len(removed) != 1:
+        return None
+    name = (added or removed)[0]
+    return "branch", f"branch:{decision}:systemone:{name}", decision
+
+
 def _priority_edit(parent_recipe, child_recipe):
     parent_lanes = {item["name"]: item for item in parent_recipe.get("decisions") or []}
     child_lanes = {item["name"]: item for item in child_recipe.get("decisions") or []}
@@ -221,6 +255,7 @@ def _infer_edit(parent_doc, child_doc, public):
         for edit in (
             _window_edit(parent_recipe, child_recipe),
             _condition_edit(parent_recipe, child_recipe),
+            _systemone_branch_edit(parent_recipe, child_recipe),
             _priority_edit(parent_recipe, child_recipe),
             _first_tool_edit(parent_recipe, child_recipe),
             _semantic_edit(parent_recipe, child_recipe),
