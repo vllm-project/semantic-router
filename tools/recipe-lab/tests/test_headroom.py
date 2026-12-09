@@ -364,6 +364,24 @@ class HeadroomTest(unittest.TestCase):
         self.assertFalse(by_arm["observed_dev_thresholds_met"])
         self.assertFalse(by_arm["checks"]["preserves_strict_passes"])
 
+    def test_screen_applies_the_frozen_objective_and_rejects_a_sealed_task(self):
+        rows = self.rows(
+            {
+                ("A", "speed", 1): (True, 5),
+                ("B", "speed", 1): (True, 5),
+            }
+        )
+        self.save_objective(self.objective(), rows)
+        result = self.cli(command="screen-dev")
+        self.assertEqual(result["objective"]["status"], "verified_declaration")
+        sealed = {
+            **self.objective(),
+            "holdout_task_id_sha256": [digest(b"B")],
+        }
+        self.save_objective(sealed, rows)
+        with self.assertRaises(SystemExit):
+            self.cli(command="screen-dev")
+
     def test_objective_rejects_drift_and_overlap(self):
         for change in [
             {"holdout_task_id_sha256": [digest(b"B")]},

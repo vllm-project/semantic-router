@@ -34,7 +34,7 @@ class SkillReplayTest(unittest.TestCase):
             "compare", "--baseline", f.base, "--candidate", f.measured
         )["record_id"]
         self.step = self.f.poll()
-        self.take()
+        self.baseline = self.take()["measurement"]
 
     def take(self, **kwargs):
         slot = self.step["next"]
@@ -104,7 +104,7 @@ class SkillReplayTest(unittest.TestCase):
         source = self.f.run.cli(
             "compare",
             "--baseline",
-            self.f.base,
+            self.baseline,
             "--candidate",
             later,
             "--schedule-card",

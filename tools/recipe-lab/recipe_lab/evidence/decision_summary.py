@@ -176,6 +176,7 @@ REOPEN = {
     "episode budget exhausted before complete pairs": "Register more budget for the missing pairs.",
     "the fresh guard baseline did not reproduce": "Reproduce guard baseline success before retesting the edit.",
     "opposite paired quality outcomes at equal pass counts": "Repeat the affected tasks before using latency to advance the candidate.",
+    "paired strict regression within repeats": "Repeat the affected task pairs before using an aggregate pass or latency gain.",
 }
 
 
