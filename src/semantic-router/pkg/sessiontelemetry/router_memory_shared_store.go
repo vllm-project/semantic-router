@@ -270,9 +270,8 @@ func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time
 	if mutate {
 		s := globalRouterSessionMemory
 		s.mu.Lock()
-		delete(s.sessions, shared.SessionID)
+		s.replaceSessionLocked(shared)
 		s.mu.Unlock()
-		hydrateRouterSessionSnapshot(shared)
 	}
 	return shared, true
 }
@@ -281,13 +280,20 @@ func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if st := s.sessions[snapshot.SessionID]; st != nil &&
+		(st.outcomeWindowSize > 0 || snapshot.OutcomeWindowSize > 0) {
+		return
+	}
+	s.replaceSessionLocked(snapshot)
+}
+
+// replaceSessionLocked sets the session's entry to the snapshot. Open
+// reservations are local only, so no snapshot carries them: the entry's are
+// kept. Callers must hold s.mu.
+func (s *routerSessionMemoryStore) replaceSessionLocked(snapshot RouterSessionSnapshot) {
 	var reservations map[uint64]int64
 	var reservedTokens int64
 	if st := s.sessions[snapshot.SessionID]; st != nil {
-		if st.outcomeWindowSize > 0 || snapshot.OutcomeWindowSize > 0 {
-			return
-		}
-		// Open reservations are local only, so no snapshot carries them.
 		reservations, reservedTokens = st.reservations, st.reservedTokens
 	}
 	modelTurns := cloneIntMap(snapshot.ModelTurns)

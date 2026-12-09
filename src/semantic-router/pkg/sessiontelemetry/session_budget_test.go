@@ -187,6 +187,24 @@ func TestHydrationKeepsOpenReservations(t *testing.T) {
 	mustReserve(t, "s", 300, 1000)
 }
 
+func TestNewerSharedSnapshotKeepsOpenReservations(t *testing.T) {
+	resetSessionBudget(t)
+	mustReserve(t, "s", 600, 1000)
+	// Another Router recorded a later turn: reading the session replaces this
+	// Router's entry with the shared one.
+	now := time.Now()
+	SetRouterSessionStateStore(&fakeRouterSessionStateStore{found: true, snapshot: RouterSessionSnapshot{
+		SessionID: "s", TurnCount: 1, LastSeen: now, CumulativePromptTokens: 100,
+	}})
+	t.Cleanup(func() { SetRouterSessionStateStore(nil) })
+	if snapshot, _ := GetRouterSessionSnapshot("s", now); snapshot.TurnCount != 1 {
+		t.Fatalf("the newer shared snapshot was not taken: %+v", snapshot)
+	}
+
+	mustExceed(t, "s", 301, 1000)
+	mustReserve(t, "s", 300, 1000)
+}
+
 func TestEvictionSkipsSessionsWithReservations(t *testing.T) {
 	resetSessionBudget(t)
 	orig := maxRouterSessions
