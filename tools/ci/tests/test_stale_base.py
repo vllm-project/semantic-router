@@ -272,6 +272,209 @@ class GoGraphDependentsTests(unittest.TestCase):
         self.assertEqual(graph(record("pkg/a")).dependents([]), {})
 
 
+def router(path: str) -> str:
+    return f"src/semantic-router/{path}"
+
+
+# A small Router: extproc imports config, cmd imports extproc, pkg/router's
+# tests import a shared helper, and pkg/api imports pkg/router.
+ROUTER = graph(
+    record("pkg/config", EmbedFiles=["decision_catalog.generated.json"]),
+    record("pkg/extproc", Imports=imports("pkg/config")),
+    record("cmd", Imports=imports("pkg/extproc")),
+    record("pkg/embedding/vecmath"),
+    record("internal/testutil"),
+    record("pkg/router", TestImports=imports("internal/testutil")),
+    record("pkg/api", Imports=imports("pkg/router")),
+    record("pkg/unrelated"),
+)
+
+
+class EvaluateWithGraphTests(unittest.TestCase):
+    """A main change reaches the PR through the packages the PR imports."""
+
+    def verdict(self, pr_files, *main_files, graph=ROUTER):
+        return stale_base.evaluate(
+            PR, list(pr_files), BASE, [commit("1", "main", *main_files)], graph=graph
+        )
+
+    def assert_hit(self, verdict, *units) -> None:
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(verdict.overlaps[0].units, units)
+
+    def test_a_change_to_an_imported_package_is_stale(self) -> None:
+        # The issue's first repro, FRESH before the graph was consulted.
+        pr = [router("pkg/extproc/req_filter_x.go")]
+        main = router("pkg/config/canonical_config.go")
+        self.assert_hit(
+            self.verdict(pr, main),
+            f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",
+        )
+        self.assertEqual(self.verdict(pr, main, graph=None).state, FRESH)
+
+    def test_a_transitive_import_is_stale(self) -> None:
+        self.assert_hit(
+            self.verdict([router("cmd/main.go")], router("pkg/config/a.go")),
+            f"{unit('cmd')} (depends on {unit('pkg/config')})",
+        )
+
+    def test_a_shared_test_helper_reaches_the_tests_that_import_it(self) -> None:
+        helper = router("internal/testutil/fake.go")
+        self.assert_hit(
+            self.verdict([router("pkg/router/r.go")], helper),
+            f"{unit('pkg/router')} (depends on {unit('internal/testutil')})",
+        )
+        # pkg/router's tests import the helper; pkg/router's importers do not.
+        self.assertEqual(self.verdict([router("pkg/api/a.go")], helper).state, FRESH)
+
+    def test_a_test_only_change_does_not_reach_importers(self) -> None:
+        main = router("pkg/config/loader_test.go")
+        self.assertEqual(self.verdict([router("pkg/extproc/a.go")], main).state, FRESH)
+        self.assert_hit(
+            self.verdict([router("pkg/config/a.go")], main), unit("pkg/config")
+        )
+
+    def test_an_embedded_file_reaches_importers(self) -> None:
+        main = router("pkg/config/decision_catalog.generated.json")
+        self.assert_hit(
+            self.verdict([router("pkg/extproc/a.go")], main),
+            f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",
+        )
+        self.assert_hit(
+            self.verdict([router("pkg/config/a.go")], main), unit("pkg/config")
+        )
+
+    def test_an_assembly_file_overlaps_its_own_package(self) -> None:
+        pr = [router("pkg/embedding/vecmath/vecmath.go")]
+        main = router("pkg/embedding/vecmath/vecmath_arm64.s")
+        self.assert_hit(self.verdict(pr, main), unit("pkg/embedding/vecmath"))
+        # By path alone, a .s file never matched the package's directory.
+        self.assertEqual(self.verdict(pr, main, graph=None).state, FRESH)
+
+    def test_testdata_overlaps_its_own_package_but_not_importers(self) -> None:
+        fixture = router("pkg/config/testdata/x.yaml")
+        self.assert_hit(
+            self.verdict([fixture], router("pkg/config/a.go")), unit("pkg/config")
+        )
+        self.assertEqual(
+            self.verdict([router("pkg/extproc/a.go")], fixture).state, FRESH
+        )
+
+    def test_unrelated_packages_and_the_reverse_direction_are_fresh(self) -> None:
+        self.assertEqual(
+            self.verdict(
+                [router("pkg/unrelated/a.go")], router("pkg/config/a.go")
+            ).state,
+            FRESH,
+        )
+        # Only a main change reaching the PR counts, not the PR reaching main.
+        self.assertEqual(
+            self.verdict([router("pkg/config/a.go")], router("pkg/extproc/a.go")).state,
+            FRESH,
+        )
+
+    def test_each_pr_unit_is_named_once_by_its_closest_link(self) -> None:
+        verdict = self.verdict(
+            [router("pkg/config/a.go"), router("pkg/extproc/b.go")],
+            router("pkg/config/c.go"),
+            router("go.mod"),
+        )
+        self.assert_hit(
+            verdict,
+            unit("pkg/config"),
+            f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",
+        )
+
+    def test_the_prs_own_squash_commit_is_still_ignored(self) -> None:
+        verdict = stale_base.evaluate(
+            PR,
+            [router("pkg/extproc/a.go")],
+            BASE,
+            [commit("1", f"this PR (#{PR})", router("pkg/config/a.go"))],
+            graph=ROUTER,
+        )
+        self.assertEqual(verdict.state, FRESH)
+
+
+class ModuleFileTests(unittest.TestCase):
+    """A go.mod or go.sum change counts against every Go file of its module."""
+
+    def states(self, pr_file: str, module_file: str) -> set[str]:
+        """The verdict with and without a graph; the rule needs no graph."""
+        return {
+            stale_base.evaluate(
+                PR, [pr_file], BASE, [commit("1", "bump", module_file)], graph=g
+            ).state
+            for g in (ROUTER, None)
+        }
+
+    def test_go_mod_or_go_sum_alone_is_stale_for_the_modules_go_files(self) -> None:
+        # The issue's second repro.
+        for module_file in (router("go.mod"), router("go.sum")):
+            for pr_file in (
+                router("pkg/extproc/a.go"),
+                router("pkg/extproc/a_test.go"),
+                router("pkg/brandnew/a.go"),  # a package main's graph lacks
+            ):
+                with self.subTest(module_file=module_file, pr_file=pr_file):
+                    self.assertEqual(self.states(pr_file, module_file), {STALE})
+
+    def test_the_hit_names_the_module_file(self) -> None:
+        verdict = stale_base.evaluate(
+            PR,
+            [router("pkg/extproc/a.go")],
+            BASE,
+            [commit("1", "bump", router("go.mod"), router("go.sum"))],
+        )
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/extproc')} ({router('go.mod')} changed)",),
+        )
+
+    def test_another_modules_files_and_non_go_files_are_not_affected(self) -> None:
+        for pr_file in ("dashboard/backend/handlers/a.go", router("README.md")):
+            with self.subTest(pr_file=pr_file):
+                self.assertEqual(self.states(pr_file, router("go.mod")), {FRESH})
+
+    def test_every_module_follows_the_rule(self) -> None:
+        self.assertEqual(
+            self.states("dashboard/backend/handlers/a.go", "dashboard/backend/go.sum"),
+            {STALE},
+        )
+        self.assertEqual(
+            self.states(router("pkg/extproc/a.go"), "dashboard/backend/go.mod"),
+            {FRESH},
+        )
+
+
+class GraphUnavailableTests(unittest.TestCase):
+    """A graph that was needed but could not be loaded never reads FRESH."""
+
+    def verdict(self, pr_files, *commits):
+        return stale_base.evaluate(
+            PR, pr_files, BASE, list(commits), graph_unavailable=True
+        )
+
+    def test_no_overlap_found_without_the_graph_is_pending(self) -> None:
+        verdict = self.verdict(
+            [router("pkg/extproc/a.go")], commit("1", "c", router("pkg/config/a.go"))
+        )
+        self.assertEqual(
+            (verdict.state, verdict.reason, verdict.base_sha),
+            (PENDING, stale_base.NO_GRAPH, BASE),
+        )
+
+    def test_an_overlap_found_without_the_graph_is_still_stale(self) -> None:
+        pr = [router("pkg/extproc/a.go")]
+        for main in (
+            commit("1", "same package", router("pkg/extproc/b.go")),
+            commit("2", "bump", router("go.sum")),
+            MainCommit("3", "sweep", ("x.md",), truncated=True),
+        ):
+            with self.subTest(main=main.subject):
+                self.assertEqual(self.verdict(pr, main).state, STALE)
+
+
 class EvaluateTests(unittest.TestCase):
     def test_no_gate_base_is_pending(self) -> None:
         verdict = stale_base.evaluate(

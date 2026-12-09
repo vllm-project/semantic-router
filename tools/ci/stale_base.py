@@ -51,6 +51,9 @@ STATE_TO_STATUS = {FRESH: "success", STALE: "failure", PENDING: "pending"}
 NO_GATE = "no passing PR Gate on the head commit"
 NO_PLAN = "the passing Gate's plan is not available"
 NO_BASE = "the Gate's base is not an ancestor of the target branch"
+NO_GRAPH = "the Go package graph could not be loaded"
+# A change to either file changes how every package of its module builds.
+GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
 
 
 @dataclass(frozen=True)
@@ -216,17 +219,71 @@ class GoGraph:
         return reached
 
 
+def _units(path: str, graph: GoGraph | None) -> set[str]:
+    """The units a changed file overlaps by: its own, plus its Go package."""
+    units = {unit_of(path)}
+    package = graph.package_of(path) if graph else None
+    if package:
+        units.add(package)
+    return units
+
+
+def _hits(
+    files: tuple[str, ...],
+    pr_files: list[str],
+    pr_units: set[str],
+    graph: GoGraph | None,
+) -> tuple[str, ...]:
+    """Name each PR unit a main commit's files reach, once, by the closest link.
+
+    A shared unit beats a dependency, which beats a module file change.
+    """
+    hits: dict[str, str] = {}
+    shared = set().union(*(_units(path, graph) for path in files)) & pr_units
+    for unit in shared:
+        hits[unit] = unit
+    if graph:
+        seeds = {
+            package
+            for path in files
+            if graph.spreads(path) and (package := graph.package_of(path))
+        }
+        reached = graph.dependents(seeds)
+        for unit in pr_units & reached.keys():
+            hits.setdefault(unit, f"{unit} (depends on {reached[unit]})")
+    for module_file in sorted(
+        path for path in files if PurePosixPath(path).name in GO_MODULE_FILES
+    ):
+        directory = PurePosixPath(module_file).parent.as_posix()
+        prefix = "" if directory == "." else f"{directory}/"
+        for path in pr_files:
+            if path.endswith(".go") and path.startswith(prefix):
+                unit = unit_of(path)
+                hits.setdefault(unit, f"{unit} ({module_file} changed)")
+    return tuple(hits[unit] for unit in sorted(hits))
+
+
 def evaluate(
     pr_number: int,
     pr_files: list[str],
     base_sha: str | None,
     main_commits: list[MainCommit],
     pr_files_truncated: bool = False,
+    *,
+    graph: GoGraph | None = None,
+    graph_unavailable: bool = False,
 ) -> Verdict:
-    """Compare the PR's units with every main commit made after the Gate's base."""
+    """Compare the PR's units with every main commit made after the Gate's base.
+
+    A main commit overlaps the PR when it changes a unit the PR changes, a Go
+    package the PR's packages import (given graph), or the go.mod or go.sum
+    of a module the PR's Go files belong to. graph_unavailable says the graph
+    was needed but could not be loaded: an overlap found without it is still
+    STALE, and no overlap is PENDING rather than FRESH.
+    """
     if not base_sha:
         return Verdict(PENDING, reason=NO_GATE)
-    pr_units = {unit_of(path) for path in pr_files}
+    pr_units = set().union(*(_units(path, graph) for path in pr_files))
     overlaps = []
     for commit in main_commits:
         if commit.subject.endswith(f"(#{pr_number})"):
@@ -234,11 +291,14 @@ def evaluate(
         if commit.truncated or pr_files_truncated:
             overlaps.append(Overlap(commit.sha, commit.subject, (TOO_MANY_FILES,)))
             continue
-        hit = sorted({unit_of(path) for path in commit.files} & pr_units)
+        hit = _hits(commit.files, pr_files, pr_units, graph)
         if hit:
-            overlaps.append(Overlap(commit.sha, commit.subject, tuple(hit)))
-    state = STALE if overlaps else FRESH
-    return Verdict(state, tuple(overlaps), base_sha)
+            overlaps.append(Overlap(commit.sha, commit.subject, hit))
+    if overlaps:
+        return Verdict(STALE, tuple(overlaps), base_sha)
+    if graph_unavailable:
+        return Verdict(PENDING, base_sha=base_sha, reason=NO_GRAPH)
+    return Verdict(FRESH, base_sha=base_sha)
 
 
 def summary_markdown(pr_number: int, head: str, verdict: Verdict) -> str:
