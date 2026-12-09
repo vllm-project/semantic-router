@@ -92,6 +92,18 @@ func TestMemorySnapshotBudgetRejectsBeforeSnapshot(t *testing.T) {
 		{"response_blocks", func(ctx *budgetHistory) {
 			ctx.response.Output[0].Content = make([]llmprotocol.Content, maxMemorySnapshotNodes+1)
 		}},
+		{"audio_payload", func(ctx *budgetHistory) {
+			ctx.response.Output[0].Content = []llmprotocol.Content{{
+				Kind:           llmprotocol.ContentAudio,
+				GeneratedAudio: &llmprotocol.GeneratedAudio{ID: "audio_1", Data: strings.Repeat("A", maxMemorySnapshotBytes+1)},
+			}}
+		}},
+		{"audio_transcript", func(ctx *budgetHistory) {
+			ctx.messages[0].Content = []llmprotocol.Content{{
+				Kind:           llmprotocol.ContentAudio,
+				GeneratedAudio: &llmprotocol.GeneratedAudio{ID: "audio_1", Transcript: strings.Repeat("t", maxMemorySnapshotBytes+1)},
+			}}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := newBudgetHistory()

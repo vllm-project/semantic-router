@@ -90,9 +90,13 @@ func (d *shadowDispatcher) recordShadowBudgetRefusal(jobs []*shadowJob, reason s
 }
 
 func (s *shadowSpend) account(result shadowResult) {
-	if result.inputKnown && result.outputKnown {
+	if result.inputKnown && result.outputKnown && responseUsagePricable(s.usage) {
 		s.accounted = costForResponseUsage(s.usage, s.pricing)
 		s.costSource = "usage"
+	} else if result.inputKnown && result.outputKnown {
+		// Known tokens the rates cannot price, such as audio output.
+		s.accounted = 0
+		s.costSource = "unpriced"
 	} else if s.dispatched {
 		s.accounted = s.estimate
 		s.costSource = "estimate"

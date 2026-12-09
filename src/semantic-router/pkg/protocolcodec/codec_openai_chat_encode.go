@@ -272,6 +272,10 @@ func encodeChatMessageWithToolImages(message llmprotocol.Message) (chatMessageWi
 	} else if message.Role == llmprotocol.RoleTool {
 		// Chat tool messages require content even when the result has no parts.
 		wire.Content = json.RawMessage(`""`)
+	} else if wire.Audio != nil {
+		// An audio-only message still carries the content member the Chat
+		// message schema requires.
+		wire.Content = json.RawMessage(`""`)
 	}
 	return wire, state.toolImages, nil
 }

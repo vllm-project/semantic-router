@@ -276,7 +276,9 @@ func minInt(a, b int) int {
 }
 
 func sessionTurnCost(usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) float64 {
-	if !pricing.IsConfigured() {
+	if !pricing.IsConfigured() || !responseUsagePricable(usage) {
+		// A reply carrying audio output has no cost these rates express, so
+		// the session reports none rather than a text-rate figure.
 		return 0
 	}
 	return modelpricing.Cost(modelPricingUsage(usage), pricing)

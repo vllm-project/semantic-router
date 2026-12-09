@@ -3,7 +3,6 @@
     {
       "name": "assistant_metadata",
       "outcome": {
-        "status": "ok",
         "body": {
           "choices": [
             {
@@ -37,13 +36,13 @@
             "prompt_tokens": 2,
             "total_tokens": 3
           }
-        }
+        },
+        "status": "ok"
       }
     },
     {
       "name": "audio_output",
       "outcome": {
-        "status": "ok",
         "body": {
           "choices": [
             {
@@ -56,6 +55,7 @@
                   "id": "audio_1",
                   "transcript": "done"
                 },
+                "content": "",
                 "role": "assistant"
               }
             }
@@ -64,17 +64,18 @@
           "id": "chatcmpl_audio",
           "model": "routed-model",
           "object": "chat.completion"
-        }
+        },
+        "status": "ok"
       }
     },
     {
       "name": "legacy_function_call",
       "outcome": {
-        "status": "error",
         "error": {
           "category": "upstream_unavailable",
           "code": "unsupported_upstream_function_call"
-        }
+        },
+        "status": "error"
       }
     }
   ]

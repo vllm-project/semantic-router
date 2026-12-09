@@ -132,6 +132,10 @@ func (b *memoryHistoryBudget) assistantResponse(response *llmprotocol.Response) 
 			if (content.Kind == llmprotocol.ContentText || content.Kind == llmprotocol.ContentRefusal) && !b.strings(content.Text) {
 				return false
 			}
+			if content.GeneratedAudio != nil &&
+				!b.strings(content.GeneratedAudio.ID, content.GeneratedAudio.Data, content.GeneratedAudio.Transcript) {
+				return false
+			}
 		}
 	}
 	return true
@@ -159,6 +163,12 @@ func (b *memoryHistoryBudget) contents(contents []llmprotocol.Content, depth int
 		}
 		if c.ToolResult != nil && (!b.strings(c.ToolResult.CallID) || !b.contents(c.ToolResult.Content, depth+1)) {
 			return false
+		}
+		if c.GeneratedAudio != nil {
+			audio := c.GeneratedAudio
+			if !b.strings(audio.ID, audio.Data, audio.Transcript) {
+				return false
+			}
 		}
 		if c.GeneratedImage != nil {
 			g := c.GeneratedImage

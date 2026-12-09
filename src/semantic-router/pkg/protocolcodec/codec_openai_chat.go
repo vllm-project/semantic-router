@@ -117,6 +117,22 @@ type chatAudioOutputWire struct {
 	Data       string `json:"data,omitempty"`
 	ExpiresAt  int64  `json:"expires_at,omitempty"`
 	Transcript string `json:"transcript,omitempty"`
+	// artifact marks a produced artifact, whose four members the OpenAI audio
+	// object requires, over a reference, whose payload fields stay optional.
+	artifact bool
+}
+
+func (wire chatAudioOutputWire) MarshalJSON() ([]byte, error) {
+	if !wire.artifact {
+		type plain chatAudioOutputWire
+		return json.Marshal(plain(wire))
+	}
+	return json.Marshal(struct {
+		ID         string `json:"id"`
+		Data       string `json:"data"`
+		ExpiresAt  int64  `json:"expires_at"`
+		Transcript string `json:"transcript"`
+	}{wire.ID, wire.Data, wire.ExpiresAt, wire.Transcript})
 }
 
 type chatAudioRequestWire struct {

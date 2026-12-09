@@ -454,6 +454,7 @@ func (OpenAIResponsesCodec) EncodeResponse(response llmprotocol.Response, envelo
 		}
 	}
 	appendResponsesCacheCreationOmission(&diagnostics, policy, envelope.Format, response.Usage)
+	appendAudioOutputOmission(&diagnostics, policy, envelope.Format, llmprotocol.OpenAIResponsesV1, response.Usage)
 	wire, err := encodeResponsesSuccessResource(response, envelope)
 	if err != nil {
 		return nil, diagnostics, err

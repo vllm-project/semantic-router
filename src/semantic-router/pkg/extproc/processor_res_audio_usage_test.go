@@ -7,6 +7,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // An answer that reports audio output tokens carries tokens the pricing block
@@ -48,4 +49,20 @@ func TestAudioOutputTokensLeaveTheCostUnpriced(t *testing.T) {
 	}}})
 	require.False(t, responseUsagePricable(withArtifact))
 	require.True(t, responseUsageHasPricableBreakdown(withArtifact), "the tokens are still counted")
+}
+
+// A session reports no cost for an answer whose audio tokens the rates cannot
+// price, rather than the text-rate figure.
+func TestAudioOutputTokensLeaveTheSessionCostUnset(t *testing.T) {
+	usage := responseUsageMetrics{promptTokens: 100, promptTokensReported: true,
+		completionTokens: 40, completionTokensReported: true, completionAudioTokens: 30}
+	pricing := sessiontelemetry.TurnPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 2}
+	if got := sessionTurnCost(usage, pricing); got != 0 {
+		t.Fatalf("session cost = %v, want 0", got)
+	}
+	plain := usage
+	plain.completionAudioTokens = 0
+	if got := sessionTurnCost(plain, pricing); got <= 0 {
+		t.Fatalf("a priced answer reported no cost: %v", got)
+	}
 }

@@ -229,6 +229,7 @@ func (AnthropicMessagesCodec) EncodeResponse(response llmprotocol.Response, enve
 		)
 	}
 	appendAnthropicPartialCacheOmission(&diagnostics, policy, envelope.Format, response.Usage)
+	appendAudioOutputOmission(&diagnostics, policy, envelope.Format, llmprotocol.AnthropicMessagesV1, response.Usage)
 	appendAnthropicPartialOutputOmission(&diagnostics, policy, envelope.Format, response.Usage)
 	appendAnthropicTierSplitOmission(&diagnostics, policy, envelope.Format, response.Usage)
 	if len(response.Alternatives) > 0 {

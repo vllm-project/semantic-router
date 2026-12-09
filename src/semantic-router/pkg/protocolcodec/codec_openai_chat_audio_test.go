@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -99,6 +100,7 @@ func TestChatAudioOutputRequest(t *testing.T) {
 			require.NoError(t, err)
 			encoded, err := engine.EncodeRequest(llmprotocol.OpenAIChatV1, request, llmprotocol.Envelope{})
 			require.NoError(t, err)
+
 			require.JSONEq(t, fixture, string(encoded.Body))
 		})
 	}
@@ -235,7 +237,10 @@ func TestChatAudioOutputWireShapes(t *testing.T) {
 		require.NoError(t, err)
 		encoded, err := engine.EncodeResponse(llmprotocol.OpenAIChatV1, response, llmprotocol.Envelope{})
 		require.NoError(t, err)
-		require.JSONEq(t, fixture, string(encoded.Body))
+		// The audio object's four members are required, so a reply that
+		// carries the payload alone is completed rather than forwarded short.
+		want := strings.Replace(fixture, `"audio":{`, `"audio":{"id":"","expires_at":0,"transcript":"",`, 1)
+		require.JSONEq(t, want, string(encoded.Body))
 	})
 
 	t.Run("malformed upstream payload is an upstream fault", func(t *testing.T) {
