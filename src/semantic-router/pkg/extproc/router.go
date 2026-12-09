@@ -31,6 +31,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection/lookuptable"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
@@ -42,6 +43,7 @@ import (
 
 // OpenAIRouter is an Envoy ExtProc server that routes OpenAI API requests.
 type OpenAIRouter struct {
+	runtimeMetrics runtimemetrics.Registry
 	// KVHandoff is an optional trusted deployment adapter; nil disables transfer.
 	KVHandoff KVHandoffPlanner
 
