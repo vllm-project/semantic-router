@@ -1,10 +1,6 @@
 package handlers
 
-import (
-	"net/http"
-
-	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
-)
+import "net/http"
 
 // Recipe is a Dashboard scope assertion, not an alternate routing input. The
 // Router still resolves the request-facing model through its own entrypoints.
@@ -15,7 +11,9 @@ func validateTopologyScope(req TestQueryRequest, configPath string) *TestQueryRe
 	if req.Model == "" {
 		return failedTestQueryResult(req, "This recipe has no selected entrypoint. Select a recipe with a Chat entrypoint to run a preview.", http.StatusBadRequest)
 	}
-	cfg, err := routerconfig.Parse(configPath)
+	// The persisted config is the one the Router serves: the mounted file is a
+	// read-only snapshot in a Kubernetes deployment.
+	cfg, err := ReadPersistedRouterConfig(configPath)
 	if err != nil {
 		return failedTestQueryResult(req, "Cannot verify the selected recipe. Reload the configuration before retrying.", http.StatusServiceUnavailable)
 	}
