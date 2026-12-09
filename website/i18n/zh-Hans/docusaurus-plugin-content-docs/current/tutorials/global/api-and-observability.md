@@ -1,33 +1,33 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
+  source_commit: "89058cbbb57fd9b4aa273d7e18a28140910ba2b3"
   source_file: "docs/tutorials/global/api-and-observability.md"
   outdated: false
 ---
 
 # API 与可观测性
 
-## 概览
+## 概览 {#overview}
 
 本页介绍用于暴露接口和遥测的共享运行时块。
 
 这些设置作用于整台路由器，应放在 `global:` 下，而不是路由局部的插件片段中。
 
-## 主要优势
+## 主要优势 {#key-advantages}
 
 - 让可观测性与接口控制在各路由间保持一致。
 - 避免在路由局部配置中重复指标或 API 设置。
 - 将回放与 Response API 明确为共享服务。
 - 把运维控制集中在一层路由器级配置中。
 
-## 解决什么问题？
+## 解决什么问题？ {#what-problem-does-it-solve}
 
 如果按路由分别配置 API 和遥测，运维面会碎片化，难以推理。
 
 `global:` 的这一部分把共享接口和监控设置收拢到一处。
 
-## 何时使用
+## 何时使用 {#when-to-use}
 
 在以下情况使用这些块：
 
@@ -36,9 +36,9 @@ translation:
 - 指标和 tracing 只需配置一次
 - 回放采集应作为共享运维服务保留
 
-## 配置
+## 配置 {#configuration}
 
-### 路由器配置校验
+### 路由器配置校验 {#router-config-validation}
 
 管理 API 会校验并规范化候选配置，但不会写入：
 
@@ -51,7 +51,7 @@ Content-Type: application/json
 
 成功响应包含 `valid: true` 以及规范化后的规范 YAML。校验使用与 `PATCH /api/v1/config` 和 `PUT /api/v1/config` 相同的解析器和语义检查，但会原样保留 `${ENV_VAR}` 引用，而不是读取进程密钥。该端点需要 `config.read`；不意味着可以查看明文密钥。
 
-### API
+### API {#api}
 
 ```yaml
 global:
@@ -77,7 +77,7 @@ global:
 
 响应写入另有 5 秒余量，用于发送结果或超时响应。Dashboard Topology 使用配置的 Preview 时限加上该余量，并传递客户端取消信号。Recipe 探测仍使用 `probes.yaml` 中独立的 `evaluation.request_timeout_seconds` 客户端时限；应按实际测试配置。如果外部 HTTP 客户端或代理需要收到 Router 的超时响应，其时限应至少多留 5 秒。
 
-### Authz
+### Authz {#authz}
 
 ```yaml
 global:
@@ -109,14 +109,57 @@ global:
 
 参见[安全加固](../../installation/security-hardening#delegate-the-users-credential-to-an-upstream)。
 
-### Response API
+### 支出预算 {#spend-budgets}
+
+`budgets` 限制模型调用可以花费的金额，对所有路由统一设置一次：按每次 agent 运行设置，以及按每个用户在一个时间窗口内设置。不设置时不做任何限制。
+
+```yaml
+global:
+  services:
+    budgets:
+      currency: USD
+      unpriced: refuse
+      output_reserve_tokens: 4096
+      run:
+        limit: 5.00
+        idle_timeout_seconds: 86400
+      users:
+        - name: daily
+          match:
+            group: eng
+          limit: 50.00
+          window: day
+```
+
+- **一次运行**是一个用户的会话：携带 Router Replay 所记录的 session id 的每个请求（`x-vsr-session-id`、某个 `session_id_headers` 请求头、`learning.protection.identity.headers.session`，或受支持的 harness 发送的会话），因此 harness 的子代理共享同一次运行。为这些请求发出的 Looper 跳转、回退尝试和 Router 模型调用（例如决策模型的调用）也计入其中。没有会话的请求自成一次运行。一次运行在 `idle_timeout_seconds`（默认一天）内未被使用时，会在其下一个请求从零重新开始。
+- **用户预算**适用于 `match` 选中的每个用户，与限流规则相同：为空或为 `*` 的 `user` 或 `group` 匹配所有人。用户是 `authz.identity.user_id_header` 的值，只有当监听器信任身份请求头时才会保留它。没有该值的请求在每条规则下共享一个预算。`window` 为 `hour`、`day`、`week`（从周一开始）或 `month`，按 UTC 计算。监听器的 `api_keys` 不指定用户，因此按密钥设置预算，需要前置的认证组件把密钥的身份作为用户发送。
+- **在调用发出之前**，Router 会在请求所属的每个预算上预留其估算成本：它统计的输入按模型最高的输入费率计价，加上请求允许的输出（`max_tokens`，否则为模型的 `max_output_tokens`，再否则为 `output_reserve_tokens`）按其输出费率计价。只有当它在每个预算内都放得下时，调用才会发出。同时进行的调用各自持有自己的预留，因此它们合起来也不能超出预算。
+- **回复之后**，其成本（`x-vsr-cost`）会替换预留：提供方的用量报告了收费时为该收费，否则为其计价后的用量。每次 Looper 调用按其模型的价格计入自己的用量，与请求记录的计价方式相同，因此一次运行花费的金额与 Insights 和 `vllm-sr usage` 为它报告的一致。没有可计价用量的回复按其估算计费；中途被截断的流（例如被其客户端截断）按它停止前报告的用量计费（结算 `partial_usage`）；没有任何提供方回答的调用不计费。实际成本超过估算的调用可能使预算低于零。
+- **达到上限时**，调用会以 `429` 和错误码 `budget_exceeded` 被拒绝。预算已经用完的请求会在其信号运行之前被拒绝。放不下的回退候选会被跳过，转而尝试下一个。由于某次调用被拒绝而失败的 Looper 运行，会以该调用的拒绝作答。在该运行的尝试追踪中，被拒绝的调用的原因为 `budget_exceeded` 或 `budget_unpriced`，并且不计入记录的成本。
+- **错误消息**会给出预算名称、其上限，以及它当前还能留给一次调用的金额：上限减去预算已花费的金额和进行中的调用所持有的金额，即 `x-vsr-budget-remaining` 报告的数值。随后它会单独给出已花费金额和被持有的金额，以免把上限减去剩余金额误当成已花费金额，例如 `out of budget: the run spend budget of 1.750000 has 1.734367 left (0.000600 spent, 0.015033 held by calls in flight), and this call is estimated at 1.920015`。没有进行中的调用时，只给出已花费金额。
+- **Out of budget（预算耗尽）**表示预算已花费的金额没有给这次调用留下空间，因此在窗口重新开始之前，任何重试都不会成功。消息以 `out of budget` 开头，回复带有 `x-should-retry: false`；用户预算的拒绝还带有 `Retry-After`，直到其窗口重新开始，并在消息中写明该时间。在 Responses API 上，错误的 `type` 为 `usage_limit_reached`，带有 `resets_at`（窗口开始时间，Unix 秒），并由 `x-codex-promo-message` 重复该消息：Codex 遇到该错误会结束当前轮次并显示消息。在 Messages API 上，回复在 `anthropic-ratelimit-unified-overage-disabled-reason` 中带有 `budget_exceeded`，与 Anthropic 标记支出上限拒绝的方式相同：没有它时，使用 Claude 登录或网关登录的 Claude Code 会把任何 429 显示为 `Server is temporarily limiting requests (not your usage limit)`。
+- **Held by calls in flight（被进行中的调用占用）**表示仅看已花费金额还有空间，但其他进行中调用的预留占用了它。消息会说明这一点，并请求在它们完成后重试，带有 `Retry-After: 5` 和 `x-should-retry: true`。如果一次 Looper 运行因其中某次调用被这样挡下而失败，它会在其他调用结算后重新读取该拒绝：若它们花费的金额已不留空间，就以预算耗尽作答，否则按届时预算剩余的金额请求重试。
+- **在 `currency` 中没有价格的模型**，在默认的 `unpriced: refuse` 下会以 `403` `budget_unpriced` 被拒绝。`unpriced: allow` 会发出调用，不为它计入花费，并在 Replay 中记录它。
+
+一旦请求进入预算检查，对它的每个回复都会为该请求最紧的预算带上 `x-vsr-budget-remaining` 和 `x-vsr-budget-scope`（`run` 或 `user/<name>`）：提供方的回复、拒绝，以及 Router 自己的回答，例如 Looper 的回答、所有候选都失败的回退链，或它无法读取的回复。非流式回复报告扣除调用成本后的预算，失败调用的回复报告其预留结束后的预算，流报告其预留之后的预算。Looper 的回答还带有 `x-vsr-cost`，即在每次调用都有价格时其所有调用的价格。Replay 记录在 `cost_accounting.budget` 中保存同样的内容，其中 Looper 请求的记录计入其运行的每次调用，每个跳转的记录只计入它自己的调用。被拒绝的请求是一条 `failed` 记录，`terminal_reason` 为 `budget_exceeded`，记在客户端请求的模型下。参见 [Router API 错误](../../api/router.md#routing-errors)。
+
+各 harness 对拒绝的处理方式（使用 Claude Code 2.1.325、Codex 0.166.0 和 Pi 1.5.2 测得）：
+
+| 拒绝 | Claude Code | Codex | Pi |
+| --- | --- | --- | --- |
+| 预算耗尽，运行或用户窗口 | 立即结束当前轮次。使用 API 密钥时显示 `API Error: Request rejected (429) ·` 和消息；使用 Claude 登录或网关登录时只显示消息。 | 立即结束当前轮次：显示 `You’ve hit your usage limit.` 和消息，然后是 `or try again at` 加窗口开始时间，运行预算则为 `or try again later.`。 | 立即结束当前轮次，并打印带消息的错误。 |
+| 被进行中的调用占用 | 重试，间隔至少 5 秒。 | 每 5 秒重试一次，共五次，然后打印 `exceeded retry limit, last status: 429 Too Many Requests`。 | 分别在 2、4 和 8 秒后重试，然后打印带消息的错误。 |
+
+Router 把预算保存在自己的内存中。配置重载会保留已花费的金额；重启则会清空。每个 Router 独立计数，因此在多个副本之后，一个预算可能在每个副本上各被花费一次：请把每个用户和会话的请求发往同一个 Router。
+
+### Response API {#response-api}
 
 ```yaml
 global:
   services:
     response_api:
       enabled: true
-      store_backend: redis        # default; use "memory" only for local development
+      store_backend: redis
       redis:
         address: "redis:6379"
 ```
@@ -125,12 +168,14 @@ global:
 
 | 后端 | 持久性 | 适用场景 |
 |---------|-----------|----------|
-| `redis` | 路由器重启后仍保留，可在副本间共享 | 生产（默认） |
-| `memory` | 路由器重启后丢失 | 仅用于本地开发 |
+| `redis` | 路由器重启后仍保留，可在副本间共享 | 生产 |
+| `memory` | 路由器重启后丢失 | 本地开发（未指定 Redis 服务器时的默认值） |
+
+未指定存储的配置，在其 `redis` 块指定了服务器（`address`、`cluster_addresses` 或 `config_path`）时使用 `redis`，与 `redis` 还是默认值时编写的配置一样；否则使用 `memory`，因此无需其他服务即可使用 Responses API。`vllm-sr serve` 会为其技术栈运行 Redis，并在配置未指定存储时选择它。
 
 `redis` 存储需要 `redis.address`（集群模式下为 `cluster_addresses`）。存储无法启动时，路由器仍会启动，记录 `response_api_store_init_failed`，并对每个 `/v1/responses` 请求返回 503 和错误码 `response_store_unavailable`。设置 `enabled: false` 则完全不提供 Responses API，请求返回 404。
 
-### 可观测性
+### 可观测性 {#observability}
 
 ```yaml
 global:
@@ -151,6 +196,8 @@ global:
 ```
 
 推荐的 tracing 采样类型是 `probabilistic`。已有配置若使用 `traceidratio` 或 `trace_id_ratio`，仍可作为兼容别名继续工作。
+
+一次 agent 运行是一个 trace。携带 `traceparent` 的请求留在其 harness 的 trace 中；不携带它但指定了会话的请求，会挂在 Router 为该运行创建的 `semantic_router.run` 根 span 之下，每个子代理各有一个 `semantic_router.agent` span，因此该运行的所有调用共享同一个 trace。参见 [Agent 运行](../plugin/router-replay)。
 
 常见 Prometheus 指标族：
 
@@ -229,7 +276,7 @@ Router Memory 计数器只使用有界标签。参见 [Router Memory Prometheus 
 
 - **主要分组：** 公开推理结果、Recipe 流程、后端使用量、插件与响应缓存，以及遥测健康。
 - **成本和 MoM 面板**区分模型上报的用量与已支持的 Looper attempt 证据。
-- **均值，而不是分位数。** Recipe 阶段耗时和模型耗时面板展示观测均值；投影计数展示评估次数，单次分数可在 Insights 查看。
+- **均值，而不是分位数。** Recipe 阶段耗时和模型耗时面板展示观测均值；投影计数展示评估次数，单次分数可在 Dashboard 的 **Requests** 页面查看。
 - **数据来源。** Prometheus 抓取 Router 和 Jaeger 的内部管理指标。
 
 :::note
@@ -251,7 +298,7 @@ Router Memory 计数器只使用有界标签。参见 [Router Memory Prometheus 
 
 Looper 指标标签仅包含有界的算法、阶段、状态、原因、token 类型和货币。请求 ID、trace ID、序号、决策名、模型名、分数和阈值通过 trace 或详细 Router Replay 查看，不作为这些 Prometheus 指标的标签。当前详细 attempt 指标覆盖 Confidence 算法；缺少 attempt 证据不能解释为零次调用或完整成本核算。
 
-### 性能分析
+### 性能分析 {#profiling}
 
 Router 可在专用监听器上暴露 Go `pprof` 端点，用于 CPU、堆、goroutine 和执行跟踪调查。
 
@@ -278,7 +325,7 @@ go tool pprof http://127.0.0.1:6060/debug/pprof/heap
 - 端口不得与 ExtProc、指标或管理 API 端口冲突。冲突或无法绑定的监听器会被记录并跳过，不会中止 Router 启动。
 - 该开关仅在启动时读取一次。更改后需要重启 Router；配置热重载不会接管 profiling 监听器。
 
-### 跳过处理请求头
+### 跳过处理请求头 {#skip-processing-header}
 
 `global.router.skip_processing.enabled` 是部署级开关，决定路由器是否尊重 `x-vsr-skip-processing` 请求头。开关打开且上游过滤器将该请求头设为 `true` 时，路由器对该单次请求变为 no-op：每个 Envoy ext_proc 回调都返回 CONTINUE，不进行分类、路由、改写、缓存或检查请求与上游响应。开关关闭时（默认）会完全忽略该请求头。
 
@@ -297,9 +344,9 @@ helm install vsr oci://ghcr.io/vllm-project/charts/semantic-router \
   --set router.skipProcessing.enabled=true
 ```
 
-仅当由已认证的上游过滤器（Agent Router（原 Envoy AI Gateway）、ext_authz、路由级过滤器等）负责按信任依据设置或剥离该请求头时，才应启用此开关。促成该开关的 AI Gateway 互操作模式背景见 [issue #1808](https://github.com/vllm-project/semantic-router/issues/1808)。
+仅当由已认证的上游过滤器（Envoy AI Gateway、ext_authz、路由级过滤器等）负责按信任依据设置或剥离该请求头时，才应启用此开关。促成该开关的 AI Gateway 互操作模式背景见 [issue #1808](https://github.com/vllm-project/semantic-router/issues/1808)。
 
-### 调试头
+### 调试头 {#debug-headers}
 
 `global.router.headers.debug` 决定谁可以用 `x-vsr-debug: true` 打开调试响应头 `x-vsr-trace`。trace 会列出请求命中的信号规则和防护规则，因此默认关闭：
 
@@ -320,7 +367,7 @@ global:
 
 追踪头包含哪些内容，见 [VSR 路由头](../../api/headers#the-trace)。
 
-### 路由回放
+### 路由回放 {#router-replay}
 
 ```yaml
 global:
@@ -340,11 +387,11 @@ global:
         enabled: true
 ```
 
-路由回放默认关闭：
+路由回放默认记录路由数据：
 
-- **整台路由器。** `global.plugins` 中的 `router_replay` 插件会开启它。
+- **整台路由器。** 任何地方都没有 `router_replay` 插件时，每个请求都会保留一条记录，包含其路由数据，但不包含任何文本。`global.plugins` 中的 `router_replay` 插件设置采集的默认值，在那里设置 `enabled: false` 会关闭 Replay。
 - **按配方或决策。** 配方或决策的 `router_replay` 插件会覆盖它：`enabled: false` 在该处关闭采集，默认关闭时 `enabled: true` 可单独开启。
-- **存储。** 没有持久后端时，默认的内存存储只存在于进程内，重启后丢失。
+- **存储。** 没有配置后端时，记录写入 `file` 存储，它会[在重启之后保留记录](../plugin/router-replay#keep-records-across-restarts)。
 
 `store_backend` 控制路由决策回放记录的持久化位置。可用后端：
 
@@ -354,9 +401,12 @@ global:
 | `redis` | 路由器重启后仍保留，可在副本间共享 | 已运行 Redis 的轻量部署 |
 | `milvus` | 可向量检索的回放记录 | 语义回放搜索 |
 | `qdrant` | 可向量检索的回放记录 | 在 Qdrant 部署中进行语义回放搜索 |
-| `memory` | 路由器重启后丢失 | 仅用于本地开发 |
+| `file` | 在单个 Router 上重启后仍保留；只包含路由数据、运行名称和工具名称 | 本地和单 Router 部署的默认值 |
+| `memory` | 路由器重启后丢失；在保持 `ttl_seconds` 不变的配置重载之后仍保留 | 仅用于本地开发 |
 
-## 数据与安全
+其他任何 `store_backend` 都无法通过校验，在 `vllm-sr config validate` 中和 Router 加载文件时都是如此。配置 schema 列出了这六种，Dashboard 的 Router Replay 卡片也提供同样的选项。
+
+## 数据与安全 {#data-and-security}
 
 - Response API 和路由回放可能持久化提示词、响应、路由结果和工具 traces。启用前请设置 TTL、采集上限、租户/用户范围和读取权限。
 - 将管理 API 绑定到私有接口，或在远程暴露前启用基于角色的 token 认证。

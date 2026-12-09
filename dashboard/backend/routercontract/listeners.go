@@ -12,6 +12,7 @@ import (
 type ListenerEndpoint struct {
 	Address string
 	Port    int
+	Scheme  string
 }
 
 // ReadFirstListenerEndpoint reads the first listener endpoint from the router
@@ -27,44 +28,53 @@ func ReadFirstListenerEndpoint(configPath string) (ListenerEndpoint, bool, error
 // ParseFirstListenerEndpoint extracts the narrow listener discovery contract
 // from already bounded and securely opened runtime config bytes.
 func ParseFirstListenerEndpoint(data []byte) (ListenerEndpoint, bool, error) {
+	return parseListenerEndpoint(data, false)
+}
+
+// ParsePrimaryListenerEndpoint matches standalone Helm deployments: prefer the
+// first plaintext listener and fall back to the first listener when all use TLS.
+func ParsePrimaryListenerEndpoint(data []byte) (ListenerEndpoint, bool, error) {
+	return parseListenerEndpoint(data, true)
+}
+
+func parseListenerEndpoint(data []byte, preferPlaintext bool) (ListenerEndpoint, bool, error) {
 	var config map[string]any
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return ListenerEndpoint{}, false, err
 	}
+	if endpoint, ok := selectListenerEndpoint(config["listeners"], preferPlaintext); ok {
+		return endpoint, true, nil
+	}
+	apiServer, _ := endpointStringMap(config["api_server"])
+	endpoint, ok := selectListenerEndpoint(apiServer["listeners"], preferPlaintext)
+	return endpoint, ok, nil
+}
 
-	for _, listener := range extractListenerMaps(config) {
+func selectListenerEndpoint(value any, preferPlaintext bool) (ListenerEndpoint, bool) {
+	entries, _ := value.([]any)
+	var firstTLS ListenerEndpoint
+	for _, entry := range entries {
+		listener, _ := endpointStringMap(entry)
 		port, ok := endpointPort(listener["port"])
 		if !ok {
 			continue
 		}
-		return ListenerEndpoint{
+		endpoint := ListenerEndpoint{
 			Address: endpointString(listener["address"]),
 			Port:    port,
-		}, true, nil
-	}
-
-	return ListenerEndpoint{}, false, nil
-}
-
-func extractListenerMaps(config map[string]any) []map[string]any {
-	listeners := make([]map[string]any, 0)
-	appendListeners := func(value any) {
-		entries, ok := value.([]any)
-		if !ok {
-			return
+			Scheme:  "http",
 		}
-		for _, entry := range entries {
-			if listener, ok := endpointStringMap(entry); ok {
-				listeners = append(listeners, listener)
-			}
+		if tls, _ := endpointStringMap(listener["tls"]); len(tls) > 0 {
+			endpoint.Scheme = "https"
+		}
+		if !preferPlaintext || endpoint.Scheme == "http" {
+			return endpoint, true
+		}
+		if firstTLS.Port == 0 {
+			firstTLS = endpoint
 		}
 	}
-
-	appendListeners(config["listeners"])
-	if apiServer, ok := endpointStringMap(config["api_server"]); ok {
-		appendListeners(apiServer["listeners"])
-	}
-	return listeners
+	return firstTLS, firstTLS.Port != 0
 }
 
 func endpointStringMap(value any) (map[string]any, bool) {

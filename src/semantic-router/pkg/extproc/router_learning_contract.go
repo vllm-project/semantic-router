@@ -22,6 +22,9 @@ const (
 	routerLearningActionAllowSwitch       routerLearningAction = "allow_switch"
 	routerLearningActionRescueSwitch      routerLearningAction = "rescue_switch"
 	routerLearningActionReleaseSwitch     routerLearningAction = "release_switch"
+	routerLearningActionHoldDecision      routerLearningAction = "hold_decision"
+	routerLearningActionMoveUp            routerLearningAction = "move_up"
+	routerLearningActionMoveDown          routerLearningAction = "move_down"
 )
 
 type routerLearningMethod string
@@ -55,6 +58,9 @@ type routerLearningIdentity struct {
 	conversationHeader  string
 	agentID             string
 	agentHeader         string
+	// sideClass is the request class of a side request, held apart from
+	// the agent it belongs to.
+	sideClass string
 }
 
 // declaredConversationID is the conversation id the client sent, if any. A

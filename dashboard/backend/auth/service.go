@@ -43,6 +43,9 @@ type Service struct {
 	// Extra origins accepted for state-changing requests. Written once during route
 	// setup, before the server serves, so it needs no lock.
 	allowedOrigins []string
+
+	// signup holds the sign-up policy and the in-memory sign-up and sign-in limits.
+	signup *signupState
 }
 
 // ErrBootstrapClosed is returned by BootstrapRegister when an admin already exists.
@@ -72,7 +75,7 @@ func NewService(store *Store, secret string, ttlHours int) *Service {
 		_, _ = rand.Read(b)
 		secret = base64.RawStdEncoding.EncodeToString(b)
 	}
-	return &Service{store: store, jwtSecret: []byte(secret), ttlDuration: time.Duration(ttlHours) * time.Hour}
+	return &Service{store: store, jwtSecret: []byte(secret), ttlDuration: time.Duration(ttlHours) * time.Hour, signup: newSignupState()}
 }
 
 // AddAuditLog records one authenticated control-plane action without exposing

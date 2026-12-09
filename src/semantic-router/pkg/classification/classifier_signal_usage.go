@@ -36,6 +36,26 @@ func (c *Classifier) getUsedSignalsForDecisions(decisions []config.Decision) map
 	return usedSignals
 }
 
+// ReadsToolResults reports whether a request-stage rule this profile's
+// decisions use reads the request's tool results: a systemone rule, or a
+// jailbreak or pii rule, with input.tool_results.
+func (c *Classifier) ReadsToolResults() bool {
+	used := c.getUsedSignals()
+	for _, rule := range c.Config.SystemOneRules {
+		if rule.EffectiveStage() == config.SystemOneStageRequest && rule.Input.ToolResults &&
+			signalRuleUsed(used, config.SignalTypeSystemOne, rule.Name) {
+			return true
+		}
+	}
+	for _, rule := range c.Config.ApplicationRules() {
+		if rule.Rule.EffectiveStage() == config.SystemOneStageRequest && rule.Rule.Input.ToolResults &&
+			signalRuleUsed(used, rule.Type, rule.Rule.Name) {
+			return true
+		}
+	}
+	return false
+}
+
 // collectSignalKeys adds signal keys for a slice of items using a name-extraction function.
 func collectSignalKeys[T any](signals map[string]bool, signalType string, items []T, getName func(T) string) {
 	for _, item := range items {
@@ -64,6 +84,7 @@ func (c *Classifier) getAllSignalTypes() map[string]bool {
 	collectSignalKeys(allSignals, config.SignalTypeConversation, c.Config.ConversationRules, func(r config.ConversationRule) string { return r.Name })
 	collectSignalKeys(allSignals, config.SignalTypeMetadata, c.Config.MetadataRules, func(r config.MetadataRule) string { return r.Name })
 	collectSignalKeys(allSignals, config.SignalTypeInputModality, c.Config.InputModalityRules, func(r config.InputModalityRule) string { return r.Name })
+	collectSignalKeys(allSignals, config.SignalTypeAgent, c.Config.AgentRules, func(r config.AgentRule) string { return r.Name })
 	collectSignalKeys(allSignals, config.SignalTypeSystemOne, c.Config.SystemOneRules, func(r config.SystemOneRule) string { return r.Name })
 	for _, mapping := range c.Config.Projections.Mappings {
 		for _, output := range mapping.Outputs {

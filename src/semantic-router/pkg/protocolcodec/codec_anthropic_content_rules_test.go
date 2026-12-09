@@ -74,17 +74,14 @@ func TestAnthropicResponseToolUseFieldsReplayInRequest(t *testing.T) {
 
 func TestAnthropicResponseTextCitations(t *testing.T) {
 	engine := NewBuiltinEngine()
-	if _, _, _, err := engine.DecodeResponse(
-		llmprotocol.AnthropicMessagesV1,
-		anthropicResponseWithContent(`{"type":"text","text":"hello","citations":null}`),
-	); err != nil {
-		t.Fatalf("null citations rejected on provider response: %v", err)
+	for _, citations := range []string{`null`, `[{"type":"char_location","cited_text":"h"}]`} {
+		if _, _, _, err := engine.DecodeResponse(
+			llmprotocol.AnthropicMessagesV1,
+			anthropicResponseWithContent(`{"type":"text","text":"hello","citations":`+citations+`}`),
+		); err != nil {
+			t.Fatalf("citations %s rejected on provider response text: %v", citations, err)
+		}
 	}
-	_, _, _, err := engine.DecodeResponse(
-		llmprotocol.AnthropicMessagesV1,
-		anthropicResponseWithContent(`{"type":"text","text":"hello","citations":[{"type":"char_location","cited_text":"h"}]}`),
-	)
-	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_citations")
 }
 
 func TestAnthropicRequestStillRejectsResponseOnlyExtensions(t *testing.T) {
@@ -93,11 +90,6 @@ func TestAnthropicRequestStillRejectsResponseOnlyExtensions(t *testing.T) {
 		`{"type":"tool_use","id":"call_1","name":"lookup","input":{},"toolset_name":"web"}`,
 	))
 	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_content_toolset_name")
-
-	_, _, _, err = engine.DecodeRequest(llmprotocol.AnthropicMessagesV1, anthropicRequestWithAssistantContent(
-		`{"type":"text","text":"hello","citations":[{"type":"char_location","cited_text":"h"}]}`,
-	))
-	assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_citations")
 }
 
 // Sample values that are valid for every variant carrying the field.
@@ -107,6 +99,7 @@ var anthropicContentFieldSamples = map[string]string{
 	"citations":       `[{"type":"char_location","cited_text":"h"}]`,
 	"content":         `"sunny"`,
 	"context":         `"background"`,
+	"data":            `"opaque"`,
 	"id":              `"call_1"`,
 	"input":           `{}`,
 	"is_error":        `false`,

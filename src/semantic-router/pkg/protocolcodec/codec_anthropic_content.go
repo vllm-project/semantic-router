@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -42,6 +43,9 @@ func decodeAnthropicRequestContentBlock(body json.RawMessage, policy llmprotocol
 	if content, ok, err := decodeAnthropicToolReference(body, policy); ok {
 		return content, err
 	}
+	if content, ok := decodeAnthropicServerToolBlock(body); ok {
+		return content, nil
+	}
 	typeName, err := anthropicRequestContentType(body)
 	if err != nil {
 		return llmprotocol.Content{}, err
@@ -74,6 +78,9 @@ func decodeAnthropicToolReference(body json.RawMessage, policy llmprotocol.Polic
 }
 
 func decodeAnthropicResponseContentBlock(body json.RawMessage, policy llmprotocol.Policy) (llmprotocol.Content, error) {
+	if content, ok := decodeAnthropicServerToolBlock(body); ok {
+		return content, nil
+	}
 	typeName, err := anthropicResponseContentType(body)
 	if err != nil {
 		return llmprotocol.Content{}, err
@@ -101,10 +108,16 @@ func decodeAnthropicContentBlock(
 	if err := validateAnthropicContentVariant(body, typeName, rules, providerOutput); err != nil {
 		return llmprotocol.Content{}, err
 	}
+	citations, err := anthropicTextCitations(typeName, block.Citations)
+	if err != nil {
+		return llmprotocol.Content{}, err
+	}
 	if err := validateAnthropicContentExtensions(block, rules, providerOutput); err != nil {
 		return llmprotocol.Content{}, err
 	}
-	return decodeAnthropicTypedContent(typeName, block, policy)
+	content, err := decodeAnthropicTypedContent(typeName, block, policy)
+	content.Raw = citations
+	return content, err
 }
 
 // anthropicFieldRule classifies a known field for one (block type, direction) pair.
@@ -118,16 +131,19 @@ const (
 // Single source of truth for the variant and extension checks; fields outside a row belong to another variant.
 var (
 	anthropicRequestContentFields = map[string]map[string]anthropicFieldRule{
-		"text":        anthropicFieldRules([]string{"cache_control", "text", "type"}, "citations"),
-		"thinking":    anthropicFieldRules([]string{"signature", "thinking", "type"}),
-		"image":       anthropicFieldRules([]string{"cache_control", "source", "type"}, "transformations"),
-		"document":    anthropicFieldRules([]string{"cache_control", "source", "type"}, "citations", "context", "title"),
-		"tool_use":    anthropicFieldRules([]string{"cache_control", "caller", "id", "input", "name", "type"}, "toolset_name"),
-		"tool_result": anthropicFieldRules([]string{"cache_control", "content", "is_error", "tool_use_id", "type"}, "toolset_name"),
+		// anthropicTextCitations carries citations on text and refuses them on every other type.
+		"text":              anthropicFieldRules([]string{"cache_control", "citations", "text", "type"}),
+		"thinking":          anthropicFieldRules([]string{"signature", "thinking", "type"}),
+		"redacted_thinking": anthropicFieldRules([]string{"data", "type"}),
+		"image":             anthropicFieldRules([]string{"cache_control", "source", "type"}, "transformations"),
+		"document":          anthropicFieldRules([]string{"cache_control", "source", "type"}, "citations", "context", "title"),
+		"tool_use":          anthropicFieldRules([]string{"cache_control", "caller", "id", "input", "name", "type"}, "toolset_name"),
+		"tool_result":       anthropicFieldRules([]string{"cache_control", "content", "is_error", "tool_use_id", "type"}, "toolset_name"),
 	}
 	anthropicResponseContentFields = map[string]map[string]anthropicFieldRule{
-		"text":     anthropicFieldRules([]string{"text", "type"}, "citations"),
-		"thinking": anthropicFieldRules([]string{"signature", "thinking", "type"}),
+		"text":              anthropicFieldRules([]string{"citations", "text", "type"}),
+		"thinking":          anthropicFieldRules([]string{"signature", "thinking", "type"}),
+		"redacted_thinking": anthropicFieldRules([]string{"data", "type"}),
 		// toolset_name stays unsupported until a native tool loop can replay it; see #4323.
 		"tool_use": anthropicFieldRules([]string{"caller", "id", "input", "name", "type"}, "toolset_name"),
 	}
@@ -137,11 +153,12 @@ var (
 		"toolset_name", "transformations", "type",
 	}
 	anthropicRequiredContentFields = map[string][]string{
-		"text":     {"text"},
-		"thinking": {"thinking"},
-		"image":    {"source"},
-		"document": {"source"},
-		"tool_use": {"id", "input", "name"},
+		"text":              {"text"},
+		"thinking":          {"thinking"},
+		"redacted_thinking": {"data"},
+		"image":             {"source"},
+		"document":          {"source"},
+		"tool_use":          {"id", "input", "name"},
 		// content is optional for tool_result (official SDK contract); omitted content decodes to an empty result.
 		"tool_result": {"tool_use_id"},
 	}
@@ -255,12 +272,10 @@ func anthropicRequestContentType(body json.RawMessage) (string, error) {
 		return "", err
 	}
 	switch typeName {
-	case "text", "thinking", "image", "document", "tool_use", "tool_result":
+	case "text", "thinking", "redacted_thinking", "image", "document", "tool_use", "tool_result":
 		return typeName, nil
-	case "redacted_thinking":
-		return "", llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "redacted_reasoning", "redacted reasoning cannot be translated", nil)
 	default:
-		return "", llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic content type is unsupported", nil)
+		return "", llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic content type "+strconv.Quote(typeName)+" is unsupported", nil)
 	}
 }
 
@@ -270,12 +285,10 @@ func anthropicResponseContentType(body json.RawMessage) (string, error) {
 		return "", err
 	}
 	switch typeName {
-	case "text", "thinking", "tool_use":
+	case "text", "thinking", "redacted_thinking", "tool_use":
 		return typeName, nil
-	case "redacted_thinking":
-		return "", llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "redacted_reasoning", "redacted reasoning cannot be translated", nil)
 	default:
-		return "", llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic response content type is unsupported", nil)
+		return "", llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic response content type "+strconv.Quote(typeName)+" is unsupported", nil)
 	}
 }
 
@@ -331,7 +344,7 @@ func validateAnthropicToolCaller(raw json.RawMessage, providerOutput bool) error
 		return llmprotocol.NewError(
 			llmprotocol.ErrorUnsupportedFeature,
 			"unsupported_content_caller",
-			"Anthropic programmatic tool callers are not supported by the neutral contract",
+			"the Router does not support Anthropic programmatic tool callers",
 			nil,
 		)
 	}
@@ -369,6 +382,14 @@ func decodeAnthropicTypedContent(
 			Kind: llmprotocol.ContentReasoning, Text: block.Thinking, Signature: block.Signature,
 			Reasoning: llmprotocol.ReasoningScopeText,
 		}, nil
+	case "redacted_thinking":
+		// The data is opaque continuity state. Carry it verbatim in Signature
+		// so the existing reasoning-signature capability gate refuses any
+		// target that cannot render it unchanged.
+		return llmprotocol.Content{
+			Kind: llmprotocol.ContentReasoning, Signature: block.Data,
+			Reasoning: llmprotocol.ReasoningScopeRedacted,
+		}, nil
 	case "image", "document":
 		content, err := decodeAnthropicMediaContent(typeName, block.Source)
 		content.Cache = decodeAnthropicCacheControl(block.CacheControl)
@@ -386,7 +407,7 @@ func decodeAnthropicTypedContent(
 		}
 		return llmprotocol.Content{Kind: llmprotocol.ContentToolResult, ToolResult: &llmprotocol.ToolResult{CallID: block.ToolUseID, Content: resultContent, IsError: block.IsError}, Cache: decodeAnthropicCacheControl(block.CacheControl)}, nil
 	default:
-		return llmprotocol.Content{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic content type is unsupported", nil)
+		return llmprotocol.Content{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic content type "+strconv.Quote(typeName)+" is unsupported", nil)
 	}
 }
 
@@ -433,7 +454,7 @@ func validateAnthropicMediaSource(typeName string, source *anthropicMediaSourceW
 		return llmprotocol.NewError(
 			llmprotocol.ErrorUnsupportedFeature,
 			"unsupported_document_source",
-			"Anthropic document source cannot be represented by the neutral protocol",
+			"the Router does not support this Anthropic document source",
 			nil,
 		)
 	case "":
@@ -479,6 +500,8 @@ func invalidAnthropicMediaSource(message string) error {
 
 func (AnthropicMessagesCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
 	request, projectionDiagnostics := llmprotocol.ProjectResponsesReasoning(request, llmprotocol.AnthropicMessagesV1, false)
+	request, placementDiagnostics := llmprotocol.ProjectInstructionsAfterToolResults(request, llmprotocol.AnthropicMessagesV1)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, placementDiagnostics, policy.Limits.Diagnostics)
 	if err := rejectReasoningContinuity(llmprotocol.AnthropicMessagesV1, llmprotocol.RequiredCapabilities(request)); err != nil {
 		return nil, projectionDiagnostics, err
 	}
@@ -546,6 +569,12 @@ func buildAnthropicRequestWire(
 	}
 	if messagesErr := appendAnthropicMessages(&wire, responsesAssistantTurns(request)); messagesErr != nil {
 		return anthropicRequestWire{}, diagnostics, messagesErr
+	}
+	if len(wire.Messages) == 0 {
+		return anthropicRequestWire{}, diagnostics, llmprotocol.NewError(
+			llmprotocol.ErrorUnsupportedFeature, "anthropic_messages_required",
+			"Anthropic Messages requires at least one conversation message", nil,
+		)
 	}
 	if toolsErr := appendAnthropicTools(&wire, request.Tools); toolsErr != nil {
 		return anthropicRequestWire{}, diagnostics, toolsErr
@@ -632,7 +661,12 @@ func appendAnthropicOutputDiagnostics(
 		return nil
 	}
 	if request.OutputFormat.Strict != nil && !*request.OutputFormat.Strict {
-		return appendLossy(diagnostics, policy, request.Trusted.SourceFormat, llmprotocol.AnthropicMessagesV1, "output_format.strict", "Messages always enforces its output schema")
+		// an answer held to the schema is one a best-effort request accepts too
+		*diagnostics = appendDiagnostics(*diagnostics, llmprotocol.Diagnostics{{
+			Source: request.Trusted.SourceFormat, Target: llmprotocol.AnthropicMessagesV1,
+			Field: "output_format.strict", Action: llmprotocol.DiagnosticApproximated,
+			Reason: "Messages always enforces its output schema",
+		}}, policy.Limits.Diagnostics)
 	}
 	if request.OutputFormat.Name != "" && request.OutputFormat.Name != "structured_output" {
 		appendProviderFieldOmission(diagnostics, policy, request.Trusted.SourceFormat, "output_format.name", "Messages output schemas are unnamed")
@@ -680,8 +714,13 @@ func encodeAnthropicBaseRequest(request llmprotocol.Request) (anthropicRequestWi
 		}
 		wire.Thinking = &anthropicThinkingWire{Type: "enabled", BudgetTokens: llmprotocol.Int64(*request.ReasoningBudgetTokens), Display: request.ReasoningDisplay}
 	default:
-		if request.ReasoningBudgetTokens != nil {
-			wire.Thinking = &anthropicThinkingWire{Type: "enabled", BudgetTokens: llmprotocol.Int64(*request.ReasoningBudgetTokens)}
+		switch {
+		case request.ReasoningBudgetTokens != nil:
+			wire.Thinking = &anthropicThinkingWire{Type: "enabled", BudgetTokens: llmprotocol.Int64(*request.ReasoningBudgetTokens), Display: request.ReasoningDisplay}
+		case request.ReasoningDisplay != "":
+			// A display from a protocol without a reasoning switch leaves how
+			// much to think to the model.
+			wire.Thinking = &anthropicThinkingWire{Type: "adaptive", Display: request.ReasoningDisplay}
 		}
 	}
 	if userID := request.EndUserID; userID != "" {
@@ -753,8 +792,16 @@ func appendAnthropicMessages(wire *anthropicRequestWire, messages []llmprotocol.
 }
 
 func appendAnthropicTools(wire *anthropicRequestWire, tools []llmprotocol.Tool) error {
-	encoded := make([]anthropicToolWire, 0, len(tools))
+	encoded := make([]any, 0, len(tools))
 	for _, tool := range tools {
+		if tool.Kind == llmprotocol.ToolKindServer {
+			raw, err := encodeAnthropicServerTool(tool)
+			if err != nil {
+				return err
+			}
+			encoded = append(encoded, raw)
+			continue
+		}
 		encoded = append(encoded, anthropicToolWire{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema, Strict: tool.Strict, CacheControl: encodeAnthropicCacheControl(tool.Cache)})
 	}
 	if len(encoded) == 0 {
@@ -792,8 +839,10 @@ func encodeAnthropicToolChoice(wire *anthropicRequestWire, request llmprotocol.R
 
 func encodeAnthropicMessage(message llmprotocol.Message) ([]anthropicMessageWire, error) {
 	role := message.Role
+	// developer is OpenAI's successor to system, so a later developer message
+	// takes the same channel as a Messages client's system message in place.
 	if role == llmprotocol.RoleDeveloper {
-		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "developer_message_position", "developer messages must be normalized as instructions", nil)
+		role = llmprotocol.RoleSystem
 	}
 	if role == llmprotocol.RoleTool {
 		role = llmprotocol.RoleUser
@@ -806,6 +855,10 @@ func encodeAnthropicMessage(message llmprotocol.Message) ([]anthropicMessageWire
 		return nil, err
 	}
 	if bytes.Equal(content, []byte("[]")) && message.ReasoningEffort == "" {
+		// Empty instructions carry no text, just like an empty top-level system.
+		if role == llmprotocol.RoleSystem {
+			return nil, nil
+		}
 		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "empty_anthropic_message", "Anthropic Messages cannot represent a message containing only empty text", nil)
 	}
 	wire := anthropicMessageWire{Role: string(role), Content: content}
@@ -846,10 +899,17 @@ func encodeAnthropicContent(contents []llmprotocol.Content) (json.RawMessage, er
 func encodeAnthropicContentBlock(content llmprotocol.Content) (anthropicContentWire, error) {
 	switch content.Kind {
 	case llmprotocol.ContentText:
-		return anthropicContentWire{Type: "text", Text: content.Text, CacheControl: encodeAnthropicCacheControl(content.Cache)}, nil
+		return anthropicContentWire{Type: "text", Text: content.Text, Citations: content.Raw, CacheControl: encodeAnthropicCacheControl(content.Cache)}, nil
+	case llmprotocol.ContentServerTool:
+		return anthropicContentWire{raw: content.Raw}, nil
 	case llmprotocol.ContentReasoning:
 		if err := requireReasoningRepresentation(llmprotocol.AnthropicMessagesV1, []llmprotocol.Content{content}); err != nil {
 			return anthropicContentWire{}, err
+		}
+		if content.Reasoning == llmprotocol.ReasoningScopeRedacted {
+			// Opaque redacted state has no text and no cache directive; emit
+			// the data verbatim so Messages keeps the block byte-for-byte.
+			return anthropicContentWire{Type: "redacted_thinking", Data: content.Signature}, nil
 		}
 		if content.Cache != nil {
 			return anthropicContentWire{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_cache_directive", "Anthropic Messages cannot attach cache_control to thinking content", nil)

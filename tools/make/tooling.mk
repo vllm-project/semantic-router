@@ -1,8 +1,12 @@
 # Repository tooling tests that do not require a running Router.
 
 test-calibration: $(HARNESS_VENV_DEPS) ## Test recipe probes and offline tuning tools
+	@if [ ! -x "$(AGENT_VENV)/bin/vllm-sr" ]; then \
+		"$(AGENT_PYTHON)" -m pip install -q -e "$(CURDIR)/src/vllm-sr"; \
+	fi
 	@PYTHONPATH="$(CURDIR)/tools/calibration:$(CURDIR)/tools/calibration/recipe$${PYTHONPATH:+:$${PYTHONPATH}}" \
-		"$(AGENT_PYTHON)" -m pytest tools/calibration/recipe tools/calibration/tuning/tests tools/calibration/systemone_auto/tests
+		RECIPE_LAB_VLLM_SR_BIN="$(AGENT_VENV)/bin/vllm-sr" \
+		"$(AGENT_PYTHON)" -m pytest tools/calibration/recipe tools/calibration/tuning/tests tools/calibration/systemone_auto/tests tools/recipe-lab/tests --ignore=tools/recipe-lab/tests/integration
 
 PROVIDER_MOCKER_VENV ?= $(CURDIR)/.agent-harness/provider-mocker
 PROVIDER_MOCKER_PYTHON := $(PROVIDER_MOCKER_VENV)/bin/python
@@ -62,6 +66,9 @@ test-agent-crew: bench-test-deps ## Test the agent crew harness against its stub
 test-looper-tts: $(HARNESS_VENV_DEPS) ## Test the offline Looper experiment and evidence contracts
 	@"$(AGENT_PYTHON)" -m unittest discover -s bench/looper_tts -t . -p 'test_*.py'
 
-test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-agent-crew test-looper-tts ## Test every registered bench/ research tool
+test-agent-kv-tier-bench: $(HARNESS_VENV_DEPS) ## Test the agent KV tier placement rules and report arithmetic offline
+	@"$(AGENT_PYTHON)" -m pytest -q bench/agent_kv_tier
 
-.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-agent-crew test-looper-tts test-bench-tools
+test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-agent-crew test-looper-tts test-agent-kv-tier-bench ## Test every registered bench/ research tool
+
+.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-agent-crew test-looper-tts test-agent-kv-tier-bench test-bench-tools

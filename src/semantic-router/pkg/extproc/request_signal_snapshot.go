@@ -23,11 +23,12 @@ type requestSignalSnapshot struct {
 	FirstAudio        string
 	// Turns are the user and assistant messages with text, in order; the
 	// last user one is the current turn (PriorTurns). Images are every image
-	// the request carries (requestImages); UserVideos are the inline videos
-	// of the last user message.
-	Turns      []classification.ConversationTurn
-	Images     []string
-	UserVideos []string
+	// the request carries (requestImages); UserVideos are every video the
+	// request carries (requestVideos), unreadable ones as empty strings.
+	Turns             []classification.ConversationTurn
+	Images            []string
+	CurrentUserImages []string
+	UserVideos        []string
 	// InputModality holds the structural input-modality counts for the
 	// input_modality signal family, scoped to user messages.
 	InputModality classification.InputModalityFacts
@@ -54,6 +55,15 @@ type requestSignalSnapshot struct {
 	LastMessageFlowToolResult bool
 	LastAssistantToolCall     bool
 	LastUserAfterToolResult   bool
+	ToolFailures              classification.ToolFailureCount
+	// InvalidToolCalls is the invalid_tool_call fact: tool calls in the last
+	// assistant message whose arguments miss a required property of the tool
+	// they name (or are not a JSON object at all).
+	InvalidToolCalls int
+	// sourceFormat is the request's wire format and toolCalls its tool calls
+	// by ID, from which ToolFailures reads what each result answers.
+	sourceFormat llmprotocol.WireFormat
+	toolCalls    map[string]*llmprotocol.ToolCall
 
 	RoutingInput routinginput.Outcome
 }

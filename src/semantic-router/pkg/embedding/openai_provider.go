@@ -17,6 +17,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/budget"
 	httputil "github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/http"
 )
@@ -28,6 +29,10 @@ const (
 	baseRetryDelay          = 50 * time.Millisecond
 	maxRetryDelay           = 500 * time.Millisecond
 )
+
+// DefaultOpenAIRequestBytes is the request body limit for an OpenAI-compatible
+// embedding connector when the deployment leaves it unset.
+const DefaultOpenAIRequestBytes = 16 * 1024 * 1024
 
 type OpenAICompatibleConfig struct {
 	APIKey            string `json:"-"`
@@ -73,6 +78,9 @@ type embeddingsRequest struct {
 }
 
 type embeddingsResponse struct {
+	Usage *struct {
+		PromptTokens int `json:"prompt_tokens"`
+	} `json:"usage"`
 	Data  []embeddingDatum `json:"data"`
 	Error *providerError   `json:"error,omitempty"`
 }
@@ -136,11 +144,12 @@ func NewOpenAICompatibleProvider(cfg OpenAICompatibleConfig) (*OpenAICompatibleP
 	if cfg.HTTPClient == nil && cfg.Deployment != nil {
 		deployment := *cfg.Deployment
 		deployment.Endpoint = endpoint
-		remote, err := connector.ForDeployment(deployment, connector.Options{AttemptTimeout: timeout, MaxRetries: 0, MaxRequestBytes: 16 * 1024 * 1024, MaxResponseBytes: maxResponseBytes, MaxErrorBytes: maxErrorBodyBytes})
+		remote, err := connector.ForDeployment(deployment, connector.Options{AttemptTimeout: timeout, MaxRetries: provider.maxRetries, MaxRequestBytes: DefaultOpenAIRequestBytes, MaxResponseBytes: maxResponseBytes, MaxErrorBytes: maxErrorBodyBytes})
 		if err != nil {
 			return nil, err
 		}
 		provider.connector, provider.apiKey, provider.apiKeyEnv = remote, "", ""
+		provider.maxRetries = 0 // The deployment connector owns transport retries.
 		return provider, nil
 	}
 	if cfg.HTTPClient == nil {
@@ -153,7 +162,7 @@ func NewOpenAICompatibleProvider(cfg OpenAICompatibleConfig) (*OpenAICompatibleP
 				req.Header.Set("Authorization", "Bearer "+key)
 			}
 			return nil
-		}, connector.Options{AttemptTimeout: timeout, MaxRetries: 0, MaxRequestBytes: 16 * 1024 * 1024, MaxResponseBytes: maxResponseBytes, MaxErrorBytes: maxErrorBodyBytes})
+		}, connector.Options{AttemptTimeout: timeout, MaxRetries: 0, MaxRequestBytes: DefaultOpenAIRequestBytes, MaxResponseBytes: maxResponseBytes, MaxErrorBytes: maxErrorBodyBytes})
 		if err != nil {
 			return nil, err
 		}
@@ -190,18 +199,19 @@ func (p *OpenAICompatibleProvider) EmbedBatch(ctx context.Context, texts []strin
 	}
 
 	var lastErr error
-	attempts := p.maxRetries + 1
-	for attempt := 1; attempt <= attempts; attempt++ {
-		embeddings, err := p.embedBatchOnce(ctx, texts, apiKey)
-		if err == nil {
+	attempts := 0
+	for attempt := 1; ; attempt++ {
+		embeddings, callAttempts, callErr := p.embedBatchOnce(ctx, texts, apiKey)
+		if callErr == nil {
 			return embeddings, nil
 		}
-		lastErr = err
-		if !shouldRetryEmbeddingError(err) || attempt == attempts {
+		attempts += callAttempts
+		lastErr = callErr
+		if attempt > p.maxRetries || !shouldRetryEmbeddingError(callErr) {
 			break
 		}
-		if err := waitBeforeRetry(ctx, attempt); err != nil {
-			lastErr = err
+		if waitErr := waitBeforeRetry(ctx, attempt); waitErr != nil {
+			lastErr = waitErr
 			break
 		}
 	}
@@ -237,31 +247,63 @@ func (p *OpenAICompatibleProvider) Backend() string {
 	return config.EmbeddingBackendOpenAICompatible
 }
 
-func (p *OpenAICompatibleProvider) embedBatchOnce(ctx context.Context, texts []string, apiKey string) ([][]float32, error) {
+// meteredCall is an embeddings call and whether the provider replied: a call
+// no provider answered, whose connection failed or timed out before any
+// reply, charged nothing and is no call to price.
+type meteredCall struct {
+	modelservice.ModelCall
+	replied bool
+}
+
+func (p *OpenAICompatibleProvider) embedBatchOnce(ctx context.Context, texts []string, apiKey string) ([][]float32, int, error) {
+	call := meteredCall{ModelCall: modelservice.ModelCall{Kind: "embeddings", Model: p.model}}
+	defer func() {
+		if call.replied {
+			modelservice.RecordModelCall(ctx, call.ModelCall)
+		}
+	}()
 	body, err := json.Marshal(embeddingsRequest{Model: p.model, Input: texts, Dimensions: p.dimensions})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	if p.connector != nil {
-		response, callErr := p.connector.Do(ctx, connector.Operation{Name: "embedding.v1", Method: http.MethodPost, RetrySafe: true}, body)
-		if callErr != nil {
-			var transport *connector.Error
-			if errors.As(callErr, &transport) && (transport.StatusCode == http.StatusUnauthorized || transport.StatusCode == http.StatusForbidden) {
-				return nil, fmt.Errorf("embedding provider authentication failed: %w", callErr)
-			}
-			return nil, callErr
-		}
-		decoded, decodeErr := decodeEmbeddingResponse(bytes.NewReader(response), p.maxResponseBytes)
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		if decoded.Error != nil && decoded.Error.Message != "" {
-			return nil, fmt.Errorf("embedding provider error: %s", decoded.Error.Message)
-		}
-		return p.parseEmbeddings(decoded.Data, len(texts))
+		return p.embeddingConnectorOnce(ctx, body, texts, &call)
 	}
+	embeddings, err := p.embeddingHTTPOnce(ctx, body, texts, apiKey, &call)
+	return embeddings, 1, err
+}
 
+func (p *OpenAICompatibleProvider) embeddingConnectorOnce(ctx context.Context, body []byte, texts []string, call *meteredCall) ([][]float32, int, error) {
+	operation := connector.Operation{Name: "embedding.v1", Method: http.MethodPost, RetrySafe: true}
+	response, callErr := p.connector.DoRequest(ctx, operation, connector.Request{Body: body})
+	if callErr != nil {
+		var transport *connector.Error
+		if !errors.As(callErr, &transport) {
+			return nil, 0, callErr
+		}
+		call.replied = transport.StatusCode != 0
+		if transport.StatusCode == http.StatusUnauthorized || transport.StatusCode == http.StatusForbidden {
+			return nil, transport.Attempt, fmt.Errorf("embedding provider authentication failed: %w", callErr)
+		}
+		return nil, transport.Attempt, callErr
+	}
+	call.replied = true
+	decoded, decodeErr := decodeEmbeddingResponse(bytes.NewReader(response.Body), p.maxResponseBytes)
+	if decoded.Usage != nil {
+		call.HasUsage, call.InputTokens = true, decoded.Usage.PromptTokens
+	}
+	if decodeErr != nil {
+		return nil, response.Attempts, decodeErr
+	}
+	if decoded.Error != nil && decoded.Error.Message != "" {
+		return nil, response.Attempts, fmt.Errorf("embedding provider error: %s", decoded.Error.Message)
+	}
+	embeddings, err := p.parseEmbeddings(decoded.Data, len(texts))
+	return embeddings, response.Attempts, err
+}
+
+func (p *OpenAICompatibleProvider) embeddingHTTPOnce(ctx context.Context, body []byte, texts []string, apiKey string, call *meteredCall) ([][]float32, error) {
 	attemptCtx := ctx
 	var cancel context.CancelFunc
 	if p.timeout > 0 {
@@ -271,7 +313,32 @@ func (p *OpenAICompatibleProvider) embedBatchOnce(ctx context.Context, texts []s
 		defer cancel()
 	}
 
-	req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, p.endpoint, bytes.NewReader(body))
+	resp, err := p.sendEmbeddingHTTP(attemptCtx, body, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	call.replied = true
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, responseError(resp)
+	}
+
+	decoded, err := decodeEmbeddingResponse(resp.Body, p.maxResponseBytes)
+	if decoded.Usage != nil {
+		call.HasUsage, call.InputTokens = true, decoded.Usage.PromptTokens
+	}
+	if err != nil {
+		return nil, err
+	}
+	if decoded.Error != nil && decoded.Error.Message != "" {
+		return nil, fmt.Errorf("embedding provider error: %s", decoded.Error.Message)
+	}
+	return p.parseEmbeddings(decoded.Data, len(texts))
+}
+
+func (p *OpenAICompatibleProvider) sendEmbeddingHTTP(ctx context.Context, body []byte, apiKey string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -282,28 +349,11 @@ func (p *OpenAICompatibleProvider) embedBatchOnce(ctx context.Context, texts []s
 
 	// The normal connector path accounts for its own calls. Only this
 	// mutually exclusive injected-client path needs a reservation here.
-	if budgetErr := budget.Consume(attemptCtx); budgetErr != nil {
+	if budgetErr := budget.Consume(ctx); budgetErr != nil {
 		_ = req.Body.Close()
 		return nil, budgetErr
 	}
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, responseError(resp)
-	}
-
-	decoded, err := decodeEmbeddingResponse(resp.Body, p.maxResponseBytes)
-	if err != nil {
-		return nil, err
-	}
-	if decoded.Error != nil && decoded.Error.Message != "" {
-		return nil, fmt.Errorf("embedding provider error: %s", decoded.Error.Message)
-	}
-	return p.parseEmbeddings(decoded.Data, len(texts))
+	return p.client.Do(req)
 }
 
 func decodeEmbeddingResponse(body io.Reader, maxResponseBytes int64) (embeddingsResponse, error) {

@@ -56,6 +56,9 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 	}
 	observeStreamedBodyArrival(ctx)
 	populatePinnedSessionFromHeaders(ctx)
+	if refusal := r.refuseExhaustedSpend(ctx); refusal != nil {
+		return requestDecisionState{}, r.respondBudgetRefused(ctx, "", refusal)
+	}
 	// Keep the general snapshot payload-free, but attach tool-result text at the
 	// signal-history boundary so opt-in PII rules can inspect it. This is the
 	// only pre-routing path for normal request-body processing.
@@ -111,19 +114,18 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 	}
 	ctx.PluginBackendModel = selectedModel
 	if resp := r.handleFastResponse(ctx, decisionName); resp != nil {
-		r.startRouterReplay(ctx, originalModel, selectedModel, decisionName)
-		r.updateRouterReplayStatus(ctx, 200, false)
-		r.attachRouterReplayResponse(
-			ctx,
-			resp.GetImmediateResponse().GetBody(),
-			true,
-		)
+		r.recordFastResponse(ctx, resp, originalModel, selectedModel, decisionName)
 		return requestDecisionState{}, resp
 	}
 	metrics.RecordModelRequest(selectedModel)
 	ctx.InflightModel = selectedModel
 	ctx.InflightToken = inflight.Begin(selectedModel)
-	if resp := r.applyRateLimit(ctx, selectedModel); resp != nil {
+	checkRateLimit := r.applyRateLimit
+	if r.RateLimiter != nil && selectedModel != originalModel && ctx.Routing.SelectedRecipe() != nil &&
+		!r.routeExecutesLooper(ctx) && len(ctx.VSREligibleModelRefs) > 1 && !finalModelLocked(ctx) {
+		checkRateLimit = r.reserveRateLimit
+	}
+	if resp := checkRateLimit(ctx, selectedModel); resp != nil {
 		inflight.End(ctx.InflightModel, ctx.InflightToken)
 		ctx.InflightToken = 0
 		return requestDecisionState{}, resp
@@ -181,6 +183,19 @@ func (r *OpenAIRouter) respondRoutingRejected(
 		resp = r.routingFailureResponse(ctx, failure)
 		logRoutingFailure(ctx, terminalReason, failure.code, routingErr)
 	}
+	return r.recordRejection(ctx, originalModel, "", status, resp, terminalReason)
+}
+
+// recordRejection records a request the Router answered itself with an
+// error, before any provider was called, as failed with terminalReason.
+func (r *OpenAIRouter) recordRejection(
+	ctx *RequestContext,
+	originalModel string,
+	selectedModel string,
+	status int,
+	resp *ext_proc.ProcessingResponse,
+	terminalReason string,
+) *ext_proc.ProcessingResponse {
 	// Retain exactly the client-visible error in Replay, including streams
 	// rejected before the provider has started an SSE response.
 	resp = r.encodeImmediateResponseForClient(resp, ctx)
@@ -196,7 +211,7 @@ func (r *OpenAIRouter) respondRoutingRejected(
 	if ctx.VSRSelectedDecision != nil {
 		decisionName = ctx.VSRSelectedDecision.Name
 	}
-	r.startRouterReplay(ctx, originalModel, "", decisionName)
+	r.startRouterReplay(ctx, originalModel, selectedModel, decisionName)
 	r.updateRouterReplayStatus(ctx, status, false)
 	if immediate := resp.GetImmediateResponse(); immediate != nil {
 		r.attachRouterReplayResponse(ctx, immediate.Body, false)

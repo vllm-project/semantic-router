@@ -91,18 +91,20 @@ func UpdateGlobalConfigYAMLHandler(configPath string, readonlyMode bool, configD
 			return
 		}
 
-		if auth.RejectRevokedMutation(w, r) {
+		if rejectKeyReferenceRedirect(w, r, existingData, updatedYAML) || auth.RejectRevokedMutation(w, r) {
 			return
 		}
-		if err := writeConfigAtomically(configPath, updatedYAML); err != nil {
+		_, keptKeys, err := persistConfig(configPath, updatedYAML)
+		if err != nil {
 			writeConfigPersistenceError(w, err)
 			return
 		}
+		warnings = append(warnings, keptKeys...)
 		if rejectRevokedConfigAndRestore(w, r, configPath, configDir, existingData) {
 			return
 		}
 
-		restartMessage, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
+		pending, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
 		if applyErr != nil {
 			http.Error(w, formatRuntimeApplyError("Failed to apply config to runtime", applyErr), http.StatusInternalServerError)
 			return
@@ -114,8 +116,8 @@ func UpdateGlobalConfigYAMLHandler(configPath string, readonlyMode bool, configD
 			writeDeferredConfigResponse(w, warnings)
 			return
 		}
-		if restartMessage != "" {
-			writeRestartRequiredResponse(w, "", restartMessage, warnings)
+		if pending.status != "" {
+			writePendingResponse(w, "", pending, warnings)
 			return
 		}
 
@@ -129,15 +131,15 @@ func readEffectiveGlobalYAML(configPath string) ([]byte, error) {
 		return nil, err
 	}
 
-	parsed, err := routerconfig.ParseYAMLBytesWithoutEnvExpansion(data)
-	if err != nil {
-		return nil, fmt.Errorf("parse config.yaml: %w", err)
-	}
-
-	global := routerconfig.CanonicalGlobalFromRouterConfig(parsed)
-	if global == nil {
-		defaults := routerconfig.DefaultCanonicalGlobal()
-		global = &defaults
+	defaults := routerconfig.DefaultCanonicalGlobal()
+	global := &defaults
+	// A field this build does not know elsewhere in config.yaml, such as a
+	// newer Router's capability, must not hide the global view: the defaults
+	// merged with what config.yaml writes under global still describe it.
+	if parsed, parseErr := routerconfig.ParseYAMLBytesWithoutEnvExpansion(data); parseErr != nil {
+		log.Printf("Global config view: config.yaml did not parse, showing its written global block: %v", parseErr)
+	} else if canonical := routerconfig.CanonicalGlobalFromRouterConfig(parsed); canonical != nil {
+		global = canonical
 	}
 
 	var effective yaml.Node
@@ -199,7 +201,7 @@ func replaceGlobalOverrideYAML(existingData, rawGlobalYAML []byte) ([]byte, []ro
 		return nil, nil, err
 	}
 
-	return updatedYAML, savedConfigWarnings(parsed), nil
+	return updatedYAML, savedConfigWarnings(existingData, parsed), nil
 }
 
 func parseRawGlobalOverrideNode(raw []byte) (*yaml.Node, bool, error) {
@@ -241,6 +243,9 @@ func mergeGlobalOverridePatchYAML(existingData, rawPatch []byte) ([]byte, error)
 	if err != nil {
 		return nil, fmt.Errorf("invalid request body: %w", err)
 	}
+	// The patch arrives as JSON: write its values in the file's block style,
+	// not as JSON's flow lists and quoted strings.
+	clearYAMLStyle(patchRoot)
 
 	existingGlobal := mappingValueNode(root, "global")
 	if existingGlobal == nil {
@@ -256,6 +261,13 @@ func mergeGlobalOverridePatchYAML(existingData, rawPatch []byte) ([]byte, error)
 	}
 
 	return marshalYAMLDocument(existingDoc)
+}
+
+func clearYAMLStyle(node *yaml.Node) {
+	node.Style = 0
+	for _, child := range node.Content {
+		clearYAMLStyle(child)
+	}
 }
 
 // mergeMappingPatch applies src to dst as a JSON merge patch (RFC 7396): a

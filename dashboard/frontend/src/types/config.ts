@@ -104,6 +104,8 @@ export interface SystemOneOption {
 
 export interface SystemOneInput {
   history?: boolean
+  // only the last N earlier user instructions; reads history on its own
+  history_turns?: number
   previous_turns?: number
   answer?: boolean
   context?: boolean
@@ -113,6 +115,10 @@ export interface SystemOneInput {
   video?: boolean
   // false leaves the current user turn out: the rule reads only the history or tool results it names
   request?: boolean
+  // text sends a multi-part state as one labelled plain text, for deployments that take only text states
+  render?: 'parts' | 'text'
+  // caps, tail-first, each conversation-sized part the rule reads
+  max_state_bytes?: number
 }
 
 export interface SystemOneSignal {
@@ -154,7 +160,13 @@ export interface SafetySignal {
 // LISTENERS - Network configuration
 // =============================================================================
 
-export type APIName = 'chat_completions' | 'responses' | 'messages' | 'images' | 'systemone'
+export type APIName =
+  | 'chat_completions'
+  | 'responses'
+  | 'messages'
+  | 'images'
+  | 'speech'
+  | 'systemone'
 export type APIAlias = 'openai' | 'anthropic'
 
 // One API a listener serves: its schema (systemone only), the models it
@@ -223,6 +235,9 @@ export interface Listener {
   port: number
   timeout?: string
   api_keys?: string[]
+  // Owner-only files that each hold one more client key, which a save
+  // writes in place of a literal api_keys entry.
+  api_key_files?: string[]
   // The APIs the listener serves, by API name (or alias); omitted, the four
   // LLM APIs and not systemone.
   apis?: Partial<Record<APIName | APIAlias, ListenerAPI>>

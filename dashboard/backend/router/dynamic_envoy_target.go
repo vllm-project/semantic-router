@@ -16,8 +16,8 @@ import (
 const maxDynamicEnvoyConfigBytes = 16 << 20
 
 // resolveDynamicEnvoyTarget keeps Dashboard's stable service hostname while
-// following the active runtime's primary listener port. This prevents
-// Playground/chat from retaining the serve-time port after a topology switch.
+// following the active runtime listener. In standalone mode the Router
+// listener also determines the scheme.
 func resolveDynamicEnvoyTarget(configuredURL, configPath string) (*url.URL, error) {
 	target, err := parseDynamicEnvoyTarget(configuredURL)
 	if err != nil {
@@ -27,12 +27,24 @@ func resolveDynamicEnvoyTarget(configuredURL, configPath string) (*url.URL, erro
 	if err != nil {
 		return nil, err
 	}
-	port, err := dynamicEnvoyListenerPort(target, data)
+	standalone := strings.TrimSpace(os.Getenv("VLLM_SR_GATEWAY")) == "standalone"
+	parseListener := routercontract.ParseFirstListenerEndpoint
+	if standalone {
+		parseListener = routercontract.ParsePrimaryListenerEndpoint
+	}
+	listener, ok, err := parseListener(data)
+	if err != nil || !ok {
+		return nil, errors.New("runtime listener is unavailable")
+	}
+	port, err := dynamicEnvoyListenerPort(target.Hostname(), listener.Port)
 	if err != nil {
 		return nil, err
 	}
 	clone := *target
 	clone.Host = net.JoinHostPort(target.Hostname(), strconv.Itoa(port))
+	if standalone {
+		clone.Scheme = listener.Scheme
+	}
 	return &clone, nil
 }
 
@@ -65,13 +77,8 @@ func readDynamicRuntimeConfig(configPath string) ([]byte, error) {
 	return data, nil
 }
 
-func dynamicEnvoyListenerPort(target *url.URL, data []byte) (int, error) {
-	listener, ok, err := routercontract.ParseFirstListenerEndpoint(data)
-	if err != nil || !ok {
-		return 0, errors.New("runtime listener is unavailable")
-	}
-	port := listener.Port
-	if !isManagedListenerHostname(target.Hostname()) {
+func dynamicEnvoyListenerPort(hostname string, port int) (int, error) {
+	if !isManagedListenerHostname(hostname) {
 		if raw := strings.TrimSpace(os.Getenv("VLLM_SR_PORT_OFFSET")); raw != "" {
 			offset, parseErr := strconv.Atoi(raw)
 			if parseErr != nil || offset < 0 || port+offset > 65535 {

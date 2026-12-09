@@ -13,7 +13,12 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
-const protectionReasonMissingIdentity = "missing_identity"
+const (
+	protectionReasonMissingIdentity = "missing_identity"
+	// protectionReasonKeepCurrentModel is why protection kept the model of a
+	// decision whose retention sets keep_current_model.
+	protectionReasonKeepCurrentModel = "retention_keep_current_model"
+)
 
 type routerLearningProtectionPreflight struct {
 	enabled         bool
@@ -44,6 +49,7 @@ func (r *OpenAIRouter) applyProtectionPreflight(input routerLearningInput) route
 		if input.ctx != nil {
 			input.ctx.VSRLearningSessionID = identity.memoryKey
 			input.ctx.VSRLearningConversationID = identity.declaredConversationID()
+			input.ctx.protectionKeyApart = identity.agentID != "" || identity.sideClass != ""
 		}
 	}
 	if mode == config.DecisionAdaptationModeBypass {
@@ -184,8 +190,9 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 			return decision, nil
 		}
 	}
-	// A release asks for a fresh decision, so neither the held-model shortcut
-	// nor rescue evidence applies to it.
+	// A release asks for a fresh decision, so neither the session scope's
+	// held-model shortcut nor rescue evidence applies to it. A decision that
+	// keeps the current model is that fresh decision, and keeps it.
 	var rescue routerLearningDecision
 	if !release.honored {
 		var rescued bool
@@ -193,10 +200,10 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 		if rescued {
 			return rescue, nil
 		}
-		if protected, ok := sessionScopeProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity); ok {
-			attachRejectedRescue(protected, rescue.selectionResult)
-			return r.protectionDecisionFromResult(input, learningCtx, protected, preflight, proposal), nil
-		}
+	}
+	if protected, ok := heldModelProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity, release.honored, retentionKeepsCurrentModel(input.ctx)); ok {
+		attachRejectedRescue(protected, rescue.selectionResult)
+		return r.protectionDecisionFromResult(input, learningCtx, protected, preflight, proposal), nil
 	}
 
 	result, err := r.selectProtectionResultForContext(selectionRequestContext(input.ctx), preflight.config, baseResult, learningCtx, input.ctx)
@@ -563,35 +570,30 @@ func holdCurrentModelInResult(
 	return true
 }
 
-// protectionSessionID is the session id protection keys on and the header it
-// came from: identity.headers.session when configured, else the session id
-// the request pins.
-func protectionSessionID(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (string, string) {
-	if header := cfg.HeaderName("session"); header != "" {
-		return strings.TrimSpace(headerValueCI(ctx, header)), header
-	}
-	return pinnedSessionID(ctx)
-}
-
-// protectionConversationID is the conversation id protection keys on and
-// whether the Router derived it: the configured conversation header, else,
-// under scope conversation and only beside a session id, the request's
-// conversation start. A session that sends no conversation header thus keeps
-// each of its conversations, such as an agent's main thread and its side
-// calls, under its own key instead of sharing one.
+// protectionConversationID is the conversation id protection keys on, the
+// header it came from and whether the Router derived it: the configured
+// conversation header, else, under scope conversation and only beside a
+// session id, the thread Codex names or the request's conversation start. A
+// session that sends no conversation header thus keeps each of its
+// conversations, such as an agent's main thread and its side calls, under its
+// own key instead of sharing one.
 func protectionConversationID(
 	ctx *RequestContext,
 	cfg config.RouterLearningProtectionConfig,
 	sessionID string,
-) (string, bool) {
-	if conversationID := strings.TrimSpace(headerValueCI(ctx, cfg.HeaderName("conversation"))); conversationID != "" {
-		return conversationID, false
+) (string, string, bool) {
+	header := cfg.HeaderName("conversation")
+	if conversationID := strings.TrimSpace(headerValueCI(ctx, header)); conversationID != "" {
+		return conversationID, header, false
 	}
 	if sessionID == "" || cfg.EffectiveScope() != config.RouterLearningScopeConversation {
-		return "", false
+		return "", header, false
+	}
+	if thread, threadHeader := codexConversationThread(ctx); thread != "" {
+		return thread, threadHeader, false
 	}
 	conversationID := ctx.conversationStart()
-	return conversationID, conversationID != ""
+	return conversationID, header, conversationID != ""
 }
 
 func (r *OpenAIRouter) protectionIdentity(
@@ -600,12 +602,12 @@ func (r *OpenAIRouter) protectionIdentity(
 ) (routerLearningIdentity, bool) {
 	scope := cfg.EffectiveScope()
 	sessionID, sessionHeader := protectionSessionID(ctx, cfg)
-	conversationHeader := cfg.HeaderName("conversation")
-	agentHeader := cfg.HeaderName("agent")
-	conversationID, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
-	agentID := ""
-	if agentHeader != "" {
-		agentID = strings.TrimSpace(headerValueCI(ctx, agentHeader))
+	agentID, agentHeader := protectionAgentID(ctx, cfg)
+	conversationID, conversationHeader, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
+	if sessionID == "" && scope == config.RouterLearningScopeConversation && conversationID != "" && !conversationDerived {
+		// A client that names its conversation and no session, such as a
+		// browser chat, holds that conversation as a session of its own.
+		sessionID, sessionHeader = conversationID, conversationHeader
 	}
 	if sessionID == "" {
 		return routerLearningIdentity{}, false
@@ -622,6 +624,10 @@ func (r *OpenAIRouter) protectionIdentity(
 		// or conversation key has, so the two can never collide.
 		components = append(components, "agent", agentID)
 	}
+	sideClass := protectionSideRequestClass(ctx)
+	if sideClass != "" {
+		components = append(components, "class", sideClass)
+	}
 	return routerLearningIdentity{
 		sessionID:           sessionID,
 		conversationID:      conversationID,
@@ -632,6 +638,7 @@ func (r *OpenAIRouter) protectionIdentity(
 		conversationHeader:  conversationHeader,
 		agentID:             agentID,
 		agentHeader:         agentHeader,
+		sideClass:           sideClass,
 	}, true
 }
 
@@ -672,6 +679,7 @@ func protectionSelectionConfig(cfg config.RouterLearningProtectionConfig) *selec
 	if tuning.SwitchMargin != nil {
 		result.SwitchMargin = *tuning.SwitchMargin
 	}
+	result.CacheEconomics = tuning.CacheEconomics.EffectiveConfig()
 	applyProtectionStabilityWeight(result, learningProtectionStabilityWeight(cfg))
 	return result
 }
@@ -689,13 +697,26 @@ func applyProtectionStabilityWeight(result *selection.SessionAwareConfig, stabil
 	result.ToolLoopStayBias *= stabilityWeight
 }
 
-func sessionScopeProtectedResult(
+// retentionKeepsCurrentModel reports whether the matched decision's
+// retention keeps the current model.
+func retentionKeepsCurrentModel(ctx *RequestContext) bool {
+	return ctx != nil && ctx.Retention != nil && ctx.Retention.KeepCurrentModel != nil && *ctx.Retention.KeepCurrentModel
+}
+
+// heldModelProtectedResult keeps the model the key holds when it is still a
+// candidate: under scope session until the idle timeout or a release, and
+// under either scope, past both, when the decision's retention keeps the
+// current model.
+func heldModelProtectedResult(
 	cfg config.RouterLearningProtectionConfig,
 	baseResult *selection.SelectionResult,
 	learningCtx *selection.SelectionContext,
 	identity routerLearningIdentity,
+	released bool,
+	keepCurrent bool,
 ) (*selection.SelectionResult, bool) {
-	if identity.scope != config.RouterLearningScopeSession ||
+	sessionScope := identity.scope == config.RouterLearningScopeSession && !released
+	if (!sessionScope && !keepCurrent) ||
 		baseResult == nil ||
 		learningCtx == nil ||
 		learningCtx.AgenticSession == nil {
@@ -706,7 +727,7 @@ func sessionScopeProtectedResult(
 	if current == "" || !selectionContextContainsModel(learningCtx, current) {
 		return nil, false
 	}
-	if sessionScopeIdleExpired(cfg, session) {
+	if !keepCurrent && sessionScopeIdleExpired(cfg, session) {
 		return nil, false
 	}
 	ref := selection.CurrentSessionCandidate(learningCtx, baseResult, current)
@@ -717,6 +738,13 @@ func sessionScopeProtectedResult(
 	score, _ := scores.Get(*ref)
 	allScores := scores.Diagnostics()
 	trace := sessionScopeProtectionTrace(cfg, baseResult, learningCtx, identity, current, score)
+	reasoning := "router_learning protection: session scope protects current model"
+	if keepCurrent {
+		trace.DecisionReason = protectionReasonKeepCurrentModel
+		trace.HardLocked = true
+		trace.HardLockReason = protectionReasonKeepCurrentModel
+		reasoning = "router_learning protection: decision retention keeps current model"
+	}
 	return &selection.SelectionResult{
 		SelectedModel:     current,
 		SelectedCandidate: ref,
@@ -726,7 +754,7 @@ func sessionScopeProtectedResult(
 		Confidence:        1,
 		Method:            baseResult.Method,
 		Tier:              selection.TierSupported,
-		Reasoning:         "router_learning protection: session scope protects current model",
+		Reasoning:         reasoning,
 		AllScores:         allScores,
 		SessionPolicy:     trace,
 	}, true
