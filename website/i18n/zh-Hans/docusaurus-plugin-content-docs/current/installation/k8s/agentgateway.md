@@ -260,6 +260,8 @@ EOF
 
 agentgateway 不支持 `Streamed` 模式；`FullDuplexStreamed` 是其流式选项。可部署的策略在 `deploy/kubernetes/agentgateway/extproc-policy.yaml`，匹配的 Router 配置通过步骤 5 的 Helm 命令传入。协议行为和验证清单见 [Streamed ExtProc 与立即响应](./streamed-extproc)。
 
+在 `responseBodyMode: Buffered` 下，流式（`"stream": true`）回答要等完整后才会到达客户端，因为 agentgateway 不会应用 Semantic Router 请求的 `Streamed` 覆盖。Semantic Router 也支持 `responseBodyMode: FullDuplexStreamed`，它会按模型生成的进度流式返回回答。
+
 ## 测试部署
 
 对 agentgateway 代理启动 port-forward：

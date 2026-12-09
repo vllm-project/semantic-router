@@ -44,7 +44,7 @@ type fullDuplexGateway struct {
 
 func init() {
 	pkgtestcases.Register("envoy-full-duplex-routing", pkgtestcases.TestCase{
-		Description: "Verify raw Envoy FULL_DUPLEX_STREAMED requests reach the backend x-vsr-route-model names with the provider path and credential, and an end-of-stream rejection reaches no backend",
+		Description: "Verify raw Envoy FULL_DUPLEX_STREAMED requests reach the backend x-vsr-route-model names with the provider path and credential, their FULL_DUPLEX_STREAMED JSON and SSE responses reach the client whole, and an end-of-stream rejection reaches no backend",
 		Tags:        []string{"streaming", "gateway", "routing"},
 		Fn: fullDuplexRoutingTest(fullDuplexGateway{
 			service: pkgtestcases.ServiceConfig{
@@ -63,6 +63,7 @@ type fullDuplexRequest struct {
 	delay   time.Duration
 	trailer bool
 	reject  bool // the Router rejects the body at end of stream
+	stream  bool // the client asks for an SSE answer
 }
 
 func fullDuplexRequests() []fullDuplexRequest {
@@ -86,6 +87,9 @@ func fullDuplexRequests() []fullDuplexRequest {
 		// complete, so the Router's immediate response replaces the held reply.
 		// This case also passes without the held reply; the three above do not.
 		{name: "end-of-stream rejection", chunks: body("full-duplex-unknown", "four"), reject: true},
+		// The answer returns in FULL_DUPLEX_STREAMED response bodies, which
+		// Envoy rejects unless each body reply is a streamed_response.
+		{name: "streamed answer", chunks: append(body(fullDuplexModel, "five")[:2], `"stream":true,"max_tokens":16}`), stream: true},
 	}
 }
 
@@ -140,7 +144,7 @@ func checkFullDuplexRequest(
 	request fullDuplexRequest,
 	sessionID string,
 ) error {
-	status, responseBody, err := sendFullDuplexRequest(ctx, httpClient, url, request, sessionID)
+	status, contentType, responseBody, err := sendFullDuplexRequest(ctx, httpClient, url, request, sessionID)
 	if err != nil {
 		return err
 	}
@@ -168,6 +172,9 @@ func checkFullDuplexRequest(
 	if status != http.StatusOK {
 		return fmt.Errorf("expected HTTP 200, got %d: %s", status, responseBody)
 	}
+	if err := checkFullDuplexAnswer(request, contentType, responseBody); err != nil {
+		return err
+	}
 	if selected == nil {
 		return fmt.Errorf("%s never received the request (%s received %v)", fullDuplexSelected, fullDuplexDefault, unrouted)
 	}
@@ -187,7 +194,7 @@ func sendFullDuplexRequest(
 	url string,
 	request fullDuplexRequest,
 	sessionID string,
-) (int, string, error) {
+) (int, string, string, error) {
 	var body io.Reader = strings.NewReader(request.chunks[0])
 	if len(request.chunks) > 1 {
 		reader, writer := io.Pipe()
@@ -206,7 +213,7 @@ func sendFullDuplexRequest(
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", fullDuplexClientAuth)
@@ -217,11 +224,35 @@ func sendFullDuplexRequest(
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
 	defer resp.Body.Close()
 	responseBody, err := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(responseBody), err
+	return resp.StatusCode, resp.Header.Get("Content-Type"), string(responseBody), err
+}
+
+// checkFullDuplexAnswer checks that the answer reached the client whole: one
+// JSON object, or an SSE stream with its events and one terminal [DONE].
+func checkFullDuplexAnswer(request fullDuplexRequest, contentType, body string) error {
+	if !request.stream {
+		if !json.Valid([]byte(body)) {
+			return fmt.Errorf("expected one JSON answer, got: %s", body)
+		}
+		return nil
+	}
+	if !strings.HasPrefix(contentType, "text/event-stream") {
+		return fmt.Errorf("expected text/event-stream, got %q: %s", contentType, body)
+	}
+	events := 0
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "data: ") && line != "data: [DONE]" {
+			events++
+		}
+	}
+	if events < 2 || strings.Count(body, "data: [DONE]") != 1 || !strings.HasSuffix(body, "data: [DONE]\n\n") {
+		return fmt.Errorf("expected at least two events and one terminal [DONE], got: %s", body)
+	}
+	return nil
 }
 
 type fullDuplexObserved struct {

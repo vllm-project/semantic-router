@@ -151,6 +151,11 @@ type RequestContext struct {
 	// Request header reply held until a full-duplex body is routed.
 	fullDuplexHold *fullDuplexHeaderHold
 
+	// FullDuplexResponseBody is true when the data plane negotiated
+	// FULL_DUPLEX_STREAMED response bodies.
+	FullDuplexResponseBody bool
+	fullDuplexResponse     *fullDuplexResponseState
+
 	StreamingComplete      bool // True after neutral stream finalization runs once.
 	StreamingAborted       bool // True if the neutral stream ended abnormally.
 	ProtocolResponseStream *protocolcodec.StreamEngine

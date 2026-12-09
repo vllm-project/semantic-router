@@ -186,6 +186,11 @@ Semantic Router 会检测协商后的 ExtProc body 模式：
 - **在 `FullDuplexStreamed` 下**，它缓冲中间请求分片而不发出 body 替换，并把对请求头的应答保留到请求体完成路由。然后它先发送带有路由请求头修改的请求头应答，再把完整处理后的请求作为一条 `StreamedBodyResponse` 发送。请求带有 trailers 时，trailers 标志请求体结束，并在最后应答。
 - **在 Envoy `STREAMED` 下**，它保留该模式要求的每分片一次响应行为。
 
+响应体同样遵循协商后的响应体模式：
+
+- **在 `FullDuplexStreamed` 响应体下**，它在每个 SSE 分片到达时用一条 `StreamedBodyResponse` 应答，客户端因此能按模型生成的进度收到流。JSON 回答、错误响应体，以及被 `response_guard` 保留的流式回答会先完整读取：响应头应答会等待它，并携带响应阶段的响应头修改，随后把响应体作为一条 `StreamedBodyResponse` 发送。超过 Router 完整读取上限的 JSON 或错误响应体以 502 应答。响应带有 trailers 时，trailers 标志响应体结束，并在最后应答；Envoy 在该模式下要求 `responseTrailerMode: SEND`。
+- **在 `Buffered` 响应体下**，它通过 `mode_override` 为 SSE 回答请求 `STREAMED`。agentgateway 未实现 `Streamed`，而 Envoy 在任一 body 模式为 `FULL_DUPLEX_STREAMED` 时会忽略所有 `mode_override`，因此在这些网关下，SSE 回答要等完整后才会到达客户端。如需流式返回，请使用 `FullDuplexStreamed` 响应体。
+
 ## 配置立即流式执行器响应 {#configure-an-immediate-streamed-executor-response}
 
 执行器是主要的立即响应路径。算法为执行器、并带有多个 `modelRefs` 的决策可以返回立即 ExtProc 响应，而不是将原始请求转发到一个后端。

@@ -360,6 +360,7 @@ func (r *OpenAIRouter) handleProcessRequest(
 		mode := protocolConfig.GetRequestBodyMode()
 		ctx.FullDuplexRequestBody = mode == http_ext.ProcessingMode_FULL_DUPLEX_STREAMED
 		ctx.BufferedRequestBody = mode == http_ext.ProcessingMode_BUFFERED || mode == http_ext.ProcessingMode_BUFFERED_PARTIAL
+		ctx.FullDuplexResponseBody = protocolConfig.GetResponseBodyMode() == http_ext.ProcessingMode_FULL_DUPLEX_STREAMED
 	}
 
 	switch v := req.Request.(type) {
@@ -376,6 +377,11 @@ func (r *OpenAIRouter) handleProcessRequest(
 		return r.processResponseHeaders(stream, req, v, ctx)
 	case *ext_proc.ProcessingRequest_ResponseBody:
 		return r.processResponseBody(stream, v, ctx)
+	case *ext_proc.ProcessingRequest_ResponseTrailers:
+		if ctx.FullDuplexResponseBody {
+			return r.processResponseTrailers(stream, ctx)
+		}
+		return processUnknownRequest(stream, v)
 	default:
 		return processUnknownRequest(stream, v)
 	}
@@ -497,6 +503,9 @@ func (r *OpenAIRouter) processResponseHeaders(
 	if err != nil {
 		return err
 	}
+	if holdFullDuplexResponseHeaders(v, response, ctx) {
+		return nil
+	}
 	if err := sendResponse(stream, response, "response header"); err != nil {
 		return err
 	}
@@ -509,6 +518,9 @@ func (r *OpenAIRouter) processResponseBody(
 	v *ext_proc.ProcessingRequest_ResponseBody,
 	ctx *RequestContext,
 ) error {
+	if ctx.FullDuplexResponseBody {
+		return r.processFullDuplexResponseBody(stream, v.ResponseBody, ctx)
+	}
 	response, err := r.responseBodyReply(v, ctx)
 	if err != nil {
 		return err

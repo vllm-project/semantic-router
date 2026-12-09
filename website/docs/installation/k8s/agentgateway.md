@@ -283,6 +283,12 @@ configuration passed through the Helm command in Step 5. See
 [Streamed ExtProc and immediate responses](./streamed-extproc) for protocol
 behavior and the verification checklist.
 
+With `responseBodyMode: Buffered`, a streamed (`"stream": true`) answer reaches
+the client only once it is complete, because agentgateway does not apply the
+`Streamed` override Semantic Router asks for. Semantic Router also supports
+`responseBodyMode: FullDuplexStreamed`, which streams the answer as the model
+writes it.
+
 ## Testing the Deployment
 
 Start a port-forward to the agentgateway proxy:

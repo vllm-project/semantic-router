@@ -1218,6 +1218,7 @@ profiles:
       - src/semantic-router/pkg/protocolcodec/**
       - src/semantic-router/pkg/extproc/processor_req_body_streamed*.go
       - src/semantic-router/pkg/extproc/processor_req_body_full_duplex*.go
+      - src/semantic-router/pkg/extproc/processor_res_body_full_duplex*.go
       - e2e/testcases/full_duplex_routing.go
       - src/semantic-router/pkg/extproc/processor_res_body_pipeline.go
       - src/semantic-router/pkg/extproc/processor_res_semantic_stream.go
