@@ -243,6 +243,9 @@ func retentionTrace(retention *config.DecisionRetention) *headers.Item {
 	if retention.PreferPrefixRetention != nil {
 		item, set = item.With("prefer_prefix", headers.Boolean(*retention.PreferPrefixRetention)), true
 	}
+	if retention.Move != "" {
+		item, set = item.With("move", headers.Token(retention.Move)), true
+	}
 	if !set {
 		return nil
 	}

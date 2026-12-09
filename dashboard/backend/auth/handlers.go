@@ -52,6 +52,7 @@ func AuthRoutes(svc *Service) *http.ServeMux {
 	mux.HandleFunc("/api/auth/me", meHandler(svc))
 	mux.HandleFunc("/api/auth/me/", meHandler(svc))
 	mux.HandleFunc("/api/auth/invitations/", publicInvitationHandler(svc))
+	mux.HandleFunc("/api/auth/signup/", publicSignupHandler(svc))
 
 	return mux
 }
@@ -86,6 +87,14 @@ func RegisterAdminRoutes(mux RouteRegistrar, svc *Service) {
 		DelegatedMutationPolicy(http.MethodPost, PermUsersManage, "invitation.rotate", SensitivitySecret, ResourceOwnerAuth, 64<<10),
 		DelegatedMutationPolicy(http.MethodDelete, PermUsersManage, "invitation.revoke", SensitivitySecret, ResourceOwnerAuth, 64<<10),
 	), adminInvitationItemHandler(svc))
+	registerAdminPolicy(mux, Route("/api/admin/signups",
+		ReadPolicy(http.MethodGet, PermUsersView, SensitivitySensitive, ResourceOwnerAuth),
+		DelegatedMutationPolicy(http.MethodDelete, PermUsersManage, "user.delete", SensitivitySecret, ResourceOwnerAuth, 64<<10),
+	), adminSignupsHandler(svc))
+	registerAdminPolicy(mux, Route("/api/admin/signup-settings",
+		ReadPolicy(http.MethodGet, PermUsersView, SensitivitySensitive, ResourceOwnerAuth),
+		DelegatedMutationPolicy(http.MethodPut, PermUsersManage, "signup.settings", SensitivitySecret, ResourceOwnerAuth, 4<<10),
+	), adminSignupSettingsHandler(svc))
 }
 
 func writeAudit(r *http.Request, svc *Service, action, resource, actorID string) {
