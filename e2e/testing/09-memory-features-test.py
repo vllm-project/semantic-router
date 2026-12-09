@@ -68,6 +68,7 @@ from memory_tests.test_persistence_receipts_unit import (
     PersistenceReceiptAssertionsTest,
     ShutdownReceiptAssertionsTest,
 )
+from memory_tests.test_storage_unit import MemoryStorageAssertionsTest
 
 
 def run_tests():
@@ -116,6 +117,7 @@ def run_tests():
             StaleMemoryTest,
             PluginCombinationTest,
             MemoryStorageTest,
+            MemoryStorageAssertionsTest,
             # P1: Per-decision plugin behavior
             PerDecisionMemoryDisabledTest,
             PerDecisionThresholdOverrideTest,

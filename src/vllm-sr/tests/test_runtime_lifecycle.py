@@ -518,3 +518,78 @@ def test_engine_summary_without_native_grants_does_not_invent_an_example(
     output = capsys.readouterr().out
     assert "Configure listeners[].apis.systemone" in output
     assert "curl" not in output and '"model"' not in output
+
+
+class _RecordingLog:
+    def __init__(self):
+        self.errors = []
+
+    def error(self, message):
+        self.errors.append(message)
+
+    def info(self, _message):
+        pass
+
+
+# Docker Desktop on Windows, port 3100 inside a Hyper-V/WSL excluded range.
+# The wording differs between Docker Desktop releases.
+_DOCKER_DESKTOP_RESERVED_PORT = [
+    "docker: Error response from daemon: ports are not available: exposing port "
+    "TCP 127.0.0.1:3100 -> 127.0.0.1:0: /forwards/expose returned unexpected "
+    "status: 500",
+    "docker: Error response from daemon: ports are not available: exposing port "
+    "TCP 127.0.0.1:3100 -> 127.0.0.1:0: listen tcp4 127.0.0.1:3100: bind: An "
+    "attempt was made to access a socket in a way forbidden by its access "
+    "permissions.",
+]
+
+
+def _start_observability_with_failing(monkeypatch, failing_service, stderr):
+    recorded = _RecordingLog()
+    monkeypatch.setattr(runtime_lifecycle, "log", recorded)
+    for service in ("jaeger", "prometheus", "grafana"):
+        result = (125, "", stderr) if service == failing_service else (0, "", "")
+        monkeypatch.setattr(
+            runtime_lifecycle,
+            f"container_start_{service}",
+            lambda *_args, _result=result, **_kwargs: _result,
+        )
+    stack = resolve_runtime_stack(port_offset=100)
+    with pytest.raises(SystemExit):
+        runtime_lifecycle.start_observability_stack(True, "net", "/tmp", {}, stack)
+    return recorded.errors, stack
+
+
+@pytest.mark.parametrize("stderr", _DOCKER_DESKTOP_RESERVED_PORT)
+def test_observability_port_bind_failure_names_port_and_ways_out(monkeypatch, stderr):
+    errors, stack = _start_observability_with_failing(monkeypatch, "grafana", stderr)
+
+    assert errors[0].startswith("Failed to start Grafana:")
+    hint = errors[1]
+    assert f"host port {stack.grafana_port}." in hint
+    assert "excludedportrange" in hint
+    assert "VLLM_SR_PORT_OFFSET" in hint
+    assert "--minimal" in hint
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "Bind for 127.0.0.1:16786 failed: port is already allocated",
+        "listen tcp4 127.0.0.1:4417: bind: address already in use",
+    ],
+)
+def test_observability_port_bind_hint_lists_every_published_port(monkeypatch, stderr):
+    errors, stack = _start_observability_with_failing(monkeypatch, "jaeger", stderr)
+
+    assert f"host ports {stack.jaeger_otlp_port}, {stack.jaeger_ui_port}." in errors[1]
+
+
+def test_observability_failure_without_port_bind_gets_no_port_hint(monkeypatch):
+    errors, _stack = _start_observability_with_failing(
+        monkeypatch, "prometheus", "Unable to find image: pull access denied"
+    )
+
+    assert errors == [
+        "Failed to start Prometheus: Unable to find image: pull access denied"
+    ]
