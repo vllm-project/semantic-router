@@ -82,13 +82,17 @@ func TestConfigWrittenAsTheServerReportsServingIsReloaded(t *testing.T) {
 				t.Fatal(err)
 			}
 			reloaded := make(chan struct{}, 1)
-			parseReloadConfig = func(string) (*config.RouterConfig, error) {
+			// The fsnotify watch parses the file by path. A path under a
+			// symlinked directory, such as macOS's /var, is polled, and the
+			// poll parses the bytes it read.
+			parseReloadConfigBytes = func([]byte, string) (*config.RouterConfig, error) {
 				select {
 				case reloaded <- struct{}{}:
 				default:
 				}
 				return nil, errors.New("the reload began")
 			}
+			parseReloadConfig = func(path string) (*config.RouterConfig, error) { return parseReloadConfigBytes(nil, path) }
 			initial := &config.RouterConfig{}
 			server := &Server{configPath: configPath, service: NewRouterService(&OpenAIRouter{Config: initial}), runtime: routerruntime.NewRegistry(initial)}
 

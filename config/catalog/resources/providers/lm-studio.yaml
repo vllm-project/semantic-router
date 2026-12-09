@@ -18,5 +18,9 @@ presentation:
   monogram: LM
   monochrome: true
   featured: true
+# Observed on LM Studio's headless daemon, llmster 0.1.2-1, with its llama.cpp
+# engine 2.84.0 serving qwen3-0.6b. The captures and their requests are in
+# src/semantic-router/pkg/protocolcodec/lm_studio_conformance_test.go.
 conformance:
-  status: unverified
+  status: live_verified
+  verified_at: 2026-12-02
