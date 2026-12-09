@@ -18,9 +18,12 @@ from __future__ import annotations
 # Board series whose reported names all share one soc_version (any suffix).
 SERIES: tuple[tuple[str, str], ...] = (("Ascend950DT", "ascend950dt"),)
 
-# Single names whose soc_version differs from their family's.
+# Single names whose soc_version differs from their family's. ``Ascend910_9362``
+# is Ascend 910B3-class silicon CANN compiles as ``ascend910_93``; trimming it
+# at ``_`` would claim ``Ascend910`` and with it every other 910 variant.
 EXACT: dict[str, str] = {
     "Ascend910B1": "ascend910b",
+    "Ascend910_9362": "ascend910_93",
 }
 
 

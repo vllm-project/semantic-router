@@ -49,8 +49,10 @@ from .kernels import chunk_gated_delta_rule_ref
 # rocm.py precedent of exact/approximate only where measured. Keyed by the
 # CANN soc_version (``accel/npu_soc.py``), the identifier CANN compiles and
 # loads kernels for. 950DT: docs/records/npu-fla-chunk-ascend950dt.md;
-# 910B1 (the fla-npu a2 wheel): docs/records/npu-fla-chunk-ascend910b1.md.
-MEASURED = frozenset({"ascend950dt", "ascend910b"})
+# 910B1 (the fla-npu a2 wheel): docs/records/npu-fla-chunk-ascend910b1.md;
+# 910B3-class (ascend910_93):
+# docs/records/npu-fla-chunk-ascend910_93.md.
+MEASURED = frozenset({"ascend950dt", "ascend910b", "ascend910_93"})
 
 # The default-off gate: approximate kernels change answers (the record's
 # 93.3% row agreement), so the slot registers only on an explicit opt-in --
