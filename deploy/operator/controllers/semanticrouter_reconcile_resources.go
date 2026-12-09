@@ -698,14 +698,12 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Reason:             "Progressing",
 				Message:            fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
 			})
+			meta.SetStatusCondition(&sr.Status.Conditions, availableCondition(deployment, sr.Generation))
 		} else {
-			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-				ObservedGeneration: sr.Generation,
-				Type:               typeAvailableSemanticRouter,
-				Status:             metav1.ConditionTrue,
-				Reason:             "AllReplicasReady",
-				Message:            "All replicas are ready",
-			})
+			// Every remaining Pod is ready, but there may be fewer of them
+			// than spec.replicas asks for (for example 3 desired, 1 left), so
+			// Available is still checked against the minimum.
+			meta.SetStatusCondition(&sr.Status.Conditions, availableCondition(deployment, sr.Generation))
 			// Ready replicas can all belong to the previous revision, for
 			// example when a quota blocks the new Pod. Availability stays
 			// true, but the current generation has not rolled out yet.
@@ -778,6 +776,73 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 		}
 	}
 	return nil
+}
+
+// availableCondition reports Available for a Deployment with at least one ready
+// Pod, whether or not every Pod that exists is ready. It follows the Deployment
+// controller's own availability rule: the router stays Available as long as
+// ready replicas cover spec.replicas minus the rolling update's maxUnavailable.
+// The count is taken against spec.replicas, not status.replicas, so a Deployment
+// that lost Pods (3 desired, 1 left and ready) is not Available, while surge
+// Pods created during a rollout raise status.replicas only and do not flip the
+// condition.
+func availableCondition(deployment *appsv1.Deployment, generation int64) metav1.Condition {
+	desired := int32(1)
+	if deployment.Spec.Replicas != nil {
+		desired = *deployment.Spec.Replicas
+	}
+	ready := deployment.Status.ReadyReplicas
+	minimum := int(desired) - deploymentMaxUnavailable(deployment, desired)
+
+	condition := metav1.Condition{ObservedGeneration: generation, Type: typeAvailableSemanticRouter}
+	switch {
+	case ready >= desired:
+		condition.Status = metav1.ConditionTrue
+		condition.Reason = "AllReplicasReady"
+		condition.Message = "All replicas are ready"
+	case int(ready) >= minimum:
+		condition.Status = metav1.ConditionTrue
+		condition.Reason = "MinimumReplicasAvailable"
+		condition.Message = fmt.Sprintf("%d/%d replicas ready, minimum %d", ready, desired, minimum)
+	default:
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = "MinimumReplicasUnavailable"
+		condition.Message = fmt.Sprintf("%d/%d replicas ready, minimum %d", ready, desired, minimum)
+	}
+	return condition
+}
+
+// deploymentMaxUnavailable resolves maxUnavailable the way the Deployment
+// controller does: rounded down, zero for Recreate, and the API defaults
+// (RollingUpdate, 25%) when the strategy is left unset. maxSurge uses the
+// same defaults and is rounded up. If both resolve to 0, unavailable is
+// set to 1, matching ResolveFenceposts.
+func deploymentMaxUnavailable(deployment *appsv1.Deployment, desired int32) int {
+	if desired <= 0 || deployment.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType {
+		return 0
+	}
+	maxUnavailable := intstr.FromString("25%")
+	maxSurge := intstr.FromString("25%")
+	if rolling := deployment.Spec.Strategy.RollingUpdate; rolling != nil {
+		if rolling.MaxUnavailable != nil {
+			maxUnavailable = *rolling.MaxUnavailable
+		}
+		if rolling.MaxSurge != nil {
+			maxSurge = *rolling.MaxSurge
+		}
+	}
+	unavailable, err := intstr.GetScaledValueFromIntOrPercent(&maxUnavailable, int(desired), false)
+	if err != nil || unavailable < 0 {
+		return 0
+	}
+	surge, err := intstr.GetScaledValueFromIntOrPercent(&maxSurge, int(desired), true)
+	if err != nil || surge < 0 {
+		surge = 0
+	}
+	if unavailable == 0 && surge == 0 {
+		unavailable = 1
+	}
+	return min(unavailable, int(desired))
 }
 
 func (r *SemanticRouterReconciler) finalizeSemanticRouter(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
