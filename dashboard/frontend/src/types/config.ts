@@ -108,6 +108,8 @@ export interface SystemOneOption {
 
 export interface SystemOneInput {
   history?: boolean
+  // only the last N earlier user instructions; reads history on its own
+  history_turns?: number
   previous_turns?: number
   answer?: boolean
   context?: boolean
@@ -117,6 +119,10 @@ export interface SystemOneInput {
   video?: boolean
   // false leaves the current user turn out: the rule reads only the history or tool results it names
   request?: boolean
+  // text sends a multi-part state as one labelled plain text, for deployments that take only text states
+  render?: 'parts' | 'text'
+  // caps, tail-first, each conversation-sized part the rule reads
+  max_state_bytes?: number
 }
 
 export interface SystemOneSignal {

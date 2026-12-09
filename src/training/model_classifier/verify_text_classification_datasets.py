@@ -54,6 +54,7 @@ import argparse
 import json
 import logging
 import os
+import random
 import shutil
 import sys
 import time
@@ -739,7 +740,7 @@ def choose_indices(
     if use_all or sample_size is None or sample_size >= dataset_size:
         return list(range(dataset_size))
     ordered = list(range(dataset_size))
-    rng = __import__("random").Random(seed)
+    rng = random.Random(seed)
     rng.shuffle(ordered)
     return sorted(ordered[:sample_size])
 

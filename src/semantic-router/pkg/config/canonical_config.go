@@ -34,9 +34,18 @@ type CanonicalConfig struct {
 	Entrypoints []CanonicalEntrypoint `yaml:"entrypoints,omitempty"`
 	// Evaluation defines operator-owned benchmarks, indices, and model measurements.
 	Evaluation *CanonicalEvaluation `yaml:"evaluation,omitempty"`
+	// Tag is an operator-chosen tag of this config, e.g. a git tag or a
+	// counter kept by deploy tooling. It has no effect on routing, is unrelated to
+	// the schema Version and to the Router's release, and is part of the hashed
+	// document. The Router reports it next to the config hash.
+	Tag string `yaml:"tag,omitempty"`
 
 	globalOverrideRaw *StructuredPayload `yaml:"-"`
 }
+
+// MaxConfigTagLength bounds the tag: it is shown in UIs and echoed
+// in a response header, so it must stay short and printable.
+const MaxConfigTagLength = 128
 
 // CanonicalConfigDocument is the complete product configuration document. Its
 // canonical Router payload is embedded so every consumer shares the same Go
@@ -199,6 +208,7 @@ func normalizeCanonicalConfig(canonical *CanonicalConfig, skipExternalAssets boo
 	cfg.ReasoningMinOutputTokens = canonical.Providers.Defaults.ReasoningMinOutputTokens
 	cfg.EffectiveModelRegistry = effective
 	cfg.Evaluation = cloneCanonicalEvaluation(canonical.Evaluation)
+	cfg.Tag = canonical.Tag
 	if err := validateNativeRoutingConfig(&cfg); err != nil {
 		return nil, err
 	}
@@ -212,6 +222,9 @@ func normalizeCanonicalConfig(canonical *CanonicalConfig, skipExternalAssets boo
 
 func validateCanonicalContract(canonical *CanonicalConfig) error {
 	if err := validateCanonicalVersion(canonical); err != nil {
+		return err
+	}
+	if err := validateCanonicalTag(canonical.Tag); err != nil {
 		return err
 	}
 	if err := validateCanonicalNativeResources(canonical); err != nil {
@@ -666,4 +679,19 @@ func routingModelHasLoRA(model RoutingModel, loraName string) bool {
 		}
 	}
 	return false
+}
+
+// validateCanonicalTag keeps the tag short and printable: the Router
+// echoes it in an HTTP header, where control characters would split the
+// header, and UIs show it as a label.
+func validateCanonicalTag(tag string) error {
+	if len(tag) > MaxConfigTagLength {
+		return fmt.Errorf("tag: at most %d characters, got %d", MaxConfigTagLength, len(tag))
+	}
+	for _, r := range tag {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("tag: control characters are not allowed")
+		}
+	}
+	return nil
 }

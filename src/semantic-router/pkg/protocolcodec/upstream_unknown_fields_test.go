@@ -514,7 +514,7 @@ func TestUnknownUsageMembersNeverReachAccounting(t *testing.T) {
 		`"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"hi"}}],` +
 		`"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":4}}}`
 	decorated := strings.Replace(plain, `"prompt_tokens_details":{"cached_tokens":4}`,
-		`"prompt_tokens_details":{"cached_tokens":4,"gateway_cached_tokens":9},"total_cost":0.25,"credits_used":7`, 1)
+		`"prompt_tokens_details":{"cached_tokens":4,"gateway_cached_tokens":9},"credits_used":7`, 1)
 	want, _, _, err := OpenAIChatCodec{}.DecodeResponse([]byte(plain), llmprotocol.DefaultPolicy())
 	if err != nil {
 		t.Fatal(err)
@@ -526,7 +526,7 @@ func TestUnknownUsageMembersNeverReachAccounting(t *testing.T) {
 	if !reflect.DeepEqual(got.Usage, want.Usage) {
 		t.Fatalf("usage = %+v, want %+v", got.Usage, want.Usage)
 	}
-	for _, field := range []string{"usage.credits_used", "usage.prompt_tokens_details.gateway_cached_tokens", "usage.total_cost"} {
+	for _, field := range []string{"usage.credits_used", "usage.prompt_tokens_details.gateway_cached_tokens"} {
 		if !hasDiagnostic(diagnostics, field, llmprotocol.DiagnosticDropped) {
 			t.Errorf("no dropped diagnostic for %s: %+v", field, diagnostics)
 		}

@@ -44,25 +44,6 @@ SETTINGS = {
     "messages": ("unserved_models",),
     "systemone": ("max_deadline_ms", "vsr"),
 }
-# Every request path each API answers (RE2, anchored), the Azure OpenAI forms
-# among them, as the Router gates them; the generated Envoy listener routes by
-# them too.
-PATTERNS = {
-    "chat_completions": r"^(/v1/chat/completions|/openai/v1/chat/completions|/openai/deployments/.+/chat/completions)$",
-    "responses": r"^(/v1/responses(/[^/]+(/input_items)?)?|/openai/responses|/openai/v1/responses)$",
-    "messages": r"^/v1/messages(/count_tokens)?$",
-    "images": r"^/v1/images/generations$",
-    "speech": r"^/v1/audio/speech$",
-    "systemone": r"^/v1/(systemone(/batch|/models)?|decisions)$",
-}
-# The model listing every listener serves.
-MODELS_PATH = "/v1/models"
-
-
-def served_path_regex(apis: tuple[str, ...]) -> str:
-    """One RE2 expression a whole request path matches when one of the APIs, or the model listing, serves it."""
-    alternatives = [PATTERNS[name].removeprefix("^").removesuffix("$") for name in apis]
-    return "(" + "|".join([*alternatives, MODELS_PATH]) + ")"
 
 
 def accepted_names() -> tuple[str, ...]:
