@@ -65,6 +65,59 @@ func nativePolicy(t *testing.T, envs ...string) *clientauth.Policy {
 	return policy
 }
 
+func TestNativeModelDiscoveryUsesEntrypointClientKeys(t *testing.T) {
+	const model = "vllm-sr/auto"
+	cfg := &config.RouterConfig{Entrypoints: []config.EntrypointMapping{{API: config.SystemOneAPI, ModelNames: []string{model}, Recipe: "native"}}}
+	listener := &config.Listener{APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: []string{model}}}}
+	protected := nativePolicy(t, "NATIVE_KEY")
+	handler := Handler(cfg, listener, nil, ClientAuth{Served: protected})
+	for _, path := range []string{"/v1/systemone/models", "/v1/models"} {
+		for _, tc := range []struct {
+			authorization string
+			visible       bool
+		}{{"", false}, {"Bearer native-2", false}, {"Bearer native-1", true}} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", tc.authorization)
+			response := httptest.NewRecorder()
+			handler(response, req)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+			var payload struct {
+				Data   []struct{ ID string }
+				Models []struct{ Name string }
+			}
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &payload))
+			require.NotNil(t, payload.Data)
+			if tc.visible {
+				require.Len(t, payload.Data, 1)
+				require.Equal(t, model, payload.Data[0].ID)
+			} else {
+				require.Empty(t, payload.Data)
+			}
+			if path == "/v1/models" {
+				require.NotNil(t, payload.Models)
+				require.Len(t, payload.Models, len(payload.Data))
+				if tc.visible {
+					require.Equal(t, model, payload.Models[0].Name)
+				}
+			}
+		}
+	}
+
+	status, answer := send(handler, "/v1/systemone", []byte(`{"model":"unserved-model","state":"s","questions":{}}`), nil)
+	require.Equal(t, http.StatusForbidden, status)
+	require.NotContains(t, answer["message"], model)
+}
+
+func TestNativeModelDiscoveryReturnsAnEmptyListOnAnEnabledListener(t *testing.T) {
+	cfg := &config.RouterConfig{}
+	listener := &config.Listener{APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0"}}}
+	response := httptest.NewRecorder()
+	Handler(cfg, listener, nil, ClientAuth{})(response, httptest.NewRequest(http.MethodGet, "/v1/systemone/models", nil))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.JSONEq(t, `{"object":"list","data":[]}`, response.Body.String())
+}
+
 // A System One entrypoint with client keys admits a request only with one of
 // them, as a Bearer token, before its recipe or any model runs, and refuses a
 // request whose entrypoint a reload protected differently while it arrived.

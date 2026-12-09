@@ -10,6 +10,10 @@ const (
 	RoleAdmin = "admin"
 	RoleWrite = "write"
 	RoleRead  = "read"
+	// RoleViewer only looks: no inference, tools, feedback or request
+	// content, though it may preview a route. Every self-service sign-up gets
+	// it.
+	RoleViewer = "viewer"
 )
 
 const (
@@ -40,15 +44,25 @@ const (
 	PermFeedbackSubmit    = "feedback.submit"
 	PermReplayRead        = "replay.read"
 	PermInferenceRun      = "inference.run"
+	// PermRequestContentRead lets a principal see what requests carried:
+	// prompts, responses, tool arguments and results, and log or trace lines
+	// that may quote them. Without it every API answers with that text removed
+	// or refuses.
+	PermRequestContentRead = "requests.content.read"
+	// PermRoutingPreview lets a principal ask the Router which decision,
+	// signals and model a prompt would get. A preview evaluates signals but
+	// calls no model to answer, so it does not need PermInferenceRun.
+	PermRoutingPreview = "routing.preview"
 )
 
 var DefaultRolePermissions = map[string][]string{
-	RoleAdmin: {PermUsersManage, PermUsersView, PermSessionRead, PermConfigRead, PermConfigSecretsRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun},
-	RoleWrite: {PermSessionRead, PermConfigRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun},
-	RoleRead:  {PermSessionRead, PermConfigRead, PermEvalRead, PermTopologyRead, PermMcpRead, PermToolsUse, PermFeedbackSubmit, PermReplayRead, PermInferenceRun},
+	RoleAdmin:  {PermUsersManage, PermUsersView, PermSessionRead, PermConfigRead, PermConfigSecretsRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead, PermRoutingPreview},
+	RoleWrite:  {PermSessionRead, PermConfigRead, PermConfigWrite, PermConfigDeploy, PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead, PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead, PermRoutingPreview},
+	RoleRead:   {PermSessionRead, PermConfigRead, PermEvalRead, PermTopologyRead, PermMcpRead, PermToolsUse, PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRoutingPreview},
+	RoleViewer: {PermSessionRead, PermConfigRead, PermTopologyRead, PermReplayRead, PermRoutingPreview},
 }
 
-var SupportedRoles = []string{RoleAdmin, RoleWrite, RoleRead}
+var SupportedRoles = []string{RoleAdmin, RoleWrite, RoleRead, RoleViewer}
 
 var legacyRoleAliases = map[string]string{
 	legacyRoleSuperAdmin: RoleAdmin,
@@ -61,13 +75,13 @@ var AllPermissions = []string{
 	PermUsersManage, PermUsersView, PermSessionRead, PermConfigRead, PermConfigSecretsRead, PermConfigWrite, PermConfigDeploy,
 	PermEvalRead, PermEvalWrite, PermEvalRun, PermTopologyRead, PermLogsRead,
 	PermMcpRead, PermMcpManage, PermToolsUse, PermMlPipeline,
-	PermFeedbackSubmit, PermReplayRead, PermInferenceRun,
+	PermFeedbackSubmit, PermReplayRead, PermInferenceRun, PermRequestContentRead, PermRoutingPreview,
 }
 
 // ErrInvalidRole is returned by normalizeRole when the supplied role string is
 // not a recognized role. It is a sentinel so callers can distinguish a
 // client-supplied bad role from a store error.
-var ErrInvalidRole = fmt.Errorf("role must be one of %s, %s, %s", RoleAdmin, RoleWrite, RoleRead)
+var ErrInvalidRole = fmt.Errorf("role must be one of %s, %s, %s, %s", RoleAdmin, RoleWrite, RoleRead, RoleViewer)
 
 func normalizeRole(raw string) (string, error) {
 	role := strings.ToLower(strings.TrimSpace(raw))
@@ -79,7 +93,7 @@ func normalizeRole(raw string) (string, error) {
 	}
 
 	switch role {
-	case RoleAdmin, RoleWrite, RoleRead:
+	case RoleAdmin, RoleWrite, RoleRead, RoleViewer:
 		return role, nil
 	default:
 		return "", ErrInvalidRole
@@ -217,6 +231,29 @@ CREATE TABLE IF NOT EXISTS dashboard_invitations (
   FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE RESTRICT
 );
 
+CREATE TABLE IF NOT EXISTS dashboard_signups (
+  user_id TEXT PRIMARY KEY,
+  network_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS dashboard_signup_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  network_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dashboard_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_dashboard_signups_created_at ON dashboard_signups(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dashboard_signup_events_network ON dashboard_signup_events(network_hash, created_at);
+CREATE INDEX IF NOT EXISTS idx_dashboard_signup_events_created_at ON dashboard_signup_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_id ON auth_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at ON auth_sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_revoked_at ON auth_sessions(revoked_at);

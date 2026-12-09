@@ -19945,6 +19945,9 @@
                               "caller_login": {
                                 "type": "boolean"
                               },
+                              "cost_source": {
+                                "type": "string"
+                              },
                               "partial_usage": {
                                 "type": "boolean"
                               },
@@ -22131,6 +22134,49 @@
                                     "nullable": true,
                                     "type": "object",
                                     "properties": {
+                                      "applied": {
+                                        "type": "boolean"
+                                      },
+                                      "base_choice": {
+                                        "nullable": true,
+                                        "type": "object",
+                                        "properties": {
+                                          "LoRAName": {
+                                            "type": "string"
+                                          },
+                                          "Model": {
+                                            "type": "string"
+                                          },
+                                          "ReasoningDescription": {
+                                            "type": "string"
+                                          },
+                                          "ReasoningEffort": {
+                                            "type": "string"
+                                          },
+                                          "ReasoningMode": {
+                                            "type": "string"
+                                          },
+                                          "UseReasoning": {
+                                            "nullable": true,
+                                            "type": "boolean"
+                                          },
+                                          "Weight": {
+                                            "type": "number"
+                                          },
+                                          "rung": {
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "Model",
+                                          "LoRAName",
+                                          "Weight",
+                                          "UseReasoning",
+                                          "ReasoningDescription",
+                                          "ReasoningMode",
+                                          "ReasoningEffort"
+                                        ]
+                                      },
                                       "candidates": {
                                         "nullable": true,
                                         "type": "array",
@@ -22164,6 +22210,9 @@
                                                 },
                                                 "Weight": {
                                                   "type": "number"
+                                                },
+                                                "rung": {
+                                                  "type": "integer"
                                                 }
                                               },
                                               "required": [
@@ -22223,12 +22272,56 @@
                                           ]
                                         }
                                       },
+                                      "estimate_choice": {
+                                        "nullable": true,
+                                        "type": "object",
+                                        "properties": {
+                                          "LoRAName": {
+                                            "type": "string"
+                                          },
+                                          "Model": {
+                                            "type": "string"
+                                          },
+                                          "ReasoningDescription": {
+                                            "type": "string"
+                                          },
+                                          "ReasoningEffort": {
+                                            "type": "string"
+                                          },
+                                          "ReasoningMode": {
+                                            "type": "string"
+                                          },
+                                          "UseReasoning": {
+                                            "nullable": true,
+                                            "type": "boolean"
+                                          },
+                                          "Weight": {
+                                            "type": "number"
+                                          },
+                                          "rung": {
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "Model",
+                                          "LoRAName",
+                                          "Weight",
+                                          "UseReasoning",
+                                          "ReasoningDescription",
+                                          "ReasoningMode",
+                                          "ReasoningEffort"
+                                        ]
+                                      },
+                                      "fallback_reason": {
+                                        "type": "string"
+                                      },
                                       "mode": {
                                         "type": "string"
                                       }
                                     },
                                     "required": [
                                       "mode",
+                                      "applied",
                                       "candidates"
                                     ]
                                   },
@@ -22259,6 +22352,9 @@
                                         },
                                         "Weight": {
                                           "type": "number"
+                                        },
+                                        "rung": {
+                                          "type": "integer"
                                         }
                                       },
                                       "required": [
@@ -22314,6 +22410,9 @@
                                                   },
                                                   "Weight": {
                                                     "type": "number"
+                                                  },
+                                                  "rung": {
+                                                    "type": "integer"
                                                   }
                                                 },
                                                 "required": [
@@ -27973,6 +28072,9 @@
                         "caller_login": {
                           "type": "boolean"
                         },
+                        "cost_source": {
+                          "type": "string"
+                        },
                         "partial_usage": {
                           "type": "boolean"
                         },
@@ -30159,6 +30261,49 @@
                               "nullable": true,
                               "type": "object",
                               "properties": {
+                                "applied": {
+                                  "type": "boolean"
+                                },
+                                "base_choice": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "LoRAName": {
+                                      "type": "string"
+                                    },
+                                    "Model": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningDescription": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningEffort": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningMode": {
+                                      "type": "string"
+                                    },
+                                    "UseReasoning": {
+                                      "nullable": true,
+                                      "type": "boolean"
+                                    },
+                                    "Weight": {
+                                      "type": "number"
+                                    },
+                                    "rung": {
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "Model",
+                                    "LoRAName",
+                                    "Weight",
+                                    "UseReasoning",
+                                    "ReasoningDescription",
+                                    "ReasoningMode",
+                                    "ReasoningEffort"
+                                  ]
+                                },
                                 "candidates": {
                                   "nullable": true,
                                   "type": "array",
@@ -30192,6 +30337,9 @@
                                           },
                                           "Weight": {
                                             "type": "number"
+                                          },
+                                          "rung": {
+                                            "type": "integer"
                                           }
                                         },
                                         "required": [
@@ -30251,12 +30399,56 @@
                                     ]
                                   }
                                 },
+                                "estimate_choice": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "LoRAName": {
+                                      "type": "string"
+                                    },
+                                    "Model": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningDescription": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningEffort": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningMode": {
+                                      "type": "string"
+                                    },
+                                    "UseReasoning": {
+                                      "nullable": true,
+                                      "type": "boolean"
+                                    },
+                                    "Weight": {
+                                      "type": "number"
+                                    },
+                                    "rung": {
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "Model",
+                                    "LoRAName",
+                                    "Weight",
+                                    "UseReasoning",
+                                    "ReasoningDescription",
+                                    "ReasoningMode",
+                                    "ReasoningEffort"
+                                  ]
+                                },
+                                "fallback_reason": {
+                                  "type": "string"
+                                },
                                 "mode": {
                                   "type": "string"
                                 }
                               },
                               "required": [
                                 "mode",
+                                "applied",
                                 "candidates"
                               ]
                             },
@@ -30287,6 +30479,9 @@
                                   },
                                   "Weight": {
                                     "type": "number"
+                                  },
+                                  "rung": {
+                                    "type": "integer"
                                   }
                                 },
                                 "required": [
@@ -30342,6 +30537,9 @@
                                             },
                                             "Weight": {
                                               "type": "number"
+                                            },
+                                            "rung": {
+                                              "type": "integer"
                                             }
                                           },
                                           "required": [
@@ -37855,6 +38053,49 @@
                           "nullable": true,
                           "type": "object",
                           "properties": {
+                            "applied": {
+                              "type": "boolean"
+                            },
+                            "base_choice": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "LoRAName": {
+                                  "type": "string"
+                                },
+                                "Model": {
+                                  "type": "string"
+                                },
+                                "ReasoningDescription": {
+                                  "type": "string"
+                                },
+                                "ReasoningEffort": {
+                                  "type": "string"
+                                },
+                                "ReasoningMode": {
+                                  "type": "string"
+                                },
+                                "UseReasoning": {
+                                  "nullable": true,
+                                  "type": "boolean"
+                                },
+                                "Weight": {
+                                  "type": "number"
+                                },
+                                "rung": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "Model",
+                                "LoRAName",
+                                "Weight",
+                                "UseReasoning",
+                                "ReasoningDescription",
+                                "ReasoningMode",
+                                "ReasoningEffort"
+                              ]
+                            },
                             "candidates": {
                               "nullable": true,
                               "type": "array",
@@ -37888,6 +38129,9 @@
                                       },
                                       "Weight": {
                                         "type": "number"
+                                      },
+                                      "rung": {
+                                        "type": "integer"
                                       }
                                     },
                                     "required": [
@@ -37947,12 +38191,56 @@
                                 ]
                               }
                             },
+                            "estimate_choice": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "LoRAName": {
+                                  "type": "string"
+                                },
+                                "Model": {
+                                  "type": "string"
+                                },
+                                "ReasoningDescription": {
+                                  "type": "string"
+                                },
+                                "ReasoningEffort": {
+                                  "type": "string"
+                                },
+                                "ReasoningMode": {
+                                  "type": "string"
+                                },
+                                "UseReasoning": {
+                                  "nullable": true,
+                                  "type": "boolean"
+                                },
+                                "Weight": {
+                                  "type": "number"
+                                },
+                                "rung": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "Model",
+                                "LoRAName",
+                                "Weight",
+                                "UseReasoning",
+                                "ReasoningDescription",
+                                "ReasoningMode",
+                                "ReasoningEffort"
+                              ]
+                            },
+                            "fallback_reason": {
+                              "type": "string"
+                            },
                             "mode": {
                               "type": "string"
                             }
                           },
                           "required": [
                             "mode",
+                            "applied",
                             "candidates"
                           ]
                         },
@@ -37983,6 +38271,9 @@
                               },
                               "Weight": {
                                 "type": "number"
+                              },
+                              "rung": {
+                                "type": "integer"
                               }
                             },
                             "required": [
@@ -38038,6 +38329,9 @@
                                         },
                                         "Weight": {
                                           "type": "number"
+                                        },
+                                        "rung": {
+                                          "type": "integer"
                                         }
                                       },
                                       "required": [
@@ -39571,6 +39865,49 @@
                               "nullable": true,
                               "type": "object",
                               "properties": {
+                                "applied": {
+                                  "type": "boolean"
+                                },
+                                "base_choice": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "LoRAName": {
+                                      "type": "string"
+                                    },
+                                    "Model": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningDescription": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningEffort": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningMode": {
+                                      "type": "string"
+                                    },
+                                    "UseReasoning": {
+                                      "nullable": true,
+                                      "type": "boolean"
+                                    },
+                                    "Weight": {
+                                      "type": "number"
+                                    },
+                                    "rung": {
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "Model",
+                                    "LoRAName",
+                                    "Weight",
+                                    "UseReasoning",
+                                    "ReasoningDescription",
+                                    "ReasoningMode",
+                                    "ReasoningEffort"
+                                  ]
+                                },
                                 "candidates": {
                                   "nullable": true,
                                   "type": "array",
@@ -39604,6 +39941,9 @@
                                           },
                                           "Weight": {
                                             "type": "number"
+                                          },
+                                          "rung": {
+                                            "type": "integer"
                                           }
                                         },
                                         "required": [
@@ -39663,12 +40003,56 @@
                                     ]
                                   }
                                 },
+                                "estimate_choice": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "LoRAName": {
+                                      "type": "string"
+                                    },
+                                    "Model": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningDescription": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningEffort": {
+                                      "type": "string"
+                                    },
+                                    "ReasoningMode": {
+                                      "type": "string"
+                                    },
+                                    "UseReasoning": {
+                                      "nullable": true,
+                                      "type": "boolean"
+                                    },
+                                    "Weight": {
+                                      "type": "number"
+                                    },
+                                    "rung": {
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "Model",
+                                    "LoRAName",
+                                    "Weight",
+                                    "UseReasoning",
+                                    "ReasoningDescription",
+                                    "ReasoningMode",
+                                    "ReasoningEffort"
+                                  ]
+                                },
+                                "fallback_reason": {
+                                  "type": "string"
+                                },
                                 "mode": {
                                   "type": "string"
                                 }
                               },
                               "required": [
                                 "mode",
+                                "applied",
                                 "candidates"
                               ]
                             },
@@ -39699,6 +40083,9 @@
                                   },
                                   "Weight": {
                                     "type": "number"
+                                  },
+                                  "rung": {
+                                    "type": "integer"
                                   }
                                 },
                                 "required": [
@@ -39754,6 +40141,9 @@
                                             },
                                             "Weight": {
                                               "type": "number"
+                                            },
+                                            "rung": {
+                                              "type": "integer"
                                             }
                                           },
                                           "required": [
@@ -53226,8 +53616,8 @@
     },
     "/v1/models": {
       "get": {
-        "summary": "OpenAI-compatible public model and Entrypoint listing",
-        "description": "OpenAI-compatible public model and Entrypoint listing",
+        "summary": "List OpenAI-compatible models visible to the caller",
+        "description": "List OpenAI-compatible models visible to the caller",
         "operationId": "get_v1_models",
         "tags": [
           "inventory"
@@ -53240,7 +53630,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Model listing, with an empty data array if no model is visible",
             "content": {
               "application/json": {
                 "schema": {
@@ -53327,6 +53717,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "The listing is specific to the caller.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-Id": {
                 "description": "Correlation identifier for this management request.",
                 "schema": {

@@ -40,6 +40,11 @@ Drive the closed loop with `tools/recipe-lab/recipe_lab/cli.py` (installed as
    evaluate it with `--proposer agent:<id>` in step 5; the id is lowercase
    `[a-z0-9._-]` (e.g. `agent:claude-loop`) and is recorded verbatim in the
    ledger provenance.
+   For threshold-shaped fixes, ground the proposal in traffic first:
+   `recipe-lab diagnose --records <collect-replays --unlabeled output>
+   --config <recipe.yaml> --output-dir diag/` (no ground truth needed),
+   then `recipe-lab propose-calibrated --diagnosis diag/diagnosis.json
+   --base-config <recipe.yaml> --signal <signal> --quantiles ...`.
 4. Validate the candidate: `vllm-sr config validate` on the revision.
    Failure: fix the config; never evaluate an invalid candidate.
 5. Evaluate in the replay tier: `recipe-lab run --spec spec.yaml --split dev
@@ -55,6 +60,45 @@ Drive the closed loop with `tools/recipe-lab/recipe_lab/cli.py` (installed as
 7. Read the outcome with `recipe-lab report --ledger ledger.jsonl --output
    report.md`; stop when the objective is met, the budget is exhausted, or
    evidence is repeatedly incomplete.
+
+## Agentic traffic
+
+Multi-turn sessions and tool calls follow the same loop with agentic
+evidence units. Read session evidence with `recipe-lab attribute-session
+--records <records.jsonl> --output-dir out/session` (lane_flap /
+tool_loop_interrupted / selection_failed over conversation × turn), rebuild
+replay cases with `recipe-lab cases from-replays --records <records.jsonl>
+--output <cases.jsonl>` (session granularity by default), and rank
+routing-only candidates with `recipe-lab run --tier route-replay --spec
+<spec.yaml> --cases <cases.jsonl> --candidates <configs> --ledger
+<ledger.jsonl> --output-dir <out> --router-bin <router-bin> --mock-backend
+<mock-backend>` (RANKED or gate-violated records - the recorded history
+cannot change quality, so these records never claim a metric). For cold
+start without a recipe, `profile-agentic` + `bootstrap-agentic` generate one
+from the agent recipe template; `run-agentic` + `judge-agentic` drive a real
+coding agent and bind the official harness grade to the run.
+Read `references/command-reference.md`'s agentic sections and
+`references/red-lines.md` before proposing session-policy candidates
+(`propose-session-policy` - one variable per candidate, causes that must not
+become knobs come back as handoffs).
+
+## Cold start
+
+No recipe exists yet? Two paths start one. Without any dataset, `recipe-lab
+draft` derives a two-backend Speed recipe from declared provider cards
+(static validation only - gateway behavior and task quality stay unmeasured).
+With one labeled MCQ dataset, the measured chain generates candidates: the
+template path observes template lanes (`observe-lanes`), profiles them
+(`profile --lanes`) and compiles capability-aware bindings through the real
+`recipe builtin init` (`bindings`); the legacy 14-domain path stays behind
+`bootstrap --legacy-domain-template` with the Y2 label-agreement gate. Rank
+with `run --proposer bindings` (or `bootstrap`), verify with the model_eval
+driver (`verify --tasks/--labels/--lanes` - the candidate's management
+endpoint must confirm the exact graded config, Y4) and package with `bundle`
+(only a live PASS `--final` record, every hash re-bound). Both paths and the
+answer-bank import (`bank import`) are chained by
+`tools/recipe-lab/examples/cold-start/cold-start.sh`. Read
+`references/command-reference.md`'s cold-start section before driving it.
 
 Run `make check` after changing recipe-lab code; skill changes follow the
 `tools/agent` structure checks and public-skill sync tests.
