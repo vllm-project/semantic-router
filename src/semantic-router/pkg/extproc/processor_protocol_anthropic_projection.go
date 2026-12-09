@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"slices"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -69,12 +69,8 @@ func (r *OpenAIRouter) projectAnthropicRequestForBackendWithDiagnostics(
 	if changed {
 		projected.Generation++ // The source envelope no longer describes this request.
 	}
-	var systemDiagnostics llmprotocol.Diagnostics
-	if r.Config != nil && slices.Contains(r.Config.AllowLossyTranslation, llmprotocol.LossyFieldSystemMessageRole) {
-		projected, systemDiagnostics = llmprotocol.ProjectAnthropicSystemMessages(projected, target)
-	}
 	projected, cacheDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(projected, target)
-	return projected, append(systemDiagnostics, cacheDiagnostics...), nil
+	return projected, cacheDiagnostics, nil
 }
 
 func anthropicBackendCanDisableReasoning(family *config.ReasoningFamilyConfig) bool {
@@ -150,37 +146,68 @@ func requestToolNamespaces(ctx *RequestContext) llmprotocol.ToolNamespaces {
 }
 
 func clientResponseMutation(ctx *RequestContext, backend llmprotocol.WireFormat) protocolcodec.ResponseMutation {
+	return clientResponseMutationWithIDs(ctx, backend, nil)
+}
+
+// clientResponseMutationWithIDs also gives the reply's tool calls the ids
+// shorten returns (toolCallIDShortener). A reply it leaves as decoded reports
+// ErrResponseUnchanged, so a same-format client keeps the provider's bytes.
+func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFormat, shorten func(string) string) protocolcodec.ResponseMutation {
 	responseID := responseObjectPublicID(ctx)
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
-	if responseID == "" && !omitReasoning && len(namespaces) == 0 {
+	rewrites := responseID != "" || omitReasoning || len(namespaces) > 0
+	if !rewrites && shorten == nil {
 		return nil
 	}
 	return func(response *llmprotocol.Response) error {
 		if responseID != "" {
+			// The Router owns the Responses object: its ID, and its creation
+			// time when the backend reports none, as Messages backends don't.
 			response.ID = responseID
+			if response.CreatedAt.IsZero() {
+				response.CreatedAt = time.Now().UTC()
+			}
 		}
 		namespaces.RestoreResponse(response)
 		if omitReasoning {
 			omitResponseReasoning(response)
+		}
+		shortened := shortenResponseToolCallIDs(response, shorten)
+		if !rewrites && !shortened {
+			return protocolcodec.ErrResponseUnchanged
 		}
 		return nil
 	}
 }
 
 func clientStreamMutation(ctx *RequestContext, backend llmprotocol.WireFormat) protocolcodec.StreamEventMutation {
+	return clientStreamMutationWithIDs(ctx, backend, nil)
+}
+
+// clientStreamMutationWithIDs also gives each streamed tool call the id
+// shorten returns (toolCallIDShortener).
+func clientStreamMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFormat, shorten func(string) string) protocolcodec.StreamEventMutation {
 	responseID := responseObjectPublicID(ctx)
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
-	if responseID == "" && !omitReasoning && len(namespaces) == 0 {
+	if responseID == "" && !omitReasoning && len(namespaces) == 0 && shorten == nil {
 		return nil
 	}
 	hiddenItems := make(map[int]struct{})
 	return func(event *llmprotocol.Event) error {
 		if responseID != "" {
 			event.ResponseID = responseID
+			if event.CreatedAt.IsZero() && (event.Type == llmprotocol.EventResponseStarted || event.Type == llmprotocol.EventResponseFailed) {
+				event.CreatedAt = time.Now().UTC()
+			}
 		}
-		event.ToolCall = namespaces.RestoreCall(event.ToolCall)
+		event.ToolCall = shortenToolCallID(namespaces.RestoreCall(event.ToolCall), shorten)
+		if event.Content != nil && event.Content.ToolCall != nil && shorten != nil {
+			content := *event.Content
+			content.ToolCall = shortenToolCallID(content.ToolCall, shorten)
+			event.Content = &content
+		}
 		if !omitReasoning {
 			return nil
 		}
@@ -233,4 +260,19 @@ func withoutReasoningContent(content []llmprotocol.Content) []llmprotocol.Conten
 		}
 	}
 	return kept
+}
+
+// shortenToolCallID returns call with the id shorten gives it, as a copy when
+// the id changes.
+func shortenToolCallID(call *llmprotocol.ToolCall, shorten func(string) string) *llmprotocol.ToolCall {
+	if call == nil || call.ID == "" || shorten == nil {
+		return call
+	}
+	short := shorten(call.ID)
+	if short == call.ID {
+		return call
+	}
+	renamed := *call
+	renamed.ID = short
+	return &renamed
 }

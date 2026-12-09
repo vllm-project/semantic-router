@@ -317,6 +317,7 @@ func setCoreEnums(root *jsonschema.Schema) {
 		string(routerconfig.ConfigSourceKubernetes),
 	})
 	setDefinitionPropertyItemsEnum(root, "CanonicalRouterGlobal", "allow_lossy_translation", llmprotocol.OptInLossyFields())
+	setDefinitionPropertyItemsEnum(root, "CanonicalEntrypoint", "allow_lossy_translation", llmprotocol.OptInLossyFields())
 	setDefinitionPropertyItemsEnum(root, "CanonicalProviderModel", "unsupported_capabilities", llmprotocol.UnsupportedCapabilityNames())
 	setDefinitionPropertyEnum(root, "RouterHeadersConfig", "debug", routerconfig.SupportedDebugHeadersModes())
 	setDefinitionPropertyEnum(root, "AlgorithmConfig", "type", routerconfig.SupportedDecisionAlgorithmTypes())
@@ -333,6 +334,9 @@ func setCoreEnums(root *jsonschema.Schema) {
 	})
 	setDefinitionPropertyEnum(root, "ProjectionScoreInput", "type", routerconfig.SupportedProjectionInputTypes())
 	setDefinitionPropertyEnum(root, "InputModalityRule", "modality", routerconfig.SupportedInputModalities())
+	setDefinitionPropertyEnum(root, "AgentRule", "role", routerconfig.SupportedAgentRoles())
+	setDefinitionPropertyEnum(root, "AgentRule", "harness", routerconfig.SupportedAgentHarnesses())
+	setDefinitionPropertyItemsEnum(root, "AgentRule", "request_classes", routerconfig.SupportedAgentRequestClasses())
 	setDefinitionPropertyEnum(root, "CanonicalRecipe", "strategy", []string{
 		string(routerconfig.RoutingStrategyPriority),
 		string(routerconfig.RoutingStrategyConfidence),
@@ -353,6 +357,7 @@ func setCoreEnums(root *jsonschema.Schema) {
 		routerconfig.RouterLearningScopeSession,
 	})
 	setDefinitionPropertyEnum(root, "RouterLearningStateStoreConfig", "backend", []string{"", "local", "redis"})
+	setDefinitionPropertyEnum(root, "RouterReplayConfig", "store_backend", append([]string{""}, routerconfig.RouterReplayStoreBackends()...))
 	for _, definition := range []string{
 		"DecisionAdaptationsConfig",
 		"DecisionLearningAdaptationConfig",

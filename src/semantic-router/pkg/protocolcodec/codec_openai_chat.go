@@ -53,6 +53,7 @@ type chatRequestWire struct {
 	ResponseFormat       *chatOutputWire            `json:"response_format,omitempty"`
 	ReasoningEffort      string                     `json:"reasoning_effort,omitempty"`
 	ReasoningBudget      *int64                     `json:"reasoning_budget_tokens,omitempty"`
+	ReasoningDisplay     string                     `json:"reasoning_display,omitempty"`
 	Stream               bool                       `json:"stream,omitempty"`
 	StreamOptions        *chatStreamOptionsWire     `json:"stream_options,omitempty"`
 	Metadata             map[string]json.RawMessage `json:"metadata,omitempty"`
@@ -202,6 +203,9 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 	if err := decodeWire(metadata.body, &wire, policy); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
+	dropped := dropNoOpRequestFields(map[string]*json.RawMessage{
+		"service_tier": &wire.ServiceTier, "modalities": &wire.Modalities, "safety_identifier": &wire.SafetyIdentifier,
+	})
 	if err := validateChatRequestWire(wire); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
@@ -219,19 +223,36 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
 	envelope := requestEnvelope(llmprotocol.OpenAIChatV1, body, request.Generation, policy)
+	switch {
+	case wire.MaxCompletionTokens != nil:
+		envelope.OutputLimitField = "max_completion_tokens"
+	case wire.MaxTokens != nil:
+		envelope.OutputLimitField = "max_tokens"
+	}
 	metadata.noteProviderSpecificFields(wire.Messages)
-	// Decoding drops client metadata and the text alias beside typed reasoning
-	// blocks, so the source bytes no longer describe the request and must not
-	// be replayed upstream.
-	if metadata.removed || chatMessagesDropReasoningAlias(wire.Messages) {
+	// Decoding drops client metadata, no-op values and the text alias beside
+	// typed reasoning blocks and replaces null tool schemas, so the source
+	// bytes no longer describe the request and must not be replayed upstream.
+	if metadata.removed || len(dropped) > 0 || chatMessagesDropReasoningAlias(wire.Messages) || chatToolsHaveNullSchema(wire.Tools) {
 		envelope.Request = nil
 	}
-	return request, envelope, metadata.diagnostics(policy), nil
+	diagnostics := metadata.diagnostics(policy)
+	appendNoOpFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, dropped)
+	return request, envelope, diagnostics, nil
 }
 
 func chatMessagesDropReasoningAlias(messages []chatMessageWire) bool {
 	for _, message := range messages {
 		if len(message.ReasoningDetails) > 0 && (message.Reasoning != nil || message.AlternateReasoning != nil) {
+			return true
+		}
+	}
+	return false
+}
+
+func chatToolsHaveNullSchema(tools []chatToolWire) bool {
+	for _, tool := range tools {
+		if len(tool.Function.Parameters) != 0 && !jsonFieldPresent(tool.Function.Parameters) {
 			return true
 		}
 	}
@@ -289,7 +310,7 @@ func decodeChatBaseRequest(wire chatRequestWire) llmprotocol.Request {
 		MetadataJSON: cloneWireMetadataJSON(wire.Metadata),
 		EndUserID:    wire.User, Store: wire.Store,
 		ParallelToolCalls: wire.ParallelToolCalls, CandidateCount: wire.CandidateCount,
-		ReasoningEffort: wire.ReasoningEffort, ReasoningBudgetTokens: wire.ReasoningBudget,
+		ReasoningEffort: wire.ReasoningEffort, ReasoningBudgetTokens: wire.ReasoningBudget, ReasoningDisplay: wire.ReasoningDisplay,
 		Sampling: llmprotocol.Sampling{
 			Temperature: wire.Temperature, TopP: wire.TopP, Seed: wire.Seed,
 			TopK: wire.TopK, MinP: wire.MinP, LogitBias: wire.LogitBias, RepetitionPenalty: wire.RepetitionPenalty,
@@ -319,7 +340,10 @@ func decodeChatMessages(messages []chatMessageWire, request *llmprotocol.Request
 		if err != nil {
 			return err
 		}
-		if message.Role == llmprotocol.RoleSystem || message.Role == llmprotocol.RoleDeveloper {
+		// System and developer messages before the conversation lead the
+		// request. A later one applies from where the client put it, so it
+		// stays in place, as it does for a Messages client.
+		if (message.Role == llmprotocol.RoleSystem || message.Role == llmprotocol.RoleDeveloper) && len(request.Messages) == 0 {
 			request.Instructions = append(request.Instructions, llmprotocol.InstructionBlock{
 				Role: message.Role, Content: message.Content, Name: message.Name,
 			})
@@ -343,8 +367,9 @@ func decodeChatTools(tools []chatToolWire, request *llmprotocol.Request) error {
 		if toolWire.Type != "function" || toolWire.Custom != nil || strings.TrimSpace(toolWire.Function.Name) == "" {
 			return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "only function and custom tools are supported", nil)
 		}
+		// Typed clients send null for a function without arguments.
 		schema := toolWire.Function.Parameters
-		if len(schema) == 0 {
+		if !jsonFieldPresent(schema) {
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
 		request.Tools = append(request.Tools, llmprotocol.Tool{
@@ -422,7 +447,7 @@ func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotoc
 	if _, err := validateChatMessageEnvelope(wire); err != nil {
 		return llmprotocol.Message{}, err
 	}
-	contents, err := decodeChatResponseMessageContent(wire.Content)
+	contents, err := decodeChatResponseMessageContent(wire.Content, policy)
 	if err != nil {
 		return llmprotocol.Message{}, err
 	}
@@ -480,7 +505,9 @@ func assembleChatMessage(
 	if reasoning == nil {
 		reasoning = wire.AlternateReasoning
 	}
-	if reasoning != nil && keepReasoningText {
+	// LM Studio sends "reasoning_content":"" with a message that carries no
+	// reasoning. That empty string is not reasoning, so it makes no part.
+	if reasoning != nil && *reasoning != "" && keepReasoningText {
 		message.Content = append(message.Content, llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: *reasoning, Reasoning: llmprotocol.ReasoningScopeText,
 		})
@@ -571,18 +598,24 @@ func decodeChatRequestMessageContent(
 	return contents, nil
 }
 
-func decodeChatResponseMessageContent(raw json.RawMessage) ([]llmprotocol.Content, error) {
-	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+const invalidChatResponseContentMessage = "Chat Completions response content must be a string, null, or Mistral thinking/text blocks"
+
+func decodeChatResponseMessageContent(raw json.RawMessage, policy llmprotocol.Policy) ([]llmprotocol.Content, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if json.Unmarshal(trimmed, &text) == nil {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
+	}
+	if hasJSONArrayEnvelope(trimmed) {
+		return decodeChatMistralResponseContent(trimmed, policy)
 	}
 	return nil, llmprotocol.NewError(
 		llmprotocol.ErrorUpstreamUnavailable,
 		"invalid_response_content",
-		"Chat Completions response content must be a string or null",
+		invalidChatResponseContentMessage,
 		nil,
 	)
 }
@@ -805,7 +838,7 @@ func decodeChatToolChoice(raw json.RawMessage, policy llmprotocol.Policy) (llmpr
 		return llmprotocol.ToolChoice{}, llmprotocol.NewError(
 			llmprotocol.ErrorUnsupportedFeature,
 			"unsupported_tool_choice",
-			"Chat Completions tool choice cannot be represented by the neutral protocol",
+			"the Router does not support the allowed_tools tool choice",
 			nil,
 		)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 )
 
 // responseGuardHoldLimit bounds the upstream bytes of a streamed answer the
@@ -31,26 +32,36 @@ const (
 var errResponseGuardHoldLimit = errors.New("streamed answer exceeds the response guard's hold limit")
 
 // responseGuardHold is a streamed answer the Router holds until the selected
-// decision's response_guard has read all of it: the client frames the stream
-// would have sent so far and the upstream bytes it read.
+// decision's response_guard has read all of it, or until the structured
+// output pass knows whether the answer is the turn's: the client frames the
+// stream would have sent so far and the upstream bytes it read.
 type responseGuardHold struct {
 	frames []byte
 	read   int
 	// outcome is what became of the answer once the hold ended: the guard's
 	// outcome, responseGuardOverLimit or responseGuardIncomplete.
 	outcome string
+	// guarded reports that the guard asked for the hold; only then does the
+	// hold record guard outcomes.
+	guarded bool
+	// diagnostics counts the request's diagnostics when the answer began.
+	diagnostics int
 }
 
-// holdStreamForResponseGuard asks the gateway to buffer a streamed answer
-// whose response_guard can refuse or rewrite it, so that no byte reaches the
-// client before the guard has read the whole answer. A gateway that streams
-// the body anyway still sends the client nothing early: the Router holds every
-// part itself.
-func holdStreamForResponseGuard(ctx *RequestContext, response *ext_proc.ProcessingResponse) {
-	if ctx == nil || !ctx.IsStreamingResponse || !requestResponseGuard(ctx).Enforces() {
+// holdStreamedAnswer asks the gateway to buffer a streamed answer whose
+// response_guard can refuse or rewrite it, or whose structured output pass
+// can replace it, so that no byte reaches the client before the Router has
+// read the whole answer. A gateway that streams the body anyway still sends
+// the client nothing early: the Router holds every part itself.
+func holdStreamedAnswer(ctx *RequestContext, response *ext_proc.ProcessingResponse) {
+	if ctx == nil || !ctx.IsStreamingResponse {
 		return
 	}
-	ctx.ResponseGuardHold = &responseGuardHold{}
+	guarded := requestResponseGuard(ctx).Enforces()
+	if !guarded && ctx.structuredOutputPass == nil {
+		return
+	}
+	ctx.ResponseGuardHold = &responseGuardHold{guarded: guarded, diagnostics: len(ctx.ProtocolDiagnostics)}
 	response.ModeOverride = &http_ext.ProcessingMode{ResponseBodyMode: http_ext.ProcessingMode_BUFFERED}
 }
 
@@ -69,13 +80,24 @@ func (r *OpenAIRouter) handleHeldStreamBody(body []byte, endOfStream bool, ctx *
 	if len(body) > responseGuardHoldLimit-hold.read {
 		r.completeSemanticStream(ctx, errResponseGuardHoldLimit)
 		ctx.ResponsePath = headers.ResponsePathBlocked
-		return r.endUnreadStream(ctx, responseGuardOverLimit, llmprotocol.NewError(llmprotocol.ErrorPermission,
-			"response_guard_hold_limit", "Response blocked: the answer is larger than the response guard can check", nil), "request_rejected")
+		message := "Response blocked: the answer is larger than the response guard can check"
+		if !hold.guarded {
+			message = "Response blocked: the answer is larger than the Router can hold"
+		}
+		return r.endUnreadStream(ctx, responseGuardOverLimit, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest,
+			"response_guard_hold_limit", message, nil), "request_rejected")
 	}
 	hold.read += len(body)
 	buffers := semanticStreamBuffers{}
 	body, endOfStream = r.bridgeBufferedBody(&buffers, body, endOfStream, ctx)
 	buffers.push(body, ctx)
+	if endOfStream && buffers.unread(ctx) {
+		r.recordUnreadStream(ctx, responseGuardIncomplete)
+		return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid response")
+	}
+	// A held stream is still the model's answer arriving: it records TTFT here
+	// too, before the release decides what the client sees.
+	recordStreamingTTFT(ctx)
 	if endOfStream {
 		buffers.finalize(ctx)
 	}
@@ -84,9 +106,24 @@ func (r *OpenAIRouter) handleHeldStreamBody(body []byte, endOfStream bool, ctx *
 		return heldStreamPart(nil)
 	}
 	clean := buffers.streamErr == nil && !ctx.StreamingAborted
-	semanticResponse := r.completeSemanticStream(ctx, buffers.streamErr)
+	var passErr error
+	semanticResponse := r.completeSemanticStreamWith(ctx, buffers.streamErr, func(first *llmprotocol.Response) *llmprotocol.Response {
+		second, err := r.structuredOutputAnswer(ctx, first, hold.diagnostics)
+		if second == nil {
+			passErr = err
+			return first
+		}
+		return second
+	})
 	if semanticResponse == nil || ctx.StreamingAborted {
 		return r.endUnreadStream(ctx, responseGuardIncomplete, heldStreamFailure(ctx, buffers.streamErr), heldStreamFailureReason(ctx, clean))
+	}
+	if passErr == nil && ctx.structuredOutputPass != nil && ctx.structuredOutputPass.answered {
+		hold.frames, passErr = r.encodeClientStream(ctx, *semanticResponse)
+	}
+	if passErr != nil {
+		_, protocolError, reason := r.structuredOutputRefusal(ctx, passErr)
+		return r.refuseHeldStream(ctx, protocolError, reason)
 	}
 	return r.releaseHeldStream(ctx, semanticResponse)
 }
@@ -107,8 +144,11 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	r.updateKVAddressRegistry(ctx)
 	plan := r.prepareResponsePolicy(ctx, semanticResponse, answer)
 	hold.outcome = ctx.ResponseGuard.outcome()
-	metrics.RecordResponseGuardBuffered(requestDecisionStateKey(ctx), hold.outcome)
+	if hold.guarded {
+		metrics.RecordResponseGuardBuffered(requestDecisionStateKey(ctx), hold.outcome)
+	}
 	if plan.blocked != nil {
+		r.finishNativeFallbackResponse(ctx, "policy_blocked")
 		plan.commit()
 		return r.refuseHeldStream(ctx, plan.refusal, "request_rejected")
 	}
@@ -117,11 +157,15 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	if !bytes.Equal(plan.finalBody, answer) {
 		if noted := r.encodeNotedStream(ctx); noted != nil {
 			frames, delivered = noted, plan.finalBody
+		} else {
+			// The warning travels in the headers with the original frames.
+			ctx.ResponseGuard.bodyNoteCodes = nil
 		}
 	}
 	if delivered != nil {
 		r.updateResponseCache(ctx, delivered)
 	}
+	r.finishNativeFallbackResponse(ctx, "")
 	plan.commit()
 	response := heldStreamPart(frames)
 	if options := plan.headerOptions(); len(options) > 0 {
@@ -170,6 +214,9 @@ func (r *OpenAIRouter) recordHeldStreamOverMessageLimit(ctx *RequestContext, err
 
 func (r *OpenAIRouter) recordUnreadStream(ctx *RequestContext, outcome string) {
 	ctx.ResponseGuardHold.outcome = outcome
+	if !ctx.ResponseGuardHold.guarded {
+		return
+	}
 	metrics.RecordResponseGuardBuffered(requestDecisionStateKey(ctx), outcome)
 	traceResponseGuard(ctx, outcome)
 	r.recordRouterReplayUnreadAnswer(ctx, outcome)
@@ -201,10 +248,12 @@ func (r *OpenAIRouter) refuseHeldStream(ctx *RequestContext, protocolError *llmp
 	return response
 }
 
-// responseGuardRefusal is the error a streaming client receives for an answer
-// rule blocked: the message a buffered answer's 403 carries.
+// responseGuardRefusal is the error a client receives for an answer a rule
+// blocked when it did not stream: the invalid request a blocking
+// fast_response gives, not a permission error, which Claude Code reads as a
+// failed login and retries.
 func responseGuardRefusal(rule *responseGuardRuleRun) *llmprotocol.ProtocolError {
-	return llmprotocol.NewError(llmprotocol.ErrorPermission, "response_blocked", responseGuardBlockMessage(rule), nil)
+	return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "response_blocked", responseGuardBlockMessage(rule), nil)
 }
 
 // streamedFallbackRefusal answers a streaming client whose fallback answer
@@ -216,13 +265,26 @@ func (r *OpenAIRouter) streamedFallbackRefusal(ctx *RequestContext, refusal *llm
 
 // encodeStreamRefusal renders protocolError as a stream of the client's
 // protocol that fails at once: a Chat error chunk, a Responses response.failed
-// event or a Messages error event. It is empty when the refusal cannot be
-// encoded, so the answer stays refused.
+// event or a Messages error event. A block instead ends the stream as a
+// finished answer whose text is its message: agent harnesses re-send a
+// request whose stream fails, and Claude Code merges the next prompt into a
+// turn that has no answer, so a block would refuse that prompt too. The
+// answer reports the usage of the model call it replaces, which was made and
+// paid for and which harnesses count in their cost and context, and it is
+// stored as the turn's Responses object in place of the refused one. It is
+// empty when the refusal cannot be encoded, so the answer stays refused.
 func (r *OpenAIRouter) encodeStreamRefusal(ctx *RequestContext, protocolError *llmprotocol.ProtocolError) []byte {
-	body, err := r.encodeClientStream(ctx, llmprotocol.Response{
+	response := llmprotocol.Response{
 		Generation: 1, ID: heldStreamResponseID(ctx), CreatedAt: time.Now().UTC(),
 		Model: ctx.RequestModel, StopReason: llmprotocol.StopError, Error: protocolError,
-	})
+	}
+	if ctx.ResponsePath == headers.ResponsePathBlocked {
+		response = *syntheticTextResponse(ctx, protocolError.Message)
+		if answered := ctx.SemanticResponse; answered != nil && answered.Usage.State == llmprotocol.UsageAvailable {
+			response.Usage = answered.Usage
+		}
+	}
+	body, err := r.encodeClientStream(ctx, response)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "response_guard_refusal_encode_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -231,13 +293,18 @@ func (r *OpenAIRouter) encodeStreamRefusal(ctx *RequestContext, protocolError *l
 		})
 		return nil
 	}
+	if ctx.ResponsePath == headers.ResponsePathBlocked {
+		// A Responses client with store on continues from the block's answer,
+		// also when a fallback answer was blocked and recorded as a 400.
+		r.persistResponse(ctx, &response, false)
+	}
 	return body
 }
 
 // encodeClientStream renders a whole neutral response as a stream of the
 // client's protocol.
 func (r *OpenAIRouter) encodeClientStream(ctx *RequestContext, response llmprotocol.Response) ([]byte, error) {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -245,9 +312,13 @@ func (r *OpenAIRouter) encodeClientStream(ctx *RequestContext, response llmproto
 	if format == "" {
 		format = llmprotocol.OpenAIChatV1
 	}
+	if format == llmprotocol.AnthropicMessagesV1 {
+		source, _ := responseWireFormats(ctx)
+		response = protocolcodec.AnthropicReplyIdentifiers(source, response)
+	}
 	body, diagnostics, err := engine.EncodeResponseStream(format, response, llmprotocol.StreamContext{
 		Context: ctx.TraceContext, Source: format, Target: format,
-		Options: clientStreamOptions(ctx), PreviousResponseID: responseObjectPreviousID(ctx),
+		Options: clientStreamOptions(ctx), ResponseRender: responseObjectRender(ctx),
 	})
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
 	return body, err

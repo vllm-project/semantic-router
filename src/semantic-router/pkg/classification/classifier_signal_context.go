@@ -20,6 +20,7 @@ func (c *Classifier) signalReadiness() map[string]bool {
 		config.SignalTypeConversation:  len(c.Config.ConversationRules) > 0,
 		config.SignalTypeMetadata:      len(c.Config.MetadataRules) > 0,
 		config.SignalTypeInputModality: len(c.Config.InputModalityRules) > 0,
+		config.SignalTypeAgent:         len(c.Config.AgentRules) > 0,
 		config.SignalTypeSystemOne:     len(c.Config.SystemOneRules) > 0,
 	}
 	for _, rule := range c.applicationRules {
@@ -181,6 +182,9 @@ func (c *Classifier) evaluateBaseSignals(input SignalEvaluationInput, signalScop
 	asks := func(signalType string) []string { return c.signalQuestionDeployments(signalType, usedSignals) }
 	runSignalDispatchers(stage, dispatchers, usedSignals, ready, bundle, asks, &wg)
 
+	// Image evidence is CPU-only and independent of the model bundle. Start
+	// other signals first, and finish collecting evidence before projections.
+	c.recordImageFeatureEvidence(stage, input.RequestFacts.CurrentUserImages, results, &mu)
 	wg.Wait()
 	request := textForSignal(systemOneQuestionText)
 	for _, evidence := range results.PIIEvidence {

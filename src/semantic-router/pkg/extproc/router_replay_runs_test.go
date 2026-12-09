@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -115,10 +116,10 @@ func TestReplayRunReturnsTheAgentTree(t *testing.T) {
 	require.Len(t, run.Calls[0].Hops, 1)
 	require.Equal(t, ids["hop-1"], run.Calls[0].Hops[0].RecordID)
 	require.Equal(t, []string{"keyword:build"}, run.Calls[0].Signals)
-	require.Equal(t, []string{routerreplay.RunMarkerFailure}, run.Calls[2].Markers)
+	require.Equal(t, []string{routerreplay.RunMarkerSubagentStart, routerreplay.RunMarkerFailure}, run.Calls[2].Markers)
 	last := run.Calls[3]
 	require.Equal(t, "small", last.PreviousModel)
-	require.Equal(t, []string{routerreplay.RunMarkerSwitch, routerreplay.RunMarkerToolFailure}, last.Markers)
+	require.Equal(t, []string{routerreplay.RunMarkerSwitch, routerreplay.RunMarkerToolLoop, routerreplay.RunMarkerToolFailure}, last.Markers)
 	require.Equal(t, "complexity rose", last.Reason)
 	require.True(t, last.FinalAnswer)
 	require.Len(t, last.Outcomes, 1)
@@ -127,10 +128,12 @@ func TestReplayRunReturnsTheAgentTree(t *testing.T) {
 		Status: routerreplay.RunStatusAnswered, FinalAnswerRecordID: ids["main-2"], ToolResults: 1, ToolFailures: 1,
 		Reported: []routerreplay.RunOutcomeAt{{RecordID: ids["main-2"], Outcome: last.Outcomes[0]}},
 	}, summary.Outcome)
-	require.Equal(t, map[string]int{"failure": 1, "switch": 1, "tool_failure": 1}, summary.Events)
+	require.Equal(t, map[string]int{"failure": 1, "subagent_start": 2, "switch": 1, "tool_failure": 1, "tool_loop": 1}, summary.Events)
 	require.Len(t, summary.Cost.ByCurrency, 1)
 	require.InDelta(t, 0.013, summary.Cost.ByCurrency[0].Total, 1e-9)
-	require.Equal(t, []routerreplay.AggregateValue{{Name: "small", Value: 4}, {Name: "large", Value: 1}}, summary.Models)
+	// The Looper call counts its hop, which answered it, and the failed call
+	// counts no model.
+	require.Equal(t, []routerreplay.AggregateValue{{Name: "small", Value: 2}, {Name: "large", Value: 1}}, summary.Models)
 
 	var missing map[string]interface{}
 	require.Equal(t, 404, replayAPIJSON(t, router, "/api/v1/observability/replays/run?session_id=nobody", &missing))
@@ -161,7 +164,7 @@ func TestReplayRunsListsOneSummaryPerSession(t *testing.T) {
 func TestReplayRunRedactsWhatItsRecordsWould(t *testing.T) {
 	router, ids := newReplayRunRouter(t)
 	for _, path := range []string{"/api/v1/observability/replays/run?session_id=run-1", "/api/v1/observability/replays/runs"} {
-		response := router.handleRouterReplayAPI("GET", path).GetImmediateResponse()
+		response := router.handleRouterReplayAPI(context.Background(), "GET", path).GetImmediateResponse()
 		redacted, changed, err := redaction.RedactResponseBody(response.Body)
 		require.NoError(t, err)
 		require.True(t, changed, path)
@@ -173,7 +176,7 @@ func TestReplayRunRedactsWhatItsRecordsWould(t *testing.T) {
 		require.Contains(t, body, `"parent":"subagent 1"`, path)
 	}
 	var record map[string]interface{}
-	response := router.handleRouterReplayAPI("GET", "/api/v1/observability/replays/"+ids["sub-2"]).GetImmediateResponse()
+	response := router.handleRouterReplayAPI(context.Background(), "GET", "/api/v1/observability/replays/"+ids["sub-2"]).GetImmediateResponse()
 	require.NotNil(t, response)
 	redacted, _, err := redaction.RedactResponseBody(response.Body)
 	require.NoError(t, err)
@@ -181,5 +184,66 @@ func TestReplayRunRedactsWhatItsRecordsWould(t *testing.T) {
 	if agent, ok := record["agent"].(map[string]interface{}); ok {
 		require.Empty(t, agent["id"])
 		require.Empty(t, agent["parent_id"])
+	}
+}
+
+// newNamedRunRouter holds a Claude Code run whose title request came before
+// its first turn and that the user renamed later, and the lone thread Codex
+// starts for a title.
+func newNamedRunRouter(t *testing.T) *OpenAIRouter {
+	t.Helper()
+	recorder := routerreplay.NewRecorder(store.NewMemoryStore(20, 0))
+	recorder.SetCapturePolicy(true, true, 0)
+	router := &OpenAIRouter{ReplayStoreShared: true, ReplayRecorder: recorder}
+	start := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
+	claude := &store.AgentIdentity{Harness: store.HarnessClaudeCode}
+	for _, record := range []routerreplay.RoutingRecord{
+		{
+			ID: "title", SessionID: "cc-run", Timestamp: start, RequestKind: store.RequestKindSessionTitle, Agent: claude,
+			Prompt: "<session>\nfix average\n</session>", SessionName: "Average helper", SelectedModel: "small",
+			LifecycleState: routerreplay.LifecycleCompleted,
+		},
+		{
+			ID: "turn-1", SessionID: "cc-run", Timestamp: start.Add(50 * time.Millisecond), Agent: claude,
+			Prompt: "fix average", SelectedModel: "large", LifecycleState: routerreplay.LifecycleCompleted,
+		},
+		{
+			ID: "turn-2", SessionID: "cc-run", Timestamp: start.Add(time.Minute), Agent: claude,
+			SessionName: "Renamed by the user", SelectedModel: "large", LifecycleState: routerreplay.LifecycleCompleted,
+		},
+		{
+			ID: "codex-title", SessionID: "title-thread", Timestamp: start.Add(2 * time.Minute), RequestKind: store.RequestKindSessionTitle,
+			Agent: &store.AgentIdentity{Harness: store.HarnessCodex}, SelectedModel: "large", LifecycleState: routerreplay.LifecycleCompleted,
+		},
+	} {
+		_, err := router.ReplayRecorder.AddRecord(record)
+		require.NoError(t, err)
+	}
+	return router
+}
+
+// A run takes the name its harness last gave the session and keeps the
+// first turn's prompt as the task; the title request is not the task, and a
+// session that only asked for a title is no agent run.
+func TestReplayRunTakesTheSessionName(t *testing.T) {
+	router := newNamedRunRouter(t)
+	var run routerreplay.RunResponse
+	require.Equal(t, 200, replayAPIJSON(t, router, "/api/v1/observability/replays/run?session_id=cc-run", &run))
+	require.Equal(t, "Renamed by the user", run.Run.Name)
+	require.Equal(t, "fix average", run.Run.Prompt)
+	require.Empty(t, run.Calls[1].Markers, "a side request's model is not the one the agent switched from")
+
+	var runs routerreplay.RunListResponse
+	require.Equal(t, 200, replayAPIJSON(t, router, "/api/v1/observability/replays/runs", &runs))
+	require.Equal(t, 1, runs.Total)
+	require.Equal(t, "cc-run", runs.Data[0].SessionID)
+	require.Equal(t, "Renamed by the user", runs.Data[0].Name)
+	require.Equal(t, "fix average", runs.Data[0].Prompt)
+
+	for _, path := range []string{"/api/v1/observability/replays/run?session_id=cc-run", "/api/v1/observability/replays/runs"} {
+		response := router.handleRouterReplayAPI(context.Background(), "GET", path).GetImmediateResponse()
+		redacted, _, err := redaction.RedactResponseBody(response.Body)
+		require.NoError(t, err)
+		require.NotContains(t, string(redacted), "Renamed by the user", path)
 	}
 }

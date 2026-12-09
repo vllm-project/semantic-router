@@ -283,12 +283,14 @@ func stubReloadSeams(t *testing.T) func() {
 	t.Helper()
 
 	originalParse := parseReloadConfig
+	originalParseBytes := parseReloadConfigBytes
 	originalEnsure := ensureReloadConfigModels
 	originalBuild := buildReloadRouter
 	originalReplace := replaceReloadConfig
 
 	return func() {
 		parseReloadConfig = originalParse
+		parseReloadConfigBytes = originalParseBytes
 		ensureReloadConfigModels = originalEnsure
 		buildReloadRouter = originalBuild
 		replaceReloadConfig = originalReplace

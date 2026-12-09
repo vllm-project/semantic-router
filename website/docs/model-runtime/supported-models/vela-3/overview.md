@@ -1,16 +1,17 @@
 ---
 title: Vela 3.0
 sidebar_label: Vela 3.0
-description: The Router's own decision models, trained for every built-in question, with spans; vela3-fast is the default.
+description: The Router's own decision models, trained for the built-in questions with spans, and vela3-fast-vision for questions about images; vela3-fast is the default.
 ---
 
 # Vela 3.0
 
-Vela 3.0 is the Router's own family of decision models. Every size answers the
-built-in routing questions on trained adapters and returns spans for PII and
-hallucination checks. **vela3-fast** is the default decision model and runs on
-a CPU; the larger sizes run a Decision 3.0 package with gated adapters on a
-GPU.
+Vela 3.0 is the Router's own family of decision models. Every size but
+vela3-fast-vision answers the built-in routing questions on trained adapters
+and returns spans for PII and hallucination checks. **vela3-fast** is the
+default decision model and runs on a CPU; the larger sizes run a Decision 3.0
+package with gated adapters on a GPU. **vela3-fast-vision** answers choice and
+noul questions about a state and up to three images, on a CPU.
 
 ```yaml title="The default, which you can leave out"
 global:
@@ -25,11 +26,15 @@ global:
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
+| [vela3-fast-vision](./vela3-fast-vision) | 0.255B | choice, noul | — | text, image | 6 GiB |
 | [vela3-fast](./vela3-fast) | 1.52B | choice, noul, span | router | text | 12 GiB |
+| [vela3.1-fast](./vela3-1-fast) | 1.93B | choice, noul, span | router | text | 15 GiB |
 | [vela3-lite](./vela3-lite) | 0.903B | choice, noul, score, span | router | text, image, video | 4 GiB |
 | [vela3-mini](./vela3-mini) | 4.79B | choice, noul, score, span | router | text, image, video | 16 GiB |
 | [vela3-flash](./vela3-flash) | 8.83B | choice, noul, score, span | router | text, image, video | 32 GiB |
 | [vela3-turbo](./vela3-turbo) | 27.6B | choice, noul, score, span | router | text, image, video | 72 GiB |
+| [vela3.1-pico-150m](./vela3-1-pico-150m) | 0.153B | choice, noul, span | router | text | 2 GiB |
+| [vela3.1-pico-380m](./vela3-1-pico-380m) | 0.381B | choice, noul, span | router | text | 3 GiB |
 
 <!-- END GENERATED MODEL TABLE -->
 
@@ -57,6 +62,73 @@ deployment loads 1.5B parameters.
 
 [Choose a model](../../get-started/choose-a-model.md#built-in-signals) has its
 measured accuracy on the built-in signals and its calibrated thresholds.
+
+## vela3-fast-vision
+
+`vllm-sr/vela3-fast-vision` reads images: a SigLIP vision encoder in front of
+an UltraBERT text encoder (UltraVBERT), 0.25B parameters with its decision
+head. It answers `choice` and `noul` questions of your own about a state and
+the images in front of it.
+
+- **At most three images a request.** The request's `images` and the images
+  its state places (`assets`) count together; a fourth fails the request with
+  400 `invalid_request`, reason `image_count` ("more than 3 images"). Every
+  question reads them in front of the state. An image in a question's
+  instructions or options fails that question with
+  `question_images_unsupported`.
+- **Images:** PNG, JPEG or WebP, each of at most 16 MiB and 16,000,000 pixels.
+  Each is resized to a 1,024-pixel longest edge and read as 512-pixel tiles
+  plus one 512-pixel view of the whole image. It reads no videos.
+- **Nothing is truncated.** A question, with the images and the state it
+  reads, takes at most 32,768 tokens; a longer one fails with reason
+  `question_tokens`.
+- **It answers no `score`, `span`, `box` or `track` questions**, has no
+  adapters or presets, and has no calibrated thresholds.
+- **Precision and memory:** FP32 on every device; give the Router 6 GiB.
+- **It needs PyTorch 2.12 or newer**, for the Lanczos resize its image
+  preprocessing uses. Each start checks its 1 GB backbone against the pinned
+  hash.
+- Its image preprocessing matches the package's bit for bit, and its answers
+  match the package's own classes on a CPU
+  ([preprocessing](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3v-preprocessing.md)
+  and [parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3v-parity.md)
+  records).
+
+To ask it about the images in a routed request, give it a deployment and bind
+a rule that reads them to it; the default decision model keeps the built-in
+questions. Give the rule a `timeout_ms`: without one the Router waits 1 s, less
+than the model takes to read an image on a CPU.
+
+```yaml title="config.yaml"
+recipes:
+  - name: default
+    signals:
+      systemone:
+        - name: chart_request
+          deployment: vision
+          timeout_ms: 30000
+          question:
+            type: noul
+            instructions: Does the attached image show a chart or a table to read?
+          input:
+            image: true
+global:
+  model_catalog:
+    deployments:
+      vision:
+        provider: model_runtime
+        artifact: vllm-sr/vela3-fast-vision
+        device: cpu
+```
+
+The rule reads every image of the conversation, and this deployment gets the
+newest three: its card's `limits.max_images`. An older image is unread input, as
+an image no decision model decodes is: a `coverage: full` rule resolves it as
+`on_unscanned` says, and any other rule reads the newest three.
+
+A rule with `input.video` or a `score` or `span` question fails to load on
+this deployment (`input_modality_unsupported`, `question_type_unsupported`,
+`span_required`).
 
 ## The larger sizes
 

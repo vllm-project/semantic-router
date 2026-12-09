@@ -27,54 +27,39 @@ type responsesResponseWire struct {
 	IncompleteDetails *struct {
 		Reason string `json:"reason"`
 	} `json:"incomplete_details"`
-	PreviousResponseID   string            `json:"previous_response_id,omitempty"`
-	Conversation         json.RawMessage   `json:"conversation,omitempty"`
-	ConversationID       string            `json:"conversation_id,omitempty"`
-	Metadata             map[string]string `json:"metadata"`
-	AccessPrograms       json.RawMessage   `json:"access_programs,omitempty"`
-	Background           json.RawMessage   `json:"background,omitempty"`
-	Billing              json.RawMessage   `json:"billing,omitempty"`
-	CompletedAt          json.RawMessage   `json:"completed_at,omitempty"`
-	FrequencyPenalty     json.RawMessage   `json:"frequency_penalty,omitempty"`
-	Instructions         json.RawMessage   `json:"instructions"`
-	MaxOutputTokens      json.RawMessage   `json:"max_output_tokens,omitempty"`
-	MaxToolCalls         json.RawMessage   `json:"max_tool_calls,omitempty"`
-	Moderation           json.RawMessage   `json:"moderation,omitempty"`
-	OutputText           json.RawMessage   `json:"output_text,omitempty"`
-	ParallelToolCalls    json.RawMessage   `json:"parallel_tool_calls"`
-	PresencePenalty      json.RawMessage   `json:"presence_penalty,omitempty"`
-	Prompt               json.RawMessage   `json:"prompt,omitempty"`
-	PromptCacheKey       json.RawMessage   `json:"prompt_cache_key,omitempty"`
-	PromptCacheOptions   json.RawMessage   `json:"prompt_cache_options,omitempty"`
-	PromptCacheRetention json.RawMessage   `json:"prompt_cache_retention,omitempty"`
-	Reasoning            json.RawMessage   `json:"reasoning,omitempty"`
-	SafetyIdentifier     json.RawMessage   `json:"safety_identifier,omitempty"`
-	ServiceTier          json.RawMessage   `json:"service_tier,omitempty"`
-	Store                json.RawMessage   `json:"store,omitempty"`
-	Temperature          json.RawMessage   `json:"temperature"`
-	Text                 json.RawMessage   `json:"text,omitempty"`
-	ToolChoice           json.RawMessage   `json:"tool_choice"`
-	ToolUsage            json.RawMessage   `json:"tool_usage,omitempty"`
-	Tools                json.RawMessage   `json:"tools"`
-	TopLogprobs          json.RawMessage   `json:"top_logprobs,omitempty"`
-	TopP                 json.RawMessage   `json:"top_p"`
-	Truncation           json.RawMessage   `json:"truncation,omitempty"`
-	User                 json.RawMessage   `json:"user,omitempty"`
-}
-
-func newResponsesResponseWire(id, model, status string, createdAt int64, previousResponseID string) responsesResponseWire {
-	return responsesResponseWire{
-		ID: id, Object: "response", CreatedAt: float64(createdAt), Model: model, Status: status,
-		Output:             json.RawMessage(`[]`),
-		Metadata:           map[string]string{},
-		Instructions:       json.RawMessage(`null`),
-		ParallelToolCalls:  json.RawMessage(`true`),
-		Temperature:        json.RawMessage(`null`),
-		ToolChoice:         json.RawMessage(`"auto"`),
-		Tools:              json.RawMessage(`[]`),
-		TopP:               json.RawMessage(`null`),
-		PreviousResponseID: previousResponseID,
-	}
+	PreviousResponseID   string                     `json:"previous_response_id,omitempty"`
+	Conversation         json.RawMessage            `json:"conversation,omitempty"`
+	ConversationID       string                     `json:"conversation_id,omitempty"`
+	Metadata             map[string]json.RawMessage `json:"metadata"`
+	AccessPrograms       json.RawMessage            `json:"access_programs,omitempty"`
+	Background           json.RawMessage            `json:"background,omitempty"`
+	Billing              json.RawMessage            `json:"billing,omitempty"`
+	CompletedAt          json.RawMessage            `json:"completed_at,omitempty"`
+	FrequencyPenalty     json.RawMessage            `json:"frequency_penalty,omitempty"`
+	Instructions         json.RawMessage            `json:"instructions"`
+	MaxOutputTokens      json.RawMessage            `json:"max_output_tokens,omitempty"`
+	MaxToolCalls         json.RawMessage            `json:"max_tool_calls,omitempty"`
+	Moderation           json.RawMessage            `json:"moderation,omitempty"`
+	OutputText           json.RawMessage            `json:"output_text,omitempty"`
+	ParallelToolCalls    json.RawMessage            `json:"parallel_tool_calls"`
+	PresencePenalty      json.RawMessage            `json:"presence_penalty,omitempty"`
+	Prompt               json.RawMessage            `json:"prompt,omitempty"`
+	PromptCacheKey       json.RawMessage            `json:"prompt_cache_key,omitempty"`
+	PromptCacheOptions   json.RawMessage            `json:"prompt_cache_options,omitempty"`
+	PromptCacheRetention json.RawMessage            `json:"prompt_cache_retention,omitempty"`
+	Reasoning            json.RawMessage            `json:"reasoning,omitempty"`
+	SafetyIdentifier     json.RawMessage            `json:"safety_identifier,omitempty"`
+	ServiceTier          json.RawMessage            `json:"service_tier,omitempty"`
+	Store                json.RawMessage            `json:"store,omitempty"`
+	Temperature          json.RawMessage            `json:"temperature"`
+	Text                 json.RawMessage            `json:"text,omitempty"`
+	ToolChoice           json.RawMessage            `json:"tool_choice"`
+	ToolUsage            json.RawMessage            `json:"tool_usage,omitempty"`
+	Tools                json.RawMessage            `json:"tools"`
+	TopLogprobs          json.RawMessage            `json:"top_logprobs,omitempty"`
+	TopP                 json.RawMessage            `json:"top_p"`
+	Truncation           json.RawMessage            `json:"truncation,omitempty"`
+	User                 json.RawMessage            `json:"user,omitempty"`
 }
 
 type responsesUsageWire struct {
@@ -84,6 +69,8 @@ type responsesUsageWire struct {
 	ComputeUnits        json.RawMessage              `json:"compute_units,omitempty"`
 	InputTokensDetails  *responsesInputUsageDetails  `json:"input_tokens_details"`
 	OutputTokensDetails *responsesOutputUsageDetails `json:"output_tokens_details"`
+	// A gateway that bills per call reports its charge for the call.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type responsesInputUsageDetails struct {
@@ -107,19 +94,38 @@ type responsesErrorWire struct {
 	Message string `json:"message"`
 }
 
+// The error codes a Responses failure names.
+const (
+	responsesRateLimitExceeded = "rate_limit_exceeded"
+	responsesInvalidPrompt     = "invalid_prompt"
+	responsesServerError       = "server_error"
+)
+
 func responsesErrorCode(protocolError *llmprotocol.ProtocolError) string {
 	if protocolError.Code != "" {
 		return protocolError.Code
 	}
 	switch protocolError.Category {
 	case llmprotocol.ErrorRateLimited:
-		return "rate_limit_exceeded"
+		return responsesRateLimitExceeded
 	case llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorNotFound,
 		llmprotocol.ErrorConflict, llmprotocol.ErrorUnsupportedFeature:
-		return "invalid_prompt"
+		return responsesInvalidPrompt
 	default:
-		return "server_error"
+		return responsesServerError
 	}
+}
+
+// DocumentedProviderErrorCode reports whether code is an error code a
+// provider documents, an Anthropic error type or a Responses error code,
+// rather than text a provider chose.
+func DocumentedProviderErrorCode(code string) bool {
+	switch code {
+	case responsesRateLimitExceeded, responsesInvalidPrompt, responsesServerError:
+		return true
+	}
+	_, ok := anthropicErrorTypes[code]
+	return ok
 }
 
 func (OpenAIResponsesCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (llmprotocol.Response, llmprotocol.Envelope, llmprotocol.Diagnostics, error) {
@@ -193,13 +199,12 @@ func decodeResponsesResponseResource(
 	policy llmprotocol.Policy,
 	diagnostics *llmprotocol.Diagnostics,
 ) (llmprotocol.Response, error) {
-	response := llmprotocol.Response{Generation: 1, ID: wire.ID, Model: wire.Model, Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable}}
-	if wire.CreatedAt > 0 {
-		seconds, fraction := math.Modf(wire.CreatedAt)
-		response.CreatedAt = time.Unix(int64(seconds), int64(math.Round(fraction*float64(time.Second)))).UTC()
+	response := llmprotocol.Response{
+		Generation: 1, ID: wire.ID, Model: wire.Model, CreatedAt: responsesCreatedTime(wire.CreatedAt),
+		Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
 	}
 	if wire.Error != nil {
-		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Code), Code: wire.Error.Code, Message: wire.Error.Message}
+		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Code), Code: wire.Error.Code, Message: wire.Error.Message, ProviderFramed: true}
 		response.StopReason = llmprotocol.StopError
 	}
 	output, err := decodeResponsesOutput(wire.Output, policy, diagnostics)
@@ -283,6 +288,11 @@ func decodeResponsesOutput(
 		decoded, err := decodeResponsesOutputItem(item, index, policy, diagnostics)
 		if err != nil {
 			return nil, err
+		}
+		// A reasoning item with no summary, text or ciphertext carries nothing,
+		// so it is left out as the stream path does.
+		if item.Type == "reasoning" && len(decoded.Content) == 0 {
+			continue
 		}
 		output = append(output, decoded)
 	}
@@ -426,6 +436,7 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 			return llmprotocol.Usage{}, err
 		}
 	}
+	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
 }
 
@@ -470,7 +481,7 @@ func encodeResponsesErrorResource(response llmprotocol.Response, envelope llmpro
 		response.Model,
 		"failed",
 		responsesCreatedAt(response.CreatedAt),
-		envelope.ResponseRender.PreviousResponseID,
+		envelope.ResponseRender,
 	)
 	wire.Error = &responsesErrorWire{Code: responsesErrorCode(response.Error), Message: response.Error.Message}
 	if response.Usage.State == llmprotocol.UsageAvailable {
@@ -485,7 +496,7 @@ func encodeResponsesSuccessResource(response llmprotocol.Response, envelope llmp
 		response.Model,
 		"completed",
 		responsesCreatedAt(response.CreatedAt),
-		envelope.ResponseRender.PreviousResponseID,
+		envelope.ResponseRender,
 	)
 	items := make([]responsesItemWire, 0, len(response.Output))
 	for _, item := range response.Output {
@@ -498,6 +509,9 @@ func encodeResponsesSuccessResource(response llmprotocol.Response, envelope llmp
 	if len(items) == 0 {
 		return wire, nil
 	}
+	if last := &items[len(items)-1]; last.Type == "message" && responsesOutputLimitStop(response.StopReason) {
+		last.Status = "incomplete"
+	}
 	encoded, err := json.Marshal(items)
 	wire.Output = encoded
 	return wire, err
@@ -508,6 +522,22 @@ func responsesCreatedAt(createdAt time.Time) int64 {
 		return 0
 	}
 	return createdAt.Unix()
+}
+
+// responsesCreatedTime reads created_at seconds, which some providers send
+// with a fraction.
+func responsesCreatedTime(seconds float64) time.Time {
+	if seconds <= 0 {
+		return time.Time{}
+	}
+	whole, fraction := math.Modf(seconds)
+	return time.Unix(int64(whole), int64(math.Round(fraction*float64(time.Second)))).UTC()
+}
+
+// responsesOutputLimitStop reports a stop that Responses renders as an
+// incomplete response with reason max_output_tokens.
+func responsesOutputLimitStop(stop llmprotocol.StopReason) bool {
+	return stop == llmprotocol.StopMaxTokens || stop == llmprotocol.StopContextWindow
 }
 
 func applyResponsesStopReason(
@@ -573,6 +603,7 @@ func encodeResponsesUsage(usage llmprotocol.Usage) *responsesUsageWire {
 			CachedTokens: llmprotocol.Int64(tokenValue(usage.InputCacheRead)), CacheWriteTokens: usage.InputCacheWrite.Value,
 		},
 		OutputTokensDetails: &responsesOutputUsageDetails{ReasoningTokens: tokenValue(usage.OutputReasoning)},
+		TotalCost:           llmprotocol.ProviderBilledCost(usage.BilledCost),
 	}
 	if wire.TotalTokens == 0 {
 		wire.TotalTokens = wire.InputTokens + wire.OutputTokens

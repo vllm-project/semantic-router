@@ -938,6 +938,7 @@ def test_listener_apis_are_named_by_the_api_registry():
         "responses",
         "messages",
         "images",
+        "speech",
     )
     for models in ([], [""], [" padded "], ["one", "one"]):
         with pytest.raises(PydanticValidationError):
@@ -988,6 +989,54 @@ def test_listener_apis_are_named_by_the_api_registry():
             PydanticValidationError, match="run `vllm-sr config migrate`"
         ):
             Listener(name="public", port=8000, **removed)
+
+
+def test_listener_llm_apis_route_unserved_models():
+    listener = Listener(
+        name="public",
+        port=8000,
+        apis={
+            "chat_completions": {
+                "models": ["vllm-sr/auto"],
+                "unserved_models": {"policy": "route", "route_to": "vllm-sr/auto"},
+            },
+            "messages": {"unserved_models": {"policy": "reject"}},
+        },
+    )
+    assert listener.apis["chat_completions"].unserved_models.route_to == "vllm-sr/auto"
+    for apis, message in (
+        (
+            {"chat_completions": {"unserved_models": {"policy": "route"}}},
+            "route_to is required with policy route",
+        ),
+        (
+            {
+                "chat_completions": {
+                    "unserved_models": {"policy": "reject", "route_to": "vllm-sr/auto"}
+                }
+            },
+            "route_to goes with policy route only",
+        ),
+        (
+            {
+                "chat_completions": {
+                    "models": ["vllm-sr/auto"],
+                    "unserved_models": {"policy": "route", "route_to": "other"},
+                }
+            },
+            "is not one of the API's models",
+        ),
+        (
+            {"images": {"unserved_models": {"policy": "route", "route_to": "m"}}},
+            "takes no unserved_models",
+        ),
+        (
+            {"chat_completions": {"unserved_models": {"policy": "forward"}}},
+            "policy",
+        ),
+    ):
+        with pytest.raises(PydanticValidationError, match=message):
+            Listener(name="public", port=8000, apis=apis)
 
 
 def test_listener_names_are_unique():
@@ -1041,6 +1090,31 @@ def test_entrypoint_delegate_model_rejects_chains_and_cycles(key, back):
         and "must not have a review_model or memory_model" in error.message
         for error in errors
     )
+
+
+@pytest.mark.parametrize(
+    "api, losses, message",
+    [
+        (None, None, None),
+        (None, [], None),
+        (None, ["tools.defer_loading"], None),
+        ("systemone", None, None),
+        ("systemone", ["store"], "translates no wire format"),
+    ],
+)
+def test_entrypoint_allow_lossy_translation_contract(api, losses, message):
+    config = recipe_config()
+    config.entrypoints[1].api = api
+    config.entrypoints[1].allow_lossy_translation = losses
+    errors = validate_user_config(config, log_summary=False)
+    field = "entrypoints[1].allow_lossy_translation"
+    found = [error for error in errors if error.field == field]
+    if message:
+        assert any(message in error.message for error in found)
+    else:
+        assert not found
+        dumped = config.model_dump(exclude_none=True)["entrypoints"][1]
+        assert dumped.get("allow_lossy_translation") == losses
 
 
 def test_entrypoint_takes_reviews_and_memories_to_one_target():

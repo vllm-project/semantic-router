@@ -37,6 +37,9 @@ const (
 type responsesOutputKey struct {
 	item int
 	kind responsesOutputKind
+	// segment numbers the outputs an item's content of one kind streams into:
+	// content that resumes after its output closed starts the next one.
+	segment int
 }
 
 type responsesContentScope string
@@ -77,6 +80,7 @@ type responsesStreamEncoder struct {
 	outputIndexes          map[responsesOutputKey]int
 	outputIDs              map[responsesOutputKey]string
 	outputStarted          map[responsesOutputKey]bool
+	outputDone             map[responsesOutputKey]bool
 	toolArgumentsEmitted   map[int]int
 	itemOutputKeys         map[int][]responsesOutputKey
 	neutralItemIDs         map[int]string
@@ -91,7 +95,27 @@ type responsesStreamEncoder struct {
 	completedOutput        map[int]json.RawMessage
 	imageProgressCompleted map[responsesOutputKey]bool
 	responseStarted        bool
-	wireSequence           uint64
+	createdAt              int64
+	// outputSegments is the latest segment of an item's outputs of one kind,
+	// keyed by the first of them; contentSegments is the segment each content
+	// block last streamed into.
+	outputSegments  map[responsesOutputKey]int
+	contentSegments map[streamContentKey]int
+	// openOutputs are the started outputs that are not done, in output order;
+	// activeOutput is the one the stream is in.
+	openOutputs     []responsesOutputKey
+	activeOutput    responsesOutputKey
+	hasActiveOutput bool
+	// heldMessage is the last completed message, whose done event waits for
+	// the next output or the end of the stream to show whether the output
+	// limit ended it.
+	heldMessage  *responsesHeldItem
+	wireSequence uint64
+}
+
+type responsesHeldItem struct {
+	outputIndex int
+	item        responsesItemWire
 }
 
 func (OpenAIResponsesCodec) NewDecoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamDecoder {
@@ -117,6 +141,9 @@ func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy
 		outputIndexes:          make(map[responsesOutputKey]int),
 		outputIDs:              make(map[responsesOutputKey]string),
 		outputStarted:          make(map[responsesOutputKey]bool),
+		outputDone:             make(map[responsesOutputKey]bool),
+		outputSegments:         make(map[responsesOutputKey]int),
+		contentSegments:        make(map[streamContentKey]int),
 		toolArgumentsEmitted:   make(map[int]int),
 		itemOutputKeys:         make(map[int][]responsesOutputKey),
 		neutralItemIDs:         make(map[int]string),
@@ -207,11 +234,11 @@ func (decoder *responsesStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		return nil, nil, err
 	}
 	frames, err := decoder.framer.Push(chunk)
-	if err != nil {
-		return nil, nil, err
-	}
 	var events []llmprotocol.Event
 	var diagnostics llmprotocol.Diagnostics
+	// The framer hands back the frames it accepted before the read hit the
+	// frame limit; decode them and deliver them with the error, like a split
+	// read would.
 	for _, frame := range frames {
 		decoded, frameDiagnostics, decodeErr := decoder.pushFrame(frame)
 		events = append(events, decoded...)
@@ -219,6 +246,9 @@ func (decoder *responsesStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		if decodeErr != nil {
 			return events, diagnostics, decodeErr
 		}
+	}
+	if err != nil {
+		return events, diagnostics, err
 	}
 	return events, diagnostics, nil
 }

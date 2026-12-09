@@ -282,7 +282,7 @@ def render(reference: dict) -> str:
         "- Recipe names scope local signal, projection, decision, cache, replay, "
         "metric, and learning or session identities. Use `x-vsr-selected-recipe` "
         "together with the local decision and signal names when correlating a "
-        "response with Insights or metrics.",
+        "response with the Dashboard's Requests page or metrics.",
         "",
         "## The trace {#the-trace}",
         "",
@@ -364,7 +364,8 @@ def render(reference: dict) -> str:
         "",
         "`x-vsr-warnings` is an RFC 8941 list of warning codes, omitted when none "
         "applies. The codes of the `response_guard` rules that annotated the "
-        "answer come first, in rule order, then the protocol translation losses. "
+        "answer come first, in rule order, then the protocol translation losses, "
+        "then any refused protection release. "
         "Per-warning detail, such as hallucination spans or jailbreak confidence, "
         "stays in the replay record.",
         "",

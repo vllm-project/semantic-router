@@ -459,3 +459,87 @@ func TestMetadataJSONHelpers(t *testing.T) {
 		t.Errorf("encode string-only map: got %s, want %q", string(encoded["key"]), `"val"`)
 	}
 }
+
+func TestBlockMetadataClearsBothFieldsAndAllowsAnthropic(t *testing.T) {
+	chatCodec := OpenAIChatCodec{}
+	anthropicCodec := AnthropicMessagesCodec{}
+	policy := llmprotocol.DefaultPolicy()
+
+	raw := []byte(`{"model":"claude-3-5-sonnet","messages":[{"role":"user","content":"hi"}],"metadata":{"tags":["agent"],"turn":1}}`)
+	req, _, _, err := chatCodec.DecodeRequest(raw, policy)
+	if err != nil {
+		t.Fatalf("DecodeRequest: %v", err)
+	}
+
+	changed, err := llmprotocol.BlockRequestField(&req, "metadata")
+	if err != nil {
+		t.Fatalf("BlockRequestField(metadata): %v", err)
+	}
+	if !changed {
+		t.Fatalf("BlockRequestField(metadata) reported changed=false, want true")
+	}
+	if req.Metadata != nil || req.MetadataJSON != nil {
+		t.Fatalf("expected both Metadata and MetadataJSON to be nil, got Metadata=%v MetadataJSON=%v", req.Metadata, req.MetadataJSON)
+	}
+
+	// Blocking again when already cleared reports no change.
+	changed, err = llmprotocol.BlockRequestField(&req, "metadata")
+	if err != nil {
+		t.Fatalf("second BlockRequestField(metadata): %v", err)
+	}
+	if changed {
+		t.Fatalf("second BlockRequestField(metadata) reported changed=true, want false")
+	}
+
+	// Re-encoding to OpenAI Chat omits metadata completely.
+	reencoded, _, err := chatCodec.EncodeRequest(req, llmprotocol.Envelope{}, policy)
+	if err != nil {
+		t.Fatalf("chat EncodeRequest after block: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(reencoded, &parsed); err != nil {
+		t.Fatalf("unmarshal reencoded chat request: %v", err)
+	}
+	if _, present := parsed["metadata"]; present {
+		t.Errorf("reencoded chat request still contains metadata: %s", string(reencoded))
+	}
+
+	// Translating to Anthropic Messages now succeeds instead of failing with unsupported_metadata.
+	if _, _, err := anthropicCodec.EncodeRequest(req, llmprotocol.Envelope{}, policy); err != nil {
+		t.Fatalf("anthropic EncodeRequest after blocking metadata failed: %v", err)
+	}
+
+	// Blocking when only MetadataJSON is populated still reports a change and clears it.
+	reqOnlyJSON := llmprotocol.Request{
+		MetadataJSON: map[string]json.RawMessage{"turn": json.RawMessage(`1`)},
+	}
+	changed, err = llmprotocol.BlockRequestField(&reqOnlyJSON, "metadata")
+	if err != nil || !changed || reqOnlyJSON.MetadataJSON != nil {
+		t.Fatalf("BlockRequestField with only MetadataJSON: changed=%v err=%v MetadataJSON=%v", changed, err, reqOnlyJSON.MetadataJSON)
+	}
+}
+
+func TestResponsesRequestEchoPreservesMetadataJSON(t *testing.T) {
+	codec := OpenAIResponsesCodec{}
+	policy := llmprotocol.DefaultPolicy()
+
+	raw := []byte(`{"model":"gpt-4o","input":"hi","metadata":{"tags":["agent","prod"],"turn":2,"enabled":true}}`)
+	_, envelope, _, err := codec.DecodeRequest(raw, policy)
+	if err != nil {
+		t.Fatalf("DecodeRequest: %v", err)
+	}
+	if len(envelope.ResponseRender.RequestEcho) == 0 {
+		t.Fatalf("expected RequestEcho to be populated")
+	}
+
+	wire := newResponsesResponseWire("resp_1", "gpt-4o", "completed", 1, envelope.ResponseRender)
+	if got := string(wire.Metadata["tags"]); got != `["agent","prod"]` {
+		t.Errorf("echoed metadata[tags] = %s, want [\"agent\",\"prod\"]", got)
+	}
+	if got := string(wire.Metadata["turn"]); got != `2` {
+		t.Errorf("echoed metadata[turn] = %s, want 2", got)
+	}
+	if got := string(wire.Metadata["enabled"]); got != `true` {
+		t.Errorf("echoed metadata[enabled] = %s, want true", got)
+	}
+}

@@ -61,6 +61,10 @@ type RouterSessionSnapshot struct {
 	LastDecisionReason        string
 	LastCacheAccountingSource string
 	LastPolicy                map[string]interface{}
+	// DecisionTurn is the user turn, counted from one, of the request that
+	// set LastDecisionName; tool continuations count as the turn that started
+	// them. Zero is unknown.
+	DecisionTurn int `json:"decision_turn,omitempty"`
 
 	RecentOutcomes []TurnOutcome `json:"recent_outcomes,omitempty"`
 
@@ -79,11 +83,13 @@ type SessionDecisionParams struct {
 	SelectedCandidate *config.ModelRef
 	DecisionName      string
 	TurnIndex         int
-	ActiveToolLoop    bool
-	UserTurn          bool
-	Released          bool
-	Policy            map[string]interface{}
-	Timestamp         time.Time
+	// DecisionTurn is RouterSessionSnapshot.DecisionTurn for this request.
+	DecisionTurn   int
+	ActiveToolLoop bool
+	UserTurn       bool
+	Released       bool
+	Policy         map[string]interface{}
+	Timestamp      time.Time
 }
 
 // SessionUsageParams records response-side usage into router-owned session
@@ -103,7 +109,11 @@ type SessionUsageParams struct {
 	CacheAccountingSource       string
 	// CacheReported is true when the backend reported cache reads or writes.
 	CacheReported bool
-	Timestamp     time.Time
+	// Apart marks the usage of a request held under a key of its own in the
+	// session, a subagent's or a side request's. It counts in the session's
+	// usage but neither sets the session's model nor replaces its receipt.
+	Apart     bool
+	Timestamp time.Time
 }
 
 type routerSessionState struct {
@@ -139,6 +149,7 @@ type routerSessionState struct {
 	lastCacheAccountingSource string
 	lastPolicy                map[string]interface{}
 	lastCacheReceipt          *modelpricing.Receipt
+	decisionTurn              int
 
 	recentOutcomes    []TurnOutcome
 	outcomeWindowSize int
@@ -218,6 +229,7 @@ func RecordSessionDecision(p SessionDecisionParams) {
 	}
 	st.activeToolLoop = p.ActiveToolLoop
 	st.lastDecisionName = p.DecisionName
+	st.decisionTurn = p.DecisionTurn
 	if p.Policy != nil {
 		st.lastPolicy = clonePolicyMap(p.Policy)
 		st.lastDecisionReason = policyDecisionReason(p.Policy)
@@ -243,7 +255,7 @@ func RecordSessionUsage(p SessionUsageParams) {
 	}
 	s.evictExpiredLocked(now)
 	st := s.sessionLocked(p.SessionID, now)
-	if st.turnCount == 0 {
+	if st.turnCount == 0 && !p.Apart {
 		st.currentModel = p.Model
 	}
 	st.lastSeen = now
@@ -268,7 +280,7 @@ func RecordSessionUsage(p SessionUsageParams) {
 		st.lastCacheAccountingSource = p.CacheAccountingSource
 	}
 	// Responses can complete out of order; the latest one describes the cache.
-	if st.lastCacheReceipt == nil || !now.Before(st.lastCacheReceipt.At) {
+	if !p.Apart && (st.lastCacheReceipt == nil || !now.Before(st.lastCacheReceipt.At)) {
 		st.lastCacheReceipt = &modelpricing.Receipt{
 			Model: p.Model,
 			Usage: modelpricing.Usage{
@@ -357,10 +369,14 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		LastDecisionReason:              st.lastDecisionReason,
 		LastCacheAccountingSource:       st.lastCacheAccountingSource,
 		LastPolicy:                      clonePolicyMap(st.lastPolicy),
+		DecisionTurn:                    st.decisionTurn,
 		RecentOutcomes:                  cloneTurnOutcomes(st.recentOutcomes),
 		LastCacheReceipt:                cloneCacheReceipt(st.lastCacheReceipt),
 	}
 	s.mu.Unlock()
+	if shared, ok := newerSharedRouterSessionSnapshot(snapshot, now, mutate); ok {
+		return shared, true
+	}
 	return snapshot, true
 }
 

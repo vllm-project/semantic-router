@@ -61,7 +61,7 @@ components otherwise default to enabled when the master switch is enabled.
 
 | Scope | What is protected | What can re-route |
 | --- | --- | --- |
-| `conversation` | Turns sharing one `x-conversation-id`; without one, turns of the session that share how their conversation starts. | A new `x-conversation-id` or a new conversation in the same `x-session-id`, or an explicit release. |
+| `conversation` | Turns sharing one `x-conversation-id`; without one, turns of one Codex thread (`thread-id`), or turns of the session that share how their conversation starts. | A new `x-conversation-id` or a new conversation in the same `x-session-id`, or an explicit release. |
 | `session` | Turns sharing one `x-session-id`. | Idle timeout, a decision with `adaptations.mode: bypass`, or an explicit release. |
 
 - **Use `conversation`** when each agent run should be routed on its own. A
@@ -74,10 +74,19 @@ components otherwise default to enabled when the master switch is enabled.
   set.
 
 If the session header is missing, protection fails open and records
-diagnostics instead of failing the request. A missing conversation header is
+diagnostics instead of failing the request, except under `scope: conversation`
+for a request that names its conversation: a client that sends
+`x-conversation-id` and no session id, such as a browser chat, holds that
+conversation as a session of its own. A missing conversation header is
 not a failure: under `scope: conversation` the Router names the conversation by
 how it starts, its first instructions and user message, so each conversation of
-the session keeps its own key. See
+the session keeps its own key. A Codex request is named by its thread instead,
+its `thread-id` or the `thread_id` of its turn metadata, which outlives the
+compactions that rewrite how a conversation starts.
+On `/v1/responses` a request is named either way only when it carries its whole
+conversation, with `store: false` and no `previous_response_id`, as Codex
+sends it; a request that continues stored state needs a conversation header.
+See
 [Session identification](../../api/session-identification#choose-the-identity-you-need).
 
 ### Agents that delegate to subagents
@@ -85,8 +94,8 @@ the session keeps its own key. See
 A harness such as Claude Code sends one session ID for a run and its subagents.
 Protection reads the agent each request is for and holds each agent on its own
 model, so a subagent keeps the model chosen for its first request, under the
-same rules as a session, while its parent keeps its own. Claude Code and Codex
-CLI need no identity headers configured for this:
+same rules as a session, while its parent keeps its own. Claude Code, Codex
+CLI and OpenCode need no identity headers configured for this:
 
 ```yaml
 protection:
@@ -106,6 +115,24 @@ protection:
   after `codex exec resume`, so protection holds the root and each child on
   their own models for the whole session. `codex exec review` starts a new
   session, so its review child gets its own key either way.
+- **Codex side calls**, its compaction (a tool-less call whose last user
+  message is its checkpoint prompt) and its title thread, are held under a key
+  of their own class, as Claude Code's side requests are, so they never set or
+  move the model of the thread they serve.
+- **Claude Code side requests**, such as its session title and its
+  compactions, carry the session ID of the agent they serve. With
+  `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` Claude Code also sends
+  `x-claude-code-request-class`, and a request whose class is not `main`,
+  `subagent` or `workflow` is held under a key of its own class beside its
+  agent's. Each class keeps the model its first request got, and a side
+  request never sets or moves its agent's model or replaces its cache
+  receipt, even when the title request is the session's first call. Route
+  them with the `agent` signal's `request_classes`.
+- **OpenCode** sends its session in `x-session-id` on every request. A
+  subagent runs in a child session of its own and also sends the session that
+  spawned it in `x-parent-session-id`. Unless the request pins a session in
+  `x-vsr-session-id`, the subagent is keyed as an agent of that session under
+  its own child session id, while the main agent keeps the session key.
 
 [Session identification](../../api/session-identification#choose-the-identity-you-need)
 lists the headers read by default. `identity.headers` replaces them: naming
@@ -113,10 +140,16 @@ lists the headers read by default. `identity.headers` replaces them: naming
 does not send holds every subagent on the model its parent was given, even
 when a decision routes the subagent's request elsewhere.
 
-These headers were checked with Codex CLI 0.167.0 and 0.166.0 and Claude Code
-2.1.325, configured as the
+These headers were checked with Codex CLI 0.167.0 and 0.166.0, Claude Code
+2.1.325 and OpenCode 1.18.10, configured as the
 [protocol compatibility guide](../../installation/protocol-compatibility)
 requires.
+
+To choose a subagent's model and effort by its kind, for example exploration
+subagents on a small model at low effort and reviews on a strong model at high
+effort, route on the [`agent`](../signal/heuristic/agent) signal. It reads the
+same agent identity, so protection then holds each subagent on the model its
+first request got.
 
 ### Explicit release
 
@@ -138,15 +171,17 @@ protection:
     min_user_turns_between: 2            # default; 0 removes the limit
 ```
 
-Any non-empty value requests a release. It applies only to the request's
+Only `true` or `1` (case-insensitive) requests a release; the Router ignores
+other values, such as `false` or `0`. A release applies only to the request's
 protection key: with an `agent` header configured, releasing one subagent
 leaves the main agent and the other subagents held.
 
-The Router removes the header before the request reaches a backend, whether or
-not release is enabled. Config load therefore accepts only an `x-` header name,
-and rejects:
+The Router removes the header before the request reaches a backend, whatever its
+value and whether or not release is enabled. Config load therefore accepts only
+an `x-` header name, and rejects:
 
-- an identity header;
+- an identity header, including `user_id_header` and `user_groups_header` under
+  `global.services.authz.identity`;
 - a credential header, such as `x-api-key` or `x-goog-api-key`;
 - a gateway header: `x-envoy-*`, `x-authz-*`, `x-forwarded-*`, `x-request-id`;
 - another `x-vsr-` control header.
@@ -167,8 +202,12 @@ a tool loop; tool hops do not count.
 
 What a release does:
 
-- **Refused:** the current hold stays, the reason appears in `x-vsr-warnings`,
-  and the interval is not used up.
+- **Refused:** the current hold stays, and the interval is not used up. The
+  reason appears in `x-vsr-warnings` as a `protocol` member after any
+  translation warnings, and `llm_translation_lossy_total` does not count it.
+  Because it is listed last, a header truncated at its 4 KB limit drops it
+  before any translation warning and counts it in `truncated;count=N`. Replay
+  records the reason when protection evaluated the request.
 - **Honored:** it skips the held-model shortcut and rescue. Hard candidate
   eligibility still applies, and Replay records `release_switch` with the
   previous and selected model.
@@ -187,6 +226,104 @@ That setting is fixed at startup and sent on every request, so every request
 would ask for a release. Protection would then re-decide every
 `min_user_turns_between + 1` user turns, which effectively turns the hold off.
 :::
+
+### Hold the decision on tool turns
+
+An agent answers one user instruction with a loop of tool calls, and every
+tool result comes back as a new request. Without a hold, each of those
+requests runs the recipe's signals again: the decision model is asked about
+the same instruction on every tool turn, and an answer that changes moves the
+loop to another decision mid-task.
+
+```yaml
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true   # default false
+```
+
+With the hold, a request that continues an active tool loop reuses the
+decision and the model its protection key holds from the request that gave
+the instruction. A request continues a tool loop when its last message is a
+tool result, its user text came beside tool results, or the last assistant
+message called a tool. On `/v1/responses` a tool result is a
+`function_call_output` or `custom_tool_call_output` item and a call is a
+`function_call` or `custom_tool_call` item, such as Codex's `exec_command`, the
+MCP tools it declares in a namespace, and `apply_patch`. The reasoning items
+Codex sends before its calls do not end a tool loop, and the instruction is
+the last user message item.
+
+- **No decision-model call.** The turn's request-stage signals and the
+  decision's algorithm do not run. The decision's plugins, the model's
+  fallbacks and its response-stage guards run as on any request.
+- **A new instruction is a new decision.** A request whose user message is new
+  is evaluated as usual, and its decision can differ from the last one.
+- **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the
+  reason `tool_loop_continuation`, and the route's selection method is
+  `hold_decision`.
+
+A tool turn is held only when all of these hold; any other is evaluated as
+before:
+
+| Condition | So that |
+| --- | --- |
+| The key holds a decision from the same user turn, made for the same authenticated user | a turn reuses its own instruction's decision, never another key's, turn's or user's |
+| The decision is still in the recipe, lists the held model, and selects a model in `apply` or `bypass` mode | a configuration change, a route action or an executor algorithm is evaluated again |
+| The held model can serve the request: its context window, its capabilities and the recipe's candidate requirements | a loop that outgrows its model is evaluated again, and can move to a decision that fits it |
+| No request-stage rule the recipe's decisions use reads tool results (`input.tool_results`) | a guard over tool output keeps checking every tool turn |
+
+A held turn's signals do not run, so its matched-signal headers and Replay's
+signal fields are empty, and its answer is not written to the response cache,
+whose PII check did not run. The recipe's `authz` bindings still run.
+
+### Agent-session routing
+
+For an agent harness, two options make one routing decision per user
+instruction:
+
+- `hold_decision_on_tool_turns: true` asks the decision model once per
+  instruction and keeps the model through the instruction's tool loop.
+- [`retention.move`](../decision/retention#move-along-a-ladder) on the
+  decisions a follow-up matches routes from the model the conversation holds,
+  under either scope: `keep` for a continuation ("continue", "looks good"),
+  `up` when the user rejects the answer, `down` for a quick question.
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      turn_relation:
+        - name: continues
+          labels: [continue]
+      user_feedbacks:
+        - name: rejects
+          labels: [WRONG_ANSWER, WANT_DIFFERENT]
+    decisions:
+      - name: escalate
+        priority: 300
+        rules: {type: user_feedback, name: rejects}
+        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        retention: {move: up}
+      - name: keep
+        priority: 200
+        rules: {type: turn_relation, name: continues}
+        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        retention: {move: keep}
+      - name: default
+        priority: 100
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: general-model}]
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true
+```
 
 ## Guards
 
@@ -218,6 +355,11 @@ underpowered:
   outcome, though its signals can change the matched decision.
 - **Not failover.** Rescue needs another eligible proposal and enough
   evidence; it is not immediate backend failover.
+- **After a fallback.** When a decision's
+  [fallback](../../installation/model-configuration#fall-back-to-another-model)
+  candidate answers in place of the failed model, the key passes to the
+  candidate, so the next request is held on the model that answered and holds
+  its cache, not sent to the failing model again.
 
 Rescue boundaries:
 
@@ -241,7 +383,9 @@ present:
 - **An active tool loop** locks while the conversation stays on the decision
   that admitted the loop. When classification moves to another decision, the
   lock releases and the new decision routes from its own candidates, traced as
-  `decision_drift`.
+  `decision_drift`. With
+  [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns), a tool
+  turn is not classified again, so its decision does not move.
 - **Opaque provider state** stays bound to the model that created it.
 
 ## Cache Economics
@@ -319,10 +463,12 @@ missing, the switch guard decides as before and replay records why:
 | `currency_mismatch` | The two models are priced in different currencies. |
 
 The economics do not apply to an honored release, a rescue switch or a hard
-lock. Under `scope: session` the current model is held before the switch guard
-runs, so the economics apply once the idle timeout has released it; per-agent
-keys and `scope: conversation` are priced on every switch. Long-context price
-tiers are not modeled.
+lock. Under `scope: session` the session, each subagent and each side request
+are held on their current model before the switch guard runs, as
+[Agents that delegate to subagents](#agents-that-delegate-to-subagents)
+describes, so the economics apply once the idle timeout has released the
+hold. Under `scope: conversation` every proposed switch is priced, the
+subagents' included. Long-context price tiers are not modeled.
 
 Replay records the proposed switch in `session_policy.cache_economics`, and
 each priced candidate in `session_policy.candidate_traces.<model>.cache_economics`:
@@ -524,10 +670,116 @@ Client UIs should translate raw actions into user-facing text:
 | Action | Display as |
 | --- | --- |
 | `hold_current` | "kept run model" |
+| `hold_decision` | "kept the instruction's route" |
+| `move_up` | "moved up a rung" |
+| `move_down` | "moved down a rung" |
 | `allow_switch` | "switch allowed" |
 | `rescue_switch` | "rescue switch" |
 | `bypass` | "learning bypassed" |
 
+A decision whose retention keeps the current model records `hold_current`
+with the reason `retention_keep_current_model`. A decision whose retention
+moves records `move_up` or `move_down`, or `hold_current` when the rung does
+not change, with the reason `retention_move`.
+
 Router Replay stores the full protection trace: identity source and hash,
 protected model, base model, proposal model, final model, switch cost, cache
 evidence, tool-loop state, mode, scope, action, and reason.
+
+## Migrating from v0.3 Session-Aware Algorithm {#migrating-from-v03-session-aware-algorithm}
+
+In v0.3, session continuity was implemented as a decision-level selector (`algorithm.type: session_aware`) that wrapped a base selection method (such as `hybrid` or `latency_aware`). This coupled route eligibility and scoring with multi-turn session state.
+
+In v0.4, **Session-Aware Agentic Routing is decoupled and elevated to Router Learning Protection**:
+
+1. **Global Lifecycle Management**: Continuity, session timeouts, and tool-loop stability are configured globally under `global.router.learning.protection` rather than duplicated across individual routing decisions.
+2. **Clean Base Selection**: Decisions declare standard stateless or evaluation algorithms (`multi_factor`, `latency_aware`, `hybrid`, `static`, etc.). When protection is enabled, it automatically guards continuity without changing the decision's underlying algorithm.
+3. **Decision-Level Policy**: Individual decisions can opt out or run diagnostics using `routing.decisions[].adaptations.mode: bypass | observe | apply`.
+
+### Configuration Comparison
+
+#### v0.3 Legacy Syntax (Retired)
+
+In v0.3, session awareness was configured inside the decision's algorithm:
+
+```yaml
+# DEPRECATED / INVALID IN v0.4
+routing:
+  decisions:
+    - name: agentic_chat
+      rules:
+        operator: AND
+        conditions: []
+      modelRefs:
+        - model: small-model
+        - model: large-model
+      algorithm:
+        type: session_aware
+        session_aware:
+          base_method: latency_aware
+          idle_timeout_seconds: 300
+          tool_loop_hard_lock: true
+          context_portability_hard_lock: true
+          switch_margin: 0.05
+```
+
+#### v0.4 Canonical Syntax
+
+In v0.4, configure protection globally and configure the base selector cleanly under the decision:
+
+```yaml
+global:
+  router:
+    learning:
+      enabled: true
+      adaptation:
+        enabled: false
+      protection:
+        enabled: true
+        scope: conversation
+        identity:
+          headers:
+            session: x-session-id
+            conversation: x-conversation-id
+        tuning:
+          idle_timeout_seconds: 300
+          min_turns_before_switch: 1
+          switch_margin: 0.05
+          stability_weight: 1.0
+
+routing:
+  decisions:
+    - name: agentic_chat
+      rules:
+        operator: AND
+        conditions: []
+      modelRefs:
+        - model: small-model
+        - model: large-model
+      algorithm:
+        type: latency_aware
+        latency_aware:
+          tpot_percentile: 90
+          ttft_percentile: 95
+```
+
+### Parameter Mapping
+
+| v0.3 `algorithm.session_aware` Parameter | v0.4 Protection Equivalent | Notes |
+|---|---|---|
+| `base_method` | `routing.decisions[].algorithm.type` | Configured directly as the decision's algorithm (e.g. `latency_aware`, `multi_factor`). |
+| `idle_timeout_seconds` | `global.router.learning.protection.tuning.idle_timeout_seconds` | Global session inactivity threshold before re-evaluating model choice. |
+| `tool_loop_hard_lock` | Built-in | Hard-locks active tool loops automatically when tool calls are pending. |
+| `context_portability_hard_lock` | Built-in | Prevents model switching when provider-managed state (`previous_response_id`) is present. |
+| `switch_margin` | `global.router.learning.protection.tuning.switch_margin` | Score margin required for a new candidate to replace the protected model. |
+| `prefix_cache_weight` / `switch_history_weight` | `global.router.learning.protection.tuning.stability_weight` | Consolidated into tunable stability weight for switch economics. |
+| `decision_drift_reset` | Built-in | Re-evaluates routing when user intent drifts to a different decision rule. |
+| Per-decision bypass/observe | `routing.decisions[].adaptations.mode` | Set to `bypass` to disable protection, or `observe` to log traces without holding models. |
+
+### Validation Errors in v0.4
+
+If a legacy v0.3 configuration is loaded, `vllm-sr config validate` rejects `session_aware` with:
+
+```text
+routing.decisions[<index>].algorithm.type=session_aware is no longer supported; remove algorithm.type=session_aware and enable global.router.learning.protection
+```

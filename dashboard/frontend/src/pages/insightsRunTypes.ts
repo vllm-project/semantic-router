@@ -19,6 +19,8 @@ export interface RunAgent {
   id?: string
   parent?: string
   kind?: string
+  /** The subagent type its calls name, else Codex's kind. */
+  type?: string
   calls: number
   first_call_at: string
   last_call_at: string
@@ -45,6 +47,8 @@ export interface RunOutcome {
 
 export interface RunSummary {
   session_id: string
+  // The name the harness gave the session: its title, or the user's rename.
+  session_name?: string
   harness?: string
   prompt?: string
   started_at: string
@@ -67,6 +71,29 @@ export interface RunRouterCall {
   unpriced_calls?: number
 }
 
+// A tool call of a call's turn: its name, its arguments when Replay captured
+// them, and its result's status once the agent's next request carried it.
+export interface RunToolCall {
+  name: string
+  id?: string
+  summary?: string
+  arguments?: string
+  status?: 'succeeded' | 'failed' | 'denied' | string
+  // gateway: from the end of the response that asked for the call to the
+  // start of the next request that carried its result, shared by the calls
+  // of one response; plugin: as a harness plugin reported it.
+  timing_source?: 'gateway' | 'plugin' | string
+  requested_at?: string
+  returned_at?: string
+  client_ms?: number
+  started_at?: string
+  ended_at?: string
+  // plugin: started_at is the tool's own start, absent where the harness does
+  // not know it; approval_ms is the wait from the ask to that start.
+  approval_requested_at?: string
+  approval_ms?: number
+}
+
 export interface RunCall {
   record_id: string
   request_id?: string
@@ -84,6 +111,9 @@ export interface RunCall {
   session_action?: string
   reason?: string
   request_kind?: string
+  request_class?: string
+  agent_type?: string
+  image_count?: number
   lifecycle_state: string
   response_status?: number
   terminal_reason?: string
@@ -91,6 +121,8 @@ export interface RunCall {
   completion_tokens?: number
   cost?: number
   currency?: string
+  // catalog_list_price when the cost is the catalog's list price estimate.
+  pricing_source?: string
   router_calls?: RunRouterCall[]
   looper_attempts?: number
   tool_results?: number
@@ -98,6 +130,7 @@ export interface RunCall {
   final_answer?: boolean
   outcomes?: RunReportedOutcome[]
   markers?: string[]
+  tool_calls?: RunToolCall[]
   hops?: RunCall[]
 }
 

@@ -19,11 +19,13 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 		Version:    CanonicalConfigVersion,
 		Listeners:  append([]Listener(nil), cfg.Listeners...),
 		Evaluation: cloneCanonicalEvaluation(cfg.Evaluation),
+		Tag:        cfg.Tag,
 		Providers: CanonicalProviders{
 			Defaults: CanonicalProviderDefaults{
-				DefaultModel:           cfg.DefaultModel,
-				DefaultReasoningEffort: cfg.DefaultReasoningEffort,
-				TLS:                    cloneProviderDefaultsTLS(cfg.DefaultBackendTLS),
+				DefaultModel:             cfg.DefaultModel,
+				DefaultReasoningEffort:   cfg.DefaultReasoningEffort,
+				ReasoningMinOutputTokens: cfg.ReasoningMinOutputTokens,
+				TLS:                      cloneProviderDefaultsTLS(cfg.DefaultBackendTLS),
 			},
 			Models: canonicalProviderModelsFromRouterConfig(cfg),
 		},
@@ -77,6 +79,7 @@ func canonicalSignalsFromSignals(signals Signals) CanonicalSignals {
 		Conversation:  append([]ConversationRule(nil), signals.ConversationRules...),
 		Metadata:      append([]MetadataRule(nil), signals.MetadataRules...),
 		InputModality: append([]InputModalityRule(nil), signals.InputModalityRules...),
+		Agent:         append([]AgentRule(nil), signals.AgentRules...),
 		SystemOne:     append([]SystemOneRule(nil), signals.SystemOneRules...),
 	}
 }
@@ -113,6 +116,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			ConfigSource:      normalizedConfigSource(cfg.ConfigSource),
 			Strategy:          cfg.RoutingDefaults.Strategy,
 			ListBackendModels: cfg.ListBackendModels,
+			EntrypointsOnly:   cfg.EntrypointsOnly,
 			ClearRouteCache:   cfg.ClearRouteCache,
 			StreamedBody: CanonicalStreamedBody{
 				Enabled:    cfg.StreamedBodyMode,
@@ -124,11 +128,12 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			Learning:       cfg.RouterLearning,
 			Fallback:       cfg.RoutingDefaults.Fallback.Clone(),
 
-			AllowLossyTranslation: cfg.AllowLossyTranslation,
-			RoutingInput:          cfg.RoutingInput,
-			Headers:               cfg.Headers,
-			ContextWindow:         cfg.ContextWindow,
-			DrainTimeoutSeconds:   cfg.DrainTimeoutSeconds,
+			AllowLossyTranslation:       cfg.AllowLossyTranslation,
+			AllowRequestExtensionFields: cfg.AllowRequestExtensionFields,
+			RoutingInput:                cfg.RoutingInput,
+			Headers:                     cfg.Headers,
+			ContextWindow:               cfg.ContextWindow,
+			DrainTimeoutSeconds:         cfg.DrainTimeoutSeconds,
 		},
 		Services: CanonicalServiceGlobal{
 			API:             cfg.API,
@@ -147,6 +152,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			Memory:        cfg.Memory,
 			VectorStore:   cloneVectorStoreConfig(cfg.VectorStore),
 			ToolSessions:  cloneToolSessionStoreConfig(cfg.ToolSessions),
+			GuardVerdicts: cloneGuardVerdictStoreConfig(cfg.GuardVerdicts),
 		},
 		Integrations: CanonicalIntegrationGlobal{
 			KVTransfer: cfg.KVTransfer,
