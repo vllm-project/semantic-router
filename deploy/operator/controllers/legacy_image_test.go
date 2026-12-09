@@ -205,10 +205,13 @@ func TestExistingRefModeSwitchAppliesStandaloneTemplate(t *testing.T) {
 			ReadinessProbe: probe,
 		},
 	}
+	labels := map[string]string{"app.kubernetes.io/instance": sr.Name}
 	existing := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace, UID: types.UID("deploy-uid")},
 		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{{
 						Name:  "semantic-router",
@@ -222,9 +225,27 @@ func TestExistingRefModeSwitchAppliesStandaloneTemplate(t *testing.T) {
 			},
 		},
 	}
+	// A ready ReplicaSet from before the mode switch still runs the same image
+	// without a -gateway flag. It must not be restored: removing existingRef is
+	// a deliberate switch to standalone, not a legacy-image upgrade.
+	legacyReplicaSet := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-legacy", Namespace: sr.Namespace, Labels: labels},
+		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Labels: labels},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{
+				Name:  "semantic-router",
+				Image: image,
+				Args:  []string{"-config=/etc/config.yaml"},
+			}}},
+		}},
+		Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1},
+	}
 	s := newOperatorTestScheme(t)
+	if err := controllerutil.SetControllerReference(existing, legacyReplicaSet, s); err != nil {
+		t.Fatal(err)
+	}
 	r := &SemanticRouterReconciler{
-		Client: fake.NewClientBuilder().WithScheme(s).WithObjects(sr, existing, &corev1.ConfigMap{
+		Client: fake.NewClientBuilder().WithScheme(s).WithObjects(sr, existing, legacyReplicaSet, &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-config", Namespace: sr.Namespace},
 		}).Build(),
 		Scheme: s,
@@ -522,6 +543,118 @@ func TestRetryAfterStandaloneTemplateWrittenRevertsToLegacyReplicaSet(t *testing
 	if !podTemplateExposesPortNumber(&gotDeployment.Spec.Template, DefaultListenerPort) {
 		t.Fatalf("Service targetPort %d is not exposed by the restored legacy template", port.TargetPort.IntValue())
 	}
+}
+
+// TestServiceKeepsNumericTargetWhileReadyLegacyPodsRemain covers the image
+// update after a deferred migration: the Deployment already runs the standalone
+// template, but the ready legacy Pods only expose "envoy-http" until their
+// ReplicaSet scales down. The Service must keep targeting the numeric listener
+// port through the rollout.
+func TestServiceKeepsNumericTargetWhileReadyLegacyPodsRemain(t *testing.T) {
+	ctx := context.Background()
+	currentImage := "example.test/router:current"
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default", UID: types.UID("sr-uid")},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Image: vllmv1alpha1.ImageSpec{Repository: currentImage},
+		},
+	}
+	labels := semanticRouterLabels(sr)
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace, UID: types.UID("deploy-uid")},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{
+					Name:  "semantic-router",
+					Image: currentImage,
+					Args:  []string{"-gateway=standalone"},
+					Ports: []corev1.ContainerPort{{Name: DefaultListenerName, ContainerPort: DefaultListenerPort}},
+				}}},
+			},
+		},
+	}
+	legacyReplicaSet := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-legacy", Namespace: sr.Namespace, Labels: labels},
+		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Labels: labels},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{
+				{
+					Name:  "semantic-router",
+					Image: "example.test/router:legacy",
+					Args:  []string{"-config=/etc/config.yaml"},
+				},
+				{
+					Name:  "envoy-proxy",
+					Image: "envoyproxy/envoy:v1.35.3",
+					Ports: []corev1.ContainerPort{{Name: "envoy-http", ContainerPort: DefaultListenerPort}},
+				},
+			}},
+		}},
+		Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1},
+	}
+	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace},
+		Spec: corev1.ServiceSpec{
+			Ports: []corev1.ServicePort{{
+				Name:       DefaultListenerName,
+				Port:       DefaultListenerPort,
+				TargetPort: intstr.FromInt32(DefaultListenerPort),
+			}},
+		},
+	}
+
+	s := newOperatorTestScheme(t)
+	if err := controllerutil.SetControllerReference(deployment, legacyReplicaSet, s); err != nil {
+		t.Fatal(err)
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment, legacyReplicaSet, service).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	if err := r.reconcileService(ctx, sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("reconcileService: %v", err)
+	}
+	gotService := &corev1.Service{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, gotService); err != nil {
+		t.Fatal(err)
+	}
+	port := servicePortByNumber(t, gotService, DefaultListenerPort)
+	if port.TargetPort != intstr.FromInt32(DefaultListenerPort) {
+		t.Fatalf("targetPort = %v during the rollout, want the numeric port %d",
+			port.TargetPort, DefaultListenerPort)
+	}
+
+	// Once the legacy ReplicaSet scales down, the named target can take over.
+	stored := &appsv1.ReplicaSet{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: legacyReplicaSet.Name, Namespace: sr.Namespace}, stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Delete(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcileService(ctx, sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("reconcileService after the rollout: %v", err)
+	}
+	if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, gotService); err != nil {
+		t.Fatal(err)
+	}
+	port = servicePortByNumber(t, gotService, DefaultListenerPort)
+	if port.TargetPort != intstr.FromString(DefaultListenerName) {
+		t.Fatalf("targetPort = %v after the rollout, want the named port %q",
+			port.TargetPort, DefaultListenerName)
+	}
+}
+
+func servicePortByNumber(t *testing.T, svc *corev1.Service, number int32) *corev1.ServicePort {
+	t.Helper()
+	for i := range svc.Spec.Ports {
+		if svc.Spec.Ports[i].Port == number {
+			return &svc.Spec.Ports[i]
+		}
+	}
+	t.Fatalf("port %d missing from the Service: %+v", number, svc.Spec.Ports)
+	return nil
 }
 
 func podTemplateExposesPortNumber(template *corev1.PodTemplateSpec, number int32) bool {

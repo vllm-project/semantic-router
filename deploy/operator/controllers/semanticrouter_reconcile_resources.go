@@ -135,11 +135,61 @@ func isLegacyPodTemplate(template *corev1.PodTemplateSpec, image string) bool {
 	if template == nil || len(template.Spec.Containers) == 0 {
 		return false
 	}
-	old := template.Spec.Containers[0]
-	if old.Image != image {
+	if template.Spec.Containers[0].Image != image {
 		return false // image changed together with the mode: assume compatible
 	}
-	return legacyRouterArgs(old.Args)
+	return podTemplateUsesLegacyArgs(template)
+}
+
+// podTemplateUsesLegacyArgs reports whether the Router container was started by
+// an Operator release that predates the -gateway flag.
+func podTemplateUsesLegacyArgs(template *corev1.PodTemplateSpec) bool {
+	if template == nil || len(template.Spec.Containers) == 0 {
+		return false
+	}
+	return legacyRouterArgs(template.Spec.Containers[0].Args)
+}
+
+// podTemplateUsesGateway reports whether the Router container runs with
+// -gateway=<mode>.
+func podTemplateUsesGateway(template *corev1.PodTemplateSpec, mode string) bool {
+	if template == nil || len(template.Spec.Containers) == 0 {
+		return false
+	}
+	flag := "-gateway=" + mode
+	longFlag := "--gateway=" + mode
+	for _, arg := range template.Spec.Containers[0].Args {
+		if arg == flag || arg == longFlag {
+			return true
+		}
+	}
+	return false
+}
+
+// readyLegacyReplicaSets lists the Deployment's owned ReplicaSets that still
+// have ready Pods running the pre-standalone Router args.
+func (r *SemanticRouterReconciler) readyLegacyReplicaSets(ctx context.Context, deployment *appsv1.Deployment) ([]appsv1.ReplicaSet, error) {
+	replicaSets := &appsv1.ReplicaSetList{}
+	listOptions := []client.ListOption{client.InNamespace(deployment.Namespace)}
+	if deployment.Spec.Selector != nil && len(deployment.Spec.Selector.MatchLabels) > 0 {
+		listOptions = append(listOptions, client.MatchingLabels(deployment.Spec.Selector.MatchLabels))
+	}
+	if err := r.List(ctx, replicaSets, listOptions...); err != nil {
+		return nil, fmt.Errorf("list ReplicaSets for legacy Pod template: %w", err)
+	}
+
+	var ready []appsv1.ReplicaSet
+	for i := range replicaSets.Items {
+		rs := &replicaSets.Items[i]
+		if rs.Status.ReadyReplicas == 0 || !metav1.IsControlledBy(rs, deployment) {
+			continue
+		}
+		if !podTemplateUsesLegacyArgs(&rs.Spec.Template) {
+			continue
+		}
+		ready = append(ready, *rs)
+	}
+	return ready, nil
 }
 
 // legacyPodTemplate returns the Pod template to keep for a pinned legacy image,
@@ -169,24 +219,24 @@ func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found 
 		found.Spec.Template.Spec.Containers[0].Image != image {
 		return nil, nil
 	}
-
-	replicaSets := &appsv1.ReplicaSetList{}
-	listOptions := []client.ListOption{client.InNamespace(found.Namespace)}
-	if found.Spec.Selector != nil && len(found.Spec.Selector.MatchLabels) > 0 {
-		listOptions = append(listOptions, client.MatchingLabels(found.Spec.Selector.MatchLabels))
+	// Only fall back to the previous ReplicaSet when the Deployment was already
+	// written for standalone mode. A current template in gateway-integration
+	// mode is a deliberate mode switch: applying the standalone template is the
+	// goal, so an older legacy ReplicaSet must not win.
+	if !podTemplateUsesGateway(&found.Spec.Template, GatewayModeStandalone) {
+		return nil, nil
 	}
-	if err := r.List(ctx, replicaSets, listOptions...); err != nil {
-		return nil, fmt.Errorf("list ReplicaSets for legacy Pod template: %w", err)
+
+	readyLegacy, err := r.readyLegacyReplicaSets(ctx, found)
+	if err != nil {
+		return nil, err
 	}
 
 	// Pick the ReplicaSet with the most ready Pods so the kept template matches
 	// what the Service currently routes to.
 	var best *appsv1.ReplicaSet
-	for i := range replicaSets.Items {
-		rs := &replicaSets.Items[i]
-		if rs.Status.ReadyReplicas == 0 || !metav1.IsControlledBy(rs, found) {
-			continue
-		}
+	for i := range readyLegacy {
+		rs := &readyLegacy[i]
 		if !isLegacyPodTemplate(&rs.Spec.Template, image) {
 			continue
 		}
@@ -462,15 +512,29 @@ func (r *SemanticRouterReconciler) reconcileService(ctx context.Context, sr *vll
 	// Service endpoints. Target the numeric listener port the Envoy sidecar
 	// still serves until the image update completes the migration.
 	deployment := &appsv1.Deployment{}
-	if err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, deployment); err == nil &&
-		isLegacyPodTemplate(&deployment.Spec.Template, semanticRouterImage(sr)) {
-		for i := range svc.Spec.Ports {
-			if svc.Spec.Ports[i].Port != DefaultListenerPort {
-				continue
+	if err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, deployment); err == nil {
+		keepNumericTarget := isLegacyPodTemplate(&deployment.Spec.Template, semanticRouterImage(sr))
+		readyLegacyPods := false
+		if !keepNumericTarget {
+			// The image update starts a rollout, but the ready legacy Pods only
+			// expose "envoy-http" until their ReplicaSet scales down. Switching to
+			// the named target now would drop them from the endpoints.
+			readyLegacy, listErr := r.readyLegacyReplicaSets(ctx, deployment)
+			if listErr != nil {
+				return listErr
 			}
-			target := svc.Spec.Ports[i].TargetPort
-			if target.Type == intstr.String && !podTemplateExposesPort(&deployment.Spec.Template, target.StrVal) {
-				svc.Spec.Ports[i].TargetPort = intstr.FromInt32(DefaultListenerPort)
+			readyLegacyPods = len(readyLegacy) > 0
+		}
+		if keepNumericTarget || readyLegacyPods {
+			for i := range svc.Spec.Ports {
+				if svc.Spec.Ports[i].Port != DefaultListenerPort {
+					continue
+				}
+				target := svc.Spec.Ports[i].TargetPort
+				if target.Type == intstr.String &&
+					(readyLegacyPods || !podTemplateExposesPort(&deployment.Spec.Template, target.StrVal)) {
+					svc.Spec.Ports[i].TargetPort = intstr.FromInt32(DefaultListenerPort)
+				}
 			}
 		}
 	}
