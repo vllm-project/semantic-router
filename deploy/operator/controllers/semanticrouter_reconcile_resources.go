@@ -163,6 +163,12 @@ func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found 
 	if isLegacyPodTemplate(&found.Spec.Template, image) {
 		return &found.Spec.Template, nil
 	}
+	// The image changed together with the mode: the running template is the
+	// one to apply, and an older legacy ReplicaSet must not be restored.
+	if len(found.Spec.Template.Spec.Containers) > 0 &&
+		found.Spec.Template.Spec.Containers[0].Image != image {
+		return nil, nil
+	}
 
 	replicaSets := &appsv1.ReplicaSetList{}
 	listOptions := []client.ListOption{client.InNamespace(found.Namespace)}
