@@ -293,6 +293,211 @@ ROUTER = graph(
 )
 
 
+class GoIgnoresTests(unittest.TestCase):
+    """The go tool skips testdata and names starting with "_" or "."."""
+
+    def test_ignored_paths(self) -> None:
+        for path in (
+            router("pkg/config/testdata/x.go"),
+            router("pkg/config/_examples/x.go"),
+            router("pkg/config/.cache/x.go"),
+            router("pkg/config/_x.go"),
+            router("pkg/config/.x.go"),
+        ):
+            self.assertTrue(stale_base._go_ignores(path), path)
+
+    def test_built_paths(self) -> None:
+        for path in (
+            router("pkg/config/a.go"),
+            router("pkg/config/a_test.go"),
+            router("pkg/config/x_testdata.go"),
+            router("pkg/testdatax/a.go"),
+        ):
+            self.assertFalse(stale_base._go_ignores(path), path)
+
+    def test_an_ignored_go_file_does_not_spread_but_belongs_to_its_package(
+        self,
+    ) -> None:
+        for path in (
+            router("pkg/config/_x.go"),
+            router("pkg/config/.x.go"),
+            router("pkg/config/_examples/x.go"),
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(ROUTER.spreads(path))
+                self.assertEqual(ROUTER.package_of(path), unit("pkg/config"))
+
+    def test_an_embedded_file_spreads_even_when_go_would_ignore_it(self) -> None:
+        # go:embed can name such files outright, or match them with all:.
+        names = ["_defaults.json", "testdata/x.txt", ".hidden.json"]
+        built = graph(
+            record("pkg/config", EmbedFiles=names),
+            record("pkg/extproc", Imports=imports("pkg/config")),
+        )
+        for name in names:
+            with self.subTest(name=name):
+                self.assertTrue(built.spreads(router(f"pkg/config/{name}")))
+                self.assertFalse(ROUTER.spreads(router(f"pkg/config/{name}")))
+        verdict = stale_base.evaluate(
+            PR,
+            [router("pkg/extproc/a.go")],
+            BASE,
+            [commit("1", "defaults", router("pkg/config/_defaults.json"))],
+            graph=built,
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/extproc')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_nothing_outside_the_router_module_spreads(self) -> None:
+        # NO_DIFF relies on this: only a Router change can reach a hidden import.
+        for path in (
+            "dashboard/backend/handlers/a.go",
+            "deploy/operator/api/v1/types.go",
+            "perf/cmd/main.go",
+            "e2e/pkg/x.go",
+            router("go.mod"),
+        ):
+            self.assertFalse(ROUTER.spreads(path), path)
+
+
+def diff(*lines: str) -> str:
+    """A unified diff hunk, as GitHub returns it in a pull request's file list."""
+    return "\n".join(["@@ -1,4 +1,9 @@ package x", *lines])
+
+
+class AddedImportPathsTests(unittest.TestCase):
+    """Import paths are read only from the lines a diff adds."""
+
+    def test_every_import_spec_form_is_read(self) -> None:
+        patch = diff(
+            '+import "example/router/pkg/single"',
+            '+import x "example/router/pkg/single_alias";',
+            '+\t"example/router/pkg/block"',
+            '+\tcfg "example/router/pkg/alias"',
+            '+\t_ "example/router/pkg/blank"',
+            '+\t. "example/router/pkg/dot"',
+            "+\t`example/router/pkg/raw`",
+            '+\t"example/router/pkg/commented" // why',
+            '+\tΔ "example/router/pkg/unicode"',
+        )
+        self.assertEqual(
+            stale_base.added_import_paths(patch),
+            {
+                f"example/router/pkg/{name}"
+                for name in (
+                    "single",
+                    "single_alias",
+                    "block",
+                    "alias",
+                    "blank",
+                    "dot",
+                    "raw",
+                    "commented",
+                    "unicode",
+                )
+            },
+        )
+
+    def test_lines_that_are_not_added_import_specs_are_skipped(self) -> None:
+        patch = diff(
+            " import (",
+            '-\t"example/router/pkg/removed"',
+            '\t"example/router/pkg/context"',
+            "+import (",
+            '+\t"example/router/pkg/element",',
+            '+\tname := "example/router/pkg/assigned"',
+            '+\tfmt.Println("example/router/pkg/argument")',
+            "\\ No newline at end of file",
+        )
+        self.assertEqual(stale_base.added_import_paths(patch), frozenset())
+
+    def test_crlf_and_a_whole_new_file(self) -> None:
+        new_file = "\n".join(
+            [
+                "@@ -0,0 +1,7 @@",
+                "+package api\r",
+                "+\r",
+                "+import (\r",
+                '+\t"fmt"\r',
+                '+\t"example/router/pkg/config"\r',
+                "+)\r",
+            ]
+        )
+        self.assertEqual(
+            stale_base.added_import_paths(new_file),
+            {"fmt", "example/router/pkg/config"},
+        )
+
+
+class WithImportsTests(unittest.TestCase):
+    """Edges a PR's diff adds join main's graph without changing it."""
+
+    CONFIG = f"{MODULE}/pkg/config"
+
+    def test_a_non_test_file_adds_an_edge_that_spreads(self) -> None:
+        # pkg/router imports nothing on main; the PR makes it import config,
+        # and pkg/api imports pkg/router on main.
+        added = ROUTER.with_imports({router("pkg/router/r.go"): [self.CONFIG]})
+        reached = added.dependents([unit("pkg/config")])
+        self.assertEqual(reached[unit("pkg/router")], unit("pkg/config"))
+        self.assertEqual(reached[unit("pkg/api")], unit("pkg/config"))
+
+    def test_a_test_file_adds_a_one_step_test_edge(self) -> None:
+        added = ROUTER.with_imports({router("pkg/router/r_test.go"): [self.CONFIG]})
+        reached = added.dependents([unit("pkg/config")])
+        self.assertIn(unit("pkg/router"), reached)
+        self.assertNotIn(unit("pkg/api"), reached)
+
+    def test_a_package_the_pr_creates_becomes_an_importer(self) -> None:
+        added = ROUTER.with_imports({router("pkg/brandnew/a.go"): [self.CONFIG]})
+        self.assertIn(unit("pkg/brandnew"), added.dependents([unit("pkg/config")]))
+
+    def test_paths_main_has_no_package_for_are_dropped(self) -> None:
+        added = ROUTER.with_imports(
+            {
+                router("pkg/api/a.go"): [
+                    "fmt",
+                    "github.com/other/lib",
+                    f"{MODULE}/pkg/brandnew",
+                ]
+            }
+        )
+        self.assertEqual(added.importers, ROUTER.importers)
+        self.assertEqual(added.test_importers, ROUTER.test_importers)
+
+    def test_self_imports_and_files_go_ignores_add_nothing(self) -> None:
+        added = ROUTER.with_imports(
+            {
+                router("pkg/config/a.go"): [self.CONFIG],
+                router("pkg/api/testdata/a.go"): [self.CONFIG],
+                router("pkg/api/_tools/a.go"): [self.CONFIG],
+                router("pkg/api/.gen/a.go"): [self.CONFIG],
+                router("pkg/api/_x.go"): [self.CONFIG],
+                router("pkg/api/README.md"): [self.CONFIG],
+            }
+        )
+        self.assertEqual(added.importers, ROUTER.importers)
+        self.assertEqual(added.test_importers, ROUTER.test_importers)
+
+    def test_the_original_graph_is_unchanged(self) -> None:
+        before = (dict(ROUTER.importers), dict(ROUTER.test_importers))
+        ROUTER.with_imports(
+            {
+                router("pkg/api/a.go"): [self.CONFIG],
+                router("pkg/api/a_test.go"): [self.CONFIG],
+            }
+        )
+        self.assertEqual((dict(ROUTER.importers), dict(ROUTER.test_importers)), before)
+        self.assertNotIn(unit("pkg/api"), ROUTER.dependents([unit("pkg/config")]))
+
+    def test_import_paths_map_to_packages(self) -> None:
+        self.assertEqual(ROUTER.import_units[self.CONFIG], unit("pkg/config"))
+        self.assertEqual(len(ROUTER.import_units), len(ROUTER.packages))
+
+
 class EvaluateWithGraphTests(unittest.TestCase):
     """A main change reaches the PR through the packages the PR imports."""
 

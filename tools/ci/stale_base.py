@@ -35,7 +35,7 @@ import tempfile
 import time
 from collections import deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 from core_test_selection import COMPILED_SUFFIXES, MODULE_PATH, load_graph
@@ -141,6 +141,48 @@ def _directory_unit(path: str) -> str:
     return f"{PurePosixPath(path).parent.as_posix()}/"
 
 
+def _go_ignores(path: str) -> bool:
+    """Whether the go tool skips this path when it builds packages.
+
+    It ignores files and directories whose names start with "_" or ".", and
+    directories named testdata. go:embed can still name such a file, which go
+    list then reports under EmbedFiles; callers check that first.
+    """
+    parts = PurePosixPath(path).parts
+    return "testdata" in parts[:-1] or any(p.startswith(("_", ".")) for p in parts)
+
+
+# A line a unified diff adds that holds one import spec: an optional `import`
+# keyword, an optional name (an identifier, `_` or `.`), the path as an
+# interpreted or raw string, then an optional semicolon and comment. A string
+# list element keeps its trailing comma under gofmt, so it does not match.
+# Escapes inside an interpreted string are not decoded: that is legal Go, but
+# gofmt never writes an import path that way.
+_ADDED_IMPORT = re.compile(
+    r"""^\+\s*(?:import\s+)?(?:(?:[^\W\d]\w*|\.)\s+)?"""
+    r"""(?:"([^"\\]*)"|`([^`]*)`)\s*;?\s*(?://.*|/\*.*\*/\s*)?$"""
+)
+
+
+def added_import_paths(patch: str) -> frozenset[str]:
+    """Return the import paths on the lines a unified diff adds.
+
+    Over-matching only adds an edge to the graph, so it can make a result
+    STALE but never FRESH; GoGraph.with_imports keeps only paths that name a
+    package on main.
+    """
+    found = set()
+    for line in patch.splitlines():
+        match = _ADDED_IMPORT.match(line.rstrip("\r"))
+        if match:
+            found.add(match.group(1) if match.group(1) is not None else match[2])
+    return frozenset(found)
+
+
+def _frozen(edges: Mapping[str, Iterable[str]]) -> dict[str, frozenset[str]]:
+    return {package: frozenset(others) for package, others in edges.items()}
+
+
 @dataclass(frozen=True)
 class GoGraph:
     """Router packages and the packages that import them, from go list on main.
@@ -156,6 +198,8 @@ class GoGraph:
     test_importers: Mapping[str, frozenset[str]]
     # repo-relative files compiled into a non-test package through go:embed
     embedded: frozenset[str]
+    # import path -> package, for every package in the module
+    import_units: Mapping[str, str]
 
     @classmethod
     def from_records(cls, root: Path, records: Iterable[dict]) -> GoGraph:
@@ -187,9 +231,36 @@ class GoGraph:
             embedded.update(f"{unit}{name}" for name in record.get("EmbedFiles") or ())
         return cls(
             packages=frozenset(units.values()),
-            importers={k: frozenset(v) for k, v in importers.items()},
-            test_importers={k: frozenset(v) for k, v in test_importers.items()},
+            importers=_frozen(importers),
+            test_importers=_frozen(test_importers),
             embedded=frozenset(embedded),
+            import_units=units,
+        )
+
+    def with_imports(self, added: Mapping[str, Iterable[str]]) -> GoGraph:
+        """Return this graph plus the import edges a PR's diff adds.
+
+        added maps a changed Go file to the import paths its diff adds. The
+        file's package is its directory, even one main does not have yet, so
+        a package the PR creates is covered. Import paths main has no package
+        for are dropped: they are external, or new in the PR, and main changed
+        neither. A *_test.go file adds a test edge, any other file an import
+        edge, as in from_records. Files Go ignores add nothing. This graph is
+        left unchanged.
+        """
+        importers = {k: set(v) for k, v in self.importers.items()}
+        test_importers = {k: set(v) for k, v in self.test_importers.items()}
+        for path in sorted(added):
+            if not path.endswith(".go") or _go_ignores(path):
+                continue
+            importer = _directory_unit(path)
+            edges = test_importers if path.endswith("_test.go") else importers
+            for import_path in added[path]:
+                target = self.import_units.get(import_path)
+                if target is not None and target != importer:
+                    edges.setdefault(target, set()).add(importer)
+        return replace(
+            self, importers=_frozen(importers), test_importers=_frozen(test_importers)
         )
 
     def package_of(self, path: str) -> str | None:
@@ -197,10 +268,10 @@ class GoGraph:
 
         A Go file belongs only to its own directory, so a file of a deleted
         package is not pinned on a parent package. Any other file, and a Go
-        file under testdata (which the toolchain ignores), belongs to the
-        nearest package directory above it.
+        file the toolchain ignores (under testdata, or named with a leading
+        "_" or "."), belongs to the nearest package directory above it.
         """
-        if path.endswith(".go") and "testdata" not in PurePosixPath(path).parts:
+        if path.endswith(".go") and not _go_ignores(path):
             unit = _directory_unit(path)
             return unit if unit in self.packages else None
         directory = PurePosixPath(path).parent
@@ -218,11 +289,13 @@ class GoGraph:
         non-test Go, assembly, C or syso file directly in a package directory.
         Matching by suffix rather than go list's per-platform file lists keeps
         a file built only for another platform, such as *_arm64.s, in scope.
-        A *_test.go file, a test-only embed and testdata never reach importers.
+        A *_test.go file, a test-only embed and a file Go ignores never reach
+        importers. Embedded files are checked first: go:embed can name a file
+        Go otherwise ignores, such as _defaults.json or testdata/x.txt.
         """
         if path in self.embedded:
             return True
-        if path.endswith("_test.go") or "testdata" in PurePosixPath(path).parts:
+        if path.endswith("_test.go") or _go_ignores(path):
             return False
         return (
             path.endswith(COMPILED_SUFFIXES) and _directory_unit(path) in self.packages
