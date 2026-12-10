@@ -82,6 +82,8 @@ type RouterConfig struct {
 	// SkipExternalAssetValidation is set only for untrusted read-only
 	// validation requests, which must never trigger filesystem reads.
 	SkipExternalAssetValidation bool `yaml:"-" json:"-"`
+	// deferredRateLimitTypes identifies types kept for the Router by an editor parse.
+	deferredRateLimitTypes map[int]bool
 
 	// RoutingFragmentOnly marks a config parsed from a routing-only document,
 	// which carries no provider or global state. Validation that depends on

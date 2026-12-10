@@ -205,14 +205,21 @@ func parseYAMLBytesWithOptions(
 	env *envExpander,
 ) (*RouterConfig, error) {
 	var expand func(map[string]interface{})
+	var deferredTypes map[int]bool
 	if env != nil {
-		expand = env.expandMap
+		expand = func(raw map[string]interface{}) {
+			if env.keepUnset {
+				deferredTypes = env.deferredRateLimitTypes(raw)
+			}
+			env.expandMap(raw)
+		}
 	}
 	cfg, err := decodeYAMLBytes(data, expand)
 	if err != nil {
 		return nil, err
 	}
 	cfg.ConfigBaseDir = baseDir
+	cfg.deferredRateLimitTypes = deferredTypes
 	if err := finalizeParsedConfig(cfg); err != nil {
 		return nil, err
 	}

@@ -48,6 +48,10 @@ and `PUT /api/v1/config`, but preserves `${ENV_VAR}` references verbatim rather
 than reading process secrets. The endpoint requires `config.read`; plaintext
 secret viewing is not implied.
 
+Each `global.services.ratelimit.providers` entry needs a supported `type`.
+Use `envoy-ratelimit` with a nonempty `address`, or `local-limiter` with at
+least one rule. Errors for these checks identify the provider index and field.
+
 ### API
 
 ```yaml
