@@ -549,7 +549,7 @@ providers:
   ```
 
   这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）和 `reasoning_budget_tokens`（见上文的 Chat 推理预算）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
-- 响应保持客户端协议的 JSON 或 SSE 结构。提供方的传输错误和不完整的流与成功的模型响应分开翻译。
+- 响应保持客户端协议的 JSON 或 SSE 结构。提供方的传输错误和不完整的流与成功的模型响应分开翻译。不是可读错误的提供方错误体（例如空响应体）会带着提供方的 HTTP 状态码到达客户端，消息写明该状态码以及收到的内容；错误体的文本不会被转发，因为提供方可能在其中回显提示词，开启响应捕获时 Router Replay 会保留它。
 - 对于 Anthropic 兼容的提供方，缺失的可空 `stop_sequence` 会被解释为 null，并附带一条有界的兼容性诊断。这适用于非流式 Messages、`message_start.message` 和 `message_delta.delta`。显式的 null 不需要诊断；`stop_sequence` 停止原因仍然要求非空的匹配序列，终止增量仍然要求 `stop_reason`。
 - 当 OpenAI 兼容的 Chat 提供方在 `choices[].stop_reason` 中给出匹配到的停止字符串时（vLLM 就是这样），Anthropic Messages 客户端会收到带有该序列的 `stop_sequence` 停止原因。Chat 和 Responses 客户端不受影响。
 - vLLM 的服务元数据无论取什么值都不会使回复失败：回复或流块顶层的 `prompt_logprobs`、`prompt_token_ids`、`prompt_text`、`prompt_routed_experts`、`kv_transfer_params`、`ec_transfer_params` 和 `metrics`，以及其 choices 中的 `token_ids`、`routed_experts` 和 `weight_versions`。任何客户端都收不到它们，也收不到服务器的 `system_fingerprint`（它包含 vLLM 的版本、提交和并行布局）；Router 没有自己的稳定指纹可以代替发送，`x-vsr-config-version` 指出提供服务的配置。Chat 后端的 Chat 客户端按后端发送的原样收到回复的其余部分，无论非流式还是流式。null 或空以外的元数据值报告为 `dropped`。在 vLLM-Omni 的流中，`modality` 不是 `text` 的块会以 `unsupported_upstream_audio`（或 `unsupported_upstream_modality`）失败，因为其 `delta.content` 携带的是编码后的媒体，而不是回答文本。

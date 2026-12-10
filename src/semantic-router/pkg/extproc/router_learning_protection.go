@@ -201,6 +201,11 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 			return rescue, nil
 		}
 	}
+	if input.ctx.movesRung() {
+		// A move to a lone rung lists the nearest rungs as its failover, which
+		// can include the held model; the move still routes to its own rung.
+		return r.protectionDecisionFromResult(input, learningCtx, baseResult, preflight, proposal), nil
+	}
 	if protected, ok := heldModelProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity, release.honored, retentionKeepsCurrentModel(input.ctx)); ok {
 		attachRejectedRescue(protected, rescue.selectionResult)
 		return r.protectionDecisionFromResult(input, learningCtx, protected, preflight, proposal), nil

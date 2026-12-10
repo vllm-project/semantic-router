@@ -33,17 +33,25 @@ func envInt(key string, def int) (int, error) {
 }
 
 func applySignupConfig(cfg *Config) error {
-	signup, err := loadSignupConfig()
+	signup, err := loadSignupConfig(cfg.signupDefault)
 	if err != nil {
 		return err
+	}
+	if signup.Open && cfg.PasswordLoginDisabled {
+		return fmt.Errorf("DASHBOARD_SIGNUP=open needs password sign-in: sign-up makes password accounts, and DASHBOARD_PASSWORD_LOGIN is off")
 	}
 	cfg.Signup = signup
 	return nil
 }
 
-func loadSignupConfig() (SignupConfig, error) {
+// loadSignupConfig reads the sign-up settings; def is DASHBOARD_SIGNUP's
+// value when it is unset ("closed" unless the OIDC settings file opens it).
+func loadSignupConfig(def string) (SignupConfig, error) {
+	if def == "" {
+		def = "closed"
+	}
 	cfg := SignupConfig{TrustedProxies: env("DASHBOARD_TRUSTED_PROXIES", "")}
-	switch mode := strings.ToLower(strings.TrimSpace(env("DASHBOARD_SIGNUP", "closed"))); mode {
+	switch mode := strings.ToLower(strings.TrimSpace(env("DASHBOARD_SIGNUP", def))); mode {
 	case "open":
 		cfg.Open = true
 	case "closed", "":
