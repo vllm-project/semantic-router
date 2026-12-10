@@ -23,6 +23,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemone"
 )
 
 func TestStandaloneEntrypointsOnlyWithoutClientKeys(t *testing.T) {
@@ -70,6 +71,85 @@ global:
 		}
 	}
 	require.Len(t, arrived, 1, "only the public entrypoint should reach the backend")
+}
+
+func TestStandaloneModelDiscoveryFiltersTheMergedSystemOneCatalog(t *testing.T) {
+	t.Setenv("CATALOG_CHAT_KEY", "chat-key")
+	t.Setenv("CATALOG_SYSTEM_ONE_KEY", "native-key")
+	const chatModel, nativeModel = "company/chat", "company/decision"
+	listener := config.Listener{Name: "public", Port: 8899, APIs: config.ListenerAPIs{
+		"chat_completions": {Models: []string{chatModel}},
+		"systemone":        {Models: []string{nativeModel}}, // The default vllm-sr/5.0 codec.
+	}}
+	cfg := &config.RouterConfig{
+		Recipes: []config.RoutingRecipe{{Name: config.DefaultRecipeName}, {Name: "native"}},
+		Entrypoints: []config.EntrypointMapping{
+			{ModelNames: []string{chatModel}, Recipe: config.DefaultRecipeName, ClientAuth: &config.EntrypointClientAuth{
+				Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{"CATALOG_CHAT_KEY"},
+			}},
+			{API: config.SystemOneAPI, ModelNames: []string{nativeModel}, Recipe: "native", ClientAuth: &config.EntrypointClientAuth{
+				Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{"CATALOG_SYSTEM_ONE_KEY"},
+			}},
+		},
+	}
+	cfg.Listeners = []config.Listener{listener}
+	snapshot, err := configsnapshot.NewManager(configsnapshot.Options{}).Install(context.Background(), configsnapshot.Update{Config: cfg})
+	require.NoError(t, err)
+	router := &extproc.OpenAIRouter{Config: snapshot.Config()}
+	service := extproc.NewRouterServiceForSnapshot(router, snapshot)
+	t.Cleanup(func() { require.NoError(t, service.Close()) })
+	serving := gateway.Serving{
+		Engine:    routing.NewEngine(router, routing.DefaultOptions),
+		SystemOne: systemone.Handler(cfg, &listener, nil, systemone.ClientAuth{Served: snapshot.ClientAuth()}),
+	}
+	applyListenerAPIs(&serving, cfg, listener.Name)
+	handler, err := gateway.NewHandler(gateway.Options{Serving: gateway.Static(serving), Listener: listener.Name})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, key    string
+		chat, native []string
+	}{
+		{name: "anonymous"},
+		{name: "chat key", key: "chat-key", chat: []string{chatModel}},
+		{name: "System One key", key: "native-key", native: []string{nativeModel}},
+		{name: "unknown key", key: "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, path := range []string{"/v1/models", "/v1/systemone/models"} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				if tc.key != "" {
+					req.Header.Set("Authorization", "Bearer "+tc.key)
+				}
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, req)
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+				var list struct {
+					Data   []struct{ ID string }
+					Models []struct {
+						Name string
+						Card struct{ ID string }
+					}
+				}
+				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &list))
+				if path == "/v1/models" {
+					require.NotNil(t, list.Data)
+					var chat []string
+					for _, model := range list.Data {
+						chat = append(chat, model.ID)
+					}
+					require.Equal(t, tc.chat, chat)
+				}
+				require.NotNil(t, list.Models)
+				var native []string
+				for _, model := range list.Models {
+					native = append(native, model.Name)
+					require.Equal(t, model.Name, model.Card.ID, "vllm-sr/5.0 model card")
+				}
+				require.Equal(t, tc.native, native)
+			}
+		})
+	}
 }
 
 // A standalone listener serves an entrypoint with client keys only to a
@@ -169,6 +249,29 @@ global:
 	send := func(model string, header map[string]string) (int, string, http.Header) {
 		return request(http.MethodPost, "/v1/chat/completions", `{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`, header)
 	}
+
+	t.Run("model discovery", func(t *testing.T) {
+		for _, tc := range []struct {
+			header map[string]string
+			want   []string
+		}{
+			{nil, []string{"company/public"}},
+			{map[string]string{"Authorization": "Bearer fast-1"}, []string{"company/public", "company/fast"}},
+			{map[string]string{"Authorization": "Bearer fast-2"}, []string{"company/public"}},
+		} {
+			status, body, header := request(http.MethodGet, "/v1/models", "", tc.header)
+			require.Equal(t, http.StatusOK, status, body)
+			require.Equal(t, "no-store", header.Get("Cache-Control"))
+			var list extproc.OpenAIModelList
+			require.NoError(t, json.Unmarshal([]byte(body), &list))
+			names := make([]string, 0, len(list.Data))
+			for _, model := range list.Data {
+				names = append(names, model.ID)
+			}
+			require.ElementsMatch(t, tc.want, names)
+		}
+		require.Empty(t, calls(), "model discovery is served by the Router")
+	})
 
 	for _, attempt := range []struct {
 		name   string

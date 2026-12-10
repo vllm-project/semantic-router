@@ -432,8 +432,11 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		return "", entropy.ReasoningDecision{}, err
 	}
 	move, moving := ctx.retentionMoves[decisionName]
+	if hold := ctx.toolTurnHold; hold != nil && !moving {
+		move, moving = hold.rung()
+	}
 	if moving {
-		if eligibleModelRefs, err = rungCandidates(move, eligibleModelRefs, decisionName); err != nil {
+		if eligibleModelRefs, err = rungCandidates(move, result.Decision.ModelRefs, eligibleModelRefs, decisionName); err != nil {
 			return "", entropy.ReasoningDecision{}, err
 		}
 	}

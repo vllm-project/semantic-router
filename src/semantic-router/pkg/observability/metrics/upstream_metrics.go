@@ -189,18 +189,32 @@ func boolGauge(value bool) float64 {
 	return 0
 }
 
+// upstreamVecs lists every upstream metric, so deleting a cluster or one of
+// its endpoints reaches each series that carries those labels. A metric
+// without one of the labels matches nothing.
+var upstreamVecs = []interface {
+	DeletePartialMatch(prometheus.Labels) int
+}{
+	UpstreamRequestsTotal, UpstreamRetriesTotal, UpstreamAttemptsTotal, UpstreamAttemptDuration,
+	UpstreamActiveRequests, UpstreamStreamsTotal,
+	UpstreamEndpointHealthy, UpstreamClusterPanic, UpstreamEjectionsTotal, UpstreamHealthChecksTotal,
+	UpstreamOverflowTotal,
+}
+
+func deleteUpstreamSeries(labels prometheus.Labels) {
+	for _, vec := range upstreamVecs {
+		vec.DeletePartialMatch(labels)
+	}
+}
+
+// DeleteUpstreamEndpoint drops the series of one endpoint of a cluster that
+// is still configured, so a removed backend does not linger on dashboards.
+func DeleteUpstreamEndpoint(cluster, endpoint string) {
+	deleteUpstreamSeries(prometheus.Labels{"cluster": labelOrUnknown(cluster), "endpoint": labelOrUnknown(endpoint)})
+}
+
 // DeleteUpstreamCluster drops every upstream series of a cluster that no
 // longer exists, so removed aliases do not linger on dashboards.
 func DeleteUpstreamCluster(cluster string) {
-	labels := prometheus.Labels{"cluster": labelOrUnknown(cluster)}
-	for _, vec := range []interface {
-		DeletePartialMatch(prometheus.Labels) int
-	}{
-		UpstreamRequestsTotal, UpstreamRetriesTotal, UpstreamAttemptsTotal, UpstreamAttemptDuration,
-		UpstreamActiveRequests, UpstreamStreamsTotal,
-		UpstreamEndpointHealthy, UpstreamClusterPanic, UpstreamEjectionsTotal, UpstreamHealthChecksTotal,
-		UpstreamOverflowTotal,
-	} {
-		vec.DeletePartialMatch(labels)
-	}
+	deleteUpstreamSeries(prometheus.Labels{"cluster": labelOrUnknown(cluster)})
 }

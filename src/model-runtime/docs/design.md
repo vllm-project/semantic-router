@@ -1286,11 +1286,13 @@ keeping the batches their arrival formed; a started batch, a job split over
 forwards once one of them ran, and reference forwards keep their plan. Each job
 is answered as soon as its own batches have run. The order of
 forwards never changes a batch's contents, so answers are unchanged. Deadlines
-travel with jobs; a job whose deadline passes before its next batch runs is
-answered `deadline_exceeded` and its remaining batches are skipped. A client
-that disconnects before its answer cancels its jobs the same way: they leave
-the queue at once and stop counting against admission, and the request is
-counted with status 499 in the metrics. Admission
+travel with jobs; a job whose deadline passes before its next batch runs, or
+during its last one, is answered `deadline_exceeded` and its remaining batches
+are skipped. A client that disconnects before its answer cancels its jobs the
+same way: they leave the queue at once and stop counting against admission,
+and the request is counted with status 499 in the metrics. A forward stops at
+its next layer (`EngineModel.stop_points`) once every job in it is cancelled or
+past its deadline, so the next request does not wait for it. Admission
 bounds, per model, the jobs not yet answered (queued, planned or running) and
 their tokens, and answers 429 at once, for a whole group or none of it. On
 CPU, workers of different models share the process's intra-op thread pool
