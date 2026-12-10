@@ -13,7 +13,7 @@ describe('setup wizard panels', () => {
       createElement(SetupWizardStepRail, {
         currentStep: 1,
         finished: false,
-        summaries: ['1 model connected', 'From scratch', 'Vela 3.0 fast', 'Writes config.yaml'],
+        summaries: ['1 model connected', 'From scratch', 'Vela 3.0 fast', 'Writes runtime config'],
         onGoToStep: () => true,
       }),
     )
