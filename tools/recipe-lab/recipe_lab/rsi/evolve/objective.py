@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Callable, Mapping, Sequence
 
 from recipe_lab.rsi.models import CaseResult, ResolvedGoal
@@ -41,16 +42,28 @@ def make_objective(
     ``agent_stable``: maximize quality with a tiny cost tiebreak.
     """
     q_ref = float(reference.get("quality", 0.0))
+    c_ref = float(reference.get("cost", 0.0)) or 1.0  # cost is scale-free
     delta = goal.non_inferior_delta
 
+    margin = float(((goal.constraints or {}).get("quality") or {}).get("margin", 0.01))
+    target = None if goal.min_quality is None else float(goal.min_quality) + margin
     if in_recovery(goal, q_ref):
-        return lambda m: float(m["quality"]) - 0.02 * float(m["cost"])
+        floor = float(target)  # search aims above the floor: measurement noise
+
+        def recovery(m: Metrics) -> float:
+            q, c = float(m["quality"]), float(m["cost"]) / c_ref
+            if q >= floor:  # any restored recipe beats any unrestored one
+                return -0.01 * math.log1p(c)
+            return -0.1 - 10.0 * (floor - q) - 0.001 * c
+
+        return recovery
 
     if goal.profile in {"quality_first", "agent_stable"}:
-        return lambda m: float(m["quality"]) - 0.05 * float(m["cost"])
+        return lambda m: float(m["quality"]) - 0.05 * float(m["cost"]) / c_ref
 
     def cost_first(m: Metrics) -> float:
-        shortfall = max(0.0, q_ref - delta - float(m["quality"]))
-        return -float(m["cost"]) - penalty * shortfall
+        thr = q_ref - delta if target is None else max(q_ref - delta, target)
+        shortfall = max(0.0, thr - float(m["quality"]))
+        return -float(m["cost"]) / c_ref - penalty * shortfall
 
     return cost_first

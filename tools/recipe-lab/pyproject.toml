@@ -11,6 +11,7 @@ dependencies = ["PyYAML>=6.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+rsi-real = ["numpy>=1.24", "scikit-learn>=1.3", "pandas>=2.0"]
 
 [project.scripts]
 recipe-lab = "recipe_lab.cli:main"

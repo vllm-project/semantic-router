@@ -1,7 +1,11 @@
 """Path addressing for recipe documents.
 
-Grammar: ``key(.key)*`` where a key may carry one selector, either
-``[name=value]`` (list of mappings, match on ``name``) or ``[index]``.
+Grammar: ``key(.key)*`` where a key may carry one selector:
+
+* ``[name=value]``  list of mappings, match on ``name``
+* ``[index]``       list position
+* ``[key=value]``   dict member (for keys that contain dots or slashes)
+
 Dots inside brackets are part of the selector value.
 """
 
@@ -9,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-Segment = tuple[str, "str | int | None"]
+Segment = tuple[str, "str | int | tuple[str, str] | None"]
 
 
 def parse_path(path: str) -> list[Segment]:
@@ -34,7 +38,9 @@ def parse_path(path: str) -> list[Segment]:
             raise ValueError(f"empty segment in path {path!r}")
         if part.endswith("]") and "[" in part:
             key, sel = part[:-1].split("[", 1)
-            if sel.startswith("name="):
+            if sel.startswith("key="):
+                out.append((key, ("key", sel[len("key=") :])))
+            elif sel.startswith("name="):
                 out.append((key, sel[len("name=") :]))
             else:
                 out.append((key, int(sel)))
@@ -49,6 +55,10 @@ def _select(container: Any, key: str, sel: "str | int | None") -> Any:
     node = container[key]
     if sel is None:
         return node
+    if isinstance(sel, tuple):
+        if not isinstance(node, dict) or sel[1] not in node:
+            raise KeyError(f"{key}[key={sel[1]}]")
+        return node[sel[1]]
     if not isinstance(node, list):
         raise KeyError(f"{key} is not a list")
     if isinstance(sel, int):
@@ -75,14 +85,24 @@ def set_path(document: dict[str, Any], path: str, value: Any) -> None:
     segments = parse_path(path)
     node: Any = document
     for key, sel in segments[:-1]:
-        if sel is None and isinstance(node, dict) and key not in node:
+        if (
+            isinstance(node, dict)
+            and key not in node
+            and (sel is None or isinstance(sel, tuple))
+        ):
             node[key] = {}
+        if isinstance(sel, tuple):
+            holder = node[key]
+            holder.setdefault(sel[1], {})
         node = _select(node, key, sel)
     key, sel = segments[-1]
     if not isinstance(node, dict):
         raise KeyError(key)
     if sel is None:
         node[key] = value
+        return
+    if isinstance(sel, tuple):
+        node.setdefault(key, {})[sel[1]] = value
         return
     target = _select(node, key, None)
     if isinstance(sel, int):

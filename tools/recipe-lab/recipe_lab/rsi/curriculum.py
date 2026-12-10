@@ -55,7 +55,16 @@ def advise_stage(
         if support >= 20:
             return StageAdvice(
                 "D",
-                ["topology", "evolve", "rule", "fast"],
+                [
+                    "topology",
+                    "evolve",
+                    "space_evolve",
+                    "space_bo",
+                    "bayes_ladder",
+                    "threshold_bo",
+                    "rule",
+                    "fast",
+                ],
                 "stable structural mismatch; topology unlocked",
             )
     if has_signal_truth and ({"E1_signal", "E2_policy"} & classes):
@@ -64,23 +73,33 @@ def advise_stage(
             [
                 "threshold",
                 "threshold_bo",
+                "space_bo",
                 "rule",
                 "fast",
                 "modelrefs_ladder",
                 "bayes_ladder",
                 "evolve",
+                "space_evolve",
             ],
             "signal/policy findings with truth available",
         )
     if {"overprovisioned", "underpowered", "E3_capability"} & classes:
         return StageAdvice(
             "B",
-            ["modelrefs_ladder", "bayes_ladder", "threshold_bo", "evolve", "fast"],
+            [
+                "modelrefs_ladder",
+                "bayes_ladder",
+                "threshold_bo",
+                "space_bo",
+                "evolve",
+                "space_evolve",
+                "fast",
+            ],
             "cost/capability ladder refinement",
         )
     return StageAdvice(
         "A",
-        ["fast", "modelrefs_ladder", "bayes_ladder", "threshold_bo"],
+        ["fast", "modelrefs_ladder", "bayes_ladder", "threshold_bo", "space_bo"],
         "flat bootstrap / low evidence",
     )
 
