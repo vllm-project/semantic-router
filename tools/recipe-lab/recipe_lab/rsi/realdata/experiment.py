@@ -24,7 +24,6 @@ from recipe_lab.rsi.d3 import (
     CountingBackend,
     D3Client,
     D3ItemProposer,
-    Memory,
     RandomClient,
     RandomSpaceProposer,
 )
@@ -75,7 +74,7 @@ class Arm:
     topology: bool = False
     domains: tuple[str, ...] = ()  # ConfigSpace domains enabled (empty = all)
     note: str = ""
-    d3: str = ""  # "" | random | zero | memory | hybrid  (item-wise proposer)
+    d3: str = ""  # "" | random | zero | hybrid  (item-wise proposer)
     budget: int = 0  # calibration evaluations per proposer call (0 = unbudgeted)
 
 
@@ -152,17 +151,12 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "X3_d3_zero", "rsi", ("d3_items",), topology=True,
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="zero",
-        note="d3 judges items, no memory",
+        note="d3 judges items",
     ),
     Arm(
-        "X4_d3_memory", "rsi", ("d3_items",), topology=True,
-        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="memory",
-        note="d3 + external memory",
-    ),
-    Arm(
-        "X5_hybrid", "rsi", ("d3_items",), topology=True,
+        "X4_hybrid", "rsi", ("d3_items",), topology=True,
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid",
-        note="d3 + memory, then evolve on remaining budget",
+        note="d3, then evolve on the remaining budget",
     ),
 )
 
@@ -292,7 +286,6 @@ def _build(
             rng=random.Random(seed + 4),
         ),
     }
-    memory = None
     if arm.d3:
         client = (
             RandomClient(seed + 5)
@@ -302,22 +295,12 @@ def _build(
                 cache_dir=opts.get("d3_cache"),
             )
         )
-        if arm.d3 in ("memory", "hybrid"):
-            mem_dir = opts.get("memory_dir")
-            memory = Memory(
-                Path(mem_dir) / f"{tag}.jsonl" if mem_dir else None,
-                read_dir=mem_dir,
-                dataset=opts.get("dataset", ""),
-                run_id=tag,
-            )
         extra["d3_items"] = D3ItemProposer(
             cb,
             space,
             evidence,
             client,
             domain_labels=labels,
-            memory=memory,
-            use_memory=arm.d3 in ("memory", "hybrid"),
             budget=budget or BUDGET,
             max_ab=max(2, min(8, (budget or BUDGET) // 2)),
             refine=arm.d3 == "hybrid",
@@ -339,9 +322,7 @@ def _build(
     )
     orch.graduation_state.shadow_days = 99.0
     orch.graduation_state.canary_successes = 99
-    if memory is not None:
-        orch.observers.append(memory)
-    orch.telemetry = {"cb": cb, "proposers": extra, "memory": memory}  # type: ignore[attr-defined]
+    orch.telemetry = {"cb": cb, "proposers": extra}  # type: ignore[attr-defined]
     holder["o"] = orch
     return orch
 
@@ -414,7 +395,13 @@ def run_trial(args: tuple) -> dict[str, Any]:
     arm = next(a for a in ARMS if a.name == arm_name)
     uni = universe(seed, dataset)
     w = world_of(dataset, uni)
-    backend = RouterBenchBackend(uni, seed=seed)
+    backend = RouterBenchBackend(
+        uni,
+        seed=seed,
+        visibility=opts.get("visibility", "full"),
+        explore=float(opts.get("explore", 0.1)),
+        history=int(opts.get("history", 3)),
+    )
     init_world(backend, scenario, w)
     drift_at = rounds // 2
     traj: list[dict[str, float]] = []
@@ -463,9 +450,6 @@ def run_trial(args: tuple) -> dict[str, Any]:
             out["d3_rounds"] = d3p.rounds
             if d3p.errors:
                 out["d3_error_sample"] = d3p.errors[0]
-        if tel["memory"] is not None:
-            out["memory_entries"] = len(tel["memory"].entries)
-            out["memory_warm"] = tel["memory"].warm
         return out
 
 

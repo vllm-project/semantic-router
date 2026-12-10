@@ -19,7 +19,6 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Sequence
 
 from recipe_lab.rsi.d3.client import D3Error
-from recipe_lab.rsi.d3.memory import Memory, pick_features
 from recipe_lab.rsi.d3.policy import (
     DEFAULT,
     GATES,
@@ -72,8 +71,6 @@ class D3ItemProposer:
         client: Any,
         *,
         domain_labels: Sequence[str] = (),
-        memory: Memory | None = None,
-        use_memory: bool = True,
         conf: float = 0.75,
         budget: int = 64,
         max_ab: int = 8,
@@ -91,7 +88,6 @@ class D3ItemProposer:
             client,
         )
         self.domain_labels = list(domain_labels)
-        self.memory, self.use_memory = memory, use_memory
         self.conf, self.budget, self.max_ab, self.top_k = conf, budget, max_ab, top_k
         self.refine = refine
         self.min_share, self.max_domains, self.workers = min_share, max_domains, workers
@@ -354,9 +350,6 @@ class D3ItemProposer:
         start_evals = self._now()
         base_score = self._count_score(version.document, objective, seen)
         P0 = policy_from_doc(version.document)
-        lessons = (
-            self.memory.lessons(shares) if (self.memory and self.use_memory) else {}
-        )
 
         # ---- stage 1: pick, one request per domain
         rows_by: dict[str, list] = {}
@@ -377,7 +370,7 @@ class D3ItemProposer:
                 + (f" with escalation to {cur.fallback}" if cur.fallback else "")
             )
             state = self._profile(
-                goal, floor, d, shares[d], rows, cur_s, lessons.get("pick"), ref["quality"]
+                goal, floor, d, shares[d], rows, cur_s, None, ref["quality"]
             )
             reqs[d] = (state, {"pick": self._pick_q(d, rows, best_by[d], floor)})
         ans: dict[tuple, dict[str, Any]] = {}
@@ -403,7 +396,7 @@ class D3ItemProposer:
             cur_s = f"{m1}" + (f" with escalation to {cur.fallback}" if cur and cur.fallback else "")
             state = self._profile(
                 goal, floor, d, shares[d], rows, cur_s,
-                (lessons.get("casc", []) + lessons.get("gate", [])) or None,
+                None,
                 ref["quality"],
             )
             reqs2[d] = (state, qs)
@@ -467,7 +460,6 @@ class D3ItemProposer:
                     continue
                 s = self._count_score(doc_of(Q), objective, seen)
                 ab_log.append((d, kind, s > cur_s + 1e-9, s - cur_s))
-                self._remember_ab(kind, d, Q, rows_by, best_by, shares, s - cur_s)
                 if s > best_s + 1e-9:
                     best_alt, best_s = Q, s
             if best_alt is not None:
@@ -490,11 +482,6 @@ class D3ItemProposer:
             cand = build_candidate(self.name, version, doc, summary, findings)
             if cand is None:
                 continue
-            if self.memory is not None and not isinstance(P, dict):
-                self.memory.hold(
-                    cand.id,
-                    self._pending_items(P, P0, rows_by, best_by, shares, s - base_score),
-                )
             cands.append(cand)
         self.rounds.append(
             {
@@ -540,44 +527,3 @@ class D3ItemProposer:
                     out.append((s, "refined", c.document))
             out = sorted(out, key=lambda t: -t[0])[: self.top_k]
         return out
-
-    # ----------------------------------------------------------------- memory
-    def _feat(self, kind: str, d: str, P: Policy, rows_by, best_by):
-        p = P.doms.get(d)
-        if p is None or d not in rows_by:
-            return None
-        rows = {r[0]: r for r in rows_by[d]}
-        bm, bq, bc = best_by[d]
-        r = rows.get(p.model)
-        if r is None:
-            return None
-        if kind == "pick":
-            return pick_features(bq - r[1], r[2] / bc if bc else 1.0)
-        if kind == "casc":
-            return {"gap": pick_features(bq - r[1], 0.0)["gap"]}
-        if kind == "gate":
-            return {"gate": p.gate}
-        return None
-
-    def _remember_ab(self, kind, d, Q, rows_by, best_by, shares, delta) -> None:
-        if self.memory is None:
-            return
-        f = self._feat(kind, d, Q, rows_by, best_by)
-        if f is None:
-            return
-        self.memory.add(kind, f, delta > 1e-9, delta, shares, "ab")
-
-    def _pending_items(self, P, P0, rows_by, best_by, shares, d_obj):
-        items = []
-        for d, p in P.doms.items():
-            old = P0.doms.get(d)
-            if old == p:
-                continue
-            kinds = ["pick"]
-            if p.fallback:
-                kinds += ["casc", "gate"]
-            for kind in kinds:
-                f = self._feat(kind, d, P, rows_by, best_by)
-                if f is not None:
-                    items.append({"kind": kind, "feat": f, "shares": shares, "d_obj": d_obj})
-        return items
