@@ -101,6 +101,21 @@ class RSIOrchestrator:
         self.ledger = FileLedger(self.workdir / "ledger.jsonl")
         self.versions = FileVersionStore(self.workdir / "versions.json")
         self._goal: ResolvedGoal | None = None
+        self._restore_graduation()
+
+    def _restore_graduation(self) -> None:
+        """Graduation progress lives in the ledger, so a restart keeps it."""
+        rows = self.ledger.list(kind="graduation.state", limit=1)
+        if rows:
+            st = rows[-1]["payload"]
+            for k in ("shadow_days", "canary_successes", "rollback_rate_7d", "open_require_human"):
+                if k in st:
+                    setattr(self.graduation_state, k, type(getattr(self.graduation_state, k))(st[k]))
+
+    def _persist_graduation(self) -> None:
+        self.ledger.append(
+            "graduation.state", {**self.graduation_state.to_dict(), "at": utc_ts()}
+        )
 
     def plan(self) -> dict[str, Any]:
         inv = self.inventory.snapshot(self.intent)
@@ -175,7 +190,10 @@ class RSIOrchestrator:
 
     def run_once(self) -> IterationResult:
         with self._lock:
-            return self._run_once_locked()
+            try:
+                return self._run_once_locked()
+            finally:
+                self._persist_graduation()
 
     def _run_once_locked(self) -> IterationResult:
         if not self.circuit.allow():

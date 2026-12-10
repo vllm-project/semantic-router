@@ -84,6 +84,7 @@ def _intent(replay, config):
                 "runtime_bindings": {
                     "replay_path": str(replay),
                     "config_path": str(config),
+                    "domains": DOMAIN_NAMES,
                 },
             },
         }
@@ -130,16 +131,20 @@ def test_one_intent_file_tunes_the_router_end_to_end(tmp_path):
     replay, config = tmp_path / "replay.jsonl", tmp_path / "out" / "active.yaml"
     _write_replay(replay)
     intent = _intent(replay, config)
+    config.parent.mkdir(parents=True)  # the operator runs everything on the cheapest model today (quality too low)
+    config.write_text(yaml.safe_dump({"recipes": [{"name": "ops", "decisions": [{
+        "name": "default", "priority": 0, "modelRefs": [{"model": "cheap"}],
+        "algorithm": {"type": "static"}}]}]}))
     orch = build_orchestrator(
         intent,
         tmp_path / "work",
         settings=LiveSettings.from_intent(intent),
-        client=ScriptedClient(_scripted),
+        client=ScriptedClient(lambda st, qs: _scripted(st, qs, tol=5)),
     )
     orch.graduation_state.shadow_days = 99.0
     orch.graduation_state.canary_successes = 99
     boot = orch.ensure_bootstrap()
-    assert boot["status"] == "bootstrapped"
+    assert boot["status"] == "exists"  # adopted at build time
     statuses = []
     for _ in range(4):
         res = orch.run_once()
@@ -176,4 +181,44 @@ def test_an_existing_router_config_is_adopted_as_version_zero(tmp_path):
     config.write_text(yaml.safe_dump(doc))
     orch = build_orchestrator(_intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted))
     orch.ensure_bootstrap()
-    assert orch.versions.get_active().document == doc
+    adopted = orch.versions.get_active().document
+    decs = adopted["recipes"][0]["decisions"]
+    assert decs[-1] == doc["recipes"][0]["decisions"][0]  # the operator's own decision stays
+    # every domain now has a decision (a copy of the default), so replay records it
+    assert {d["name"] for d in decs} == {"default", *DOMAIN_NAMES}
+    assert all(d["modelRefs"] == decs[-1]["modelRefs"] for d in decs)
+
+
+def test_domain_coverage_does_not_change_routing_of_a_static_default():
+    from recipe_lab.rsi.live.coverage import cover_domains
+
+    doc = {"recipes": [{"name": "r", "decisions": [
+        {"name": "default", "priority": 0, "modelRefs": [{"model": "a"}], "algorithm": {"type": "static"}}]}]}
+    out = cover_domains(doc, ["x", "y"])
+    assert real_schema_errors(out) == []
+    assert cover_domains(out, ["x", "y"]) == out  # idempotent
+
+
+def test_graduation_progress_survives_a_restart(tmp_path):
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay, n=300)
+    a = build_orchestrator(_intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted))
+    a.graduation_state.shadow_days = 3.5
+    a.graduation_state.canary_successes = 2
+    a.run_once()
+    b = build_orchestrator(_intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted))
+    assert b.graduation_state.shadow_days >= 3.5
+    assert b.graduation_state.canary_successes >= 2
+
+
+def test_archive_keeps_records_the_router_store_rolled_out(tmp_path):
+    from recipe_lab.rsi.live.archive import ReplayArchive
+
+    window = [{"id": "a", "selected_model": "m", "signals": {"domain": ["x"]}, "junk": "y" * 100}]
+    arc = ReplayArchive(lambda: window, tmp_path / "arc.jsonl")
+    assert [r["id"] for r in arc.records()] == ["a"]
+    window[:] = [{"id": "b", "selected_model": "m"}]  # a rolled out of the router store
+    assert [r["id"] for r in arc.records()] == ["a", "b"]
+    again = ReplayArchive(lambda: [], tmp_path / "arc.jsonl")  # survives restart
+    assert [r["id"] for r in again.records()] == ["a", "b"]
+    assert "junk" not in again.records()[0]

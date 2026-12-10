@@ -67,8 +67,8 @@ def _version(doc):
     )
 
 
-def _scripted(state, qs):
-    """Pick the cheapest option within 5 points of the best quality."""
+def _scripted(state, qs, tol=5):
+    """Pick the cheapest option within ``tol`` points of the best quality."""
     out = {}
     for name, q in qs.items():
         if q["type"] == "noul":
@@ -80,7 +80,7 @@ def _scripted(state, qs):
             opts.append((c["key"], int(m.group(1)) if m else 0, float(m.group(2)) if m else 0))
         if opts and opts[0][1]:
             best = max(o[1] for o in opts)
-            key = min((o for o in opts if o[1] >= best - 5), key=lambda o: o[2])[0]
+            key = min((o for o in opts if o[1] >= best - tol), key=lambda o: o[2])[0]
         else:
             key = q["choices"][1]["key"]
         pr = {c["key"]: 0.02 for c in q["choices"]}

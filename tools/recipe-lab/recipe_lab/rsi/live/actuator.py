@@ -20,9 +20,16 @@ class FileActuator:
     touching live traffic.
     """
 
-    def __init__(self, path: str | Path, *, reload_command: str | None = None) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        reload_command: str | None = None,
+        render=None,
+    ) -> None:
         self.path = Path(path)
         self.reload_command = reload_command
+        self.render = render  # document -> full config (e.g. embed into a base config)
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def _target(self, mode: str) -> Path:
@@ -38,7 +45,7 @@ class FileActuator:
         target = self._target(mode)
         if mode == "full" and target.exists():
             shutil.copyfile(target, target.with_name(target.name + ".prev"))
-        self._dump(target, copy.deepcopy(document))
+        self._dump(target, self.render(copy.deepcopy(document)) if self.render else copy.deepcopy(document))
         out: dict[str, Any] = {"status": "applied", "mode": mode, "path": str(target),
                                "traffic_percent": traffic_percent}
         if mode == "full" and self.reload_command:
@@ -59,5 +66,11 @@ class FileActuator:
     def current_config(self) -> dict:
         if not self.path.exists():
             return {}
-        return yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
+        cfg = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
+        if self.render:  # the evolving object is the recipe inside the router config
+            from recipe_lab.rsi.live.renderer import RECIPE_NAME
+
+            mine = [r for r in cfg.get("recipes", []) if r.get("name") == RECIPE_NAME]
+            return {"recipes": mine[:1]} if mine else {}
+        return cfg
 

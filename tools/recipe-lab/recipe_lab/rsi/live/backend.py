@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Callable, Iterable, Sequence
 
 from recipe_lab.rsi.live.records_universe import build_records_universe
@@ -29,15 +30,21 @@ class LiveReplayBackend:
         min_cases: int = 60,
         seed: int = 0,
         sample: int = 1500,
+        refresh: float = 30.0,
     ) -> None:
         self._items, self._models = items, models
         self.min_obs, self.min_cases, self.seed, self.sample = min_obs, min_cases, seed, sample
+        self.refresh = refresh  # seconds a snapshot of the records stays in use
+        self._read_at = 0.0
         self._inner: RouterBenchBackend | None = None
         self._sig: tuple | None = None
         self._version = 0
 
     def _sync(self) -> RouterBenchBackend:
+        if self._inner is not None and time.monotonic() - self._read_at < self.refresh:
+            return self._inner
         items = list(self._items())
+        self._read_at = time.monotonic()
         models = tuple(self._models())
         ids = sorted({str(i["case_id"]) for i in items if "case_id" in i})
         sig = (len(items), len(ids), ids[:1], ids[-1:], models)

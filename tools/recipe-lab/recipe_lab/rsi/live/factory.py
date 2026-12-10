@@ -39,6 +39,7 @@ from recipe_lab.rsi.evolve.ladder import BayesianLadderProposer
 from recipe_lab.rsi.evolve.space_proposers import SpaceBOProposer, SpaceEvolveProposer
 from recipe_lab.rsi.live.actuator import FileActuator
 from recipe_lab.rsi.live.backend import LiveReplayBackend
+from recipe_lab.rsi.live.renderer import load_base, render_router_config
 from recipe_lab.rsi.models import IntentSpec, InventorySnapshot
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
 from recipe_lab.rsi.registry import build_registry
@@ -57,6 +58,10 @@ class LiveSettings:
     replay_path: str = ".vllm-sr/router-replay.jsonl"
     config_path: str = ".vllm-sr/rsi/active.yaml"
     reload_command: str | None = None
+    base_config: str | None = None  # the operator's router config; recipes are embedded in it
+    router_mgmt_url: str | None = None  # set with evidence: replay_api
+    outcomes_path: str | None = None  # graded verdicts joined to replay by id
+    domains: list[str] | None = None  # the router's domain labels; default: the standard set
     evidence: str = "replay_file"
     actuator: str = "file"
     d3_model: str = "vllm-sr/d3-flash"
@@ -71,12 +76,24 @@ class LiveSettings:
 
 
 # ---- adapter registries (kind -> factory) ---------------------------------
+def _replay_api(s: LiveSettings) -> ReplayEvidence:
+    from recipe_lab.rsi.live.replay_api import fetch_records
+
+    url = s.router_mgmt_url or "http://127.0.0.1:8080"
+    return ReplayEvidence(lambda: fetch_records(url))
+
+
+def _file_actuator(s: LiveSettings) -> FileActuator:
+    base = load_base(s.base_config)
+    render = (lambda doc: render_router_config(base, doc)) if base is not None else None
+    return FileActuator(s.config_path, reload_command=s.reload_command, render=render)
+
+
 EVIDENCE: dict[str, Callable[[LiveSettings], Any]] = {
     "replay_file": lambda s: ReplayEvidence.from_file(s.replay_path),
+    "replay_api": _replay_api,
 }
-ACTUATORS: dict[str, Callable[[LiveSettings], Any]] = {
-    "file": lambda s: FileActuator(s.config_path, reload_command=s.reload_command),
-}
+ACTUATORS: dict[str, Callable[[LiveSettings], Any]] = {"file": _file_actuator}
 
 
 class ReplayInventory:
@@ -142,6 +159,14 @@ def build_orchestrator(
     )
 
     evidence = EVIDENCE[s.evidence](s)
+    from recipe_lab.rsi.live.archive import ReplayArchive
+
+    # the router's store is a rolling window: keep what leaves it
+    evidence = ReplayEvidence(ReplayArchive(evidence.records, workdir / "replay-archive.jsonl").records)
+    if s.outcomes_path:
+        from recipe_lab.rsi.live.outcomes import join_outcomes
+
+        evidence = ReplayEvidence(join_outcomes(evidence.records, s.outcomes_path))
 
     def items() -> list[dict]:
         return evidence.query("latest", None).items  # type: ignore[arg-type]
@@ -183,25 +208,30 @@ def build_orchestrator(
         validator=CandidateValidator((real_schema_errors,)),
     )
     orch.telemetry = {"backend": counted, "d3": extra["d3_items"], "d3_enabled": d3_on}  # type: ignore[attr-defined]
-    _adopt_existing_config(orch)
+    _adopt_existing_config(orch, s.domains)
     return orch
 
 
-def _adopt_existing_config(orch: RSIOrchestrator) -> None:
-    """If a router config is already deployed, start from it instead of a blank recipe."""
+def _adopt_existing_config(orch: RSIOrchestrator, domains: list[str] | None = None) -> None:
+    """Start from the deployed recipe (or a fresh one), made to record domains."""
     if orch.versions.get_active() is not None:
         return
-    current = orch.actuator.current_config()
-    if not current.get("recipes"):
-        return
     from recipe_lab.rsi.bootstrap import bootstrap_version
+    from recipe_lab.rsi.live.coverage import DEFAULT_DOMAINS, cover_domains
     from recipe_lab.rsi.models import _stable_digest
     from recipe_lab.rsi.resolve import resolve_goal
 
     inv = orch.inventory.snapshot(orch.intent)
     goal = resolve_goal(orch.intent, inv)
     v = bootstrap_version(orch.intent, inv, goal)
-    v.document = current
-    v.config_digest = _stable_digest(current)
+    current = orch.actuator.current_config()
+    doc = current if current.get("recipes") else v.document
+    covered = cover_domains(doc, domains or DEFAULT_DOMAINS)
+    v.document, v.config_digest = covered, _stable_digest(covered)
+    if covered != current:
+        orch.actuator.apply(covered, mode="full", traffic_percent=100)
     orch.versions.put(v, activate=True)
-    orch.ledger.append("version.adopted", {"version_id": v.id, "config_digest": v.config_digest})
+    orch.ledger.append(
+        "version.adopted" if current.get("recipes") else "version.bootstrap",
+        {"version_id": v.id, "config_digest": v.config_digest},
+    )
