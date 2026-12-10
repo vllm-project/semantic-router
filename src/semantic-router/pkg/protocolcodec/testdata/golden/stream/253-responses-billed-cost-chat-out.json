@@ -1,0 +1,99 @@
+{
+  "frames": [
+    {
+      "event": "",
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "role": "assistant"
+            },
+            "finish_reason": null,
+            "index": 0
+          }
+        ],
+        "id": "response_1",
+        "model": "public-model",
+        "object": "chat.completion.chunk",
+        "usage": null
+      }
+    },
+    {
+      "event": "",
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "content": ""
+            },
+            "finish_reason": null,
+            "index": 0
+          }
+        ],
+        "id": "response_1",
+        "model": "public-model",
+        "object": "chat.completion.chunk",
+        "usage": null
+      }
+    },
+    {
+      "event": "",
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "content": "hello"
+            },
+            "finish_reason": null,
+            "index": 0
+          }
+        ],
+        "id": "response_1",
+        "model": "public-model",
+        "object": "chat.completion.chunk",
+        "usage": null
+      }
+    },
+    {
+      "event": "",
+      "data": {
+        "choices": [
+          {
+            "delta": {},
+            "finish_reason": "stop",
+            "index": 0
+          }
+        ],
+        "id": "response_1",
+        "model": "public-model",
+        "object": "chat.completion.chunk",
+        "usage": null
+      }
+    },
+    {
+      "event": "",
+      "data": {
+        "choices": [],
+        "id": "response_1",
+        "model": "public-model",
+        "object": "chat.completion.chunk",
+        "usage": {
+          "completion_tokens": 2,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "prompt_tokens": 3,
+          "prompt_tokens_details": {
+            "cached_tokens": 1
+          },
+          "total_cost": 0.013,
+          "total_tokens": 5
+        }
+      }
+    },
+    {
+      "event": "",
+      "data": "[DONE]"
+    }
+  ]
+}

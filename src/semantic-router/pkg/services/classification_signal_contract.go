@@ -9,6 +9,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	modelselection "github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
@@ -43,6 +44,12 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 
 	wantTrace := req.Options != nil && req.Options.Trace
 	input.requestFacts.Context = ctx
+	signalFacts := input.requestFacts
+	if input.semanticRequest != nil && len(classifier.Config.ContextRules) > 0 {
+		// Live context signals count input on the decoded request. Keep the
+		// envelope estimate for callers that supply shapes the codec cannot decode.
+		signalFacts.ContextTokenFloor = llmprotocol.EstimateInput(input.semanticRequest).Tokens
+	}
 	signals := classifier.EvaluateAllSignalsWithRequestFacts(
 		input.evaluationText,
 		input.contextText,
@@ -55,7 +62,7 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 		nil,
 		input.conversationFacts,
 		input.imageURL,
-		input.requestFacts,
+		signalFacts,
 	)
 
 	var decisionResult *decision.DecisionResult
@@ -100,7 +107,11 @@ func (s *ClassificationService) populateEvalModelSelection(
 	decisionResult *decision.DecisionResult,
 	previewContext *PreviewContext,
 ) {
-	if response == nil || decisionResult == nil || decisionResult.Decision == nil {
+	if response == nil {
+		return
+	}
+	if decisionResult == nil || decisionResult.Decision == nil {
+		s.populateEvalFallbackSelection(response)
 		return
 	}
 	selector := s.evalModelSelectorSnapshot()
@@ -130,6 +141,31 @@ func (s *ClassificationService) populateEvalModelSelection(
 	response.SelectionReason = selection.Reason
 	response.SelectionProvenance = selection.Provenance
 	response.SelectionTrace = selection.MultiFactor
+}
+
+// populateEvalFallbackSelection reports the model the live router sends an
+// unmatched request to. Preview only accepts routing model names, and a routed
+// request that matches no decision goes to providers.defaults.model. A
+// configuration without routing decisions never reaches the decision engine:
+// the live router answers no route, so Preview selects nothing.
+func (s *ClassificationService) populateEvalFallbackSelection(response *EvalResponse) {
+	defaultModel := s.evalDefaultModelSnapshot()
+	if defaultModel == "" {
+		return
+	}
+	response.SelectedModel = defaultModel
+	response.SelectionStatus = EvalSelectionFallback
+	response.SelectionMethod = "default"
+	response.SelectionReason = "no decision matched; the router uses providers.defaults.model"
+}
+
+func (s *ClassificationService) evalDefaultModelSnapshot() string {
+	s.configMutex.RLock()
+	defer s.configMutex.RUnlock()
+	if s.config == nil || !s.config.HasRoutingDecisions() {
+		return ""
+	}
+	return s.config.DefaultModel
 }
 
 func evalDecisionCategory(matchedRules []string) string {

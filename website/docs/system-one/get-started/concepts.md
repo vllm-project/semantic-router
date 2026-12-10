@@ -14,10 +14,11 @@ every question with probabilities, and a rule matches on those numbers.
 ```json title="One state, two questions"
 {
   "state": {"request": "My card was charged twice.", "history": "Where is my order?"},
+  "roles": {"request": "user", "history": "context"},
   "questions": {
     "team": {"type": "choice", "instructions": "Which team should handle this?",
-             "choices": [{"key": "billing", "description": "Payments and refunds"},
-                         {"key": "other", "description": "Anything else"}]},
+             "criteria": {"billing": "Payments and refunds",
+                          "other": "Anything else"}},
     "urgent": {"type": "noul", "instructions": "Does the user report a problem that blocks them?"}
   }
 }
@@ -27,11 +28,11 @@ every question with probabilities, and a rule matches on those numbers.
 
 | Type | Asks | You write | The answer | A rule reads |
 | --- | --- | --- | --- | --- |
-| `choice` | Which of these options fits? | 2 to 255 `choices`, each a `key` and a `description` | The chosen option and every option's probability | P(chosen option), or P(option) for a label |
+| `choice` | Which of these options fits? | `criteria`: 2 to 255 options, each a key and its description | The chosen option and every option's probability | P(chosen option), or P(option) for a label |
 | `noul` | Is this true? | The `instructions` only | P(yes) | P(yes) |
-| `score` | How much, on an ordered scale? | 2 to 10 `levels` | The expected level (counted from 0) and each level's probability | The expected level |
-| `set` | Which of these labels apply? | 1 to 255 `labels` | Each label's probability, and the labels the model selects | P(label) |
-| `span` | Where in the text is each label? | 1 to 255 `labels` | Labelled character spans, each with its probability | The most probable span of a label |
+| `score` | How much, on an ordered scale? | `criteria`: 2 to 10 levels, lowest first | The expected level (counted from 0) and each level's probability | The expected level |
+| `set` | Which of these labels apply? | `criteria`: 1 to 255 labels, each with its description | Each label's probability, and the labels the model selects | P(label) |
+| `span` | Where in the text is each label? | `criteria`: 1 to 255 labels, each with its description | Labelled character spans, each with its probability | The most probable span of a label |
 
 - `noul` is System One's yes/no type.
 - A model with no native `set` answers a set question as one `noul` per label,
@@ -63,7 +64,7 @@ as the model's answer and every other part as context.
 | `candidate` | The item a judge scores: a document, a segment, a cached request | `relevance` and `same_request` judges |
 | `answer` | The model's answer | Response-stage rules; `answer_check` |
 | `context` | The answer's grounding context: retrieved documents and tool results | Response-stage rules with `input.context`; `hallucination` |
-| `images`, `videos` | The current turn's image and video parts | Rules with `input.image` or `input.video` |
+| `images`, `videos` | Every image the request carries, and the current turn's video parts | Rules with `input.image` or `input.video` |
 
 A part with nothing in it is left out, so a rule that reads the history of a
 first turn asks about the request alone.
@@ -109,11 +110,14 @@ Every model answers a preset in its canonical form. Where a model family was
 trained on a preset, the Router asks it in the trained form instead:
 
 - **Trained bindings.** The Vela 3.0 d3 sizes turn a trained adapter on by
-  exact question ID (`domain`, `attack`, `factcheck`, ...); vela3-fast and
+  exact question ID (`domain`, `factcheck`, `modality`, ...); vela3-fast and
   Vela 2.0 pick it by exact wording, which for every preset they were trained
   on is the canonical wording. Trained option keys are mapped back: the
   modality question's trained `AR`, `DIFFUSION` and `BOTH` come back as
-  `text`, `image` and `text_image`.
+  `text`, `image` and `text_image`. The d3 sizes answer the guards (jailbreak,
+  and harm at the request stage) with their base instead, which their
+  adapters do worse than
+  ([support matrix](../reference/support-matrix.md#support-matrix)).
 - **Router-owned IDs.** A question without a trained form goes out under an ID
   with a `:` in it, which cannot collide with a trained ID and so never turns
   on an adapter by accident.
@@ -156,8 +160,9 @@ recipes[default].signals.pii[personal_data]: span_required: resolves to deployme
 
 ## Media inputs
 
-A rule reads the current turn's images with `input.image` and its videos with
-`input.video`. The answering deployment must declare that it reads the medium,
+A rule reads every image the request carries with `input.image` and the
+current turn's videos with `input.video`. A deployment whose card limits the
+images of a request (`limits.max_images`) gets the newest that many. The answering deployment must declare that it reads the medium,
 or the configuration fails to load with `input_modality_unsupported`.
 
 - The d3 family and the Vela 3.0 d3 sizes read images.

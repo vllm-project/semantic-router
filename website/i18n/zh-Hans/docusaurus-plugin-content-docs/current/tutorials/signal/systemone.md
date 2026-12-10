@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"
+  source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
   source_file: "docs/tutorials/signal/systemone.md"
   outdated: false
 ---
@@ -114,6 +114,8 @@ global:
 | `set` | 有计入的标签匹配 | 该标签的概率满足 `predicate`；不设置时，模型选中了该标签 |
 | `span` | 有计入的标签匹配 | 带该标签的某个 span 概率满足 `predicate`；不设置时，模型找到了带该标签的 span |
 
+`span` 规则会指出每个标签在文本中的位置，因此[脱敏插件](../plugin/masking#masking-your-own-rules)可以隐藏它找到的内容：在插件的 `rules` 中以 `{type: systemone, name: <rule>}` 指定它。
+
 `set` 或 `span` 规则计入 `labels`（不写时为问题的所有标签），再减去 `ignore_labels`。条件可以加上自己的 `predicate`；带 `label` 的条件读取该标签的值。以下情况配置会被拒绝：`label`、`labels` 或 `ignore_labels` 中的某项不是问题的选项；条件指定了 `set` 或 `span` 规则不计入的标签（被忽略的标签，或不在其 `labels` 中的标签）；不带 label 的条件指定了没有 `labels` 的 `choice` 规则。
 
 规则发布以下值，供条件的 `predicate` 和[投影得分](../projection/scores)读取：
@@ -208,13 +210,56 @@ recipes:
 ```
 
 - `history`：之前的用户轮次。
+- `history_turns`（0 到 32）：只读取最近 N 条之前的用户指令，而不是全部。客户端在工具结果旁发送的文本（例如 harness 的提醒）属于工具循环的延续，不算指令。它无需 `history` 即可读取历史。
 - `previous_turns`（0 到 32）：最近几个轮次（用户和助手），以对话记录形式给出。
+- `render`：读取内容超出当前轮次的状态以何种形式发送给模型，`parts`（默认）或 `text`；见[将对话作为一段文本发送](#send-the-conversation-as-one-text)。
 - `tool_results`：请求中的工具结果。
 - `request: false`：不读取当前用户轮次，请求阶段的规则只把它指定的之前用户轮次或工具结果作为请求读取。它需要 `history` 或 `tool_results`，不能带 `previous_turns` 或媒体输入；这些部分没有文本时，规则不会被询问，因此也不会匹配。
-- `image` 和 `video`：当前轮次的图片和视频。部署必须能读取该输入，否则配置以 `input_modality_unsupported` 被拒绝。目前还没有部署能读取音频，所以 `input.audio` 总会被拒绝。
+- `image`：请求携带的所有图片，包括之前轮次、工具结果和已生成的图片，因为后端会读取全部图片。`video`：当前轮次的视频。部署必须能读取该输入，否则配置以 `input_modality_unsupported` 被拒绝。目前还没有部署能读取音频，所以 `input.audio` 总会被拒绝。
+  图片以内联的 PNG、JPEG 或 WebP data URL 读取。其他图片（例如远程 URL 或 GIF）不会被读取：`coverage: full` 规则按 `on_unscanned` 的设置处理（见[读取完整输入](#read-the-whole-input)），其他规则读取它能读取的图片。Router 不会获取该图片，后端收到的仍是客户端发送的请求。
 - `answer` 和 `context`：模型的答案及其依据上下文，仅用于 `stage: response` 规则。
 
 读取请求相同部分的规则共享一次调用；规则读取不同部分时，这次调用是批量请求，规则读取的每段文本各占一条。
+
+### 将对话作为一段文本发送 {#send-the-conversation-as-one-text}
+
+读取内容超出当前轮次的规则会向模型发送一个对象状态，每种输入各占一个部分。有些部署只接受文本状态，例如网关只接受 `vllm-sr/5.0` 文本状态的 `systemone` 部署。`input.render: text` 把同样的读取内容作为一段纯文本发送，按对话顺序为每个轮次生成一个带标签的段落：
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      systemone:
+        - name: role
+          question:
+            type: choice
+            instructions: What does the instruction ask for?
+            choices: [{key: plan}, {key: implement}, {key: quick}]
+          input:
+            history_turns: 1
+            render: text
+```
+
+在智能体会话的第二条指令上，模型读到的是：
+
+```text
+Previous instruction:
+Plan the cache migration.
+
+Previous answer:
+Plan: move the reads, then the writes.
+
+Current instruction:
+Now write the tests.
+```
+
+- 之前的指令是一个 `Previous instruction:` 段落。规则读取的助手轮次是一个 `Previous answer:` 段落：来自 `previous_turns`，或者是当前指令所回复的那个回答；读取之前指令的规则（`history_turns`、`history`）和 `user_feedbacks` 规则会读取它。
+- 回答只发送其开头和结尾的字节，最多 2 KB，足以据此理解当前指令。
+- 文本状态从不携带工具结果：配置会拒绝把 `render: text` 与 `input.tool_results` 同用、用在响应阶段，或用在 `span` 问题上（其 span 是它所读文本中的位置）。
+- 只包含当前轮次的状态（例如会话的第一条指令）就是该轮次的文本，不带标签，与不设置 `render` 时相同。
+- `max_state_bytes` 限制每个段落的大小，过长的状态会逐段截断，因此较长的之前轮次绝不会把当前指令挤出去。
+
+[`user_feedbacks`](application/user-feedback) 和 [`turn_relation`](application/turn-relation) 规则同样接受 `input.history_turns`、`input.render` 和 `input.max_state_bytes`。同一部署中读取相同输入的规则（无论是 `systemone` 规则还是它们）读取同一段文本：该阶段在一次调用中，就同一个状态提出它们的所有问题。
 
 ### 读取完整输入 {#read-the-whole-input}
 

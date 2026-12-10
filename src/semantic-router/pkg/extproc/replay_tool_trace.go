@@ -6,6 +6,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
 const (
@@ -15,9 +16,9 @@ const (
 	replayToolStepAssistantFinalResponse = "assistant_final_response"
 	replayToolStepAssistantReasoningDone = "assistant_reasoning_complete"
 
-	replayToolSourceRequest  = "request"
-	replayToolSourceResponse = "response"
-	replayToolSourceStream   = "stream"
+	replayToolSourceRequest  = routerreplay.ToolTraceSourceRequest
+	replayToolSourceResponse = routerreplay.ToolTraceSourceResponse
+	replayToolSourceStream   = routerreplay.ToolTraceSourceStream
 )
 
 // extractSemanticPromptAndTools captures replay metadata from the semantic
@@ -130,7 +131,14 @@ func buildReplayRequestToolTrace(ctx *RequestContext) *routerreplay.ToolTrace {
 			}
 		}
 	}
-	return newReplayToolTrace(steps)
+	trace := newReplayToolTrace(steps)
+	if offered := replayOfferedTools(ctx.SemanticRequest.Tools); len(offered) > 0 {
+		if trace == nil {
+			trace = &routerreplay.ToolTrace{}
+		}
+		trace.OfferedTools = offered
+	}
+	return trace
 }
 
 func buildReplayResponseToolTrace(
@@ -203,10 +211,17 @@ func buildReplayStreamingToolTrace(ctx *RequestContext) *routerreplay.ToolTrace 
 	)
 }
 
+// replayToolCallStep records a call by the name the backend saw. A call
+// restored to its Responses namespace for the client keeps the flat name, so a
+// tool has one name across request history and response.
 func replayToolCallStep(source, role, apiType string, call llmprotocol.ToolCall) routerreplay.ToolTraceStep {
+	name := call.Name
+	if call.Namespace != "" {
+		name = llmprotocol.FlattenToolName(call.Namespace, call.Name)
+	}
 	return routerreplay.ToolTraceStep{
 		Type: replayToolStepAssistantToolCall, Source: source, Role: role,
-		ToolName: call.Name, ToolCallID: call.ID,
+		ToolName: name, ToolCallID: call.ID,
 		Arguments: call.Arguments, RawArguments: call.Arguments, APIType: apiType,
 	}
 }
@@ -258,7 +273,35 @@ func mergeReplayToolTraces(
 		}
 		steps = append(steps, step)
 	}
-	return newReplayToolTrace(steps)
+	merged := newReplayToolTrace(steps)
+	if merged == nil && len(left.OfferedTools)+len(right.OfferedTools) > 0 {
+		merged = &routerreplay.ToolTrace{}
+	}
+	if merged != nil {
+		merged.StepsTruncated = left.StepsTruncated || right.StepsTruncated
+		merged.DroppedStepCount = left.DroppedStepCount + right.DroppedStepCount
+		merged.OfferedTools = append([]string(nil), left.OfferedTools...)
+		if len(merged.OfferedTools) == 0 {
+			merged.OfferedTools = append([]string(nil), right.OfferedTools...)
+		}
+	}
+	return merged
+}
+
+// replayOfferedTools names the tools a request offered the model, an MCP or
+// namespaced tool by its flat name with its server, at most store.MaxOfferedTools.
+func replayOfferedTools(tools []llmprotocol.Tool) []string {
+	var names []string
+	for _, tool := range tools {
+		name := tool.Name
+		if tool.Namespace != "" && tool.LocalName != "" {
+			name = llmprotocol.FlattenToolName(tool.Namespace, tool.LocalName)
+		}
+		if name != "" && len(names) < store.MaxOfferedTools {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func newReplayToolTrace(steps []routerreplay.ToolTraceStep) *routerreplay.ToolTrace {
@@ -299,6 +342,7 @@ func cloneReplayToolTraceForRecord(trace *routerreplay.ToolTrace) *routerreplay.
 	}
 	cloned := *trace
 	cloned.ToolNames = append([]string(nil), trace.ToolNames...)
+	cloned.OfferedTools = append([]string(nil), trace.OfferedTools...)
 	cloned.Steps = append([]routerreplay.ToolTraceStep(nil), trace.Steps...)
 	return &cloned
 }
@@ -310,7 +354,8 @@ func replayToolTraceStepsEqual(left, right routerreplay.ToolTraceStep) bool {
 		left.Status == right.Status && left.ContentRedacted == right.ContentRedacted &&
 		left.Arguments == right.Arguments && left.RawArguments == right.RawArguments &&
 		left.RawOutput == right.RawOutput && left.Output == right.Output &&
-		left.APIType == right.APIType && left.Truncated == right.Truncated
+		left.APIType == right.APIType && left.Truncated == right.Truncated &&
+		left.RawTruncated == right.RawTruncated
 }
 
 func replayToolTraceStepLabel(stepType string) string {

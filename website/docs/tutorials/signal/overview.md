@@ -123,6 +123,7 @@ metadata. They ask no model.
 
 | Signal | Condition type | Use it to |
 | ------ | -------------- | --------- |
+| [Agent](./heuristic/agent) | `agent` | route by the agent a request belongs to: main agent or subagent, harness and subagent type |
 | [Authz](./heuristic/authz) | `authz` | route from trusted identity, role or tenant policy |
 | [Context](./heuristic/context) | `context` | route by the request's estimated token count |
 | [Conversation](./heuristic/conversation) | `conversation` | detect multi-turn, tool-heavy or agentic request structure |
@@ -160,6 +161,10 @@ global:
           end: '</relevant-memories>'
         - start: '<recalled-memories>'
           end: '</recalled-memories>'
+      # Matches of these RE2 patterns are cut from the routing text after the
+      # blocks.
+      strip_matching:
+        - '^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*'
 ```
 
 - **Runtime-context turns.** OpenClaw 2026.10.4 and later end every turn,
@@ -171,9 +176,17 @@ global:
   mem0's plugin in `<relevant-memories>` or `<recalled-memories>`. Stripping
   them keeps the question in focus and spares the decision model from reading
   them.
+- **Timestamps.** OpenClaw puts the time before every user message, such as
+  `[Mon 2026-11-30 09:15 GMT+1]`. Cutting it leaves the user's words for the
+  turn-relation and user-feedback questions, which compare one turn with the
+  turns before it.
 
 The routing text is the last user message that is not skipped and still has
-text after stripping. It takes the place of the last user message for:
+text after stripping. When no user message is left, every one skipped or
+stripped to nothing, the routing text is the last user message with text, as
+the Router reads it without `routing_input`, and the Router logs
+`routing_input_fallback`: such a request is routed, never refused. The routing
+text takes the place of the last user message for:
 
 - every routing signal, and the conversation facts they read;
 - the semantic-cache lookup query;
@@ -206,6 +219,9 @@ keyword rules included, reads only the routing text.
 - Markers are literal and case-sensitive. Blocks are cut left to right and do
   not nest: a block ends at the first end marker after its start marker. A start
   marker with no end marker after it stays in the routing text.
+- `strip_matching` patterns are cut after the blocks, in their order, every
+  match of each. Anchor a pattern with `^` to cut only what starts the message.
+  A pattern that matches empty text is rejected when the config loads.
 - When every user message is skipped, routing proceeds as for a request without
   user text.
 - The semantic cache compares the routing text, but skipped messages and

@@ -30,6 +30,42 @@ const (
 	XSessionID           = "x-session-id"
 	XClaudeCodeSessionID = "x-claude-code-session-id"
 
+	// XClaudeCodeAgentID names the subagent a Claude Code request is for; the
+	// main conversation sends none.
+	XClaudeCodeAgentID = "x-claude-code-agent-id"
+
+	// XClaudeCodeAgentType names the type of the Claude Code subagent whose
+	// turn a request is, and XClaudeCodeRequestClass the class of every
+	// request, when CLAUDE_CODE_GATEWAY_HINT_HEADERS is set.
+	XClaudeCodeAgentType    = "x-claude-code-agent-type"
+	XClaudeCodeRequestClass = "x-claude-code-request-class"
+
+	// CodexSessionID and CodexThreadID are the session and thread Codex sends
+	// on every request; a root thread sends its session id as both.
+	CodexSessionID = "session-id"
+	CodexThreadID  = "thread-id"
+
+	// XOpenAISubagent is the kind of child thread Codex sends a request for:
+	// collab_spawn for a spawn_agent child, review for a review child.
+	XOpenAISubagent = "x-openai-subagent"
+
+	// XCodexTurnMetadata is the turn metadata Codex sends, its session,
+	// thread and turn ids, as a header and in a Responses request's
+	// client_metadata.
+	XCodexTurnMetadata = "x-codex-turn-metadata"
+
+	// XCodexParentThreadID names the thread that spawned a Codex subagent's
+	// thread.
+	XCodexParentThreadID = "x-codex-parent-thread-id"
+
+	// XParentSessionID names the session that spawned an OpenCode subagent's
+	// session. OpenCode sends it on every call of the child session, whose
+	// own id travels in x-session-id.
+	XParentSessionID = "x-parent-session-id"
+
+	// UserAgent names the client; OpenCode sends opencode/<version>.
+	UserAgent = "user-agent"
+
 	// XConversationID is the default header Router Learning protection reads a
 	// stable conversation identifier from.
 	XConversationID = "x-conversation-id"
@@ -44,6 +80,11 @@ const (
 	// the provider request on. The Router sets it; a client's value is dropped.
 	VSRRouteModel = "x-vsr-route-model"
 
+	// VSRListener names the listener an Envoy gateway received the request
+	// on. The generated Envoy listener sets it ahead of ext_proc, replacing a
+	// client's value, and the Router applies that listener's apis.
+	VSRListener = "x-vsr-listener"
+
 	// VSRSkipProcessing opts the request out of all router processing when
 	// global.router.skip_processing.enabled is true. Value: "true" (case-insensitive).
 	// See https://github.com/vllm-project/semantic-router/issues/1808.
@@ -54,9 +95,15 @@ const (
 	// global.router.headers.debug allows.
 	VSRDebug = "x-vsr-debug"
 
+	// VSREarlyHints asks the native gateway to send the routing decision as a
+	// 103 Early Hints response before it calls the provider.
+	VSREarlyHints = "x-vsr-early-hints"
+
 	// VSRProtectionRelease asks router-learning protection for a fresh
-	// decision on the request's protection key. Any non-empty value requests
-	// it; global.router.learning.protection.release.header can rename it.
+	// decision on the request's protection key. Only true or 1
+	// (case-insensitive) requests it, and the Router removes the header
+	// whatever its value; global.router.learning.protection.release.header
+	// can rename it.
 	VSRProtectionRelease = "x-vsr-protection-release"
 
 	// VSRCacheControl is the default header of the response_cache plugin's
@@ -66,6 +113,11 @@ const (
 	// VSRCompressionControl is the default header of the context plugin's
 	// compress request controls; request_controls.header names another.
 	VSRCompressionControl = "x-vsr-compression-control"
+
+	// VSRProbe marks a request a tool sends to check the Router, such as
+	// vllm-sr connect --check, rather than a turn of an agent run. Any
+	// non-empty value marks it.
+	VSRProbe = "x-vsr-probe"
 )
 
 // The public response headers. Every routed response carries the ones that
@@ -88,7 +140,7 @@ const (
 	ResponsePathCache        = "cache"         // served from semantic cache, no upstream call
 	ResponsePathFastResponse = "fast_response" // short-circuited by the fast_response plugin
 	ResponsePathLooper       = "looper"        // produced by the agent looper
-	ResponsePathBlocked      = "blocked"       // an answer the response_guard plugin refused
+	ResponsePathBlocked      = "blocked"       // a request a blocking fast_response refused, or an answer the response_guard refused
 	ResponsePathRateLimited  = "rate_limited"  // rejected by rate limiting
 	ResponsePathError        = "error"         // router-side error response
 	ResponsePathFallback     = "fallback"      // produced by upstream error fallback
@@ -109,25 +161,59 @@ const (
 	RouterReplayID = "x-vsr-replay-id"
 
 	// VSRWarnings lists, as an RFC 8941 list, the warnings about the response:
-	// the codes of the response_guard rules that annotated the answer, in rule
-	// order, then the protocol translation losses. Detail stays in the replay
-	// record.
+	// scan_partial when a request-stage guard rule read only part of a long
+	// input, the codes of the response_guard rules that annotated the answer,
+	// in rule order, then the protocol translation losses and last any refused
+	// protection release. Detail stays in the replay record.
 	VSRWarnings = "x-vsr-warnings"
 
-	// VSRCost is the response's usage priced with the served model's configured
-	// pricing. Buffered responses only; omitted when the model has no pricing.
+	// VSRCost is the response's cost: the provider's own charge when its
+	// usage reports one, else the usage priced with the served model's
+	// configured pricing. Buffered responses only; omitted when neither is
+	// known.
 	VSRCost = "x-vsr-cost"
 
 	// VSRCostCurrency is the currency of VSRCost. Example: "USD"
 	VSRCostCurrency = "x-vsr-cost-currency"
+
+	// VSRCostSource says where VSRCost came from: billed, the provider's
+	// charge, or priced, the usage at the model's pricing.
+	VSRCostSource = "x-vsr-cost-source"
+
+	// VSRBudgetRemaining is what the tightest spend budget the request
+	// belongs to has left, in global.services.budgets.currency: after the
+	// call's actual cost on a buffered response, after a failed call's
+	// reservation ends, after its reservation on a stream and on a refusal.
+	// Example: "1.250000"
+	VSRBudgetRemaining = "x-vsr-budget-remaining"
+
+	// VSRBudgetScope names that budget: run, or user/<rule name>.
+	VSRBudgetScope = "x-vsr-budget-scope"
+
+	// XShouldRetry tells an OpenAI or Anthropic SDK client, Claude Code and
+	// Pi whether to retry a failed request, whatever its status: "true" or
+	// "false".
+	XShouldRetry = "x-should-retry"
+
+	// XCodexPromoMessage is text Codex shows with a usage limit error.
+	XCodexPromoMessage = "x-codex-promo-message"
+
+	// AnthropicOverageDisabledReason is the header of Anthropic's spend limit
+	// refusal, with which Claude Code shows a 429's message as it is.
+	AnthropicOverageDisabledReason = "anthropic-ratelimit-unified-overage-disabled-reason"
 )
 
-// Warning codes in VSRWarnings: a response_guard rule over a hallucination
-// signal (unverified_factual when the answer could not be checked), over a
-// response-stage jailbreak signal, or over any other signal; a protocol
-// translation loss, with its action, reason and field; and the marker of
+// Warning codes in VSRWarnings: a request-stage guard rule that read only
+// part of a long input; a retryable error answered instead of a refusal or
+// a forward that rules unread on an overloaded decision runtime decide; a
+// response_guard rule over a hallucination signal (unverified_factual when
+// the answer could not be checked), over a response-stage jailbreak signal,
+// or over any other signal; a protocol translation loss or a refused
+// protection release, with its action, reason and field; and the marker of
 // warnings left out to keep the header bounded, with their count.
 const (
+	WarningScanPartial       = "scan_partial"
+	WarningGuardOverloaded   = "guard_overloaded"
 	WarningHallucination     = "hallucination"
 	WarningUnverifiedFactual = "unverified_factual"
 	WarningJailbreak         = "response_jailbreak"
@@ -143,16 +229,18 @@ type WarningCode struct {
 	Doc string `json:"doc"`
 }
 
-// WarningCodes lists the codes of x-vsr-warnings: the response_guard codes,
-// then the protocol and truncation members.
+// WarningCodes lists the codes of x-vsr-warnings: the request's scan
+// warning, the response_guard codes, then the protocol and truncation
+// members.
 func WarningCodes() []WarningCode { return slices.Clone(warningCodes) }
 
 var warningCodes = []WarningCode{
+	{WarningScanPartial, "A request-stage guard rule (`jailbreak`, `safety` or `pii`) read only some of a long input's windows, or none, and the request was routed on what it read."},
 	{WarningHallucination, "A `response_guard` rule over a `hallucination` signal flagged the answer."},
 	{WarningUnverifiedFactual, "The answer was factual, but a `hallucination` rule had no context to check it against."},
 	{WarningJailbreak, "A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer."},
 	{WarningGuard, "A `response_guard` rule over any other signal flagged the answer."},
-	{WarningProtocol, "Protocol translation changed or dropped part of the request, with its `action`, `reason` and `field`."},
+	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},
 }
 

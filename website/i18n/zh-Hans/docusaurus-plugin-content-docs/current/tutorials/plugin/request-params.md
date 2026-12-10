@@ -1,9 +1,9 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"
+  source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
   source_file: "docs/tutorials/plugin/request-params.md"
-  outdated: true
+  outdated: false
 ---
 
 # 请求参数
@@ -16,6 +16,8 @@ translation:
 
 - 按路由限制昂贵参数（`max_tokens`、`n`）。
 - 对不应暴露 token 分布的层级阻止敏感参数，例如 `logprobs` / `top_logprobs`。
+- 可以用 `blocked_params: [prompt_cache_key]` 在派发到后端之前移除客户端的 `prompt_cache_key`。
+- 当一条路由的所有后端都拒绝 `min_p` 和 `logit_bias` 时（例如运行推测解码的 vLLM），可以用 `blocked_params: [min_p, logit_bias]` 移除它们。若只对某个模型移除，请在[该模型的 `unsupported_capabilities`](../../installation/protocol-compatibility#sampling-controls-a-backend-rejects) 中列出。后端 API 无法携带的可选采样控制（例如发往 Messages 的 `seed`）两者都不需要：Router 会[对该后端省略它](../../installation/protocol-compatibility#optional-sampling-controls)。
 
 ## 解决什么问题？
 

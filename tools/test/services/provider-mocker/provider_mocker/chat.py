@@ -7,7 +7,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
-from . import ollama_fixture, openrouter_fixture, vllm_fixture, workflow_chat
+from . import (
+    held_stream,
+    ollama_fixture,
+    openrouter_fixture,
+    signed_tool_call_fixture,
+    vllm_fixture,
+    workflow_chat,
+)
 from .chat_request import ChatRequest, build_chat_content
 from .chat_wire import (
     build_chat_custom_tool_response,
@@ -83,6 +90,18 @@ async def chat_completions(request: Request):
     scenario_response = await respond_to_scenario(request, req, created_ts)
     if scenario_response is not None:
         return scenario_response
+    if chat_contains(req, signed_tool_call_fixture.MARKER):
+        if signed_tool_call_fixture.follow_up(
+            req
+        ) and not signed_tool_call_fixture.signatures_intact(req):
+            return signed_tool_call_fixture.missing_signature_response()
+        if req.stream:
+            return StreamingResponse(
+                signed_tool_call_fixture.streamed_reply(req, created_ts),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+            )
+        return signed_tool_call_fixture.buffered_reply(req, created_ts)
     if chat_contains(req, openrouter_fixture.MARKER) or chat_contains(
         req, openrouter_fixture.REASONING_MARKER
     ):
@@ -176,15 +195,18 @@ async def chat_completions(request: Request):
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
 
+    chunks = generate_chat_stream(
+        req,
+        response,
+        content,
+        usage,
+        created_ts,
+        complete=not chat_contains(req, "__mock_incomplete_stream__"),
+    )
+    if chat_contains(req, held_stream.MARKER):
+        chunks = held_stream.hold(request.headers.get(SESSION_HEADER, ""), chunks)
     return StreamingResponse(
-        generate_chat_stream(
-            req,
-            response,
-            content,
-            usage,
-            created_ts,
-            complete=not chat_contains(req, "__mock_incomplete_stream__"),
-        ),
+        chunks,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
