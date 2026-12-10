@@ -861,7 +861,8 @@ def test_cache_observations_preserve_the_parent_trace_contract(
         assert call["inference_call_count"] is None
         assert call["config_hash"] is None
         assert call["error"] == (
-            "Runtime configuration identity acknowledgement missing or mismatched"
+            "Router sent no x-vsr-trace receipts; allow this worker's debug headers "
+            "with global.router.headers.debug"
         )
         assert report["cache_probe_compatibility"]["status"] == "incomplete"
     else:

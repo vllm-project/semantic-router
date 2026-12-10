@@ -110,7 +110,7 @@ function BenchmarkMatrix({
       Math.max(
         ...targetIDs.map((target) => {
           const row = cell(target, benchmark)
-          return row && hasScoredOutcomes(row) && typeof row.accuracy === 'number'
+          return row && qualityApplies(row) && hasScoredOutcomes(row) && typeof row.accuracy === 'number'
             ? row.accuracy
             : -1
         }),
@@ -149,11 +149,13 @@ function BenchmarkMatrix({
                   >
                     {!row
                       ? '—'
-                      : scored
-                        ? percent(row.accuracy)
-                        : running
-                          ? 'Pending'
-                          : 'Incomplete'}
+                      : !qualityApplies(row)
+                        ? 'Not applicable'
+                        : scored
+                          ? percent(row.accuracy)
+                          : running
+                            ? 'Pending'
+                            : 'Incomplete'}
                   </td>
                 )
               })}
