@@ -310,6 +310,14 @@ func NewLFUPolicy() *LFUPolicy {
 	}
 }
 
+// deleteEmptyBucket deletes freqBucket[freq] once its last node has left.
+// Caller must hold p.mu.
+func (p *LFUPolicy) deleteEmptyBucket(freq int64) {
+	if bucket, ok := p.freqBucket[freq]; ok && bucket.isEmpty() {
+		delete(p.freqBucket, freq)
+	}
+}
+
 func (p *LFUPolicy) OnAccess(entryIndex int, requestID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -325,6 +333,7 @@ func (p *LFUPolicy) OnAccess(entryIndex int, requestID string) {
 		if oldFreq == p.minFreq && bucket.isEmpty() {
 			p.minFreq++
 		}
+		p.deleteEmptyBucket(oldFreq)
 	}
 
 	node.freq++
@@ -347,6 +356,7 @@ func (p *LFUPolicy) OnInsert(entryIndex int, requestID string) {
 	if oldNode, ok := p.nodeMap[requestID]; ok {
 		if bucket, ok := p.freqBucket[oldNode.freq]; ok {
 			bucket.remove(oldNode)
+			p.deleteEmptyBucket(oldNode.freq)
 		}
 		delete(p.indexMap, oldNode.entryIndex)
 		delete(p.nodeMap, requestID)
@@ -369,6 +379,7 @@ func (p *LFUPolicy) OnRemove(entryIndex int, requestID string) {
 	if node, ok := p.nodeMap[requestID]; ok {
 		if bucket, ok := p.freqBucket[node.freq]; ok {
 			bucket.remove(node)
+			p.deleteEmptyBucket(node.freq)
 		}
 		delete(p.nodeMap, requestID)
 		delete(p.indexMap, node.entryIndex)
@@ -429,6 +440,7 @@ func (p *LFUPolicy) Evict() int {
 	if node == nil {
 		return -1
 	}
+	p.deleteEmptyBucket(node.freq)
 
 	delete(p.nodeMap, node.requestID)
 	delete(p.indexMap, node.entryIndex)
