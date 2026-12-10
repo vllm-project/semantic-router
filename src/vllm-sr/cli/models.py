@@ -37,6 +37,7 @@ from .models_application import (
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StrictBool,
@@ -220,6 +221,15 @@ class ListenerAPI(BaseModel):
         "systemone, vllm-sr/5.0 (the default) or vllm-sr/4.0, which also "
         "accepts the earlier contract's request forms.",
     )
+    prefix: Optional[str] = Field(
+        default=None,
+        pattern=r"^((/[A-Za-z0-9._~-]+)+)?$",
+        description="A path root this API is also served under, as a gateway "
+        "registers a provider's endpoints (/anthropic serves "
+        "/anthropic/v1/messages as /v1/messages). The upstream request never "
+        "carries it. Omitted or empty, as the Router reads it, the API is "
+        "served at its own paths only.",
+    )
     models: Optional[List[str]] = Field(
         default=None,
         description="The only request models this API accepts, by exact "
@@ -308,10 +318,10 @@ class Listener(BaseModel):
     apis: Optional[Dict[str, ListenerAPI]] = Field(
         default=None,
         description="The APIs this listener serves, by API name: "
-        "chat_completions, responses, messages, images and systemone (openai "
+        "chat_completions, responses, messages, images, speech and systemone (openai "
         "and anthropic are aliases of chat_completions and messages). Other "
         "API paths answer 404. Omitted, the listener serves chat_completions, "
-        "responses, messages and images, and not systemone. A model "
+        "responses, messages, images and speech, and not systemone. A model "
         "allow-list is enforced in standalone mode; --gateway extproc rejects it. "
         "Standalone mode serves systemone; --gateway extproc rejects it.",
     )
@@ -353,7 +363,7 @@ class Listener(BaseModel):
         if not apis:
             raise ValueError(
                 "apis names no API; name the APIs the listener serves, or omit apis to serve "
-                "chat_completions, responses, messages and images"
+                "chat_completions, responses, messages, images and speech"
             )
         resolved: dict[str, ListenerAPI] = {}
         named: dict[str, str] = {}
@@ -401,6 +411,17 @@ class Listener(BaseModel):
         return None if entry is None else entry.models
 
 
+class KeywordInput(BaseModel):
+    """What a keyword rule reads besides the current user turn."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Also match each textual tool result in the request on its own.
+    tool_results: bool = False
+    # False leaves the current user turn out, as a pii rule's input does.
+    request: bool | None = None
+
+
 class KeywordSignal(BaseModel):
     """Keyword-based signal configuration."""
 
@@ -411,6 +432,10 @@ class KeywordSignal(BaseModel):
     case_sensitive: bool = False
     # Also match prior user messages; False keeps current-turn-only matching.
     include_history: bool = False
+    input: Optional[KeywordInput] = None
+    # What a rule that reads the tool results reports when one of them is
+    # not text: best_effort (the default) decides on the text read.
+    on_unscanned: Optional[Literal["best_effort", "match", "no_match"]] = None
     # At most one: an OR rule matches on how often its keywords occur, as a
     # count or as occurrences per 1,000 characters.
     count: Optional[NumericPredicate] = None
@@ -425,6 +450,27 @@ class KeywordSignal(BaseModel):
             raise ValueError(
                 f"{measure} counts the keywords an OR rule finds; "
                 f"operator {self.operator!r} matches on which keywords occur"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_input(self):
+        reads_request = self.input is None or self.input.request is not False
+        tool_results = self.input is not None and self.input.tool_results
+        if not reads_request and not tool_results and not self.include_history:
+            raise ValueError(
+                "input.request: false leaves the current user turn out, so the "
+                "rule reads input.tool_results or include_history"
+            )
+        if self.on_unscanned is not None and not tool_results:
+            raise ValueError(
+                "on_unscanned decides a tool result the Router cannot read as "
+                "text, so the rule reads input.tool_results"
+            )
+        if tool_results and (self.count is not None or self.density is not None):
+            raise ValueError(
+                "input.tool_results matches on which keywords occur in a tool "
+                "result; count and density count one text"
             )
         return self
 
@@ -632,7 +678,7 @@ class InputModalityRule(BaseModel):
 
     name: str
     description: Optional[str] = None
-    modality: Literal["text", "image", "audio", "video"]
+    modality: Literal["text", "image", "audio", "video", "file"]
 
     @model_validator(mode="after")
     def validate_canonical_names(self):
@@ -1165,7 +1211,7 @@ class FastResponsePluginConfig(BaseModel):
 
     enabled: bool = True
     message: Optional[str] = None
-    # block refuses the request with HTTP 403 and the message as the error.
+    # block refuses the request with HTTP 400 and the message as the error.
     block: bool = False
 
     @model_validator(mode="after")
@@ -1394,6 +1440,8 @@ class RouterReplayPluginConfig(BaseModel):
     capture_response_body: Optional[StrictBool] = None
     capture_personal_data: Optional[StrictBool] = None
     capture_tool_results: Optional[StrictBool] = None
+    capture_session_name: Optional[StrictBool] = None
+    capture_tool_names: Optional[StrictBool] = None
     max_records: Optional[int] = Field(default=None, ge=0)
     max_body_bytes: Optional[int] = Field(default=None, ge=0)
     max_prompt_bytes: Optional[int] = Field(default=None, ge=0)
@@ -1404,9 +1452,97 @@ class RouterReplayPluginConfig(BaseModel):
     shadow: Optional["RouterReplayShadowConfig"] = None
 
 
-# Headers that carry a credential on the primary path. A shadow copy never
-# carries them and router_replay shadow.forward_headers may not list them.
-# Keep in step with the Router's shadowCredentialHeaders in pkg/config.
+def _normalize_shadow_integer(value: Any) -> Any:
+    # Structured Go payloads and JSON Schema accept integral numbers such as
+    # 1.0. Keep strict validation for booleans, strings and fractional numbers.
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+_ShadowPositiveInt = Annotated[
+    int, Field(strict=True, gt=0), BeforeValidator(_normalize_shadow_integer)
+]
+
+
+class RouterReplayShadowExecutionConfig(BaseModel):
+    """Bounded execution; omitted numeric values use the Router defaults."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_concurrency: Optional[_ShadowPositiveInt] = Field(
+        default=None, description="Default: 2"
+    )
+    max_queue_size: Optional[_ShadowPositiveInt] = Field(
+        default=None, description="Default: 8"
+    )
+    timeout: StrictStr = Field(
+        default="30s",
+        max_length=128,
+        description="Go duration using ms, s, m combinations; 1ns to 5m, default 30s",
+    )
+
+    @field_validator("timeout")
+    @classmethod
+    def validate_timeout(cls, value: str) -> str:
+        # Go truncates each duration component to nanoseconds. Support its
+        # decimal syntax for ms/s/m, with a bounded authoring string length.
+        number = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+        if not re.fullmatch(rf"\+?(?:{number}(?:ms|s|m))+", value):
+            raise ValueError("timeout must be a Go duration using ms, s, m")
+        scales = {"ms": 1000000, "s": 1000000000, "m": 60000000000}
+        max_duration_ns = 300_000_000_000
+        nanoseconds = 0
+        for amount, unit in re.findall(rf"({number})(ms|s|m)", value):
+            whole, _, fraction = amount.partition(".")
+            scale = scales[unit]
+            component = int(whole or "0") * scale
+            component += int(fraction or "0") * scale // (10 ** len(fraction))
+            if component > max_duration_ns:
+                raise ValueError("timeout must be positive and at most 5m")
+            nanoseconds += component
+        if not 0 < nanoseconds <= max_duration_ns:
+            raise ValueError("timeout must be positive and at most 5m")
+        return value
+
+
+class RouterReplayShadowBudgetConfig(BaseModel):
+    """Total fanout budgets, defaulted by the Router from the model count."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_response_bytes: Optional[_ShadowPositiveInt] = Field(
+        default=None,
+        description="Default: max(1, len(models)) * 1048576 total response bytes",
+    )
+
+    max_estimated_tokens: Optional[_ShadowPositiveInt] = Field(
+        default=None,
+        le=9_007_199_254_740_991,
+        description="Maximum total estimated input and reserved output tokens per sampled Shadow group",
+    )
+
+    max_estimated_cost: Optional[float] = Field(
+        default=None,
+        strict=True,
+        gt=0,
+        allow_inf_nan=False,
+        description="Maximum estimated spend per sampled Shadow group, in the configured budget currency",
+    )
+
+
+class RouterReplayShadowCaptureConfig(BaseModel):
+    """Optional bounded response capture."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool = False
+    max_bytes: Optional[_ShadowPositiveInt] = Field(
+        default=None,
+        description="Default: 4096 * max(1, len(models))",
+    )
+
+
 SHADOW_CREDENTIAL_HEADERS = frozenset(
     {
         "authorization",
@@ -1427,60 +1563,67 @@ SHADOW_CREDENTIAL_HEADERS = frozenset(
 
 
 class RouterReplayShadowConfig(BaseModel):
-    """router_replay's shadow block.
-
-    Sends a bounded, sampled copy of the approved request to a secondary
-    configured model after the primary dispatch is finalized, and records its
-    outcome in the replay record. The primary response never waits on or
-    changes because of the shadow call.
-    """
+    """Sampled, bounded fanout to configured models after primary dispatch."""
 
     model_config = ConfigDict(extra="forbid")
 
-    model: str = Field(description="Configured logical model receiving the shadow copy")
-    sample_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    max_concurrency: int = Field(default=2, ge=0)
-    max_queue_depth: int = Field(default=8, ge=0)
-    timeout_seconds: int = Field(default=30, ge=0)
-    max_response_bytes: int = Field(default=1048576, ge=0)
-    max_retries: int = Field(default=0, ge=0, le=3)
-    capture_response_body: bool = False
-    max_capture_bytes: int = Field(default=4096, ge=0)
-    tls_skip_verify: bool = False
-    forward_headers: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Decision header_mutation names the shadow copy may carry; nothing "
-            "else a decision sets for the primary backend is forwarded"
-        ),
+    models: list[StrictStr] = Field(min_length=1, max_length=8)
+    sample_rate: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        strict=True,
+        le=1.0,
+        allow_inf_nan=False,
+        description="Default: 1 (sample every approved request)",
     )
+    execution: RouterReplayShadowExecutionConfig = Field(
+        default_factory=RouterReplayShadowExecutionConfig
+    )
+    budget: RouterReplayShadowBudgetConfig = Field(
+        default_factory=RouterReplayShadowBudgetConfig
+    )
+    capture: RouterReplayShadowCaptureConfig = Field(
+        default_factory=RouterReplayShadowCaptureConfig
+    )
+
+    forward_headers: Optional[list[StrictStr]] = None
 
     @field_validator("forward_headers")
     @classmethod
-    def reject_credential_headers(cls, names: list[str]) -> list[str]:
-        # Mirrors the Router's validateShadowForwardHeaders so both admission
-        # paths refuse the same names.
-        for name in names:
-            stripped = name.strip()
-            if not stripped:
-                raise ValueError("shadow forward_headers entries cannot be empty")
-            if stripped.startswith(":"):
-                raise ValueError(
-                    f"shadow forward_headers cannot include pseudo-header {stripped!r}"
-                )
-            if stripped.lower() in SHADOW_CREDENTIAL_HEADERS:
-                raise ValueError(
-                    "shadow forward_headers cannot include credential header "
-                    f"{stripped!r}"
-                )
+    def validate_forward_headers(
+        cls, names: Optional[list[str]]
+    ) -> Optional[list[str]]:
+        for name in names or []:
+            header = name.strip()
+            if (
+                not header
+                or header.startswith(":")
+                or header.lower() in FORWARD_CREDENTIAL_HEADERS
+            ):
+                raise ValueError(f"forward_headers cannot include {name!r}")
         return names
 
-    @field_validator("model")
+    @field_validator("models")
     @classmethod
-    def require_model(cls, model: str) -> str:
-        if not model.strip():
-            raise ValueError("shadow model is required")
-        return model
+    def normalize_models(cls, names: list[str]) -> list[str]:
+        names = [name.strip() for name in names]
+        if any(not name for name in names):
+            raise ValueError("shadow models cannot contain empty names")
+        if len(set(names)) != len(names):
+            raise ValueError("shadow models cannot contain duplicates")
+        return names
+
+    @model_validator(mode="after")
+    def validate_fanout(self):
+        count = len(self.models)
+        if (
+            self.budget.max_response_bytes is not None
+            and self.budget.max_response_bytes < 2 * count
+        ):
+            raise ValueError(
+                "budget.max_response_bytes must allocate at least two bytes to each model"
+            )
+        return self
 
 
 RouterReplayPluginConfig.model_rebuild()
@@ -1617,6 +1760,9 @@ class RouterLearningProtectionConfig(BaseModel):
     identity: Optional[RouterLearningIdentityConfig] = None
     tuning: Optional[RouterLearningProtectionTuningConfig] = None
     release: Optional[RouterLearningProtectionReleaseConfig] = None
+    # A tool-loop continuation reuses its instruction's decision and model
+    # without evaluating signals.
+    hold_decision_on_tool_turns: Optional[StrictBool] = None
 
 
 class RouterLearningRedisStateStoreConfig(BaseModel):
@@ -1750,7 +1896,8 @@ class DecisionRetention(BaseModel):
 
     Mirrors the Go-side `config.DecisionRetention`: drop suppresses response
     cache, memory and Responses-object writes; ttl_turns bounds cache entries;
-    keep_current_model and prefer_prefix_retention are retention hints.
+    keep_current_model and move route from the model protection holds;
+    prefer_prefix_retention is a retention hint.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1759,12 +1906,19 @@ class DecisionRetention(BaseModel):
     ttl_turns: Optional[int] = Field(default=None, ge=0)
     keep_current_model: Optional[StrictBool] = None
     prefer_prefix_retention: Optional[StrictBool] = None
+    # Routes from the model protection holds along the decision's modelRefs rungs.
+    move: Optional[Literal["up", "down", "keep"]] = None
 
     @model_validator(mode="after")
     def reject_drop_with_ttl(self):
         if self.drop and self.ttl_turns:
             raise ValueError(
                 f"retention: drop=true conflicts with ttl_turns={self.ttl_turns}"
+            )
+        if self.move and self.keep_current_model:
+            raise ValueError(
+                "retention: keep_current_model and move both route from the model "
+                "protection holds; use move: keep"
             )
         return self
 
@@ -2701,7 +2855,7 @@ class Model(ModelFacts):
     api_format: Optional[str] = Field(
         default=None,
         description="The API the model's backends serve: chat_completions "
-        "(the default), responses, messages, images or systemone; openai and "
+        "(the default), responses, messages, images, speech or systemone; openai and "
         "anthropic are aliases of chat_completions and messages.",
     )
     schema_: Optional[str] = Field(
@@ -2713,9 +2867,10 @@ class Model(ModelFacts):
     external_model_ids: Optional[Dict[str, str]] = None
     unsupported_capabilities: Optional[List[str]] = Field(
         default=None,
-        description="Request capabilities the model's backends reject, "
-        "sampling_min_p or sampling_logit_bias; the Router sends this model "
-        "requests without those fields.",
+        description="Request capabilities the model's backends reject: optional "
+        "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
+        "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
+        "Router leaves out of this model's requests, or developer_role.",
     )
     tokenizer: Optional[str] = Field(
         default=None,
@@ -2974,6 +3129,9 @@ class Entrypoint(BaseModel):
     default: Optional[bool] = None
     review_model: Optional[str] = Field(default=None, min_length=1)
     memory_model: Optional[str] = Field(default=None, min_length=1)
+    # Replaces global.router.allow_lossy_translation for this entrypoint; an
+    # empty list accepts no loss. The Router validates the entries.
+    allow_lossy_translation: Optional[List[str]] = None
 
     @field_validator("model_names", mode="before")
     @classmethod
@@ -3055,8 +3213,9 @@ class UserConfig(BaseModel):
     @classmethod
     def validate_routing_mode(cls, value):
         router = (value or {}).get("router") or {}
-        if not isinstance(router.get("enabled", True), bool):
-            raise ValueError("global.router.enabled must be a boolean")
+        for field in ("enabled", "entrypoints_only"):
+            if field in router and not isinstance(router[field], bool):
+                raise ValueError(f"global.router.{field} must be a boolean")
         return value
 
     @property

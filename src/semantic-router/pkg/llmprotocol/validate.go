@@ -244,7 +244,7 @@ func validateRequestInstructions(instructions []InstructionBlock, limits Limits,
 			return NewError(ErrorInvalidRequest, "message_name_limit", "message name exceeds the configured limit", nil)
 		}
 		for _, content := range instruction.Content {
-			if content.Kind == ContentToolCall || content.Kind == ContentToolResult {
+			if content.Kind == ContentToolCall || content.Kind == ContentToolResult || content.Kind == ContentServerTool {
 				return NewError(ErrorInvalidRequest, "invalid_instruction_content", "instructions cannot contain tool control blocks", nil)
 			}
 			if err := validateContent(content, blocks, limits, 0); err != nil {
@@ -284,7 +284,10 @@ func validateRequestTool(tool Tool, limits Limits) error {
 	if tool.Kind == ToolKindCustom {
 		return validateCustomTool(tool, limits)
 	}
-	if tool.Kind != "" || tool.CustomFormat != nil {
+	if tool.Kind == ToolKindServer {
+		return validateServerTool(tool, limits)
+	}
+	if tool.Kind != "" || tool.CustomFormat != nil || len(tool.Raw) != 0 {
 		return NewError(ErrorInvalidRequest, "invalid_tool", "tool kind is unsupported", nil)
 	}
 	if strings.TrimSpace(tool.Name) == "" || len(tool.InputSchema) == 0 || !json.Valid(tool.InputSchema) {
@@ -517,10 +520,8 @@ func validateReasoningDisplay(request Request) error {
 	default:
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_display", "reasoning display mode is invalid", nil)
 	}
-	if request.ReasoningDisplay != "" &&
-		request.ReasoningMode != ReasoningModeEnabled &&
-		request.ReasoningMode != ReasoningModeAdaptive {
-		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires enabled or adaptive reasoning", nil)
+	if request.ReasoningDisplay != "" && request.ReasoningMode == ReasoningModeDisabled {
+		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires reasoning that is not disabled", nil)
 	}
 	return nil
 }
@@ -687,7 +688,7 @@ func unansweredToolCallError(format WireFormat, position int, calls []*ToolCall)
 func validateRoleContent(role Role, content Content) error {
 	switch role {
 	case RoleSystem, RoleDeveloper:
-		if contentKindIsOneOf(content.Kind, ContentToolCall, ContentToolResult, ContentGeneratedImage) {
+		if contentKindIsOneOf(content.Kind, ContentToolCall, ContentToolResult, ContentGeneratedImage, ContentServerTool) {
 			return NewError(ErrorInvalidRequest, "invalid_role_content", "system and developer messages cannot contain tool control blocks", nil)
 		}
 	case RoleAssistant:
@@ -699,7 +700,7 @@ func validateRoleContent(role Role, content Content) error {
 			return NewError(ErrorInvalidRequest, "invalid_role_content", "tool messages may contain only tool results", nil)
 		}
 	case RoleUser:
-		if contentKindIsOneOf(content.Kind, ContentToolCall, ContentToolResult, ContentRefusal, ContentGeneratedImage) {
+		if contentKindIsOneOf(content.Kind, ContentToolCall, ContentToolResult, ContentRefusal, ContentGeneratedImage, ContentServerTool) {
 			return NewError(ErrorInvalidRequest, "invalid_role_content", "user messages contain assistant-only content", nil)
 		}
 	}
@@ -734,7 +735,12 @@ func validateContentBlock(content Content, blocks *int, limits Limits, depth int
 	if err := validateCacheDirective(content.Cache); err != nil {
 		return err
 	}
+	if err := validateRawContent(content, limits); err != nil {
+		return err
+	}
 	switch content.Kind {
+	case ContentServerTool:
+		return nil
 	case ContentText, ContentRefusal, ContentReasoning:
 		return validateTextContent(content, limits)
 	case ContentImage, ContentAudio, ContentVideo, ContentFile:
@@ -771,12 +777,15 @@ func validateTextContent(content Content, limits Limits) error {
 	}
 	if content.Kind == ContentReasoning {
 		switch content.Reasoning {
-		case "", ReasoningScopeText, ReasoningScopeSummary:
+		case "", ReasoningScopeText, ReasoningScopeSummary, ReasoningScopeRedacted:
 		default:
 			return NewError(ErrorInvalidRequest, "invalid_reasoning_scope", "reasoning content scope is unsupported", nil)
 		}
 		if content.Reasoning == ReasoningScopeSummary && content.Signature != "" {
 			return NewError(ErrorInvalidRequest, "invalid_reasoning_signature", "reasoning summaries cannot carry a private reasoning signature", nil)
+		}
+		if content.Reasoning == ReasoningScopeRedacted && (content.Signature == "" || content.Text != "") {
+			return NewError(ErrorInvalidRequest, "invalid_reasoning_signature", "redacted reasoning requires an opaque signature and no text", nil)
 		}
 	}
 	if content.Kind != ContentText && len(content.Citations) != 0 {
@@ -872,7 +881,7 @@ func validateToolCallContent(content Content, limits Limits, truncatable bool) e
 			return NewError(ErrorInvalidRequest, "invalid_tool_call", "tool call arguments must be one strict JSON object", err)
 		}
 	}
-	if exceeds(call.ID, limits.IdentifierBytes) || exceeds(call.Name, limits.ToolNameBytes) || exceeds(call.Namespace, limits.ToolNameBytes) {
+	if exceeds(call.ID, limits.ToolCallIDBytes) || exceeds(call.Name, limits.ToolNameBytes) || exceeds(call.Namespace, limits.ToolNameBytes) {
 		return NewError(ErrorInvalidRequest, "tool_call_limit", "tool call ID or name exceeds the configured limit", nil)
 	}
 	if limits.ToolArgumentsBytes > 0 && len(call.Arguments) > limits.ToolArgumentsBytes {
@@ -892,7 +901,7 @@ func validateToolResultContent(content Content, blocks *int, limits Limits, dept
 	if result.Kind != "" && result.Kind != ToolKindCustom {
 		return NewError(ErrorInvalidRequest, "invalid_tool_result", "tool result kind is invalid", nil)
 	}
-	if exceeds(result.CallID, limits.IdentifierBytes) {
+	if exceeds(result.CallID, limits.ToolCallIDBytes) {
 		return NewError(ErrorInvalidRequest, "tool_result_id_limit", "tool result call ID exceeds the configured limit", nil)
 	}
 	if hasToolControlForeignFields(content) || content.ToolCall != nil {

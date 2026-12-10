@@ -62,11 +62,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
-      group: requested-ci-${{ needs.authorize.outputs.pr_run_id }}
+      group: ci-status-${{ needs.authorize.outputs.pr_run_id }}
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       actions: write
+      statuses: write
       issues: write
       pull-requests: write
     steps:
@@ -79,6 +81,23 @@ jobs:
         with:
           name: ci-manual-authorization-${{ needs.authorize.outputs.pr_run_id }}
           path: request
+      - name: Collect passed automatic test receipts before rerun
+        id: receipt-handoff
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          timeout 45s python3 tools/ci/ci_reuse.py
+          --authorization request/authorization.json --output request/handoff.json
+      - name: Preserve the receipt handoff in this authorization run
+        if: steps.receipt-handoff.outputs.artifact != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.receipt-handoff.outputs.artifact }}
+          path: request/handoff.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Recheck authorization and rerun the original PR event
         env:
           GH_TOKEN: ${{ github.token }}

@@ -191,9 +191,7 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	encoder.nextOutputIndex++
 	encoder.openOutputs = append(encoder.openOutputs, key)
 	encoder.itemOutputKeys[event.ItemIndex] = append(encoder.itemOutputKeys[event.ItemIndex], key)
-	id := encoder.responsesOutputID(event, key)
-	encoder.outputIDs[key] = id
-	item := responsesItemWire{Type: string(key.kind), ID: id, Status: "in_progress"}
+	item := responsesItemWire{Type: string(key.kind), Status: "in_progress"}
 	switch key.kind {
 	case responsesOutputMessage:
 		item.Role = "assistant"
@@ -211,6 +209,8 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	case responsesOutputImage:
 		item.Type = "image_generation_call"
 	}
+	item.ID = encoder.responsesOutputID(event, key, item.Type)
+	encoder.outputIDs[key] = item.ID
 	wire := responsesEventWire{
 		Type:        "response.output_item.added",
 		Sequence:    encoder.nextWireSequence(),
@@ -224,7 +224,9 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	return [][]byte{frame}, nil
 }
 
-func (encoder *responsesStreamEncoder) responsesOutputID(event llmprotocol.Event, key responsesOutputKey) string {
+// responsesOutputID is the id of the wire item of key, of itemType, named as
+// the buffered encoder names it from its neutral item's id.
+func (encoder *responsesStreamEncoder) responsesOutputID(event llmprotocol.Event, key responsesOutputKey, itemType string) string {
 	base := event.ItemID
 	if base == "" {
 		base = encoder.neutralItemIDs[event.ItemIndex]
@@ -232,13 +234,7 @@ func (encoder *responsesStreamEncoder) responsesOutputID(event llmprotocol.Event
 	if base == "" {
 		base = llmprotocol.StableID("responses-output", event.ResponseID, string(key.kind), strconv.Itoa(event.ItemIndex))
 	}
-	if len(encoder.itemOutputKeys[event.ItemIndex]) == 1 {
-		return base
-	}
-	if key.segment > 0 {
-		return llmprotocol.StableID("responses-output-split", base, string(key.kind), strconv.Itoa(key.segment))
-	}
-	return llmprotocol.StableID("responses-output-split", base, string(key.kind))
+	return responsesItemID(base, len(encoder.itemOutputKeys[event.ItemIndex])-1, itemType)
 }
 
 func (encoder *responsesStreamEncoder) encodeResponsesStart(event llmprotocol.Event) ([][]byte, error) {
@@ -288,8 +284,20 @@ func (encoder *responsesStreamEncoder) encodeResponsesToolProgress(
 	}
 	emitted := encoder.toolArgumentsEmitted[event.ItemIndex]
 	if emitted > len(allArguments) {
-		return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable,
-			"stream_tool_arguments_mismatch", "upstream tool input changed after it was streamed", nil)
+		// A stream that ends mid-call closes the members the model finished:
+		// the close is shorter than the fragments the deltas already carried,
+		// so nothing is appended and the done events name the close.
+		streamed, repaired := encoder.closedToolArguments[event.ItemIndex]
+		var closed string
+		var ok bool
+		if repaired {
+			closed, ok = llmprotocol.TruncatedJSONObject(streamed, encoder.policy.Limits.JSONDepth)
+		}
+		if !repaired || !ok || closed != allArguments {
+			return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable,
+				"stream_tool_arguments_mismatch", "upstream tool input changed after it was streamed", nil)
+		}
+		return nil, nil
 	}
 	if encoder.outputDone[encoder.currentResponsesOutput(event.ItemIndex, responsesOutputTool)] {
 		// A call closed before its item once its arguments formed a JSON
@@ -297,13 +305,20 @@ func (encoder *responsesStreamEncoder) encodeResponsesToolProgress(
 		if strings.TrimSpace(allArguments[emitted:]) == "" {
 			return nil, nil
 		}
-		return nil, nonObjectToolArgumentsError()
+		return nil, nonObjectToolArgumentsErrorWithShape([]byte(allArguments))
 	}
 	frames, key, err := encoder.openResponsesOutput(event, responsesOutputTool)
 	if err != nil {
 		return nil, err
 	}
 	if emitted == len(allArguments) {
+		return frames, nil
+	}
+	if encoder.context.Source == llmprotocol.OpenAIChatV1 && event.ToolCall.Kind == "" && event.Type == llmprotocol.EventToolCallDelta &&
+		emitted == 0 && strings.TrimSpace(allArguments) == "" {
+		// Keep an empty/whitespace prefix private until the call finishes.
+		// If an object follows, emit its original prefix with that object;
+		// otherwise completion emits the one normalized {} delta.
 		return frames, nil
 	}
 	wire := responsesEventWire{

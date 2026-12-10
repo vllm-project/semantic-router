@@ -61,7 +61,7 @@ func (r *OpenAIRouter) handleCountTokens(
 		return unavailable, nil
 	}
 	// Candidate requirements can exclude the remembered model for this input.
-	if model != "" && !recipeGuardsContent(ctx) && !selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
+	if model != "" && !r.guardsContent(ctx) && !selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
 		if limited := r.applyRateLimit(ctx, model); limited != nil {
 			return limited, nil
 		}
@@ -109,12 +109,24 @@ func estimateCountTokens(request *llmprotocol.Request) int {
 // contentFreeSignalTypes read only the shape and size of a conversation.
 var contentFreeSignalTypes = map[string]bool{config.SignalTypeConversation: true, config.SignalTypeContext: true}
 
-// recipeGuardsContent reports whether a recipe decision could keep this
-// content from the model that last served the session: one that reads content
-// to choose a model or refuse, or one with a plugin, since plugins can mask,
-// strip or answer in place of the backend. count_tokens runs no decision, so
-// such a recipe gets the Router's estimate.
-func recipeGuardsContent(ctx *RequestContext) bool {
+// guardsContent reports whether the configuration could keep this content
+// from the model that last served the session, or the model named: a decision
+// that reads content to choose a model or refuse, or one with a plugin, since
+// plugins can mask, strip or answer in place of the backend, or a plugin that
+// does so on every turn, the recipe's and global.plugins', or global.plugins'
+// alone for a request no recipe routes. count_tokens runs no decision, so
+// such a request gets the Router's estimate.
+func (r *OpenAIRouter) guardsContent(ctx *RequestContext) bool {
+	plugins := requestPlugins(r.Config, ctx)
+	if masking := config.MaskingPluginOf(plugins); masking != nil && masking.Enabled {
+		return true
+	}
+	if tools := config.ToolsPluginOf(plugins); tools != nil && tools.Enabled {
+		return true
+	}
+	if config.FastResponsePluginOf(plugins) != nil {
+		return true
+	}
 	recipe := ctx.Routing.SelectedRecipe()
 	if recipe == nil {
 		return false

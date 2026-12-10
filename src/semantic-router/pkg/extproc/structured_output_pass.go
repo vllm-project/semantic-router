@@ -16,8 +16,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
 
-// structuredOutputCallTimeout bounds the second call of a turn whose decision
-// and model set no timeout: the route timeout of a listener that sets none.
+// structuredOutputCallTimeout is the second call's fallback timeout. The
+// upstream route deadline can bound it further.
 const structuredOutputCallTimeout = 300 * time.Second
 
 // structuredOutputPass is a turn with callable tools and a JSON output format
@@ -28,6 +28,7 @@ const structuredOutputCallTimeout = 300 * time.Second
 type structuredOutputPass struct {
 	dispatch *providerDispatch
 	body     []byte
+	deadline time.Time
 	// answered reports that the second call's answer replaced the first.
 	answered bool
 }
@@ -47,12 +48,16 @@ func (e *structuredOutputCallError) Error() string {
 
 // planStructuredOutputPass is the pass of a primary dispatch the Router can
 // send the second call of itself: to a backend it knows the address of,
-// outside Looper, for a request that asks for one answer.
+// outside Looper, for a request that asks for one answer. OpenAI's own
+// Responses API holds only the final answer to the format, the contract the
+// pass keeps, and its ChatGPT login refuses a call that does not stream, so
+// that backend takes the tools and the format in one call.
 func planStructuredOutputPass(dispatch *providerDispatch, ctx *RequestContext) *structuredOutputPass {
 	request := ctx.SemanticRequest
 	if dispatch == nil || dispatch.backendAddress == "" || ctx.LooperRequest || request == nil ||
 		(request.CandidateCount != nil && *request.CandidateCount > 1) ||
-		!llmprotocol.StructuredOutputWithTools(*request) {
+		!llmprotocol.StructuredOutputWithTools(*request) ||
+		isOpenAIHostedResponses(dispatch.profile, dispatch.backendAddress, dispatch.targetFormat) {
 		return nil
 	}
 	return &structuredOutputPass{dispatch: dispatch}
@@ -63,7 +68,7 @@ func planStructuredOutputPass(dispatch *providerDispatch, ctx *RequestContext) *
 // format kept. What the format loses toward the backend joins the request's
 // diagnostics; the tool_choice none the call asks with is the Router's.
 func (r *OpenAIRouter) encodeStructuredOutputRequest(dispatch *providerDispatch, ctx *RequestContext) ([]byte, error) {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +78,7 @@ func (r *OpenAIRouter) encodeStructuredOutputRequest(dispatch *providerDispatch,
 		return nil, policyErr
 	}
 	request, _ = llmprotocol.ProjectToolChoiceNone(request, format)
-	request, diagnostics, err := r.projectRequestForBackendWithDiagnostics(request, dispatch.effectiveBackendModel(), format)
+	request, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, request, dispatch.effectiveBackendModel(), format)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +159,15 @@ func (r *OpenAIRouter) sendStructuredOutputCall(ctx *RequestContext, pass *struc
 	if callCtx == nil {
 		callCtx = context.Background()
 	}
+	if !pass.deadline.IsZero() {
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithDeadline(callCtx, pass.deadline)
+		defer cancel()
+	}
 	dispatch := pass.dispatch
+	if err := callCtx.Err(); err != nil {
+		return nil, &structuredOutputCallError{attempt: failedCandidateAttempt(dispatch, 0, nil, err)}
+	}
 	body, status, err := r.dispatchProviderHTTP(callCtx, ctx, dispatch, providerCall{
 		name:    "structured_output_pass",
 		body:    pass.body,
@@ -167,16 +180,21 @@ func (r *OpenAIRouter) sendStructuredOutputCall(ctx *RequestContext, pass *struc
 	return body, nil
 }
 
-// structuredOutputTimeout bounds the second call by the shortest timeout the
-// matched decision and the model set, else by structuredOutputCallTimeout.
+// structuredOutputTimeout picks the shortest positive bound from the effective
+// total timeout and the configured per-try timeouts. A decision's explicit zero
+// disables the inherited model total timeout.
 func (r *OpenAIRouter) structuredOutputTimeout(ctx *RequestContext, dispatch *providerDispatch) time.Duration {
 	var bounds []*time.Duration
-	if override := callReliability(ctx.VSRSelectedDecision); override != nil {
+	override := callReliability(ctx.VSRSelectedDecision)
+	if override != nil {
 		bounds = append(bounds, override.TotalTimeout, override.PerTryTimeout)
 	}
 	if r.Config != nil {
 		reliability := r.Config.ModelConfig[dispatch.effectiveBackendModel()].Reliability
-		bounds = append(bounds, reliabilityDuration(reliability.TotalTimeout), reliabilityDuration(reliability.PerTryTimeout))
+		if override == nil || override.TotalTimeout == nil {
+			bounds = append(bounds, reliabilityDuration(reliability.TotalTimeout))
+		}
+		bounds = append(bounds, reliabilityDuration(reliability.PerTryTimeout))
 	}
 	timeout := time.Duration(0)
 	for _, bound := range bounds {

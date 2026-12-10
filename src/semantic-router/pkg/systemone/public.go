@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/apiregistry"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice/api"
@@ -36,6 +37,26 @@ const publicWait = 30 * time.Second
 // Invoke is a retained inference call supplied by the serving owner.
 type Invoke func(context.Context, string, json.RawMessage) (int, []byte, error)
 
+// ClientAuth is the entrypoint client policy a handler admits requests with.
+// Served is the policy of the configuration that serves the requests; Active,
+// when set, returns the policy of the configuration active once a request's
+// model is known. The zero value admits every client, which only a caller
+// that authorizes requests itself may use.
+type ClientAuth struct {
+	Served *clientauth.Policy
+	Active func() *clientauth.Policy
+}
+
+func (c ClientAuth) admission(authorization string) func(string) clientauth.Decision {
+	active := c.Served
+	if c.Active != nil {
+		active = c.Active()
+	}
+	return func(model string) clientauth.Decision {
+		return clientauth.Admit(c.Served, active, routerconfig.SystemOneAPI, model, authorization)
+	}
+}
+
 type requestArrivalContextKey struct{}
 
 // WithRequestArrival records when native request handling began.
@@ -54,16 +75,16 @@ func RequestArrival(ctx context.Context) (time.Time, bool) {
 // The listener's schema codec reads each request into the IR and plans it,
 // the handler serves its internal form, and the codec writes every answer in
 // the client's schema.
-func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke) http.HandlerFunc {
-	return HandlerWithRules(config, listener, invoke, nil)
+func Handler(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke, clients ClientAuth) http.HandlerFunc {
+	return HandlerWithRules(config, listener, invoke, nil, clients)
 }
 
 // HandlerWithRules is Handler with the rules the listener binds for the vSR
 // plugins answered by rules (RulesPath); without them it answers that the
 // listener publishes none.
-func HandlerWithRules(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke, rules ListenerRules) http.HandlerFunc {
+func HandlerWithRules(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke, rules ListenerRules, clients ClientAuth) http.HandlerFunc {
 	codec := listenerCodec(listener)
-	serve := handle(config, listener, invoke, codec)
+	serve := handle(config, listener, invoke, codec, clients)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == RulesPath {
 			serveRules(w, r, config, listener, rules)
@@ -75,7 +96,7 @@ func HandlerWithRules(config *routerconfig.RouterConfig, listener *routerconfig.
 	}
 }
 
-func handle(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke, codec systemonecodec.ListenerCodec) func(*codecWriter, *http.Request) {
+func handle(config *routerconfig.RouterConfig, listener *routerconfig.Listener, invoke Invoke, codec systemonecodec.ListenerCodec, clients ClientAuth) func(*codecWriter, *http.Request) {
 	return func(w *codecWriter, r *http.Request) {
 		if _, ok := RequestArrival(r.Context()); !ok {
 			r = r.WithContext(WithRequestArrival(r.Context(), time.Now()))
@@ -88,7 +109,7 @@ func handle(config *routerconfig.RouterConfig, listener *routerconfig.Listener, 
 			return
 		}
 		published := listenerSystemOneModels(config, listener)
-		if len(published) == 0 {
+		if len(published) == 0 && (!listing || listener == nil || !listener.Serves(apiregistry.SystemOne)) {
 			publicSystemOneError(w, 404, "systemone_not_published")
 			return
 		}
@@ -98,8 +119,9 @@ func handle(config *routerconfig.RouterConfig, listener *routerconfig.Listener, 
 			publicSystemOneError(w, 401, "invalid_api_key")
 			return
 		}
+		authorization := r.Header.Get("Authorization")
 		if r.Method == http.MethodGet {
-			models := publishedModels(config, listener)
+			models := publishedModels(config, published, clients.admission(authorization))
 			list := map[string]any{"object": "list", "data": models}
 			if r.URL.Path == "/v1/models" {
 				// System One SDKs list models as {models: [{name, description, release_date}]}.
@@ -165,7 +187,14 @@ func handle(config *routerconfig.RouterConfig, listener *routerconfig.Listener, 
 			return
 		}
 		if !slices.Contains(published, model) {
-			publicSystemOneErrorMessage(w, 403, "model_not_allowed", modelNotAllowed(model, published))
+			admit := clients.admission(authorization)
+			visible := make([]string, 0, len(published))
+			for _, name := range published {
+				if _, ok := resolvePublishedModel(config, name, admit); ok {
+					visible = append(visible, name)
+				}
+			}
+			publicSystemOneErrorMessage(w, 403, "model_not_allowed", modelNotAllowed(model, visible))
 			return
 		}
 		if request.repeatedOptions {
@@ -185,6 +214,20 @@ func handle(config *routerconfig.RouterConfig, listener *routerconfig.Listener, 
 			wait = requestWait(options, limit)
 		}
 		_, routed := config.ResolveEntrypoint(routerconfig.SystemOneAPI, model)
+		// An entrypoint with client_auth admits the request before its
+		// recipe, signals or any model runs.
+		switch clients.admission(authorization)(model) {
+		case clientauth.TargetNotAllowed:
+			publicSystemOneErrorMessage(w, http.StatusForbidden, "model_not_allowed", "The model is not an explicitly configured entrypoint on this API.")
+			return
+		case clientauth.Unauthorized:
+			w.Header().Set("WWW-Authenticate", `Bearer realm="vllm-semantic-router"`)
+			publicSystemOneError(w, http.StatusUnauthorized, "invalid_api_key")
+			return
+		case clientauth.Superseded:
+			publicSystemOneErrorMessage(w, http.StatusConflict, "configuration_changed", "the Router's configuration changed while the request arrived; retry the request")
+			return
+		}
 		if routed && !config.RoutingEnabled() {
 			publicSystemOneError(w, http.StatusNotFound, "systemone_routing_disabled")
 			return
@@ -302,28 +345,48 @@ func handle(config *routerconfig.RouterConfig, listener *routerconfig.Listener, 
 // A deployment's model lists the question types and input modalities the
 // configuration knows it answers and reads, which a systemone deployment naming
 // this API reads.
-func publishedModels(config *routerconfig.RouterConfig, listener *routerconfig.Listener) []map[string]any {
-	names := listenerSystemOneModels(config, listener)
+func publishedModels(config *routerconfig.RouterConfig, names []string, admit func(string) clientauth.Decision) []map[string]any {
 	models := make([]map[string]any, 0, len(names))
 	for _, id := range names {
-		_, routed := config.ResolveEntrypoint(routerconfig.SystemOneAPI, id)
-		if routed && !config.RoutingEnabled() {
+		target, ok := resolvePublishedModel(config, id, admit)
+		if !ok {
 			continue
 		}
-		name, _, err := config.ResolveSystemOneDeployment(id)
-		forwarded := routed || config.IsSystemOneBackend(id)
-		if forwarded || err == nil {
-			model := map[string]any{"id": id, "object": "model", "api": "systemone", "routing": routed}
-			if questionTypes := config.DeploymentQuestionTypes(name); !forwarded && questionTypes != nil {
+		model := map[string]any{"id": id, "object": "model", "api": "systemone", "routing": target.routed}
+		if target.deployment != "" {
+			if questionTypes := config.DeploymentQuestionTypes(target.deployment); questionTypes != nil {
 				model["question_types"] = questionTypes
-				if modalities := config.DeploymentModalities(name); modalities != nil {
+				if modalities := config.DeploymentModalities(target.deployment); modalities != nil {
 					model["modalities"] = modalities
 				}
 			}
-			models = append(models, model)
 		}
+		models = append(models, model)
 	}
 	return models
+}
+
+type publishedModel struct {
+	deployment string
+	routed     bool
+}
+
+func resolvePublishedModel(config *routerconfig.RouterConfig, id string, admit func(string) clientauth.Decision) (publishedModel, bool) {
+	if admit(id) != clientauth.Admitted {
+		return publishedModel{}, false
+	}
+	entrypoint, routed := config.ResolveEntrypoint(routerconfig.SystemOneAPI, id)
+	if config.EntrypointsOnly && (!routed || entrypoint.Source != routerconfig.EntrypointExplicit) {
+		return publishedModel{}, false
+	}
+	if routed && !config.RoutingEnabled() {
+		return publishedModel{}, false
+	}
+	if routed || config.IsSystemOneBackend(id) {
+		return publishedModel{routed: routed}, true
+	}
+	name, _, err := config.ResolveSystemOneDeployment(id)
+	return publishedModel{deployment: name}, err == nil
 }
 
 // listenerSystemOneModels are the models the listener's systemone API serves.
@@ -340,6 +403,9 @@ func modelNotAllowed(model string, allowed []string) string {
 	shown := model
 	if len(shown) > 64 {
 		shown = shown[:64]
+	}
+	if len(allowed) == 0 {
+		return fmt.Sprintf("model %q is not served here", shown)
 	}
 	return fmt.Sprintf("model %q is not served here; this API serves %s", shown, strings.Join(allowed, ", "))
 }

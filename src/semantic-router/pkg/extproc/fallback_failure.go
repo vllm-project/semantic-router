@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 
@@ -13,8 +14,10 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
 
 // failedAttempt is a fallback candidate's failed upstream answer.
@@ -34,12 +37,27 @@ func failedCandidateAttempt(dispatch *providerDispatch, status int, body []byte,
 	attempt := &failedAttempt{status: status, body: body, format: dispatch.targetFormat}
 	if status == 0 {
 		attempt.transport, attempt.body = true, nil
-		attempt.status = http.StatusServiceUnavailable
+		attempt.status, attempt.failure = http.StatusServiceUnavailable, candidateFailure(callErr)
 		if errors.Is(callErr, context.DeadlineExceeded) {
 			attempt.status, attempt.failure = http.StatusGatewayTimeout, "timeout"
 		}
 	}
 	return attempt
+}
+
+// candidateFailure names why a candidate the Router called itself did not
+// answer, as pkg/upstream names a native call's: a connection that could not
+// be opened, or one that broke after the request went out.
+func candidateFailure(err error) string {
+	var connErr *connector.Error
+	if !errors.As(err, &connErr) || connErr.Kind != connector.KindTransport {
+		return ""
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return string(upstream.KindConnectFailure)
+	}
+	return string(upstream.KindReset)
 }
 
 // failedOutcomeAttempt describes a native candidate call that failed, from
@@ -61,6 +79,7 @@ func (r *OpenAIRouter) failedAttemptResponse(ctx *RequestContext, attempt *faile
 	if attempt == nil {
 		return nil
 	}
+	r.releaseFailedSpend(ctx)
 	return r.answerFailedCall(ctx, attempt.status, r.failedAttemptError(ctx, attempt), attempt.replayReason())
 }
 
@@ -102,7 +121,7 @@ func (r *OpenAIRouter) failedAttemptError(ctx *RequestContext, attempt *failedAt
 		}
 		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "upstream_unavailable", "the model service is unavailable", nil)
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return upstreamTransportFallback(attempt.status, err)
 	}
@@ -145,13 +164,19 @@ func (r *OpenAIRouter) noteLengthRefusal(
 	})
 }
 
+// refusedForLength reads a refusal for length from the error body, or, when
+// the body was cut short at the excerpt bound, from the members of its error
+// object ahead of the cut.
 func (r *OpenAIRouter) refusedForLength(format llmprotocol.WireFormat, status int, body []byte) bool {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(nil)
 	if err != nil {
 		return false
 	}
 	decoded, _, err := engine.DecodeTransportError(format, body)
-	return err == nil && upstreamContextLengthError(status, decoded.Error)
+	if err != nil {
+		return upstreamContextLengthError(status, errorExcerptFields(body))
+	}
+	return upstreamContextLengthError(status, decoded.Error)
 }
 
 // attemptWindowModel is the configured model of the attempt in flight, whose
