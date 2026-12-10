@@ -635,6 +635,16 @@ func entriesToMap(entries []*FieldEntry) map[string]Value {
 	return result
 }
 
+func objectEntriesToMap(entries []*ObjectEntry) map[string]Value {
+	result := make(map[string]Value, len(entries))
+	for _, e := range entries {
+		if e != nil && e.Value != nil {
+			result[unquoteIdent(e.Key)] = valToValue(e.Value)
+		}
+	}
+	return result
+}
+
 func valToValue(v *Val) Value {
 	if v == nil {
 		return nil
@@ -655,7 +665,7 @@ func valToValue(v *Val) Value {
 		}
 		return ArrayValue{Items: items}
 	case v.Object != nil:
-		return ObjectValue{Fields: entriesToMap(v.Object.Fields)}
+		return ObjectValue{Fields: objectEntriesToMap(v.Object.Fields)}
 	case v.BareStr != nil:
 		return StringValue{V: *v.BareStr}
 	}
