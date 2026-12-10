@@ -147,9 +147,7 @@ def test_forward_refuses_batches_other_than_padded_causal_text(tmp_path, fake_vl
             model.forward(dataclasses.replace(batch, **change))
 
 
-@pytest.mark.gpu
-@pytest.mark.parametrize("backbone", ["qwen3", "qwen3_5"])
-def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone):
+def tiny(tmp_path: Path, backbone: str) -> tuple[CUDAAccelerator, ModelSpec]:
     pytest.importorskip("vllm")
     accelerator = CUDAAccelerator()
     if not accelerator.available():
@@ -158,7 +156,13 @@ def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone):
     package = family.verify(
         PackageRef(write_package(tmp_path / backbone, backbone=backbone, seed=1))
     )
-    model_spec = family.describe(package)
+    return accelerator, family.describe(package)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("backbone", ["qwen3", "qwen3_5"])
+def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone):
+    accelerator, model_spec = tiny(tmp_path, backbone)
     device = accelerator.devices()[0]
     options = EngineOptions(exact_kernels_only=False, reduced_precision=True)
     vllm_engine = VllmEngine()
@@ -176,3 +180,27 @@ def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone):
     torch.testing.assert_close(got.query, want.query.float(), atol=0.15, rtol=0.02)
     assert model.parameter_count() == native.parameter_count()
     model.close()
+
+
+@pytest.mark.gpu
+def test_vllm_runs_on_each_gpu_it_is_placed_on(tmp_path):
+    accelerator, model_spec = tiny(tmp_path, "qwen3")
+    devices = accelerator.devices()
+    if len(devices) < 2:
+        pytest.skip("needs two CUDA GPUs")
+    batch = rows([5, 9], torch.Generator().manual_seed(0))
+
+    def run(device: DeviceInfo) -> torch.Tensor:
+        model = accelerator.execute(
+            device,
+            lambda: VllmEngine().load(model_spec, accelerator, device, EngineOptions()),
+        )
+        out = accelerator.execute(device, lambda: model.forward(batch))
+        model.close()
+        return out.gathered
+
+    run(devices[0])
+    first_free = torch.cuda.mem_get_info(0)[0]
+    second = run(devices[1])
+    assert second.device == torch.device("cuda", 1)
+    assert torch.cuda.mem_get_info(0)[0] > first_free - (2 << 30)
