@@ -180,3 +180,52 @@ func checkStoredHTTPIncompleteDetails(t *testing.T, response responseapi.Respons
 		t.Fatalf("reason %q not retained: %+v", reason, response.IncompleteDetails)
 	}
 }
+
+func TestStandaloneResponsesNamedContextContinuation(t *testing.T) {
+	const projectedGoal = `<external_context>{"namespace":"agent","name":"goal_objective","output":"Finish the work"}</external_context>`
+	var seen atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Messages       []struct{ Role, Content string }
+			PromptCacheKey string `json:"prompt_cache_key"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			http.Error(w, "invalid Chat request", http.StatusBadRequest)
+			return
+		}
+		for _, message := range request.Messages {
+			if message.Role == "user" && message.Content == projectedGoal {
+				seen.Add(1)
+			}
+		}
+		if request.PromptCacheKey != "thread-prefix" {
+			t.Errorf("projected prompt_cache_key = %q", request.PromptCacheKey)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"chatcmp_fixture","object":"chat.completion","model":"m","created":1,"choices":[{"index":0,"message":{"role":"assistant","content":"continued"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}`)
+	}))
+	t.Cleanup(backend.Close)
+	url, _, _ := startDrainTestGateway(t, backend.URL, "global:\n  services:\n    response_api:\n      enabled: true\n      store_backend: memory\n")
+	client := &http.Client{Timeout: 5 * time.Second}
+	for _, prompt := range []string{"Continue", "Resume the same goal"} {
+		body := fmt.Sprintf(`{"model":"m","store":false,"prompt_cache_key":"thread-prefix","input":[
+			{"type":"message","role":"user","content":"Initial task"},
+			{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":"Finish the work"},
+			{"type":"message","role":"user","content":%q}
+		]}`, prompt)
+		response, err := client.Post(url+"/v1/responses", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("Responses continuation: %d %s (%v)", response.StatusCode, data, err)
+		}
+		checkStoredHTTPIncompleteDetails(t, storedResponseHTTPResult(t, data, false), "completed", "")
+	}
+	if seen.Load() != 2 {
+		t.Fatalf("provider received the goal in %d requests, want 2", seen.Load())
+	}
+}

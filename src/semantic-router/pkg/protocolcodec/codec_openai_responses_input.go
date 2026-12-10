@@ -194,7 +194,7 @@ func validateResponsesInputItemMetadata(item responsesItemWire) error {
 	}); err != nil {
 		return err
 	}
-	if item.Namespace != "" && item.Type != "function_call" && item.Type != "custom_tool_call" {
+	if item.Namespace != "" && item.Type != "function_call" && item.Type != "custom_tool_call" && !isResponsesContextualOutput(item) {
 		return rejectUnsupportedRequestField("input.namespace", json.RawMessage(`true`))
 	}
 	return nil
@@ -216,6 +216,9 @@ func decodeResponsesInputItemKind(
 		request.Messages = append(request.Messages, decodeResponsesCustomCall(item, index, policy))
 		return nil
 	case "function_call_output":
+		if isResponsesContextualOutput(item) {
+			return decodeResponsesContextualOutput(item, request)
+		}
 		if item.Name != "" {
 			return rejectUnsupportedRequestField("input.function_call_output.name", json.RawMessage(`true`))
 		}

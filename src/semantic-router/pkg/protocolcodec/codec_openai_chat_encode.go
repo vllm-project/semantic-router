@@ -236,6 +236,7 @@ func encodeChatMessage(message llmprotocol.Message) (chatMessageWire, error) {
 // encodeChatMessageWithToolImages encodes one message and returns, apart, the
 // images its tool result holds, which a Chat tool message cannot carry.
 func encodeChatMessageWithToolImages(message llmprotocol.Message) (chatMessageWire, []chatContentWire, error) {
+	message = projectContextualOutputAsUserText(message)
 	role, err := wireRole(message.Role)
 	if err != nil {
 		return chatMessageWire{}, nil, err
