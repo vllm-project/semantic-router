@@ -136,6 +136,7 @@ func (p *Profile) GetTestCases() []string {
 		"routing-error-codes",
 		"standalone-decision-model",
 		"standalone-listener-rules",
+		"helm-dashboard-pvc-upgrade",
 		"standalone-helm-upgrade",
 		"helm-legacy-config-upgrade",
 		"standalone-config-rollout",
