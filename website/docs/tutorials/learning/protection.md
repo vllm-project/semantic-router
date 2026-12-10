@@ -257,8 +257,16 @@ Codex sends before its calls do not end a tool loop, and the instruction is
 the last user message item.
 
 - **No decision-model call.** The turn's request-stage signals and the
-  decision's algorithm do not run. The decision's plugins, the model's
-  fallbacks and its response-stage guards run as on any request.
+  decision's algorithm do not run. The decision's plugins and its
+  response-stage guards run as on any request.
+- **Fallback on the held model's rung.** On a
+  [`retention.move`](../decision/retention#move-along-a-ladder) ladder a held
+  turn fails over to the other models of the held model's rung, as a `keep`
+  does, or, for a model alone on its rung, to the nearest rungs, the one above
+  first; a decision without a ladder fails over to its other models. The model that answers holds the rest of the
+  instruction, so a loop whose model fails meets one failure, not one per tool
+  turn, and the next instruction starts again from the model the instruction
+  was held on.
 - **A new instruction is a new decision.** A request whose user message is new
   is evaluated as usual, and its decision can differ from the last one.
 - **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the

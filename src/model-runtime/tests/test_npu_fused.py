@@ -36,7 +36,7 @@ def fake_torch_npu(monkeypatch):
 def test_rotary_half_registers_as_an_exact_fused_kernel(fake_torch_npu):
     """Where the measured SoC ships the op, the slot's kernel is the fused one, exact."""
     accelerator = NPUAccelerator()
-    device = SimpleNamespace(label="npu:0", arch="Ascend950DT")
+    device = SimpleNamespace(label="npu:0", name="Ascend950DT_9572")
     kernels = accelerator.kernels(device)
     kernel = kernels.select("rotary_half")
     assert kernel.source == "torch-npu-fused"
@@ -50,7 +50,7 @@ def test_rotary_half_registers_as_an_exact_fused_kernel(fake_torch_npu):
 def test_rotary_half_stays_reference_on_unmeasured_socs(fake_torch_npu):
     """Exactness was measured on the 950DT: other SoCs keep the reference kernel."""
     accelerator = NPUAccelerator()
-    kernels = accelerator.kernels(SimpleNamespace(label="npu:0", arch="Ascend910B1"))
+    kernels = accelerator.kernels(SimpleNamespace(label="npu:0", name="Ascend910B1"))
     assert kernels.select("rotary_half").source == "torch-reference"
 
 
@@ -60,7 +60,9 @@ def test_rotary_half_stays_reference_without_the_op(monkeypatch):
         sys.modules, "torch_npu", SimpleNamespace(__version__="2.10.0.test")
     )
     accelerator = NPUAccelerator()
-    kernels = accelerator.kernels(SimpleNamespace(label="npu:0", arch="Ascend950DT"))
+    kernels = accelerator.kernels(
+        SimpleNamespace(label="npu:0", name="Ascend950DT_9572")
+    )
     assert kernels.select("rotary_half").source == "torch-reference"
 
 
@@ -69,7 +71,9 @@ def test_reference_kernels_without_torch_npu():
     if getattr(torch, "npu", None) is not None or HAS_TORCH_NPU:
         pytest.skip("needs an environment where torch_npu is absent")
     accelerator = NPUAccelerator()
-    kernels = accelerator.kernels(SimpleNamespace(label="npu:0", arch="Ascend950DT"))
+    kernels = accelerator.kernels(
+        SimpleNamespace(label="npu:0", name="Ascend950DT_9572")
+    )
     assert all(source == "torch-reference" for source in kernels.describe().values())
 
 

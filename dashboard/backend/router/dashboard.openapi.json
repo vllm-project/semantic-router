@@ -822,6 +822,68 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/auth/oidc/{subpath}": {
+      "get": {
+        "operationId": "getApiAuthOidcSubpath",
+        "summary": "GET /api/auth/oidc/",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "subpath",
+            "in": "path",
+            "description": "Remaining path below the registered subtree pattern.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-sensitivity": "public",
+        "x-vllm-sr-resource-owner": "public",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-route-pattern": "/api/auth/oidc/",
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiAuthOidcSubpath",
+        "summary": "POST /api/auth/oidc/",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "subpath",
+            "in": "path",
+            "description": "Remaining path below the registered subtree pattern.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-sensitivity": "public",
+        "x-vllm-sr-resource-owner": "public",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-route-pattern": "/api/auth/oidc/",
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/auth/signup/{subpath}": {
       "get": {
         "operationId": "getApiAuthSignupSubpath",

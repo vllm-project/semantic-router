@@ -80,7 +80,7 @@ func TestReviewWarningHeaderEncodesControlBytes(t *testing.T) {
 		Reason: "vendor extension",
 		Field:  "vendor\x00\x1f\x7f;%",
 	}}
-	value, included := formatWarnings(nil, diagnostics)
+	value, included := formatWarnings(nil, nil, diagnostics)
 	if included != 1 {
 		t.Fatalf("included %d diagnostics, want 1", included)
 	}
@@ -115,7 +115,7 @@ func TestReviewBufferedDiagnosticTruncationCountsOnlyReportedEntries(t *testing.
 	if !ok {
 		t.Fatal("buffered diagnostics were not reported")
 	}
-	formatted, included := formatWarnings(nil, ctx.ProtocolDiagnostics)
+	formatted, included := formatWarnings(nil, nil, ctx.ProtocolDiagnostics)
 	if included == 0 || included >= len(ctx.ProtocolDiagnostics) || warning != formatted ||
 		!strings.Contains(warning, "truncated;count=") {
 		t.Fatalf("warning was not bounded: included=%d warning=%q", included, warning)
@@ -153,7 +153,7 @@ func TestReviewBufferedWarningsListReleaseRefusalLastAndTruncateItFirst(t *testi
 	if !ok {
 		t.Fatal("buffered diagnostics were not reported")
 	}
-	_, included := formatWarnings(nil, ctx.ProtocolDiagnostics)
+	_, included := formatWarnings(nil, nil, ctx.ProtocolDiagnostics)
 	truncated := fmt.Sprintf("truncated;count=%d", len(ctx.ProtocolDiagnostics)+1-included)
 	if included == 0 || included >= len(ctx.ProtocolDiagnostics) || !strings.HasSuffix(warning, truncated) ||
 		strings.Contains(warning, "x-vsr-protection-release") {
@@ -179,7 +179,7 @@ func TestReviewBufferedWarningsReleaseRefusalKeepsTranslationReserve(t *testing.
 	}
 	last := 1
 	for {
-		if _, included := formatWarnings(nil, append(slices.Clone(diagnostics), diagnostic(last+1))); included < 9 {
+		if _, included := formatWarnings(nil, nil, append(slices.Clone(diagnostics), diagnostic(last+1))); included < 9 {
 			break
 		}
 		last++
