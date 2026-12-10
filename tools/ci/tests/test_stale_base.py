@@ -431,6 +431,38 @@ class AddedImportPathsTests(unittest.TestCase):
             {"fmt", "example/router/pkg/config"},
         )
 
+    def test_comments_anywhere_whitespace_may_appear(self) -> None:
+        # Go treats a comment as whitespace, and gofmt keeps these as written.
+        for line in (
+            '+import /* comment */ _ "example/router/pkg/config"',
+            '+/* lead */ import "example/router/pkg/config"',
+            '+import /* a */ cfg /* b */ "example/router/pkg/config" /* c */',
+            '+\t_ /* why */ "example/router/pkg/config"',
+            '+\t/* x */ "example/router/pkg/config"',
+            '+\tcfg /* a */ /* b */ "example/router/pkg/config" /* c */ // d',
+            '+\t"example/router/pkg/config" /* opens a longer comment',
+            '+\t*/ "example/router/pkg/config"',  # closes one opened above
+            '+import"example/router/pkg/config"',  # tokens may touch
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    stale_base.added_import_paths(diff(line)),
+                    {"example/router/pkg/config"},
+                )
+
+    def test_comments_neither_create_nor_hide_an_import(self) -> None:
+        for line, expected in (
+            ('+// import "example/router/pkg/config"', set()),
+            ('+/* "example/router/pkg/config" */', set()),
+            ('+\tx := "example/router/pkg/config" // import', set()),
+            ('+\t"example/router/pkg/config", // list element', set()),
+            # Comment markers inside a string are part of the string.
+            ('+\t"example/router/pkg/a/*b*/c"', {"example/router/pkg/a/*b*/c"}),
+            ("+\t`example/router/pkg//raw`", {"example/router/pkg//raw"}),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(stale_base.added_import_paths(diff(line)), expected)
+
 
 class WithImportsTests(unittest.TestCase):
     """Edges a PR's diff adds join main's graph without changing it."""
@@ -988,15 +1020,25 @@ class CollectTests(unittest.TestCase):
         compare_error=False,
         load_graph=None,
         pr_imports=stale_base.NO_IMPORTS,
+        pr_listing=None,
     ):
         """Run collect against mocked GitHub reads.
 
         pr_files is (paths, truncated) and pr_imports what the PR's diff adds.
-        load_graph replaces load_router_graph; by default it fails the test,
-        so every case that does not pass one also proves the graph stayed
-        unloaded.
+        pr_listing, when given, is GitHub's raw file list for the PR instead:
+        the real fetch_pr_files then reads its patches. load_graph replaces
+        load_router_graph; by default it fails the test, so every case that
+        does not pass one also proves the graph stayed unloaded.
         """
-        pull_files = stale_base.PullFiles(list(pr_files[0]), pr_files[1], pr_imports)
+        if pr_listing is None:
+            pull_files = stale_base.PullFiles(
+                list(pr_files[0]), pr_files[1], pr_imports
+            )
+            pr_read = mock.patch.object(
+                stale_base, "fetch_pr_files", return_value=pull_files
+            )
+        else:
+            pr_read = mock.patch.object(stale_base, "gh_pages", return_value=pr_listing)
 
         def gh_json(endpoint, *args):
             return PULL_REQUEST if "/pulls/" in endpoint else {"check_runs": checks}
@@ -1012,7 +1054,7 @@ class CollectTests(unittest.TestCase):
             mock.patch.object(stale_base, "gh_json", side_effect=gh_json),
             mock.patch.object(stale_base, "read_plan", read_plan),
             mock.patch.object(stale_base, "commits_after", compare),
-            mock.patch.object(stale_base, "fetch_pr_files", return_value=pull_files),
+            pr_read,
             mock.patch.object(
                 stale_base,
                 "fetch_commit",
@@ -1064,6 +1106,43 @@ class CollectTests(unittest.TestCase):
             verdict.overlaps[0].units,
             (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
         )
+
+    def collect_listing(self, *added_lines):
+        """collect for a PR whose only file, pkg/api/a.go, adds these lines,
+        read from GitHub's raw file list; main changes pkg/config after the
+        Gate's base. pkg/api does not import pkg/config on main."""
+        listing = [
+            {
+                "filename": router("pkg/api/a.go"),
+                "status": "modified",
+                "additions": len(added_lines),
+                "patch": diff(" import (", *added_lines, " )"),
+            }
+        ]
+        with contextlib.redirect_stderr(io.StringIO()):
+            return self.collect(
+                [check()],
+                plan={"base_sha": BASE},
+                listed=[{"sha": "1" * 40}],
+                commit_files=[router("pkg/config/a.go")],
+                load_graph=mock.Mock(return_value=ROUTER),
+                pr_listing=listing,
+            )[1]
+
+    def test_an_import_with_a_comment_inside_it_is_stale(self) -> None:
+        # Review on #8422: the comment between `import` and the name hid the
+        # import from the parser, and the result was FRESH.
+        verdict = self.collect_listing(f'+import /* comment */ _ "{MODULE}/pkg/config"')
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_without_that_import_the_same_pr_is_fresh(self) -> None:
+        # Control: the STALE above comes from the import line, not the setup.
+        verdict = self.collect_listing(f'+// import _ "{MODULE}/pkg/config"')
+        self.assertEqual(verdict.state, FRESH)
 
     def test_a_file_without_a_diff_is_pending_and_named_in_the_log(self) -> None:
         pr_file = router("pkg/api/a.go")

@@ -184,16 +184,61 @@ def _go_ignores(path: str) -> bool:
     return "testdata" in parts[:-1] or any(p.startswith(("_", ".")) for p in parts)
 
 
-# A line a unified diff adds that holds one import spec: an optional `import`
+# One import spec on a line whose comments are removed: an optional `import`
 # keyword, an optional name (an identifier, `_` or `.`), the path as an
-# interpreted or raw string, then an optional semicolon and comment. A string
-# list element keeps its trailing comma under gofmt, so it does not match.
-# Escapes inside an interpreted string are not decoded: that is legal Go, but
-# gofmt never writes an import path that way.
-_ADDED_IMPORT = re.compile(
-    r"""^\+\s*(?:import\s+)?(?:(?:[^\W\d]\w*|\.)\s+)?"""
-    r"""(?:"([^"\\]*)"|`([^`]*)`)\s*;?\s*(?://.*|/\*.*\*/\s*)?$"""
+# interpreted or raw string, then an optional semicolon. Go lets these tokens
+# touch, as in import"fmt". A string list element keeps its trailing comma
+# under gofmt, so it does not match. Escapes inside an interpreted string are
+# not decoded: that is legal Go, but gofmt never writes an import path that way.
+_IMPORT_SPEC = re.compile(
+    r"""^\s*(?:import\s*)?(?:(?:[^\W\d]\w*|\.)\s*)?"""
+    r"""(?:"([^"\\]*)"|`([^`]*)`)\s*;?\s*$"""
 )
+
+
+def _code_of(line: str) -> str:
+    """Return one line of Go with its comments replaced by spaces.
+
+    Go treats a comment as whitespace wherever whitespace may appear, so
+    `import /* why */ _ "p"` is an import spec. String literals are kept as
+    they are, including a // or /* inside one. Only this line is seen: a */
+    before any /* closes a comment begun earlier, so the text before it is
+    dropped, and an unclosed /* runs to the end of the line. A line wholly
+    inside a longer comment can still look like a spec; that only adds an
+    edge.
+    """
+    out: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(line):
+        char, pair = line[i], line[i : i + 2]
+        if quote:
+            if char == "\\" and quote == '"':
+                out.append(line[i : i + 2])
+                i += 2
+                continue
+            out.append(char)
+            quote = "" if char == quote else quote
+            i += 1
+        elif char in '"`':
+            quote = char
+            out.append(char)
+            i += 1
+        elif pair == "//":
+            break
+        elif pair == "/*":
+            end = line.find("*/", i + 2)
+            if end < 0:
+                break
+            out.append(" ")
+            i = end + 2
+        elif pair == "*/":
+            out = [" "]
+            i += 2
+        else:
+            out.append(char)
+            i += 1
+    return "".join(out)
 
 
 def added_import_paths(patch: str) -> frozenset[str]:
@@ -205,9 +250,11 @@ def added_import_paths(patch: str) -> frozenset[str]:
     """
     found = set()
     for line in patch.splitlines():
-        match = _ADDED_IMPORT.match(line.rstrip("\r"))
+        if not line.startswith("+"):
+            continue
+        match = _IMPORT_SPEC.match(_code_of(line[1:].rstrip("\r")))
         if match:
-            found.add(match.group(1) if match.group(1) is not None else match[2])
+            found.add(match[1] if match[1] is not None else match[2])
     return frozenset(found)
 
 
