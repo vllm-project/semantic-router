@@ -1727,6 +1727,9 @@ class RouterLearningIdentityConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     headers: Optional[RouterLearningIdentityHeadersConfig] = None
+    # trust (default) or ignore the session, thread and turn ids a request
+    # carries in its body and in Codex's turn metadata header.
+    body: Optional[Literal["trust", "ignore"]] = None
 
 
 class RouterLearningProtectionTuningConfig(BaseModel):
@@ -1906,8 +1909,9 @@ class DecisionRetention(BaseModel):
     ttl_turns: Optional[int] = Field(default=None, ge=0)
     keep_current_model: Optional[StrictBool] = None
     prefer_prefix_retention: Optional[StrictBool] = None
-    # Routes from the model protection holds along the decision's modelRefs rungs.
-    move: Optional[Literal["up", "down", "keep"]] = None
+    # Routes from the step protection holds along the decision's modelRefs
+    # rungs: a step up or down, the held step, or the next model.
+    move: Optional[Literal["up", "down", "keep", "next_model"]] = None
 
     @model_validator(mode="after")
     def reject_drop_with_ttl(self):

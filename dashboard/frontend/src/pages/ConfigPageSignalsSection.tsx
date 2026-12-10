@@ -285,8 +285,14 @@ export default function ConfigPageSignalsSection({
   const navigate = useNavigate()
   const { copy } = useCopy()
   const { params, update } = useRoutingPageParams()
-  const { applyScopedConfig, routingScopes, scopedConfig, selectedScope, selectedScopeId } =
-    useRoutingScopeManager(config, params.get('recipe') ?? '')
+  const {
+    applyScopedConfig,
+    routingScopes,
+    scopedConfig,
+    selectedScope,
+    selectedScopeId,
+    recentScopeIds,
+  } = useRoutingScopeManager(config, params.get('recipe') ?? '')
   const tasks = useDecisionTasks()
   const [usageFilter, setUsageFilter] = React.useState<string[]>([])
   const [evaluatorFilter, setEvaluatorFilter] = React.useState<string[]>([])
@@ -587,6 +593,7 @@ export default function ConfigPageSignalsSection({
               label="Recipe"
               scopes={routingScopes}
               value={selectedScopeId}
+              recent={recentScopeIds}
               onChange={(scopeId) =>
                 update({ recipe: scopeId, id: null, new: null, view: null, type: null })
               }
@@ -659,6 +666,10 @@ export default function ConfigPageSignalsSection({
           data={visibleRows}
           columns={columns}
           getRowId={(row) => row.key}
+          pagination={{
+            itemLabel: 'signals',
+            resetKey: `${selectedScopeId}|${signalsSearch}|${visibleRows.length}`,
+          }}
           selectable={!isReadonly}
           selected={selected}
           onSelectedChange={setSelected}

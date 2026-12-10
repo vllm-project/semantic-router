@@ -98,6 +98,22 @@ type RouterLearningProtectionReleaseConfig struct {
 // key when one is configured.
 type RouterLearningIdentityConfig struct {
 	Headers RouterLearningIdentityHeadersConfig `yaml:"headers,omitempty"`
+	// Body decides whether protection reads the session, thread and turn ids
+	// a request carries in its body (Codex's client_metadata) and in Codex's
+	// x-codex-turn-metadata header: trust, the default, or ignore. With
+	// ignore, a Codex session needs its session-id and thread-id headers.
+	Body string `yaml:"body,omitempty"`
+}
+
+// The values identity.body accepts.
+const (
+	RouterLearningIdentityBodyTrust  = "trust"
+	RouterLearningIdentityBodyIgnore = "ignore"
+)
+
+// IgnoresBody reports whether protection reads no ids from request bodies.
+func (c RouterLearningIdentityConfig) IgnoresBody() bool {
+	return c.Body == RouterLearningIdentityBodyIgnore
 }
 
 // RouterLearningIdentityHeadersConfig is intentionally typed. The public

@@ -156,7 +156,8 @@ global:
 
 开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
 
-- **不询问路由问题。** 该轮次的路由信号和决策的算法都不会运行。决策的插件、模型的回退和响应阶段守卫照常运行。
+- **不询问路由问题。** 该轮次的路由信号和决策的算法都不会运行。决策的插件和响应阶段守卫照常运行。
+- **在被保持模型的梯级上回退。** 在 [`retention.move`](../decision/retention#move-along-a-ladder) 阶梯上，被保持的轮次故障转移到被保持模型所在梯级上的其他模型，与 `keep` 相同；梯级上只有这一个模型时，则故障转移到最近的梯级，先是上一级；没有阶梯的决策故障转移到它的其他模型。作答的模型保持该指令余下的部分，因此模型失败的循环只遇到一次失败，而不是每个工具轮次一次，下一条指令则重新从该指令被保持的模型开始。
 - **工具结果仍要经过守卫。** 设置了 `input.tool_results`、且决策只读取其是否匹配的 `keyword`、`jailbreak` 或 `pii` 规则，会在被保持的轮次上运行。`jailbreak` 规则读取该轮次新增这一步的工具结果；`keyword` 和 `pii` 规则与任何请求上一样，读取请求中的全部工具结果。规则无法读取的工具结果按其 `on_unscanned` 处理，因此在 `best_effort` 下轮次保持不变。规则结果干净时，轮次保持不变。某条规则匹配或失败时，该轮次会像任何请求一样完整评估：带 `fast_response` 的守卫决策会拒绝请求且不调用模型，`on_unknown` 与用户轮次上的行为相同。
 - **新的指令就是新的决策。** 用户消息为新的请求照常评估，其决策可以与上一个不同。
 - **可追踪。** Replay 和 `x-vsr-trace` 记录 `action=hold_decision`，原因为 `tool_loop_continuation`，路由的选择方法为 `hold_decision`。
@@ -174,10 +175,11 @@ global:
 
 ### 智能体会话路由 {#agent-session-routing}
 
-对于智能体 harness，以下两个选项让每条用户指令只做一次路由决策：
+对于智能体 harness，以下三个选项让每条用户指令只做一次路由决策：
 
 - `hold_decision_on_tool_turns: true` 让每条指令只询问一次路由问题，并在该指令的整个工具循环中保持模型。
-- 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention#move-along-a-ladder)，会在任一范围下从对话持有的模型出发路由：续接（“continue”、“looks good”）用 `keep`，用户否定回答时用 `up`，快速提问用 `down`。
+- 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention#move-along-a-ladder)，会在任一范围下从对话持有的那一级（某个推理强度下的模型）出发路由：续接（“continue”、“looks good”）或澄清用 `keep`；用户否定回答（“that's wrong”、“think harder”）时用 `up`，它先提高被保持模型的推理强度，再更换模型；用户想换一种做法时用 `next_model`；用户明确要求更快或更浅（“quicker”、“just the answer”、“skip the explanation”）时用 `down`，它先降低推理强度，再更换模型。对回答长度或格式的限制（“at most 120 words”、Slack 版本、要点列表）属于续接，不是向下移动。新任务则重新选择它所匹配的决策，使用该决策的推理强度。
+- 在判断指令的 `systemone`、`user_feedbacks` 和 `turn_relation` 规则上设置 [`input.history_turns: 1` 和 `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)，让它们以纯文本读取上一条指令、较短的上一条回答和当前指令，纯文本决策部署也能接受这种输入。读取相同输入的规则共享这段文本：在该阶段的一次调用中只有一个状态。`config/fragments/signal/systemone/pace.yaml` 中的节奏问题就在这次调用中提问，不单独发起调用：指令是明确要求更快或更浅（`faster`）、要求更仔细的推理（`deeper`），还是两者都不是（`normal`）。对回答长度或格式的限制，例如字数、更短的回答、Slack 版本或要点列表，属于 `normal`；每个选项都会向决策模型引用其提示语和反例。
 
 ```yaml
 recipes:
@@ -186,24 +188,54 @@ recipes:
       turn_relation:
         - name: continues
           labels: [continue]
+          input: {history_turns: 1, render: text}
       user_feedbacks:
-        - name: rejects
-          labels: [WRONG_ANSWER, WANT_DIFFERENT]
+        - name: wrong
+          labels: [WRONG_ANSWER]
+          input: {history_turns: 1, render: text}
+        - name: different
+          labels: [WANT_DIFFERENT]
+          input: {history_turns: 1, render: text}
+      systemone:
+        - name: pace # config/fragments/signal/systemone/pace.yaml, whose options quote their cues
+          question:
+            type: choice
+            instructions: Does the current instruction explicitly ask the assistant for speed or less depth (faster), for more careful reasoning (deeper), or for neither (normal)? A limit on the length or format of the answer, such as a word count, a shorter answer, a Slack version or bullet points, asks for neither. Read the previous instruction and answer, when there are any, only to understand the current instruction.
+            choices: [{key: faster}, {key: normal}, {key: deeper}]
+          input: {history_turns: 1, render: text}
     decisions:
       - name: escalate
-        priority: 300
-        rules: {type: user_feedback, name: rejects}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        priority: 500
+        rules: {type: user_feedback, name: wrong}
+        modelRefs: &ladder
+          - {model: general-model, use_reasoning: true, reasoning_effort: medium, rung: 0}
+          - {model: general-model, use_reasoning: true, reasoning_effort: high, rung: 1}
+          - {model: strong-model, use_reasoning: true, reasoning_effort: high, rung: 2}
+        retention: {move: up}
+      - name: faster
+        priority: 450
+        rules: {type: systemone, name: pace, label: faster}
+        modelRefs: *ladder
+        retention: {move: down}
+      - name: another-approach
+        priority: 400
+        rules: {type: user_feedback, name: different}
+        modelRefs: *ladder
+        retention: {move: next_model}
+      - name: deeper
+        priority: 350
+        rules: {type: systemone, name: pace, label: deeper}
+        modelRefs: *ladder
         retention: {move: up}
       - name: keep
         priority: 200
         rules: {type: turn_relation, name: continues}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        modelRefs: *ladder
         retention: {move: keep}
       - name: default
         priority: 100
         rules: {operator: AND, conditions: []}
-        modelRefs: [{model: general-model}]
+        modelRefs: [{model: general-model, use_reasoning: true, reasoning_effort: medium}]
 global:
   router:
     learning:
@@ -212,6 +244,32 @@ global:
         enabled: true
         hold_decision_on_tool_turns: true
 ```
+
+每个响应都在 `x-vsr-selected-reasoning-effort` 中说明其模型发送时所用的推理强度，并在 `x-vsr-ladder-move` 中说明它走的那一步（`effort_up`、`model_up`、`effort_down`、`model_down`、`keep`、`end`、`hold` 或 `fresh`）；缓冲响应在 `x-vsr-reasoning-tokens` 中给出其推理 token 数。Router Replay 记录 `ladder_move`、`reasoning_effort`、`reasoning_effort_source` 以及用量中的 `cost_accounting.reasoning_tokens`。
+
+### 多租户网关 {#multi-tenant-gateways}
+
+防护按客户端发送的 ID 为会话保存状态（保持的决策、模型和推理强度）。在同一个网关之后，每个调用方都能控制这些 ID，因此发送相同 ID 的两个调用方会共享同一个会话。防护从以下位置读取身份：
+
+- 会话请求头：`identity.headers.session`，否则为 `x-vsr-session-id`、`global.router.headers.session_id_headers` 接受的请求头，或 Codex 的 `session-id`；
+- 对话请求头 `identity.headers.conversation`（`conversation` 范围）；
+- 代理请求头：`identity.headers.agent`，否则为 Claude Code 的 `x-claude-code-agent-id` 或 Codex 的 `thread-id`；
+- 请求体和 Codex 的轮次元数据：Responses 请求的 `client_metadata`（`session_id`、`thread_id`、`turn_id` 以及其中携带的轮次元数据 JSON），以及 `x-codex-turn-metadata` 请求头。
+
+请求带有已认证用户时，每个防护键都按该用户划分命名空间，因此发送相同 ID 的两个用户永远不会共享会话。用户来自可信的用户 ID 请求头（`global.services.authz.identity.user_id_header`，默认为 `x-authz-user-id`）；独立部署的监听器只有设置了 `listeners[].identity.trust_headers` 才会保留该请求头。请设置 `USER_SCOPE_NAMESPACE_SECRET`，使命名空间带密钥。没有已认证用户的请求保持现有的键。升级后已认证用户使用新的键，因此他们的会话会重新做一次决策。
+
+`identity.body: ignore` 让防护不再从请求体和 Codex 的轮次元数据读取 ID。此时 Codex 会话按 Codex 同样会发送的 `session-id` 和 `thread-id` 请求头取键：
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          body: ignore   # trust（默认）或 ignore
+```
+
+Router 前面没有认证器时，服务多个调用方的网关需要按调用方划分上述每个请求头，并设置 `identity.body: ignore`。
 
 ## 守卫 {#guards}
 

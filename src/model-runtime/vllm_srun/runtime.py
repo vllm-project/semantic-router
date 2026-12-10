@@ -349,6 +349,7 @@ class ServedModel:
         # The scheduler failure the model was degraded for (``report_failure``).
         self._reported: BaseException | None = None
         self._reporting = threading.Lock()
+        self._stop_lock = threading.Lock()
 
     # -- names ---------------------------------------------------------------
 
@@ -744,21 +745,26 @@ class ServedModel:
 
         What still runs after ``timeout`` seconds, if anything; the model then stays open.
         """
-        stopped = self.scheduler.stop(timeout) if self.scheduler is not None else True
-        if self.model is None:
-            return None
-        if stopped:
-            self.model.close()
-            return None
-        forward = self.scheduler.forward if self.scheduler is not None else None
-        running = (
-            f"a forward of {forward.describe()} has run for "
-            f"{time.monotonic() - forward.started:.0f} s"
-            if forward is not None
-            else "its worker has not stopped"
-        )
-        log.warning("%s: %s; the model stays open", self.label, running)
-        return f"{self.label}: {running}"
+        with self._stop_lock:
+            stopped = (
+                self.scheduler.stop(timeout) if self.scheduler is not None else True
+            )
+            if self.model is None:
+                return None
+            if stopped:
+                model = self.model
+                self.model = None
+                model.close()
+                return None
+            forward = self.scheduler.forward if self.scheduler is not None else None
+            running = (
+                f"a forward of {forward.describe()} has run for "
+                f"{time.monotonic() - forward.started:.0f} s"
+                if forward is not None
+                else "its worker has not stopped"
+            )
+            log.warning("%s: %s; the model stays open", self.label, running)
+            return f"{self.label}: {running}"
 
     @property
     def stalled(self) -> str | None:
