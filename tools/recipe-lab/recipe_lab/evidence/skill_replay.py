@@ -42,7 +42,7 @@ def fingerprint(value):
     return digest(canonical(value).encode("utf-8"))
 
 
-def revision_evidence(ledger, ids, known_episodes):
+def revision_evidence(ledger, ids, known_episodes, available):
     """Validate source chronology before opening its task evidence."""
     from recipe_lab.loop import comparable, verify  # noqa: PLC0415
 
@@ -69,6 +69,10 @@ def revision_evidence(ledger, ids, known_episodes):
                 episodes and episodes <= known_episodes,
                 "revision source contains a future episode",
             )
+        check(
+            ident in available,
+            "revision source was published after the checkpoint",
+        )
         for row in pair:
             verify(row)
         comparable(*pair)
@@ -89,6 +93,29 @@ def read_point(ledger, card_path, count):
         decision(card, report, past)["status"] == "run",
         "checkpoint already has a terminal decision",
     )
+    rows = ledger.rows()
+    order = {row["record_id"]: index for index, row in enumerate(rows)}
+    measurements = [
+        attempt["evidence"]["measurement"]
+        for attempt in past
+        if attempt["valid"] and attempt["evidence"].get("measurement") in order
+    ]
+    # The checkpoint sits after the last visible attempt and before the first
+    # attempt that is still hidden. Pin the comparison records created up to it.
+    cutoff = max((order[item] for item in measurements), default=-1)
+    hidden = [
+        attempt["evidence"].get("measurement")
+        for attempt in state["attempts"][count:]
+        if attempt.get("valid")
+        and attempt.get("evidence", {}).get("measurement") in order
+    ]
+    if hidden:
+        cutoff = min(order[item] for item in hidden) - 1
+    available = {
+        row["record_id"]
+        for index, row in enumerate(rows)
+        if row.get("kind") == "comparison" and index <= cutoff
+    }
     visible = []
     for attempt in past:
         item = {
@@ -115,6 +142,7 @@ def read_point(ledger, card_path, count):
         "candidate_sha256": report["candidate_sha256"],
         "prefix_measurement": report["prefixes"],
         "parent_measurement": parent["record_id"],
+        "available_comparisons": sorted(available),
         "fixed_prefixes": {
             t: {k: s[k] for k in ("changed", "unknown", "observed")}
             for t, s in report["by_task"].items()
@@ -122,7 +150,7 @@ def read_point(ledger, card_path, count):
     }
     # The returned agent packet contains prospectively bound fields only. A future
     # attempt can change the score but cannot change any byte in this packet.
-    return point, (card, report, parent, state)
+    return point, (card, report, parent, state, available)
 
 
 def validate_choices(file, packet):
@@ -172,7 +200,7 @@ def freeze_choices(workspace, packet, choices):
 
 
 def score_point(ledger, context, point, choices):
-    card, report, parent, state = context
+    card, report, parent, state, _ = context
     history = replay_attempts(ledger, card, report, parent, state)
     outcome = decision(card, report, history)["status"]
     row = {
@@ -190,8 +218,13 @@ def score_point(ledger, context, point, choices):
             "choice": choice["choice"],
             "same_selection": proceed or outcome != "advance",
             "remaining_episodes": len(tail) if proceed else 0,
-            "remaining_recorded_seconds": (
-                fsum(a["seconds"] for a in tail) if proceed else 0.0
+            # Valid attempts use DSH agent time; invalid attempts use driver wall
+            # time. Keep the two windows separate instead of summing them.
+            "remaining_agent_seconds": (
+                fsum(a["seconds"] for a in tail if a["valid"]) if proceed else 0.0
+            ),
+            "remaining_invalid_wall_seconds": (
+                fsum(a["seconds"] for a in tail if not a["valid"]) if proceed else 0.0
             ),
         }
     return dict(row, scored=True)
@@ -211,7 +244,7 @@ def run(ledger, args):
         check(study not in points, "each study may contribute one checkpoint")
         known = set(context[3]["historical_episodes"])
         known.update(h["episode_sha256"] for h in point["history"])
-        revision_evidence(ledger, args.revision_source, known)
+        revision_evidence(ledger, args.revision_source, known, context[4])
         points[study], contexts[study] = point, context
     packet = {
         "schema": "recipe-lab-skill-replay-v1",
@@ -240,9 +273,13 @@ def run(ledger, args):
         r["before"]["remaining_episodes"] - r["after"]["remaining_episodes"]
         for r in scored
     )
-    seconds = fsum(
-        r["before"]["remaining_recorded_seconds"]
-        - r["after"]["remaining_recorded_seconds"]
+    agent_seconds = fsum(
+        r["before"]["remaining_agent_seconds"] - r["after"]["remaining_agent_seconds"]
+        for r in scored
+    )
+    invalid_seconds = fsum(
+        r["before"]["remaining_invalid_wall_seconds"]
+        - r["after"]["remaining_invalid_wall_seconds"]
         for r in scored
     )
     if regressions:
@@ -270,7 +307,8 @@ def run(ledger, args):
         "new_selection_errors": regressions,
         "corrected_selections": corrected,
         "counterfactual_episodes_saved": saved,
-        "counterfactual_recorded_seconds_saved": seconds,
+        "counterfactual_agent_seconds_saved": agent_seconds,
+        "counterfactual_invalid_wall_seconds_saved": invalid_seconds,
         "verdict": verdict,
         "scope": "Historical utility of early keep-parent decisions. Evaluate recipe quality and cross-project transfer separately.",
     }

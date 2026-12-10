@@ -2,11 +2,18 @@
 
 import math
 import secrets
+from contextlib import ExitStack
 from pathlib import Path
 
-from recipe_lab.core.loop_evidence import check, component, digest, sha
+from recipe_lab.core.loop_evidence import (
+    check,
+    component,
+    digest,
+    require_isolated,
+    sha,
+)
 from recipe_lab.evidence import decision_summary
-from recipe_lab.evidence.schedule import canonical, parse
+from recipe_lab.evidence.schedule import canonical, episode_ids, parse
 from recipe_lab.planning.headroom import paired, read_matrix, summarize
 from recipe_lab.search import search_accounting, search_protocol
 
@@ -58,16 +65,26 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         r["task"]: ledger.measure(r["measurement"])["cases"][r["task"]]["controls"]
         for r in target["tasks_by_instruction"].values()
     }
-    allowed_selection = {parent}
+    allowed_selection = {parent["config_sha256"]}
     trials, evidence = [], []
     spend, invalid, valid_seconds, invalid_seconds = 0, 0, 0.0, 0.0
+    slots = enrollment["methods"][method]
+    budget = meta["shared_budget_per_method"]
+    tokens, usage_by_trial = search_accounting.proposal_usage_by_trial(
+        folder, spec["usage"], used, enrollment, method
+    )
     for slot, ref in enumerate(cards):
+        check(
+            sum(usage_by_trial.get(study, 0) for study in slots[:slot])
+            <= budget["proposal_model_tokens"],
+            "proposal budget already exceeded before this trial",
+        )
         path, card_bytes = pinned_path(folder, ref)
         outcome = decision_summary.summarize(ledger, path)
         check(
             outcome["complete"]
             and outcome["card_sha256"] == digest(card_bytes)
-            and outcome["parent_config_sha256"] == parent,
+            and outcome["parent_config_sha256"] == parent["config_sha256"],
             "unclosed or different-parent development trial",
         )
         for task, control_sha in outcome["task_controls_sha256"].items():
@@ -122,16 +139,17 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
                 "target": outcome["target_task"],
                 "repeats": card["repeats"],
                 "episode_ceiling": card["budget_episodes"],
+                "parent_config_sha256": parent["config_sha256"],
+                "controls_sha256": {
+                    task: outcome["task_controls_sha256"][task]
+                    for task in (outcome["guard_task"], outcome["target_task"])
+                },
             }
         )
     check(policy in allowed_selection, "selection lacks an advancing development trial")
     slots = search_accounting.check_trial_slots(
         ledger, enrollment, method, [t["study"] for t in evidence]
     )
-    tokens = search_accounting.proposal_usage(
-        folder, spec["usage"], used, enrollment, method
-    )
-    budget = meta["shared_budget_per_method"]
     check(
         spend <= budget["episodes"] and tokens <= budget["proposal_model_tokens"],
         "method exceeds its budget",
@@ -147,6 +165,76 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         "invalid_attempt_wall_seconds": invalid_seconds,
         "reported_proposal_tokens": tokens,
     }
+
+
+def direct_strong_evidence(ledger, fingerprint, parent):
+    from recipe_lab.loop import baseline_config, verify  # noqa: PLC0415
+
+    check(
+        fingerprint != parent["config_sha256"],
+        "direct control differs from the routed baseline",
+    )
+    rows = [
+        row
+        for row in ledger.rows()
+        if row.get("kind") == "measurement"
+        and row.get("split") == "dev"
+        and row.get("config_sha256") == fingerprint
+    ]
+    check(rows, "direct control requires a verified development measurement")
+    row = rows[0]
+    check(
+        row["public_model"] == parent["public_model"]
+        and row["strong_model"] == parent["strong_model"],
+        "direct control differs from the study entrypoint or strong model",
+    )
+    verify(row)
+    recipe = require_isolated(baseline_config(row), row["public_model"])
+    lanes = recipe.get("decisions", [])
+    check(
+        recipe.get("strategy") in (None, "priority")
+        and len(lanes) == 1
+        and lanes[0].get("algorithm") == {"type": "static"}
+        and lanes[0].get("modelRefs") == [{"model": row["strong_model"]}]
+        and not lanes[0].get("rules")
+        and not recipe.get("signals"),
+        "direct control must route the public entry directly to the strong model",
+    )
+    return {
+        "measurement": row["record_id"],
+        "policy_sha256": fingerprint,
+        "public_model": row["public_model"],
+        "strong_model": row["strong_model"],
+    }
+
+
+def prompt_aliases(args, report, allocated):
+    manifest = getattr(args, "target_dev_manifest", None)
+    fingerprint = getattr(args, "target_dev_manifest_sha256", None)
+    if manifest is None:
+        return {}
+    from recipe_lab.planning.target_dev import prompt_identities  # noqa: PLC0415
+
+    mapping, _ = prompt_identities(
+        manifest, fingerprint, report["study"], allocated["dev"]
+    )
+    aliases = {}
+    for rendered, item in mapping.items():
+        raw = item["raw"]
+        aliases.setdefault(raw, set()).add(rendered)
+        aliases.setdefault(rendered, set()).add(raw)
+    return aliases
+
+
+def recorded_task_ids(ledger, aliases):
+    seen = set()
+    for row in ledger.rows():
+        if row.get("kind") != "measurement":
+            continue
+        for identity in search_protocol.instruction_ids(row).values():
+            seen.add(identity)
+            seen.update(aliases.get(identity, ()))
+    return seen
 
 
 def freeze(ledger, args):
@@ -182,8 +270,10 @@ def freeze(ledger, args):
         parse(protocol_bytes), args.protocol.parent
     )
     check(not blockers, "incomplete split allocations")
-    parent = ledger.measure(report["based_on"])["config_sha256"]
+    parent = ledger.measure(report["based_on"])
     enrollment = search_accounting.load_enrollment(ledger, report)
+    direct = direct_strong_evidence(ledger, sha(spec["direct_strong_sha256"]), parent)
+    aliases = prompt_aliases(args, report, allocated)
     used = set()
     selected = {
         m: read_method(
@@ -199,7 +289,14 @@ def freeze(ledger, args):
         for m in METHODS
     }
     stages = {
-        (t["guard"], t["target"], t["repeats"], t["episode_ceiling"])
+        (
+            t["guard"],
+            t["target"],
+            t["repeats"],
+            t["episode_ceiling"],
+            t["parent_config_sha256"],
+            tuple(sorted(t["controls_sha256"].items())),
+        )
         for method in selected.values()
         for t in method["trial_evidence"]
     }
@@ -214,9 +311,10 @@ def freeze(ledger, args):
         "budget": report["comparison"]["shared_budget_per_method"],
         "methods": selected,
         "controls": {
-            "baseline": parent,
-            "direct_strong": sha(spec["direct_strong_sha256"]),
+            "baseline": parent["config_sha256"],
+            "direct_strong": direct["policy_sha256"],
         },
+        "direct_strong_evidence": direct,
         "holdout_instructions": sorted(allocated["holdout"]),
         "holdout_repeats": n,
     }
@@ -224,10 +322,14 @@ def freeze(ledger, args):
     folder = ledger.path.parent / "search-studies" / component(report["study"])
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "freeze.json"
-    # Slot closure and the one-time claim of holdout instructions share the enrollment lock.
-    with from_loop.writer_lock(
-        search_accounting.enrollment_root(ledger) / "registry.lock"
-    ):
+    # Slot closure, the ledger scan and the one-time holdout claim share locks.
+    with ExitStack() as locks:
+        locks.enter_context(
+            from_loop.writer_lock(
+                search_accounting.enrollment_root(ledger) / "registry.lock"
+            )
+        )
+        locks.enter_context(from_loop.writer_lock(ledger.path.with_suffix(".lock")))
         for method, result in selected.items():
             listed = [trial["study"] for trial in result["trial_evidence"]]
             check(
@@ -244,16 +346,16 @@ def freeze(ledger, args):
                 "study is already frozen",
             )
         else:
-            seen = {
-                i
-                for row in ledger.rows()
-                if row["kind"] == "measurement" and row["split"] == "holdout"
-                for i in search_protocol.instruction_ids(row).values()
-            }
+            # Any recorded measurement, not only declared prefixes, may have
+            # exercised a holdout task under its raw or rendered prompt identity.
+            seen = recorded_task_ids(ledger, aliases)
             for previous in folder.parent.glob("*/freeze.json"):
                 seen.update(parse(previous.read_bytes())["holdout_instructions"])
+            claimed = set(allocated["holdout"])
+            for identity_ in allocated["holdout"]:
+                claimed.update(aliases.get(identity_, ()))
             check(
-                not seen.intersection(allocated["holdout"]),
+                not seen.intersection(claimed),
                 "allocated holdout already recorded",
             )
             stored = {**identity, "enrollment": secrets.token_hex(32)}
@@ -264,6 +366,8 @@ def freeze(ledger, args):
             "freeze_sha256": fingerprint,
             "freeze": str(path),
             "methods": selected,
+            "controls": identity["controls"],
+            "direct_strong_evidence": identity["direct_strong_evidence"],
             "budget": identity["budget"],
             "holdout_assignments": holdout_assignments(
                 fingerprint, identity["holdout_instructions"], n
@@ -301,7 +405,15 @@ def holdout_assignments(fingerprint, instructions, repeats):
     return assignments
 
 
-def verify_holdout_sources(folder, row, fingerprint, valid):
+def development_episodes(ledger):
+    seen = set()
+    for row in ledger.rows():
+        if row.get("kind") == "measurement" and row.get("split") == "dev":
+            seen.update(episode_ids(row))
+    return seen
+
+
+def verify_holdout_sources(folder, row, fingerprint, valid, dev_episodes):
     expected = assignment_id(
         fingerprint, row["arm"], row["instruction_sha256"], row["repeat"]
     )
@@ -322,10 +434,36 @@ def verify_holdout_sources(folder, row, fingerprint, valid):
         and result["seconds"] == row["seconds"],
         "holdout source time or episode differs",
     )
+    check(
+        row["episode_sha256"] not in dev_episodes,
+        "holdout episode reuses development evidence",
+    )
+    check(
+        "native_run" in result and (not valid or "grade" in result),
+        "holdout outcome must pin native run and grade receipts",
+    )
+    _, native = pinned_path(folder, result["native_run"])
+    native = parse(native)
+    check(
+        native["assignment_id"] == expected
+        and native["episode_sha256"] == row["episode_sha256"]
+        and all(
+            native.get(k) == row[k]
+            for k in ("instruction_sha256", "policy_sha256", "controls_sha256")
+        ),
+        "native run does not match the frozen assignment",
+    )
     if valid:
         check(
             result["assessment"] == "valid" and result["strict"] is row["strict"],
             "adapter strict grade differs",
+        )
+        _, grade = pinned_path(folder, result["grade"])
+        grade = parse(grade)
+        check(
+            grade["episode_sha256"] == row["episode_sha256"]
+            and grade["correct"] is row["strict"],
+            "independent grade differs from the exported outcome",
         )
     else:
         check(
@@ -343,10 +481,11 @@ def method_comparison(fixed, policies, baseline, candidate):
     return {"same_policy": False, **paired(fixed[baseline], fixed[candidate])}
 
 
-def score(study, fingerprint, manifest_path):
+def score(ledger, study, fingerprint, manifest_path):
     manifest, manifest_sha, fixed = read_matrix(
         manifest_path, "holdout", sealed_search=True
     )
+    dev_episodes = development_episodes(ledger)
     policies = {
         **study["controls"],
         **{m: study["methods"][m]["policy_sha256"] for m in METHODS},
@@ -374,7 +513,9 @@ def score(study, fingerprint, manifest_path):
                 and row["policy_sha256"] == policies[arm],
                 "episode lacks the frozen assignment or uses a different policy",
             )
-            verify_holdout_sources(manifest_path.parent, row, fingerprint, True)
+            verify_holdout_sources(
+                manifest_path.parent, row, fingerprint, True, dev_episodes
+            )
             used.add(row["episode_sha256"])
             controls[task] = row["controls_sha256"]
     check(
@@ -410,7 +551,9 @@ def score(study, fingerprint, manifest_path):
             and elapsed >= 0,
             "invalid or reused holdout attempt",
         )
-        verify_holdout_sources(manifest_path.parent, row, fingerprint, False)
+        verify_holdout_sources(
+            manifest_path.parent, row, fingerprint, False, dev_episodes
+        )
         used.add(key)
         invalid_cost[arm]["attempts"] += 1
         invalid_cost[arm]["wall_seconds"] += elapsed
@@ -471,7 +614,7 @@ def evaluate(ledger, args):
                 and existing["manifest_sha256"] == digest(args.manifest.read_bytes()),
                 "holdout already evaluated",
             )
-        report = score(study, fingerprint, args.manifest)
+        report = score(ledger, study, fingerprint, args.manifest)
         if result_path.exists():
             check(existing == report, "evaluation differs from sealed result")
         else:
