@@ -47,7 +47,15 @@ class RouterBenchBackend:
         n_dev: int = 3000,
         n_live: int = 2000,
         cache_size: int = 96,
+        visibility: str = "full",
+        explore: float = 0.1,
+        history: int = 3,
     ) -> None:
+        # visibility "full": evidence holds every model's result for each case
+        # (matrix replay). "served": like production, only the answering model
+        # is observed, plus an ``explore`` share of cases where one other model
+        # was also run (shadow dispatch), over the last ``history`` windows.
+        self.visibility, self.explore, self.history = visibility, explore, history
         self.cache_size = cache_size
         self.uni, self.seed = uni, seed
         self.n = {"calib": n_calib, "dev": n_dev, "live": n_live}
@@ -199,18 +207,36 @@ class RouterBenchBackend:
     def evidence_items(
         self, document: dict[str, Any], split: str = "calib"
     ) -> list[dict[str, Any]]:
-        rows = self._sample(split, self.window)
+        if self.visibility == "served":
+            tags = range(max(1, self.window - self.history + 1), self.window + 1)
+        else:
+            tags = [self.window]
+        items: list[dict[str, Any]] = []
+        for tag in tags:
+            items.extend(self._items_for(document, split, tag))
+        return items
+
+    def _items_for(
+        self, document: dict[str, Any], split: str, tag: int
+    ) -> list[dict[str, Any]]:
+        rows = self._sample(split, tag)
         served, spend, _ = self._eval_rows(document, rows)
         items: list[dict[str, Any]] = []
         names, doms = self.uni.models, self.uni.domains
         avail = [j for j, m in enumerate(names) if m in self.available]
+        rng = np.random.default_rng([self.seed, 777, tag])
         for k, r in enumerate(rows):
             d = doms[int(self.uni.domain[r])]
-            cid = f"{split}{self.window}-{k}-{int(r)}"
+            cid = f"{split}{tag}-{k}-{int(r)}"
             di = int(self._last_dec[k])
             dname = self._last_names[di] if di >= 0 else "fallback"
+            seen = avail
+            if self.visibility == "served":
+                seen = [int(served[k])]
+                if rng.random() < self.explore and len(avail) > 1:
+                    seen.append(int(rng.choice([j for j in avail if j != seen[0]])))
             rec = []
-            for j in avail:
+            for j in seen:
                 rec.append(
                     {
                         "case_id": cid,
@@ -224,10 +250,13 @@ class RouterBenchBackend:
                 )
             sv = next((x for x in rec if x["served"]), None)
             if sv is not None:
-                cheaper_ok = any(
-                    x["correct"] and x["cost"] < sv["cost"] for x in rec if x is not sv
-                )
-                any_ok = any(x["correct"] for x in rec if x is not sv)
+                full = [
+                    {"correct": bool(self.eff[r, j] >= 0.5), "cost": float(self.cost_mat[r, j])}
+                    for j in avail
+                    if j != int(served[k])
+                ]
+                cheaper_ok = any(x["correct"] and x["cost"] < sv["cost"] for x in full)
+                any_ok = any(x["correct"] for x in full)
                 sv["outcome"] = (
                     ("overprovisioned" if cheaper_ok else "good_fit")
                     if sv["correct"]

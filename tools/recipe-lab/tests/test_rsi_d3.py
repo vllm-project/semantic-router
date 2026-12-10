@@ -12,7 +12,6 @@ from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.d3 import (
     CountingBackend,
     D3ItemProposer,
-    Memory,
     RandomClient,
     RandomSpaceProposer,
     ScriptedClient,
@@ -25,8 +24,6 @@ from recipe_lab.rsi.models import (
     AutonomyMode,
     IntentSpec,
     ResolvedGoal,
-    Verdict,
-    VerdictResult,
     Version,
 )
 from recipe_lab.rsi.realdata.backend import (
@@ -200,26 +197,54 @@ def test_random_client_and_random_space_are_budgeted(world):
     assert abs(sum(ans["q"]["probabilities"].values()) - 1) < 1e-9
 
 
-def test_memory_records_lessons_and_labels_by_verdict(tmp_path):
-    mem = Memory(tmp_path / "m.jsonl", dataset="x", run_id="r1")
-    shares = {"math": 0.6, "law": 0.4}
-    for ok in [True] * 5 + [False] * 1:
-        mem.add("pick", {"gap": 0, "cost": 0}, ok, 0.1, shares, "ab")
-    text = " ".join(mem.lessons(shares).get("pick", []))
-    assert "kept 5 of 6" in text
+def test_replay_records_become_evidence_items(tmp_path):
+    from recipe_lab.rsi.replay_evidence import ReplayEvidence
 
-    class C:
-        id = "c1"
+    recs = [
+        {
+            "id": "r1",
+            "selected_model": "small",
+            "actual_cost": 0.001,
+            "signals": {"domain": ["math"]},
+            "route_diagnostics": {"decision": "math"},
+            "outcomes": [
+                {"target": "model", "target_ref": "small", "verdict": "good_fit"},
+                {
+                    "target": "model",
+                    "target_ref": "big",
+                    "verdict": "good_fit",
+                    "source": "shadow_dispatch",
+                    "metadata": {"estimated_cost": "0.01"},
+                },
+                {"target": "route", "verdict": "good_fit"},
+            ],
+        },
+        {"id": "r2", "selected_model": "small", "actual_cost": 0.001,
+         "outcomes": [{"target": "model", "verdict": "underpowered"}]},
+        {"id": "r3", "selected_model": "small", "outcomes": []},
+    ]
+    p = tmp_path / "replay.json"
+    p.write_text(__import__("json").dumps({"data": recs}))
+    items = ReplayEvidence.from_file(p).query("latest", _goal()).items
+    by = {(i["case_id"], i["model"]): i for i in items}
+    assert by[("r1", "small")]["served"] and by[("r1", "small")]["correct"]
+    assert by[("r1", "small")]["domain"] == "math"
+    assert by[("r1", "big")]["cost"] == 0.01 and not by[("r1", "big")]["served"]
+    assert by[("r2", "small")]["correct"] is False
+    assert not any(i["case_id"] == "r3" for i in items)
 
-    mem.hold("c1", [{"kind": "pick", "feat": {"gap": 1, "cost": 1}, "shares": shares, "d_obj": 0.2}])
-    v = Verdict(id="v", candidate_id="c1", tier="replay", result=VerdictResult.FAIL)
-    mem.observe([C()], [v], None)
-    assert mem.entries[-1]["accepted"] is False and mem.entries[-1]["src"] == "verdict"
-    # warm start reads other datasets only
-    warm = Memory(None, read_dir=tmp_path, dataset="y")
-    assert warm.warm == len(mem.entries)
-    same = Memory(None, read_dir=tmp_path, dataset="x")
-    assert same.warm == 0
+
+def test_served_visibility_hides_unserved_models():
+    b = RouterBenchBackend(make_universe(), seed=1, n_calib=300, n_dev=300, n_live=300,
+                           visibility="served", explore=0.0)
+    b.advance_window()
+    items = b.evidence_items(v0_document(b))
+    assert items and all(i["served"] for i in items)
+    b2 = RouterBenchBackend(make_universe(), seed=1, n_calib=300, n_dev=300, n_live=300,
+                            visibility="served", explore=1.0)
+    b2.advance_window()
+    items2 = b2.evidence_items(v0_document(b2))
+    assert any(not i["served"] for i in items2)
 
 
 def test_orchestrator_loop_with_d3_proposer_promotes_valid_config(tmp_path):

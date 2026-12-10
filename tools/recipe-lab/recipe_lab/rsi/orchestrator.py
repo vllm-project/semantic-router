@@ -94,9 +94,6 @@ class RSIOrchestrator:
     )
     _lock: threading.Lock = field(default_factory=threading.Lock)
     circuit: CircuitBreaker = field(default_factory=CircuitBreaker)
-    # Objects with ``observe(candidates, verdicts, picked)``; they learn from
-    # every round's outcome (e.g. the proposer memory). They never act.
-    observers: list[Any] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.workdir = Path(self.workdir)
@@ -252,8 +249,6 @@ class RSIOrchestrator:
             self.ledger.append("verdict", v.to_dict())
 
         picked = feasible_best(candidates, verdicts, goal)
-        for obs in self.observers:
-            obs.observe(candidates, verdicts, picked)
         result = IterationResult(
             findings=findings,
             candidates=candidates,

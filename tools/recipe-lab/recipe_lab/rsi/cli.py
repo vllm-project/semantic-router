@@ -93,8 +93,15 @@ def build_parser() -> argparse.ArgumentParser:
         default="routerbench",
         choices=["routerbench", "sprout", "llmrouterbench"],
     )
-    sp.add_argument("--memory-dir", default=None, help="proposer memory (jsonl dir)")
     sp.add_argument("--d3-model", default="vllm-sr/d3-flash")
+    sp.add_argument(
+        "--visibility",
+        default="full",
+        choices=["full", "served"],
+        help="served: evidence holds only the answering model plus exploration",
+    )
+    sp.add_argument("--explore", type=float, default=0.1)
+    sp.add_argument("--history", type=int, default=3, help="windows of replay to learn from")
     sp.add_argument("--budget", type=int, default=0, help="calib evals per proposer call")
     sp.add_argument("--d3-cache", default=None, help="disk cache for d3 answers")
     sp.add_argument("--seeds", type=int, default=5)
@@ -186,10 +193,12 @@ def main(argv: list[str] | None = None) -> int:
             workers=args.workers,
             dataset=args.dataset,
             opts={
-                "memory_dir": args.memory_dir,
                 "d3_model": args.d3_model,
                 "d3_cache": args.d3_cache,
                 "budget": args.budget,
+                "visibility": args.visibility,
+                "explore": args.explore,
+                "history": args.history,
             },
         )
         print(rb.format_table(result["summary"]))

@@ -1,0 +1,92 @@
+"""EvidencePort over Router Replay records.
+
+Replay already keeps what the proposers need: the route decision, the domain
+signal, the model that answered, the cost, and typed outcomes. This adapter only
+renames those fields into the evidence items the RSI loop reads, so the loop
+runs on production replay (a file, or the replay list API) exactly as it runs on
+the offline matrices.
+
+An outcome on the answering model labels the served item (good_fit and
+overprovisioned mean it was right, underpowered and failed that it was not).
+An outcome on another model (shadow dispatch) becomes a counterfactual item
+when it carries its ``estimated_cost``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from recipe_lab.rsi.models import EvidenceBundle, ResolvedGoal
+
+_RIGHT = {"good_fit", "overprovisioned"}
+_WRONG = {"underpowered", "failed"}
+
+
+def _domain(rec: dict[str, Any]) -> str:
+    dom = (rec.get("signals") or {}).get("domain") or []
+    return str(dom[0]) if dom else str(rec.get("category") or "")
+
+
+def _decision(rec: dict[str, Any]) -> str:
+    route = rec.get("route_diagnostics") or {}
+    return str(route.get("decision") or rec.get("decision") or "")
+
+
+def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
+    served = str(rec.get("selected_model") or "")
+    if not served:
+        return []
+    cid, dom, dec = str(rec.get("id")), _domain(rec), _decision(rec)
+    items: list[dict[str, Any]] = []
+    for o in rec.get("outcomes") or []:
+        if not isinstance(o, dict) or o.get("target") != "model":
+            continue
+        verdict = str(o.get("verdict") or "")
+        if verdict not in _RIGHT | _WRONG:
+            continue
+        model = str(o.get("target_ref") or served)
+        is_served = model == served
+        cost = rec.get("actual_cost") if is_served else None
+        if cost is None:
+            cost = (o.get("metadata") or {}).get("estimated_cost")
+        if cost is None:
+            continue
+        item = {
+            "case_id": cid,
+            "decision": dec or "default",
+            "domain": dom,
+            "model": model,
+            "correct": verdict in _RIGHT,
+            "cost": float(cost),
+            "served": is_served,
+        }
+        if is_served:
+            item["outcome"] = verdict
+        items.append(item)
+    return items
+
+
+def load_records(path: str | Path) -> list[dict[str, Any]]:
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(payload, dict):
+        payload = payload.get("data") or payload.get("records") or [payload]
+    return [r for r in payload if isinstance(r, dict)]
+
+
+class ReplayEvidence:
+    """``records`` returns the replay records of the window to learn from."""
+
+    def __init__(self, records: Callable[[], Iterable[dict[str, Any]]]) -> None:
+        self.records = records
+
+    @classmethod
+    def from_file(cls, path: str | Path) -> "ReplayEvidence":
+        return cls(lambda: load_records(path))
+
+    def query(self, window: str, goal: ResolvedGoal) -> EvidenceBundle:
+        items: list[dict[str, Any]] = []
+        for rec in self.records():
+            items.extend(record_items(rec))
+        return EvidenceBundle(window=window, items=items)
