@@ -187,7 +187,9 @@ entrypoints:
   client's effort replaced.
 - **`when_client_unset`.** A request whose client sets an effort reaches its
   model with the reasoning its client sent. Every other request gets the
-  decision's. A fallback candidate follows the same rule.
+  decision's. A fallback candidate follows the same rule. A client's effort
+  of `none` turns thinking off, on a Messages model too (`thinking.type:
+  disabled`).
 - **`never`.** Every request reaches its model with the reasoning its client
   sent, as to a model without a reasoning family: no decision's reasoning, no
   clamp to the family's levels and no effort step past a ladder's ends. Routes

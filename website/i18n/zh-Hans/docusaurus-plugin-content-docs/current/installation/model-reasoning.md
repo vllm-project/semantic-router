@@ -126,7 +126,7 @@ entrypoints:
 
 - **哪些算设置了 effort。** Chat 的 `reasoning_effort` 或 `chat_template_kwargs.reasoning_effort`、Responses 的 `reasoning.effort`、Messages 的 `output_config.effort`、思考预算（Messages 的 `thinking.budget_tokens`、Chat 的 `reasoning_budget_tokens`），或关闭思考（Messages 的 `thinking.type: disabled`）。
 - **`always`（默认）。** 每个请求都使用决策的推理设置，客户端的 effort 被替换。
-- **`when_client_unset`。** 客户端设置了 effort 的请求带着客户端发来的推理设置到达模型，其他请求使用决策的设置。回退候选遵循同样的规则。
+- **`when_client_unset`。** 客户端设置了 effort 的请求带着客户端发来的推理设置到达模型，其他请求使用决策的设置。回退候选遵循同样的规则。客户端的 effort 为 `none` 时关闭思考，在 Messages 模型上也是如此（`thinking.type: disabled`）。
 - **`never`。** 每个请求都带着客户端发来的推理设置到达模型，与没有推理家族的模型一样：不使用决策的推理设置，不按家族级别截断，越过阶梯两端也不调整 effort。需要保持现有透传行为的路由，可以与使用推理家族的其他路由共用同一批模型。
 - **入口的策略**对发往其模型名称的请求替换 `providers.defaults` 中的策略。
 - **模型接受的 effort。** 请求保留的客户端 effort 若未被模型家族列出，会改为该家族低于它的最高级别；没有更低的级别时改为最低级别，因为模型可能拒绝它不支持的 effort：列出 `low` 和 `medium` 的模型收到 `high` 时得到 `medium`。决策的 effort 必须是其模型家族列出的级别。

@@ -163,3 +163,18 @@ func TestAClientsThinkingOffIsItsChoiceUnderTheOptOut(t *testing.T) {
 	replaced := newServedModelHarness(t, withEffortRoutes("")).send(t, "/v1/messages", body)
 	require.Equal(t, "high", upstreamField(t, replaced.bodies[0], "output_config", "effort"), "the default policy applies the decision's effort")
 }
+
+// Under when_client_unset a Chat or Responses client's effort of none is its
+// thinking turned off: on a Messages route it takes the same off projection
+// as the default policy, instead of an effort Messages cannot carry.
+func TestAKeptEffortOfNoneTurnsMessagesThinkingOff(t *testing.T) {
+	for path, body := range map[string]string{
+		"/v1/chat/completions": effortRequest("EFFORTCLAUDE question", `,"reasoning_effort":"none"`),
+		"/v1/responses":        `{"model":"vllm-sr/auto","max_output_tokens":2048,"reasoning":{"effort":"none"},"input":"EFFORTCLAUDE question"}`,
+	} {
+		call := newServedModelHarness(t, withEffortRoutes("when_client_unset")).send(t, path, body)
+		require.Equal(t, 200, call.status, path)
+		require.Equal(t, "disabled", upstreamField(t, call.bodies[0], "thinking", "type"), path)
+		require.Nil(t, upstreamField(t, call.bodies[0], "output_config", "effort"), path)
+	}
+}

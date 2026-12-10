@@ -21,6 +21,10 @@ func (r *OpenAIRouter) applyCandidateReasoning(
 		return
 	}
 	if r.keepsClientEffort(ctx) {
+		if r.keepsClientThinkingOff(ctx) && dispatch.targetFormat == llmprotocol.AnthropicMessagesV1 {
+			keepThinkingOff(request)
+			return
+		}
 		r.keepClientEffort(request, dispatch.effectiveBackendModel())
 		return
 	}

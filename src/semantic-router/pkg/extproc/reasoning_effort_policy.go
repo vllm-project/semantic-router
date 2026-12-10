@@ -54,6 +54,25 @@ func (r *OpenAIRouter) passesReasoningThrough(ctx *RequestContext) bool {
 		r.Config.ReasoningEffortPolicyFor(ctx.entrypoint) == config.ReasoningEffortNever
 }
 
+// keepsClientThinkingOff reports whether a request keeps its client's thinking
+// off: the effort it keeps is none.
+func (r *OpenAIRouter) keepsClientThinkingOff(ctx *RequestContext) bool {
+	return r.keepsClientEffort(ctx) && ctx.clientReasoningEffort == "none"
+}
+
+// keepThinkingOff sends a kept effort of none to a Messages model as thinking
+// disabled, since Messages has no effort of none, and reports whether that
+// changed the request.
+func keepThinkingOff(request *llmprotocol.Request) bool {
+	if request.ReasoningEffort == "" && request.ReasoningMode == llmprotocol.ReasoningModeDisabled &&
+		request.ReasoningBudgetTokens == nil && request.ReasoningDisplay == "" {
+		return false
+	}
+	request.ReasoningEffort, request.ReasoningMode = "", llmprotocol.ReasoningModeDisabled
+	request.ReasoningBudgetTokens, request.ReasoningDisplay = nil, ""
+	return true
+}
+
 // keepClientReasoning makes the request's reasoning the client's: on at the
 // client's effort, or off for an effort of none.
 func keepClientReasoning(ctx *RequestContext) {

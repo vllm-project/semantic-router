@@ -317,6 +317,9 @@ func (r *OpenAIRouter) applyDispatchReasoning(request *llmprotocol.Request, disp
 	}
 	if r.keepsClientEffort(ctx) {
 		keepClientReasoning(ctx)
+		if r.keepsClientThinkingOff(ctx) && dispatch.targetFormat == llmprotocol.AnthropicMessagesV1 {
+			return keepThinkingOff(request)
+		}
 		return r.keepClientEffort(request, dispatch.effectiveBackendModel())
 	}
 	return dispatch.targetFormat != llmprotocol.OpenAIChatV1 && r.applySemanticReasoningMode(
