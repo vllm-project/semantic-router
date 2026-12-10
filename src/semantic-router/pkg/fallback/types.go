@@ -419,6 +419,11 @@ type AttemptOutcome struct {
 	// than its window. Such a client error may still fall back, to a
 	// candidate with a wider window.
 	ContextLengthExceeded bool `json:"context_length_exceeded,omitempty"`
+	// EscalationFailure marks a failed answer to a request that moved up its
+	// ladder: a server error, or an error reply with an empty body. It falls
+	// back to the rest of the target rung even when the policy does not list
+	// its status.
+	EscalationFailure bool `json:"escalation_failure,omitempty"`
 	// ForwardedHeaders names the client request headers an attempt the
 	// Router sent itself copied (forward_request_headers); never their values.
 	ForwardedHeaders []string `json:"forwarded_headers,omitempty"`

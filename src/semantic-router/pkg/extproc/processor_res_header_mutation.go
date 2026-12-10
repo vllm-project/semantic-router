@@ -109,7 +109,7 @@ func responseWarnings(ctx *RequestContext) string {
 	// a refusal never changes which of them fit. At least len-1 keeps the
 	// bound with several refusals.
 	reserve := max(len(ctx.ProtocolDiagnostics), len(diagnostics)-1)
-	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...), diagnostics, reserve)
+	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...), fallbackWarnings(ctx), diagnostics, reserve)
 	translated := min(included, len(ctx.ProtocolDiagnostics))
 	if reported := min(ctx.protocolDiagnosticsReported, translated); translated > reported {
 		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:translated])
@@ -146,21 +146,24 @@ func bufferedWarnings(ctx *RequestContext) (string, bool) {
 }
 
 // formatWarnings encodes x-vsr-warnings as an RFC 8941 list: the guard codes,
-// then one protocol member per diagnostic while they fit warningsSizeLimit,
-// then a truncated member counting the diagnostics left out. It returns the
-// value and how many diagnostics it carries.
-func formatWarnings(codes []string, diagnostics llmprotocol.Diagnostics) (string, int) {
-	return formatWarningsReserving(codes, diagnostics, len(diagnostics))
+// the other warnings, then one protocol member per diagnostic while they fit
+// warningsSizeLimit, then a truncated member counting the diagnostics left
+// out. It returns the value and how many diagnostics it carries.
+func formatWarnings(codes []string, others []headers.Item, diagnostics llmprotocol.Diagnostics) (string, int) {
+	return formatWarningsReserving(codes, others, diagnostics, len(diagnostics))
 }
 
 // formatWarningsReserving is formatWarnings with room reserved for a
 // truncated member counting reserve diagnostics. Any reserve of at least
 // len(diagnostics)-1 keeps the bound: once a member is included, at most
 // that many are left out.
-func formatWarningsReserving(codes []string, diagnostics llmprotocol.Diagnostics, reserve int) (string, int) {
-	members := make([]string, 0, len(codes)+len(diagnostics))
+func formatWarningsReserving(codes []string, others []headers.Item, diagnostics llmprotocol.Diagnostics, reserve int) (string, int) {
+	members := make([]string, 0, len(codes)+len(others)+len(diagnostics))
 	for _, code := range codes {
 		members = append(members, headers.Token(code).String())
+	}
+	for _, other := range others {
+		members = append(members, other.String())
 	}
 	// Reserve the truncation member before adding entries, so one diagnostic
 	// obeys the same bound as a long list.

@@ -22,7 +22,32 @@ function modelDeployment(catalog, name) {
   return { name, artifact, provider, device }
 }
 
-function readRecipe(directory, models) {
+function recipeModelLookup(catalog) {
+  const models = new Map(catalog.models
+    .filter(model => model.kind === 'physical')
+    .map(model => [model.id, model]))
+  const aliases = new Map()
+  for (const provider of catalog.providers) {
+    for (const binding of provider.models ?? []) {
+      const model = models.get(binding.catalog)
+      if (!model) continue
+      const ids = [binding.id]
+      if (binding.relationship === 'first_party' && !binding.id.includes('/')) {
+        // Gateways can prefix a first-party API model ID with its publisher.
+        const [publisher] = model.id.split('/')
+        ids.push(`${publisher}/${binding.id}`)
+      }
+      for (const id of ids) {
+        const previous = aliases.get(id)
+        // An alias shared by different model cards is ambiguous.
+        aliases.set(id, previous === undefined || previous === model ? model : null)
+      }
+    }
+  }
+  return id => models.get(id) ?? aliases.get(id)
+}
+
+function readRecipe(directory, findModel) {
   const id = basename(directory)
   const metadataPath = join(directory, 'metadata.yaml')
   const metadata = readYaml(metadataPath)
@@ -65,8 +90,8 @@ function readRecipe(directory, models) {
     entrypoints: entrypoints.length ? entrypoints : ['vllm-sr/auto'],
     providers: (config.providers?.models ?? []).map(({ name, provider_model_id, api_format }) => {
       const model = provider_model_id ?? name
-      const known = models.get(model)
-      return { name, model, protocol: api_format, lifecycle: known?.lifecycle }
+      const known = findModel(model)
+      return { name, model, protocol: api_format, catalogId: known?.id, lifecycle: known?.lifecycle }
     }),
     decision,
     embedding,
@@ -107,15 +132,13 @@ module.exports = function recipeDiscoveryPlugin({ siteDir, baseUrl }) {
       return [`${root.split(sep).join('/')}/*/{metadata.yaml,config.yaml,README.md}`, modelCatalog]
     },
     loadContent() {
-      const models = new Map(JSON.parse(readText(modelCatalog)).models
-        .filter(model => model.kind === 'physical')
-        .map(model => [model.id, model]))
+      const findModel = recipeModelLookup(JSON.parse(readText(modelCatalog)))
       const recipes = readdirSync(root, { withFileTypes: true })
         // The built-in catalog and syntax examples are not standalone recipes.
         .filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'metadata.yaml')))
         .map(entry => entry.name)
         .sort()
-        .map(name => readRecipe(join(root, name), models))
+        .map(name => readRecipe(join(root, name), findModel))
       if (!recipes.length) throw new Error(`No maintained recipes found in ${root}`)
       return { recipes, decisionModels: groupDecisionModels(recipes) }
     },
