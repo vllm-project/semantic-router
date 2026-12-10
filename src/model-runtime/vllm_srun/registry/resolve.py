@@ -22,6 +22,7 @@ from ..errors import PackageError
 from ..plugins.base import PackageRef
 from . import builtin
 from .artifacts import read_json
+from .download_cache import reclaim_abandoned_downloads
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 SHORT_REVISION = re.compile(r"[0-9a-f]{7,39}\Z")
@@ -138,7 +139,11 @@ def snapshot(
     offline: bool,
 ) -> Path:
     """The local snapshot of ``patterns`` at the 40-hex ``revision``, retrying transient Hub failures."""
-    from huggingface_hub import snapshot_download
+    from huggingface_hub import constants, snapshot_download
+
+    if not (offline or constants.HF_HUB_OFFLINE):
+        cache = Path(cache_dir or constants.HF_HUB_CACHE).expanduser()
+        reclaim_abandoned_downloads(cache, repo_id)
 
     for attempt in range(DOWNLOAD_ATTEMPTS):
         try:
