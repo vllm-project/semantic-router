@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -254,6 +255,67 @@ func TestWaitForRuntimeConfigActivationReportsPersistedNotActiveOnKubernetesTarg
 	}
 	if hash != configDocumentETagHash(newDocument) {
 		t.Fatalf("hash = %q, want the hash of the document that was actually written, not the stale mounted file", hash)
+	}
+}
+
+// kubeletConfigMapVolume lays out a ConfigMap volume the way kubelet projects
+// it: the file is a symlink into ..data, itself a symlink to a timestamped
+// directory, so the config path resolves through symlinks.
+func kubeletConfigMapVolume(t *testing.T, content []byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	revision := filepath.Join(dir, "..2026_12_10_00_00_00.000000001")
+	if err := os.Mkdir(revision, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(revision, "config.yaml"), content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(revision), filepath.Join(dir, "..data")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.Symlink(filepath.Join("..data", "config.yaml"), path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Through a refreshing ConfigMap volume (configMap.liveReload), a Kubernetes-
+// target write reaches the config watcher, so the API waits for the written
+// document to activate instead of answering that only a restart applies it.
+func TestWaitForRuntimeConfigActivationWaitsOnARefreshingConfigMapVolume(t *testing.T) {
+	staleContent := []byte("routing: {stale: true}\n")
+	runtimePath := kubeletConfigMapVolume(t, staleContent)
+
+	t.Setenv(configwriter.ConfigMapNameEnv, "semantic-router-config")
+	t.Setenv(configwriter.ConfigMapNamespaceEnv, "vllm-semantic-router-system")
+	restoreWriter := stubInClusterConfigMapWriter(t, configwriter.NewConfigMapWriter(fakeclientset.NewSimpleClientset()))
+	defer restoreWriter()
+
+	newDocument := []byte("routing: {new: true}\n")
+	registry := routerruntime.NewRegistry(&config.RouterConfig{DocumentHash: configDocumentETagHash(staleContent)})
+	server := &ClassificationAPIServer{runtimeRegistry: registry}
+
+	// kubelet swaps the volume and the watcher activates the document a moment later.
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		registry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{
+			Config: &config.RouterConfig{DocumentHash: configDocumentETagHash(newDocument)},
+		})
+	}()
+	hash, status := server.waitForRuntimeConfigActivation(runtimePath, newDocument, 0)
+	if status != "active" || hash != configDocumentETagHash(newDocument) {
+		t.Fatalf("status = %q, hash = %q; want active with the written document's hash", status, hash)
+	}
+
+	// Not activated within the bound: pending (poll /config/hash), never persisted.
+	previous := runtimeActivationTimeout
+	runtimeActivationTimeout = 200 * time.Millisecond
+	defer func() { runtimeActivationTimeout = previous }()
+	other := []byte("routing: {other: true}\n")
+	if _, status := server.waitForRuntimeConfigActivation(runtimePath, other, 0); status != "pending" {
+		t.Fatalf("status = %q, want pending while kubelet has not propagated the ConfigMap", status)
 	}
 }
 

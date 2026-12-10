@@ -584,9 +584,10 @@ func (s *ClassificationAPIServer) handleConfigHash(w http.ResponseWriter, _ *htt
 	active := s.activeConfigIdentity()
 	activeHash := active.hash
 	status := s.configActivationStatus(runtimeHash, activeHash)
-	if kubernetesTarget && status != "active" {
-		// A mismatch here can never resolve by polling: the ConfigMap write
-		// never touches the running process, so only a restart picks it up.
+	if kubernetesTarget && status != "active" && !configwriter.ConfigMountRefreshes(paths.runtimePath) {
+		// Through a subPath mount the mismatch can never resolve by polling: the
+		// ConfigMap write never reaches the running process, so only a restart
+		// picks it up. A refreshing ConfigMap volume reports activating/pending.
 		status = "persisted"
 	}
 	s.writeJSONResponse(w, http.StatusOK, configHashResponse{

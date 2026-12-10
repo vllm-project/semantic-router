@@ -263,6 +263,10 @@
         "applyValuesRevision": {
           "type": "string",
           "description": "Change this revision to apply chart config values once on upgrade; the same revision preserves later runtime edits."
+        },
+        "liveReload": {
+          "type": "boolean",
+          "description": "Mount the config ConfigMap as a refreshing directory so management API and Dashboard config writes activate without a restart."
         }
       }
     },

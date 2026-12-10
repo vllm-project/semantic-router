@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -50,6 +51,22 @@ func ConfigMapTargetFromEnv() (ConfigMapTarget, bool) {
 		key = defaultConfigMapKey
 	}
 	return ConfigMapTarget{Namespace: namespace, Name: name, Key: key}, true
+}
+
+// ConfigMountRefreshes reports whether the config file at path is served by a
+// ConfigMap volume that kubelet refreshes in place. kubelet projects a mounted
+// ConfigMap directory through symlinks (config.yaml -> ..data/config.yaml) and
+// swaps ..data atomically when the ConfigMap changes; a subPath mount is a
+// plain file that never changes. Only through a refreshing mount can a write to
+// the ConfigMap reach the running router's file watcher. Matching that layout,
+// and not any symlink on the path, keeps a subPath file under a symlinked
+// directory reported as not refreshing.
+func ConfigMountRefreshes(path string) bool {
+	isSymlink := func(p string) bool {
+		info, err := os.Lstat(p)
+		return err == nil && info.Mode()&os.ModeSymlink != 0
+	}
+	return isSymlink(path) && isSymlink(filepath.Join(filepath.Dir(path), "..data"))
 }
 
 // ErrConfigMapControllerOwned is returned when the target ConfigMap carries a

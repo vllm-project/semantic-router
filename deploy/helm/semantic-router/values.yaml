@@ -318,6 +318,13 @@ configMap:
   # explicitly replace the live config.yaml with config/configOverride on an
   # upgrade; reusing the same revision preserves later management API edits.
   applyValuesRevision: ""
+  # -- Activate management API and Dashboard config writes without a restart.
+  # Mounts the ConfigMap as a directory at /app/config/live, which kubelet
+  # refreshes in place when the ConfigMap changes (a subPath mount never does),
+  # and the Router's config watcher applies the new document. Relative config
+  # paths still resolve against /app/config. Off: a write is persisted to the
+  # ConfigMap and takes effect on the next restart.
+  liveReload: false
 # Application configuration
 config:
   version: v0.5

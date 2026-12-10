@@ -149,6 +149,23 @@ Dashboard PVC during an upgrade. The chart rejects an upgrade that sets this
 value to the PVC the same release manages. To switch to an independently
 managed PVC, migrate the Dashboard data before changing the setting.
 
+### Apply config edits without a restart
+
+By default the Router reads `config.yaml` through a `subPath` mount of its
+ConfigMap, which Kubernetes never refreshes. A management API or Dashboard
+config write is persisted to the ConfigMap and reported as `persisted`: it takes
+effect on the Router's next restart.
+
+Set `configMap.liveReload: true` to activate those writes in place. The chart
+then mounts the ConfigMap as a directory at `/app/config/live`, which kubelet
+refreshes when the ConfigMap changes, and the Router's config watcher applies the
+new document. A write waits for that activation and answers `active`, or
+`pending` while kubelet has not propagated the change yet (up to its sync
+period, about a minute); poll `GET /api/v1/config/hash` until
+`activation_status` is `active`. Relative config paths keep resolving against
+`/app/config` (`VLLM_SR_CONFIG_BASE_DIR`), so the image's `knowledge_bases`
+and `tools_db.json` are unchanged.
+
 ### Upgrade a Router using an exclusive model PVC
 
 A Router mounting a `ReadWriteOncePod` model PVC uses the `Recreate` Deployment

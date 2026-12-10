@@ -162,6 +162,10 @@ spec:
           # follow service.grpc.targetPort reach a port it listens on.
           - -port={{ .Values.service.grpc.targetPort }}
           {{- end }}
+          {{- if .Values.configMap.liveReload }}
+          # The refreshing ConfigMap directory (configMap.liveReload).
+          - -config=/app/config/live/config.yaml
+          {{- end }}
           {{- with .Values.args }}
           {{- toYaml . | nindent 10 }}
           {{- end }}
@@ -201,6 +205,12 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
+          {{- if .Values.configMap.liveReload }}
+          # Relative config paths (tools_db.json, knowledge_bases) keep resolving
+          # against /app/config, not the ConfigMap's timestamped ..data directory.
+          - name: VLLM_SR_CONFIG_BASE_DIR
+            value: /app/config
+          {{- end }}
           - name: VLLM_SR_K8S_KEY_SECRET_NAME
             value: {{ include "semantic-router.keySecretName" . | quote }}
           # One Router replica keeps its configuration history on the persistent
@@ -234,10 +244,19 @@ spec:
         volumeMounts:
         - name: runtime-tmp
           mountPath: /tmp
+        {{- if .Values.configMap.liveReload }}
+        # A directory mount: kubelet swaps it when the ConfigMap changes and the
+        # Router's config watcher applies the new document. /app/config itself
+        # keeps the image's files (knowledge_bases).
+        - name: config-volume
+          mountPath: /app/config/live
+          readOnly: true
+        {{- else }}
         - name: config-volume
           mountPath: /app/config/config.yaml
           subPath: config.yaml
           readOnly: true
+        {{- end }}
         - name: config-volume
           mountPath: /app/config/tools_db.json
           subPath: tools_db.json

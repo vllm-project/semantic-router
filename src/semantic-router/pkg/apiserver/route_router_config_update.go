@@ -632,7 +632,7 @@ func (s *ClassificationAPIServer) commitRouterConfigDocument(
 	case "persisted":
 		responseStatus = "accepted"
 		responseCode = http.StatusAccepted
-		message += " The config is durably saved to the Kubernetes ConfigMap; it takes effect on the router's next restart. Live activation without a restart is not yet supported for Kubernetes deployments."
+		message += " The config is durably saved to the Kubernetes ConfigMap; it takes effect on the router's next restart, because the router reads it through a subPath mount. With the Helm chart, configMap.liveReload activates ConfigMap writes without a restart."
 	case "active":
 		message += " Runtime activation is complete."
 	default:
@@ -698,20 +698,27 @@ func (s *ClassificationAPIServer) activeConfigDocumentHash() string {
 // (review on #3814). Report the honest "persisted" status instead, hashing
 // the document that was actually written rather than the untouched file.
 func (s *ClassificationAPIServer) waitForRuntimeConfigActivation(runtimePath string, generatedDocument []byte, afterAttempt uint64) (string, string) {
+	var runtimeHash string
 	if _, ok := configwriter.ConfigMapTargetFromEnv(); ok {
-		return configDocumentETagHash(generatedDocument), "persisted"
-	}
-
-	runtimeHash, err := configFileHash(runtimePath)
-	if err != nil {
-		return "", "unknown"
+		// The write went to the ConfigMap, not to runtimePath. A subPath mount never
+		// sees it, so only a restart activates it. A refreshing ConfigMap volume does:
+		// kubelet swaps the file and the config watcher applies it, so wait for the
+		// document this write persisted, like a file write.
+		runtimeHash = configDocumentETagHash(generatedDocument)
+		if !configwriter.ConfigMountRefreshes(runtimePath) {
+			return runtimeHash, "persisted"
+		}
+	} else {
+		var err error
+		if runtimeHash, err = configFileHash(runtimePath); err != nil {
+			return "", "unknown"
+		}
 	}
 	if s.runtimeRegistry == nil {
 		return runtimeHash, "unknown"
 	}
 
-	const activationTimeout = 20 * time.Second
-	deadline := time.Now().Add(activationTimeout)
+	deadline := time.Now().Add(runtimeActivationTimeout)
 	for {
 		if s.activeConfigDocumentHash() == runtimeHash {
 			return runtimeHash, "active"
@@ -725,6 +732,11 @@ func (s *ClassificationAPIServer) waitForRuntimeConfigActivation(runtimePath str
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// runtimeActivationTimeout bounds how long a config write waits for the runtime
+// to activate the written document before it answers "pending". A variable so
+// tests need not wait it out.
+var runtimeActivationTimeout = 20 * time.Second
 
 // configDocumentETagHash is configDocumentETag without the quoting an ETag
 // header needs, for reuse anywhere a plain hex digest is expected instead.
