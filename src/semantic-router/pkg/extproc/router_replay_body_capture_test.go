@@ -217,6 +217,7 @@ func TestReplayFallbackExecutionKeepsProviderRepliesOnlyWhenCaptured(t *testing.
 		require.NotNil(t, answer)
 		require.EqualValues(t, http.StatusServiceUnavailable, answer.GetStatus().GetCode())
 		require.NotContains(t, string(answer.GetBody()), echo)
+		require.Contains(t, string(answer.GetBody()), "with a reply that is not a readable error")
 
 		record, ok := recorder.GetRecord(recordID)
 		require.True(t, ok)

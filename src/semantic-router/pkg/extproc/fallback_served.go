@@ -12,12 +12,19 @@ import (
 // in its fallback outcome. The protection key the dispatch took for the routed
 // model passes to the candidate, so the next request is held on the model
 // whose prompt cache it can read rather than sent to the failing one again.
+// A fallback that completes after a newer decision of the session leaves
+// that decision, and notes no failover for its own instruction.
 func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fallbackCandidate) {
 	if ctx == nil || candidate == nil || candidate.dispatch == nil {
 		return
 	}
-	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil {
-		sessiontelemetry.RecordSessionServedModel(owner.SessionID, owner.SelectedModel, candidate.ref.Model, candidate.ref)
+	if owner := ctx.committedSessionDecision; owner != nil && candidate.ref != nil &&
+		sessiontelemetry.RecordSessionServedModelForDecision(owner.SessionID, owner.DecisionTurn, owner.SelectedModel, candidate.ref.Model, candidate.ref) {
+		if hold := ctx.toolTurnHold; hold != nil {
+			r.rememberHeldFailover(owner, hold.candidate, candidate.ref.Model)
+		} else if _, moved := ctx.retentionMoves[ctx.VSRSelectedDecisionName]; moved && owner.SelectedCandidate != nil {
+			r.rememberHeldFailover(owner, *owner.SelectedCandidate, candidate.ref.Model)
+		}
 	}
 	recorder := r.responseGuardReplayRecorder(ctx)
 	if recorder == nil {
