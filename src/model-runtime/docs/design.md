@@ -170,6 +170,7 @@ src/model-runtime/
       native/               # PyTorch: models/qwen3.py, qwen3_5.py, modernbert.py, ultrabert.py, bert.py, siglip.py,
                             #   whisper.py, clap.py, lora.py, tree.py
       onnxruntime/          # ONNX Runtime sessions, execution providers, graph outputs
+      vllm/                 # vLLM pooling runner in process; gathered hidden states
     accel/                  # cpu, cuda, rocm, xpu, mps; kernels.py
     testing/
       fixtures.py           # tiny random-weight packages through each family's writer, and a tiny tokenizer
@@ -192,7 +193,7 @@ so the runtime has one discovery path.
 | Entry-point group | Base class | Built-in |
 | --- | --- | --- |
 | `vllm_srun.families` | `ModelFamily` | `decision3`, `decision2`, `decision1`, `task_heads`, `vela2`, `vela3`, `vela3_d3`, `vela3_pico`, `multimodal_embedding` |
-| `vllm_srun.engines` | `Engine` | `native`, `onnxruntime` |
+| `vllm_srun.engines` | `Engine` | `native`, `onnxruntime`, `vllm` |
 | `vllm_srun.accelerators` | `Accelerator` | `cpu`, `cuda`, `rocm`, `xpu`, `mps` |
 
 Every plugin class has a capability descriptor (`descriptor()`): a family's
@@ -289,7 +290,7 @@ never parses a package format.
 
 ```python
 class Engine(ABC):
-    name: ClassVar[str]                     # "native" | "onnxruntime"
+    name: ClassVar[str]                     # "native" | "onnxruntime" | "vllm"
     def supports(self, spec: ModelSpec, device: DeviceInfo) -> str | None: ...
     def read(self, spec, accelerator, device, options) -> Callable[[], EngineModel]: ...  # host work; returns the device work
     def load(self, spec, accelerator, device, options) -> EngineModel: ...
@@ -1407,6 +1408,7 @@ Section 13.4.
 | --- | --- | --- |
 | `native` | Qwen3, Qwen3.5 (GDN hybrid), ModernBERT, BERT, unmerged LoRA; Omni's SigLIP, Whisper and CLAP towers; hidden states, gathered rows, shared-context trees, state-once branches | Every accelerator |
 | `onnxruntime` (optional: the `onnx` extra, not in the router images) | Package ONNX graphs (heads baked in) and prepared Omni bundles | CPU EP (validated); CUDA EP, ROCm / MIGraphX EPs and the OpenVINO EP when the installed build provides them (unvalidated until recorded) |
+| `vllm` (optional: the `vllm` extra, not in the router images; `auto` tries it after `native`) | Qwen3 backbones through vLLM's pooling runner, in process; gathered rows of padded text batches | CUDA |
 
 | Accelerator | Status | Kernels |
 | --- | --- | --- |
@@ -1898,8 +1900,7 @@ models on gfx942, and the graph-cap and batch-shape bucket measurements
 Later: a serving option for the graph cap (1,024 is 1–5% faster under
 Index-like traffic); kernel choices for other device classes; more
 approximate kernels with their accuracy records; an opt-in deterministic mode
-(every row the same answer in any batch); a `vllm` engine (pooling runner plus the family readouts) and a
-`llamacpp` engine.
+(every row the same answer in any batch); a `llamacpp` engine.
 
 Router `decision` signals ask Choice, Noul and Score questions, which every
 decision family answers, Vela 2.0 included. Set and Span answers are served

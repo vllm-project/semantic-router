@@ -46,7 +46,7 @@ translation:
 | `--host` | `127.0.0.1` | 监听地址。 |
 | `--port` | `8100` | 监听端口。 |
 | `--uds PATH` | | 监听 Unix socket，不走 TCP。 |
-| `--engine` | `auto` | 引擎插件：`auto`（首个能跑这个模型的，native 优先）、`native`（PyTorch）或 `onnxruntime`（`onnx` extra）。 |
+| `--engine` | `auto` | 引擎插件：`auto`（首个能跑这个模型的，native 优先）、`native`（PyTorch）、`onnxruntime`（`onnx` extra）或 `vllm`（`vllm` extra，CUDA）。 |
 | `--family` | 自动探测 | 强制指定模型家族插件。 |
 | `--served-model-name` | 模型名 | API 报告的模型 ID，对一个 `MODEL` 生效。 |
 | `--threads` | 全部核 | 进程的 CPU 线程数。ONNX Runtime 模型的每张图各跑一个至多这么多线程的池，大机器上值得设。 |

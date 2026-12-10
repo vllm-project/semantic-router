@@ -1,0 +1,167 @@
+"""vLLM engine: runs a decoder backbone with vLLM's pooling runner.
+
+vLLM returns the final-normalized hidden state of every token
+(``token_embed`` without activation); the engine gathers the positions the
+family's readout needs. The engine core runs in this process, so a batch's
+requests step together and a rerun returns the same hidden states. Padded
+text rows on one CUDA device only.
+"""
+
+from __future__ import annotations
+
+import gc
+import itertools
+from typing import Any, ClassVar
+
+import torch
+
+from ...plugins.base import (
+    Accelerator,
+    DeviceInfo,
+    Engine,
+    EngineModel,
+    EngineOptions,
+    ForwardBatch,
+    ForwardOutput,
+    ModelSpec,
+)
+from ...registry.artifacts import safetensors_elements
+
+INSTALL_HINT = (
+    "install the runtime's vllm extra from a repository checkout: "
+    "pip install './src/model-runtime[vllm]'"
+)
+ARCHITECTURES = {"qwen3": "Qwen3ForCausalLM"}
+GPU_MEMORY_UTILIZATION = 0.5
+
+
+class VllmModel(EngineModel):
+    """A backbone loaded in an in-process vLLM engine on one CUDA device."""
+
+    def __init__(
+        self,
+        llm: Any,
+        spec: ModelSpec,
+        device: torch.device,
+        device_info: DeviceInfo,
+    ):
+        self.llm = llm
+        self.device = device
+        self.device_info = device_info
+        self.parameters = sum(
+            safetensors_elements(path) for path in spec.backbone.weight_files
+        )
+        self.request_ids = itertools.count()
+
+    def forward(self, batch: ForwardBatch) -> ForwardOutput:
+        from vllm import PoolingParams, TokensPrompt
+
+        if (
+            batch.shared_prefix
+            or batch.packed
+            or batch.images is not None
+            or batch.states is not None
+            or batch.adapter is not None
+            or batch.noncausal
+        ):
+            raise ValueError("the vllm engine runs padded causal text rows only")
+        rows = {}
+        for row, length in enumerate(batch.lengths):
+            request_id = str(next(self.request_ids))
+            rows[request_id] = row
+            self.llm.add_request(
+                request_id,
+                TokensPrompt(prompt_token_ids=batch.input_ids[row, :length].tolist()),
+                PoolingParams(task="token_embed", use_activation=False),
+            )
+        hidden: list[Any] = [None] * len(rows)
+        while self.llm.has_unfinished_requests():
+            for output in self.llm.step():
+                if output.finished:
+                    hidden[rows[output.request_id]] = output.outputs.data
+        gathered = []
+        queried = []
+        for row, data in enumerate(hidden):
+            states = data.to(self.device, torch.float32)
+            gathered.append(states[batch.gather[row].to(self.device)])
+            queried.append(states[int(batch.query[row])])
+        return ForwardOutput(gathered=torch.stack(gathered), query=torch.stack(queried))
+
+    def parameter_count(self) -> int:
+        return self.parameters
+
+    def close(self) -> None:
+        self.llm = None
+        gc.collect()
+        torch.cuda.empty_cache()
+
+
+class VllmEngine(Engine):
+    name: ClassVar[str] = "vllm"
+
+    @classmethod
+    def descriptor(cls) -> dict[str, Any]:
+        return {
+            **super().descriptor(),
+            "architectures": sorted(ARCHITECTURES),
+            "outputs": ["gathered"],
+            "devices": ["cuda"],
+        }
+
+    def supports(self, spec: ModelSpec, device: DeviceInfo) -> str | None:
+        backbone = spec.backbone
+        if device.accelerator != "cuda":
+            return "the vllm engine runs on CUDA devices only"
+        if spec.encoder or spec.towers or spec.graphs:
+            return "the vllm engine runs decoder text backbones only"
+        if backbone.model_type not in ARCHITECTURES:
+            return f"the vllm engine has no {backbone.model_type!r} backbone"
+        if (
+            backbone.weight_prefix
+            or backbone.lora is not None
+            or backbone.branches
+            or backbone.adapters
+            or backbone.gated
+            or backbone.quantized is not None
+        ):
+            return "the vllm engine runs plain backbone checkpoints only"
+        if len({path.parent for path in backbone.weight_files}) != 1:
+            return "the vllm engine reads a backbone from one directory"
+        try:
+            import vllm  # noqa: F401
+        except ImportError:
+            return f"vllm is not installed ({INSTALL_HINT})"
+        return None
+
+    def load(
+        self,
+        spec: ModelSpec,
+        accelerator: Accelerator,
+        device: DeviceInfo,
+        options: EngineOptions,
+    ) -> VllmModel:
+        from vllm import EngineArgs, LLMEngine
+        from vllm.config import PoolerConfig
+        from vllm.usage.usage_lib import UsageContext
+        from vllm.v1.executor import Executor
+
+        dtype = spec.dtype.autocast or spec.dtype.gpu_weights or spec.dtype.weights
+        config = EngineArgs(
+            model=str(spec.backbone.weight_files[0].parent),
+            runner="pooling",
+            convert="embed",
+            hf_overrides={"architectures": [ARCHITECTURES[spec.backbone.model_type]]},
+            pooler_config=PoolerConfig(task="token_embed", tok_pooling_type="ALL"),
+            skip_tokenizer_init=True,
+            dtype=dtype,
+            max_model_len=spec.max_input_tokens,
+            enable_prefix_caching=False,
+            gpu_memory_utilization=GPU_MEMORY_UTILIZATION,
+        ).create_engine_config(UsageContext.ENGINE_CONTEXT)
+        llm = LLMEngine(
+            vllm_config=config,
+            executor_class=Executor.get_class(config),
+            log_stats=False,
+            multiprocess_mode=False,
+        )
+        return VllmModel(llm, spec, accelerator.torch_device(device), device)
