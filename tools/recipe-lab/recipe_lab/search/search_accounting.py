@@ -164,7 +164,7 @@ def historical_card(ledger, card, card_hash):
     return card
 
 
-def before_trial(ledger, study, card_hash, candidate_hash):
+def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
     root = enrollment_root(ledger)
     if not root.is_dir():
         return None
@@ -174,6 +174,15 @@ def before_trial(ledger, study, card_hash, candidate_hash):
         if not match:
             return None
         folder, enrollment, method, slots = match
+        if stage is not None:
+            stage_path = folder / "stage.json"
+            if stage_path.exists():
+                check(
+                    parse(stage_path.read_bytes()) == stage,
+                    "trial stage differs from the enrolled study",
+                )
+            else:
+                api.publish_config(stage_path, canonical(stage) + "\n")
         registered = folder / (study + ".started.json")
         identity = {
             "card_sha256": card_hash,
@@ -294,7 +303,7 @@ def check_trial_slots(ledger, enrollment, method, listed_study_ids):
     return states
 
 
-def proposal_usage(folder, usage_ref, used, enrollment, method):
+def proposal_usage_by_trial(folder, usage_ref, used, enrollment, method):
     def read(ref):
         check(
             isinstance(ref, dict) and set(ref) == {"file", "sha256"},
@@ -313,6 +322,7 @@ def proposal_usage(folder, usage_ref, used, enrollment, method):
         "wrong method usage manifest",
     )
     tokens = 0
+    by_trial = {}
     for ref in usage["calls"]:
         call = read(ref)
         check(
@@ -340,4 +350,10 @@ def proposal_usage(folder, usage_ref, used, enrollment, method):
         )
         used.add(("provider-call", key))
         tokens += counts["total_tokens"]
-    return tokens
+        study = call["trial_study"]
+        by_trial[study] = by_trial.get(study, 0) + counts["total_tokens"]
+    return tokens, by_trial
+
+
+def proposal_usage(folder, usage_ref, used, enrollment, method):
+    return proposal_usage_by_trial(folder, usage_ref, used, enrollment, method)[0]
