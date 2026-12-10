@@ -300,13 +300,16 @@ const BuilderPage: React.FC = () => {
     setCheckedAt(Date.now())
   }, [diagnostics])
 
-  // The compiled YAML view is always current when it opens.
+  // The compiled YAML view is always current when it opens, including a view
+  // opened before the configuration finished loading.
+  const hasDslSource = Boolean(dslSource.trim())
   React.useEffect(() => {
-    if (view !== 'yaml' || !compilerReady || !dslSource.trim()) return
+    if (view !== 'yaml' || !compilerReady || !hasDslSource) return
     if (dirty || !yamlOutput) void compile()
-    // Opening the view compiles once; later edits happen in the other views.
+    // Opening the view, or the source arriving, compiles once; later edits
+    // happen in the other views.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, compilerReady])
+  }, [view, compilerReady, hasDslSource])
 
   // A pending reveal runs once the DSL editor has mounted.
   const revealPending = React.useCallback(() => {
@@ -548,6 +551,9 @@ const BuilderPage: React.FC = () => {
   }
 
   const runFormat = async () => {
+    // The read-only viewer hides Format; its keyboard shortcut must not
+    // rewrite the source either.
+    if (serverReadonly) return
     setFormatting(true)
     try {
       await format()

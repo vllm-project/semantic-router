@@ -24,6 +24,11 @@ var compressibleTypes = []string{
 // stream flushed before 1 KB pass as they are.
 func compressResponses(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Every variant names Accept-Encoding, so a shared cache never hands an
+		// identity answer to a client that takes gzip, or the other way round.
+		if r.Header.Get("Upgrade") == "" {
+			addVaryAcceptEncoding(w.Header())
+		}
 		if r.Method == http.MethodHead || r.Header.Get("Range") != "" || r.Header.Get("Upgrade") != "" ||
 			!acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			next.ServeHTTP(w, r)
@@ -33,6 +38,17 @@ func compressResponses(next http.Handler) http.Handler {
 		defer writer.finish()
 		next.ServeHTTP(writer, r)
 	})
+}
+
+func addVaryAcceptEncoding(header http.Header) {
+	for _, value := range header.Values("Vary") {
+		for _, field := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(field), "Accept-Encoding") {
+				return
+			}
+		}
+	}
+	header.Add("Vary", "Accept-Encoding")
 }
 
 // gzipResponseWriter holds an answer's first bytes until it can tell whether
@@ -126,7 +142,6 @@ func (w *gzipResponseWriter) decide(compress bool) {
 	if compress {
 		header.Del("Content-Length")
 		header.Set("Content-Encoding", "gzip")
-		header.Add("Vary", "Accept-Encoding")
 		if etag := header.Get("ETag"); etag != "" && !strings.HasPrefix(etag, "W/") {
 			header.Set("ETag", "W/"+etag)
 		}

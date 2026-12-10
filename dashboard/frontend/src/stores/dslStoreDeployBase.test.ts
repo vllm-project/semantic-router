@@ -17,9 +17,12 @@ vi.mock('@/lib/dslCompiler', () => ({
   },
 }))
 
-const activeSource = { hash: 'active-config', bytes: 40 }
-
 const loadedConfig = 'version: v0.5\nrecipes:\n  - name: default\n'
+// The server names a revision by its YAML's SHA-256.
+const activeSource = {
+  hash: '0329e5ec17f85c2b192cb417a90af5027563b5bc2e576cc861b223a9e1b16ebe',
+  bytes: 40,
+}
 
 function stubRouter() {
   const fetchMock = vi.fn(async (url: string) => {

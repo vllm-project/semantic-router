@@ -78,3 +78,23 @@ func TestTheDashboardLeavesAFlushedStreamUncompressed(t *testing.T) {
 		t.Fatalf("a flushed stream was compressed: %v", response.Header())
 	}
 }
+
+// The identity and the gzip variant of an answer, a not-modified answer
+// included, name Accept-Encoding once, so a shared cache keeps them apart.
+func TestEveryVariantVariesByAcceptEncoding(t *testing.T) {
+	large := strings.Repeat("a", 4096)
+	plain := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, large)
+	}
+	notModified := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotModified) }
+	for name, response := range map[string]*httptest.ResponseRecorder{
+		"identity":     serveWith(plain, ""),
+		"gzip":         serveWith(plain, "gzip"),
+		"not modified": serveWith(notModified, ""),
+	} {
+		if values := response.Header().Values("Vary"); len(values) != 1 || values[0] != "Accept-Encoding" {
+			t.Errorf("%s: Vary %q", name, values)
+		}
+	}
+}

@@ -41,6 +41,16 @@ import type { DSLStore } from './dslStoreTypes'
 import { deployBaseYaml, initialDSLState, type DeployStatusResponse } from './dslStoreSupport'
 import { renderCanonicalYaml } from './dslStoreYamlSupport'
 
+/** The active configuration's YAML, or null when it is no longer the revision with this hash. */
+async function activeYamlOfRevision(hash: string, signal: AbortSignal): Promise<string | null> {
+  const yaml = await dslCompiler.activeYaml(signal)
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(yaml))
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  )
+  return hex === hash ? yaml : null
+}
+
 // ---------- Debounce helper ----------
 
 let validateTimer: ReturnType<typeof setTimeout> | null = null
@@ -129,13 +139,24 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
 
     const requestId = ++compileRequestId
     const revision = sourceRevision
-    const unchangedActive =
+    let unchangedActive =
       base.activeConfigHash !== '' && base.baseConfigFromRouter && dslSource === base.savedSource
     set({ loading: true })
     try {
-      const result: CompileResult = unchangedActive
-        ? await dslCompiler.activeCompiled(editorRequests.signal)
-        : await dslCompiler.compile(dslSource)
+      let result: CompileResult
+      if (unchangedActive) {
+        // The server's compile is of the active configuration now; use it only
+        // when that is still the revision this editor loaded.
+        const active = await dslCompiler.activeCompiled(editorRequests.signal)
+        if (active.source?.hash === base.activeConfigHash) {
+          result = active
+        } else {
+          unchangedActive = false
+          result = await dslCompiler.compile(dslSource)
+        }
+      } else {
+        result = await dslCompiler.compile(dslSource)
+      }
 
       if (requestId !== compileRequestId || revision !== sourceRevision) return
       const compiledYaml = result.yaml || ''
@@ -152,9 +173,13 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       })
       if (compiledYaml) {
         const requestId = ++renderedYamlRequestId
-        // The unchanged active configuration is its own full YAML.
+        // The unchanged active configuration is its own full YAML, while it is
+        // still the revision this editor loaded.
         const rendered = unchangedActive
-          ? dslCompiler.activeYaml(editorRequests.signal)
+          ? activeYamlOfRevision(base.activeConfigHash, editorRequests.signal).then(
+              (yaml) =>
+                yaml ?? renderCanonicalYaml(compiledYaml, dslSource, base, editorRequests.signal),
+            )
           : renderCanonicalYaml(compiledYaml, dslSource, base, editorRequests.signal)
         void rendered
           .then((renderedYamlOutput) => {
@@ -192,6 +217,9 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       set({ diagnostics: [], compileError: null })
       return
     }
+    // A large draft is not parsed as it is typed, so checking it also brings
+    // the outline and the forms up to date.
+    if (isLargeDslSource(dslSource)) return get().parseAST()
 
     const revision = sourceRevision
     const requestId = ++analysisRequestId
