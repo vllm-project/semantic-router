@@ -919,6 +919,23 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
     return replay
 
 
+def trial_stage(card, report, parent, *, episode_cap):
+    """Pin the paired stage every method in one search study must share."""
+    guard, target = card["guard_task"], card["target_task"]
+    return {
+        "parent_measurement": card["based_on"],
+        "parent_config_sha256": report["base_config_sha256"],
+        "guard_task": guard,
+        "target_task": target,
+        "controls_sha256": {
+            task: digest(canonical(parent["cases"][task]["controls"]).encode())
+            for task in (guard, target)
+        },
+        "repeats": card["repeats"],
+        "episode_cap": episode_cap,
+    }
+
+
 def schedule(ledger, args):
     from recipe_lab.loop import writer_lock  # noqa: PLC0415
     from recipe_lab.search.search_accounting import (  # noqa: PLC0415
@@ -944,7 +961,16 @@ def schedule(ledger, args):
         history = state["attempts"]
         enroll = "enrollment" not in state
         registration = before_trial(
-            ledger, card["study"], card_hash, report["candidate_sha256"]
+            ledger,
+            card["study"],
+            card_hash,
+            report["candidate_sha256"],
+            stage=trial_stage(
+                card,
+                report,
+                parent,
+                episode_cap=parse(args.card.read_bytes())["budget_episodes"],
+            ),
         )
         search_token = registration["enrollment"] if registration else None
         card = scoped_budget(card, registration)

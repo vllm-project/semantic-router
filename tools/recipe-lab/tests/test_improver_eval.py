@@ -6,9 +6,10 @@ import shutil
 import unittest
 
 from recipe_lab.core.loop_evidence import digest
+from recipe_lab.core.loop_evidence import target as target_recipe
 from recipe_lab.eval import improver_eval
 from recipe_lab.eval.improver_eval import METHODS
-from recipe_lab.evidence.schedule import canonical
+from recipe_lab.evidence.schedule import canonical, episode_ids
 from recipe_lab.search import search_protocol
 from tests import test_loop as fixtures
 from tests import test_schedule as scheduling
@@ -158,6 +159,38 @@ class ImproverEvalTest(unittest.TestCase):
                 "trial_cards": [pin(trial.card)],
                 "usage": pin(usage),
             }
+        direct = root / "direct"
+        shutil.copytree(root / "fixed", direct)
+        doc = fixtures.get(direct / "config.yaml")
+        recipe = target_recipe(doc, "public")
+        recipe.pop("signals", None)
+        recipe["decisions"] = [
+            {
+                "name": "strong",
+                "priority": 0,
+                "algorithm": {"type": "static"},
+                "modelRefs": [{"model": "A"}],
+            }
+        ]
+        fixtures.put(direct / "config.yaml", doc)
+        direct_sha = digest((direct / "config.yaml").read_bytes())
+        for binding in (direct / "dsh/bindings").glob("*/fixed.json"):
+            fixtures.put(binding, dict(fixtures.get(binding), source_sha256=direct_sha))
+        self.direct = self.cli(
+            "record",
+            "--run",
+            direct,
+            "--arm",
+            "fixed",
+            "--config",
+            direct / "config.yaml",
+            "--public-model",
+            "public",
+            "--strong",
+            "A",
+            "--hypothesis",
+            "direct strong control",
+        )["record_id"]
         self.selections = root / "choices.json"
         fixtures.put(
             self.selections,
@@ -165,7 +198,7 @@ class ImproverEvalTest(unittest.TestCase):
                 "schema": "recipe-lab-search-selections-v1",
                 "protocol_sha256": pin(protocol)["sha256"],
                 "methods": arms,
-                "direct_strong_sha256": "d" * 64,
+                "direct_strong_sha256": direct_sha,
                 "holdout_repeats": 1,
             },
         )
@@ -175,11 +208,47 @@ class ImproverEvalTest(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.cli(*args)
 
+    def rewrite(self, manifest, index, *, episode=None, grade_correct=None):
+        root = self.trial.root
+        scores = root / "scores.json"
+        rows = fixtures.get(scores)
+        row = rows[index]
+        if episode is not None:
+            row["episode_sha256"] = episode
+        native = root / f"native-{index}.json"
+        fixtures.put(
+            native,
+            dict(fixtures.get(native), episode_sha256=row["episode_sha256"]),
+        )
+        outcome = root / f"end-{index}.json"
+        result = fixtures.get(outcome)
+        result["episode_sha256"] = row["episode_sha256"]
+        result["native_run"] = pin(native)
+        if "grade" in result:
+            grade = root / f"grade-{index}.json"
+            correct = result["strict"] if grade_correct is None else grade_correct
+            fixtures.put(
+                grade,
+                {
+                    "episode_sha256": row["episode_sha256"],
+                    "correct": correct,
+                },
+            )
+            result["grade"] = pin(grade)
+        fixtures.put(outcome, result)
+        row["outcome"] = pin(outcome)
+        fixtures.put(scores, rows)
+        fixtures.put(
+            manifest,
+            dict(fixtures.get(manifest), scores_sha256=pin(scores)["sha256"]),
+        )
+
     def matrix(self, freeze):
         root = self.trial.root
         policies = {m: freeze["methods"][m]["policy_sha256"] for m in METHODS}
         policies.update(
-            baseline=self.trial.report["base_config_sha256"], direct_strong="d" * 64
+            baseline=self.trial.report["base_config_sha256"],
+            direct_strong=freeze["controls"]["direct_strong"],
         )
         rows = [
             {
@@ -221,16 +290,41 @@ class ImproverEvalTest(unittest.TestCase):
                     },
                 ),
             )
+            native = root / f"native-{index}.json"
+            fixtures.put(
+                native,
+                {
+                    "assignment_id": assigned[row["arm"]],
+                    "episode_sha256": row["episode_sha256"],
+                    "instruction_sha256": row["instruction_sha256"],
+                    "policy_sha256": row["policy_sha256"],
+                    "controls_sha256": row["controls_sha256"],
+                },
+            )
             result = {
                 "assignment_id": assigned[row["arm"]],
                 "episode_sha256": row["episode_sha256"],
                 "seconds": row["seconds"],
+                "native_run": pin(native),
             }
-            result.update(
-                {"assessment": "invalid", "reason": row["reason"]}
-                if row is aborted
-                else {"assessment": "valid", "strict": row["strict"]}
-            )
+            if row is aborted:
+                result.update({"assessment": "invalid", "reason": row["reason"]})
+            else:
+                grade = root / f"grade-{index}.json"
+                fixtures.put(
+                    grade,
+                    {
+                        "episode_sha256": row["episode_sha256"],
+                        "correct": row["strict"],
+                    },
+                )
+                result.update(
+                    {
+                        "assessment": "valid",
+                        "strict": row["strict"],
+                        "grade": pin(grade),
+                    }
+                )
             fixtures.put(outcome, result)
             row.update(binding=pin(binding), outcome=pin(outcome))
         fixtures.put(scores, rows)
@@ -401,7 +495,7 @@ class ImproverEvalTest(unittest.TestCase):
             "guided",
             spec,
             preflight,
-            trial.report["base_config_sha256"],
+            trial.ledger.measure(trial.base),
             set(),
             enrollment,
         )
@@ -440,6 +534,61 @@ class ImproverEvalTest(unittest.TestCase):
             manifest, dict(fixtures.get(manifest), scores_sha256=pin(scores)["sha256"])
         )
         self.invalid("improver-eval", "--study", "three", "--manifest", manifest)
+
+    def test_reject_routed_baseline_as_direct_control(self):
+        choices = fixtures.get(self.selections)
+        fixtures.put(
+            self.selections,
+            dict(
+                choices,
+                direct_strong_sha256=self.trial.report["base_config_sha256"],
+            ),
+        )
+        self.invalid(*self.args)
+
+    def test_reject_reused_dev_episode_and_changed_grade(self):
+        freeze = self.cli(*self.args)
+        manifest = self.matrix(freeze)
+        args = ["improver-eval", "--study", "three", "--manifest", manifest]
+        dev_episode = next(
+            iter(episode_ids(self.trial.ledger.measure(self.trial.base)))
+        )
+        self.rewrite(manifest, 0, episode=dev_episode)
+        self.invalid(*args)
+        self.rewrite(manifest, 0, episode=digest(b"fresh-holdout"))
+        self.rewrite(manifest, 0, grade_correct=False)
+        self.invalid(*args)
+
+    def test_holdout_overlap_scans_prior_dev_measurements(self):
+        row = dict(self.trial.ledger.measure(self.trial.base))
+        row.pop("record_id", None)
+        task = next(iter(row["cases"]))
+        controls = row["cases"][task]["controls"]
+        row["cases"] = {
+            task: {
+                **row["cases"][task],
+                "controls": {
+                    **controls,
+                    "case": {
+                        **controls["case"],
+                        "instruction_sha256": "9" * 64,
+                    },
+                },
+            }
+        }
+        self.trial.ledger.append(row)
+        self.invalid(*self.args)
+
+    def test_recorded_task_ids_expand_prompt_aliases(self):
+        from recipe_lab.eval.improver_eval import recorded_task_ids
+
+        row = dict(self.trial.ledger.measure(self.trial.base))
+        task = next(iter(row["cases"]))
+        raw = row["cases"][task]["controls"]["case"]["instruction_sha256"]
+        rendered = digest(b"rendered prompt")
+        seen = recorded_task_ids(self.trial.ledger, {raw: {rendered}})
+        self.assertIn(raw, seen)
+        self.assertIn(rendered, seen)
 
     def test_refuse_holdout_used_by_another_study(self):
         previous = (

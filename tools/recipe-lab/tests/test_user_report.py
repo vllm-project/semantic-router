@@ -202,12 +202,34 @@ def test_development_comparison_and_holdout_counts_do_not_expose_case_inputs():
         "schema": "recipe-lab-improver-eval-v1",
         "freeze_sha256": CONFIG,
         "holdout": {arm: {"strict_passes": 2, "episodes": 3} for arm in arms},
-        "methods": {arm: {"policy_sha256": CONFIG} for arm in arms[2:]},
+        "methods": {
+            arm: {
+                "policy_sha256": CONFIG,
+                "dev_episodes": 4 if arm == "guided" else 2,
+                "reported_proposal_tokens": 12 if arm == "guided" else 8,
+            }
+            for arm in arms[2:]
+        },
         "versus_controls": {
             arm: {control: {"same_policy": True} for control in arms[:2]}
             for arm in arms[2:]
         },
-        "by_task": {"held-name": "raw task body"},
+        "guided_versus_other_methods": {
+            "existing_skill": {"same_policy": True},
+            "random": {
+                "same_policy": False,
+                "gained_strict_cells": [["held-name", 1]],
+                "lost_strict_cells": [],
+                "joint_successes": 1,
+                "joint_seconds_saved": 3,
+            },
+        },
+        "by_task": {
+            "held-name": {
+                arm: [{"repeat": 1, "strict": arm != "random", "seconds": 20}]
+                for arm in arms
+            }
+        },
     }
     holdout["versus_controls"]["guided"]["baseline"] = {
         "same_policy": False,
@@ -224,6 +246,12 @@ def test_development_comparison_and_holdout_counts_do_not_expose_case_inputs():
         "same policy",
         "Direct strong",
         "no joint successes for a timing comparison",
+        "1 independent task",
+        "1 repeat",
+        "guided versus random",
+        "guided versus existing skill",
+        "development episodes and",
+        "proposal tokens",
     ):
         assert value in report
     for private in ("held-name", "raw task body"):

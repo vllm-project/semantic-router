@@ -413,6 +413,17 @@ def _holdout(row):
         row,
         (("freeze_sha256", "Study freeze"), ("manifest_sha256", "Holdout manifest")),
     )
+    by_task = row.get("by_task") or {}
+    repeats = 0
+    for per_arm in by_task.values():
+        if isinstance(per_arm, dict):
+            for cells in per_arm.values():
+                if isinstance(cells, list):
+                    repeats = max(repeats, len(cells))
+    details.append(
+        f"The holdout matrix contains {len(by_task)} independent task(s) "
+        f"and {repeats} repeat(s) per task."
+    )
     for arm in row["holdout"]:
         stats = row["holdout"][arm]
         details.append(
@@ -448,6 +459,33 @@ def _holdout(row):
                     f"For {comparison}, the candidate gained {len(_items(result['gained_strict_cells']))} passes and "
                     f"lost {len(_items(result['lost_strict_cells']))}. {timing}"
                 )
+    for method, result in sorted(
+        _object(row.get("guided_versus_other_methods") or {}).items()
+    ):
+        _choice(method, tuple(row["methods"]))
+        comparison = f"guided versus {method.replace('_', ' ')}"
+        if result.get("same_policy") is True:
+            guided_cost = _object(row["methods"]["guided"])
+            other_cost = _object(row["methods"][method])
+            details.append(
+                f"For {comparison}, both methods delivered the same policy; guided used "
+                f"{_count(guided_cost.get('dev_episodes'))} development episodes and "
+                f"{_count(guided_cost.get('reported_proposal_tokens'))} proposal tokens versus "
+                f"{_count(other_cost.get('dev_episodes'))} and "
+                f"{_count(other_cost.get('reported_proposal_tokens'))} for {method.replace('_', ' ')}."
+            )
+        else:
+            joint = _count(result["joint_successes"])
+            timing = (
+                f"On {joint} joint successes the reduction in wall time was {_fmt(result['joint_seconds_saved'])} s."
+                if joint
+                else "There are no joint successes for a timing comparison."
+            )
+            details.append(
+                f"For {comparison}, guided gained "
+                f"{len(_items(result['gained_strict_cells']))} passes and lost "
+                f"{len(_items(result['lost_strict_cells']))}. {timing}"
+            )
     return Finding(
         "Evaluate frozen policies on holdout",
         "Compare the search methods' frozen policies with the baseline recipe and direct strong model on reserved tasks.",
