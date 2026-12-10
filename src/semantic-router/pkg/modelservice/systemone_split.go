@@ -81,6 +81,9 @@ func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask, f
 // A fused codec exchange contributes one health outcome. One useful reply
 // is evidence of health even if another state was rejected or timed out.
 func codecHealthOutcome(errs []error) error {
+	if len(errs) == 0 {
+		return context.Canceled
+	}
 	result := errs[0]
 	for _, err := range errs {
 		if err == nil {

@@ -328,8 +328,18 @@ func (d *systemOneDeployment) send(ctx context.Context, task *bundleTask) {
 			return
 		}
 		probe = attempt.probe
+		var finishOnce sync.Once
 		finish = func(err error) {
-			d.breaker.finish(attempt, d.breakerNow(), err, callerEndedExchange(ctx, task, err))
+			finishOnce.Do(func() {
+				d.breaker.finish(attempt, d.breakerNow(), err, callerEndedExchange(ctx, task, err))
+			})
+		}
+		if probe {
+			defer func() {
+				finishOnce.Do(func() {
+					d.breaker.finish(attempt, d.breakerNow(), context.Canceled, true)
+				})
+			}()
 		}
 	}
 	if probe {
