@@ -96,7 +96,7 @@ func TestScheduleResponseMemoryStorePreservesToolArguments(t *testing.T) {
 		chunks[mem.Source] = mem.Content
 	}
 	assert.Equal(t, current, chunks["conversation"])
-	assert.Equal(t, prior+"\n---\n"+current, chunks["session_window"])
+	assert.Equal(t, prior+"\n---\n"+current, chunks["session_window_v2"])
 }
 
 func TestScheduleResponseMemoryStore_QueuedJobUsesSubmissionSnapshot(t *testing.T) {
