@@ -760,56 +760,6 @@
                   "deployment": {
                     "type": "string",
                     "description": "The deployment that answers the signal: a name in global.model_catalog.deployments."
-                  },
-                  "head": {
-                    "type": "string",
-                    "description": "The classify head of a multi-head model_runtime deployment."
-                  },
-                  "operating_point": {
-                    "properties": {
-                      "path": {
-                        "type": "string",
-                        "description": "The operating point file in the deployment's package."
-                      },
-                      "sha256": {
-                        "type": "string",
-                        "description": "The digest of the operating point file the runtime must serve."
-                      }
-                    },
-                    "additionalProperties": false,
-                    "type": "object",
-                    "required": [
-                      "path",
-                      "sha256"
-                    ]
-                  },
-                  "contract": {
-                    "type": "string",
-                    "description": "Deprecated: the signal decides the result contract.",
-                    "deprecated": true
-                  },
-                  "adapter": {
-                    "type": "string",
-                    "description": "Deprecated: the deployment's provider decides the adapter.",
-                    "deprecated": true
-                  },
-                  "mapping_path": {
-                    "type": "string",
-                    "description": "Deprecated: the module's own mapping path names the labels.",
-                    "deprecated": true
-                  },
-                  "pair_scorer": {
-                    "properties": {
-                      "layer": {
-                        "type": "integer"
-                      },
-                      "dimension": {
-                        "type": "integer"
-                      }
-                    },
-                    "type": "object",
-                    "description": "Deprecated: write layer and dimension in the rag plugin's rerank block.",
-                    "deprecated": true
                   }
                 },
                 "additionalProperties": false,
@@ -819,7 +769,7 @@
                 ]
               }
             ],
-            "description": "The deployment that answers a signal, by name, or an object that also selects a head or pins an operating point."
+            "description": "The deployment that answers a signal, by name, or an object naming it."
           },
           "type": "object"
         },
@@ -1140,56 +1090,6 @@
                   "deployment": {
                     "type": "string",
                     "description": "The deployment that answers the signal: a name in global.model_catalog.deployments."
-                  },
-                  "head": {
-                    "type": "string",
-                    "description": "The classify head of a multi-head model_runtime deployment."
-                  },
-                  "operating_point": {
-                    "properties": {
-                      "path": {
-                        "type": "string",
-                        "description": "The operating point file in the deployment's package."
-                      },
-                      "sha256": {
-                        "type": "string",
-                        "description": "The digest of the operating point file the runtime must serve."
-                      }
-                    },
-                    "additionalProperties": false,
-                    "type": "object",
-                    "required": [
-                      "path",
-                      "sha256"
-                    ]
-                  },
-                  "contract": {
-                    "type": "string",
-                    "description": "Deprecated: the signal decides the result contract.",
-                    "deprecated": true
-                  },
-                  "adapter": {
-                    "type": "string",
-                    "description": "Deprecated: the deployment's provider decides the adapter.",
-                    "deprecated": true
-                  },
-                  "mapping_path": {
-                    "type": "string",
-                    "description": "Deprecated: the module's own mapping path names the labels.",
-                    "deprecated": true
-                  },
-                  "pair_scorer": {
-                    "properties": {
-                      "layer": {
-                        "type": "integer"
-                      },
-                      "dimension": {
-                        "type": "integer"
-                      }
-                    },
-                    "type": "object",
-                    "description": "Deprecated: write layer and dimension in the rag plugin's rerank block.",
-                    "deprecated": true
                   }
                 },
                 "additionalProperties": false,
@@ -1199,7 +1099,7 @@
                 ]
               }
             ],
-            "description": "The deployment that answers a signal, by name, or an object that also selects a head or pins an operating point."
+            "description": "The deployment that answers a signal, by name, or an object naming it."
           },
           "type": "object"
         },
