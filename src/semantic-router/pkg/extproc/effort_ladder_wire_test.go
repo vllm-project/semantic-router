@@ -108,17 +108,17 @@ func TestTheResponseNamesTheStepTheMoveAndTheReasoningTokens(t *testing.T) {
 }
 
 // Under reasoning_effort_policy: when_client_unset the client's effort goes
-// to every model, as each model's levels take it, while the session still
-// moves along the ladder's steps: an effort step keeps the model, the next
-// step changes it.
+// to every model, as each model's levels take it. An effort step would send
+// the same request, so "that's wrong" goes to the next model, and past the
+// top the move ends.
 func TestAClientsEffortRidesTheLadderUnderTheOptOut(t *testing.T) {
 	session := &effortSession{h: newServedModelHarness(t, withEffortLadder(""), withEntrypointEffortPolicy("when_client_unset")), effort: "low"}
 	for _, step := range []struct {
 		text, model, move string
 	}{
 		{"EFFORTSTART plan the migration", "effort-claude", headers.LadderMoveFresh},
-		{"EFFORTUP that is wrong", "effort-claude", headers.LadderMoveEffortUp},
-		{"EFFORTUP still wrong", "effort-gpt", headers.LadderMoveModelUp},
+		{"EFFORTUP that is wrong", "effort-gpt", headers.LadderMoveModelUp},
+		{"EFFORTUP still wrong", "effort-gpt", headers.LadderMoveEnd},
 	} {
 		call := session.instruct(t, step.text)
 		require.Equal(t, "low", sentEffort(t, call), step.text)

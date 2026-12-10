@@ -189,7 +189,7 @@ func (r *OpenAIRouter) planRetentionMove(
 	if !onLadder {
 		return retentionMove{}, "held_model_off_ladder"
 	}
-	move := r.ladderMove(decision.ModelRefs, held, place, decision.Retention.Move, !r.passesReasoningThrough(ctx))
+	move := r.ladderMove(decision.ModelRefs, held, place, decision.Retention.Move, !r.passesReasoningThrough(ctx) && !r.keepsClientEffort(ctx))
 	if move.direction != 0 && conversationFactsIndicateActiveToolLoop(facts) {
 		return retentionMove{}, "active_tool_loop"
 	}
@@ -210,9 +210,12 @@ func (r *OpenAIRouter) planRetentionMove(
 // ladder refs make. Up and down go to the next rung, which is the same
 // model at the next effort the ladder lists for it, or the next model; past
 // the ladder's top or bottom, the held model steps to the next effort it
-// accepts, unless effortSteps is false. next_model goes to the nearest rung
-// above with another model, or, at the top, the nearest one below. A keep,
-// and a move that can go no further, keep the held step.
+// accepts. effortSteps is false when the request's effort is not the
+// Router's to set (the client's is kept, or the policy is never): a step to
+// the same model at another effort would send the same request, so up and
+// down go to the nearest rung with another model. next_model goes to the
+// nearest rung above with another model, or, at the top, the nearest one
+// below. A keep, and a move that can go no further, keep the held step.
 func (r *OpenAIRouter) ladderMove(refs []config.ModelRef, held config.ModelRef, place ladderPlace, move string, effortSteps bool) retentionMove {
 	switch move {
 	case config.RetentionMoveUp, config.RetentionMoveDown:
@@ -220,10 +223,16 @@ func (r *OpenAIRouter) ladderMove(refs []config.ModelRef, held config.ModelRef, 
 		if move == config.RetentionMoveDown {
 			direction, from = -1, place.low
 		}
+		if !effortSteps {
+			if others := nearestOtherRung(refs, from, direction, held); len(others) > 0 {
+				return ladderStep(refs, held, others[0], direction)
+			}
+			break
+		}
 		if rung, ok := nextRung(refs, from, direction); ok {
 			return ladderStep(refs, held, leadOf(refs, rung, held), direction)
 		}
-		if next, ok := r.adjacentEffort(held, direction); ok && effortSteps {
+		if next, ok := r.adjacentEffort(held, direction); ok {
 			return addedStep(refs, held, next, from+0.5*float64(direction), direction)
 		}
 	case config.RetentionMoveNextModel:

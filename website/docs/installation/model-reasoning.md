@@ -189,7 +189,9 @@ entrypoints:
   model with the reasoning its client sent. Every other request gets the
   decision's. A fallback candidate follows the same rule. A client's effort
   of `none` turns thinking off, on a Messages model too (`thinking.type:
-  disabled`).
+  disabled`). Since the effort is the client's, a ladder move goes to the
+  next model, never to the same model at another effort, which would send the
+  same request; the same holds under `never`.
 - **`never`.** Every request reaches its model with the reasoning its client
   sent, as to a model without a reasoning family: no decision's reasoning, no
   clamp to the family's levels and no effort step past a ladder's ends. Routes
