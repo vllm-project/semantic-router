@@ -24,6 +24,7 @@ from recipe_lab.rsi.d3 import (
     CountingBackend,
     D3Client,
     D3ItemProposer,
+    NullClient,
     RandomClient,
     RandomSpaceProposer,
 )
@@ -74,7 +75,7 @@ class Arm:
     topology: bool = False
     domains: tuple[str, ...] = ()  # ConfigSpace domains enabled (empty = all)
     note: str = ""
-    d3: str = ""  # "" | random | zero | hybrid  (item-wise proposer)
+    d3: str = ""  # "" | random | zero | hybrid | null  (item-wise proposer)
     budget: int = 0  # calibration evaluations per proposer call (0 = unbudgeted)
 
 
@@ -154,9 +155,14 @@ ARMS: tuple[Arm, ...] = (
         note="d3 judges items",
     ),
     Arm(
+        "X5_bo_evolve", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="null",
+        note="BO then evolution, no d3 (same pipeline)",
+    ),
+    Arm(
         "X4_hybrid", "rsi", ("d3_items",), topology=True,
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid",
-        note="d3, then evolve on the remaining budget",
+        note="d3, then BO, then evolution",
     ),
 )
 
@@ -290,6 +296,8 @@ def _build(
         client = (
             RandomClient(seed + 5)
             if arm.d3 == "random"
+            else NullClient()
+            if arm.d3 == "null"
             else D3Client(
                 opts.get("d3_model", "vllm-sr/d3-flash"),
                 cache_dir=opts.get("d3_cache"),
@@ -303,7 +311,7 @@ def _build(
             domain_labels=labels,
             budget=budget or BUDGET,
             max_ab=max(2, min(8, (budget or BUDGET) // 2)),
-            refine=arm.d3 == "hybrid",
+            refine=arm.d3 in ("hybrid", "null"),
             rng=random.Random(seed + 6),
         )
     orch = RSIOrchestrator(

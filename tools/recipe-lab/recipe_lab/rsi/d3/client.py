@@ -145,3 +145,18 @@ class ScriptedClient:
     def ask(self, state: str, questions: Mapping[str, Any]) -> dict[str, Any]:
         self.calls += 1
         return self.fn(state, questions)
+
+
+class NullClient:
+    """Ablation control: no judgment at all (BO and evolution run alone)."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.cache_hits = 0
+        self.model = "none"
+
+    def available(self) -> bool:
+        return True
+
+    def ask(self, state: str, questions: Mapping[str, Any]) -> dict[str, Any]:
+        return {}

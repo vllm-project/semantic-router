@@ -170,6 +170,33 @@ def test_d3_proposer_composes_valid_improving_candidates(world):
     assert prop.rounds[-1]["answered"] > 0
 
 
+def test_hybrid_refines_within_budget(world):
+    b, doc, ev = world
+    cb = CountingBackend(b)
+    prop = D3ItemProposer(
+        cb, default_space(), ev, ScriptedClient(_scripted),
+        domain_labels=LABELS, budget=64, min_share=0.05, refine=True,
+    )
+    inv = RouterBenchInventory(b).snapshot(INTENT)
+    cands = prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
+    assert cands
+    assert all(real_schema_errors(c.document) == [] for c in cands)
+    assert cb.count <= 64 + 12  # engines may finish a generation past the cap
+    assert any("refined" in c.change_summary or "d3 items" in c.change_summary for c in cands)
+
+
+def test_null_client_runs_bo_and_evolution_from_the_parent(world):
+    from recipe_lab.rsi.d3 import NullClient
+
+    b, doc, ev = world
+    cb = CountingBackend(b)
+    prop = D3ItemProposer(cb, default_space(), ev, NullClient(), domain_labels=LABELS,
+                          budget=48, refine=True, min_share=0.05)
+    inv = RouterBenchInventory(b).snapshot(INTENT)
+    prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
+    assert cb.count > 0
+
+
 def test_d3_failure_is_not_fatal(world):
     from recipe_lab.rsi.d3 import D3Error
 
