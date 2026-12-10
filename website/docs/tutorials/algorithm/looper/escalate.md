@@ -69,8 +69,7 @@ recipes:
             accept:
               confidence:
                 method: hybrid
-                gte: 0.72
-                hybrid_weights: {logprob_weight: 0.65, margin_weight: 0.35}
+                gte: 0.72 # placeholder: choose it from your own scores, see below
 ```
 
 `order` sets the escalation order: `size` tries the smallest
@@ -96,12 +95,25 @@ response, so the backend must return them:
 | --- | --- |
 | `avg_logprob` (default) | Average token log probability, mapped from `[-3, 0]` to `[0, 1]` |
 | `margin` | Average margin between the top two token log probabilities, mapped to `[0, 1]` |
-| `hybrid` | `logprob_weight × avg_logprob + margin_weight × margin`; the two weights must sum to `1` |
+| `hybrid` | `logprob_weight × avg_logprob + margin_weight × margin`, with weights from `hybrid_weights`; both default to `0.5`, and the two weights must sum to `1` |
 | `self_verify` | The same model grades its own answer in one extra call |
 
 `gte` is required and lies in `[0, 1]`. `token_filter: tool_call_args`
 scores only the generated tool-call arguments instead of every token;
 `all` (the default) scores every token.
+
+:::warning Confidence ranks answers; it is not a probability
+A higher score means the model was more certain while writing the answer,
+but the value is not calibrated: `gte: 0.72` does not mean "72% likely to be
+correct". Averaged over a whole answer, most tokens are near certain, so
+scores cluster near `1`, and where they fall differs by model, workload and
+answer length. In the measurement reported in
+[#8425](https://github.com/vllm-project/semantic-router/issues/8425)
+(Qwen3-0.6B and Qwen3-1.7B on vLLM, 250 GSM8K and MBPP answers each), no
+`avg_logprob` or `hybrid` score fell below 0.8, so `gte: 0.72` never
+escalated, although the smaller model failed about half of the tasks. Choose
+`gte` from your own scores, as described in [Choose `gte`](#choose-gte).
+:::
 
 `systemone: {gte, deployment, timeout_ms}` asks the decision model, or the
 named System One deployment, its `answer_check` preset question about the
@@ -141,6 +153,35 @@ URLs, credentials, and raw errors are never included in this structure.
 Every escalation sends the request to another candidate model. Make sure every
 candidate is allowed by the route's data policy, and bound latency and cost for
 the worst-case chain.
+
+#### Choose `gte`
+
+Each attempt record in `route_diagnostics.looper.attempts` carries the judged
+answer's `score`, the `threshold` it was compared with and whether it was
+`accepted`; `ordinal: 1` is the first candidate. To pick a confidence threshold
+from the traffic it will judge:
+
+1. Serve a representative sample of requests with `gte: 0`. Every first answer
+   is accepted, so nothing escalates, and Replay records the first candidate's
+   scores.
+2. Read those scores from the management API (`limit` is capped at 100; page
+   with `offset`):
+
+   ```bash
+   curl -sS 'http://localhost:8080/api/v1/observability/replays?decision=verified-answers&limit=100' \
+     -H "Authorization: Bearer ${VSR_MGMT_TOKEN}" |
+     jq '[.data[].route_diagnostics.looper.attempts[]? | select(.ordinal == 1) | .score] | sort'
+   ```
+
+3. Set `gte` to the percentile of those scores that matches the share of
+   requests you are willing to escalate: the 20th percentile escalates about
+   20% of similar traffic.
+4. Check answer quality on graded samples before and after. A low score marks
+   answers that are more often wrong, but it does not say which of them the
+   next candidate answers correctly.
+
+Derive `gte` again when the first candidate, its prompts, the confidence
+method or `token_filter` change.
 
 ### On System One
 
