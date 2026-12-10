@@ -125,7 +125,7 @@ the locked chart dependencies.
 | dashboard.resources.limits | object | `{"cpu":"500m","memory":"512Mi"}` |  |
 | dashboard.resources.requests | object | `{"cpu":"100m","memory":"128Mi"}` |  |
 | dashboard.service.port | int | `8700` | Dashboard service port |
-| dashboard.service.targetPort | int | `8700` | Dashboard target port |
+| dashboard.service.targetPort | int | `8700` | Port the Dashboard container listens on, always passed to the image as DASHBOARD_PORT (a DASHBOARD_PORT in extraEnv is ignored) |
 | dashboard.service.type | string | `"ClusterIP"` | Dashboard service type |
 | data.persistence.accessMode | string | `"ReadWriteOnce"` | Access mode. Several Router replicas share the data directory only through ReadWriteMany. |
 | data.persistence.annotations | object | `{}` | Annotations for the PVC |
@@ -297,7 +297,7 @@ the locked chart dependencies.
 | service.api.targetPort | int | `8080` | HTTP API target port |
 | service.grpc.port | int | `50051` | gRPC port number (extproc mode only) |
 | service.grpc.protocol | string | `"TCP"` | gRPC protocol |
-| service.grpc.targetPort | int | `50051` | gRPC target port |
+| service.grpc.targetPort | int | `50051` | gRPC target port. In extproc mode the chart passes it to the Router as `-port`, so the Router listens where the Services and probes send traffic. |
 | service.metrics.enabled | bool | `true` | Enable metrics service |
 | service.metrics.port | int | `9190` | Metrics port number |
 | service.metrics.protocol | string | `"TCP"` | Metrics protocol |
@@ -442,15 +442,18 @@ management configuration before Helm removes its credential.
   listener when all use TLS. The Dashboard sends Playground requests to that
   listener with its configured scheme. A listener port that the Router
   API, metrics or ext_proc port (50051) already use fails the render.
-* **`extproc`.** The Router serves Envoy's ext_proc gRPC on
+* **`extproc`.** The Router serves Envoy's ext_proc gRPC behind
   `service.grpc.port` (50051) for a gateway you run: Envoy Gateway, Envoy AI
   Gateway, Istio, KServe or llm-d. The Service and the headless Service expose
-  that port, and `config.listeners` is unused. This is what every release
+  that port, the Router listens on `service.grpc.targetPort`, and
+  `config.listeners` is unused. This is what every release
   before standalone mode deployed.
 
 The chart passes the mode to the Router (`-gateway=standalone` or
 `-gateway=extproc`); `vllm-sr serve --target kubernetes --gateway ...` writes
-the same value.
+the same value. In extproc mode the chart also passes
+`-port=<service.grpc.targetPort>`, so `args` that set a different `-port` fail
+the render: set `service.grpc.targetPort` instead.
 
 The primary Service rejects duplicate port and protocol pairs, including an
 overlap between `service.api.port` and a standalone listener or the ext_proc

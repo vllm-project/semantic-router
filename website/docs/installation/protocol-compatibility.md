@@ -99,13 +99,13 @@ verifies both the server certificate chain and its DNS hostname:
 
 ### Response fields the Router does not model
 
-Providers and gateways add fields of their own to replies: a gateway's cost or
-trace ID, provider metadata, or a field a provider ships before the Router
-models it. Any backend can send them, and no setting is needed. These two
-backends, one serving the Anthropic Messages format through a gateway and one
-serving Chat Completions through a relay, need nothing beyond their addresses,
-even when every reply carries a field such as `"total_cost": 3e-05` inside
-`usage`:
+Providers and gateways add fields of their own to replies: a gateway's trace
+ID or credits, provider metadata, or a field a provider ships before the
+Router models it. Any backend can send them, and no setting is needed. These
+two backends, one serving the Anthropic Messages format through a gateway and
+one serving Chat Completions through a relay, need nothing beyond their
+addresses, even when every reply carries a field such as `"credits_used": 7`
+inside `usage`:
 
 ```yaml
 providers:
@@ -150,6 +150,33 @@ providers:
 This applies to the first attempt and to native fallback, and to buffered,
 streamed, and gzip-compressed replies.
 
+### A gateway's charge for a call
+
+A gateway that bills per call can report its charge in the reply's usage as
+`total_cost`, such as `"total_cost": 3e-05`, on Chat Completions, Responses
+and Messages: in a buffered reply, and in a stream's usage, Chat's final usage
+chunk, Responses' `response.completed`, or Messages' `message_start` and
+`message_delta`, where the last one stands. The Router reads it as the call's
+billed cost:
+
+- `x-vsr-cost` reports it in place of the usage at the model's pricing, and
+  `x-vsr-cost-source` says `billed`. Without a charge the usage is priced as
+  before, cache reads and writes at their own rates, and the source is
+  `priced`. A stream sends its headers before its usage exists, so it carries
+  neither header.
+- Router Replay records it as the call's `actual_cost`, with
+  `cost_accounting.cost_source: billed`. Spend budgets, session telemetry, and
+  the `llm_usage` log event count the same figure.
+- It is read in the model's `pricing.currency`, USD when the model has no
+  pricing.
+- A client of any format receives it as `total_cost` in its own usage
+  object, so a client that reads a stream's usage finds the charge beside the
+  tokens.
+- A negative charge is ignored. A Looper answer, whose usage spans several
+  calls, takes no billed cost. A response cache hit made no call, so the
+  Router counts no cost for it, although the stored reply's usage still shows
+  the original call's tokens and charge.
+
 The backend-ref setting `compat_gateway`, also spelled
 `openai_compat_gateway`, no longer exists. A configuration that still sets
 it:
@@ -193,7 +220,10 @@ supports the requested capability.
 
 The Router checks required semantics before encoding a backend request. A
 feature that the selected backend format cannot represent fails explicitly
-instead of being silently dropped.
+instead of being silently dropped. An optional sampling control is the
+exception: it is left out for that backend and reported as `dropped`, so a
+model is never passed over for one (see
+[Optional sampling controls](#optional-sampling-controls)).
 
 | Semantic feature | Chat Completions | Responses | Messages |
 | --- | --- | --- | --- |
@@ -212,10 +242,11 @@ instead of being silently dropped.
 | Prompt-cache directives | Supported | Not supported | Supported |
 | Prompt cache key (`prompt_cache_key`) | Supported | Supported | Not forwarded; reported as `dropped` |
 | Reasoning token budget | Supported extension | Not supported | Supported |
-| Seed and frequency or presence penalties | Supported | Not supported | Not supported |
-| `top_k` sampling | Supported extension | Not supported | Supported for nonnegative values |
-| `min_p`, repetition penalty, and cache salt | Supported extensions | Not supported | Not supported |
-| Token logit bias (`logit_bias`) | Supported | Not supported | Not supported |
+| Seed and frequency or presence penalties | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
+| `top_k` sampling | Supported extension | Not forwarded; reported as `dropped` | Supported for nonnegative values; `-1` (no limit, the Messages default) is not forwarded and is reported as `dropped` |
+| `min_p` and repetition penalty | Supported extensions | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
+| Cache salt | Supported extension | Not supported | Not supported |
+| Token logit bias (`logit_bias`) | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | Stop sequences | Supported | Not supported | Supported |
 | Native response or conversation state fields | Not supported | Supported | Not supported |
 | Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full |
@@ -503,6 +534,25 @@ as ordinary `tool_use` blocks:
 The request field `container`, which picks up a code execution container
 again, stays unsupported, so each request starts in a new one.
 
+### Optional sampling controls
+
+`seed`, `top_k`, `frequency_penalty`, `presence_penalty`,
+`repetition_penalty`, `min_p` and `logit_bias` shape only how a model
+samples its answer. A model is never passed over for one, so a route pinned
+to a Messages model still answers from it when a client sends `seed`:
+
+- **Left out for that model.** Toward a backend whose API cannot carry a
+  control (the table above), as the decision's choice or as a fallback
+  candidate, the request goes without it.
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for each
+  field left out, for example
+  `protocol;action=dropped;reason="Anthropic Messages has no seed control";field="seed"`.
+- **Other models are unaffected.** A model whose API carries the control
+  still receives it, and the client's request keeps it.
+
+Stop sequences, structured output, `n`, `cache_salt`, tools, inputs such as
+images, and the context window still decide which models can serve a request.
+
 ### Sampling controls a backend rejects
 
 Some backends reject a sampling control their wire format defines. A vLLM
@@ -525,12 +575,16 @@ providers:
 - **Left out for that model.** A request sent to the model, as the decision's
   choice or as a fallback candidate, reaches it without the listed fields.
 - **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for each field
-  left out, `min_p` or `logit_bias`.
+  left out, with the reason `the selected model does not support min_p`.
 - **Other models are unaffected.** Another model of the same decision still
   receives the fields.
 
-The list accepts `sampling_min_p`, `sampling_logit_bias` and `developer_role`
-([below](#developer-messages-a-backend-drops)); any other name fails at load. The gateway spreads a model's requests across its
+The list accepts the optional sampling controls, `sampling_seed`,
+`sampling_top_k`, `sampling_penalties` (both penalties),
+`repetition_penalty`, `sampling_min_p` and `sampling_logit_bias`, and
+`developer_role` ([below](#developer-messages-a-backend-drops)); any other
+name fails at load. A Chat Completions gateway in front of a model that
+rejects `seed`, for example, lists `sampling_seed`. The gateway spreads a model's requests across its
 `backend_refs`, so list a control when any of them rejects it. To remove a
 control for every model a decision routes to, list it in the decision's
 [`request_params`](../tutorials/plugin/request-params) `blocked_params`
@@ -715,6 +769,19 @@ provider's default reasoning behavior applies after the budget is removed.
 This also applies when an Anthropic Messages request is routed to a non-vLLM
 Chat provider.
 
+### Chat reasoning display
+
+A Chat client can ask to see a model's reasoning with `reasoning_display`,
+Anthropic's thinking display: `summarized` or `omitted`. It is a preference,
+not a requirement:
+
+- A Messages backend gets it as `thinking.display`, with adaptive thinking when
+  the request sets no budget, so a Claude model returns its thinking, which a
+  Chat client reads as `reasoning_content`.
+- A Chat or Responses backend has no display control and gets the request
+  without it, so the decision's candidates stay as they are, as they do for an
+  Anthropic Messages client's `thinking.display`.
+
 ### Responses state, custom tools and verbosity
 
 - **Stored state.** A Responses client can still use `previous_response_id`
@@ -737,6 +804,20 @@ Chat provider.
   policy. Strict routing does not change object access.
   An access denial returns `401`. Missing or expired history returns `404`,
   and an unavailable store returns a server error.
+- **Stored Responses and authenticated users.** A response stored by a
+  request with an authenticated user (the trusted user id header,
+  `global.services.authz.identity.user_id_header`, `x-authz-user-id` by
+  default) belongs to that user. Only the same user can continue it with
+  `previous_response_id`, retrieve it, list its input items or delete it.
+  Every record of a continuation is checked. Another user, and a request
+  without an authenticated user, get the answer for an unknown id
+  (`previous_response_not_found`, or `404` on the object paths), so a
+  response id reveals nothing about another user's responses. The record
+  keeps a digest of the user, not the user id. The user is read only from the
+  trusted header, never from the request body, and a standalone listener
+  keeps that header only with `listeners[].identity.trust_headers`. A response
+  stored without an authenticated user, or by an older Router, follows the
+  entrypoint rules above.
 - **Upgrades and rollback.** The Router keeps the origin in the existing
   stored JSON record. Records from older versions have no origin and are
   accessible only while every entrypoint is public. Older binaries ignore
@@ -970,7 +1051,11 @@ tools or error translation.
   [One gateway for Claude Code and Codex](agent-harness#one-gateway-for-claude-code-and-codex).
 - The response keeps the client protocol's JSON or SSE shape. Provider
   transport errors and incomplete streams are translated separately from
-  successful model responses.
+  successful model responses. A provider error body that is not a readable
+  error, such as an empty one, reaches the client with the provider's HTTP
+  status and a message that names the status and what came back; the body's
+  text is not repeated, since a provider may echo the prompt there, and Router
+  Replay keeps it when response capture is on.
 - For Anthropic-compatible providers, an absent nullable `stop_sequence` is
   interpreted as null with a bounded compatibility diagnostic. This applies to
   buffered Messages, `message_start.message`, and `message_delta.delta`.

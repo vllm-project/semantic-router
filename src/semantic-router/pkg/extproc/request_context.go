@@ -77,6 +77,10 @@ type RequestContext struct {
 	// protocolDiagnosticsReported counts the ProtocolDiagnostics an
 	// x-vsr-warnings header already carried, which metrics counted.
 	protocolDiagnosticsReported int
+	// protectionReleaseWarnings are refused protection releases. They ride in
+	// x-vsr-warnings after ProtocolDiagnostics but are not translation losses,
+	// so llm_translation_lossy_total does not count them.
+	protectionReleaseWarnings llmprotocol.Diagnostics
 
 	// ConfigVersion is the version of the configuration snapshot that serves
 	// the request; 0 when the router serves without the lifecycle.
@@ -122,6 +126,12 @@ type RequestContext struct {
 	RequestCost                  float64
 	RequestCostCurrency          string
 	RequestCostPriced            bool
+	// RequestCostSource is where RequestCost came from: billed or priced.
+	RequestCostSource string
+	// reasoningTokens are the output tokens the response's usage says went
+	// to reasoning, which x-vsr-reasoning-tokens reports on a buffered
+	// response.
+	reasoningTokens int
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -326,6 +336,9 @@ type RequestContext struct {
 	// whose window check is logged and counted.
 	contextTokenizers map[string]modelTokenizer
 	contextVerdicts   map[string]struct{}
+	// contextPreview marks a Preview request, whose window checks decide as
+	// live routing's do but log and count nothing.
+	contextPreview bool
 	// contextAdmission counts a request whose bytes could exceed a window it
 	// can reach, beside its signals (context_window_parallel.go).
 	contextAdmission *contextAdmission
@@ -335,6 +348,21 @@ type RequestContext struct {
 
 	// Selection stages ownership; only a validated provider continuation commits it.
 	pendingSessionDecision *sessiontelemetry.SessionDecisionParams
+	// toolTurnHold is the decision and model a tool-loop continuation reuses
+	// instead of evaluating signals (hold_decision_on_tool_turns).
+	toolTurnHold *toolTurnHold
+	// retentionMoves are where the retention.move decisions the request can
+	// take route it, by decision name.
+	retentionMoves map[string]retentionMove
+	// ladderMove is what the request did along its decision's ladder (a
+	// headers.LadderMove* value); empty for a request no ladder move or hold
+	// routed.
+	ladderMove string
+	// refusedBeforeRouting marks a request refused for a reason that does not
+	// depend on its route, such as outgrowing the context window of every
+	// model it can reach: its reply opens no routed replay record, whether or
+	// not its decision finished first.
+	refusedBeforeRouting bool
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool
@@ -342,6 +370,11 @@ type RequestContext struct {
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
 	dispatchReasoningEffort string
+	// clientReasoningEffort is the effort the client's own request set, read
+	// before the Router changed it; "" when it set none. keptClientEffort
+	// records that the request went with it instead of its decision's.
+	clientReasoningEffort string
+	keptClientEffort      bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams

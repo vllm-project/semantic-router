@@ -74,6 +74,9 @@ func writeEntrypoints(sb *strings.Builder, entrypoints []config.EntrypointMappin
 		if entrypoint.AllowLossyTranslation != nil {
 			fmt.Fprintf(sb, "  allow_lossy_translation: %s\n", formatStringArray(*entrypoint.AllowLossyTranslation))
 		}
+		if entrypoint.ReasoningEffortPolicy != "" {
+			fmt.Fprintf(sb, "  reasoning_effort_policy: %q\n", entrypoint.ReasoningEffortPolicy)
+		}
 		if entrypoint.Default {
 			sb.WriteString("  default: true\n")
 		}
@@ -146,6 +149,7 @@ func appendConfigScopesToAST(prog *Program, cfg *config.RouterConfig) {
 			MemoryModel: entrypoint.MemoryModel,
 
 			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	for i := range cfg.Recipes {

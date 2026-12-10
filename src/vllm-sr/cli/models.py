@@ -678,7 +678,7 @@ class InputModalityRule(BaseModel):
 
     name: str
     description: Optional[str] = None
-    modality: Literal["text", "image", "audio", "video"]
+    modality: Literal["text", "image", "audio", "video", "file"]
 
     @model_validator(mode="after")
     def validate_canonical_names(self):
@@ -1727,6 +1727,9 @@ class RouterLearningIdentityConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     headers: Optional[RouterLearningIdentityHeadersConfig] = None
+    # trust (default) or ignore the session, thread and turn ids a request
+    # carries in its body and in Codex's turn metadata header.
+    body: Optional[Literal["trust", "ignore"]] = None
 
 
 class RouterLearningProtectionTuningConfig(BaseModel):
@@ -1760,6 +1763,9 @@ class RouterLearningProtectionConfig(BaseModel):
     identity: Optional[RouterLearningIdentityConfig] = None
     tuning: Optional[RouterLearningProtectionTuningConfig] = None
     release: Optional[RouterLearningProtectionReleaseConfig] = None
+    # A tool-loop continuation reuses its instruction's decision and model
+    # without evaluating signals.
+    hold_decision_on_tool_turns: Optional[StrictBool] = None
 
 
 class RouterLearningRedisStateStoreConfig(BaseModel):
@@ -1893,7 +1899,8 @@ class DecisionRetention(BaseModel):
 
     Mirrors the Go-side `config.DecisionRetention`: drop suppresses response
     cache, memory and Responses-object writes; ttl_turns bounds cache entries;
-    keep_current_model and prefer_prefix_retention are retention hints.
+    keep_current_model and move route from the model protection holds;
+    prefer_prefix_retention is a retention hint.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1902,12 +1909,20 @@ class DecisionRetention(BaseModel):
     ttl_turns: Optional[int] = Field(default=None, ge=0)
     keep_current_model: Optional[StrictBool] = None
     prefer_prefix_retention: Optional[StrictBool] = None
+    # Routes from the step protection holds along the decision's modelRefs
+    # rungs: a step up or down, the held step, or the next model.
+    move: Optional[Literal["up", "down", "keep", "next_model"]] = None
 
     @model_validator(mode="after")
     def reject_drop_with_ttl(self):
         if self.drop and self.ttl_turns:
             raise ValueError(
                 f"retention: drop=true conflicts with ttl_turns={self.ttl_turns}"
+            )
+        if self.move and self.keep_current_model:
+            raise ValueError(
+                "retention: keep_current_model and move both route from the model "
+                "protection holds; use move: keep"
             )
         return self
 
@@ -2856,9 +2871,10 @@ class Model(ModelFacts):
     external_model_ids: Optional[Dict[str, str]] = None
     unsupported_capabilities: Optional[List[str]] = Field(
         default=None,
-        description="Request capabilities the model's backends reject, "
-        "sampling_min_p or sampling_logit_bias; the Router sends this model "
-        "requests without those fields.",
+        description="Request capabilities the model's backends reject: optional "
+        "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
+        "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
+        "Router leaves out of this model's requests, or developer_role.",
     )
     tokenizer: Optional[str] = Field(
         default=None,

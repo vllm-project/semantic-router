@@ -46,7 +46,8 @@ interface EditorOutlineProps {
   onOverview: () => void
   onGlobal: () => void
   onSelect: (entity: EditorEntity) => void
-  onAdd: (kind: EntityKind) => void
+  /** Unset in a read-only viewer, which offers no Add. */
+  onAdd?: (kind: EntityKind) => void
 }
 
 function OutlineButton({
@@ -145,7 +146,7 @@ function OutlineGroup({
   activeKey: string | null
   onToggle: () => void
   onSelect: (entity: EditorEntity) => void
-  onAdd: (kind: EntityKind) => void
+  onAdd?: (kind: EntityKind) => void
 }) {
   const regionId = React.useId()
   const meta = groupMeta[group]
@@ -180,7 +181,7 @@ function OutlineGroup({
             {total}
           </span>
         </button>
-        <AddButton group={group} onAdd={onAdd} />
+        {onAdd ? <AddButton group={group} onAdd={onAdd} /> : null}
       </div>
       {open ? (
         <motion.ul

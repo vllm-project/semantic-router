@@ -1,18 +1,20 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import type { ConfigData } from './configPageSupport'
 import {
   applyRoutingScopeProjection,
+  hasRoutingProfileContent,
   listRoutingScopes,
   projectConfigForRoutingScope,
-  resolveRoutingScope,
   type RoutingScopedConfigLike,
 } from '../utils/routingScopes'
+import { lastExistingRecipe, readRecentRecipes, rememberRecipe } from '../utils/recentRecipes'
 
 /**
  * The routing profile (recipe) a manager page edits. Pages that keep the
- * choice in the URL pass it in; others keep it locally.
+ * choice in the URL pass it in; others keep it locally. Without a choice the
+ * page opens on the recipe chosen last in this browser, when it still exists.
  */
 export function useRoutingScopeManager(
   config: ConfigData | null,
@@ -23,9 +25,27 @@ export function useRoutingScopeManager(
     [config],
   )
   const [localChoice, setSelectedScopeId] = useState('')
+  const [recentScopeIds, setRecentScopeIds] = useState(readRecentRecipes)
   const choice = controlledChoice ?? localChoice
-  const selectedScopeId =
-    resolveRoutingScope(config as ConfigData & RoutingScopedConfigLike, choice)?.id ?? ''
+  const selectedScopeId = useMemo(() => {
+    const exists = (id: string) => routingScopes.some((scope) => scope.id === id)
+    const wanted = choice || lastExistingRecipe(recentScopeIds, exists)
+    return (
+      (exists(wanted) ? wanted : undefined) ??
+      routingScopes.find((scope) => hasRoutingProfileContent(scope.routing))?.id ??
+      routingScopes[0]?.id ??
+      ''
+    )
+  }, [choice, recentScopeIds, routingScopes])
+
+  // Remember explicit choices only, so visiting a page does not reorder the list.
+  useEffect(() => {
+    if (choice && choice === selectedScopeId) {
+      setRecentScopeIds((current) =>
+        current[0] === choice ? current : rememberRecipe(choice, current),
+      )
+    }
+  }, [choice, selectedScopeId])
 
   const scopedConfig = useMemo(
     () =>
@@ -54,6 +74,7 @@ export function useRoutingScopeManager(
 
   return {
     applyScopedConfig,
+    recentScopeIds,
     routingScopes,
     scopedConfig,
     selectedScope: routingScopes.find((scope) => scope.id === selectedScopeId),
