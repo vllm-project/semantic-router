@@ -36,7 +36,8 @@ func ReadPersistedRouterConfig(configPath string) (*routerconfig.RouterConfig, e
 	if err != nil {
 		return nil, err
 	}
-	return routerconfig.ParseYAMLBytes(data)
+	readable, _ := readableRouterConfig(data)
+	return routerconfig.ParseYAMLBytes(readable)
 }
 
 // ReadToolSelection reads the tools catalog the saved Router config selects.

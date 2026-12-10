@@ -30,9 +30,12 @@ type responseUsageMetrics struct {
 	totalTokensReported        bool
 	// billedCost is the provider's own charge for the call, nil when its
 	// usage reported none.
-	billedCost    *float64
-	invalid       bool
-	invalidReason string
+	billedCost *float64
+	// reasoningTokens are the output tokens the usage says went to
+	// reasoning, 0 when it reports none.
+	reasoningTokens int
+	invalid         bool
+	invalidReason   string
 }
 
 func responseUsageTotal(usage responseUsageMetrics) int {
@@ -267,6 +270,7 @@ func (r *OpenAIRouter) recordResponseCost(
 ) routerreplay.UsageCost {
 	totalTokens := responseUsageTotal(usage)
 	replayUsage := r.buildReplayUsageCost(ctx, usage)
+	ctx.reasoningTokens = usage.reasoningTokens
 	eventFields := map[string]interface{}{
 		"request_id":            ctx.RequestID,
 		"model":                 ctx.RequestModel,
@@ -274,6 +278,7 @@ func (r *OpenAIRouter) recordResponseCost(
 		"cached_prompt_tokens":  usage.cachedPromptTokens,
 		"cache_write_tokens":    usage.cacheWriteTokens,
 		"completion_tokens":     usage.completionTokens,
+		"reasoning_tokens":      usage.reasoningTokens,
 		"total_tokens":          totalTokens,
 		"completion_latency_ms": completionLatency.Milliseconds(),
 	}

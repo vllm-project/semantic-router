@@ -158,6 +158,24 @@ describe('csrf header', () => {
     expect(dispatchEvent.mock.calls[0][0]).toMatchObject({ type: UNAUTHORIZED_EVENT })
   })
 
+  it('shares concurrent config reads and still reports an expired session', async () => {
+    install('')
+    originalFetch.mockResolvedValueOnce(new Response('session expired', { status: 401 }))
+
+    const responses = await Promise.all([
+      window.fetch('/api/router/config/all'),
+      window.fetch('/api/router/config/all'),
+    ])
+
+    expect(originalFetch).toHaveBeenCalledTimes(1)
+    expect(responses.map((response) => response.status)).toEqual([401, 401])
+    expect(await Promise.all(responses.map((response) => response.text()))).toEqual([
+      'session expired',
+      'session expired',
+    ])
+    expect(dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: UNAUTHORIZED_EVENT }))
+  })
+
   it('ignores a 401 from an unprotected path', async () => {
     install('vsr_csrf=csrf-token-value', 401)
 

@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -123,11 +124,11 @@ func (r *OpenAIRouter) failedAttemptError(ctx *RequestContext, attempt *failedAt
 	}
 	engine, err := r.protocolEngine(ctx)
 	if err != nil {
-		return upstreamTransportFallback(attempt.status, err)
+		return upstreamTransportFallback(attempt.status, redactCallerCredential(ctx, attempt.body), err)
 	}
 	decoded, _, err := engine.DecodeTransportError(attempt.format, attempt.body)
 	if err != nil || decoded.Error == nil {
-		return upstreamTransportFallback(attempt.status, err)
+		return upstreamTransportFallback(attempt.status, redactCallerCredential(ctx, attempt.body), err)
 	}
 	_ = normalizeUpstreamClientError(ctx, attempt.status)(&decoded)
 	return decoded.Error
@@ -164,13 +165,39 @@ func (r *OpenAIRouter) noteLengthRefusal(
 	})
 }
 
+// noteEscalationFailure marks a failed answer to a request that moved up its
+// ladder, which falls back to the rest of its target rung whatever statuses
+// the policy lists: a server error, or an error reply with an empty body, as
+// a gateway's top model may give. Refusals of the caller's own credential or
+// rate stay where the policy puts them. A reply counts as empty only when
+// bodyRead: its body was read, or its headers ended the stream. At the
+// response-header phase a body that is still to come is not an empty one.
+func noteEscalationFailure(ctx *RequestContext, attempt *fallback.AttemptOutcome, body []byte, bodyRead bool) {
+	if !ctx.escalates() || attempt.StatusCode < http.StatusBadRequest {
+		return
+	}
+	switch attempt.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+		return
+	}
+	if attempt.StatusCode >= http.StatusInternalServerError || (bodyRead && len(bytes.TrimSpace(body)) == 0) {
+		attempt.EscalationFailure = true
+	}
+}
+
+// refusedForLength reads a refusal for length from the error body, or, when
+// the body was cut short at the excerpt bound, from the members of its error
+// object ahead of the cut.
 func (r *OpenAIRouter) refusedForLength(format llmprotocol.WireFormat, status int, body []byte) bool {
 	engine, err := r.protocolEngine(nil)
 	if err != nil {
 		return false
 	}
 	decoded, _, err := engine.DecodeTransportError(format, body)
-	return err == nil && upstreamContextLengthError(status, decoded.Error)
+	if err != nil {
+		return upstreamContextLengthError(status, errorExcerptFields(body))
+	}
+	return upstreamContextLengthError(status, decoded.Error)
 }
 
 // attemptWindowModel is the configured model of the attempt in flight, whose

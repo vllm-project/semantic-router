@@ -31,24 +31,62 @@ type decisionModelDeployment struct {
 	Presets           []string `json:"presets,omitempty"`
 	MaxInputTokens    int      `json:"max_input_tokens,omitempty"`
 	MaxScanTokens     int      `json:"max_scan_tokens,omitempty"`
+	// External marks a deployment an external decision API serves, which the
+	// active config's model catalog declares and the Dashboard calls itself.
+	External      bool   `json:"external,omitempty"`
+	Endpoint      string `json:"endpoint,omitempty"`
+	Auth          string `json:"auth,omitempty"`
+	Schema        string `json:"schema,omitempty"`
+	CallTimeoutMS int    `json:"call_timeout_ms,omitempty"`
+	// Forwarded marks an external API the Dashboard reaches through its
+	// local decision forward.
+	Forwarded bool `json:"forwarded,omitempty"`
 }
+
+// DecisionModelTestRequest is one diagnostic test of a decision deployment.
+type DecisionModelTestRequest struct {
+	Deployment string          `json:"deployment"`
+	Request    json.RawMessage `json:"request"`
+	// Credential is a delegated credential for one test of an external
+	// decision API; it is never stored, logged or sent to the Router.
+	Credential string `json:"credential,omitempty"`
+}
+
+// DecisionModelCapabilities and DecisionObservations name the answers of the
+// capabilities and observations routes for the API contract.
+type (
+	DecisionModelCapabilities = decisionModelCapabilities
+	DecisionObservations      = decisionObservations
+)
 
 type decisionModelCapabilities struct {
 	ServingMode string                    `json:"serving_mode"`
 	TimeoutMS   int                       `json:"timeout_ms"`
 	Deployments []decisionModelDeployment `json:"deployments"`
+	// UnknownFields names the fields of a newer Router's config this
+	// Dashboard does not know, which it read the deployments without.
+	UnknownFields []string `json:"unknown_fields,omitempty"`
 }
 
 type decisionModelTransport struct {
-	upstream string
-	provider routerauth.CredentialProvider
-	client   *http.Client
+	upstream   string
+	configPath string
+	forward    DecisionForward
+	provider   routerauth.CredentialProvider
+	client     *http.Client
 }
 
 // DecisionModelHandler only calls the configured frontend. A request names
 // a published deployment or served model ID, never a target URL or socket path.
 func DecisionModelHandler(upstream string, providers ...routerauth.CredentialProvider) http.HandlerFunc {
-	transport := decisionModelTransport{upstream: strings.TrimRight(upstream, "/"), client: &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return DecisionModelHandlerWithConfig(upstream, "", DecisionForward{}, providers...)
+}
+
+// DecisionModelHandlerWithConfig also offers the System One deployments the
+// config at configPath declares in its model catalog, which the Router's
+// runtime does not list.
+func DecisionModelHandlerWithConfig(upstream, configPath string, forward DecisionForward, providers ...routerauth.CredentialProvider) http.HandlerFunc {
+	transport := decisionModelTransport{upstream: strings.TrimRight(upstream, "/"), configPath: configPath, forward: forward, client: &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if len(providers) > 0 {
 		transport.provider = providers[0]
 	}
@@ -63,10 +101,7 @@ func (t decisionModelTransport) serveHTTP(w http.ResponseWriter, r *http.Request
 		decisionModelError(w, 405, "method_not_allowed", "Unsupported Decision Model operation")
 		return
 	}
-	var request struct {
-		Deployment string          `json:"deployment"`
-		Request    json.RawMessage `json:"request"`
-	}
+	var request DecisionModelTestRequest
 	if post {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, decisionModelRequestLimit))
 		decoder.DisallowUnknownFields()
@@ -76,7 +111,7 @@ func (t decisionModelTransport) serveHTTP(w http.ResponseWriter, r *http.Request
 			decisionModelError(w, 413, "request_too_large", "The request exceeds 2 MiB")
 			return
 		}
-		if err != nil || strings.TrimSpace(request.Deployment) == "" || len(request.Request) == 0 {
+		if err != nil || strings.TrimSpace(request.Deployment) == "" || !bytes.HasPrefix(bytes.TrimSpace(request.Request), []byte("{")) {
 			decisionModelError(w, 400, "invalid_request", "Provide a deployment and a native System One request")
 			return
 		}
@@ -119,7 +154,16 @@ func (t decisionModelTransport) serveHTTP(w http.ResponseWriter, r *http.Request
 		decisionModelError(w, 422, "unsupported_surface", "The selected model does not serve System One questions")
 		return
 	}
-	body, err := json.Marshal(request)
+	if selected.External {
+		executionCtx, executionCancel := context.WithTimeout(ctx, 30*time.Second)
+		defer executionCancel()
+		t.forwardCatalog(executionCtx, w, r, *selected, request.Request, request.Credential)
+		return
+	}
+	body, err := json.Marshal(struct {
+		Deployment string          `json:"deployment"`
+		Request    json.RawMessage `json:"request"`
+	}{request.Deployment, request.Request})
 	if err != nil {
 		decisionModelError(w, 400, "invalid_request", "Unable to encode request")
 		return
@@ -175,7 +219,32 @@ func (t decisionModelTransport) request(ctx context.Context, method, path string
 	return &decisionModelResponse{StatusCode: response.StatusCode, Header: response.Header}, data, nil
 }
 
+// capabilities lists the deployments the Router's runtime publishes, and the
+// external ones the config's model catalog declares, which stay listed while
+// the runtime's discovery fails.
 func (t decisionModelTransport) capabilities(ctx context.Context) (decisionModelCapabilities, error) {
+	listed, err := t.runtimeCapabilities(ctx)
+	catalog, _, _ := catalogSystemOnes.load(t.configPath)
+	if len(catalog) == 0 {
+		return listed, err
+	}
+	if err != nil {
+		listed = decisionModelCapabilities{ServingMode: servingModeRouter, TimeoutMS: 30000, Deployments: []decisionModelDeployment{}}
+	}
+	if t.forward.enabled() {
+		forwarded := make([]decisionModelDeployment, len(catalog))
+		for i, deployment := range catalog {
+			deployment.Forwarded = true
+			forwarded[i] = deployment
+		}
+		catalog = forwarded
+	}
+	listed.Deployments = mergeCatalogDeployments(listed.Deployments, catalog)
+	listed.UnknownFields = catalogSystemOnes.unknownFields()
+	return listed, nil
+}
+
+func (t decisionModelTransport) runtimeCapabilities(ctx context.Context) (decisionModelCapabilities, error) {
 	result := decisionModelCapabilities{ServingMode: servingModeRouter, TimeoutMS: 30000, Deployments: []decisionModelDeployment{}}
 	response, body, err := t.request(ctx, http.MethodGet, decisionModelDiagnosticPath, nil)
 	if err != nil {
@@ -184,6 +253,9 @@ func (t decisionModelTransport) capabilities(ctx context.Context) (decisionModel
 	if response.StatusCode == 200 {
 		if err = json.Unmarshal(body, &result); err != nil {
 			return result, err
+		}
+		if result.Deployments == nil {
+			result.Deployments = []decisionModelDeployment{}
 		}
 		return result, nil
 	}

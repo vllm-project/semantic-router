@@ -363,3 +363,17 @@ func TestLogsHandlerPrefersAMountedSpoolOverPods(t *testing.T) {
 		t.Fatal("pods were read while a spool is mounted")
 	}
 }
+
+// A pod log record longer than the limit is cut before redaction; whatever
+// the cut leaves of a sensitive field is still not shown.
+func TestPodLogsRedactARecordCutInsideRequestText(t *testing.T) {
+	t.Parallel()
+	record := `{"level":"info","msg":"routing","decision":"plan","query":"` + strings.Repeat("SYNTHETIC_PRIVATE_TEXT ", maxRuntimeLogLineBytes/16) + `"}`
+	streams := &podLogTestStreams{tails: map[string]string{"router-a": "2026-11-18T02:40:00Z " + record + "\n"}}
+	source, _ := newPodLogTestSource(nil, streams, podLogTestPod("router-a", "router", corev1.PodRunning, "router"))
+	payload := servePodLogs(t, "", source, "component=router&lines=5")
+	lines := podLogLines(payload)
+	if len(lines) != 1 || strings.Contains(lines[0], "SYNTHETIC_PRIVATE_TEXT") || !strings.Contains(lines[0], `"decision":"plan"`) {
+		t.Fatalf("the cut record was not redacted safely: %.300s", strings.Join(lines, "\n"))
+	}
+}

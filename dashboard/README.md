@@ -139,8 +139,13 @@ variables. Defaults are defined in
 | `DASHBOARD_CONFIG_DIR` | Directory for config versions and related state. |
 | `VLLM_SR_CONFIG_BASE_DIR` | Absolute shared asset root for relative tools database paths; defaults to the process working directory. The development launcher sets the repository root and the CLI sets `/app`. |
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
-| `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. |
+| `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. Without Prometheus, **Models › Decision models** reads the decision calls' latency from it when it answers; their volume, timeouts and answers come from Router Replay. |
+| `DASHBOARD_PACKAGED_DATA_DIR` | A directory holding `model-catalog.json` and `builtin-recipes.json`, which a build generates from the vllm-sr package, for an install that runs the Dashboard without that package: Model Hub and the built-in recipes read them when the package does not answer. Default: `data/` beside the binary's directory. |
+| `DASHBOARD_DECISION_FORWARD_URL` | A local forward for Playground tests of external decision APIs, for a Dashboard that reaches only the loopback: each test goes to this URL with the deployment's endpoint path and query. Unset, tests go to the endpoints themselves. |
+| `DASHBOARD_DECISION_FORWARD_TOKEN_FILE` | A file holding the forward's token, read at each test and sent in `DASHBOARD_DECISION_FORWARD_TOKEN_HEADER` (default `X-VSR-Forward-Token`). |
+| `DASHBOARD_DECISION_FORWARD_TOKEN_ENV` | The name of an environment variable holding the forward's token, read at each test, for a forward that shares a token the Dashboard already has. `DASHBOARD_DECISION_FORWARD_TOKEN_FILE` wins when both are set. |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
+| `TARGET_ROUTING_URL` | Where clients reach routing in a deployment without Envoy; **Status** checks routing access there, says which address it probed, and counts any HTTP answer below 500, a `401` included, as reachable. Unset, Status probes `TARGET_ENVOY_URL` when it is set, and otherwise the first listener the Router config declares: its address, or `127.0.0.1` for a listener on every interface, at its port, over HTTPS when it serves TLS. That last guess holds only when the Dashboard shares the Router's host; in Kubernetes, set `TARGET_ROUTING_URL` or `TARGET_ENVOY_URL` to the Router's Service. In the Dashboard container of a `vllm-sr serve` stack, Status checks `TARGET_ROUTING_URL` when it is set, Envoy's health when the stack runs Envoy, and otherwise `TARGET_ENVOY_URL`; it does not guess from the config's listener there. With no listener and no Envoy, routing access is listed as not configured, which counts toward no Degraded state. |
 | `TARGET_GRAFANA_URL` | Optional Grafana base URL. |
 | `TARGET_PROMETHEUS_URL` | Optional Prometheus base URL. |
 | `TARGET_JAEGER_URL` | Optional Jaeger base URL. |
@@ -149,7 +154,7 @@ Feature controls:
 
 | Variable | Purpose |
 | --- | --- |
-| `DASHBOARD_READONLY` | Hard-disable all config mutation: every state-changing request to a route that needs `config.write` (Router configuration, Recipes and their packages, setup imports, model discovery) answers `403 read_only`. Dashboard accounts stay manageable. |
+| `DASHBOARD_READONLY` | Hard-disable all config mutation: every state-changing request to a route that needs `config.write` (Router configuration, Recipes and their packages, setup imports, model discovery) answers `403 read_only`, and the config editor opens as a read-only viewer. Dashboard accounts stay manageable. |
 | `DASHBOARD_RUNTIME_CONFIG_WRITABLE` | Allow mutation of the mounted runtime config surface. |
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |
@@ -170,10 +175,24 @@ Deployment facts, which have no flags:
 | `VLLM_SR_PUBLIC_REQUIRES_KEY` | `true` when clients of `VLLM_SR_PUBLIC_BASE_URL` must send an API key; **Get started** then puts the key in its snippets. It also does so whenever the listener itself checks client keys. |
 | `VLLM_SR_K8S_CONFIGMAP_NAME`, `VLLM_SR_K8S_CONFIGMAP_NAMESPACE` | The ConfigMap that backs the mounted Router config. With both set, the Dashboard saves and reads the config through the Kubernetes API; see [Config on Kubernetes](#config-on-kubernetes). |
 | `VLLM_SR_K8S_CONFIGMAP_KEY` | The key that holds the config in that ConfigMap; default `config.yaml`. |
-| `VLLM_SR_LOG_SPOOL_DIR` | The bounded log spool `vllm-sr serve` mounts. **Logs** reads it when it is mounted. |
+| `VLLM_SR_LOG_SPOOL_DIR` | A directory holding `router.log`, `envoy.log` and `dashboard.log`, such as the bounded log spool `vllm-sr serve` mounts. **Logs** reads it when it is set, and shows no request text, credential or email address: those fields and values are redacted before a line leaves the Dashboard. |
 | `VLLM_SR_K8S_ROUTER_LOG_SELECTOR` | Label selector of the Router pods **Logs** reads when no spool is mounted and the Dashboard runs in Kubernetes; default `app=router`. |
 | `VLLM_SR_K8S_DASHBOARD_LOG_SELECTOR` | Label selector of the Dashboard pods; default `app=dashboard`. |
 | `VLLM_SR_K8S_ENVOY_LOG_SELECTOR` | Label selector of the Envoy pods; unset, Envoy logs are not read from Kubernetes. |
+
+### External decision APIs
+
+A decision deployment the model catalog serves with `provider: systemone` is
+an external decision API: the model runtime never runs it, so **Models ›
+Decision models** shows its endpoint and what its recent decision calls show
+(the share answered, timeouts, and latency when `TARGET_ROUTER_METRICS_URL`
+answers) instead of replicas or an engine. Its Monitoring reads the calls
+from Router Replay. The Playground lists it under External decision APIs and
+sends an admin's test from the Dashboard process to the API itself, so the
+Dashboard's host must reach the API, or a local forward set with
+`DASHBOARD_DECISION_FORWARD_URL` that passes the test on. For a deployment with `auth.credential:
+delegated`, the admin gives the credential for each test; it is sent once and
+never stored or logged.
 
 ### Config on Kubernetes
 
@@ -355,6 +374,78 @@ remove them, and open or close sign-up at runtime, which overrides
 
 The network of a sign-up is kept only as a keyed hash, so admins can see that
 accounts share a network without the address being stored.
+
+### Single sign-on (OpenID Connect)
+
+The Dashboard can sign people in through an OpenID Connect provider. It is off
+until both `DASHBOARD_OIDC_ISSUER` and `DASHBOARD_OIDC_CLIENT_ID` are set; then
+the sign-in page shows one **Sign in with _label_** button.
+
+How it works:
+
+- **The flow.** The button opens `/api/auth/oidc/start` under the base path.
+  That sends the browser to the provider with the authorization code flow and
+  PKCE (S256). The provider returns to `/api/auth/oidc/callback`.
+- **No server-side state.** State, nonce and the PKCE verifier travel in a
+  sealed, HttpOnly cookie scoped to the callback path, which lives 10 minutes.
+- **Verification.** The ID token is checked against the provider's discovery
+  document and signing keys; an unknown key ID fetches the keys again. The
+  checks are the signature (asymmetric algorithms only), `iss`, `aud` and
+  `azp`, `exp`, `iat` and `nbf` within the clock skew, the nonce,
+  `email_verified`, and the domain allowlist.
+- **Accounts.** The first sign-in creates the account, or links an existing
+  account with the same email. Every sign-in sets the role from the role claim,
+  so a demotion at the provider takes effect at the next sign-in. A turned-off
+  account stays turned off.
+- **After sign-in.** The person returns to the page they asked for. Only a path
+  inside the Dashboard is accepted; anything else lands on the home page.
+- **Audit.** Each outcome is audited as `auth.oidc.<outcome>`: `created`,
+  `linked`, `role_synced`, `state`, `denied`, `exchange`, `token`, `email`,
+  `domain`, `role`, `disabled`, `unavailable` or `error`. Tokens, codes,
+  secrets and email addresses are never logged or audited.
+
+With `DASHBOARD_PASSWORD_LOGIN=off`, the sign-in page has no password form and
+no sign-up. Every password endpoint answers 403 `password_login_disabled`: sign
+in, sign-up, first-admin registration and invitation acceptance. Password
+sign-in can be off only while OIDC is on, and `DASHBOARD_SIGNUP=open` needs it
+on.
+
+The settings come from the environment, from a YAML file named by
+`DASHBOARD_OIDC_CONFIG_FILE`, or both; a variable wins over the file. Each file
+key is the variable name without `DASHBOARD_OIDC_`, in lower case.
+
+| Variable (file key) | Purpose |
+| --- | --- |
+| `DASHBOARD_OIDC_ISSUER` (`issuer`) | The provider's issuer URL. It must be https, except a loopback host for development. |
+| `DASHBOARD_OIDC_CLIENT_ID` (`client_id`) | The client registered for the Dashboard. |
+| `DASHBOARD_OIDC_CLIENT_SECRET_FILE` (`client_secret_file`) | A file holding the client secret, sent with `client_secret_basic`. Without one, the client is public and relies on PKCE. |
+| `DASHBOARD_OIDC_SCOPES` (`scopes`) | Default `openid email profile`; `openid` is always added. |
+| `DASHBOARD_OIDC_REDIRECT_URL` (`redirect_url`) | The exact callback URL registered with the provider, such as `https://example.com/vllm-sr/api/auth/oidc/callback`. Unset, it is built from the request and the base path, using `X-Forwarded-Proto` and `X-Forwarded-Host` only from `DASHBOARD_TRUSTED_PROXIES`. Set it behind a proxy. |
+| `DASHBOARD_OIDC_LABEL` (`label`), `DASHBOARD_OIDC_LOGO_URL` (`logo_url`) | The button reads **Sign in with _label_**, with the logo when one is set. |
+| `DASHBOARD_OIDC_ROLE_CLAIM` (`role_claim`) | The claim whose value maps to a role. For a list, such as groups, the most privileged mapped role wins. |
+| `DASHBOARD_OIDC_ROLE_MAP` (`role_map`) | `value=role` pairs, such as `admin=admin,user=viewer`; roles are `admin`, `write`, `read` and `viewer`. |
+| `DASHBOARD_OIDC_DEFAULT_ROLE` (`default_role`) | The role when no mapping matches: default `viewer`, or `none` to refuse the sign-in. |
+| `DASHBOARD_OIDC_ALLOWED_DOMAINS` (`allowed_domains`) | Email domains allowed to sign in, subdomains included; empty allows any. |
+| `DASHBOARD_OIDC_CLOCK_SKEW` (`clock_skew`) | Tolerance for `exp`, `iat` and `nbf`; default `1m`, at most `10m`. |
+| `DASHBOARD_PASSWORD_LOGIN` (`password_login`) | `on` (default) or `off`. |
+| `DASHBOARD_SIGNUP` (`signup`) | Self-service password sign-up, as above. |
+
+For example, a Dashboard served under `/vllm-sr` that takes its roles from the
+provider and signs in with OIDC only:
+
+```yaml
+# DASHBOARD_OIDC_CONFIG_FILE
+issuer: https://idp.example.com/oidc
+client_id: vllm-sr-dashboard
+client_secret_file: /etc/vllm-sr/dashboard-oidc-secret
+redirect_url: https://idp.example.com/vllm-sr/api/auth/oidc/callback
+label: Example
+role_claim: example_role
+role_map: {admin: admin, user: viewer}
+default_role: none
+password_login: false
+signup: false
+```
 
 To keep local Docker or Podman sessions valid when recreating the stack:
 

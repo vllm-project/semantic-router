@@ -109,6 +109,12 @@ func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, 
 	if cfg.Identity.Headers.Agent != nil && strings.TrimSpace(*cfg.Identity.Headers.Agent) == "" {
 		return fmt.Errorf("global.router.learning.protection.identity.headers.agent cannot be empty")
 	}
+	switch cfg.Identity.Body {
+	case "", RouterLearningIdentityBodyTrust, RouterLearningIdentityBodyIgnore:
+	default:
+		return fmt.Errorf("global.router.learning.protection.identity.body must be %q or %q, got %q",
+			RouterLearningIdentityBodyTrust, RouterLearningIdentityBodyIgnore, cfg.Identity.Body)
+	}
 	if err := validateProtectionRelease(cfg, sessionHeaders, authzIdentityHeaders); err != nil {
 		return err
 	}

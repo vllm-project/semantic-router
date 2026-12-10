@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -44,7 +45,19 @@ func routingSessionStateKey(ctx *RequestContext) string {
 	if ctx.Routing.IsPassthrough() {
 		return ""
 	}
-	return sessiontelemetry.RoutingSessionKey(ctx.Routing.RecipeName(), ctx.SessionID)
+	return sessionKey(ctx, ctx.Routing.RecipeName(), ctx.SessionID)
+}
+
+// sessionKey is the routing session key of components, namespaced by the
+// request's authenticated user, so two users that send the same ids never
+// share session state. A request without one keeps the plain key.
+func sessionKey(ctx *RequestContext, recipe config.RecipeName, components ...string) string {
+	key := sessiontelemetry.RoutingSessionKey(recipe, components...)
+	namespace := cache.UserScopeNamespace(authHeaderUserID(ctx))
+	if key == "" || namespace == "" {
+		return key
+	}
+	return sessiontelemetry.RoutingSessionKey(recipe, append(append([]string(nil), components...), "principal", namespace)...)
 }
 
 func selectionSessionStateKey(selCtx *selection.SelectionContext) string {
