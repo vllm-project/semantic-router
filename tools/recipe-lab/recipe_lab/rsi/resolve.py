@@ -42,6 +42,11 @@ def resolve_goal(intent: IntentSpec, inventory: InventorySnapshot) -> ResolvedGo
         canary_soak_minutes=int(
             canary.get("soak_minutes", profile["canary_soak_minutes"])
         ),
+        min_quality=(
+            float(quality["min_quality"])
+            if quality.get("min_quality") is not None
+            else None
+        ),
     )
     goal.compute_digest()
     return goal

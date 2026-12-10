@@ -48,7 +48,10 @@ def check_graduation(
         reasons.append(
             f"shadow_days {state.shadow_days} < require_shadow_days {req.require_shadow_days}"
         )
-    if target == AutonomyMode.AUTO and state.canary_successes < req.require_canary_successes:
+    if (
+        target == AutonomyMode.AUTO
+        and state.canary_successes < req.require_canary_successes
+    ):
         reasons.append(
             "canary_successes "
             f"{state.canary_successes} < require_canary_successes {req.require_canary_successes}"

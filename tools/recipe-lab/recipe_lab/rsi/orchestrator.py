@@ -25,28 +25,48 @@ from recipe_lab.rsi.models import (
     IntentSpec,
     IterationResult,
     ResolvedGoal,
-    VerdictResult,
+    Version,
 )
 from recipe_lab.rsi.monitors import check_canary_monitors
-from recipe_lab.rsi.registry import collect_candidates, feasible_best
+from recipe_lab.rsi.registry import build_registry, collect_candidates, feasible_best
+from recipe_lab.rsi.validate import CandidateValidator
 from recipe_lab.rsi.resolve import resolve_goal
 from recipe_lab.rsi.store import FileLedger, FileVersionStore
 
 
 @dataclass
 class CircuitBreaker:
+    """Freezes auto promotion after a rollback storm; half-opens after a cooldown."""
+
     open: bool = False
     failures: int = 0
     threshold: int = 3
+    cooldown_runs: int = 2
+    _skipped: int = 0
 
     def record_rollback(self) -> None:
         self.failures += 1
         if self.failures >= self.threshold:
             self.open = True
+            self._skipped = 0
 
     def reset_success(self) -> None:
         self.failures = 0
         self.open = False
+        self._skipped = 0
+
+    def allow(self) -> bool:
+        """True when a run may proceed (closed, or half-open trial after cooldown)."""
+        if not self.open:
+            return True
+        self._skipped += 1
+        if self._skipped > self.cooldown_runs:
+            # Half-open: one trial; a further rollback re-opens immediately.
+            self.failures = self.threshold - 1
+            self.open = False
+            self._skipped = 0
+            return True
+        return False
 
 
 @dataclass
@@ -58,6 +78,8 @@ class RSIOrchestrator:
     diagnoser: Any = field(default_factory=HeuristicDiagnoser)
     evaluator: Any = field(default_factory=PassThroughEvaluator)
     actuator: Any = field(default_factory=MemoryActuator)
+    registry: Any = field(default_factory=build_registry)
+    validator: Any = field(default_factory=CandidateValidator)
     graduation_state: GraduationState = field(default_factory=GraduationState)
     promotions_today: int = 0
     baseline_metrics: dict[str, float] = field(
@@ -101,9 +123,11 @@ class RSIOrchestrator:
             "graduation": check_graduation(
                 self.intent, self.graduation_state, target=AutonomyMode.AUTO
             ).to_dict(),
-            "active_version": None
-            if self.versions.get_active() is None
-            else self.versions.get_active().to_dict(),
+            "active_version": (
+                None
+                if self.versions.get_active() is None
+                else self.versions.get_active().to_dict()
+            ),
         }
 
     def status(self) -> dict[str, Any]:
@@ -154,7 +178,7 @@ class RSIOrchestrator:
             return self._run_once_locked()
 
     def _run_once_locked(self) -> IterationResult:
-        if self.circuit.open:
+        if not self.circuit.allow():
             return IterationResult(
                 status="circuit_open",
                 detail="auto promotions frozen after rollback storm",
@@ -167,7 +191,9 @@ class RSIOrchestrator:
         self._goal = goal
 
         if not self.intent.long_loop.enabled:
-            return IterationResult(status="long_loop_disabled", detail="short loop only")
+            return IterationResult(
+                status="long_loop_disabled", detail="short loop only"
+            )
 
         bundle = self.evidence.query("latest", goal)
         findings = self.diagnoser.diagnose(bundle, goal, active)
@@ -192,7 +218,9 @@ class RSIOrchestrator:
             )
 
         actionable = [f for f in findings if not f.handoff]
-        candidates = collect_candidates(actionable, active, goal, inv, self.intent)
+        candidates = collect_candidates(
+            actionable, active, goal, inv, self.intent, self.registry, self.validator
+        )
         for c in candidates:
             self.ledger.append("candidate", c.to_dict())
 
@@ -247,17 +275,24 @@ class RSIOrchestrator:
 
         # shadow / canary / auto
         decision = check_graduation(self.intent, self.graduation_state, target=autonomy)
-        if autonomy in {AutonomyMode.CANARY, AutonomyMode.AUTO} and not decision.allowed:
+        if (
+            autonomy in {AutonomyMode.CANARY, AutonomyMode.AUTO}
+            and not decision.allowed
+        ):
             result.status = "blocked_by_graduation"
             result.detail = "; ".join(decision.reasons)
             # Fall back to shadow tracking.
             autonomy = AutonomyMode.SHADOW
 
         if autonomy == AutonomyMode.SHADOW:
-            shadow = self._materialize_version(picked, active, goal, verdicts, mode="shadow")
+            shadow = self._materialize_version(
+                picked, active, goal, verdicts, mode="shadow"
+            )
             self.actuator.apply(shadow.document, mode="shadow", traffic_percent=0)
             self.versions.put(shadow, activate=False)
-            self.graduation_state.shadow_days += 1.0 / 24.0  # fractional day per run approx
+            self.graduation_state.shadow_days += (
+                1.0 / 24.0
+            )  # fractional day per run approx
             result.status = "shadowed"
             result.promotion = {"version_id": shadow.id, "mode": "shadow"}
             return result
@@ -267,14 +302,24 @@ class RSIOrchestrator:
             result.status = "rate_limited"
             return result
 
-        canary_verdicts = [v for v in verdicts if v.candidate_id == picked.id and v.tier == "canary"]
+        canary_verdicts = [
+            v for v in verdicts if v.candidate_id == picked.id and v.tier == "canary"
+        ]
         canary_metrics = (
-            canary_verdicts[-1].metrics if canary_verdicts else {"quality": 0.9, "error_rate": 0.01}
+            canary_verdicts[-1].metrics
+            if canary_verdicts
+            else {"quality": 0.9, "error_rate": 0.01}
         )
+        measured = getattr(self.evaluator, "baseline_metrics", None)
+        baseline_now = (
+            measured(active, goal) if callable(measured) else {}
+        ) or self.baseline_metrics
+        lat_cfg = (goal.constraints or {}).get("latency") or {}
         trips = check_canary_monitors(
-            self.baseline_metrics,
+            baseline_now,
             canary_metrics,
             non_inferior_delta=goal.non_inferior_delta,
+            latency_blowup=float(lat_cfg.get("p95_blowup", 1.5)),
         )
         if trips:
             self.ledger.append(
@@ -284,7 +329,10 @@ class RSIOrchestrator:
             self.circuit.record_rollback()
             result.status = "canary_failed"
             result.detail = str([t.name for t in trips])
-            result.promotion = {"rolled_back": True, "trips": [t.to_dict() for t in trips]}
+            result.promotion = {
+                "rolled_back": True,
+                "trips": [t.to_dict() for t in trips],
+            }
             return result
 
         mode = "canary" if autonomy == AutonomyMode.CANARY else "full"
@@ -343,13 +391,19 @@ class RSIOrchestrator:
                 change_summary=cand_row["change_summary"],
                 sites=sites,
                 document=dict(cand_row.get("document") or {}),
-                finding_refs=list((cand_row.get("provenance") or {}).get("finding_refs") or []),
+                finding_refs=list(
+                    (cand_row.get("provenance") or {}).get("finding_refs") or []
+                ),
                 config_digest=cand_row.get("config_digest", ""),
             )
             inv = self.inventory.snapshot(self.intent)
             goal = resolve_goal(self.intent, inv)
-            verdicts = self.evaluator.evaluate(cand, ["validate", "replay"], active, goal)
-            new_ver = self._materialize_version(cand, active, goal, verdicts, mode="full")
+            verdicts = self.evaluator.evaluate(
+                cand, ["validate", "replay"], active, goal
+            )
+            new_ver = self._materialize_version(
+                cand, active, goal, verdicts, mode="full"
+            )
             self.actuator.apply(new_ver.document, mode="full", traffic_percent=100)
             self.versions.put(new_ver, activate=True)
             self.ledger.append("promotion.approved", {"version_id": new_ver.id})
@@ -389,8 +443,6 @@ class RSIOrchestrator:
         *,
         mode: str,
     ):
-        from recipe_lab.rsi.models import Version
-
         ver = Version(
             id=new_id("ver"),
             parent_id=parent.id,
@@ -429,8 +481,14 @@ class RSIOrchestrator:
         ]
         doc = apply_sites(version.document, sites)
         version.document = doc
-        self.actuator.apply(doc, mode=version.traffic_mode, traffic_percent=version.traffic_percent)
-        self.versions.put(version, activate=self.versions.get_active() and self.versions.get_active().id == version.id)
+        self.actuator.apply(
+            doc, mode=version.traffic_mode, traffic_percent=version.traffic_percent
+        )
+        self.versions.put(
+            version,
+            activate=self.versions.get_active()
+            and self.versions.get_active().id == version.id,
+        )
         self.ledger.append(
             "short_loop.graduated",
             {"version_id": version.id, "mode": "apply", "ts": utc_ts()},

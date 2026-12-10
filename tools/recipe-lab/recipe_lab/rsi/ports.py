@@ -6,6 +6,7 @@ from typing import Protocol, Sequence
 
 from recipe_lab.rsi.models import (
     Candidate,
+    CaseResult,
     EvidenceBundle,
     Finding,
     IntentSpec,
@@ -68,6 +69,20 @@ class ActuatorPort(Protocol):
     def rollback(self, version_id: str) -> dict: ...
 
     def current_config(self) -> dict: ...
+
+
+class ReplayBackendPort(Protocol):
+    """Runs a recipe document over a fixed, split-addressed case set.
+
+    ``split`` is one of ``calib`` (proposers may fit), ``dev`` (gates select),
+    ``live`` (fresh draw per ``epoch`` for canary soak). For equal
+    ``(split, epoch)`` every document sees the same cases, so results pair up
+    by ``case_id``. ``frozen_test`` is never exposed to the control plane.
+    """
+
+    def run(
+        self, document: dict, split: str, *, epoch: int = 0
+    ) -> list[CaseResult]: ...
 
 
 class LedgerPort(Protocol):

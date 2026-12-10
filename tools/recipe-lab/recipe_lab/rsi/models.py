@@ -8,7 +8,6 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Mapping, MutableMapping, Sequence
 
-
 API_VERSION = "rsi/v1alpha1"
 
 
@@ -54,7 +53,9 @@ class Redlines:
             never_route=list(data.get("never_route") or []),
             never_change=list(data.get("never_change") or []),
             require_human=list(data.get("require_human") or []),
-            persist_raw_request_text=bool(policy.get("persist_raw_request_text", False)),
+            persist_raw_request_text=bool(
+                policy.get("persist_raw_request_text", False)
+            ),
         )
 
 
@@ -129,6 +130,9 @@ class LongLoopConfig:
     )
     max_candidates_per_round: int = 32
     topology_enabled: bool = False
+    # Bounded numeric parameters the long loop may tune on every decision:
+    # [{"param": "selection.margin", "lo": -0.3, "hi": 0.5, "init": 0.0}]
+    tunables: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any] | None) -> "LongLoopConfig":
@@ -149,6 +153,7 @@ class LongLoopConfig:
             max_candidates_per_round=int(data.get("max_candidates_per_round", 32)),
             topology_enabled=bool(data.get("topology_enabled", False))
             or ("topology" in proposers),
+            tunables=[dict(t) for t in (data.get("tunables") or [])],
         )
 
 
@@ -258,6 +263,7 @@ class IntentSpec:
                     "proposers": self.long_loop.proposers,
                     "max_candidates_per_round": self.long_loop.max_candidates_per_round,
                     "topology_enabled": self.long_loop.topology_enabled,
+                    "tunables": self.long_loop.tunables,
                 },
                 "objectives": self.objectives,
                 "constraints": self.constraints,
@@ -299,6 +305,7 @@ class ResolvedGoal:
     max_error_rate: float = 0.02
     canary_traffic_percent: float = 5.0
     canary_soak_minutes: int = 60
+    min_quality: float | None = None
     digest: str = ""
 
     def compute_digest(self) -> str:
@@ -313,6 +320,7 @@ class ResolvedGoal:
             "max_error_rate": self.max_error_rate,
             "canary_traffic_percent": self.canary_traffic_percent,
             "canary_soak_minutes": self.canary_soak_minutes,
+            "min_quality": self.min_quality,
         }
         self.digest = _stable_digest(payload)
         return self.digest
@@ -464,6 +472,18 @@ class EvidenceBundle:
 
     def __len__(self) -> int:
         return len(self.items)
+
+
+@dataclass(frozen=True)
+class CaseResult:
+    """One replayed case under one recipe document (paired by ``case_id``)."""
+
+    case_id: str
+    correct: float
+    cost: float = 0.0
+    latency_ms: float = 0.0
+    model: str = ""
+    group: str = ""
 
 
 @dataclass
