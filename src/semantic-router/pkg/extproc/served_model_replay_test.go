@@ -84,6 +84,20 @@ providers:
       api_format: messages
       pricing: {currency: USD, prompt_per_1m: 1.0, cached_input_per_1m: 0.1, cache_write_per_1m: 1.25, completion_per_1m: 5.0}
       backend_refs: [{name: fake-slow-msg, endpoint: BACKEND, protocol: http, provider: anthropic}]
+    - name: stall-model
+      provider_model_id: stall-model
+      api_format: openai
+      reliability: {first_byte_timeout: 300ms}
+      backend_refs: [{name: fake-stall, endpoint: BACKEND, protocol: http, provider: vllm}]
+    - name: musing-model
+      provider_model_id: musing-model
+      api_format: openai
+      reliability: {first_byte_timeout: 300ms}
+      backend_refs: [{name: fake-musing, endpoint: BACKEND, protocol: http, provider: vllm}]
+    - name: stream-model
+      provider_model_id: stream-model
+      api_format: openai
+      backend_refs: [{name: fake-stream, endpoint: BACKEND, protocol: http, provider: vllm}]
 entrypoints:
   - {model_names: [vllm-sr/auto], recipe: agent, default: true}
   - {model_names: [vllm-sr/cc], recipe: cc}
@@ -102,6 +116,9 @@ recipes:
         - {name: silent, operator: OR, keywords: ["SILENTANSWER"], case_sensitive: true}
         - {name: slow, operator: OR, keywords: ["SLOWSTREAM"], case_sensitive: true}
         - {name: cut, operator: OR, keywords: ["CUTSTREAM"], case_sensitive: true}
+        - {name: stall, operator: OR, keywords: ["STALLSTREAM"], case_sensitive: true}
+        - {name: musing, operator: OR, keywords: ["MUSINGSTREAM"], case_sensitive: true}
+        - {name: stallcandidate, operator: OR, keywords: ["STALLCANDIDATE"], case_sensitive: true}
     decisions:
       - name: block
         priority: 300
@@ -146,6 +163,21 @@ recipes:
         priority: 200
         rules: {operator: AND, conditions: [{type: keyword, name: cut}]}
         modelRefs: [{model: cut-msg}]
+      - name: stall
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: stall}]}
+        modelRefs: [{model: stall-model}, {model: stream-model}]
+        fallback: {enabled: true, max_attempts: 2}
+      - name: musing
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: musing}]}
+        modelRefs: [{model: musing-model}, {model: stream-model}]
+        fallback: {enabled: true, max_attempts: 2}
+      - name: stallcandidate
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: stallcandidate}]}
+        modelRefs: [{model: fail-model}, {model: stall-model}, {model: stream-model}]
+        fallback: {enabled: true, max_attempts: 3}
       - name: nothink
         priority: 200
         rules: {operator: AND, conditions: [{type: keyword, name: nothink}]}
@@ -208,6 +240,26 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "slow-model", "cut-model":
 		writeStalledAnthropicStream(w, r, model == "cut-model")
 		return
+	case "stall-model":
+		writeChatStream(w, r, model, chatStreamDelta{after: 10 * time.Second, delta: `{"content":"too late"}`})
+		return
+	case "musing-model":
+		writeChatStream(w, r, model, chatStreamDelta{delta: `{"reasoning_content":"Checking the question."}`},
+			chatStreamDelta{after: 600 * time.Millisecond, delta: `{"content":"ok from musing-model"}`})
+		return
+	case "stream-model":
+		writeChatStream(w, r, model, chatStreamDelta{delta: `{"content":"ok from stream-model"}`})
+		return
+	case "late-model":
+		writeChatStream(w, r, model, chatStreamDelta{after: 700 * time.Millisecond, delta: `{"content":"ok from late-model"}`})
+		return
+	case "flaky-model", "astra-model":
+		if messages, _ := body["messages"].([]any); len(messages) > 0 {
+			if last, _ := json.Marshal(messages[len(messages)-1]); strings.Contains(string(last), failingTurnMarker(model)) {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if model == "fail-model" {
@@ -274,6 +326,7 @@ func newServedModelHarness(t *testing.T, edits ...func(string) string) *servedMo
 // the Replay record it left and the models its upstream calls named.
 type servedCall struct {
 	status int
+	header routing.Header
 	body   []byte
 	record routerreplay.RoutingRecord
 	called []string
@@ -297,9 +350,13 @@ func (h *servedModelHarness) send(t *testing.T, path, body string, header ...rou
 	plan, err := h.engine.Plan(ctx, &routing.Request{Header: request, Body: []byte(body)})
 	require.NoError(t, err)
 	answer := plan.Immediate
+	var result *upstream.Result
 	if answer == nil {
-		result, err := h.set.Execute(ctx, plan.Call, looperListener)
+		result, err = h.set.Execute(ctx, plan.Call, looperListener)
 		require.NoError(t, err)
+		answer = result.Immediate
+	}
+	if answer == nil {
 		require.NotNil(t, result.Response)
 		answer, err = h.engine.Respond(ctx, plan, &routing.UpstreamResponse{
 			Status: result.Response.StatusCode, Header: routingHeaderOf(result.Response.Header), Body: result.Response.Body,
@@ -315,7 +372,7 @@ func (h *servedModelHarness) send(t *testing.T, path, body string, header ...rou
 		_ = result.Response.Body.Close()
 	}
 	plan.Finish(nil)
-	call := servedCall{status: answer.Status, body: answer.Body, bodies: h.backend.takeCalls()}
+	call := servedCall{status: answer.Status, header: answer.Header, body: answer.Body, bodies: h.backend.takeCalls()}
 	for _, upstreamBody := range call.bodies {
 		model, _ := upstreamBody["model"].(string)
 		call.called = append(call.called, model)

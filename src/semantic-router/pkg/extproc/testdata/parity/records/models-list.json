@@ -44,6 +44,10 @@
                 "value": "application/json"
               },
               {
+                "name": "cache-control",
+                "value": "no-store"
+              },
+              {
                 "name": "x-vsr-config-version",
                 "value": "1"
               }
@@ -60,6 +64,10 @@
       {
         "name": "content-type",
         "value": "application/json"
+      },
+      {
+        "name": "cache-control",
+        "value": "no-store"
       },
       {
         "name": "x-vsr-config-version",

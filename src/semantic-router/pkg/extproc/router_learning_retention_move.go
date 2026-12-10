@@ -137,16 +137,7 @@ func (r *OpenAIRouter) planRetentionMove(
 			return retentionMove{}, "provider_state"
 		}
 	}
-	for _, ref := range decision.ModelRefs {
-		if ref.Rung != move.to {
-			continue
-		}
-		if selection.CandidateIdentity(ref) == selection.CandidateIdentity(*listed) {
-			move.rung = slices.Insert(move.rung, 0, ref)
-		} else {
-			move.rung = append(move.rung, ref)
-		}
-	}
+	move.rung = ladderRung(decision.ModelRefs, move.to, *listed)
 	selected := ctx.VSRSelectedDecision
 	ctx.VSRSelectedDecision = decision
 	servable := r.eligibleLearningModelRefs(move.rung, ctx)
@@ -177,12 +168,44 @@ func ladderTarget(refs []config.ModelRef, from int, move string) int {
 	return from
 }
 
+// ladderRung is the models refs place on rung, in their order, with the one
+// that is first leading.
+func ladderRung(refs []config.ModelRef, rung int, first config.ModelRef) []config.ModelRef {
+	var models []config.ModelRef
+	for _, ref := range refs {
+		if ref.Rung != rung {
+			continue
+		}
+		if selection.CandidateIdentity(ref) == selection.CandidateIdentity(first) {
+			models = slices.Insert(models, 0, ref)
+		} else {
+			models = append(models, ref)
+		}
+	}
+	return models
+}
+
 // rungCandidates narrows a move decision's eligible candidates to its rung,
-// in the rung's order.
-func rungCandidates(move retentionMove, eligible []config.ModelRef, decisionName string) ([]config.ModelRef, error) {
+// in the rung's order. A model alone on its rung keeps the nearest rungs of
+// the ladder refs place models on as its failover: the rung above, then the
+// rung below.
+func rungCandidates(move retentionMove, refs, eligible []config.ModelRef, decisionName string) ([]config.ModelRef, error) {
 	rung := move.within(eligible)
 	if len(rung) == 0 {
 		return nil, fmt.Errorf("%w: no model of rung %d of decision %q can serve this request", selection.ErrNoEligibleCandidates, move.to, decisionName)
+	}
+	if len(rung) > 1 {
+		return rung, nil
+	}
+	for _, neighbour := range []int{ladderTarget(refs, move.to, config.RetentionMoveUp), ladderTarget(refs, move.to, config.RetentionMoveDown)} {
+		if neighbour == move.to {
+			continue
+		}
+		for _, ref := range refs {
+			if ref.Rung == neighbour && modelRefInEligibility(ref, eligible) {
+				rung = append(rung, ref)
+			}
+		}
 	}
 	return rung, nil
 }
@@ -203,7 +226,25 @@ func (r *OpenAIRouter) selectRungCandidate(
 	if ctx.VSRPolicyEligibleModelRefs != nil {
 		ctx.VSRPolicyEligibleModelRefs = cloneModelRefs(filtered.CandidateModels)
 	}
+	ctx.movingRung = move.to != move.from
 	selected, err := r.selectPinnedCandidate(filtered, filtered.CandidateModels[0], fmt.Sprintf("retention.move: rung %d from rung %d", move.to, move.from), ctx,
 		move.action(), protectionReasonRetentionMove)
 	return selected, selectionMethodRetentionMove, err
+}
+
+// movesRung reports whether a retention move takes the request to another rung
+// of its ladder: protection's own action, which neither the held model's
+// shortcut nor the switch guard keeps the session from.
+func (ctx *RequestContext) movesRung() bool {
+	return ctx != nil && ctx.movingRung
+}
+
+// escalates reports whether a retention move took the request up its ladder,
+// to a higher rung.
+func (ctx *RequestContext) escalates() bool {
+	if ctx == nil {
+		return false
+	}
+	move, moved := ctx.retentionMoves[ctx.VSRSelectedDecisionName]
+	return moved && move.to > move.from
 }

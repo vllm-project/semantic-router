@@ -32,6 +32,17 @@ type toolTurnHold struct {
 	candidate config.ModelRef
 }
 
+// rung is the held model's rung, as a keep routes it: the held model first,
+// then the others of its rung as its only failover, never a model up or down
+// a ladder. A decision without a ladder has all its models on rung 0.
+func (h toolTurnHold) rung() (retentionMove, bool) {
+	listed := candidateWithIdentity(h.decision.ModelRefs, h.candidate)
+	if listed == nil {
+		return retentionMove{}, false
+	}
+	return retentionMove{from: listed.Rung, to: listed.Rung, rung: ladderRung(h.decision.ModelRefs, listed.Rung, *listed)}, true
+}
+
 // heldToolTurn reports the hold a request takes. Protection runs with
 // hold_decision_on_tool_turns, and the request continues an active tool loop
 // of the user turn whose decision its key holds, for the same user. The
