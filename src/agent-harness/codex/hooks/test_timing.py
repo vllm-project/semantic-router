@@ -328,6 +328,32 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(sent["started_at"], timing.iso(T0))
         self.assertNotIn("approval_requested_at", sent)
 
+    def test_an_ask_that_arrives_after_the_timing_read_is_not_mixed_in(self):
+        # PermissionRequest appends its line just after the timing read: a second read must not
+        # add a run without the approval it was asked for.
+        path = self.executed("exec-1", completed=T0 + 2, ran=0.5)
+        self.record(event("PreToolUse", "exec-1"), T0)
+        original = timing._timing
+
+        def timing_then_ask(*args, **kwargs):
+            found = original(*args, **kwargs)
+            for call in (self.home / timing.SPOOL).glob("*/*"):
+                with open(call, "a", encoding="utf-8") as spool:
+                    spool.write(json.dumps({"asked": T0 + 0.2}) + "\n")
+            return found
+
+        post = event("PostToolUse", "exec-1")
+        post["transcript_path"] = path
+        with mock.patch.object(timing, "FIND_SECONDS", 0.2), mock.patch.object(
+            timing, "_timing", timing_then_ask
+        ):
+            self.record(post, T0 + 2.05)
+
+        sent = self.management.batches[0]["events"][0]
+        self.assertEqual(sent["started_at"], timing.iso(T0))
+        self.assertEqual(sent["ended_at"], timing.iso(T0 + 2.05))
+        self.assertNotIn("approval_requested_at", sent)
+
     def test_no_management_api_writes_and_sends_nothing(self):
         self.opts["managementUrl"] = ""
         self.record(event("PreToolUse", "call_1"), T0)
