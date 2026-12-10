@@ -1,7 +1,13 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import type { RoutingScope } from '../utils/routingScopes'
+import { withRoutingView } from '../pages/configPageCanonicalLayout'
+import { buildLargeRouterConfig } from '../testing/largeRouterConfig'
+import {
+  listRoutingScopes,
+  type RoutingScope,
+  type RoutingScopedConfigLike,
+} from '../utils/routingScopes'
 import RoutingScopeSelector from './RoutingScopeSelector'
 import { routingScopeDetail, routingScopeSummary } from './routingScopeSelectorSupport'
 
@@ -87,5 +93,21 @@ describe('routingScopeDetail', () => {
     expect(routingScopeDetail({ ...scopes[1], description: undefined })).toBe(
       'Top-level automatic routing',
     )
+  })
+})
+
+describe('RoutingScopeSelector at fleet scale', () => {
+  it('draws only the trigger until opened, however many recipes there are', () => {
+    const fleet = listRoutingScopes(
+      withRoutingView(buildLargeRouterConfig()) as unknown as RoutingScopedConfigLike,
+    )
+    const started = performance.now()
+    const markup = renderToStaticMarkup(
+      <RoutingScopeSelector scopes={fleet} value={fleet[300].id} onChange={() => {}} />,
+    )
+    expect(performance.now() - started).toBeLessThan(150)
+    expect(markup).not.toContain('role="option"')
+    expect(markup.length).toBeLessThan(4000)
+    expect(markup).toContain(`>${fleet[300].id}</span>`)
   })
 })

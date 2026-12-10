@@ -76,9 +76,9 @@ ROUTE sensitive-turn {
 |---|---|---|
 | `drop: true` | Skips the response-cache write for the matched decision | It does not prevent a cache read earlier in the same request |
 | `ttl_turns` | Shortens the response-cache entry lifetime to at most `ttl_turns` turns, using the Router's turn-to-time mapping; a shorter `ttl_seconds` (the plugin's, else the store's) or caller `ttl` still applies, and a `0` from either still stores nothing | It is a cache TTL hint, not durable conversation retention |
-| `keep_current_model: true` | [Protection](../learning/protection) keeps the model its key holds for the conversation or session, under either scope, even when the decision lists another candidate first, and after the idle timeout or a release | It needs protection identity in `apply` mode and a held model that is one of the decision's candidates; a qualified rescue can still move it |
+| `keep_current_model: true` | [Protection](../learning/protection) keeps the model its key holds for the conversation or session, at the reasoning effort it holds, under either scope, even when the decision lists another candidate first or lists the model at another effort, and after the idle timeout or a release | It needs protection identity in `apply` mode and a held model that is one of the decision's candidates; a qualified rescue can still move it |
 | `prefer_prefix_retention: true` | Reported as `prefer_prefix` in the `retention` member of `x-vsr-trace` | The Router does not itself manage a provider's KV-cache eviction |
-| `move: up`, `down` or `keep` | Routes to the rung of the decision's ladder above, below or at the model protection holds; see [Move along a ladder](#move-along-a-ladder) | It needs a held model on the ladder; otherwise the decision does not apply |
+| `move: up`, `down`, `keep` or `next_model` | Routes to the step of the decision's ladder above, below or at the step protection holds, or to the next model; see [Move along a ladder](#move-along-a-ladder) | It needs a held model on the ladder; otherwise the decision does not apply |
 
 `drop: true` and a positive `ttl_turns` cannot be set together, nor `move`
 and `keep_current_model: true`. A decision can emit only one retention
@@ -87,14 +87,26 @@ directive. Explicit values are reported in the `retention` member of
 
 ## Move Along a Ladder
 
-`modelRefs[].rung` places each model of a decision on a ladder, lowest first.
-The models of one rung are one step: the first is its primary and the others,
-in order, its failover. Failover never leaves the rung. A second vendor's top
-model can sit on its own rung above the top one.
+`modelRefs[].rung` places each step of a decision on a ladder, lowest first.
+A step is a model at a reasoning setting: a ladder can list one model on
+several rungs at different `reasoning_effort` values, so a step up raises the
+effort on the model the session holds before a later step changes the model.
+The steps of one rung are one step: the first is its primary and the other
+models, in order, its failover. A step alone on its rung fails over to the
+nearest rungs that hold another model instead: the one above first, then the
+one below. The same model at another effort is never a failover. A second
+vendor's top model can sit on its own rung above the top one. A request a move
+takes up the ladder fails over on a server error, or an error reply with an
+empty body, even when the decision's `fallback.retryable_status_codes` does not
+list the status: an escalation that fails would otherwise hand the stronger
+model's error to the client. A refusal of the caller's credential (401, 403)
+or rate (429) still follows the policy. A kept or moved request that fails
+over holds the model that answered for the rest of its instruction, and the
+next instruction starts again from the step its decision routes to.
 
 ```yaml
       - name: escalate
-        description: The last answer failed, so move one rung up.
+        description: The last answer failed, so move one step up.
         priority: 230
         rules:
           operator: AND
@@ -102,11 +114,12 @@ model can sit on its own rung above the top one.
             - type: user_feedback
               name: wrong_answer
         modelRefs:
-          - {model: fast-a, rung: 0}
-          - {model: fast-b, rung: 0}
-          - {model: strong-a, rung: 1}
-          - {model: strong-b, rung: 1}
-          - {model: frontier, rung: 2}
+          - {model: fast, use_reasoning: true, reasoning_effort: medium, rung: 0}
+          - {model: strong-a, use_reasoning: true, reasoning_effort: medium, rung: 1}
+          - {model: strong-b, use_reasoning: true, reasoning_effort: medium, rung: 1}
+          - {model: strong-a, use_reasoning: true, reasoning_effort: high, rung: 2}
+          - {model: frontier, use_reasoning: true, reasoning_effort: high, rung: 3}
+          - {model: frontier-b, use_reasoning: true, reasoning_effort: high, rung: 4}
         retention:
           move: up
 ```
@@ -117,37 +130,70 @@ The equivalent DSL is:
 ROUTE escalate {
   PRIORITY 230
   WHEN user_feedback("wrong_answer")
-  MODEL "fast-a" (rung = 0), "fast-b" (rung = 0), "strong-a" (rung = 1), "strong-b" (rung = 1), "frontier" (rung = 2)
+  MODEL "fast" (reasoning = true, effort = "medium", rung = 0),
+        "strong-a" (reasoning = true, effort = "medium", rung = 1),
+        "strong-b" (reasoning = true, effort = "medium", rung = 1),
+        "strong-a" (reasoning = true, effort = "high", rung = 2),
+        "frontier" (reasoning = true, effort = "high", rung = 3),
+        "frontier-b" (reasoning = true, effort = "high", rung = 4)
   RETENTION {
     move: up
   }
 }
 ```
 
-A move starts from the model [protection](../learning/protection) holds for
-the conversation or session:
+A move starts from the step [protection](../learning/protection) holds for
+the conversation or session, the model and the effort its request was sent
+with:
 
-- `up` routes to the next rung above the held model's rung, `down` to the next
-  rung below, and `keep` to its own rung with the held model first. At the
-  ladder's ends `up` and `down` stay on the held model.
+| Move | Routes to | At the ladder's end |
+| --- | --- | --- |
+| `up` | The next rung above: the same model at its next listed effort, then the next model | Past the top rung, the top model at the next effort its reasoning family accepts, up to its highest; then it stays |
+| `down` | The next rung below: the same model at its next lower listed effort, then the model below | Past the bottom rung, the bottom model at the next lower effort it accepts; reasoning is never turned off |
+| `keep` | The held step: the held model at the held effort, with its rung's other models as its failover | |
+| `next_model` | The nearest rung above that holds another model, at the first step the ladder lists for it | At the top, the nearest rung below that holds another model, such as the other vendor's top model; with none, it stays |
+
+- **A step the ladder does not list.** A held effort the ladder does not list
+  for the held model, such as the `low` a fresh decision chose, sits just above
+  the model's nearest listed effort below it or, with none below, just below
+  its nearest listed effort above it. `up` and `down` go to the nearest rung
+  above or below that place: from `low` under the model's lowest listed
+  effort, `medium`, `up` goes to the model at `medium` and `down` to the rung
+  below `medium`. `keep` and a held tool turn keep the step as it is.
+- **A model without effort control is one step.** A model without a reasoning
+  family is one step wherever the ladder lists it: `up` goes past its highest
+  rung, `down` past its lowest.
+- **Efforts a model accepts.** A move past the ladder's ends takes only the
+  levels the model's reasoning family lists and every provider binding of the
+  model takes: a family of `low`, `medium` and `xhigh` goes from `medium` to
+  `xhigh`.
 - When protection holds no model, or the held model is not on the ladder, the
   decision does not apply: the next decision the same signals match routes
   the request, with no further decision-model call.
-- `up` and `down` do not apply inside an active tool loop, or to a request
-  that continues provider state (`previous_response_id`) only the held model
-  can read; `keep` does.
+- `up`, `down` and `next_model` do not apply inside an active tool loop, nor
+  one that changes the model to a request that continues provider state
+  (`previous_response_id`) only the held model can read; `keep` does.
 - A move whose target rung has no model that can serve the request (its
   context window, capabilities or candidate requirements) does not apply.
+- `keep_current_model: true` on a decision without a ladder also keeps the
+  held effort: the held model's refs on the decision stand for the held step.
 
 The move is protection's action: `move_up` or `move_down`, or `hold_current`
-when the rung does not change, with reason `retention_move`, in Replay and the
-`learning` member of `x-vsr-trace`. The `retention` member reports
-`move=up|down|keep`.
+when the step does not change, with reason `retention_move`, in Replay and the
+`learning` member of `x-vsr-trace`. The session-scope hold of protection does
+not keep a move from its step. The `retention` member reports
+`move=up|down|keep|next_model`. Every response under protection names what the
+request did in `x-vsr-ladder-move`: `effort_up`, `effort_down`, `model_up`,
+`model_down`, `keep`, `end` (a move that could go no further), `hold` (a held
+tool turn) or `fresh`; `x-vsr-selected-reasoning-effort` names the effort it
+was sent with, and Router Replay records both as `ladder_move` and
+`reasoning_effort`.
 
 A decision that moves lists its models with their rungs and has no
 `algorithm`, route action or fast response; `up` and `down` need two rungs or
-more, and a model is on a ladder once. A `rung` on a decision without `move`
-fails to load.
+more, and a model is on a ladder once at each reasoning setting. A `rung` on a
+decision without `move` fails to load. `next_model` on a ladder of one model
+loads with a warning and never moves.
 
 ## Backend Acknowledgement
 
