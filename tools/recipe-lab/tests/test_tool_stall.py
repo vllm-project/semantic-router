@@ -39,7 +39,7 @@ def test_escalation_is_once_per_streak_and_retries_are_stable():
     assert stalled(messages + pair(WINDOW, "new evidence") + messages)
     assert not stalled(messages[:-2] + pair(10, tool="edit"))
     assert not stalled(
-        messages[:-2] + [{"role": "user", "content": "new task"}] + pair(10)
+        [*messages[:-2], {"role": "user", "content": "new task"}, *pair(10)]
     )
     assert annotate_chat({"messages": [], "metadata": {KEY: "true"}}) == {
         "messages": []

@@ -301,7 +301,7 @@ def _representative_key(node):
 
 def _priority_order(node, ranks):
     """A single rank edit preserves every rule and delivery setting."""
-    if node["family"] != "priority" or not ranks or len(ranks) < 2:
+    if node["family"] != "priority" or not ranks or len(ranks) < 2:  # noqa: PLR2004
         return None
     decision, _, value = node["class_id"].removeprefix("priority:").rpartition(":")
     if decision not in ranks or not value.isdigit():
