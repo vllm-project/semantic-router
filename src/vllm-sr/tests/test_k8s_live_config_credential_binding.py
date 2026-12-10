@@ -763,3 +763,31 @@ def test_fails_closed_when_legacy_secret_lookup_is_forbidden(
             values={"configMap": {"applyValuesRevision": "revision-1"}},
             replacement_secret_plan=replacement_plan,
         )
+
+
+def test_rejects_dropping_existing_defaulted_credential(
+    credential_validation_backend,
+):
+    backend, live_config_map = credential_validation_backend
+
+    live_config_map["data"]["config.yaml"] = (
+        "providers:\n"
+        "  models:\n"
+        "    - name: test-model\n"
+        "      auth:\n"
+        '        api_key: "${OLD_PROVIDER_KEY:-placeholder}"\n'
+    )
+
+    replacement_plan = EnvSecretPlan(
+        owner="test-release",
+        name="vllm-sr-env-new",
+        manifest="",
+        key_count=1,
+        keys=frozenset({"NEW_PROVIDER_KEY"}),
+    )
+
+    with pytest.raises(RuntimeError, match="OLD_PROVIDER_KEY"):
+        backend._validate_preserved_config_credentials(
+            values={"configMap": {"applyValuesRevision": "revision-1"}},
+            replacement_secret_plan=replacement_plan,
+        )
