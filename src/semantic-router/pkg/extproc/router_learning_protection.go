@@ -192,7 +192,8 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 	}
 	// A release asks for a fresh decision, so neither the session scope's
 	// held-model shortcut nor rescue evidence applies to it. A decision that
-	// keeps the current model is that fresh decision, and keeps it.
+	// keeps the current model is that fresh decision, and keeps it; a
+	// retention move to another step is not held back by the shortcut.
 	var rescue routerLearningDecision
 	if !release.honored {
 		var rescued bool
@@ -201,9 +202,10 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 			return rescue, nil
 		}
 	}
-	if input.ctx.movesRung() {
-		// A move to a lone rung lists the nearest rungs as its failover, which
-		// can include the held model; the move still routes to its own rung.
+	if input.ctx.movesStep() {
+		// A move to another step is protection's own action: it routes to its
+		// step, whose failover can list the held model, and neither the held
+		// model's shortcut nor the switch guard keeps the session from it.
 		return r.protectionDecisionFromResult(input, learningCtx, baseResult, preflight, proposal), nil
 	}
 	if protected, ok := heldModelProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity, release.honored, retentionKeepsCurrentModel(input.ctx)); ok {

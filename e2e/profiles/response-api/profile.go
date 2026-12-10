@@ -125,6 +125,7 @@ func (p *Profile) GetTestCases() []string {
 		"protocol-codec-chat-backend-tool-lifecycle",
 		"protocol-codec-signed-tool-call-ids",
 		"protocol-codec-foreign-thinking",
+		"protocol-codec-reasoning-effort-policy",
 		"protocol-codec-anthropic-cache-tool-loop-chat",
 		"protocol-codec-anthropic-adaptive-chat",
 		"protocol-codec-chat-custom-tool-kind-switch",

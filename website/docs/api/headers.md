@@ -36,6 +36,9 @@ Every response of the routing pipeline carries the headers that apply to it: ans
 | `x-vsr-selected-recipe` | v0.4 | Recipe the effective entrypoint selected; omitted for concrete backend models. |
 | `x-vsr-selected-decision` | v0.1 | Decision the decision engine selected; omitted when no decision matched. |
 | `x-vsr-selected-model` | v0.1 | Model alias the Router selected. |
+| `x-vsr-selected-reasoning-effort` | v0.5 | Reasoning effort the request was sent to the selected model with, such as `high`: the decision's after `reasoning_effort_policy` and the model's accepted levels, or the client's where it passes through; omitted when the request carries none, as with reasoning off. |
+| `x-vsr-ladder-move` | v0.5 | What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn held on its instruction's step) or `fresh` (a fresh choice of the decision that matched). |
+| `x-vsr-reasoning-tokens` | v0.5 | How many of the output tokens went to reasoning, as the provider's usage reported them (`completion_tokens_details.reasoning_tokens`, `output_tokens_details.reasoning_tokens` or `thinking_tokens`); buffered responses only, omitted when the usage reports none. |
 | `x-vsr-replay-id` | v0.2 | Router Replay record id, when the record was persisted. |
 | `x-vsr-cost` | v0.4 | The provider's own charge for the call when its usage reports one (`total_cost`), else the usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. |
 | `x-vsr-cost-currency` | v0.4 | Currency of `x-vsr-cost`, from `pricing.currency` (USD when unset); a billed cost is read in that currency. |
@@ -129,7 +132,7 @@ Highest priority first:
 | `scan_coverage` | signals | Guard rules that read their input in windows, as `type:name` with `coverage` (`full`, `partial` or `none`) and, for `partial`, the `read` and `windows` counts. |
 | `context_tokens` | signals | Token count the `context` signal measured. |
 | `category` | classification | Domain category the classifier chose, such as `math`. |
-| `reasoning` | classification | Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. |
+| `reasoning` | classification | Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. With reasoning on, `effort` is the effort the request was sent with and `source` where it came from: `route` for the decision's, `client` for the client's own (see `reasoning_effort_policy`). |
 | `modality` | routing | Output kinds of the selected decision's output contract, such as `(image)` or `(text image)`; omitted for a decision that declares none. |
 | `system_prompt` | system_prompt | Present when a `system_prompt` plugin injected text into the request. |
 | `cache_similarity` | response_cache | Similarity score of the response-cache lookup. |

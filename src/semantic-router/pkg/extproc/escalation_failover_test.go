@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
@@ -91,10 +92,7 @@ func TestAnEmpty500WithoutAnEscalationFollowsThePolicy(t *testing.T) {
 // stream or the body was read empty, so a provider's substantive 400 reaches
 // the client.
 func TestAnEscalationsUnreadErrorBodyIsNotAnEmptyOne(t *testing.T) {
-	ctx := &RequestContext{
-		VSRSelectedDecisionName: "escalate",
-		retentionMoves:          map[string]retentionMove{"escalate": {from: 1, to: 2}},
-	}
+	ctx := &RequestContext{ladderMove: headers.LadderMoveModelUp}
 	for _, tc := range []struct {
 		name     string
 		status   int

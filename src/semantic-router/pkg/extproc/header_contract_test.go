@@ -147,8 +147,8 @@ var responseHeaderPaths = []struct {
 // contracts the Router keeps, such as x-request-id and x-ratelimit-*.
 var publicSet = []string{
 	headers.VSRSchemaVersion, headers.VSRConfigVersion, headers.VSRResponsePath, headers.VSRSelectedRecipe,
-	headers.VSRSelectedDecision, headers.VSRSelectedModel, headers.RouterReplayID, headers.VSRWarnings,
-	headers.VSRCost, headers.VSRCostCurrency,
+	headers.VSRSelectedDecision, headers.VSRSelectedModel, headers.VSRSelectedReasoningEffort, headers.VSRLadderMove,
+	headers.RouterReplayID, headers.VSRWarnings, headers.VSRCost, headers.VSRCostCurrency, headers.VSRReasoningTokens,
 }
 
 // Every path writes only public headers, plus the trace when the caller is

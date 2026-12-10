@@ -547,6 +547,21 @@
         "chat_path": {
           "type": "string"
         },
+        "reasoning_transport": {
+          "type": "string",
+          "enum": [
+            "chat_template_kwargs",
+            "top_level_effort",
+            "top_level_boolean",
+            "top_level_effort_template_switch",
+            "top_level_effort_boolean_switch",
+            "reasoning_object",
+            "thinking_object",
+            "thinking_object_effort",
+            "output_config_effort",
+            "deepseek_thinking"
+          ]
+        },
         "api_key": {
           "type": "string"
         },
@@ -616,6 +631,14 @@
             ]
           },
           "type": "array"
+        },
+        "reasoning_effort_policy": {
+          "type": "string",
+          "enum": [
+            "always",
+            "when_client_unset",
+            "never"
+          ]
         }
       },
       "additionalProperties": false,
@@ -881,6 +904,14 @@
         "reasoning_min_output_tokens": {
           "type": "integer",
           "minimum": 0
+        },
+        "reasoning_effort_policy": {
+          "type": "string",
+          "enum": [
+            "always",
+            "when_client_unset",
+            "never"
+          ]
         },
         "tls": {
           "$ref": "#/$defs/ProviderDefaultsTLS"
@@ -2445,7 +2476,8 @@
           "enum": [
             "up",
             "down",
-            "keep"
+            "keep",
+            "next_model"
           ]
         }
       },

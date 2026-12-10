@@ -188,6 +188,9 @@ func addDecisionDetailTrace(trace *headers.Trace, ctx *RequestContext) {
 		if ctx.VSRReasoningReason != "" {
 			item = item.With("reason", headers.Token(ctx.VSRReasoningReason))
 		}
+		if effort := ctx.dispatchReasoningEffort; effort != "" && ctx.VSRReasoningMode == "on" {
+			item = item.With("effort", headers.Token(effort)).With("source", headers.Token(reasoningEffortSource(ctx)))
+		}
 		trace.Set(headers.TraceReasoning, item)
 	}
 	if decision := ctx.VSRSelectedDecision; decision != nil && decision.Output != nil {

@@ -128,6 +128,10 @@ type RequestContext struct {
 	RequestCostPriced            bool
 	// RequestCostSource is where RequestCost came from: billed or priced.
 	RequestCostSource string
+	// reasoningTokens are the output tokens the response's usage says went
+	// to reasoning, which x-vsr-reasoning-tokens reports on a buffered
+	// response.
+	reasoningTokens int
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -350,9 +354,10 @@ type RequestContext struct {
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
 	retentionMoves map[string]retentionMove
-	// movingRung is set while the selected decision's retention move routes
-	// the request to another rung of its ladder.
-	movingRung bool
+	// ladderMove is what the request did along its decision's ladder (a
+	// headers.LadderMove* value); empty for a request no ladder move or hold
+	// routed.
+	ladderMove string
 	// refusedBeforeRouting marks a request refused for a reason that does not
 	// depend on its route, such as outgrowing the context window of every
 	// model it can reach: its reply opens no routed replay record, whether or
@@ -365,6 +370,11 @@ type RequestContext struct {
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
 	dispatchReasoningEffort string
+	// clientReasoningEffort is the effort the client's own request set, read
+	// before the Router changed it; "" when it set none. keptClientEffort
+	// records that the request went with it instead of its decision's.
+	clientReasoningEffort string
+	keptClientEffort      bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams

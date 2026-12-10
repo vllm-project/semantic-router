@@ -107,6 +107,39 @@
       "doc": "Model alias the Router selected."
     },
     {
+      "name": "x-vsr-selected-reasoning-effort",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "Reasoning effort the request was sent to the selected model with, such as `high`: the decision's after `reasoning_effort_policy` and the model's accepted levels, or the client's where it passes through; omitted when the request carries none, as with reasoning off."
+    },
+    {
+      "name": "x-vsr-ladder-move",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn held on its instruction's step) or `fresh` (a fresh choice of the decision that matched)."
+    },
+    {
+      "name": "x-vsr-reasoning-tokens",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "cost",
+      "version": "v0.5",
+      "doc": "How many of the output tokens went to reasoning, as the provider's usage reported them (`completion_tokens_details.reasoning_tokens`, `output_tokens_details.reasoning_tokens` or `thinking_tokens`); buffered responses only, omitted when the usage reports none."
+    },
+    {
       "name": "x-vsr-replay-id",
       "direction": [
         "response"
@@ -1100,6 +1133,9 @@
     "x-vsr-selected-recipe",
     "x-vsr-selected-decision",
     "x-vsr-selected-model",
+    "x-vsr-selected-reasoning-effort",
+    "x-vsr-ladder-move",
+    "x-vsr-reasoning-tokens",
     "x-vsr-replay-id",
     "x-vsr-cost",
     "x-vsr-cost-currency",
@@ -1212,7 +1248,7 @@
     {
       "key": "reasoning",
       "owner": "classification",
-      "doc": "Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did."
+      "doc": "Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. With reasoning on, `effort` is the effort the request was sent with and `source` where it came from: `route` for the decision's, `client` for the client's own (see `reasoning_effort_policy`)."
     },
     {
       "key": "modality",

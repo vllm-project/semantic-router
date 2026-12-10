@@ -188,6 +188,7 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.RequestAutoStore = cloneBoolPtr(request.AutoStore)
 	ctx.unstatedReasoningOutputLimit = unstatedReasoningOutputLimit(request)
 	ctx.unstatedReasoningStopSequences = unstatedReasoningStopSequences(request)
+	ctx.clientReasoningEffort = clientReasoningEffort(request)
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream

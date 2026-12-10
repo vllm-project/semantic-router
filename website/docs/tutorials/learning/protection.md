@@ -289,15 +289,35 @@ whose PII check did not run. The recipe's `authz` bindings still run.
 
 ### Agent-session routing
 
-For an agent harness, two options make one routing decision per user
+For an agent harness, three options make one routing decision per user
 instruction:
 
 - `hold_decision_on_tool_turns: true` asks the decision model once per
   instruction and keeps the model through the instruction's tool loop.
 - [`retention.move`](../decision/retention#move-along-a-ladder) on the
-  decisions a follow-up matches routes from the model the conversation holds,
-  under either scope: `keep` for a continuation ("continue", "looks good"),
-  `up` when the user rejects the answer, `down` for a quick question.
+  decisions a follow-up matches routes from the step, a model at a reasoning
+  effort, the conversation holds, under either scope: `keep` for a
+  continuation ("continue", "looks good") or a clarification, `up` when the
+  user rejects the answer ("that's wrong", "think harder"), which raises the
+  effort on the held model before it changes model, `next_model` when the user
+  wants another approach, and `down` when the user explicitly asks for speed
+  or less depth ("quicker", "just the answer", "skip the explanation"), which
+  lowers the effort before it changes model. A limit on the answer's length or
+  format ("at most 120 words", a Slack version, bullet points) is a
+  continuation, not a move down. A new task is a fresh choice of the decision
+  it matches, at that decision's effort.
+- [`input.history_turns: 1` and `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)
+  on the `systemone`, `user_feedbacks` and `turn_relation` rules that judge an
+  instruction let them read the previous instruction, a short previous answer
+  and the current instruction as plain text, which a text-only decision
+  deployment accepts. Rules that read the same input share that text: one
+  state in the stage's one call. The pace question in
+  `config/fragments/signal/systemone/pace.yaml` asks there, with no call of
+  its own, whether the instruction explicitly asks for speed or less depth
+  (`faster`), for more careful reasoning (`deeper`), or for neither
+  (`normal`). A limit on the answer's length or format, such as a word count,
+  a shorter answer, a Slack version or bullet points, is `normal`; each option
+  quotes its cues and counter-examples to the decision model.
 
 ```yaml
 recipes:
@@ -306,24 +326,54 @@ recipes:
       turn_relation:
         - name: continues
           labels: [continue]
+          input: {history_turns: 1, render: text}
       user_feedbacks:
-        - name: rejects
-          labels: [WRONG_ANSWER, WANT_DIFFERENT]
+        - name: wrong
+          labels: [WRONG_ANSWER]
+          input: {history_turns: 1, render: text}
+        - name: different
+          labels: [WANT_DIFFERENT]
+          input: {history_turns: 1, render: text}
+      systemone:
+        - name: pace # config/fragments/signal/systemone/pace.yaml, whose options quote their cues
+          question:
+            type: choice
+            instructions: Does the current instruction explicitly ask the assistant for speed or less depth (faster), for more careful reasoning (deeper), or for neither (normal)? A limit on the length or format of the answer, such as a word count, a shorter answer, a Slack version or bullet points, asks for neither. Read the previous instruction and answer, when there are any, only to understand the current instruction.
+            choices: [{key: faster}, {key: normal}, {key: deeper}]
+          input: {history_turns: 1, render: text}
     decisions:
       - name: escalate
-        priority: 300
-        rules: {type: user_feedback, name: rejects}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        priority: 500
+        rules: {type: user_feedback, name: wrong}
+        modelRefs: &ladder
+          - {model: general-model, use_reasoning: true, reasoning_effort: medium, rung: 0}
+          - {model: general-model, use_reasoning: true, reasoning_effort: high, rung: 1}
+          - {model: strong-model, use_reasoning: true, reasoning_effort: high, rung: 2}
+        retention: {move: up}
+      - name: faster
+        priority: 450
+        rules: {type: systemone, name: pace, label: faster}
+        modelRefs: *ladder
+        retention: {move: down}
+      - name: another-approach
+        priority: 400
+        rules: {type: user_feedback, name: different}
+        modelRefs: *ladder
+        retention: {move: next_model}
+      - name: deeper
+        priority: 350
+        rules: {type: systemone, name: pace, label: deeper}
+        modelRefs: *ladder
         retention: {move: up}
       - name: keep
         priority: 200
         rules: {type: turn_relation, name: continues}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        modelRefs: *ladder
         retention: {move: keep}
       - name: default
         priority: 100
         rules: {operator: AND, conditions: []}
-        modelRefs: [{model: general-model}]
+        modelRefs: [{model: general-model, use_reasoning: true, reasoning_effort: medium}]
 global:
   router:
     learning:
@@ -332,6 +382,14 @@ global:
         enabled: true
         hold_decision_on_tool_turns: true
 ```
+
+Every response names the effort its model was sent with in
+`x-vsr-selected-reasoning-effort` and the step it took in `x-vsr-ladder-move`
+(`effort_up`, `model_up`, `effort_down`, `model_down`, `keep`, `end`, `hold`
+or `fresh`); a buffered response names its reasoning tokens in
+`x-vsr-reasoning-tokens`. Router Replay records `ladder_move`,
+`reasoning_effort`, `reasoning_effort_source` and the usage's
+`cost_accounting.reasoning_tokens`.
 
 ## Guards
 
