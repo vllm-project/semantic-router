@@ -156,8 +156,9 @@ global:
 
 开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
 
-- **不调用决策模型。** 该轮次的请求阶段信号和决策的算法都不会运行。决策的插件和响应阶段守卫照常运行。
+- **不询问路由问题。** 该轮次的路由信号和决策的算法都不会运行。决策的插件和响应阶段守卫照常运行。
 - **在被保持模型的梯级上回退。** 在 [`retention.move`](../decision/retention#move-along-a-ladder) 阶梯上，被保持的轮次故障转移到被保持模型所在梯级上的其他模型，与 `keep` 相同；梯级上只有这一个模型时，则故障转移到最近的梯级，先是上一级；没有阶梯的决策故障转移到它的其他模型。作答的模型保持该指令余下的部分，因此模型失败的循环只遇到一次失败，而不是每个工具轮次一次，下一条指令则重新从该指令被保持的模型开始。
+- **工具结果仍要经过守卫。** 设置了 `input.tool_results`、且决策只读取其是否匹配的 `keyword`、`jailbreak` 或 `pii` 规则，会在被保持的轮次上运行。`jailbreak` 规则读取该轮次新增这一步的工具结果；`keyword` 和 `pii` 规则与任何请求上一样，读取请求中的全部工具结果。规则无法读取的工具结果按其 `on_unscanned` 处理，因此在 `best_effort` 下轮次保持不变。规则结果干净时，轮次保持不变。某条规则匹配或失败时，该轮次会像任何请求一样完整评估：带 `fast_response` 的守卫决策会拒绝请求且不调用模型，`on_unknown` 与用户轮次上的行为相同。在 `NOT` 下读取，或按值、按标签、由投影读取的规则会按工具结果路由，因此该轮次会完整评估。基于工具结果的 `keyword` 规则是被保持轮次上唯一的行为变化：以前被保持的轮次会跳过它们。
 - **新的指令就是新的决策。** 用户消息为新的请求照常评估，其决策可以与上一个不同。
 - **可追踪。** Replay 和 `x-vsr-trace` 记录 `action=hold_decision`，原因为 `tool_loop_continuation`，路由的选择方法为 `hold_decision`。
 
@@ -168,15 +169,15 @@ global:
 | 该键保持着来自同一用户轮次、为同一已认证用户做出的决策 | 一个轮次只复用它自己指令的决策，绝不复用其他键、其他轮次或其他用户的决策 |
 | 该决策仍在配方中，列出了被保持的模型，并在 `apply` 或 `bypass` 模式下选择模型 | 配置变更、路由动作或执行器算法会被重新评估 |
 | 被保持的模型能够服务该请求：其上下文窗口、能力以及配方的候选要求 | 超出模型能力的循环会被重新评估，并可转到适合它的决策 |
-| 配方决策使用的请求阶段规则都不读取工具结果（`input.tool_results`） | 针对工具输出的守卫会在每个工具轮次继续检查 |
+| 配方决策使用的请求阶段规则都不按工具结果路由：设置了 `input.tool_results` 的 `systemone` 规则，或设置了它、且被条件以 `predicate` 或 `label` 读取、或被投影读取的守卫规则 | 依赖工具输出的路由会在每个工具轮次重新决策 |
 
-被保持轮次的信号不会运行，因此其匹配信号的请求头和 Replay 的信号字段为空；其回答也不会写入响应缓存，因为响应缓存的 PII 检查没有运行。配方的 `authz` 绑定仍会运行。
+被保持的轮次只运行其工具结果守卫。其匹配信号的请求头和 Replay 的信号字段显示这次守卫检查读取的内容：守卫的回答，以及运行关键词守卫时每条关键词规则的匹配。在没有守卫的配方上为空。其回答不会写入响应缓存，因为响应缓存的 PII 检查没有运行。配方的 `authz` 绑定仍会运行。
 
 ### 智能体会话路由 {#agent-session-routing}
 
 对于智能体 harness，以下三个选项让每条用户指令只做一次路由决策：
 
-- `hold_decision_on_tool_turns: true` 让每条指令只询问一次决策模型，并在该指令的整个工具循环中保持模型。
+- `hold_decision_on_tool_turns: true` 让每条指令只询问一次路由问题，并在该指令的整个工具循环中保持模型。
 - 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention#move-along-a-ladder)，会在任一范围下从对话持有的那一级（某个推理强度下的模型）出发路由：续接（“continue”、“looks good”）或澄清用 `keep`；用户否定回答（“that's wrong”、“think harder”）时用 `up`，它先提高被保持模型的推理强度，再更换模型；用户想换一种做法时用 `next_model`；用户明确要求更快或更浅（“quicker”、“just the answer”、“skip the explanation”）时用 `down`，它先降低推理强度，再更换模型。对回答长度或格式的限制（“at most 120 words”、Slack 版本、要点列表）属于续接，不是向下移动。新任务则重新选择它所匹配的决策，使用该决策的推理强度。
 - 在判断指令的 `systemone`、`user_feedbacks` 和 `turn_relation` 规则上设置 [`input.history_turns: 1` 和 `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)，让它们以纯文本读取上一条指令、较短的上一条回答和当前指令，纯文本决策部署也能接受这种输入。读取相同输入的规则共享这段文本：在该阶段的一次调用中只有一个状态。`config/fragments/signal/systemone/pace.yaml` 中的节奏问题就在这次调用中提问，不单独发起调用：指令是明确要求更快或更浅（`faster`）、要求更仔细的推理（`deeper`），还是两者都不是（`normal`）。对回答长度或格式的限制，例如字数、更短的回答、Slack 版本或要点列表，属于 `normal`；每个选项都会向决策模型引用其提示语和反例。
 
@@ -302,7 +303,7 @@ switch if proposal_gain >= switch_margin + stability_weight * switch_cost
 
 - **超出模型池：** 如果硬性锁的之前模型不在已准入的模型池中，返回 `503`，而不是转移所有权或强制使用该模型。
 - **Responses 历史**在 Router 把它展开为完整的无状态请求后就变为可迁移；仅保留的 `previous_response_id` 不会产生锁。未知的 response ID 会在历史查找时失败，早于选择。
-- **进行中的工具循环**在对话仍停留在准入该循环的决策上时会加锁。当分类转到另一个决策时，锁会释放，新决策从自己的候选中路由，追踪记录为 `decision_drift`。启用 [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns) 时，工具轮次不会再次分类，因此其决策不会变化。
+- **进行中的工具循环**在对话仍停留在准入该循环的决策上时会加锁。当分类转到另一个决策时，锁会释放，新决策从自己的候选中路由，追踪记录为 `decision_drift`。启用 [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns) 时，工具轮次不会再次分类，因此除非工具结果守卫标记了该轮次，其决策不会变化。
 - **不透明的提供方状态**始终绑定在创建它的模型上。
 
 ## 缓存经济性 {#cache-economics}

@@ -79,8 +79,9 @@ type RouterLearningProtectionConfig struct {
 	Release  RouterLearningProtectionReleaseConfig `yaml:"release,omitempty"`
 	// HoldDecisionOnToolTurns makes a request that continues an active tool
 	// loop reuse the decision and model its protection key holds from the
-	// user instruction the loop serves, without evaluating signals; the next
-	// user instruction is evaluated as usual.
+	// user instruction the loop serves, without evaluating routing signals;
+	// the recipe's tool-result guards still check the request's new tool
+	// results. The next user instruction is evaluated as usual.
 	HoldDecisionOnToolTurns bool `yaml:"hold_decision_on_tool_turns,omitempty"`
 }
 

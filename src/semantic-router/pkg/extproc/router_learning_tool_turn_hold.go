@@ -73,8 +73,9 @@ func (r *OpenAIRouter) holdOn(decision *config.Decision, step config.ModelRef) (
 // hold_decision_on_tool_turns, and the request continues an active tool loop
 // of the user turn whose decision its key holds, for the same user. The
 // decision is still the recipe's and lists the held model, which can serve
-// the request. A recipe whose rules read tool results is evaluated on every
-// turn, so a hold never skips a check of the loop's new content.
+// the request. A recipe whose rules route by tool results is evaluated on
+// every turn. A held turn's new content still meets the recipe's tool-result
+// guards first (toolTurnGuardPasses).
 func (r *OpenAIRouter) heldToolTurn(
 	originalModel string,
 	facts classification.ConversationFacts,
@@ -171,8 +172,8 @@ func (r *OpenAIRouter) heldCandidateServes(ctx *RequestContext, held *config.Dec
 // applyToolTurnHold routes a held tool turn: the held decision as if it had
 // matched, with its plugins, and the held model, without signals or the
 // decision's algorithm. The recipe's authz bindings still run, and the
-// answer is not offered to the response cache, since the turn's PII check
-// did not run.
+// answer is not offered to the response cache, since the turn's full PII
+// check did not run.
 func (r *OpenAIRouter) applyToolTurnHold(
 	hold toolTurnHold,
 	originalModel string,
