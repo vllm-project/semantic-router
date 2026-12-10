@@ -31,7 +31,7 @@ INSTALL_HINT = (
     "install the runtime's vllm extra from a repository checkout: "
     "pip install './src/model-runtime[vllm]'"
 )
-ARCHITECTURES = {"qwen3": "Qwen3ForCausalLM"}
+ARCHITECTURES = {"qwen3": "Qwen3ForCausalLM", "qwen3_5_text": "Qwen3_5ForCausalLM"}
 GPU_MEMORY_UTILIZATION = 0.5
 
 

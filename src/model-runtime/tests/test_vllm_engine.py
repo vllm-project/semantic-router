@@ -98,6 +98,7 @@ def rows(lengths: list[int], generator: torch.Generator) -> ForwardBatch:
 def test_unsupported_specs_say_why(tmp_path, monkeypatch, fake_vllm):
     engine = VllmEngine()
     assert engine.supports(spec(tmp_path), CUDA) is None
+    assert engine.supports(spec(tmp_path, "qwen3_5_text"), CUDA) is None
     assert "CUDA devices only" in engine.supports(spec(tmp_path), CPU)
     assert "no 'modernbert' backbone" in engine.supports(
         spec(tmp_path, "modernbert"), CUDA
@@ -147,14 +148,15 @@ def test_forward_refuses_batches_other_than_padded_causal_text(tmp_path, fake_vl
 
 
 @pytest.mark.gpu
-def test_vllm_forward_matches_native_on_a_tiny_qwen3(tmp_path):
+@pytest.mark.parametrize("backbone", ["qwen3", "qwen3_5"])
+def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone):
     pytest.importorskip("vllm")
     accelerator = CUDAAccelerator()
     if not accelerator.available():
         pytest.skip("needs a CUDA GPU")
     family = Decision2Family()
     package = family.verify(
-        PackageRef(write_package(tmp_path / "qwen3", backbone="qwen3", seed=1))
+        PackageRef(write_package(tmp_path / backbone, backbone=backbone, seed=1))
     )
     model_spec = family.describe(package)
     device = accelerator.devices()[0]

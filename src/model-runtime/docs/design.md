@@ -1408,7 +1408,7 @@ Section 13.4.
 | --- | --- | --- |
 | `native` | Qwen3, Qwen3.5 (GDN hybrid), ModernBERT, BERT, unmerged LoRA; Omni's SigLIP, Whisper and CLAP towers; hidden states, gathered rows, shared-context trees, state-once branches | Every accelerator |
 | `onnxruntime` (optional: the `onnx` extra, not in the router images) | Package ONNX graphs (heads baked in) and prepared Omni bundles | CPU EP (validated); CUDA EP, ROCm / MIGraphX EPs and the OpenVINO EP when the installed build provides them (unvalidated until recorded) |
-| `vllm` (optional: the `vllm` extra, not in the router images; `auto` tries it after `native`) | Qwen3 backbones through vLLM's pooling runner, in process; gathered rows of padded text batches | CUDA |
+| `vllm` (optional: the `vllm` extra, not in the router images; `auto` tries it after `native`) | Qwen3 and Qwen3.5 (GDN hybrid) backbones through vLLM's pooling runner, in process; gathered rows of padded text batches | CUDA |
 
 | Accelerator | Status | Kernels |
 | --- | --- | --- |
