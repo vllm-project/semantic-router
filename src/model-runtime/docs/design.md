@@ -377,7 +377,13 @@ BF16 and checks that reference (`dtypes.on_host`,
 CPU is checked against another class's BF16 answers. A CPU that shares a
 class's key but fails its BF16 golden check at `auto` loads again in FP32
 (`ServedModel.load`), placed at the FP32 size, and its card's `reason` says
-why; `--dtype bfloat16` still fails there.
+why; `--dtype bfloat16` still fails there. A BF16 reference holds one GEMM
+summation order, so the approximate CPU kernels a family consents to run at
+BF16 only where the class key that also names them has references
+(`dtypes.with_kernels`: `cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16`,
+`docs/records/cpu-zentorch-d3-bf16.md`); with the plain key's references the
+model runs exact kernels, and answers from approximate kernels are never
+recorded as a generic baseline (`tools/golden_answers.py --cpu-bf16`).
 A new PyTorch can move either, so both are recorded with the PyTorch the CPU
 images pin, and a test fails when they are not.
 
@@ -445,7 +451,9 @@ a record covers the kernels it measured: vela3-fast consents on CPUs to
 zentorch's FP32 linear only (`cpu-zentorch-linear-vela3.md`), and so do
 Decision 3.0 and the Vela 3.0 d3 sizes (`cpu-zentorch-d3.md`, which also
 measured zentorch's SDPA: no decision changed, but at most 2% faster than the
-linear alone, so no family consents to it yet); their GPU paths stay exact. Another `--dtype` holds every
+linear alone, so no family consents to it yet), Decision 3.0 also at BF16
+against references naming zentorch (`cpu-zentorch-d3-bf16.md`); their GPU
+paths stay exact. Another `--dtype` holds every
 backbone weight in that dtype and runs the reference kernels without copies;
 only references recorded at that dtype check it (Decision 3.0's BF16 on CPUs),
 so elsewhere its golden status is `unverified` (`dtypes.py`). Each family records the accuracy (label
@@ -1106,6 +1114,32 @@ the spans whose probability reaches its own, each whole (words decoded at the
 higher threshold would split an entity at its weaker words); a lower
 `threshold` decodes at itself. The picos read thresholds the same way.
 
+vela3-fast-vision (`vela3v_config.json` format `vela3v-encoder/1`) holds one
+UltraVBERT network per task; the family reads the decision task alone and
+answers Choice and Noul questions over a state and up to three images
+(`vision_model.py`). `vision_package.py` verifies that task's backbone and
+rank-0 head by their safetensors headers against the layout `config.json`
+implies, with the processor and tokenizer files; the package's other networks
+and its Python are never read. `vision_images.py` reproduces the package's
+Idefics3 processor at the decision edge with PyTorch's Lanczos resize, as
+torchvision runs it, so verification refuses the package on PyTorch older than
+2.12; `vision_render.py` builds each question's sequence without truncation.
+Both match the package's own preprocessing bit for bit
+([record](records/vela3v-preprocessing.md)).
+The engine runs the backbone as the native `ultrabert` text stack over
+`text_model.` and a vision tower, `ultravbert_vision`: the SigLIP trunk read at
+its post LayerNorm, then the pixel shuffle, a bias-free projection and the
+connector RMSNorm. The tower loads the SigLIP pooling head, as the release
+does, and never runs it, so the loaded count is the pinned 254,681,857 with the
+decision head. Each question is one unpadded row, as the release runs it: the
+tower's features, computed once per request, replace the `<image>`
+placeholders before the first layer, and the head (`Linear`, exact `GELU`,
+`LayerNorm`, `Linear`) reads each option's mean final hidden state, in FP32 on
+every device. A request with more images than the task's `max_images`, the
+state's assets included, fails with `image_count` before any image is decoded.
+On a CPU the answers equal a stock-Transformers reference bit for bit
+([record](records/vela3v-parity.md)).
+
 ### 8.8 Vela 3.0 d3 sizes (`vela3_d3`)
 
 vela3-lite, -mini, -flash and -turbo (`vela3_config.json` format `vela3/3`)
@@ -1252,11 +1286,13 @@ keeping the batches their arrival formed; a started batch, a job split over
 forwards once one of them ran, and reference forwards keep their plan. Each job
 is answered as soon as its own batches have run. The order of
 forwards never changes a batch's contents, so answers are unchanged. Deadlines
-travel with jobs; a job whose deadline passes before its next batch runs is
-answered `deadline_exceeded` and its remaining batches are skipped. A client
-that disconnects before its answer cancels its jobs the same way: they leave
-the queue at once and stop counting against admission, and the request is
-counted with status 499 in the metrics. Admission
+travel with jobs; a job whose deadline passes before its next batch runs, or
+during its last one, is answered `deadline_exceeded` and its remaining batches
+are skipped. A client that disconnects before its answer cancels its jobs the
+same way: they leave the queue at once and stop counting against admission,
+and the request is counted with status 499 in the metrics. A forward stops at
+its next layer (`EngineModel.stop_points`) once every job in it is cancelled or
+past its deadline, so the next request does not wait for it. Admission
 bounds, per model, the jobs not yet answered (queued, planned or running) and
 their tokens, and answers 429 at once, for a whole group or none of it. On
 CPU, workers of different models share the process's intra-op thread pool
@@ -1374,7 +1410,7 @@ Section 13.4.
 
 | Accelerator | Status | Kernels |
 | --- | --- | --- |
-| `cpu` | validated | pure-torch references, FP32; on x86, encoder linears through oneDNN's pre-packed FP32 kernel (weights reordered once at load, batch-invariant, within 3.3e-6 of `F.linear`); with `VLLM_SRUN_ZENTORCH` set on AMD EPYC Turin onwards (CPU family 1Ah), zentorch's prepacked FP32 linear and `zentorch_sdpa` as approximate kernels for families that consent to those slots on CPUs (vela3-fast: linear, `cpu-zentorch-linear-vela3.md`; Decision 3.0 and Vela 3.0 d3: linear, `cpu-zentorch-d3.md`; no family consents to SDPA yet) |
+| `cpu` | validated | pure-torch references, FP32; on x86, encoder linears through oneDNN's pre-packed FP32 kernel (weights reordered once at load, batch-invariant, within 3.3e-6 of `F.linear`); with `VLLM_SRUN_ZENTORCH` set on AMD EPYC Turin onwards (CPU family 1Ah), zentorch's prepacked FP32 and BF16 linear and `zentorch_sdpa` as approximate kernels for families that consent to those slots on CPUs (vela3-fast: linear, `cpu-zentorch-linear-vela3.md`; Decision 3.0 and Vela 3.0 d3: linear, `cpu-zentorch-d3.md`, and Decision 3.0's BF16 on a class with references naming zentorch, `cpu-zentorch-d3-bf16.md`; no family consents to SDPA yet) |
 | `rocm` | validated (MI300X, MI325X) | BF16 autocast, FLA gated delta, causal-conv1d, exact-shape HIP graphs, bit-exact fused Triton element-wise kernels (gfx942) |
 | `cuda` | validated (H200, A100, Tesla T4; Vela 2.0 0.3B@32 p50 known regression on H200; `docs/records/cuda-*.md`) | the same kernel slots; fused kernels without bit-exact evidence stay off the exact profile (`cuda-fused-kernels.md`); on Ampere and newer with Triton, a consenting family may use them under `max_speed` (Decision 2.0; `cuda-fused-approximate.md`); fused gated-delta prep (`gdn_prep`) needs FLA but does not require causal-conv1d to be installed; optional causal-conv1d is approximate on CUDA, so exact-only/non-consenting models use torch reference even when it is installed; [convolution evidence and released-runtime impact](records/cuda-causal-conv1d-exactness.md); [A/B model comparison](records/cuda-gdn-prep-without-causal-conv1d.md) |
 | `xpu`, `mps` | built-in plugins, **unvalidated** | pure-torch references |
@@ -1493,6 +1529,15 @@ as native: it tries `native` first, which runs every built-in model. A
 process that still serves ONNX Runtime beside other CPU models on the
 default (a third-party package only ONNX Runtime runs, or a runtime embedded
 in another program) logs a warning that names the fix.
+
+On a CUDA build of PyTorch, `serve` then sets
+`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` unless the caller set
+`PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF` or `PYTORCH_HIP_ALLOC_CONF`.
+PyTorch reads it when CUDA initializes, not when it loads. With the default
+fixed segments a long Decision 3.0 forward reserved about as much unused
+memory as its activations took: 30.0 GiB against 24.4 GiB for one
+32,215-token d3-ultra-NVFP4 question on a GB10, with the same answer (#7179).
+ROCm builds keep their allocator's default, which was not measured.
 
 ## 13. Router integration
 

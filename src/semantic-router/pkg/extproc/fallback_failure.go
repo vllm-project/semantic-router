@@ -121,7 +121,7 @@ func (r *OpenAIRouter) failedAttemptError(ctx *RequestContext, attempt *failedAt
 		}
 		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "upstream_unavailable", "the model service is unavailable", nil)
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return upstreamTransportFallback(attempt.status, err)
 	}
@@ -164,13 +164,19 @@ func (r *OpenAIRouter) noteLengthRefusal(
 	})
 }
 
+// refusedForLength reads a refusal for length from the error body, or, when
+// the body was cut short at the excerpt bound, from the members of its error
+// object ahead of the cut.
 func (r *OpenAIRouter) refusedForLength(format llmprotocol.WireFormat, status int, body []byte) bool {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(nil)
 	if err != nil {
 		return false
 	}
 	decoded, _, err := engine.DecodeTransportError(format, body)
-	return err == nil && upstreamContextLengthError(status, decoded.Error)
+	if err != nil {
+		return upstreamContextLengthError(status, errorExcerptFields(body))
+	}
+	return upstreamContextLengthError(status, decoded.Error)
 }
 
 // attemptWindowModel is the configured model of the attempt in flight, whose

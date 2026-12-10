@@ -218,11 +218,11 @@ behavior was verified.
 
 Affected source and component checks start automatically. Expensive image,
 model, service, and deployment checks need a committer's authorization. When
-only that authorization is missing, **PR Gate** stays pending with
+only that authorization is missing, the qualification check stays pending with
 **Waiting for committer approval**. A single bot comment on the PR lists the
 remaining checks and the command to authorize them; it is updated as the PR
 changes. Waiting does not occupy a runner. Actual test or evidence failures
-remain failures, and the Gate succeeds only when all required evidence passes.
+remain failures. **PR Qualification** succeeds once all required evidence passes.
 
 Contributors without repository write permission do not need to authorize CI
 and cannot do so. A committer with current `write`, `maintain`, or `admin`
@@ -253,8 +253,8 @@ with **CI source evidence unavailable**. Diagnostics identify this boundary as
 an unavailable object does not prove that qualification succeeded.
 
 The command handler reacts with 👀 when it receives a request and 🚀 after it
-successfully triggers the PR workflow. The rocket means CI was started, not that
-tests passed; **PR Gate** reports the final result. Rejected requests receive 😕
+successfully triggers the PR workflow. **PR Qualification** reports the final
+result. Rejected requests receive 😕
 and a short bot reply explaining the reason and next step, including when the
 requester lacks permission. Feedback appears when the command handler starts.
 
@@ -299,6 +299,24 @@ Summary check shows the effective conditions, including inherited requirements.
   can be normal. Mergify checks each PR on a draft pull request that merges it
   onto current `main`, and that run needs no new `/ci run`.
   Avoid pushing while queued: a push restarts PR Gate, which the queue requires.
+- **Draft CI passed and `PR Gate` is still missing.** Open the queue draft
+  linked in the Mergify status and confirm its `Pull Request` run succeeded.
+  In the repository's **Actions** tab, look for `PR CI Status` runs created
+  around that time. When the resolver log is available, match its `run_id`
+  to the draft's `Pull Request` run. Check whether **Resolve qualification
+  identity** or **Publish PR qualification status** is still queued or
+  pending.
+
+  If Mergify reports **Checks timed out**, keep the original PR and draft
+  links, the draft head SHA, the qualification run and attempt, and the
+  queue deadline. Include any matching publisher runs and their job start
+  times, if available. If publication finished without a Gate, keep the
+  publisher's logs for diagnosis.
+
+  Once Gate publication is making progress again, a maintainer can consider
+  requeueing the original PR. First confirm its current head has a green
+  `PR Gate`, the required approvals still hold, and all review conversations
+  are resolved.
 - **Unresolved review conversation:** every review thread must be resolved,
   including threads marked **Outdated** after a push or branch update. Use
   the **Conversations** menu on **Files changed** to find them. The PR author
@@ -376,8 +394,9 @@ to update your fork's `main` before retrying the push. GitHub permits workflow
 files without that scope when the same paths and contents already exist on
 another branch in the fork. See [GitHub's scope documentation][oauth-scopes].
 
-Once PR Gate passes on the new head, the required approvals still hold, and
-all review conversations are resolved, the rule requeues the PR automatically.
+Once the checks required by the queue pass on the new head, the required
+approvals still hold, and all review conversations are resolved, the rule
+requeues the PR automatically.
 The `@mergifyio queue` command and
 **Requeue** checkbox require write permission by default; contributors do not
 need them for this recovery.

@@ -61,6 +61,9 @@ func (d *Deployer) Install(ctx context.Context, opts InstallOptions) error {
 	if opts.Version != "" {
 		args = append(args, "--version", opts.Version)
 	}
+	if opts.ResetThenReuseValues {
+		args = append(args, "--reset-then-reuse-values")
+	}
 
 	for _, valuesFile := range opts.ValuesFiles {
 		args = append(args, "-f", valuesFile)
@@ -448,6 +451,10 @@ type InstallOptions struct {
 
 	// Wait waits for resources to be ready
 	Wait bool
+
+	// ResetThenReuseValues reapplies the previous release's overrides on top of
+	// the new chart's defaults during an upgrade.
+	ResetThenReuseValues bool
 
 	// Timeout is the timeout for waiting
 	Timeout string

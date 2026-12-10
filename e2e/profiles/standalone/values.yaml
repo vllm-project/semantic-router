@@ -109,6 +109,13 @@ configOverride:
     - name: no-route
       decisions: []
   global:
+    services:
+      management_api:
+        auth:
+          mode: bearer
+          tokens:
+            - env: VSR_E2E_STANDALONE_MANAGEMENT_TOKEN
+              role: viewer
     model_catalog:
       deployments:
         primary:
@@ -127,3 +134,6 @@ configOverride:
           - 502
           - 503
           - 504
+extraEnv:
+  - name: VSR_E2E_STANDALONE_MANAGEMENT_TOKEN
+    value: standalone-e2e-management-token

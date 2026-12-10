@@ -66,10 +66,12 @@ from memory_tests import (
 from memory_tests.base import HTTP_OK
 from memory_tests.reporting import InventoryResult, summarize_result, test_ids
 from memory_tests.test_milvus_fault_proxy import MilvusFaultProxyTest
+from memory_tests.test_milvus_verifier import MilvusVerifierTest
 from memory_tests.test_persistence_receipts_unit import (
     PersistenceReceiptAssertionsTest,
     ShutdownReceiptAssertionsTest,
 )
+from memory_tests.test_storage_unit import MemoryStorageAssertionsTest
 
 
 def run_tests():
@@ -119,10 +121,12 @@ def run_tests():
             SupersededMemoryTest,
             PluginCombinationTest,
             MemoryStorageTest,
+            MemoryStorageAssertionsTest,
             # P1: Per-decision plugin behavior
             PerDecisionMemoryDisabledTest,
             PerDecisionThresholdOverrideTest,
             MilvusFaultProxyTest,
+            MilvusVerifierTest,
             PersistenceReceiptAssertionsTest,
             # P2: Persistence receipts with controlled write faults
             MemoryPersistenceReceiptTest,

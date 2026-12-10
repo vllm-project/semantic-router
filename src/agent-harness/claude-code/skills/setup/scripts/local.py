@@ -24,7 +24,7 @@ import runtime
 
 HOME = Path.home() / ".local/share/vsr"
 # Pinned so every install gets the runtime vSR was tested against; to bump, test a newer main commit and paste its full SHA.
-COMMIT = "579e0ca2a0b1b03580eada4213da84fe68db57c2"
+COMMIT = "97446cc6baa185f491e0d86f8f4c0133bf993354"
 PACKAGE = (
     "vllm-srun @ git+https://github.com/vllm-project/semantic-router.git"
     f"@{COMMIT}#subdirectory=src/model-runtime"
