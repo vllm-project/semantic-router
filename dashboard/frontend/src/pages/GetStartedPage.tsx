@@ -760,8 +760,9 @@ export default function GetStartedPage() {
   }, [chatModels, modelQuery])
   const modelWindow = getPageWindow(matchingModels.length, modelPage, MODEL_CHOICES_PER_PAGE)
   const visibleModels = paginateRows(matchingModels, modelWindow)
-  // Open the page that holds the selected model, as a link to one selects it.
-  const selectedIndex = selected ? chatModels.indexOf(selected) : -1
+  // Open the page that holds the selected model, as a link to one selects it,
+  // counted among the models the search shows.
+  const selectedIndex = selected ? matchingModels.indexOf(selected) : -1
   useEffect(() => {
     if (selectedIndex >= 0) setModelPage(Math.floor(selectedIndex / MODEL_CHOICES_PER_PAGE) + 1)
   }, [selectedIndex])

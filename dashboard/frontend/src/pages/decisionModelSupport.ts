@@ -169,11 +169,13 @@ export function configuredDecisionDeployment(config: unknown): string {
 export function configuredDecisionTransport(config: unknown): {
   provider?: string
   endpoint?: string
+  model?: string
 } {
   const entry = record(record(catalogOf(config).deployments)[configuredDecisionDeployment(config)])
   return {
     provider: typeof entry.provider === 'string' ? entry.provider : undefined,
     endpoint: typeof entry.endpoint === 'string' ? entry.endpoint : undefined,
+    model: typeof entry.model === 'string' ? entry.model : undefined,
   }
 }
 export function configuredDecisionModel(config: unknown): DecisionModelName {

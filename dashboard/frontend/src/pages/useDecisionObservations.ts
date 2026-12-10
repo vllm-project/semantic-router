@@ -13,7 +13,14 @@ export interface DecisionObservations {
   requests: number
   failed: number
   timed_out: number
-  models: Array<{ model: string; calls: number; requests: number }>
+  /** Per model a decision call named: its requests, and of those the ones that failed or timed out. */
+  models: Array<{
+    model: string
+    calls: number
+    requests: number
+    failed?: number
+    timed_out?: number
+  }>
   questions: Array<{
     question: string
     errors: number
@@ -74,18 +81,25 @@ export interface ExternalDecisionHealth {
   latencyNote?: string
 }
 
+/**
+ * One deployment's health from its own calls: the replay counts of the model
+ * it serves, never another deployment's.
+ */
 export function externalDecisionHealth(
   observations: DecisionObservations | null | undefined,
   deployment: string,
+  model?: string,
 ): ExternalDecisionHealth | null {
   if (!observations) return null
   const latency = observations.latency.find((entry) => entry.deployment === deployment)
-  const answered = Math.max(0, observations.requests - observations.failed)
+  const calls = observations.models.find((entry) => entry.model === (model || deployment))
+  const requests = calls?.requests ?? 0
+  const answered = Math.max(0, requests - (calls?.failed ?? 0))
   return {
-    requests: observations.requests,
+    requests,
     answered,
-    timedOut: observations.timed_out,
-    successRate: observations.requests ? answered / observations.requests : null,
+    timedOut: calls?.timed_out ?? 0,
+    successRate: requests ? answered / requests : null,
     p50: latency?.p50_ms,
     p95: latency?.p95_ms,
     latencyNote:

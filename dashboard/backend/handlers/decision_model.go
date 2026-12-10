@@ -43,6 +43,22 @@ type decisionModelDeployment struct {
 	Forwarded bool `json:"forwarded,omitempty"`
 }
 
+// DecisionModelTestRequest is one diagnostic test of a decision deployment.
+type DecisionModelTestRequest struct {
+	Deployment string          `json:"deployment"`
+	Request    json.RawMessage `json:"request"`
+	// Credential is a delegated credential for one test of an external
+	// decision API; it is never stored, logged or sent to the Router.
+	Credential string `json:"credential,omitempty"`
+}
+
+// DecisionModelCapabilities and DecisionObservations name the answers of the
+// capabilities and observations routes for the API contract.
+type (
+	DecisionModelCapabilities = decisionModelCapabilities
+	DecisionObservations      = decisionObservations
+)
+
 type decisionModelCapabilities struct {
 	ServingMode string                    `json:"serving_mode"`
 	TimeoutMS   int                       `json:"timeout_ms"`
@@ -85,13 +101,7 @@ func (t decisionModelTransport) serveHTTP(w http.ResponseWriter, r *http.Request
 		decisionModelError(w, 405, "method_not_allowed", "Unsupported Decision Model operation")
 		return
 	}
-	var request struct {
-		Deployment string          `json:"deployment"`
-		Request    json.RawMessage `json:"request"`
-		// Credential is a delegated credential for one test of an external
-		// decision API; it is never stored, logged or sent to the Router.
-		Credential string `json:"credential,omitempty"`
-	}
+	var request DecisionModelTestRequest
 	if post {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, decisionModelRequestLimit))
 		decoder.DisallowUnknownFields()
@@ -101,7 +111,7 @@ func (t decisionModelTransport) serveHTTP(w http.ResponseWriter, r *http.Request
 			decisionModelError(w, 413, "request_too_large", "The request exceeds 2 MiB")
 			return
 		}
-		if err != nil || strings.TrimSpace(request.Deployment) == "" || len(request.Request) == 0 {
+		if err != nil || strings.TrimSpace(request.Deployment) == "" || !bytes.HasPrefix(bytes.TrimSpace(request.Request), []byte("{")) {
 			decisionModelError(w, 400, "invalid_request", "Provide a deployment and a native System One request")
 			return
 		}

@@ -254,3 +254,41 @@ func TestALocalForwardCarriesAnExternalDecisionTest(t *testing.T) {
 		t.Errorf("a forward without its token answered %d: %s", missing.Code, missing.Body.String())
 	}
 }
+
+// An external API refusing the test's credential never answers 401, which the
+// Dashboard's client takes as its own session ending; a request that is not
+// an object is refused before it is forwarded.
+func TestAnExternalDecisionAPIRefusingTheCredentialKeepsTheSession(t *testing.T) {
+	catalogSystemOnes = &catalogSystemOne{}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid_api_key"}`))
+	}))
+	t.Cleanup(api.Close)
+	handler := DecisionModelHandlerWithConfig(emptyRuntime(t, nil).URL, writeCatalogDecisionConfig(t, api.URL+"/v1/systemone", "delegated"), DecisionForward{})
+	post := func(body string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		handler(response, asDecisionAdmin(httptest.NewRequest(http.MethodPost, "/api/decision-model/test", strings.NewReader(body)), true))
+		return response
+	}
+	response := post(`{"deployment":"remote-decider","request":` + syntheticDecisionRequest + `,"credential":"` + syntheticDecisionCredential + `"}`)
+	if response.Code == http.StatusUnauthorized || response.Code < 400 {
+		t.Fatalf("a refused credential answered %d: %s", response.Code, response.Body.String())
+	}
+	// A native-schema deployment takes the request as a JSON object as it is.
+	nativeConfig := writeCatalogDecisionConfig(t, api.URL+"/v1/systemone", "delegated")
+	raw, _ := os.ReadFile(nativeConfig)
+	native := strings.Replace(string(raw), "        model: synthetic-decider\n", "        model: synthetic-decider\n        schema: vllm-sr/4.0\n", 1)
+	if err := os.WriteFile(nativeConfig, []byte(native), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalogSystemOnes = &catalogSystemOne{}
+	handler = DecisionModelHandlerWithConfig(emptyRuntime(t, nil).URL, nativeConfig, DecisionForward{})
+	for _, request := range []string{"null", `"text"`, "[]"} {
+		response := post(`{"deployment":"remote-decider","request":` + request + `,"credential":"` + syntheticDecisionCredential + `"}`)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "invalid_request") {
+			t.Errorf("request %s answered %d: %s", request, response.Code, response.Body.String())
+		}
+	}
+}

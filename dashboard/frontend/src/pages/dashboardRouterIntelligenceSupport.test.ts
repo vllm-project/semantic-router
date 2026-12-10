@@ -115,6 +115,7 @@ describe('decision model deployment state', () => {
       tone: 'success',
       label: 'Ready',
       detail: 'rocm:0 · 2 of 2 replicas ready',
+      ready: true,
     })
     expect(
       decisionModelHealth(config, {
@@ -152,6 +153,7 @@ describe('decision model deployment state', () => {
       tone: 'neutral',
       label: 'Not reported',
       detail: 'The model runtime has not reported the judge deployment yet',
+      ready: false,
     })
   })
 })
@@ -176,7 +178,12 @@ describe('external decision API state', () => {
     requests,
     failed,
     timed_out: failed,
-    models: [],
+    models: requests
+      ? [
+          { model: 'synthetic-decider', calls: requests, requests, failed, timed_out: failed },
+          { model: 'another-decider', calls: 99, requests: 99, failed: 0, timed_out: 0 },
+        ]
+      : [],
     questions: [],
     answers: [],
     latency: [{ deployment: 'remote-decider', calls: 40, timeouts: 1, failures: 1, p50_ms: 240 }],
@@ -200,12 +207,14 @@ describe('external decision API state', () => {
     expect(decisionModelHealth(external, null, null, observations(40, 1))).toMatchObject({
       tone: 'success',
       label: 'Answering',
+      ready: true,
       detail:
         'External decision API at decisions.example.test · 97.5% of 40 recent requests answered · p50 240 ms',
     })
     expect(decisionModelHealth(external, null, null, observations(40, 30))).toMatchObject({
       tone: 'danger',
       label: 'Failing calls',
+      ready: false,
     })
   })
 })

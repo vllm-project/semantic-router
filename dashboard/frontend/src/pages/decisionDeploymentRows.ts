@@ -121,7 +121,14 @@ export function decisionDeploymentRows({
       const observed = remote
         ? undefined
         : inventory?.deployments.find((item) => item.name === name)
-      const health = remote ? externalDecisionHealth(observations, name) : null
+      const servedModel = (effective as { model?: unknown } | undefined)?.model
+      const health = remote
+        ? externalDecisionHealth(
+            observations,
+            name,
+            typeof servedModel === 'string' ? servedModel : undefined,
+          )
+        : null
       const isDefault = name === defaultName
       const artifact = effective?.artifact ?? observed?.repo
       const model =

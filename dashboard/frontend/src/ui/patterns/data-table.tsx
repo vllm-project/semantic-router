@@ -61,6 +61,20 @@ function nextSort(current: DataTableSort | null, id: string): DataTableSort | nu
   return current.dir === 'desc' ? { id, dir: 'asc' } : null
 }
 
+/**
+ * Select all on a page of rows: selects the page's rows, or clears them when
+ * all are selected, and keeps what other pages have selected.
+ */
+export function togglePageSelection(selected: Set<string>, pageIds: string[]): Set<string> {
+  const next = new Set(selected)
+  const allSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id))
+  for (const id of pageIds) {
+    if (allSelected) next.delete(id)
+    else next.add(id)
+  }
+  return next
+}
+
 export function DataTable<T>({
   data,
   columns,
@@ -136,7 +150,7 @@ export function DataTable<T>({
   const allSelected = ids.length > 0 && ids.every((id) => selectedSet.has(id))
   const someSelected = ids.some((id) => selectedSet.has(id))
 
-  const toggleAll = () => onSelectedChange?.(allSelected ? new Set() : new Set(ids))
+  const toggleAll = () => onSelectedChange?.(togglePageSelection(selectedSet, ids))
   const toggleOne = (id: string) => {
     const next = new Set(selectedSet)
     if (next.has(id)) next.delete(id)

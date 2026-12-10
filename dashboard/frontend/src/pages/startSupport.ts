@@ -465,7 +465,7 @@ export function buildStartChecklist({
   config: RouterConfig | null
   replay: ReplayFacts
   /** The decision model's state as Models › Decision models reads it; the Router's report otherwise. */
-  decisionModel?: { model: string; label: string } | null
+  decisionModel?: { model: string; label: string; ready: boolean } | null
   now?: number
 }): StartStep[] {
   const overall = status?.overall?.toLowerCase()
@@ -509,9 +509,8 @@ export function buildStartChecklist({
             : decisionModel.label === 'Answering'
               ? `${decisionModel.model} answers as an external API`
               : `${decisionModel.model} · ${decisionModel.label}`,
-        // An external decision API is deployed once its calls answer.
-        state:
-          decisionModel.label === 'Ready' || decisionModel.label === 'Answering' ? 'done' : 'todo',
+        // Ready in the runtime, or an external decision API whose calls answer.
+        state: decisionModel.ready ? 'done' : 'todo',
         to: '/models/decision',
       }
     : {

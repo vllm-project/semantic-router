@@ -42,7 +42,7 @@ const observations = {
   requests: 40,
   failed: 2,
   timed_out: 1,
-  models: [{ model: 'synthetic-decider', calls: 40, requests: 40 }],
+  models: [{ model: 'synthetic-decider', calls: 40, requests: 40, failed: 2, timed_out: 1 }],
   questions: [],
   answers: [],
   latency: [

@@ -73,7 +73,7 @@ func TestDecisionObservationsComeFromReplayAndRouterMetrics(t *testing.T) {
 	if observed.Since == nil || observed.Until == nil || !observed.Since.Equal(time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)) {
 		t.Errorf("window %v..%v", observed.Since, observed.Until)
 	}
-	if len(observed.Models) != 1 || observed.Models[0] != (decisionModelCalls{Model: "synthetic-decider", Calls: 2, Requests: 2}) {
+	if len(observed.Models) != 1 || observed.Models[0] != (decisionModelCalls{Model: "synthetic-decider", Calls: 2, Requests: 2, Failed: 1, TimedOut: 1}) {
 		t.Errorf("models %+v", observed.Models)
 	}
 	if len(observed.Questions) != 1 || observed.Questions[0].Question != "user_feedback:wrong_answer" || observed.Questions[0].Timeouts != 1 || observed.Questions[0].Reasons["timeout"] != 1 {
@@ -128,4 +128,27 @@ func optionalMS(value *float64) any {
 		return nil
 	}
 	return *value
+}
+
+// A failure counts against the deployments its request asked, not against a
+// deployment another request asked.
+func TestDecisionFailuresCountPerDeployment(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{"timestamp":"2026-11-30T10:00:00Z","cost_accounting":{"router_calls":[{"model":"decider-a","kind":"systemone","calls":1}]}},
+		{"timestamp":"2026-11-30T10:01:00Z","signal_errors":{"user_feedback:x":"systemone_timeout"},
+		 "cost_accounting":{"router_calls":[{"model":"decider-b","kind":"systemone","calls":1}]}}]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	byModel := map[string]decisionModelCalls{}
+	for _, entry := range observed.Models {
+		byModel[entry.Model] = entry
+	}
+	if a := byModel["decider-a"]; a.Requests != 1 || a.Failed != 0 || a.TimedOut != 0 {
+		t.Errorf("decider-a %+v", a)
+	}
+	if b := byModel["decider-b"]; b.Requests != 1 || b.Failed != 1 || b.TimedOut != 1 {
+		t.Errorf("decider-b %+v", b)
+	}
 }

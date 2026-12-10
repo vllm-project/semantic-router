@@ -52,10 +52,15 @@ type decisionObservations struct {
 	ReplayUnavailable  string                   `json:"replay_unavailable,omitempty"`
 }
 
+// decisionModelCalls are one deployment's calls: the requests that asked it,
+// and of those, the ones that had a question fail or time out. A request that
+// asked several deployments counts its failure for each.
 type decisionModelCalls struct {
 	Model    string `json:"model"`
 	Calls    int    `json:"calls"`
 	Requests int    `json:"requests"`
+	Failed   int    `json:"failed"`
+	TimedOut int    `json:"timed_out"`
 }
 
 type decisionQuestionErrors struct {
@@ -213,8 +218,8 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 			}
 		}
 		asked := false
+		counted := map[string]bool{}
 		if record.CostAccounting != nil {
-			counted := map[string]bool{}
 			for _, call := range record.CostAccounting.RouterCalls {
 				if call.Kind != systemOneCallKind {
 					continue
@@ -265,6 +270,14 @@ func summarizeDecisionCalls(records []observedReplayRecord) decisionObservations
 		}
 		if timedOut {
 			observed.TimedOut++
+		}
+		for model := range counted {
+			if failed {
+				models[model].Failed++
+			}
+			if timedOut {
+				models[model].TimedOut++
+			}
 		}
 	}
 	for _, entry := range models {

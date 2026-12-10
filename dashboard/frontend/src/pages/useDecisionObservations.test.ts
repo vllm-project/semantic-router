@@ -11,7 +11,10 @@ const observed = {
   requests: 8,
   failed: 2,
   timed_out: 1,
-  models: [],
+  models: [
+    { model: 'synthetic-decider', calls: 9, requests: 8, failed: 2, timed_out: 1 },
+    { model: 'other-decider', calls: 3, requests: 3, failed: 0, timed_out: 0 },
+  ],
   questions: [],
   answers: [],
   latency: [],
@@ -25,8 +28,8 @@ describe('decision observations', () => {
     expect(isDecisionObservations(null)).toBe(false)
   })
 
-  it('reads an external API health and says why latency is missing', () => {
-    expect(externalDecisionHealth(observed, 'remote-decider')).toEqual({
+  it('reads an external API health from its own calls and says why latency is missing', () => {
+    expect(externalDecisionHealth(observed, 'remote-decider', 'synthetic-decider')).toEqual({
       requests: 8,
       answered: 6,
       timedOut: 1,
@@ -36,8 +39,13 @@ describe('decision observations', () => {
       latencyNote: 'no Router metrics URL is configured (TARGET_ROUTER_METRICS_URL)',
     })
     expect(externalDecisionHealth(null, 'remote-decider')).toBeNull()
+    // Another deployment's successful calls do not make an idle one look healthy.
+    expect(externalDecisionHealth(observed, 'idle-decider', 'idle-model')).toMatchObject({
+      requests: 0,
+      successRate: null,
+    })
     expect(
-      externalDecisionHealth({ ...observed, requests: 0, failed: 0 }, 'remote-decider')
+      externalDecisionHealth({ ...observed, models: [] }, 'remote-decider', 'synthetic-decider')
         ?.successRate,
     ).toBeNull()
   })
