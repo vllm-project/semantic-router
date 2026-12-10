@@ -1,0 +1,147 @@
+"""recipe-lab rsi subcommands (canonical orchestration CLI)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import yaml
+
+from recipe_lab.rsi.adapters_builtin import MemoryEvidence, StaticInventory
+from recipe_lab.rsi.models import IntentSpec
+from recipe_lab.rsi.orchestrator import RSIOrchestrator
+
+
+def _load_intent(path: Path) -> IntentSpec:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit("intent must be a mapping")
+    return IntentSpec.from_mapping(data)
+
+
+def _orch(args: argparse.Namespace) -> RSIOrchestrator:
+    intent = _load_intent(Path(args.intent))
+    models = list(args.model or [])
+    evidence_items = []
+    if args.evidence:
+        for line in Path(args.evidence).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                evidence_items.append(json.loads(line))
+    return RSIOrchestrator(
+        intent=intent,
+        workdir=Path(args.workdir),
+        inventory=StaticInventory(models),
+        evidence=MemoryEvidence(evidence_items),
+    )
+
+
+def _print(obj: dict) -> None:
+    json.dump(obj, sys.stdout, indent=2, sort_keys=True)
+    sys.stdout.write("\n")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="recipe-lab rsi")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add_common(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--intent", required=True, help="IntentSpec YAML path")
+        sp.add_argument("--workdir", default=".rsi", help="RSI state directory")
+        sp.add_argument(
+            "--model",
+            action="append",
+            default=[],
+            help="Inventory model name (repeatable)",
+        )
+        sp.add_argument(
+            "--evidence",
+            default=None,
+            help="JSONL evidence file (outcome/class per line)",
+        )
+
+    for name in ("plan", "status", "bootstrap", "run", "ledger"):
+        sp = sub.add_parser(name)
+        add_common(sp)
+
+    sp = sub.add_parser("set-autonomy")
+    add_common(sp)
+    sp.add_argument("mode", choices=["observe", "propose", "shadow", "canary", "auto"])
+
+    sp = sub.add_parser("approve")
+    add_common(sp)
+    sp.add_argument("candidate_id")
+
+    sp = sub.add_parser("rollback")
+    add_common(sp)
+    sp.add_argument("--to", dest="version_id", default=None)
+
+    sp = sub.add_parser("init")
+    sp.add_argument("--output", required=True)
+    sp.add_argument("--name", default="default")
+    sp.add_argument("--provider-name", default="local")
+    sp.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    sp.add_argument("--autonomy", default="shadow")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.cmd == "init":
+        intent = IntentSpec.from_mapping(
+            {
+                "apiVersion": "rsi/v1alpha1",
+                "kind": "IntentSpec",
+                "metadata": {"name": args.name},
+                "spec": {
+                    "profile": "quality_then_cost",
+                    "inventory": {
+                        "providers": [
+                            {
+                                "name": args.provider_name,
+                                "base_url": args.base_url,
+                                "discovery": "openai_models",
+                            }
+                        ]
+                    },
+                    "autonomy": {"mode": args.autonomy},
+                    "redlines": {"never_route": []},
+                },
+            }
+        )
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(yaml.safe_dump(intent.to_dict(), sort_keys=False), encoding="utf-8")
+        _print({"status": "ok", "path": str(out)})
+        return 0
+
+    orch = _orch(args)
+    if args.cmd == "plan":
+        _print(orch.plan())
+        return 0
+    if args.cmd == "status":
+        _print(orch.status())
+        return 0
+    if args.cmd == "bootstrap":
+        _print(orch.ensure_bootstrap())
+        return 0
+    if args.cmd == "run":
+        _print(orch.run_once().to_dict())
+        return 0
+    if args.cmd == "ledger":
+        _print({"events": orch.ledger.top(limit=50)})
+        return 0
+    if args.cmd == "set-autonomy":
+        _print(orch.set_autonomy(args.mode))
+        return 0
+    if args.cmd == "approve":
+        _print(orch.approve(args.candidate_id).to_dict())
+        return 0
+    if args.cmd == "rollback":
+        _print(orch.rollback(args.version_id))
+        return 0
+    parser.error(f"unknown command {args.cmd}")
+    return 2

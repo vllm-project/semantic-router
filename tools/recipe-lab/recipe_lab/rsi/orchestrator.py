@@ -1,0 +1,437 @@
+"""RSI orchestrator: observe -> diagnose -> propose -> evaluate -> promote."""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Sequence
+
+from recipe_lab.rsi.adapters_builtin import (
+    HeuristicDiagnoser,
+    MemoryActuator,
+    MemoryEvidence,
+    PassThroughEvaluator,
+    StaticInventory,
+)
+from recipe_lab.rsi.mutate import apply_sites
+from recipe_lab.rsi.bootstrap import bootstrap_version
+from recipe_lab.rsi.graduation import GraduationState, check_graduation
+from recipe_lab.rsi.ids import new_id, utc_ts
+from recipe_lab.rsi.models import (
+    AutonomyMode,
+    Candidate,
+    CandidateSite,
+    IntentSpec,
+    IterationResult,
+    ResolvedGoal,
+    VerdictResult,
+)
+from recipe_lab.rsi.monitors import check_canary_monitors
+from recipe_lab.rsi.registry import collect_candidates, feasible_best
+from recipe_lab.rsi.resolve import resolve_goal
+from recipe_lab.rsi.store import FileLedger, FileVersionStore
+
+
+@dataclass
+class CircuitBreaker:
+    open: bool = False
+    failures: int = 0
+    threshold: int = 3
+
+    def record_rollback(self) -> None:
+        self.failures += 1
+        if self.failures >= self.threshold:
+            self.open = True
+
+    def reset_success(self) -> None:
+        self.failures = 0
+        self.open = False
+
+
+@dataclass
+class RSIOrchestrator:
+    intent: IntentSpec
+    workdir: Path
+    inventory: Any = field(default_factory=StaticInventory)
+    evidence: Any = field(default_factory=MemoryEvidence)
+    diagnoser: Any = field(default_factory=HeuristicDiagnoser)
+    evaluator: Any = field(default_factory=PassThroughEvaluator)
+    actuator: Any = field(default_factory=MemoryActuator)
+    graduation_state: GraduationState = field(default_factory=GraduationState)
+    promotions_today: int = 0
+    baseline_metrics: dict[str, float] = field(
+        default_factory=lambda: {
+            "quality": 0.88,
+            "cost": 0.05,
+            "error_rate": 0.015,
+            "p95_ms": 900.0,
+            "switch_rate": 0.02,
+            "strong_share": 0.5,
+        }
+    )
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    circuit: CircuitBreaker = field(default_factory=CircuitBreaker)
+
+    def __post_init__(self) -> None:
+        self.workdir = Path(self.workdir)
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        self.ledger = FileLedger(self.workdir / "ledger.jsonl")
+        self.versions = FileVersionStore(self.workdir / "versions.json")
+        self._goal: ResolvedGoal | None = None
+
+    def plan(self) -> dict[str, Any]:
+        inv = self.inventory.snapshot(self.intent)
+        goal = resolve_goal(self.intent, inv)
+        self._goal = goal
+        return {
+            "intent": self.intent.to_dict(),
+            "resolved_goal": {
+                "digest": goal.digest,
+                "profile": goal.profile,
+                "autonomy": goal.autonomy.value,
+                "non_inferior_delta": goal.non_inferior_delta,
+                "inventory_digest": goal.inventory_digest,
+            },
+            "inventory": {
+                "models": inv.models,
+                "eligible": inv.eligible(self.intent.redlines.never_route),
+                "digest": inv.digest(),
+            },
+            "graduation": check_graduation(
+                self.intent, self.graduation_state, target=AutonomyMode.AUTO
+            ).to_dict(),
+            "active_version": None
+            if self.versions.get_active() is None
+            else self.versions.get_active().to_dict(),
+        }
+
+    def status(self) -> dict[str, Any]:
+        active = self.versions.get_active()
+        return {
+            "intent_name": self.intent.name,
+            "autonomy": self.intent.autonomy.value,
+            "active_version": None if active is None else active.id,
+            "promotions_today": self.promotions_today,
+            "circuit_open": self.circuit.open,
+            "graduation_state": self.graduation_state.to_dict(),
+            "ledger_tail": self.ledger.top(limit=5),
+        }
+
+    def ensure_bootstrap(self) -> dict[str, Any]:
+        with self._lock:
+            return self._ensure_bootstrap_locked()
+
+    def _ensure_bootstrap_locked(self) -> dict[str, Any]:
+        if self.versions.get_active() is not None:
+            return {"status": "exists", "version": self.versions.get_active().to_dict()}
+        inv = self.inventory.snapshot(self.intent)
+        goal = resolve_goal(self.intent, inv)
+        self._goal = goal
+        version = bootstrap_version(self.intent, inv, goal)
+        self.actuator.apply(version.document, mode="full", traffic_percent=100)
+        self.versions.put(version, activate=True)
+        self.ledger.append(
+            "version.bootstrap",
+            {"version_id": version.id, "config_digest": version.config_digest},
+        )
+        return {"status": "bootstrapped", "version": version.to_dict()}
+
+    def set_autonomy(self, mode: str) -> dict[str, Any]:
+        target = AutonomyMode(mode)
+        if target in (AutonomyMode.AUTO, AutonomyMode.CANARY):
+            decision = check_graduation(
+                self.intent, self.graduation_state, target=target
+            )
+            if not decision.allowed:
+                return {"status": "rejected", "reasons": decision.reasons}
+        self.intent.autonomy = target
+        self.ledger.append("autonomy.set", {"mode": target.value})
+        return {"status": "ok", "mode": target.value}
+
+    def run_once(self) -> IterationResult:
+        with self._lock:
+            return self._run_once_locked()
+
+    def _run_once_locked(self) -> IterationResult:
+        if self.circuit.open:
+            return IterationResult(
+                status="circuit_open",
+                detail="auto promotions frozen after rollback storm",
+            )
+        self._ensure_bootstrap_locked()
+        active = self.versions.get_active()
+        assert active is not None
+        inv = self.inventory.snapshot(self.intent)
+        goal = resolve_goal(self.intent, inv)
+        self._goal = goal
+
+        if not self.intent.long_loop.enabled:
+            return IterationResult(status="long_loop_disabled", detail="short loop only")
+
+        bundle = self.evidence.query("latest", goal)
+        findings = self.diagnoser.diagnose(bundle, goal, active)
+        # Mark handoff for require_human classes.
+        for f in findings:
+            if f.class_name in self.intent.redlines.require_human:
+                f.handoff = True
+        self.graduation_state.open_require_human = sum(1 for f in findings if f.handoff)
+        for f in findings:
+            self.ledger.append("finding", f.to_dict())
+
+        if not findings:
+            # Still allow short-loop graduation attempt.
+            self._maybe_graduate_short_loop(active, goal)
+            return IterationResult(status="no_findings", findings=[])
+
+        if all(f.handoff for f in findings):
+            return IterationResult(
+                status="handoff",
+                findings=findings,
+                detail="all findings require human",
+            )
+
+        actionable = [f for f in findings if not f.handoff]
+        candidates = collect_candidates(actionable, active, goal, inv, self.intent)
+        for c in candidates:
+            self.ledger.append("candidate", c.to_dict())
+
+        if not candidates:
+            return IterationResult(
+                status="no_candidates",
+                findings=findings,
+                detail="proposers produced nothing legal",
+            )
+
+        tiers = ["validate", "replay"]
+        if self.intent.autonomy in {
+            AutonomyMode.SHADOW,
+            AutonomyMode.CANARY,
+            AutonomyMode.AUTO,
+            AutonomyMode.PROPOSE,
+        }:
+            tiers.append("shadow")
+        if self.intent.autonomy in {AutonomyMode.CANARY, AutonomyMode.AUTO}:
+            tiers.extend(["live", "canary"])
+
+        verdicts = []
+        for cand in candidates:
+            verdicts.extend(self.evaluator.evaluate(cand, tiers, active, goal))
+        for v in verdicts:
+            self.ledger.append("verdict", v.to_dict())
+
+        picked = feasible_best(candidates, verdicts, goal)
+        result = IterationResult(
+            findings=findings,
+            candidates=candidates,
+            verdicts=verdicts,
+            picked=picked,
+        )
+        if picked is None:
+            result.status = "no_feasible"
+            return result
+
+        autonomy = self.intent.autonomy
+        if autonomy == AutonomyMode.OBSERVE:
+            result.status = "observed"
+            result.detail = "observe-only; no actuation"
+            return result
+        if autonomy == AutonomyMode.PROPOSE:
+            result.status = "proposed"
+            result.promotion = {"needs_approval": True, "candidate_id": picked.id}
+            self.ledger.append(
+                "approval_needed",
+                {"candidate_id": picked.id, "digest": picked.config_digest},
+            )
+            return result
+
+        # shadow / canary / auto
+        decision = check_graduation(self.intent, self.graduation_state, target=autonomy)
+        if autonomy in {AutonomyMode.CANARY, AutonomyMode.AUTO} and not decision.allowed:
+            result.status = "blocked_by_graduation"
+            result.detail = "; ".join(decision.reasons)
+            # Fall back to shadow tracking.
+            autonomy = AutonomyMode.SHADOW
+
+        if autonomy == AutonomyMode.SHADOW:
+            shadow = self._materialize_version(picked, active, goal, verdicts, mode="shadow")
+            self.actuator.apply(shadow.document, mode="shadow", traffic_percent=0)
+            self.versions.put(shadow, activate=False)
+            self.graduation_state.shadow_days += 1.0 / 24.0  # fractional day per run approx
+            result.status = "shadowed"
+            result.promotion = {"version_id": shadow.id, "mode": "shadow"}
+            return result
+
+        # canary / auto promotion saga
+        if self.promotions_today >= self.intent.schedule.max_promotions_per_day:
+            result.status = "rate_limited"
+            return result
+
+        canary_verdicts = [v for v in verdicts if v.candidate_id == picked.id and v.tier == "canary"]
+        canary_metrics = (
+            canary_verdicts[-1].metrics if canary_verdicts else {"quality": 0.9, "error_rate": 0.01}
+        )
+        trips = check_canary_monitors(
+            self.baseline_metrics,
+            canary_metrics,
+            non_inferior_delta=goal.non_inferior_delta,
+        )
+        if trips:
+            self.ledger.append(
+                "promotion.regressed",
+                {"candidate_id": picked.id, "trips": [t.to_dict() for t in trips]},
+            )
+            self.circuit.record_rollback()
+            result.status = "canary_failed"
+            result.detail = str([t.name for t in trips])
+            result.promotion = {"rolled_back": True, "trips": [t.to_dict() for t in trips]}
+            return result
+
+        mode = "canary" if autonomy == AutonomyMode.CANARY else "full"
+        percent = goal.canary_traffic_percent if mode == "canary" else 100.0
+        new_ver = self._materialize_version(picked, active, goal, verdicts, mode=mode)
+        new_ver.traffic_percent = percent
+        new_ver.rollback_target = active.id
+        self.actuator.apply(new_ver.document, mode=mode, traffic_percent=percent)
+        self.versions.put(new_ver, activate=True)
+        self.promotions_today += 1
+        if mode == "canary":
+            self.graduation_state.canary_successes += 1
+        else:
+            self.graduation_state.canary_successes += 1
+            self.circuit.reset_success()
+            # Update baseline metrics from successful promote.
+            if canary_metrics:
+                self.baseline_metrics.update(
+                    {k: float(v) for k, v in canary_metrics.items()}
+                )
+        self.ledger.append(
+            "promotion.applied",
+            {
+                "version_id": new_ver.id,
+                "parent": active.id,
+                "mode": mode,
+                "percent": percent,
+            },
+        )
+        result.status = "promoted"
+        result.promotion = {"version_id": new_ver.id, "mode": mode, "percent": percent}
+        self._maybe_graduate_short_loop(new_ver, goal)
+        return result
+
+    def approve(self, candidate_id: str) -> IterationResult:
+        """Promote a previously proposed candidate (propose mode)."""
+        with self._lock:
+            active = self.versions.get_active()
+            if active is None:
+                return IterationResult(status="error", detail="no active version")
+            # Reconstruct from ledger.
+            cand_row = None
+            for row in self.ledger.list(kind="candidate", limit=500):
+                if row.get("payload", {}).get("id") == candidate_id:
+                    cand_row = row["payload"]
+            if cand_row is None:
+                return IterationResult(status="error", detail="candidate not found")
+            sites = [
+                CandidateSite(path=s["path"], from_value=s["from"], to_value=s["to"])
+                for s in cand_row.get("sites") or []
+            ]
+            cand = Candidate(
+                id=cand_row["id"],
+                parent_version=cand_row["parent_version"],
+                proposer=cand_row["proposer"],
+                change_summary=cand_row["change_summary"],
+                sites=sites,
+                document=dict(cand_row.get("document") or {}),
+                finding_refs=list((cand_row.get("provenance") or {}).get("finding_refs") or []),
+                config_digest=cand_row.get("config_digest", ""),
+            )
+            inv = self.inventory.snapshot(self.intent)
+            goal = resolve_goal(self.intent, inv)
+            verdicts = self.evaluator.evaluate(cand, ["validate", "replay"], active, goal)
+            new_ver = self._materialize_version(cand, active, goal, verdicts, mode="full")
+            self.actuator.apply(new_ver.document, mode="full", traffic_percent=100)
+            self.versions.put(new_ver, activate=True)
+            self.ledger.append("promotion.approved", {"version_id": new_ver.id})
+            return IterationResult(
+                status="promoted",
+                candidates=[cand],
+                verdicts=verdicts,
+                picked=cand,
+                promotion={"version_id": new_ver.id, "mode": "full"},
+            )
+
+    def rollback(self, version_id: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            active = self.versions.get_active()
+            target_id = version_id or (active.rollback_target if active else None)
+            if not target_id:
+                return {"status": "error", "detail": "no rollback target"}
+            target = self.versions.get(target_id)
+            if target is None:
+                return {"status": "error", "detail": f"unknown version {target_id}"}
+            self.actuator.rollback(target_id)
+            self.actuator.apply(target.document, mode="full", traffic_percent=100)
+            self.versions.activate(target_id)
+            self.circuit.record_rollback()
+            self.ledger.append(
+                "promotion.rollback",
+                {"to": target_id, "from": None if active is None else active.id},
+            )
+            return {"status": "ok", "active": target_id}
+
+    def _materialize_version(
+        self,
+        candidate: Candidate,
+        parent: Version,
+        goal: ResolvedGoal,
+        verdicts: Sequence,
+        *,
+        mode: str,
+    ):
+        from recipe_lab.rsi.models import Version
+
+        ver = Version(
+            id=new_id("ver"),
+            parent_id=parent.id,
+            candidate_id=candidate.id,
+            verdict_ids=[v.id for v in verdicts if v.candidate_id == candidate.id],
+            config_digest=candidate.config_digest,
+            resolved_goal_digest=goal.digest,
+            document=candidate.document,
+            traffic_mode=mode,
+            traffic_percent=0.0 if mode == "shadow" else 100.0,
+            rollback_target=parent.id,
+        )
+        return ver
+
+    def _maybe_graduate_short_loop(self, version, goal: ResolvedGoal) -> None:
+        """Auto observe->apply when reliability looks healthy."""
+        recipes = version.document.get("recipes") or []
+        if not recipes:
+            return
+        decisions = recipes[0].get("decisions") or []
+        if not decisions:
+            return
+        mode = (decisions[0].get("adaptations") or {}).get("mode")
+        if mode != "observe":
+            return
+        if self.baseline_metrics.get("error_rate", 1) > goal.max_error_rate:
+            return
+        if self.baseline_metrics.get("switch_rate", 1) > 0.1:
+            return
+        sites = [
+            CandidateSite(
+                path="recipes[name=rsi_bootstrap].decisions[name=default].adaptations.mode",
+                from_value="observe",
+                to_value="apply",
+            )
+        ]
+        doc = apply_sites(version.document, sites)
+        version.document = doc
+        self.actuator.apply(doc, mode=version.traffic_mode, traffic_percent=version.traffic_percent)
+        self.versions.put(version, activate=self.versions.get_active() and self.versions.get_active().id == version.id)
+        self.ledger.append(
+            "short_loop.graduated",
+            {"version_id": version.id, "mode": "apply", "ts": utc_ts()},
+        )

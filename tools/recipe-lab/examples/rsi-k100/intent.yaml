@@ -1,0 +1,66 @@
+apiVersion: rsi/v1alpha1
+kind: IntentSpec
+metadata:
+  name: k100-rsi
+spec:
+  profile: quality_then_cost
+  inventory:
+    providers:
+      - name: qwen3b
+        base_url: http://host.docker.internal:8001/v1
+        discovery: openai_models
+      - name: qwen7b
+        base_url: http://host.docker.internal:8002/v1
+        discovery: openai_models
+      - name: qwen14b
+        base_url: http://host.docker.internal:8003/v1
+        discovery: openai_models
+      - name: qwen32b
+        base_url: http://host.docker.internal:8004/v1
+        discovery: openai_models
+    models:
+      - name: Qwen/Qwen2.5-3B-Instruct
+        cost_class: low
+      - name: Qwen/Qwen2.5-7B-Instruct
+        cost_class: mid_low
+      - name: Qwen/Qwen2.5-14B-Instruct
+        cost_class: mid
+      - name: Qwen/Qwen2.5-32B-Instruct
+        cost_class: high
+  redlines:
+    never_route: []
+    never_change: []
+    require_human: []
+  autonomy:
+    mode: shadow
+    graduation:
+      require_shadow_days: 1
+      require_canary_successes: 2
+      max_rollback_rate_7d: 0.25
+    schedule:
+      diagnose_every: 30m
+      propose_every: 2h
+      max_promotions_per_day: 8
+  short_loop:
+    enabled: true
+    strategy: routing_sampling
+    candidate_set: decision
+    default_adaptation_mode: observe
+  long_loop:
+    enabled: true
+    proposers:
+      - fast
+      - modelrefs_ladder
+      - threshold
+      - rule
+      - session_policy
+      - topology
+    topology_enabled: true
+    max_candidates_per_round: 16
+  evaluation:
+    gates:
+      canary:
+        traffic_percent: 5
+        soak_minutes: 30
+  runtime_bindings:
+    router_mgmt_url: http://127.0.0.1:8080
