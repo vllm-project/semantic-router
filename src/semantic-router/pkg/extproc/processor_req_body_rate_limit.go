@@ -130,8 +130,12 @@ func (r *OpenAIRouter) createRateLimitResponse(decision *ratelimit.Decision) *ex
 			&core.HeaderValueOption{Header: &core.HeaderValue{Key: headers.RateLimitRemaining, RawValue: []byte(fmt.Sprintf("%d", decision.Remaining))}},
 		)
 		if !decision.ResetAt.IsZero() {
+			reset := decision.ResetAt.Unix()
+			if decision.ResetAt.Nanosecond() != 0 {
+				reset++
+			}
 			responseHeaders = append(responseHeaders, &core.HeaderValueOption{Header: &core.HeaderValue{
-				Key: headers.RateLimitReset, RawValue: []byte(fmt.Sprintf("%d", decision.ResetAt.Unix())),
+				Key: headers.RateLimitReset, RawValue: []byte(fmt.Sprintf("%d", reset)),
 			}})
 		}
 	}
