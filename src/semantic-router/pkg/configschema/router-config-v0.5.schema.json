@@ -6306,6 +6306,9 @@
       "properties": {
         "headers": {
           "$ref": "#/$defs/RouterLearningIdentityHeadersConfig"
+        },
+        "body": {
+          "type": "string"
         }
       },
       "additionalProperties": false,

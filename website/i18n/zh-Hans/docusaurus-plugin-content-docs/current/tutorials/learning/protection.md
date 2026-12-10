@@ -246,6 +246,30 @@ global:
 
 每个响应都在 `x-vsr-selected-reasoning-effort` 中说明其模型发送时所用的推理强度，并在 `x-vsr-ladder-move` 中说明它走的那一步（`effort_up`、`model_up`、`effort_down`、`model_down`、`keep`、`end`、`hold` 或 `fresh`）；缓冲响应在 `x-vsr-reasoning-tokens` 中给出其推理 token 数。Router Replay 记录 `ladder_move`、`reasoning_effort`、`reasoning_effort_source` 以及用量中的 `cost_accounting.reasoning_tokens`。
 
+### 多租户网关 {#multi-tenant-gateways}
+
+防护按客户端发送的 ID 为会话保存状态（保持的决策、模型和推理强度）。在同一个网关之后，每个调用方都能控制这些 ID，因此发送相同 ID 的两个调用方会共享同一个会话。防护从以下位置读取身份：
+
+- 会话请求头：`identity.headers.session`，否则为 `x-vsr-session-id`、`global.router.headers.session_id_headers` 接受的请求头，或 Codex 的 `session-id`；
+- 对话请求头 `identity.headers.conversation`（`conversation` 范围）；
+- 代理请求头：`identity.headers.agent`，否则为 Claude Code 的 `x-claude-code-agent-id` 或 Codex 的 `thread-id`；
+- 请求体和 Codex 的轮次元数据：Responses 请求的 `client_metadata`（`session_id`、`thread_id`、`turn_id` 以及其中携带的轮次元数据 JSON），以及 `x-codex-turn-metadata` 请求头。
+
+请求带有已认证用户时，每个防护键都按该用户划分命名空间，因此发送相同 ID 的两个用户永远不会共享会话。用户来自可信的用户 ID 请求头（`global.services.authz.identity.user_id_header`，默认为 `x-authz-user-id`）；独立部署的监听器只有设置了 `listeners[].identity.trust_headers` 才会保留该请求头。请设置 `USER_SCOPE_NAMESPACE_SECRET`，使命名空间带密钥。没有已认证用户的请求保持现有的键。升级后已认证用户使用新的键，因此他们的会话会重新做一次决策。
+
+`identity.body: ignore` 让防护不再从请求体和 Codex 的轮次元数据读取 ID。此时 Codex 会话按 Codex 同样会发送的 `session-id` 和 `thread-id` 请求头取键：
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          body: ignore   # trust（默认）或 ignore
+```
+
+Router 前面没有认证器时，服务多个调用方的网关需要按调用方划分上述每个请求头，并设置 `identity.body: ignore`。
+
 ## 守卫 {#guards}
 
 防护有两个守卫点：

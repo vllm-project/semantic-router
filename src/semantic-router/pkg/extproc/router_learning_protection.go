@@ -10,7 +10,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 const (
@@ -639,7 +638,7 @@ func (r *OpenAIRouter) protectionIdentity(
 		sessionID:           sessionID,
 		conversationID:      conversationID,
 		conversationDerived: conversationDerived,
-		memoryKey:           sessiontelemetry.RoutingSessionKey(config.DefaultRecipeName, components...),
+		memoryKey:           sessionKey(ctx, config.DefaultRecipeName, components...),
 		scope:               scope,
 		sessionHeader:       sessionHeader,
 		conversationHeader:  conversationHeader,

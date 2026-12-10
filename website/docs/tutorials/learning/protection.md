@@ -391,6 +391,51 @@ or `fresh`); a buffered response names its reasoning tokens in
 `reasoning_effort`, `reasoning_effort_source` and the usage's
 `cost_accounting.reasoning_tokens`.
 
+### Multi-tenant gateways
+
+Protection keys a session's state (its held decision, model and reasoning
+effort) on ids the client sends. Behind one gateway, every caller controls
+these ids, so two callers that send the same ids would share a session.
+Protection reads identity from:
+
+- the session header: `identity.headers.session`, else `x-vsr-session-id`,
+  a header `global.router.headers.session_id_headers` accepts, or Codex's
+  `session-id`;
+- the conversation header, `identity.headers.conversation` (scope
+  `conversation`);
+- the agent header: `identity.headers.agent`, else Claude Code's
+  `x-claude-code-agent-id` or Codex's `thread-id`;
+- the request body and Codex's turn metadata: a Responses request's
+  `client_metadata` (`session_id`, `thread_id`, `turn_id`, and the turn
+  metadata JSON it carries) and the `x-codex-turn-metadata` header.
+
+When a request has an authenticated user, every protection key is
+namespaced by that user, so two users that send the same ids never share a
+session. The user comes from the trusted user id header
+(`global.services.authz.identity.user_id_header`, `x-authz-user-id` by
+default), which a standalone listener keeps only with
+`listeners[].identity.trust_headers`. Set `USER_SCOPE_NAMESPACE_SECRET` so
+the namespace is keyed. A request without an authenticated user keeps
+today's keys. Upgrading starts new keys for authenticated users, so their
+sessions are decided once again.
+
+`identity.body: ignore` stops protection from reading ids from the request
+body and Codex's turn metadata. A Codex session is then keyed by the
+`session-id` and `thread-id` headers, which Codex also sends:
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          body: ignore   # trust (default) or ignore
+```
+
+Without an authenticator in front of the Router, a gateway that serves
+several callers has to scope each header above per caller, and set
+`identity.body: ignore`.
+
 ## Guards
 
 Protection has two guard points:
