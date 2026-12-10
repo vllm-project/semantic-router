@@ -123,6 +123,12 @@ def _decide(pairs: dict[str, dict], have: set[str]) -> tuple[str, str]:
             f"weight beats plain fusion (C-B {cb['mean_delta']:+.4f}, CI {cb['ci95']}) but the "
             "placebo arm D is missing — cannot rule out that any weighting would do."
         )
+    if "A" not in have:
+        return "INCONCLUSIVE", (
+            f"weight beats both plain fusion (C-B {cb['mean_delta']:+.4f}, CI {cb['ci95']}) and the "
+            f"random-weight placebo (C-D {cd['mean_delta']:+.4f}, CI {cd['ci95']}), but the "
+            "judge-solo arm A is missing — cannot check that fusion is no worse than one model."
+        )
     return "KEEP_GROUNDING", (
         f"weight beats both plain fusion (C-B {cb['mean_delta']:+.4f}, CI {cb['ci95']}) and the "
         f"random-weight placebo (C-D {cd['mean_delta']:+.4f}, CI {cd['ci95']}); the groundedness "

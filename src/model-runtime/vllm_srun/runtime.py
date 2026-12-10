@@ -25,14 +25,13 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from functools import partial
 from http import HTTPStatus
-from pathlib import Path
 from typing import Any
 
 from . import assets as assetlib
 from . import dtypes, media
 from .accel.autotune import KernelChoices, freeze_autotune
 from .accel.cpu import cap_threads
-from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig
+from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
 from .errors import (
     PackageError,
     RuntimeServiceError,
@@ -315,10 +314,6 @@ class ResultCache:
                 self._values.popitem(last=False)
 
 
-def _name_of(artifact: str) -> str:
-    return Path(artifact.rstrip("/")).name or artifact
-
-
 class ServedModel:
     """One model of the process: its configuration, loaded model, scheduler and health."""
 
@@ -354,6 +349,7 @@ class ServedModel:
         # The scheduler failure the model was degraded for (``report_failure``).
         self._reported: BaseException | None = None
         self._reporting = threading.Lock()
+        self._stop_lock = threading.Lock()
 
     # -- names ---------------------------------------------------------------
 
@@ -361,16 +357,42 @@ class ServedModel:
     def served_id(self) -> str | None:
         if self.config.name:
             return self.config.name
+        if len(self.runtime.served) > 1:
+            return self.label
         return self.model.info.id if self.model else None
 
     @property
     def label(self) -> str:
-        return self.served_id or _name_of(self.config.model)
+        return self.config.name or name_of(self.config.model)
 
     def names(self) -> set[str]:
-        names = {self.config.name, self.config.model, _name_of(self.config.model)}
+        names = {self.config.name, self.config.model, name_of(self.config.model)}
         if self.model is not None:
-            names |= {self.model.info.id, self.model.info.repo}
+            if not any(
+                other is not self
+                and (
+                    other.config.name == self.model.info.id
+                    or other.config.model == self.config.model
+                    or (
+                        other.model is not None
+                        and other.model.info.id == self.model.info.id
+                    )
+                )
+                for other in self.runtime.served
+            ):
+                names.add(self.model.info.id)
+            if self.model.info.repo and not any(
+                other is not self
+                and (
+                    other.config.name == self.model.info.repo
+                    or (
+                        other.model is not None
+                        and other.model.info.repo == self.model.info.repo
+                    )
+                )
+                for other in self.runtime.served
+            ):
+                names.add(self.model.info.repo)
         return {name for name in names if name}
 
     def accepts(self, name: str) -> bool:
@@ -723,21 +745,26 @@ class ServedModel:
 
         What still runs after ``timeout`` seconds, if anything; the model then stays open.
         """
-        stopped = self.scheduler.stop(timeout) if self.scheduler is not None else True
-        if self.model is None:
-            return None
-        if stopped:
-            self.model.close()
-            return None
-        forward = self.scheduler.forward if self.scheduler is not None else None
-        running = (
-            f"a forward of {forward.describe()} has run for "
-            f"{time.monotonic() - forward.started:.0f} s"
-            if forward is not None
-            else "its worker has not stopped"
-        )
-        log.warning("%s: %s; the model stays open", self.label, running)
-        return f"{self.label}: {running}"
+        with self._stop_lock:
+            stopped = (
+                self.scheduler.stop(timeout) if self.scheduler is not None else True
+            )
+            if self.model is None:
+                return None
+            if stopped:
+                model = self.model
+                self.model = None
+                model.close()
+                return None
+            forward = self.scheduler.forward if self.scheduler is not None else None
+            running = (
+                f"a forward of {forward.describe()} has run for "
+                f"{time.monotonic() - forward.started:.0f} s"
+                if forward is not None
+                else "its worker has not stopped"
+            )
+            log.warning("%s: %s; the model stays open", self.label, running)
+            return f"{self.label}: {running}"
 
     @property
     def stalled(self) -> str | None:
@@ -848,11 +875,14 @@ class ServedModel:
         item_lists: list[list[Any]],
         deadlines: list[float | None],
         timing: RunTiming | None = None,
+        left: threading.Event | None = None,
     ) -> list[Future[Results[Any]]] | None:
         """Run the group on this thread if the model's scheduler is idle (never on the event loop)."""
         if self.scheduler is None:
             return None
-        return self.scheduler.run_now(item_lists, deadlines=deadlines, timing=timing)
+        return self.scheduler.run_now(
+            item_lists, deadlines=deadlines, timing=timing, left=left
+        )
 
     def meta(self, queue_ms: float, compute_ms: float) -> dict[str, Any]:
         assert self.model is not None and self.placement is not None
@@ -890,7 +920,7 @@ class ServedModel:
     def card(self, plugins: list[dict[str, Any]]) -> dict[str, Any]:
         if self.model is None or self.placement is None or self.package is None:
             return {
-                "id": self.config.name or self.config.model,
+                "id": self.served_id or self.config.name or self.config.model,
                 "object": "model",
                 "family": self.family.name if self.family else "unknown",
                 "surfaces": [],
@@ -1044,7 +1074,7 @@ class Runtime:
         self._planning: dict[object, float] = {}
         self._planning_lock = threading.Lock()
         self.served = [ServedModel(self, model) for model in config.served_models()]
-        labels = [served.config.name for served in self.served if served.config.name]
+        labels = [served.label for served in self.served]
         if len(labels) != len(set(labels)):
             raise ValueError("served model names must be unique")
         self.health = ProcessHealth(self)
@@ -1097,7 +1127,10 @@ class Runtime:
         loader = self._thread
         if loader is not None and loader is not threading.current_thread():
             loader.join(max(0.0, deadline - time.monotonic()))
-        loading = self._loading if loader is not None and loader.is_alive() else None
+        with self._lifecycle_lock:
+            loading = (
+                self._loading if loader is not None and loader.is_alive() else None
+            )
         abandoned = (
             [] if loading is None else [f"{loading.label}: its load has not finished"]
         )
@@ -1159,11 +1192,29 @@ class Runtime:
         for attempt in range(1, attempts + 1):
             retry = []
             for served in pending:
-                if self._stopping.is_set():
-                    return
-                self._loading = served
+                with self._lifecycle_lock:
+                    if self._stopping.is_set():
+                        return
+                    self._loading = served
                 try:
                     served.load()
+
+                    # Atomically decide whether the loader or Runtime.stop()
+                    # owns cleanup.
+                    with self._lifecycle_lock:
+                        stopping = self._stopping.is_set()
+                        if not stopping:
+                            self._loading = None
+
+                    if stopping:
+                        # Loading completed after shutdown began. Runtime.stop()
+                        # may have abandoned this model after its join timeout,
+                        # so the loader must release it.
+                        running = served.stop()
+                        if running is None:
+                            served.scheduler = None
+                            served.model = None
+                        return
                 except _RuntimeStoppingError:
                     return
                 except (PackageError, UnsupportedDeviceError, VerificationError) as exc:
@@ -1184,7 +1235,9 @@ class Runtime:
                         )
                         retry.append(served)
                 finally:
-                    self._loading = None
+                    with self._lifecycle_lock:
+                        if self._loading is served:
+                            self._loading = None
                 self._ready_gauge()
             freeze_heap()
             if not retry:
@@ -1215,6 +1268,9 @@ class Runtime:
             )
         if not isinstance(name, str):
             raise RuntimeServiceError("invalid_request", "model must be a string")
+        for served in self.served:
+            if served.served_id == name:
+                return served
         for served in self.served:
             if served.accepts(name):
                 return served
@@ -1414,8 +1470,9 @@ class Runtime:
         part: bool,
         received: float,
         timing: ServerTiming,
+        left: threading.Event,
     ) -> tuple[Prepared | tuple[int, dict[str, Any]], _Lookup | None]:
-        """Plan one request off the event loop and run it here if its model is idle."""
+        """Plan one request off the event loop and run it here if its model is idle, until its caller ``left``."""
         prepared = self._prepare_outcome(surface, body, received, part)
         timing.tokenize = time.monotonic() - received
         if not isinstance(prepared, Prepared):
@@ -1424,7 +1481,7 @@ class Runtime:
         lookup.submitted = time.monotonic()
         try:
             lookup.futures = prepared.served.run_items_now(
-                lookup.misses, [prepared.request.deadline], lookup.run
+                lookup.misses, [prepared.request.deadline], lookup.run, left
             )
         except Exception as exc:
             lookup.futures = exc
@@ -1544,9 +1601,15 @@ class Runtime:
         elif len(requests) == 1:
             from starlette.concurrency import run_in_threadpool
 
-            prepared, lookups[0] = await run_in_threadpool(
-                self._prepare_and_run, *requests[0], received, timing
-            )
+            # The thread runs on when this task is cancelled (the client left); it stops between batches.
+            left = threading.Event()
+            try:
+                prepared, lookups[0] = await run_in_threadpool(
+                    self._prepare_and_run, *requests[0], received, timing, left
+                )
+            except asyncio.CancelledError:
+                left.set()
+                raise
             planned = [prepared]
         else:
             from starlette.concurrency import run_in_threadpool

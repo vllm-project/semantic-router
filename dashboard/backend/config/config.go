@@ -7,11 +7,19 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/dashboard/backend/basepath"
 )
 
 // Config holds all application configuration
 type Config struct {
-	Port                   string
+	Port string
+	// BindAddress is the address the dashboard listens on, such as 127.0.0.1
+	// behind a reverse proxy on the same host; "" for every interface.
+	BindAddress string
+	// BasePath is the path prefix the dashboard is served under, such as
+	// /vllm-sr behind a reverse proxy that passes it through; "" for the root.
+	BasePath               string
 	AuthDBPath             string
 	JWTSecret              string
 	JWTExpiryHours         int
@@ -32,6 +40,9 @@ type Config struct {
 	RouterMetrics string
 	JaegerURL     string
 	EnvoyURL      string // Envoy proxy for chat completions
+	// RoutingURL is where clients reach routing without Envoy, such as the
+	// Router's own listener; Status checks routing access there.
+	RoutingURL string
 
 	// ReadonlyMode is the explicit, process-wide hard deny. The writable flags
 	// describe the two independent persisted surfaces discovered by the
@@ -59,6 +70,9 @@ type Config struct {
 
 	// Platform branding (e.g., "amd" for AMD GPU deployments)
 	Platform string
+
+	// Signup is self-service sign-up for viewer accounts (off by default).
+	Signup SignupConfig
 
 	// sr-bench is a separate durable service shared by CLI and Dashboard.
 	SRBenchURL      string
@@ -159,6 +173,8 @@ func defaultPythonBinary() string {
 
 type parsedFlags struct {
 	port                   *string
+	basePath               *string
+	bindAddress            *string
 	staticDir              *string
 	configFile             *string
 	grafanaURL             *string
@@ -167,6 +183,7 @@ type parsedFlags struct {
 	routerMetrics          *string
 	jaegerURL              *string
 	envoyURL               *string
+	routingURL             *string
 	readonlyMode           *bool
 	runtimeConfigWritable  *bool
 	recipeStoreWritable    *bool
@@ -186,6 +203,7 @@ type parsedFlags struct {
 
 func applyCoreConfig(cfg *Config, flags parsedFlags) {
 	cfg.Port = *flags.port
+	cfg.BindAddress = strings.TrimSpace(*flags.bindAddress)
 	cfg.StaticDir = *flags.staticDir
 	cfg.ConfigFile = *flags.configFile
 	cfg.GrafanaURL = *flags.grafanaURL
@@ -194,6 +212,7 @@ func applyCoreConfig(cfg *Config, flags parsedFlags) {
 	cfg.RouterMetrics = *flags.routerMetrics
 	cfg.JaegerURL = *flags.jaegerURL
 	cfg.EnvoyURL = *flags.envoyURL
+	cfg.RoutingURL = strings.TrimSpace(*flags.routingURL)
 	cfg.ReadonlyMode = *flags.readonlyMode
 	cfg.RuntimeConfigWritable = *flags.runtimeConfigWritable
 	cfg.RecipeStoreWritable = *flags.recipeStoreWritable
@@ -266,7 +285,11 @@ func resolveConfigPaths(cfg *Config) error {
 
 func bindCoreFlags() parsedFlags {
 	return parsedFlags{
-		port:       flag.String("port", env("DASHBOARD_PORT", "8700"), "dashboard port"),
+		port: flag.String("port", env("DASHBOARD_PORT", "8700"), "dashboard port"),
+		bindAddress: flag.String("bind-address", env("DASHBOARD_BIND_ADDRESS", ""),
+			"address to listen on, e.g. 127.0.0.1 behind a reverse proxy on the same host (empty = every interface)"),
+		basePath: flag.String("base-path", env("DASHBOARD_BASE_PATH", ""),
+			"path prefix the dashboard is served under behind a reverse proxy that passes it through, e.g. /vllm-sr (empty = the root)"),
 		staticDir:  flag.String("static", env("DASHBOARD_STATIC_DIR", "../frontend"), "static assets directory"),
 		configFile: flag.String("config", env("ROUTER_CONFIG_PATH", "../../config/config.yaml"), "path to config.yaml"),
 		grafanaURL: flag.String("grafana", env("TARGET_GRAFANA_URL", ""), "Grafana base URL"),
@@ -279,6 +302,9 @@ func bindCoreFlags() parsedFlags {
 		),
 		jaegerURL: flag.String("jaeger", env("TARGET_JAEGER_URL", ""), "Jaeger base URL"),
 		envoyURL:  flag.String("envoy", env("TARGET_ENVOY_URL", ""), "Envoy proxy URL for chat completions"),
+		routingURL: flag.String(
+			"routing-url", env("TARGET_ROUTING_URL", ""), "where clients reach routing without Envoy; Status checks routing access there",
+		),
 		readonlyMode: flag.Bool(
 			"readonly", env("DASHBOARD_READONLY", "false") == "true", "enable read-only mode (disable config editing)",
 		),
@@ -329,6 +355,11 @@ func LoadConfig() (*Config, error) {
 	cfg.IgnoredOpenClawSettings = ignoredOpenClawSettings()
 
 	applyCoreConfig(cfg, flags)
+	basePath, err := basepath.Normalize(*flags.basePath)
+	if err != nil {
+		return nil, err
+	}
+	cfg.BasePath = basePath
 	if err := applyFeatureConfig(cfg, flags); err != nil {
 		return nil, err
 	}
@@ -336,6 +367,9 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if err := resolveConfigPaths(cfg); err != nil {
+		return nil, err
+	}
+	if err := applySignupConfig(cfg); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(cfg.StatusDBPath) == "" {

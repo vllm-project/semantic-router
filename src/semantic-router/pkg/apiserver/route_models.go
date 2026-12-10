@@ -6,13 +6,27 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/publicmodels"
 )
 
-// handleOpenAIModels handles OpenAI-compatible model listing at /v1/models
-// It returns effective entrypoints and optionally concrete backend models.
-// Whether to include configured models is controlled by the config's ListBackendModels setting (default: false)
-func (s *ClassificationAPIServer) handleOpenAIModels(w http.ResponseWriter, _ *http.Request) {
-	resp := publicmodels.NewOpenAIModelList(s.currentConfig(), time.Now().Unix())
+// handleOpenAIModels uses the published config and policy from the same
+// snapshot. The serving owner's active policy covers the reload handoff.
+func (s *ClassificationAPIServer) handleOpenAIModels(w http.ResponseWriter, r *http.Request) {
+	snapshot := s.activeConfigSnapshot()
+	var cfg *config.RouterConfig
+	var served *clientauth.Policy
+	if snapshot != nil {
+		cfg, served = snapshot.Config(), snapshot.ClientAuth()
+	} else {
+		cfg = s.currentConfig()
+	}
+	var active *clientauth.Policy
+	if s.runtimeRegistry != nil {
+		active = s.runtimeRegistry.ActiveClientAuth()
+	}
+	resp := publicmodels.NewClientOpenAIModelList(cfg, time.Now().Unix(), served, active, r.Header.Get("Authorization"))
+	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSONResponse(w, http.StatusOK, resp)
 }

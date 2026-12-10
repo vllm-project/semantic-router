@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/safefetch"
 	"github.com/vllm-project/semantic-router/dashboard/backend/setupmode"
@@ -110,6 +112,7 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 			writeSetupStateResponse(w, SetupStateResponse{
 				SetupMode:         resolution.Active,
 				Reason:            reason,
+				ListenerPort:      listenerPortFromListenersBlock(configPath),
 				PublicBaseURL:     public.baseURL,
 				PublicRequiresKey: public.requiresKey,
 			})
@@ -132,6 +135,27 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 
 		writeSetupStateResponse(w, resp)
 	}
+}
+
+// setupConfigFacts are what Status reads from the config file: its first
+// listener.
+type setupConfigFacts struct {
+	ListenerPort    int
+	ListenerAddress string
+	ListenerTLS     bool
+}
+
+// setupConfigFactsOf reads the first listener the config file declares.
+func setupConfigFactsOf(configPath string) (setupConfigFacts, error) {
+	configFile, err := readSetupConfigFile(configPath)
+	if err != nil {
+		return setupConfigFacts{}, err
+	}
+	facts := setupConfigFacts{ListenerPort: firstListenerPort(configFile)}
+	if listeners := configFile.Listeners; len(listeners) > 0 {
+		facts.ListenerAddress, facts.ListenerTLS = listeners[0].Address, listeners[0].TLS != nil
+	}
+	return facts, nil
 }
 
 func writeSetupStateResponse(w http.ResponseWriter, resp SetupStateResponse) {
@@ -423,6 +447,30 @@ func firstListenerPort(configFile *setupConfigFile) int {
 		return 0
 	}
 	return configFile.Listeners[0].Port
+}
+
+// listenersBlock is the only part of the config listenerPortFromListenersBlock
+// decodes, so a config the full schema rejects (for example an older schema
+// version) still reports the port its Router will listen on.
+type listenersBlock struct {
+	Listeners []struct {
+		Port int `yaml:"port"`
+	} `yaml:"listeners"`
+}
+
+// listenerPortFromListenersBlock returns the first listener's port, or 0 when
+// the config cannot be read or declares none. Like the setup resolver, it
+// decodes one block alone and never surfaces the parser error.
+func listenerPortFromListenersBlock(configPath string) int {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return 0
+	}
+	var block listenersBlock
+	if err := yaml.Unmarshal(data, &block); err != nil || len(block.Listeners) == 0 {
+		return 0
+	}
+	return block.Listeners[0].Port
 }
 
 func buildSetupCandidateConfig(

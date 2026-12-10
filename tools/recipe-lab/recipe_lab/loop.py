@@ -1,14 +1,21 @@
 """A development loop over independently graded, source-bound v0.5 gateway runs."""
 
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import json
 import os
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
 
-from .loop_evidence import (
+from recipe_lab.core.loop_evidence import (
     HTTP_OK,
     check,
     check_client,
@@ -18,7 +25,8 @@ from .loop_evidence import (
     packet_split,
     target,
 )
-from .schedule import episode_ids
+from recipe_lab.evidence.schedule import episode_ids
+from recipe_lab.report.report_delivery import snapshot
 
 
 def record_id(row):
@@ -219,7 +227,7 @@ def compare(ledger, args):
         not args.disposition or bool(args.reason and args.reason.strip()),
         "record the reason for the disposition",
     )
-    return ledger.append(
+    result = ledger.append(
         {
             "kind": "comparison",
             "baseline": base["record_id"],
@@ -232,3 +240,8 @@ def compare(ledger, args):
             "reason": args.reason,
         }
     )
+    if getattr(args, "workspace", None):
+        # The local handoff lives outside the signed comparison record.
+        report = snapshot(Path(args.workspace), result)
+        print(f"Recipe Lab report: {report}", file=sys.stderr)
+    return result

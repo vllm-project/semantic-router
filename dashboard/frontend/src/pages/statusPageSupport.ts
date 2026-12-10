@@ -74,6 +74,8 @@ export interface ServiceState {
 export function describeService(service?: ServiceStatus): ServiceState {
   if (!service) return { label: 'Not reported', condition: 'Unknown', tone: 'neutral' }
   if (service.healthy) return { label: 'Operational', condition: 'Normal', tone: 'success' }
+  if (service.status === 'not_configured')
+    return { label: 'Not configured', condition: 'Not configured', tone: 'neutral' }
   if (service.status === 'starting')
     return { label: formatStatusLabel(service.status), condition: 'Starting', tone: 'info' }
   if (service.status === 'degraded')
@@ -81,9 +83,11 @@ export function describeService(service?: ServiceStatus): ServiceState {
   return { label: formatStatusLabel(service.status), condition: 'Unavailable', tone: 'danger' }
 }
 
-/** Services from the live snapshot first, then any that only appear in history. */
+/** Services from the live snapshot first, then checks not configured, then any that only appear in history. */
 export function orderedServiceNames(status: SystemStatus | null): string[] {
-  const current = status?.services.map((service) => service.name) ?? []
+  const current = [...(status?.services ?? []), ...(status?.not_configured ?? [])].map(
+    (service) => service.name,
+  )
   const historyOnly =
     status?.history?.services
       .map((service) => service.name)
@@ -117,16 +121,45 @@ export function historySummary(service: ServiceStatusHistory): string {
   ].join(' ')
 }
 
-/** Share of observed hours that were operational; hours without an observation do not count. */
+// An hour recorded before sample counts weighs what an hour of checks does.
+const SAMPLES_PER_HOUR = 120
+
+/**
+ * Operational share of observed time: of an hour's checks when it counts them,
+ * so a brief restart costs its seconds rather than its hour. Hours without an
+ * observation do not count.
+ */
 export function historyUptime(service: ServiceStatusHistory): number | null {
-  const observed = service.hours.filter((hour) => hour.status !== 'unknown')
-  if (!observed.length) return null
-  return (observed.filter((hour) => hour.status === 'operational').length / observed.length) * 100
+  let operational = 0
+  let observed = 0
+  for (const hour of service.hours) {
+    if (hour.status === 'unknown') continue
+    const samples = hour.samples
+    if (samples) {
+      operational += samples.operational
+      observed += samples.operational + samples.starting + samples.unavailable
+    } else {
+      observed += SAMPLES_PER_HOUR
+      if (hour.status === 'operational') operational += SAMPLES_PER_HOUR
+    }
+  }
+  if (!observed) return null
+  return (operational / observed) * 100
 }
 
 export function formatUptime(value: number | null): string {
   if (value === null) return 'No data'
   return `${value.toFixed(value === 0 || value === 100 ? 0 : 2)}%`
+}
+
+/** The most hours any service was observed in, which the uptime covers; the history spans the retention window. */
+export function observedHours(status: SystemStatus | null): number {
+  return Math.max(
+    0,
+    ...(status?.history?.services ?? []).map(
+      (service) => service.hours.filter((hour) => hour.status !== 'unknown').length,
+    ),
+  )
 }
 
 /** Mean uptime over services that have at least one observed hour. */

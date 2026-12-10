@@ -48,12 +48,26 @@ make dashboard-dev-frontend
 ROUTER_CONFIG_PATH="$PWD/config/config.yaml" \
 TARGET_ROUTER_API_URL=http://127.0.0.1:8080 \
 TARGET_ENVOY_URL=http://127.0.0.1:8899 \
+DASHBOARD_ALLOWED_ORIGINS=http://127.0.0.1:3001 \
+DASHBOARD_ADMIN_EMAIL=admin@example.com \
+DASHBOARD_ADMIN_PASSWORD=choose-a-local-password \
+DASHBOARD_ADMIN_NAME="Local Admin" \
 make dashboard-dev-backend
 ```
 
 Open `http://127.0.0.1:3001`. Vite proxies backend requests to port `8700`.
 The Router and Envoy must be running for live config, status, and Playground
 operations.
+
+`DASHBOARD_ALLOWED_ORIGINS` must exactly match the origin in the address bar:
+`http://127.0.0.1:3001` and `http://localhost:3001` are different origins, so
+include each one you use. Without it, Playground writes fail with `403
+Forbidden: request origin is not permitted`. The `DASHBOARD_ADMIN_*` variables
+bootstrap the first administrator; without one, sign-in is unavailable until
+setup mode is enabled. `TARGET_ENVOY_URL` must point at a reachable inference
+endpoint: Playground chat is relayed through it, and a direct `go run main.go`
+without that variable fails with the misleading `Router management mutation is
+not exposed by the Dashboard` error.
 
 For the complete local stack, use the CLI instead:
 
@@ -118,6 +132,8 @@ variables. Defaults are defined in
 | Variable | Purpose |
 | --- | --- |
 | `DASHBOARD_PORT` | Backend listen port; default `8700`. |
+| `DASHBOARD_BIND_ADDRESS` | Address to listen on, such as `127.0.0.1` behind a reverse proxy on the same host; default empty (every interface). |
+| `DASHBOARD_BASE_PATH` | Path prefix the dashboard is served under behind a reverse proxy that passes it through, such as `/vllm-sr`; default empty (the root). Every page, asset, API call, redirect and cookie then stays under the prefix, and nothing is answered outside it. One frontend build serves at any prefix. |
 | `DASHBOARD_STATIC_DIR` | Built frontend assets. |
 | `ROUTER_CONFIG_PATH` | Canonical Router YAML read or updated by config APIs. |
 | `DASHBOARD_CONFIG_DIR` | Directory for config versions and related state. |
@@ -125,6 +141,7 @@ variables. Defaults are defined in
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
 | `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
+| `TARGET_ROUTING_URL` | Where clients reach routing in a deployment without Envoy; **Status** checks routing access there, says which address it probed, and counts any HTTP answer below 500, a `401` included, as reachable. Unset, Status probes `TARGET_ENVOY_URL` when it is set, and otherwise the first listener the Router config declares: its address, or `127.0.0.1` for a listener on every interface, at its port, over HTTPS when it serves TLS. That last guess holds only when the Dashboard shares the Router's host; in Kubernetes, set `TARGET_ROUTING_URL` or `TARGET_ENVOY_URL` to the Router's Service. In the Dashboard container of a `vllm-sr serve` stack, Status checks `TARGET_ROUTING_URL` when it is set, Envoy's health when the stack runs Envoy, and otherwise `TARGET_ENVOY_URL`; it does not guess from the config's listener there. With no listener and no Envoy, routing access is listed as not configured, which counts toward no Degraded state. |
 | `TARGET_GRAFANA_URL` | Optional Grafana base URL. |
 | `TARGET_PROMETHEUS_URL` | Optional Prometheus base URL. |
 | `TARGET_JAEGER_URL` | Optional Jaeger base URL. |
@@ -133,10 +150,14 @@ Feature controls:
 
 | Variable | Purpose |
 | --- | --- |
-| `DASHBOARD_READONLY` | Hard-disable all config mutation. |
+| `DASHBOARD_READONLY` | Hard-disable all config mutation: every state-changing request to a route that needs `config.write` (Router configuration, Recipes and their packages, setup imports, model discovery) answers `403 read_only`. Dashboard accounts stay manageable. |
 | `DASHBOARD_RUNTIME_CONFIG_WRITABLE` | Allow mutation of the mounted runtime config surface. |
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |
+| `DASHBOARD_ALLOWED_ORIGINS` | Comma-separated browser origins permitted for cookie-authenticated writes; default empty (own request origin only). See [Authentication and write safety](#authentication-and-write-safety). |
+| `DASHBOARD_JWT_EXPIRY_HOURS` | Session JWT lifetime in hours; default `12`. |
+| `DASHBOARD_PLATFORM` | Platform branding, e.g. `rocm` for AMD GPU deployments; default empty. |
+| `DASHBOARD_STATUS_DB_PATH` | SQLite path for durable hourly service history. Empty selects `status.sqlite` beside `DASHBOARD_AUTH_DB_PATH`, which is `./data/status.sqlite` with the default auth path. |
 | `SR_BENCH_URL` | Server-owned sr-bench service origin; default `http://127.0.0.1:8090`. |
 | `SR_BENCH_TOKEN_ENV` | Environment variable containing the service token; default `SR_BENCH_TOKEN`. The browser never receives this token. |
 | `MCP_ENABLED` | Enable MCP server and tool management. |
@@ -149,7 +170,7 @@ Deployment facts, which have no flags:
 | `VLLM_SR_PUBLIC_REQUIRES_KEY` | `true` when clients of `VLLM_SR_PUBLIC_BASE_URL` must send an API key; **Get started** then puts the key in its snippets. It also does so whenever the listener itself checks client keys. |
 | `VLLM_SR_K8S_CONFIGMAP_NAME`, `VLLM_SR_K8S_CONFIGMAP_NAMESPACE` | The ConfigMap that backs the mounted Router config. With both set, the Dashboard saves and reads the config through the Kubernetes API; see [Config on Kubernetes](#config-on-kubernetes). |
 | `VLLM_SR_K8S_CONFIGMAP_KEY` | The key that holds the config in that ConfigMap; default `config.yaml`. |
-| `VLLM_SR_LOG_SPOOL_DIR` | The bounded log spool `vllm-sr serve` mounts. **Logs** reads it when it is mounted. |
+| `VLLM_SR_LOG_SPOOL_DIR` | A directory holding `router.log`, `envoy.log` and `dashboard.log`, such as the bounded log spool `vllm-sr serve` mounts. **Logs** reads it when it is set, and shows no request text, credential or email address: those fields and values are redacted before a line leaves the Dashboard. |
 | `VLLM_SR_K8S_ROUTER_LOG_SELECTOR` | Label selector of the Router pods **Logs** reads when no spool is mounted and the Dashboard runs in Kubernetes; default `app=router`. |
 | `VLLM_SR_K8S_DASHBOARD_LOG_SELECTOR` | Label selector of the Dashboard pods; default `app=dashboard`. |
 | `VLLM_SR_K8S_ENVOY_LOG_SELECTOR` | Label selector of the Envoy pods; unset, Envoy logs are not read from Kubernetes. |
@@ -282,6 +303,51 @@ Set a stable `DASHBOARD_JWT_SECRET` and provision the first administrator with
 `DASHBOARD_ADMIN_NAME`. Public web-form bootstrap is disabled by default; only
 set `DASHBOARD_ALLOW_OPEN_BOOTSTRAP=true` in a controlled first-run environment.
 
+### Roles and request content
+
+Four roles ship by default: **Admin** (`admin`), **Builder** (`write`),
+**Read** (`read`) and **Viewer** (`viewer`). Only admins and builders hold
+`requests.content.read`, the right to see what requests carried: prompts,
+answers, tool arguments and results, and log or trace lines that may quote
+them. The server enforces it on every route that can answer with such text:
+Router Replay (records, lists, runs, trajectories) answers everyone else with
+that text removed and the record's structure intact; Logs, traces, and
+sr-bench cases, calls, results and comparisons refuse them. A viewer only
+looks: configuration, routing, topology and Replay's structure, with no
+chat, tools, tests, feedback or evaluation.
+
+Every role holds `routing.preview`: a dry-run route preview on Topology, in
+the Playground and on Get started shows the signals, decision and model a
+prompt would get, and calls no model. A Playground chat and Get started's
+test request make a model answer and need `inference.run` (a model probe
+needs `evaluation.run`), so a viewer's Playground previews routes only.
+Previews are limited to 30 a minute per account and, behind
+`DASHBOARD_TRUSTED_PROXIES`, 120 a minute per network.
+
+### Self-service sign-up
+
+`DASHBOARD_SIGNUP=open` lets people make their own accounts on the login page.
+Every such account is a viewer; only an admin can raise its role. Each sign-up
+solves a signed, single-use SHA-256 proof of work in the browser (a few
+seconds), and sign-ups are limited per network (a /24 of IPv4, a /64 of IPv6)
+and in total. No email is sent: the address is an unverified sign-in name, and
+a forgotten password is reset by an admin. Sign-in failures are throttled per
+email and per network; the per-network count applies only behind `DASHBOARD_TRUSTED_PROXIES`, since without it a Dashboard behind an ingress or gateway sees every client as that proxy. Admins see sign-ups under **Users & access › Sign-ups**,
+remove them, and open or close sign-up at runtime, which overrides
+`DASHBOARD_SIGNUP` until changed again.
+
+| Variable | Purpose |
+| --- | --- |
+| `DASHBOARD_SIGNUP` | `open` or `closed` (default). |
+| `DASHBOARD_SIGNUP_DOMAINS` | Comma-separated email domains that may sign up, subdomains included; empty allows any. |
+| `DASHBOARD_SIGNUP_POW_BITS` | Leading zero bits each sign-up's proof of work needs; default 20 (8 to 28). |
+| `DASHBOARD_SIGNUP_PER_NETWORK_HOUR`, `DASHBOARD_SIGNUP_PER_NETWORK_DAY` | Sign-ups from one network an hour and a day; defaults 5 and 20; 0 means no limit. |
+| `DASHBOARD_SIGNUP_DAILY_LIMIT` | Sign-ups from everyone in a day; default 500; 0 means no limit. |
+| `DASHBOARD_TRUSTED_PROXIES` | Peers whose `X-Forwarded-For` names the client, for the sign-up limits and the per-network sign-in throttle: CIDRs or addresses, `private` (loopback, private, shared and link-local ranges) or `all`. With a list, the client is the nearest entry that is not a trusted peer; with `all`, only the last entry, the one the peer added. Set it behind an ingress or gateway: unset, the client is the connection's peer, so every client behind that proxy shares one network's sign-up budget, and the per-network sign-in throttle is off. |
+
+The network of a sign-up is kept only as a keyed hash, so admins can see that
+accounts share a network without the address being stored.
+
 To keep local Docker or Podman sessions valid when recreating the stack:
 
 1. Load the same `DASHBOARD_JWT_SECRET` into the host environment before every
@@ -300,8 +366,12 @@ Writes authenticated by the session cookie must carry an `X-CSRF-Token` header
 and a matching `Origin`. The frontend does this on its own. Set
 `DASHBOARD_ALLOWED_ORIGINS` to a comma-separated list when the browser's origin
 differs from the backend's `Host`, as behind a reverse proxy or the Vite dev
-proxy (`http://localhost:3001`). Unset, the origin check is advisory and the
-CSRF token is the guarantee. `Authorization: Bearer` requests are exempt.
+proxy (`http://localhost:3001`, or `http://127.0.0.1:3001` when browsing via
+the loopback IP). When unset, the origin check still runs but derives the
+allowed origin from the request's `Host` — with Vite rewriting `Host` to the
+backend address, the browser's origin no longer matches, so list the frontend
+origin explicitly for the local dev setup. The CSRF token is checked as well;
+`Authorization: Bearer` requests are exempt from both.
 
 sr-bench APIs are intentionally stricter: they accept browser
 requests only when `Origin` exactly matches the request scheme and `Host`.

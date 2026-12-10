@@ -5,10 +5,10 @@ release: unreleased
 compatibility:
   cli:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   router:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   config_schema: v0.5
   required_features:
     - entrypoints
@@ -71,14 +71,20 @@ inventory:
           - deepseek/deepseek-r1
       - publisher: Google
         representative_models:
-          - google/gemini-3.8-flash
-          - google/gemini-3.7-flash
-          - google/gemini-3.6-flash
+          - google/gemini-4-argon
+          - google/gemini-4-carbon
+          - google/gemini-4-hydrogen
+          - google/gemini-4-neon
       - publisher: IBM / Granite
         representative_models:
           - ibm/granite-4.2-30b
           - ibm/granite-4.2-8b
           - ibm/granite-4.2-3b
+      - publisher: InclusionAI
+        representative_models:
+          - inclusionai/ling-3.1-flash
+          - inclusionai/ling-3.0-flash
+          - inclusionai/ling-3.0-flash-vl
       - publisher: Meituan / LongCat
         min_representatives: 2
         representative_models:
@@ -103,9 +109,9 @@ inventory:
           - minimax/minimax-m2.7
       - publisher: Mistral AI
         representative_models:
+          - mistral/mistral-large-4
           - mistral/mistral-small-4
           - mistral/mistral-medium-3.5
-          - mistral/mistral-large-3
       - publisher: Moonshot / Kimi
         representative_models:
           - moonshot/kimi-k3.1-pro
@@ -122,6 +128,10 @@ inventory:
           - openai/gpt-6.2-astra
           - openai/gpt-6.2-sol
           - openai/gpt-6.1-terra
+      - publisher: Reflection
+        min_representatives: 1
+        representative_models:
+          - reflection/beam-1.0
       - publisher: StepFun
         representative_models:
           - stepfun/step-3.7-flash

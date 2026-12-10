@@ -69,11 +69,15 @@ func TestUnsupportedCapabilitiesDeclareOnlyKnownCapabilities(t *testing.T) {
 		}
 	}
 
-	for _, names := range []string{"[image_input]", "[sampling_top_k]", "[min_p]", "[Sampling_Min_P]", "[developer]"} {
+	for _, names := range []string{"[image_input]", "[stop_sequences]", "[min_p]", "[Sampling_Min_P]", "[developer]"} {
 		_, err := ParseYAMLBytes(unsupportedCapabilitiesDocument(names))
 		if err == nil || !strings.Contains(err.Error(), "providers.models[draft-model].unsupported_capabilities") ||
-			!strings.Contains(err.Error(), "use one of: sampling_min_p, sampling_logit_bias, developer_role") {
+			!strings.Contains(err.Error(), "use one of: sampling_seed, sampling_top_k, sampling_penalties, repetition_penalty, "+
+				"sampling_min_p, sampling_logit_bias, developer_role") {
 			t.Fatalf("unsupported_capabilities %s: error = %v", names, err)
 		}
+	}
+	if _, err := ParseYAMLBytes(unsupportedCapabilitiesDocument("[sampling_seed, sampling_top_k, sampling_penalties, repetition_penalty]")); err != nil {
+		t.Fatalf("every optional sampling control can be declared: %v", err)
 	}
 }

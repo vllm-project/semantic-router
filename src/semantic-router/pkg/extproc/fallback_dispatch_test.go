@@ -2135,7 +2135,7 @@ func TestFallbackResponsesAPIFinalizationPersistenceAndContinuation(t *testing.T
 	storeTrue := true
 	req.Store = &storeTrue
 
-	state, err := filter.PrepareObjectState(t.Context(), *req, nil)
+	state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, *req, nil)
 	if err != nil {
 		t.Fatalf("failed to prepare object state: %v", err)
 	}
@@ -2243,7 +2243,7 @@ func TestFallbackResponsesAPIFinalizationPersistenceAndContinuation(t *testing.T
 		t.Fatalf("stored response mismatch: got %#v", stored)
 	}
 
-	getResp, err := filter.HandleGetResponse(t.Context(), publicID)
+	getResp, err := router.getStoredResponse(&RequestContext{TraceContext: t.Context()}, publicID)
 	if err != nil {
 		t.Fatalf("HandleGetResponse error = %v", err)
 	}
@@ -2256,7 +2256,7 @@ func TestFallbackResponsesAPIFinalizationPersistenceAndContinuation(t *testing.T
 		Model:              "model-primary",
 		PreviousResponseID: publicID,
 	}
-	nextState, err := filter.PrepareObjectState(t.Context(), continuationReq, nil)
+	nextState, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, continuationReq, nil)
 	if err != nil {
 		t.Fatalf("expected successful continuation from fallback response, got: %v", err)
 	}
@@ -2277,7 +2277,7 @@ func TestFallbackResponsesAPIStoreFalseDoesNotPersist(t *testing.T) {
 	storeFalse := false
 	req.Store = &storeFalse
 
-	state, err := filter.PrepareObjectState(t.Context(), *req, nil)
+	state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, *req, nil)
 	if err != nil {
 		t.Fatalf("failed to prepare object state: %v", err)
 	}
@@ -2388,7 +2388,7 @@ func TestFallbackResponsesAPIStreamingWithPersistence(t *testing.T) {
 	req.Store = &storeTrue
 	req.Stream = true
 
-	state, err := filter.PrepareObjectState(t.Context(), *req, nil)
+	state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, *req, nil)
 	if err != nil {
 		t.Fatalf("failed to prepare object state: %v", err)
 	}
@@ -2493,7 +2493,7 @@ func TestFallbackResponsesAPIStreamingWithPersistence(t *testing.T) {
 // decision's response_guard reads with server and blocks over its jailbreak
 // threshold, for a client that streams or not, with an exact response cache
 // on the decision. It returns the Router's reply and the cache.
-func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDecider) (*ext_proc.ImmediateResponse, *RequestContext, *mockStreamingCache) {
+func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDecider, setup ...func(*OpenAIRouter, *RequestContext)) (*ext_proc.ImmediateResponse, *RequestContext, *mockStreamingCache) {
 	t.Helper()
 	router, ctx := newResponseStageRouter(t, server, "", config.ResponseGuardBlock)
 	responseCache := &mockStreamingCache{}
@@ -2567,6 +2567,10 @@ func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDe
 		return nil, 500, fmt.Errorf("unexpected model: %s", model)
 	}
 
+	for _, apply := range setup {
+		apply(router, ctx)
+	}
+
 	reqHeaders := &ext_proc.ProcessingRequest_ResponseHeaders{
 		ResponseHeaders: &ext_proc.HttpHeaders{
 			Headers: &core.HeaderMap{
@@ -2621,22 +2625,19 @@ func TestFallbackAnswerTheGuardPassesIsCached(t *testing.T) {
 	}
 }
 
-// A streaming client receives a blocked fallback answer's refusal as a
-// stream, as it receives a blocked held stream's.
-func TestFallbackResponsePolicyRefusesAStreamingClientInStreamForm(t *testing.T) {
+// A streaming client receives a blocked fallback answer as a stream of the
+// block's message, as it receives a blocked held stream's.
+func TestFallbackResponsePolicyAnswersAStreamingClientWithTheBlockMessage(t *testing.T) {
 	imm, ctx, responseCache := guardedFallbackAnswer(t, true, newJailbreakDecider(0.95))
 	body := string(imm.GetBody())
 	reply := &ext_proc.ProcessingResponse{Response: &ext_proc.ProcessingResponse_ImmediateResponse{ImmediateResponse: imm}}
 	if imm.GetStatus().GetCode() != typev3.StatusCode_OK || immediateHeaderValue(reply, "content-type") != "text/event-stream" {
-		t.Fatalf("reply = %d %s, want the refusal as a 200 event stream", imm.GetStatus().GetCode(), body)
+		t.Fatalf("reply = %d %s, want the block's message as a 200 event stream", imm.GetStatus().GetCode(), body)
 	}
 	if path := immediateHeaderValue(reply, headers.VSRResponsePath); path != headers.ResponsePathBlocked {
 		t.Fatalf("%s = %q, want %q", headers.VSRResponsePath, path, headers.ResponsePathBlocked)
 	}
-	if !strings.HasPrefix(body, `data: {"error":`) || !strings.Contains(body, "jailbreak content detected in LLM output") ||
-		strings.Contains(body, unsafeAnswer) {
-		t.Fatalf("stream = %s, want one error chunk naming the block and none of the answer", body)
-	}
+	assertBlockedStream(t, llmprotocol.OpenAIChatV1, body, "jailbreak content detected in LLM output", unsafeAnswer)
 	if ctx.FallbackRecord.FinalStatus != "policy_blocked" {
 		t.Fatalf("fallback status = %q, want policy_blocked", ctx.FallbackRecord.FinalStatus)
 	}

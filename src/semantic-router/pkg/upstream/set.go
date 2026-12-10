@@ -154,36 +154,73 @@ func (s *Set) Warm(ctx context.Context) error {
 // *Error only when there is nothing to answer: the request is invalid or
 // unroutable, the caller went away, or the Set is closed.
 func (s *Set) Do(ctx context.Context, req *Request) (*Response, error) {
+	return s.do(ctx, req, false)
+}
+
+func (s *Set) do(ctx context.Context, req *Request, fallbackCandidate bool) (*Response, error) {
 	if err := req.validate(); err != nil {
 		return nil, err
 	}
-	if !s.enter() {
+	c, defaultRoute := s.route(req.RouteKey)
+	if req.ExactRoute && defaultRoute {
+		c = nil
+	}
+	// A closed Set answers before a missing route does.
+	if !s.enter(c) {
 		return nil, &Error{Kind: KindClosed, Err: errSetClosed}
 	}
-	c, defaultRoute := s.route(req.RouteKey)
-	if c == nil || (req.ExactRoute && defaultRoute) {
+	if c == nil {
 		s.exit()
 		return nil, &Error{Kind: KindNoRoute, Err: fmt.Errorf("no cluster serves route key %q", req.RouteKey)}
 	}
 	policy := s.policy(req, c)
 	callCtx, endCall := s.callContext(ctx, policy.Timeouts.Total)
+	startCtx, stopStartDeadline, endStart := responseStartContext(callCtx, req.ResponseStartDeadline)
 	cl := &call{req: req, cluster: c, defaultRoute: defaultRoute, policy: policy, rnd: s.rnd, clock: s.clock}
+	// done ends the call and lets go of its hold on the cluster's names, so
+	// it runs after the call's last metric write. The hold goes before exit,
+	// so a Close that drained in time has dropped the names when it returns.
 	done := func() {
+		endStart()
 		endCall()
+		c.drop()
 		s.exit()
 	}
-	resp, failure := cl.run(callCtx)
+	resp, failure := cl.run(startCtx)
+	bounded := !req.ResponseStartDeadline.IsZero()
+	buffered := failure == nil && bounded && fallbackCandidate && failed(resp)
+	if buffered {
+		bufferFailedCandidate(resp)
+	}
+	stopStartDeadline()
+	// If only the candidate deadline expired while buffering, keep the HTTP
+	// status for fallback. The parent still owns request cancellation.
+	keepCandidateStatus := buffered && callCtx.Err() == nil
+	if bounded && !keepCandidateStatus && startCtx.Err() != nil && (failure == nil || failure.answered()) {
+		cl.discard(resp)
+		ended := contextError(startCtx)
+		ended.Cluster = c.spec.Name
+		if failure != nil {
+			ended.Endpoint = failure.Endpoint
+		}
+		failure = ended
+	}
 	if failure == nil {
-		cl.served.onEnd = done
 		resp.Deadline, _ = callCtx.Deadline()
 		metrics.RecordUpstreamRequest(c.spec.Name, statusClass(resp.StatusCode))
+		if buffered {
+			done()
+		} else {
+			cl.served.onEnd = done
+		}
 		return resp, nil
 	}
-	done()
 	if !failure.answered() {
+		done()
 		return nil, failure
 	}
 	metrics.RecordUpstreamRequest(c.spec.Name, string(failure.Kind))
+	done()
 	logging.ComponentWarnEvent("upstream", "upstream_call_failed", map[string]interface{}{
 		"request_id": req.Header.Get(headers.RequestID),
 		"cluster":    c.spec.Name,
@@ -231,11 +268,42 @@ func (s *Set) callContext(parent context.Context, total time.Duration) (context.
 	return timed, func() { stopAbort(); stopTimer(); cancel(nil) }
 }
 
-func (s *Set) enter() bool {
+var errResponseStartDeadline = &timeoutCause{stage: StageTotal}
+
+// responseStartContext lets a selected response keep using its transport
+// context after the deadline is disarmed. The caller still cancels the context
+// when the response body ends, and the parent retains its total timeout.
+func responseStartContext(parent context.Context, deadline time.Time) (context.Context, func(), func()) {
+	if deadline.IsZero() {
+		return parent, func() {}, func() {}
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	var finish sync.Once
+	expire := func() { cancel(errResponseStartDeadline) }
+	timer := time.AfterFunc(time.Until(deadline), func() { finish.Do(expire) })
+	stop := func() {
+		finish.Do(func() {
+			if !time.Now().Before(deadline) {
+				expire()
+			}
+		})
+		timer.Stop()
+	}
+	return ctx, stop, func() { cancel(nil) }
+}
+
+// enter admits a call unless the Set is closed, and holds the names of c,
+// the call's cluster, until the call ends. The hold is taken under s.mu
+// after the closed check, so it can never revive a cluster whose last hold
+// a Close already let go.
+func (s *Set) enter(c *cluster) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return false
+	}
+	if c != nil {
+		c.hold()
 	}
 	s.inflight++
 	return true
@@ -253,7 +321,8 @@ func (s *Set) exit() {
 // Close stops the Set from accepting calls and waits until its in-flight
 // calls end, streamed bodies included. If ctx ends first, the remaining
 // calls are aborted. Either way the Set then releases its clusters; those a
-// newer Set adopted stay open.
+// newer Set adopted stay open. A call that outlives the Set keeps its
+// cluster's metric series until it ends.
 func (s *Set) Close(ctx context.Context) error {
 	s.mu.Lock()
 	if s.closed {
