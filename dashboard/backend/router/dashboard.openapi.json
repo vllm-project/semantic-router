@@ -1447,6 +1447,62 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/dsl/active": {
+      "get": {
+        "operationId": "getApiDslActive",
+        "summary": "GET /api/dsl/active",
+        "tags": [
+          "dsl"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/dsl/active/compiled": {
+      "get": {
+        "operationId": "getApiDslActiveCompiled",
+        "summary": "GET /api/dsl/active/compiled",
+        "tags": [
+          "dsl"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/dsl/compile": {
       "post": {
         "operationId": "postApiDslCompile",
@@ -1472,7 +1528,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -1501,7 +1557,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -1530,7 +1586,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -1559,7 +1615,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -1588,7 +1644,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -5630,6 +5686,34 @@
       "get": {
         "operationId": "getApiRouterConfigSchema",
         "summary": "GET /api/router/config/schema",
+        "tags": [
+          "router"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/router/config/summary": {
+      "get": {
+        "operationId": "getApiRouterConfigSummary",
+        "summary": "GET /api/router/config/summary",
         "tags": [
           "router"
         ],

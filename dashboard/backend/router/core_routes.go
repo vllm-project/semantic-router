@@ -40,8 +40,10 @@ func registerCoreRoutes(mux routeRegistrar, cfg *config.Config, setupResolver *s
 	})
 	registerToolRoutes(mux, cfg)
 	for _, operation := range []string{"compile", "validate", "parse", "decompile", "format"} {
-		registerRouteFunc(mux, auth.ProtectedBoundedRoute("/api/dsl/"+operation, auth.PermConfigRead, auth.SensitivitySensitive, auth.ResourceOwnerConfig, 2<<20, http.MethodPost), handlers.DSLEditorHandler(operation))
+		registerRouteFunc(mux, auth.ProtectedBoundedRoute("/api/dsl/"+operation, auth.PermConfigRead, auth.SensitivitySensitive, auth.ResourceOwnerConfig, handlers.MaxDSLRequestBytes, http.MethodPost), handlers.DSLEditorHandler(operation))
 	}
+	registerRouteFunc(mux, auth.ProtectedRoute("/api/dsl/active", auth.PermConfigRead, auth.SensitivitySensitive, auth.ResourceOwnerConfig, http.MethodGet), handlers.ActiveDSLHandler(cfg.AbsConfigPath, cfg.ReadonlyMode))
+	registerRouteFunc(mux, auth.ProtectedRoute("/api/dsl/active/compiled", auth.PermConfigRead, auth.SensitivitySensitive, auth.ResourceOwnerConfig, http.MethodGet), handlers.ActiveDSLCompiledHandler(cfg.AbsConfigPath, cfg.ReadonlyMode))
 	registerStatusRoutes(mux, cfg, options.statusHandler, stackState(cfg, setupResolver), store)
 	registerTopologyRoutes(mux, cfg, options.clientNetworks, store)
 	registerRecipeRoutes(mux, cfg, store)
@@ -158,6 +160,7 @@ func registerConfigRoutes(mux routeRegistrar, cfg *config.Config, routeOptions .
 		{"/api/router/config/all", handlers.ConfigHandler(cfg.AbsConfigPath, runtimeConfigReadonly)},
 		{"/api/router/config/schema", handlers.ConfigSchemaHandler(cfg.RouterAPIURL, store)},
 		{"/api/router/config/yaml", handlers.ConfigYAMLHandler(cfg.AbsConfigPath, runtimeConfigReadonly)},
+		{"/api/router/config/summary", handlers.ConfigSummaryHandler(cfg.AbsConfigPath)},
 		{"/api/router/config/catalog-prices", handlers.CatalogPricesHandler(cfg.AbsConfigPath)},
 		{"/api/router/config/versions", handlers.ConfigVersionsHandler(cfg.AbsConfigPath)},
 		{"/api/router/config/deployments", handlers.ConfigDeploymentsHandler()},

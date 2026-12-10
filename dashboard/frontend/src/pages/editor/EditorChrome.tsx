@@ -127,6 +127,8 @@ interface EditorToolbarProps {
   onCopyDsl: () => void
   onDownloadDsl: () => void
   onClear: () => void
+  /** A read-only viewer offers no action that changes the working copy. */
+  readOnly?: boolean
 }
 
 export function EditorToolbar({
@@ -152,6 +154,7 @@ export function EditorToolbar({
   onCopyDsl,
   onDownloadDsl,
   onClear,
+  readOnly = false,
 }: EditorToolbarProps) {
   return (
     <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border px-2.5 xl:gap-2">
@@ -181,20 +184,22 @@ export function EditorToolbar({
           </Button>
         </span>
       </Tooltip>
-      <Tooltip content="Canonical formatting · Ctrl+Shift+F in the DSL">
-        <span className="max-md:hidden">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onFormat}
-            loading={formatting}
-            disabled={!compilerReady || !hasSource}
-          >
-            {formatting ? null : <AlignLeft />}
-            <span className="max-xl:sr-only">Format</span>
-          </Button>
-        </span>
-      </Tooltip>
+      {readOnly ? null : (
+        <Tooltip content="Canonical formatting · Ctrl+Shift+F in the DSL">
+          <span className="max-md:hidden">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onFormat}
+              loading={formatting}
+              disabled={!compilerReady || !hasSource}
+            >
+              {formatting ? null : <AlignLeft />}
+              <span className="max-xl:sr-only">Format</span>
+            </Button>
+          </span>
+        </Tooltip>
+      )}
       <div className="ml-auto flex items-center gap-1.5">
         <AnimatePresence initial={false} mode="wait">
           {unsaved ? (
@@ -221,7 +226,7 @@ export function EditorToolbar({
             </motion.span>
           ) : null}
         </AnimatePresence>
-        {unsaved ? (
+        {unsaved && !readOnly ? (
           <Button variant="ghost" size="sm" onClick={onDiscard}>
             <Undo2 />
             <span className="max-lg:sr-only">Discard</span>
@@ -260,11 +265,15 @@ export function EditorToolbar({
               <Download />
               Download DSL
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={onClear} className="text-destructive-foreground">
-              <Eraser />
-              Start from an empty file
-            </DropdownMenuItem>
+            {readOnly ? null : (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={onClear} className="text-destructive-foreground">
+                  <Eraser />
+                  Start from an empty file
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
         <Tooltip content={showProblems ? 'Hide problems' : 'Show problems'}>
