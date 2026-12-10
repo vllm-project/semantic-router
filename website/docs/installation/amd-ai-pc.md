@@ -57,6 +57,19 @@ In the Dashboard, connect the Ollama model and, if allowed, an external model.
 Choose **AMD AI PC** in **Recipes**, assign both decisions, and publish the
 Entrypoint. Clients then use the model name `vllm-sr/auto`.
 
+To serve the recipe without the Dashboard, run it from `config/recipes/amd-ai-pc`:
+
+```bash
+vllm-sr serve --config config.yaml --minimal --platform cpu
+```
+
+Pass `--platform cpu` on a machine with a Radeon iGPU. Otherwise `auto` can pick
+the ROCm image, for example on gfx1151.
+
+The recipe's listener serves chat on port 8899 and binds `127.0.0.1`, so chat
+stays on the machine. The Router API, used by the conformance check below, is on
+port 8080.
+
 ## How requests are routed
 
 | Request | Result |
