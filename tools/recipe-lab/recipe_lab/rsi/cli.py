@@ -86,8 +86,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--out", default=None, help="write full JSON results here")
 
-    sp = sub.add_parser("real", help="closed-loop study on RouterBench real outcomes")
-    sp.add_argument("--data", required=True, help="routerbench_0shot.pkl path")
+    sp = sub.add_parser("real", help="closed-loop study on real multi-model outcomes")
+    sp.add_argument("--data", default=None, help="routerbench_0shot.pkl path")
+    sp.add_argument(
+        "--dataset",
+        default="routerbench",
+        choices=["routerbench", "sprout", "llmrouterbench"],
+    )
+    sp.add_argument("--memory-dir", default=None, help="proposer memory (jsonl dir)")
+    sp.add_argument("--d3-model", default="vllm-sr/d3-flash")
+    sp.add_argument("--budget", type=int, default=0, help="calib evals per proposer call")
+    sp.add_argument("--d3-cache", default=None, help="disk cache for d3 answers")
     sp.add_argument("--seeds", type=int, default=5)
     sp.add_argument("--rounds", type=int, default=12)
     sp.add_argument("--workers", type=int, default=8)
@@ -167,13 +176,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "real":
         from recipe_lab.rsi.realdata import experiment as rb
 
-        rb.DATA = Path(args.data)
+        if args.data:
+            rb.DATA = Path(args.data)
         result = rb.run_experiments(
             seeds=args.seeds,
             rounds=args.rounds,
             scenarios=tuple(args.scenario or rb.SCENARIOS),
             arms=tuple(args.arm) if args.arm else None,
             workers=args.workers,
+            dataset=args.dataset,
+            opts={
+                "memory_dir": args.memory_dir,
+                "d3_model": args.d3_model,
+                "d3_cache": args.d3_cache,
+                "budget": args.budget,
+            },
         )
         print(rb.format_table(result["summary"]))
         if args.validate_router:

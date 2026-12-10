@@ -9,6 +9,7 @@ price change, onboarding, degradation). Ground truth = disjoint frozen fold.
 from __future__ import annotations
 
 import math
+import os
 import random
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
@@ -19,6 +20,14 @@ from typing import Any
 
 from recipe_lab.rsi.adapters_builtin import HeuristicDiagnoser, PassThroughEvaluator
 from recipe_lab.rsi.configspace import default_space
+from recipe_lab.rsi.d3 import (
+    CountingBackend,
+    D3Client,
+    D3ItemProposer,
+    Memory,
+    RandomClient,
+    RandomSpaceProposer,
+)
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
 from recipe_lab.rsi.evolve.ladder import BayesianLadderProposer
@@ -32,13 +41,20 @@ from recipe_lab.rsi.realdata.backend import (
     static_document,
     v0_document,
 )
+from recipe_lab.rsi.realdata.matrix import DatasetSpec, World, get_dataset, routerbench_world
 from recipe_lab.rsi.realdata.universe import Universe, load_routerbench
 from recipe_lab.rsi.registry import build_registry
 from recipe_lab.rsi.validate import CandidateValidator, real_schema_errors
 
-DATA = Path("/root/ZJY_Projects/sr-router-experiments/data/routerbench_0shot.pkl")
+DATA = Path(
+    os.environ.get(
+        "RSI_ROUTERBENCH",
+        str(Path(os.environ.get("RSI_DATA_ROOT", ".")) / "routerbench" / "routerbench_0shot.pkl"),
+    )
+)
 STRONGEST = "gpt-4-1106-preview"
 MIN_QUALITY = 0.72
+BUDGET = 64
 SCENARIOS = ("stationary", "mix_shift", "price_cut", "onboard", "degrade")
 ALL_DOMAIN_NAMES = (
     "signal_thresholds",
@@ -59,6 +75,8 @@ class Arm:
     topology: bool = False
     domains: tuple[str, ...] = ()  # ConfigSpace domains enabled (empty = all)
     note: str = ""
+    d3: str = ""  # "" | random | zero | memory | hybrid  (item-wise proposer)
+    budget: int = 0  # calibration evaluations per proposer call (0 = unbudgeted)
 
 
 ARMS: tuple[Arm, ...] = (
@@ -117,38 +135,79 @@ ARMS: tuple[Arm, ...] = (
         domains=ALL_DOMAIN_NAMES,
         note="ablation: point-estimate gate",
     ),
+    # --- strict-RSI ablation: equal evaluation budget per round ---------
+    Arm(
+        "X0_random_space", "rsi", ("random_space",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, note="random ConfigSpace edits",
+    ),
+    Arm(
+        "X1_evolve", "rsi", ("space_evolve",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, note="evolution, capped evals",
+    ),
+    Arm(
+        "X2_random_items", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="random",
+        note="same items, random answers",
+    ),
+    Arm(
+        "X3_d3_zero", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="zero",
+        note="d3 judges items, no memory",
+    ),
+    Arm(
+        "X4_d3_memory", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="memory",
+        note="d3 + external memory",
+    ),
+    Arm(
+        "X5_hybrid", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid",
+        note="d3 + memory, then evolve on remaining budget",
+    ),
 )
 
-_UNI: dict[int, Universe] = {}
+_UNI: dict[tuple[str, int], Universe] = {}
 
 
-def universe(seed: int) -> Universe:
-    if seed not in _UNI:
-        _UNI[seed] = load_routerbench(DATA, seed=seed)
-    return _UNI[seed]
+def dataset_spec(name: str) -> DatasetSpec:
+    if name == "routerbench":  # DATA may be overridden by the CLI
+        return DatasetSpec(
+            name,
+            lambda seed: load_routerbench(DATA, seed=seed),
+            routerbench_world,
+        )
+    return get_dataset(name)
 
 
-def init_world(b: RouterBenchBackend, scenario: str) -> None:
+def universe(seed: int, dataset: str = "routerbench") -> Universe:
+    k = (dataset, seed)
+    if k not in _UNI:
+        _UNI[k] = dataset_spec(dataset).load(seed)
+    return _UNI[k]
+
+
+def world_of(dataset: str, uni: Universe) -> World:
+    return dataset_spec(dataset).world(uni)
+
+
+def init_world(b: RouterBenchBackend, scenario: str, w: World) -> None:
     if scenario == "onboard":
-        b.set_world(
-            available=[m for m in b.uni.models if m not in (STRONGEST, "claude-v2")]
-        )
+        b.set_world(available=[m for m in b.uni.models if m not in w.holdout])
 
 
-def apply_drift(b: RouterBenchBackend, scenario: str) -> None:
+def apply_drift(b: RouterBenchBackend, scenario: str, w: World) -> None:
     if scenario == "mix_shift":
-        b.set_world(
-            mix={"math": 4.0, "computer science": 4.0, "law": 3.0, "health": 2.0}
-        )
+        weights = [4.0, 4.0, 3.0, 2.0]
+        b.set_world(mix={d: weights[i] for i, d in enumerate(w.surge)})
     elif scenario == "price_cut":
-        b.set_world(price={STRONGEST: 0.12, "claude-v2": 0.3})
+        b.set_world(price=dict(w.price_cut))
     elif scenario == "onboard":
         b.set_world(available=b.uni.models)
     elif scenario == "degrade":
-        b.set_world(degraded={"zero-one-ai/Yi-34B-Chat": 0.6, "claude-instant-v1": 0.5})
+        b.set_world(degraded=dict(w.degrade))
 
 
-def _intent(arm: Arm) -> IntentSpec:
+def _intent(arm: Arm, w: World) -> IntentSpec:
     return IntentSpec.from_mapping(
         {
             "metadata": {"name": f"rb-{arm.name}"},
@@ -166,7 +225,7 @@ def _intent(arm: Arm) -> IntentSpec:
                         "max_rollback_rate_7d": 1.0,
                     },
                 },
-                "constraints": {"quality": {"min_quality": MIN_QUALITY}},
+                "constraints": {"quality": {"min_quality": w.min_quality}},
                 "long_loop": {
                     "proposers": list(arm.proposers),
                     "topology_enabled": arm.topology,
@@ -177,7 +236,15 @@ def _intent(arm: Arm) -> IntentSpec:
     )
 
 
-def _build(arm: Arm, backend: RouterBenchBackend, workdir: Path, seed: int):
+def _build(
+    arm: Arm,
+    backend: RouterBenchBackend,
+    workdir: Path,
+    seed: int,
+    w: World,
+    opts: dict[str, Any],
+    tag: str = "",
+):
     holder: dict[str, RSIOrchestrator] = {}
 
     def active_doc():
@@ -199,17 +266,65 @@ def _build(arm: Arm, backend: RouterBenchBackend, workdir: Path, seed: int):
         capabilities=getattr(backend, "capabilities", ("single_turn",)),
     )
     labels = list(backend.uni.domains)
-    extra = {
-        "bayes_ladder": BayesianLadderProposer(backend, rng=random.Random(seed + 1)),
+    cb = CountingBackend(backend)  # proposers pay for every calibration replay
+    budget = (opts.get("budget") or arm.budget) if arm.budget else 0
+    evolve_cap = budget or 1200
+    extra: dict[str, Any] = {
+        "bayes_ladder": BayesianLadderProposer(cb, rng=random.Random(seed + 1)),
         "space_bo": SpaceBOProposer(
-            backend, space, evidence, domain_labels=labels, rng=random.Random(seed + 2)
+            cb, space, evidence, domain_labels=labels, rng=random.Random(seed + 2)
         ),
         "space_evolve": SpaceEvolveProposer(
-            backend, space, evidence, domain_labels=labels, rng=random.Random(seed + 3)
+            cb,
+            space,
+            evidence,
+            domain_labels=labels,
+            rng=random.Random(seed + 3),
+            max_evaluations=evolve_cap,
+            **({"pop_size": 8, "offspring": 8} if budget else {}),
+        ),
+        "random_space": RandomSpaceProposer(
+            cb,
+            space,
+            evidence,
+            domain_labels=labels,
+            budget=budget or BUDGET,
+            rng=random.Random(seed + 4),
         ),
     }
+    memory = None
+    if arm.d3:
+        client = (
+            RandomClient(seed + 5)
+            if arm.d3 == "random"
+            else D3Client(
+                opts.get("d3_model", "vllm-sr/d3-flash"),
+                cache_dir=opts.get("d3_cache"),
+            )
+        )
+        if arm.d3 in ("memory", "hybrid"):
+            mem_dir = opts.get("memory_dir")
+            memory = Memory(
+                Path(mem_dir) / f"{tag}.jsonl" if mem_dir else None,
+                read_dir=mem_dir,
+                dataset=opts.get("dataset", ""),
+                run_id=tag,
+            )
+        extra["d3_items"] = D3ItemProposer(
+            cb,
+            space,
+            evidence,
+            client,
+            domain_labels=labels,
+            memory=memory,
+            use_memory=arm.d3 in ("memory", "hybrid"),
+            budget=budget or BUDGET,
+            max_ab=max(2, min(8, (budget or BUDGET) // 2)),
+            refine=arm.d3 == "hybrid",
+            rng=random.Random(seed + 6),
+        )
     orch = RSIOrchestrator(
-        intent=_intent(arm),
+        intent=_intent(arm, w),
         workdir=workdir,
         inventory=RouterBenchInventory(backend),
         evidence=evidence,
@@ -224,6 +339,9 @@ def _build(arm: Arm, backend: RouterBenchBackend, workdir: Path, seed: int):
     )
     orch.graduation_state.shadow_days = 99.0
     orch.graduation_state.canary_successes = 99
+    if memory is not None:
+        orch.observers.append(memory)
+    orch.telemetry = {"cb": cb, "proposers": extra, "memory": memory}  # type: ignore[attr-defined]
     holder["o"] = orch
     return orch
 
@@ -288,11 +406,16 @@ def domain_document(backend: RouterBenchBackend, slack: float = 0.1) -> dict[str
     }
 
 
-def run_trial(args: tuple[str, str, int, int]) -> dict[str, Any]:
-    scenario, arm_name, seed, rounds = args
+def run_trial(args: tuple) -> dict[str, Any]:
+    scenario, arm_name, seed, rounds = args[:4]
+    dataset = args[4] if len(args) > 4 else "routerbench"
+    opts = dict(args[5]) if len(args) > 5 else {}
+    opts["dataset"] = dataset
     arm = next(a for a in ARMS if a.name == arm_name)
-    backend = RouterBenchBackend(universe(seed), seed=seed)
-    init_world(backend, scenario)
+    uni = universe(seed, dataset)
+    w = world_of(dataset, uni)
+    backend = RouterBenchBackend(uni, seed=seed)
+    init_world(backend, scenario, w)
     drift_at = rounds // 2
     traj: list[dict[str, float]] = []
     promotions = harmful = 0
@@ -300,24 +423,25 @@ def run_trial(args: tuple[str, str, int, int]) -> dict[str, Any]:
 
     if arm.kind != "rsi":
         if arm.kind == "static_strongest":
-            doc = static_document(STRONGEST)
+            doc = static_document(w.strongest)
         elif arm.kind == "static_domain":
             doc = domain_document(backend)
         else:
             doc = v0_document(backend)
         for r in range(rounds):
             if r == drift_at:
-                apply_drift(backend, scenario)
+                apply_drift(backend, scenario, w)
             backend.advance_window()
             traj.append(backend.truth(doc))
-        return _pack(scenario, arm, seed, traj, 0, 0, doc, backend)
+        return _pack(scenario, arm, seed, traj, 0, 0, doc, backend, w, dataset)
 
+    tag = f"{dataset}-{arm.name}-{scenario}-{seed}"
     with tempfile.TemporaryDirectory() as tmp:
-        orch = _build(arm, backend, Path(tmp), seed)
+        orch = _build(arm, backend, Path(tmp), seed, w, opts, tag)
         _seed_v0(orch, v0_document(backend))
         for r in range(rounds):
             if r == drift_at:
-                apply_drift(backend, scenario)
+                apply_drift(backend, scenario, w)
             backend.advance_window()
             before = backend.truth(orch.versions.get_active().document)
             res = orch.run_once()
@@ -326,14 +450,27 @@ def run_trial(args: tuple[str, str, int, int]) -> dict[str, Any]:
             after = backend.truth(doc)
             if res.status == "promoted":
                 promotions += 1
-                if after["quality"] < min(before["quality"], MIN_QUALITY) - 0.01:
+                if after["quality"] < min(before["quality"], w.min_quality) - 0.01:
                     harmful += 1
             traj.append(after)
-        return _pack(scenario, arm, seed, traj, promotions, harmful, doc, backend)
+        out = _pack(scenario, arm, seed, traj, promotions, harmful, doc, backend, w, dataset)
+        tel = orch.telemetry  # type: ignore[attr-defined]
+        out["proposer_evals"] = tel["cb"].count
+        d3p = tel["proposers"].get("d3_items") if arm.d3 else None
+        if d3p is not None:
+            out["d3_calls"] = d3p.d3_calls
+            out["d3_errors"] = len(d3p.errors)
+            out["d3_rounds"] = d3p.rounds
+            if d3p.errors:
+                out["d3_error_sample"] = d3p.errors[0]
+        if tel["memory"] is not None:
+            out["memory_entries"] = len(tel["memory"].entries)
+            out["memory_warm"] = tel["memory"].warm
+        return out
 
 
 def _pack(
-    scenario, arm, seed, traj, promotions, harmful, doc, backend
+    scenario, arm, seed, traj, promotions, harmful, doc, backend, w, dataset
 ) -> dict[str, Any]:
     tail = traj[-3:]
     q = sum(t["quality"] for t in tail) / len(tail)
@@ -344,12 +481,14 @@ def _pack(
         {str((d.get("algorithm") or {}).get("type", "static")) for d in decs}
     )
     return {
+        "dataset": dataset,
+        "min_quality": w.min_quality,
         "scenario": scenario,
         "arm": arm.name,
         "seed": seed,
         "quality": q,
         "cost": c,
-        "slo_met": 1.0 if q >= MIN_QUALITY else 0.0,
+        "slo_met": 1.0 if q >= w.min_quality else 0.0,
         "promotions": promotions,
         "harmful": harmful,
         "n_decisions": len(decs),
@@ -391,6 +530,7 @@ def summarize_trials(trials: list[dict[str, Any]]) -> dict[str, Any]:
                 "promotions": sum(t["promotions"] for t in ts) / len(ts),
                 "harmful_per_run": sum(t["harmful"] for t in ts) / len(ts),
                 "decisions": sum(t["n_decisions"] for t in ts) / len(ts),
+                "evals": sum(t.get("proposer_evals", 0) for t in ts) / len(ts),
             }
         arms["oracle(ref)"] = {
             "quality": _mean_ci(
@@ -411,12 +551,16 @@ def run_experiments(
     scenarios: tuple[str, ...] = SCENARIOS,
     arms: tuple[str, ...] | None = None,
     workers: int = 4,
+    dataset: str = "routerbench",
+    opts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    names = arms or tuple(a.name for a in ARMS)
+    names = arms or tuple(
+        a.name for a in ARMS if not a.name.startswith("X")  # X* need d3 / budgets
+    )
     for s in range(seeds):  # fit signal models once, in the parent
-        universe(s)
+        universe(s, dataset)
     jobs = [
-        (sc, a, seed, rounds)
+        (sc, a, seed, rounds, dataset, opts or {})
         for sc in scenarios
         for a in names
         for seed in range(seeds)
@@ -431,7 +575,8 @@ def run_experiments(
             "seeds": seeds,
             "rounds": rounds,
             "scenarios": list(scenarios),
-            "min_quality": MIN_QUALITY,
+            "dataset": dataset,
+            "budget": (opts or {}).get("budget") or BUDGET,
         },
         "summary": summarize_trials(trials),
         "trials": trials,
@@ -441,9 +586,9 @@ def run_experiments(
 def format_table(summary: dict[str, Any]) -> str:
     lines = []
     for scenario, arms in summary.items():
-        lines.append(f"\n== scenario: {scenario} (SLO quality >= {MIN_QUALITY}) ==")
+        lines.append(f"\n== scenario: {scenario} ==")
         lines.append(
-            f"{'arm':18s} {'quality':>13s} {'$/1k req':>13s} {'save/strong':>13s} {'slo':>4s} {'prom':>5s} {'harm':>5s} {'dec':>4s}"
+            f"{'arm':18s} {'quality':>13s} {'$/1k req':>13s} {'save/strong':>13s} {'slo':>4s} {'prom':>5s} {'harm':>5s} {'dec':>4s} {'evals':>6s}"
         )
         for name, r in arms.items():
             if name.startswith("oracle"):
@@ -455,7 +600,7 @@ def format_table(summary: dict[str, Any]) -> str:
             lines.append(
                 f"{name:18s} {r['quality'][0]:.3f}+-{r['quality'][1]:.3f} {r['cost_per_1k'][0]:7.3f}+-{r['cost_per_1k'][1]:.3f} "
                 f"{(a[0]*100 if a else 0):+6.1f}+-{(a[1]*100 if a else 0):4.1f}% "
-                f"{r['slo_rate']:4.2f} {r['promotions']:5.1f} {r['harmful_per_run']:5.2f} {r['decisions']:4.1f}"
+                f"{r['slo_rate']:4.2f} {r['promotions']:5.1f} {r['harmful_per_run']:5.2f} {r['decisions']:4.1f} {r.get('evals', 0):6.0f}"
             )
     return "\n".join(lines)
 
@@ -476,9 +621,9 @@ def validate_with_router(
         doc = t.get("final_doc")
         if not doc:
             continue
-        key = _stable_digest(doc) + str(t["seed"])
+        key = _stable_digest(doc) + str(t["seed"]) + t.get("dataset", "")
         if key not in seen:
-            cfg = build_router_config(doc, universe(t["seed"]))
+            cfg = build_router_config(doc, universe(t["seed"], t.get("dataset", "routerbench")))
             seen[key] = validate_in_docker(cfg, image=image or IMAGE)
         per_arm.setdefault(t["arm"], []).append(1 if seen[key].get("valid") else 0)
     errors = sorted(

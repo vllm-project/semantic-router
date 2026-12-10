@@ -108,6 +108,21 @@ def load_routerbench(
     return Universe(models, correct, cost, dom, p_dom, p_cx, p_ok, fold)
 
 
+def build_universe(
+    models: list[str],
+    correct: np.ndarray,
+    cost: np.ndarray,
+    dom: np.ndarray,
+    texts: list[str],
+    *,
+    seed: int = 0,
+) -> Universe:
+    """Assemble a Universe from a generic multi-model response matrix."""
+    fold = _folds(len(texts), seed)
+    p_dom, p_cx, p_ok = _fit_signals(texts, dom, correct, fold, seed)
+    return Universe(models, correct, cost, dom, p_dom, p_cx, p_ok, fold)
+
+
 def _fit_signals(texts, dom, correct, fold, seed):
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.linear_model import LogisticRegression

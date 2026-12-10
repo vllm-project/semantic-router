@@ -197,6 +197,13 @@ def collect_candidates(
         has_signal_truth=any(f.class_name == "E1_signal" for f in findings),
     )
     allowed = set(advice.allowed_proposers) & set(intent.long_loop.proposers)
+    # Proposers that declare ``ungated`` are not limited by the hand-written
+    # stage curriculum: they decide from evidence what is worth changing.
+    allowed |= {
+        n
+        for n in intent.long_loop.proposers
+        if getattr(registry.get(n), "ungated", False)
+    }
     if intent.long_loop.topology_enabled:
         allowed.add("topology")
     budget = intent.long_loop.max_candidates_per_round
