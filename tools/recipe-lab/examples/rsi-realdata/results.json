@@ -1,0 +1,5972 @@
+{
+ "config": {
+  "min_quality": 0.72,
+  "rounds": 14,
+  "scenarios": [
+   "stationary",
+   "mix_shift",
+   "price_cut",
+   "onboard",
+   "degrade"
+  ],
+  "seeds": 6
+ },
+ "summary": {
+  "degrade": {
+   "D1_modelsets": {
+    "cost_per_1k": [
+     3.30258777310533,
+     0.017174269714845924
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 1.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "D2_+algorithm": {
+    "cost_per_1k": [
+     1.8159897240049394,
+     0.6121435893863699
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 4.833333333333333,
+    "quality": [
+     0.7458969169253228,
+     0.016024586293262942
+    ],
+    "saving_vs_strongest": [
+     0.4496078008073585,
+     0.18659560810068412
+    ],
+    "slo_rate": 1.0
+   },
+   "D3_+rules": {
+    "cost_per_1k": [
+     1.7472998606679033,
+     0.7014080101925155
+    ],
+    "decisions": 8.333333333333334,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 3.1666666666666665,
+    "quality": [
+     0.743769541679141,
+     0.018843658340205783
+    ],
+    "saving_vs_strongest": [
+     0.4701909449137713,
+     0.21414479184089175
+    ],
+    "slo_rate": 1.0
+   },
+   "D4_all": {
+    "cost_per_1k": [
+     1.450091091331154,
+     0.7127887325163644
+    ],
+    "decisions": 9.833333333333334,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 5.0,
+    "quality": [
+     0.7369669062008818,
+     0.017727219789819226
+    ],
+    "saving_vs_strongest": [
+     0.560421647404705,
+     0.21730384049229587
+    ],
+    "slo_rate": 0.8333333333333334
+   },
+   "D4x_no_gate": {
+    "cost_per_1k": [
+     1.250866420590753,
+     0.407973506232389
+    ],
+    "decisions": 10.5,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 8.0,
+    "quality": [
+     0.7307819638341807,
+     0.013456672143743569
+    ],
+    "saving_vs_strongest": [
+     0.6209931815776323,
+     0.12453301413354723
+    ],
+    "slo_rate": 0.8333333333333334
+   },
+   "R0_pr_as_is": {
+    "cost_per_1k": [
+     0.13616479908165544,
+     0.041026912176194225
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 3.0,
+    "n": 6,
+    "promotions": 14.0,
+    "quality": [
+     0.2977248761041012,
+     0.030727273593456773
+    ],
+    "saving_vs_strongest": [
+     0.9587247556742065,
+     0.01246917653698267
+    ],
+    "slo_rate": 0.0
+   },
+   "R1_ladder": {
+    "cost_per_1k": [
+     0.24378816126337632,
+     0.0010974808724394563
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 1.0,
+    "quality": [
+     0.6210133271581662,
+     0.004126024582567643
+    ],
+    "saving_vs_strongest": [
+     0.9261822423363059,
+     0.0001162631862455545
+    ],
+    "slo_rate": 0.0
+   },
+   "S0_strongest": {
+    "cost_per_1k": [
+     3.30258777310533,
+     0.017174269714845924
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "S1_v0_flat": {
+    "cost_per_1k": [
+     0.18614227946370607,
+     0.0011282743748654035
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.261965436874463,
+     0.003468921864536876
+    ],
+    "saving_vs_strongest": [
+     0.9436370922013264,
+     0.00024844261911090174
+    ],
+    "slo_rate": 0.0
+   },
+   "S2_offline_domain": {
+    "cost_per_1k": [
+     1.1631665554702084,
+     0.245801823899518
+    ],
+    "decisions": 11.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.6390403159595672,
+     0.08119573489188475
+    ],
+    "saving_vs_strongest": [
+     0.6479863484627327,
+     0.07388844336695215
+    ],
+    "slo_rate": 0.0
+   },
+   "oracle(ref)": {
+    "cost_per_1k": [
+     0.24381443797167549,
+     0.006423937290921145
+    ],
+    "quality": [
+     0.8904925981856096,
+     0.002247573795896082
+    ]
+   }
+  },
+  "mix_shift": {
+   "D1_modelsets": {
+    "cost_per_1k": [
+     4.8554461643917355,
+     0.03237626116119476
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 1.0,
+    "quality": [
+     0.7329374774203172,
+     0.003178091676035266
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "D2_+algorithm": {
+    "cost_per_1k": [
+     4.744513578177723,
+     0.18504030408174008
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 4.0,
+    "quality": [
+     0.7292106949217226,
+     0.0025331162843758824
+    ],
+    "saving_vs_strongest": [
+     0.023017715880330525,
+     0.03424085848956984
+    ],
+    "slo_rate": 1.0
+   },
+   "D3_+rules": {
+    "cost_per_1k": [
+     4.076517292325787,
+     0.5339770232997223
+    ],
+    "decisions": 11.166666666666666,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 3.6666666666666665,
+    "quality": [
+     0.7267208655992285,
+     0.004076154154088225
+    ],
+    "saving_vs_strongest": [
+     0.1605875826504823,
+     0.10869548284572612
+    ],
+    "slo_rate": 1.0
+   },
+   "D4_all": {
+    "cost_per_1k": [
+     4.170756756793671,
+     0.534498228523441
+    ],
+    "decisions": 10.833333333333334,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 5.0,
+    "quality": [
+     0.7262392973623358,
+     0.0056707408445816395
+    ],
+    "saving_vs_strongest": [
+     0.14066167892751172,
+     0.11212437336022898
+    ],
+    "slo_rate": 0.6666666666666666
+   },
+   "D4x_no_gate": {
+    "cost_per_1k": [
+     2.9344817414176987,
+     0.938084403519915
+    ],
+    "decisions": 10.333333333333334,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 7.333333333333333,
+    "quality": [
+     0.7220926511363422,
+     0.004501279926987075
+    ],
+    "saving_vs_strongest": [
+     0.39546476093593236,
+     0.19404064450648423
+    ],
+    "slo_rate": 0.6666666666666666
+   },
+   "R0_pr_as_is": {
+    "cost_per_1k": [
+     0.19450723030824124,
+     0.03428235690106709
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 2.6666666666666665,
+    "n": 6,
+    "promotions": 14.0,
+    "quality": [
+     0.5459405367864093,
+     0.036102566844615575
+    ],
+    "saving_vs_strongest": [
+     0.9599238643230231,
+     0.007131955945847033
+    ],
+    "slo_rate": 0.0
+   },
+   "R1_ladder": {
+    "cost_per_1k": [
+     0.2434009773503978,
+     0.0018704180483066872
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.597376524547854,
+     0.002791735218322664
+    ],
+    "saving_vs_strongest": [
+     0.9498702885673556,
+     0.00023500210737797578
+    ],
+    "slo_rate": 0.0
+   },
+   "S0_strongest": {
+    "cost_per_1k": [
+     4.8554461643917355,
+     0.03237626116119476
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.7329374774203172,
+     0.003178091676035266
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "S1_v0_flat": {
+    "cost_per_1k": [
+     0.2434009773503978,
+     0.0018704180483066872
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.597376524547854,
+     0.002791735218322664
+    ],
+    "saving_vs_strongest": [
+     0.9498702885673556,
+     0.00023500210737797578
+    ],
+    "slo_rate": 0.0
+   },
+   "S2_offline_domain": {
+    "cost_per_1k": [
+     1.0977481400074278,
+     0.12256219086452562
+    ],
+    "decisions": 11.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.677599263404827,
+     0.010106873071997983
+    ],
+    "saving_vs_strongest": [
+     0.7739404600796712,
+     0.025073698990008254
+    ],
+    "slo_rate": 0.0
+   },
+   "oracle(ref)": {
+    "cost_per_1k": [
+     0.2610142864098194,
+     0.013776083651852997
+    ],
+    "quality": [
+     0.8339323394592985,
+     0.001799721127567328
+    ]
+   }
+  },
+  "onboard": {
+   "D1_modelsets": {
+    "cost_per_1k": [
+     3.30258777310533,
+     0.017174269714845924
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 1.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "D2_+algorithm": {
+    "cost_per_1k": [
+     1.1200516115372272,
+     0.08441050826481648
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 2.8333333333333335,
+    "quality": [
+     0.7265152495854762,
+     0.003945442617218281
+    ],
+    "saving_vs_strongest": [
+     0.6607904270700803,
+     0.026142350931102426
+    ],
+    "slo_rate": 0.8333333333333334
+   },
+   "D3_+rules": {
+    "cost_per_1k": [
+     1.0723007070499553,
+     0.1569985154604641
+    ],
+    "decisions": 11.166666666666666,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 2.6666666666666665,
+    "quality": [
+     0.7351428794400182,
+     0.011905329226250799
+    ],
+    "saving_vs_strongest": [
+     0.6750406468449297,
+     0.048672681363035805
+    ],
+    "slo_rate": 1.0
+   },
+   "D4_all": {
+    "cost_per_1k": [
+     1.159818633964109,
+     0.20223023518245176
+    ],
+    "decisions": 10.833333333333334,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 4.166666666666667,
+    "quality": [
+     0.7294612076804263,
+     0.011707719090408823
+    ],
+    "saving_vs_strongest": [
+     0.6485760873114855,
+     0.06231429693055141
+    ],
+    "slo_rate": 0.8333333333333334
+   },
+   "D4x_no_gate": {
+    "cost_per_1k": [
+     0.9340628964660471,
+     0.09824212470701771
+    ],
+    "decisions": 11.833333333333334,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 8.5,
+    "quality": [
+     0.7232191940287821,
+     0.004711300186947084
+    ],
+    "saving_vs_strongest": [
+     0.717218711380672,
+     0.02946774029196541
+    ],
+    "slo_rate": 0.6666666666666666
+   },
+   "R0_pr_as_is": {
+    "cost_per_1k": [
+     0.17981037258423882,
+     0.011986423977510445
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 4.0,
+    "n": 6,
+    "promotions": 14.0,
+    "quality": [
+     0.636192007263341,
+     0.02286693846792383
+    ],
+    "saving_vs_strongest": [
+     0.9455319530841887,
+     0.0038382761394637286
+    ],
+    "slo_rate": 0.0
+   },
+   "R1_ladder": {
+    "cost_per_1k": [
+     0.18614227946370607,
+     0.0011282743748654035
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.6484148386468878,
+     0.0018125483777054288
+    ],
+    "saving_vs_strongest": [
+     0.9436370922013264,
+     0.00024844261911090174
+    ],
+    "slo_rate": 0.0
+   },
+   "S0_strongest": {
+    "cost_per_1k": [
+     3.30258777310533,
+     0.017174269714845924
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "S1_v0_flat": {
+    "cost_per_1k": [
+     0.18614227946370607,
+     0.0011282743748654035
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.6484148386468878,
+     0.0018125483777054288
+    ],
+    "saving_vs_strongest": [
+     0.9436370922013264,
+     0.00024844261911090174
+    ],
+    "slo_rate": 0.0
+   },
+   "S2_offline_domain": {
+    "cost_per_1k": [
+     0.1735291762904729,
+     0.000784189570582219
+    ],
+    "decisions": 11.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.6499996345797528,
+     0.0024036533149414184
+    ],
+    "saving_vs_strongest": [
+     0.9474560989615171,
+     0.00015116287681832946
+    ],
+    "slo_rate": 0.0
+   },
+   "oracle(ref)": {
+    "cost_per_1k": [
+     0.19619839204138947,
+     0.006856155189046747
+    ],
+    "quality": [
+     0.8956626848550452,
+     0.0019817839664818472
+    ]
+   }
+  },
+  "price_cut": {
+   "D1_modelsets": {
+    "cost_per_1k": [
+     0.39631053277263967,
+     0.0020609123657815637
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 1.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "D2_+algorithm": {
+    "cost_per_1k": [
+     0.4215989970693768,
+     0.04246879860652243
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 2.5,
+    "quality": [
+     0.7564231003366776,
+     0.021107406459293872
+    ],
+    "saving_vs_strongest": [
+     -0.06321752420358784,
+     0.10140431396692738
+    ],
+    "slo_rate": 1.0
+   },
+   "D3_+rules": {
+    "cost_per_1k": [
+     0.3242282880924068,
+     0.07603518796644604
+    ],
+    "decisions": 9.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 2.0,
+    "quality": [
+     0.757023859441781,
+     0.01537923089942574
+    ],
+    "saving_vs_strongest": [
+     0.18129719549121884,
+     0.19408444457131632
+    ],
+    "slo_rate": 1.0
+   },
+   "D4_all": {
+    "cost_per_1k": [
+     0.3154045117412906,
+     0.04594142095378231
+    ],
+    "decisions": 9.166666666666666,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 2.6666666666666665,
+    "quality": [
+     0.744907336122611,
+     0.019169575446975062
+    ],
+    "saving_vs_strongest": [
+     0.20449046351334998,
+     0.11413828876872381
+    ],
+    "slo_rate": 0.8333333333333334
+   },
+   "D4x_no_gate": {
+    "cost_per_1k": [
+     0.2727301315830202,
+     0.0204012628204164
+    ],
+    "decisions": 10.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 4.5,
+    "quality": [
+     0.7360414486492882,
+     0.016675676993003284
+    ],
+    "saving_vs_strongest": [
+     0.3120791725406089,
+     0.04826271189455054
+    ],
+    "slo_rate": 0.6666666666666666
+   },
+   "R0_pr_as_is": {
+    "cost_per_1k": [
+     0.25930027499814534,
+     0.07178749474345372
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 2.6666666666666665,
+    "n": 6,
+    "promotions": 14.0,
+    "quality": [
+     0.665080545517013,
+     0.08706581344886274
+    ],
+    "saving_vs_strongest": [
+     0.3459297310855809,
+     0.18065616970602125
+    ],
+    "slo_rate": 0.5
+   },
+   "R1_ladder": {
+    "cost_per_1k": [
+     0.39631053277263967,
+     0.0020609123657815637
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "S0_strongest": {
+    "cost_per_1k": [
+     0.39631053277263967,
+     0.0020609123657815637
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "S1_v0_flat": {
+    "cost_per_1k": [
+     0.39631053277263967,
+     0.0020609123657815637
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "S2_offline_domain": {
+    "cost_per_1k": [
+     0.27139556918869273,
+     0.011724190383089524
+    ],
+    "decisions": 11.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.7513679265937346,
+     0.016879144119425996
+    ],
+    "saving_vs_strongest": [
+     0.31527283552941393,
+     0.027974600929139098
+    ],
+    "slo_rate": 1.0
+   },
+   "oracle(ref)": {
+    "cost_per_1k": [
+     0.11865953411859849,
+     0.0017383027270075463
+    ],
+    "quality": [
+     0.8956390547928952,
+     0.002003724886153966
+    ]
+   }
+  },
+  "stationary": {
+   "D1_modelsets": {
+    "cost_per_1k": [
+     3.30258777310533,
+     0.017174269714845924
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 1.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "D2_+algorithm": {
+    "cost_per_1k": [
+     1.5652522752347018,
+     0.6879011481065718
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 2.6666666666666665,
+    "quality": [
+     0.7419091180460966,
+     0.014659631708918403
+    ],
+    "saving_vs_strongest": [
+     0.5258647200921268,
+     0.20905366159222707
+    ],
+    "slo_rate": 1.0
+   },
+   "D3_+rules": {
+    "cost_per_1k": [
+     1.6896241962105487,
+     0.7598958931738697
+    ],
+    "decisions": 7.5,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 1.8333333333333333,
+    "quality": [
+     0.7434798552525645,
+     0.023180387758915486
+    ],
+    "saving_vs_strongest": [
+     0.48757177382049827,
+     0.23183977906841693
+    ],
+    "slo_rate": 0.8333333333333334
+   },
+   "D4_all": {
+    "cost_per_1k": [
+     1.3293282056578264,
+     0.7271000087168447
+    ],
+    "decisions": 9.5,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 4.166666666666667,
+    "quality": [
+     0.7349287895435207,
+     0.01922493689797449
+    ],
+    "saving_vs_strongest": [
+     0.5968089030841114,
+     0.22161330556518932
+    ],
+    "slo_rate": 0.8333333333333334
+   },
+   "D4x_no_gate": {
+    "cost_per_1k": [
+     1.0216714507731,
+     0.17093656874338398
+    ],
+    "decisions": 9.833333333333334,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 6.0,
+    "quality": [
+     0.7304278865404609,
+     0.014765122030819745
+    ],
+    "saving_vs_strongest": [
+     0.6903808217809324,
+     0.052838107504775154
+    ],
+    "slo_rate": 0.6666666666666666
+   },
+   "R0_pr_as_is": {
+    "cost_per_1k": [
+     0.14687352157627917,
+     0.018979218594724775
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 2.5,
+    "n": 6,
+    "promotions": 14.0,
+    "quality": [
+     0.5696692936742898,
+     0.03832512510561088
+    ],
+    "saving_vs_strongest": [
+     0.9555272351336789,
+     0.005770686995113279
+    ],
+    "slo_rate": 0.0
+   },
+   "R1_ladder": {
+    "cost_per_1k": [
+     0.18614227946370607,
+     0.0011282743748654035
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.6484148386468878,
+     0.0018125483777054288
+    ],
+    "saving_vs_strongest": [
+     0.9436370922013264,
+     0.00024844261911090174
+    ],
+    "slo_rate": 0.0
+   },
+   "S0_strongest": {
+    "cost_per_1k": [
+     3.30258777310533,
+     0.017174269714845924
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.7812395977897681,
+     0.00310041051419376
+    ],
+    "saving_vs_strongest": [
+     0.0,
+     0.0
+    ],
+    "slo_rate": 1.0
+   },
+   "S1_v0_flat": {
+    "cost_per_1k": [
+     0.18614227946370607,
+     0.0011282743748654035
+    ],
+    "decisions": 1.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.6484148386468878,
+     0.0018125483777054288
+    ],
+    "saving_vs_strongest": [
+     0.9436370922013264,
+     0.00024844261911090174
+    ],
+    "slo_rate": 0.0
+   },
+   "S2_offline_domain": {
+    "cost_per_1k": [
+     1.1631665554702084,
+     0.245801823899518
+    ],
+    "decisions": 11.0,
+    "harmful_per_run": 0.0,
+    "n": 6,
+    "promotions": 0.0,
+    "quality": [
+     0.735243241527184,
+     0.017182862360552935
+    ],
+    "saving_vs_strongest": [
+     0.6479863484627327,
+     0.07388844336695215
+    ],
+    "slo_rate": 0.6666666666666666
+   },
+   "oracle(ref)": {
+    "cost_per_1k": [
+     0.19619839204138947,
+     0.006856155189046747
+    ],
+    "quality": [
+     0.8956626848550452,
+     0.0019817839664818472
+    ]
+   }
+  }
+ },
+ "trials": [
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0033134439060752887,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 0,
+   "quality": 0.7781494595513075,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0033416209795321624,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 0,
+   "quality": 0.7777046783519528,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.003294889332365747,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 0,
+   "quality": 0.7772859216279772,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0032863055353241077,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 0,
+   "quality": 0.7849781500285481,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0032886518678938823,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 0,
+   "quality": 0.7847590687631097,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0032906150174407934,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 0,
+   "quality": 0.7845603084157142,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018822884830413714,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 0,
+   "quality": 0.6502981736764528,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018733654970760232,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 0,
+   "quality": 0.6513066520296277,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018455732946298986,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 0,
+   "quality": 0.6466799709656652,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018564573925710127,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 0,
+   "quality": 0.6467680262126305,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018495809420682194,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 0,
+   "quality": 0.6458401010610249,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018612711584358366,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 0,
+   "quality": 0.6495961079359251,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0013870328922847557,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 0,
+   "quality": 0.747540067077416,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0013256878289473687,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 0,
+   "quality": 0.7432291666495106,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0007603675435413642,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 0,
+   "quality": 0.704925616828695,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.000774628932993445,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 0,
+   "quality": 0.7111161689613846,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0013588022378632017,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 0,
+   "quality": 0.7540425915843182,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0013724798971911144,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 0,
+   "quality": 0.7506058380617797,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00014069690644800595,
+   "harmful": 5,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 14,
+   "quality": 0.5355044104800356,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0001493451084307992,
+   "harmful": 3,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 14,
+   "quality": 0.5779696637283481,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00014733606071601354,
+   "harmful": 3,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 14,
+   "quality": 0.5777878567903519,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00011059669822772517,
+   "harmful": 2,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 14,
+   "quality": 0.5039906530742994,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00018495809420682194,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 14,
+   "quality": 0.6458401010610249,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0001483082614283092,
+   "harmful": 2,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 14,
+   "quality": 0.5769230769116783,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018822884830413714,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 0,
+   "quality": 0.6502981736764528,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018733654970760232,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 0,
+   "quality": 0.6513066520296277,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018455732946298986,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 0,
+   "quality": 0.6466799709656652,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018564573925710127,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 0,
+   "quality": 0.6467680262126305,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018495809420682194,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 0,
+   "quality": 0.6458401010610249,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018612711584358366,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 0,
+   "quality": 0.6495961079359251,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0033134439060752887,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 1,
+   "quality": 0.7781494595513075,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0033416209795321624,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 1,
+   "quality": 0.7777046783519528,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.003294889332365747,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 1,
+   "quality": 0.7772859216279772,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0032863055353241077,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 1,
+   "quality": 0.7849781500285481,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0032886518678938823,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 1,
+   "quality": 0.7847590687631097,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0032906150174407934,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 1,
+   "quality": 0.7845603084157142,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0013043453224002982,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 4,
+   "quality": 0.733299167589573,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0012801501096491225,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 3,
+   "quality": 0.7393548976458413,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.003294889332365747,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 1,
+   "quality": 0.7772859216279772,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0014112691187181357,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 1,
+   "quality": 0.7438273852798227,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.001033071370991999,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 4,
+   "quality": 0.729543403712093,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.001067788397282908,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 3,
+   "quality": 0.7281439324212725,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0009562756243011554,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 1,
+   "quality": 0.7113678717747624,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0010536406067251463,
+   "harmful": 0,
+   "n_decisions": 9,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 3,
+   "quality": 0.7248172514448323,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0010407177068214803,
+   "harmful": 0,
+   "n_decisions": 9,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 1,
+   "quality": 0.7214622641487806,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0012830299344501093,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 1,
+   "quality": 0.7483703568713428,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0030448758707814472,
+   "harmful": 0,
+   "n_decisions": 3,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 3,
+   "quality": 0.7762768453377354,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0027592054341839547,
+   "harmful": 0,
+   "n_decisions": 2,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 2,
+   "quality": 0.7785845419379337,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0010859039508013418,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 5,
+   "quality": 0.7188688035661434,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0006600557626705653,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 6,
+   "quality": 0.7243908381894717,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0010000263969521044,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 2,
+   "quality": 0.7201923076901449,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0011304656067006554,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 4,
+   "quality": 0.7366715222068039,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0031532399205919507,
+   "harmful": 0,
+   "n_decisions": 2,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 2,
+   "quality": 0.7822324490193813,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0009462775962303408,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 6,
+   "quality": 0.7272168165891788,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0009644501304509877,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 5,
+   "quality": 0.7153932165411417,
+   "scenario": "stationary",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0007310952741228071,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 6,
+   "quality": 0.7166179337082195,
+   "scenario": "stationary",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0010333742017416547,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 5,
+   "quality": 0.7313134978148216,
+   "scenario": "stationary",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0009976135833940278,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 6,
+   "quality": 0.7285233066313493,
+   "scenario": "stationary",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.00139526947001143,
+   "harmful": 0,
+   "n_decisions": 4,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 6,
+   "quality": 0.7657973891646183,
+   "scenario": "stationary",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0010082260449176918,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 8,
+   "quality": 0.7249219753826148,
+   "scenario": "stationary",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.004849786907275868,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 0,
+   "quality": 0.7283019773457552,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0049250561902978085,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 0,
+   "quality": 0.7324077542560739,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.004845599517042816,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 0,
+   "quality": 0.7281833379821346,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0048366688518449155,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 0,
+   "quality": 0.7355684585092019,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.004804355919583022,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 0,
+   "quality": 0.7358665301583077,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.004871209600305986,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 0,
+   "quality": 0.7372968062704301,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00024572040698790556,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 0,
+   "quality": 0.5952342100173984,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00024618737591309235,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 0,
+   "quality": 0.6017980895215015,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00024122946038822326,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 0,
+   "quality": 0.5988669081438747,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.0002422894924143098,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 0,
+   "quality": 0.5931775613385633,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00024067788533134774,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 0,
+   "quality": 0.5946947133268436,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00024430124306750817,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 0,
+   "quality": 0.6004876649389419,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0012398414570934922,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 0,
+   "quality": 0.6831445574923493,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0011579023225323094,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 0,
+   "quality": 0.6817522007782912,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0008928431410792234,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 0,
+   "quality": 0.6598913346319418,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0009133357276643566,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 0,
+   "quality": 0.6650215396094152,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.001189564221891288,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 0,
+   "quality": 0.6936383097517848,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0011930019697838975,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 0,
+   "quality": 0.6821476381651802,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0001962336372944263,
+   "harmful": 2,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 14,
+   "quality": 0.5447542714503933,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0001474286695386152,
+   "harmful": 2,
+   "n_decisions": 1,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 14,
+   "quality": 0.4954985328036807,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00024122946038822326,
+   "harmful": 4,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 14,
+   "quality": 0.5988669081438747,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0002422894924143098,
+   "harmful": 2,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 14,
+   "quality": 0.5931775613385633,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00014458750310250684,
+   "harmful": 4,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 14,
+   "quality": 0.49500496400791577,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0001952746191113661,
+   "harmful": 2,
+   "n_decisions": 1,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 14,
+   "quality": 0.5483409829740277,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00024572040698790556,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 0,
+   "quality": 0.5952342100173984,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00024618737591309235,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 0,
+   "quality": 0.6017980895215015,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00024122946038822326,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 0,
+   "quality": 0.5988669081438747,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.0002422894924143098,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 0,
+   "quality": 0.5931775613385633,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00024067788533134774,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 0,
+   "quality": 0.5946947133268436,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00024430124306750817,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 0,
+   "quality": 0.6004876649389419,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.004849786907275868,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 1,
+   "quality": 0.7283019773457552,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0049250561902978085,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 1,
+   "quality": 0.7324077542560739,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.004845599517042816,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 1,
+   "quality": 0.7281833379821346,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0048366688518449155,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 1,
+   "quality": 0.7355684585092019,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.004804355919583022,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 1,
+   "quality": 0.7358665301583077,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.004871209600305986,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 1,
+   "quality": 0.7372968062704301,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.004849786907275868,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 4,
+   "quality": 0.7283019773457552,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0049250561902978085,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 4,
+   "quality": 0.7324077542560739,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.004845599517042816,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 1,
+   "quality": 0.7281833379821346,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.004834163195354935,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 3,
+   "quality": 0.7237919085934873,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0042918739761727475,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 6,
+   "quality": 0.7312825763236096,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0047206016829221655,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 6,
+   "quality": 0.731296615029275,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.003949602911627312,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 4,
+   "quality": 0.7254735393861003,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.004805038239745271,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 5,
+   "quality": 0.7250405818767268,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0030971370669638705,
+   "harmful": 0,
+   "n_decisions": 13,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 4,
+   "quality": 0.7232330268465333,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0047440970683648625,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 3,
+   "quality": 0.7348348629558744,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0042729129002233805,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 3,
+   "quality": 0.7306636262127514,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.003590315567030025,
+   "harmful": 0,
+   "n_decisions": 7,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 3,
+   "quality": 0.7210795563173854,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.00449557746976387,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 5,
+   "quality": 0.7149724835211555,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.003727525460073671,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 7,
+   "quality": 0.7292236373802542,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0030017656543141077,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 4,
+   "quality": 0.7199591343973831,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.004678333395766997,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 7,
+   "quality": 0.7308765686420461,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.004540539408041697,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 2,
+   "quality": 0.7327950484010479,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.004580799152801684,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 5,
+   "quality": 0.7296089118321282,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.003278337582389454,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.0002479101604914571,
+   "oracle_quality": 0.8310136302553274,
+   "promotions": 11,
+   "quality": 0.7236385742613501,
+   "scenario": "mix_shift",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0031355120505712677,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.000254583153399513,
+   "oracle_quality": 0.8336860835217295,
+   "promotions": 8,
+   "quality": 0.722949054124963,
+   "scenario": "mix_shift",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0011748875948113062,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002501221703352837,
+   "oracle_quality": 0.8324695829784038,
+   "promotions": 8,
+   "quality": 0.7142596204501697,
+   "scenario": "mix_shift",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.004721038852469252,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002746657048136355,
+   "oracle_quality": 0.8334285446791017,
+   "promotions": 6,
+   "quality": 0.7311590809728342,
+   "scenario": "mix_shift",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.003010524962769918,
+   "harmful": 0,
+   "n_decisions": 4,
+   "oracle_cost": 0.0002491137319434103,
+   "oracle_quality": 0.8372580044648359,
+   "promotions": 3,
+   "quality": 0.7187034623976172,
+   "scenario": "mix_shift",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.002286589405494996,
+   "harmful": 0,
+   "n_decisions": 13,
+   "oracle_cost": 0.00028969079747561674,
+   "oracle_quality": 0.835738190856393,
+   "promotions": 8,
+   "quality": 0.7218461146111196,
+   "scenario": "mix_shift",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.00039761326872903463,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 0,
+   "quality": 0.7781494595513075,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0004009945175438596,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 0,
+   "quality": 0.7777046783519528,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.00039538671988388965,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 0,
+   "quality": 0.7772859216279772,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.000394356664238893,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 0,
+   "quality": 0.7849781500285481,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0003946382241472658,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 0,
+   "quality": 0.7847590687631097,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.00039487380209289515,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 0,
+   "quality": 0.7845603084157142,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00039761326872903463,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 0,
+   "quality": 0.7781494595513075,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.0004009945175438596,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 0,
+   "quality": 0.7777046783519528,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00039538671988388965,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 0,
+   "quality": 0.7772859216279772,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.000394356664238893,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 0,
+   "quality": 0.7849781500285481,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.0003946382241472658,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 0,
+   "quality": 0.7847590687631097,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00039487380209289515,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 0,
+   "quality": 0.7845603084157142,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0002834326686544913,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 0,
+   "quality": 0.7643402907087915,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.00028216845760233917,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 0,
+   "quality": 0.7591100146092625,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.00025192777576197385,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 0,
+   "quality": 0.7220972423780984,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0002533943372177713,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 0,
+   "quality": 0.727012017471831,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.00027772438188052696,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 0,
+   "quality": 0.7694188774619007,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.00027972579401505416,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 0,
+   "quality": 0.7662291169325234,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00021978228972543173,
+   "harmful": 4,
+   "n_decisions": 1,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 14,
+   "quality": 0.6202540688206504,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0003297751949317738,
+   "harmful": 1,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 14,
+   "quality": 0.7355720029111777,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0001009916969037252,
+   "harmful": 4,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 14,
+   "quality": 0.4637941461007809,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00025521604758436516,
+   "harmful": 2,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 14,
+   "quality": 0.6928380674846032,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00032474484750045124,
+   "harmful": 3,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 14,
+   "quality": 0.7384527461957481,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00032529157334312467,
+   "harmful": 2,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 14,
+   "quality": 0.7395722415891178,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00039761326872903463,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 0,
+   "quality": 0.7781494595513075,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.0004009945175438596,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 0,
+   "quality": 0.7777046783519528,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00039538671988388965,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 0,
+   "quality": 0.7772859216279772,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.000394356664238893,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 0,
+   "quality": 0.7849781500285481,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.0003946382241472658,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 0,
+   "quality": 0.7847590687631097,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00039487380209289515,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 0,
+   "quality": 0.7845603084157142,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.00039761326872903463,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 1,
+   "quality": 0.7781494595513075,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0004009945175438596,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 1,
+   "quality": 0.7777046783519528,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.00039538671988388965,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 1,
+   "quality": 0.7772859216279772,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.000394356664238893,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 1,
+   "quality": 0.7849781500285481,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0003946382241472658,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 1,
+   "quality": 0.7847590687631097,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.00039487380209289515,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 1,
+   "quality": 0.7845603084157142,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.00039761326872903463,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 3,
+   "quality": 0.7781494595513075,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.000529253764619883,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 3,
+   "quality": 0.7393548976458413,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.00039538671988388965,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 1,
+   "quality": 0.7772859216279772,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.000394356664238893,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 2,
+   "quality": 0.7849781500285481,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0004023566143295434,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 3,
+   "quality": 0.7306262407451195,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0004106269506150174,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 3,
+   "quality": 0.7281439324212725,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0002535460678345136,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 1,
+   "quality": 0.7281680954061378,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0002722774488304094,
+   "harmful": 0,
+   "n_decisions": 9,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 3,
+   "quality": 0.7531249999893795,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.00027008780841799706,
+   "harmful": 0,
+   "n_decisions": 9,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 1,
+   "quality": 0.7556875907141493,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.00028213248361252735,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 1,
+   "quality": 0.7483703568713428,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0003673380978162787,
+   "harmful": 0,
+   "n_decisions": 3,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 3,
+   "quality": 0.7762768453377354,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0004999878220427146,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 3,
+   "quality": 0.780515268331941,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.000319624847807181,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 5,
+   "quality": 0.7443875015445643,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0003733890716374269,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 3,
+   "quality": 0.7150219298071331,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0002766152576197387,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 1,
+   "quality": 0.7567761248215513,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0002691420815731974,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 4,
+   "quality": 0.7374180626335777,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0003946382241472658,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 1,
+   "quality": 0.7847590687631097,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0002590175876629337,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 2,
+   "quality": 0.7310813291657293,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.00025653391725680207,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0001197597771151696,
+   "oracle_quality": 0.892023853888229,
+   "promotions": 5,
+   "quality": 0.7153932165411417,
+   "scenario": "price_cut",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.00032215872441520465,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00011774086476608186,
+   "oracle_quality": 0.8970851607903925,
+   "promotions": 4,
+   "quality": 0.711988304081313,
+   "scenario": "price_cut",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.00026880921625544265,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00011685930261248185,
+   "oracle_quality": 0.8928610304659785,
+   "promotions": 4,
+   "quality": 0.7474782293181224,
+   "scenario": "price_cut",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.00025916453022578297,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00012084324836125274,
+   "oracle_quality": 0.8968408594405832,
+   "promotions": 4,
+   "quality": 0.7492807720355739,
+   "scenario": "price_cut",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.00027537931781266916,
+   "harmful": 0,
+   "n_decisions": 4,
+   "oracle_cost": 0.00011579112145822055,
+   "oracle_quality": 0.8974192383927875,
+   "promotions": 7,
+   "quality": 0.7642212597052559,
+   "scenario": "price_cut",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0002543350835322196,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00012096289039838443,
+   "oracle_quality": 0.8976041857794008,
+   "promotions": 3,
+   "quality": 0.7278869102143227,
+   "scenario": "price_cut",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0033134439060752887,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 0,
+   "quality": 0.7781494595513075,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0033416209795321624,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 0,
+   "quality": 0.7777046783519528,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.003294889332365747,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 0,
+   "quality": 0.7772859216279772,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0032863055353241077,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 0,
+   "quality": 0.7849781500285481,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0032886518678938823,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 0,
+   "quality": 0.7847590687631097,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0032906150174407934,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 0,
+   "quality": 0.7845603084157142,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018822884830413714,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 0,
+   "quality": 0.6502981736764528,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018733654970760232,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 0,
+   "quality": 0.6513066520296277,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018455732946298986,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 0,
+   "quality": 0.6466799709656652,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018564573925710127,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 0,
+   "quality": 0.6467680262126305,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018495809420682194,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 0,
+   "quality": 0.6458401010610249,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018612711584358366,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 0,
+   "quality": 0.6495961079359251,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0001744140141632501,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 0,
+   "quality": 0.6448285501218424,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.000174825182748538,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 0,
+   "quality": 0.6536366958892768,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.00017294965529753264,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 0,
+   "quality": 0.650136066756126,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.00017327328841951933,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 0,
+   "quality": 0.652148579747212,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0001721376646814655,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 0,
+   "quality": 0.6499639054287365,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.00017357525243253164,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 0,
+   "quality": 0.6492840095353232,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00018822884830413714,
+   "harmful": 3,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 14,
+   "quality": 0.6502981736764528,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0001493451084307992,
+   "harmful": 4,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 14,
+   "quality": 0.5779696637283481,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00018455732946298986,
+   "harmful": 3,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 14,
+   "quality": 0.6466799709656652,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00018564573925710127,
+   "harmful": 4,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 14,
+   "quality": 0.6467680262126305,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00018495809420682194,
+   "harmful": 4,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 14,
+   "quality": 0.6458401010610249,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00018612711584358366,
+   "harmful": 6,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 14,
+   "quality": 0.6495961079359251,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018822884830413714,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 0,
+   "quality": 0.6502981736764528,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018733654970760232,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 0,
+   "quality": 0.6513066520296277,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018455732946298986,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 0,
+   "quality": 0.6466799709656652,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018564573925710127,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 0,
+   "quality": 0.6467680262126305,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018495809420682194,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 0,
+   "quality": 0.6458401010610249,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00018612711584358366,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 0,
+   "quality": 0.6495961079359251,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0033134439060752887,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 1,
+   "quality": 0.7781494595513075,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0033416209795321624,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 1,
+   "quality": 0.7777046783519528,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.003294889332365747,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 1,
+   "quality": 0.7772859216279772,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0032863055353241077,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 1,
+   "quality": 0.7849781500285481,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0032886518678938823,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 1,
+   "quality": 0.7847590687631097,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0032906150174407934,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 1,
+   "quality": 0.7845603084157142,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.001232645508758852,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 2,
+   "quality": 0.7275344763191343,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0010214458333333333,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 2,
+   "quality": 0.7242050438422206,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0009883626995645864,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 3,
+   "quality": 0.7177068214790546,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0012453278951201749,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 2,
+   "quality": 0.7284413692565161,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0011256614329543404,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 4,
+   "quality": 0.7310954701304007,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0011068662994920752,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 4,
+   "quality": 0.7301083164855307,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.001132826425642937,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 2,
+   "quality": 0.7350633618988698,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0007323819078947368,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 3,
+   "quality": 0.7220120613928884,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0010330540638606677,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 4,
+   "quality": 0.721350387031646,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0012827152949745086,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 2,
+   "quality": 0.7578204661290292,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0012303540696625157,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 2,
+   "quality": 0.7478072550030118,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0010224724802643658,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 3,
+   "quality": 0.7268037451846633,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0010158291464778234,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 4,
+   "quality": 0.7209001118056907,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0009541170687134503,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 4,
+   "quality": 0.7227065058395116,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0009895859941944846,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 4,
+   "quality": 0.7179335994221518,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0012830905316824474,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 3,
+   "quality": 0.7578204661290292,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0010997961920231007,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 4,
+   "quality": 0.7261324670677408,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.001616492870693348,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 6,
+   "quality": 0.7312740958184342,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.000892030155795751,
+   "harmful": 0,
+   "n_decisions": 13,
+   "oracle_cost": 0.00019054792471114425,
+   "oracle_quality": 0.8922102124420865,
+   "promotions": 8,
+   "quality": 0.7209746552283445,
+   "scenario": "onboard",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0010087737573099415,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.00019173143494152046,
+   "oracle_quality": 0.8970394736558895,
+   "promotions": 6,
+   "quality": 0.7188687865371811,
+   "scenario": "onboard",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0009988458151910982,
+   "harmful": 0,
+   "n_decisions": 13,
+   "oracle_cost": 0.00019390843178519594,
+   "oracle_quality": 0.8927703192903618,
+   "promotions": 10,
+   "quality": 0.7265934929833803,
+   "scenario": "onboard",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.000733972505462491,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00020049088128186454,
+   "oracle_quality": 0.8969319009555141,
+   "promotions": 7,
+   "quality": 0.7191096139761082,
+   "scenario": "onboard",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.001081614804788546,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00018888457029417072,
+   "oracle_quality": 0.897374120183078,
+   "promotions": 8,
+   "quality": 0.7337484208578195,
+   "scenario": "onboard",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0008891403402484548,
+   "harmful": 0,
+   "n_decisions": 13,
+   "oracle_cost": 0.00021162710923444098,
+   "oracle_quality": 0.8976500826033406,
+   "promotions": 12,
+   "quality": 0.7200201945898583,
+   "scenario": "onboard",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0033134439060752887,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 0,
+   "quality": 0.7781494595513075,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0033416209795321624,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 0,
+   "quality": 0.7777046783519528,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.003294889332365747,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 0,
+   "quality": 0.7772859216279772,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0032863055353241077,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 0,
+   "quality": 0.7849781500285481,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0032886518678938823,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 0,
+   "quality": 0.7847590687631097,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "S0_strongest",
+   "cost": 0.0032906150174407934,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 0,
+   "quality": 0.7845603084157142,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018822884830413714,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 0,
+   "quality": 0.26164740961054744,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018733654970760232,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 0,
+   "quality": 0.26828399121935603,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018455732946298986,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 0,
+   "quality": 0.2588261973845444,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018564573925710127,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 0,
+   "quality": 0.26090677348301305,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018495809420682194,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 0,
+   "quality": 0.26561090056081044,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "S1_v0_flat",
+   "cost": 0.00018612711584358366,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 0,
+   "quality": 0.2565173489885066,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0013870328922847557,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 0,
+   "quality": 0.703941483404647,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0013256878289473687,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 0,
+   "quality": 0.6982456140263734,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0007603675435413642,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 0,
+   "quality": 0.5063769956428898,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.000774628932993445,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 0,
+   "quality": 0.5098871085114468,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0013588022378632017,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 0,
+   "quality": 0.7094477531139635,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "S2_offline_domain",
+   "cost": 0.0013724798971911144,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 0,
+   "quality": 0.7063429410580827,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00018822884830413714,
+   "harmful": 4,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 14,
+   "quality": 0.26164740961054744,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 5.513908991228069e-05,
+   "harmful": 3,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 14,
+   "quality": 0.3469389619725097,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0001382129656507015,
+   "harmful": 6,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 14,
+   "quality": 0.2741170778886803,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.0001481212187424132,
+   "harmful": 2,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 14,
+   "quality": 0.31813850449038655,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00010115955603681648,
+   "harmful": 3,
+   "n_decisions": 1,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 14,
+   "quality": 0.32898995367397665,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R0_pr_as_is",
+   "cost": 0.00018612711584358366,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 14,
+   "quality": 0.2565173489885066,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.0002443019008572493,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 1,
+   "quality": 0.618346999619785,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.0002463360745614035,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 1,
+   "quality": 0.6234557748328328,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00024258018867924532,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 1,
+   "quality": 0.6270410014500271,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00024308102694828838,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 1,
+   "quality": 0.6212490895886492,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00024308518317993138,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 1,
+   "quality": 0.6237051073697755,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "R1_ladder",
+   "cost": 0.00024334459335413993,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 1,
+   "quality": 0.6122819900879275,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0033134439060752887,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 1,
+   "quality": 0.7781494595513075,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0033416209795321624,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 1,
+   "quality": 0.7777046783519528,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.003294889332365747,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 1,
+   "quality": 0.7772859216279772,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0032863055353241077,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 1,
+   "quality": 0.7849781500285481,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0032886518678938823,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 1,
+   "quality": 0.7847590687631097,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D1_modelsets",
+   "cost": 0.0032906150174407934,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 1,
+   "quality": 0.7845603084157142,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0014136328736489006,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 4,
+   "quality": 0.7273201639866412,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0012196803728070176,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 7,
+   "quality": 0.7237847222094232,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.003294889332365747,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 1,
+   "quality": 0.7772859216279772,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0019661488346686094,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 4,
+   "quality": 0.7586216314560791,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0014864076881429345,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 5,
+   "quality": 0.7472026709966703,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate"
+   ],
+   "arm": "D2_+algorithm",
+   "cost": 0.0015151792423964262,
+   "harmful": 0,
+   "n_decisions": 1,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 8,
+   "quality": 0.7411663912751453,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0010877755870294446,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 2,
+   "quality": 0.7258199776314195,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0011955312616959064,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 4,
+   "quality": 0.7241776315549835,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0010579959179970973,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 3,
+   "quality": 0.727757619741185,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0014338239808205876,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 5,
+   "quality": 0.7384164845772153,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.0030518873849485653,
+   "harmful": 0,
+   "n_decisions": 3,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 2,
+   "quality": 0.7683811586385835,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D3_+rules",
+   "cost": 0.002656785031515819,
+   "harmful": 0,
+   "n_decisions": 3,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 3,
+   "quality": 0.7780643779314591,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.000992065020499441,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 5,
+   "quality": 0.7184867685368445,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.001098627119883041,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 5,
+   "quality": 0.7289290935460108,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0011133757801161102,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 6,
+   "quality": 0.7365989356536472,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0011068313386744357,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 5,
+   "quality": 0.7273852876838612,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0032657704024544308,
+   "harmful": 0,
+   "n_decisions": 2,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 2,
+   "quality": 0.7806081934698414,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "D4_all",
+   "cost": 0.0011238768863594641,
+   "harmful": 0,
+   "n_decisions": 10,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 7,
+   "quality": 0.7297931583150863,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0009516914647782333,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.00024207667461796496,
+   "oracle_quality": 0.8869455832956088,
+   "promotions": 6,
+   "quality": 0.7116660454639895,
+   "scenario": "degrade",
+   "seed": 0,
+   "slo_met": 0.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0011163294468810915,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.0002371656688596491,
+   "oracle_quality": 0.8901955409095301,
+   "promotions": 11,
+   "quality": 0.7210191276653344,
+   "scenario": "degrade",
+   "seed": 1,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0010310216376390906,
+   "harmful": 0,
+   "n_decisions": 11,
+   "oracle_cost": 0.0002446450558780842,
+   "oracle_quality": 0.8874274310486929,
+   "promotions": 8,
+   "quality": 0.7305605950655824,
+   "scenario": "degrade",
+   "seed": 2,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0010403391478514203,
+   "harmful": 0,
+   "n_decisions": 12,
+   "oracle_cost": 0.00024358692134013112,
+   "oracle_quality": 0.8932447196008163,
+   "promotions": 8,
+   "quality": 0.7281439669858044,
+   "scenario": "degrade",
+   "seed": 3,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0022854902123563736,
+   "harmful": 0,
+   "n_decisions": 4,
+   "oracle_cost": 0.00023666067063706913,
+   "oracle_quality": 0.891806533106009,
+   "promotions": 7,
+   "quality": 0.7615292065183065,
+   "scenario": "degrade",
+   "seed": 4,
+   "slo_met": 1.0
+  },
+  {
+   "algos": [
+    "escalate",
+    "multi_factor",
+    "static"
+   ],
+   "arm": "D4x_no_gate",
+   "cost": 0.0010803266140383084,
+   "harmful": 0,
+   "n_decisions": 13,
+   "oracle_cost": 0.0002587516364971544,
+   "oracle_quality": 0.8933357811530008,
+   "promotions": 8,
+   "quality": 0.7317728413060672,
+   "scenario": "degrade",
+   "seed": 5,
+   "slo_met": 1.0
+  }
+ ]
+}
