@@ -358,7 +358,11 @@ func (c *QdrantCache) AddEntry(ctx context.Context, requestID, model, query stri
 		return fmt.Errorf("failed to generate embedding: %w", err)
 	}
 
-	id := fmt.Sprintf("%x", md5.Sum([]byte(requestID))) //nolint:gosec
+	// The request ID is the client's x-request-id, so it is neither unique
+	// nor tied to a partition: a point keyed by it alone lets one tenant's
+	// write replace another's entry. Each write gets its own point, as the
+	// Milvus, Redis and Valkey backends do.
+	id := semanticEntryPointID(model, query, requestID, time.Now().UnixNano())
 	wait := true
 	_, err = c.client.Upsert(ctx, &qdrant.UpsertPoints{
 		CollectionName: c.collectionName,
@@ -383,6 +387,12 @@ func (c *QdrantCache) AddEntry(ctx context.Context, requestID, model, query stri
 	}
 	metrics.RecordCacheOperation("qdrant", "add_entry", "success", time.Since(start).Seconds())
 	return nil
+}
+
+// semanticEntryPointID derives a completed entry's point ID from everything
+// that tells two writes apart, its partition included.
+func semanticEntryPointID(model, query, requestID string, nanos int64) string {
+	return fmt.Sprintf("%x", md5.Sum(fmt.Appendf(nil, "%s\x00%s\x00%s\x00%d", model, query, requestID, nanos))) //nolint:gosec
 }
 
 func (c *QdrantCache) FindSimilar(model, query string) ([]byte, bool, error) {
