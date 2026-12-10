@@ -17,6 +17,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -700,4 +701,18 @@ func TestAMoveIsNotHeldBackByTheCurrentModelsCache(t *testing.T) {
 	policy := other.ctx.VSRLearningPolicy
 	require.Equal(t, effortStep{"opus", "medium", headers.LadderMoveModelUp, 1}, stepOf(t, router, other),
 		"protection %s/%s", policy.String("action"), policy.String("reason"))
+}
+
+// A kept client effort fits the efforts every provider binding of its model
+// takes, the same set a ladder steps through, not only its family's levels.
+func TestAKeptEffortFitsTheProviderBinding(t *testing.T) {
+	router, _ := agentSessionRouter(t, effortMovesConfig(effortLadderRefs), "start")
+	for _, endpoint := range router.Config.ModelConfig["astra"].PreferredEndpoints {
+		profile := router.Config.ProviderProfiles[endpoint]
+		profile.ReasoningEfforts = []string{"low", "medium", "high"}
+		router.Config.ProviderProfiles[endpoint] = profile
+	}
+	request := &llmprotocol.Request{ReasoningEffort: "max"}
+	require.True(t, router.keepClientEffort(request, "astra"))
+	require.Equal(t, "high", request.ReasoningEffort, "max is in the family but not in the binding")
 }

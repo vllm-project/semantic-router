@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 )
 
@@ -198,13 +197,13 @@ func TestAClientsEffortFitsTheModelsLevels(t *testing.T) {
 	call := h.send(t, "/v1/chat/completions", effortRequest("EFFORTGEMINI question", `,"reasoning_effort":"xhigh"`))
 	require.Equal(t, "high", call.bodies[0]["reasoning_effort"])
 
-	family := &config.ReasoningFamilyConfig{Levels: []string{"low", "medium"}}
+	levels := []string{"low", "medium"}
 	for effort, want := range map[string]string{
 		"high": "medium", "max": "medium", "medium": "medium", "minimal": "low", "none": "none", "budget": "budget", "": "",
 	} {
-		require.Equal(t, want, effortTheModelAccepts(family, effort), effort)
+		require.Equal(t, want, effortTheModelAccepts(levels, effort), effort)
 	}
-	require.Equal(t, "high", effortTheModelAccepts(&config.ReasoningFamilyConfig{}, "high"), "a family without levels takes any effort")
+	require.Equal(t, "high", effortTheModelAccepts(nil, "high"), "a model without levels takes any effort")
 }
 
 // The trace names the effort a request was sent with and where it came from.

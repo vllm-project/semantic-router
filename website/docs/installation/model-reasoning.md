@@ -198,10 +198,11 @@ entrypoints:
 - **An entrypoint's policy** replaces the `providers.defaults` one for the
   requests to its model names.
 - **An effort the model accepts.** A client's effort that a request keeps and
-  the model's family does not list goes as the family's highest level below
-  it, or its lowest level when none is below, since a model can refuse an
-  effort it does not take: a model that lists `low` and `medium` gets `medium`
-  for `high`. A decision's effort must be one its model's family lists.
+  the model does not accept (its family's levels that every provider binding
+  of the model takes) goes as the highest accepted level below it, or the
+  lowest when none is below, since a model can refuse an effort it does not
+  take: a model that accepts `low` and `medium` gets `medium` for `high`. A
+  decision's effort must be one its model's family lists.
 - **Reported.** The `reasoning` member of `x-vsr-trace` names the effort the
   request was sent with and where it came from, such as
   `on;effort=high;source=route` or `on;effort=low;source=client`, and Router

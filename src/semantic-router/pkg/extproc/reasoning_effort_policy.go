@@ -86,18 +86,18 @@ func keepClientReasoning(ctx *RequestContext) {
 // effortOrder orders the efforts a family's levels name, lowest first.
 var effortOrder = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
-// effortTheModelAccepts is the effort a model of family is sent for effort:
-// the effort itself when the family lists it, else the family's highest level
-// below it, else its lowest level. A model that rejects an effort it does not
-// list, as Qwen3.8-Flash-Next answers 400 to high, still answers. A family
-// without levels, none and an effort outside effortOrder keep the effort.
-func effortTheModelAccepts(family *config.ReasoningFamilyConfig, effort string) string {
+// effortTheModelAccepts is the effort a model that accepts levels is sent for
+// effort: the effort itself when levels list it, else the highest level below
+// it, else the lowest level. A model that rejects an effort it does not list,
+// as Qwen3.8-Flash-Next answers 400 to high, still answers. No levels, none
+// and an effort outside effortOrder keep the effort.
+func effortTheModelAccepts(levels []string, effort string) string {
 	requested := slices.Index(effortOrder, effort)
-	if family == nil || len(family.Levels) == 0 || requested < 0 || slices.Contains(family.Levels, effort) {
+	if len(levels) == 0 || requested < 0 || slices.Contains(levels, effort) {
 		return effort
 	}
 	below, lowest := "", ""
-	for _, level := range family.Levels {
+	for _, level := range levels {
 		rank := slices.Index(effortOrder, level)
 		if rank < 0 {
 			continue
@@ -118,10 +118,12 @@ func effortTheModelAccepts(family *config.ReasoningFamilyConfig, effort string) 
 	return effort
 }
 
-// keepClientEffort sends model the request at the client's effort, as model's
-// family accepts it, and reports whether that changed the request.
+// keepClientEffort sends model the request at the client's effort, as model
+// accepts it: its family's levels that every provider binding of model takes,
+// the same set a ladder steps through. It reports whether that changed the
+// request.
 func (r *OpenAIRouter) keepClientEffort(request *llmprotocol.Request, model string) bool {
-	accepted := effortTheModelAccepts(r.getModelReasoningFamily(model), request.ReasoningEffort)
+	accepted := effortTheModelAccepts(r.acceptedEfforts(model), request.ReasoningEffort)
 	if accepted == request.ReasoningEffort {
 		return false
 	}
