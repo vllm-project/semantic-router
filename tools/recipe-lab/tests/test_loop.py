@@ -350,7 +350,9 @@ class LoopTest(unittest.TestCase):
             {"B-upstream": 1},
         )
 
-    def no_submission(self, reason="agent_step_limit", **overrides):
+    def no_submission(
+        self, reason="agent_step_limit", *, residual=b"", posthoc=None, **overrides
+    ):
         root = self.root / "fixed/dsh"
         folder = root / "runs/task/fixed/main"
         seconds = 100 if reason == "timeout" else 12.5
@@ -359,8 +361,8 @@ class LoopTest(unittest.TestCase):
             "outcome": "failed",
             "termination_reason": reason,
             "duration_seconds": seconds,
-            "has_patch": False,
-            "patch_bytes": 0,
+            "has_patch": bool(residual),
+            "patch_bytes": len(residual),
             **overrides,
         }
         put(folder / "task-result.json", task)
@@ -369,10 +371,29 @@ class LoopTest(unittest.TestCase):
             {
                 "termination_reason": reason,
                 "timed_out": reason == "timeout",
-                "patch": "no_changes",
+                "patch": "exported" if residual else "no_changes",
             },
         )
-        (folder / "model.patch").write_bytes(b"")
+        (folder / "model.patch").write_bytes(residual)
+        names = ["task-result.json", "dsh-run-status.json", "model.patch"]
+        if posthoc is not None:
+            report = b'{"verifier": "independent"}'
+            (folder / "posthoc-report.json").write_bytes(report)
+            put(
+                folder / "posthoc.json",
+                {
+                    "instance_id": "task",
+                    "patch_sha256": digest(residual),
+                    "judge_exit": 0,
+                    "report_sha256": digest(report),
+                    "score": {
+                        "correct": True,
+                        "criteria": [{"name": "delivered", "passed": True}],
+                    },
+                    **posthoc,
+                },
+            )
+            names.extend(["posthoc.json", "posthoc-report.json"])
         (folder / "grade/score.json").unlink(missing_ok=True)
         result = get(folder / "result.json")
         for key in ("grade", "judge_exit", "judge_sha256"):
@@ -385,8 +406,7 @@ class LoopTest(unittest.TestCase):
         packet = get(frozen)
         packet["planned_tasks"] = ["task"]
         packet["cases"]["task"]["undelivered"] = {
-            name: digest((folder / name).read_bytes())
-            for name in ("task-result.json", "dsh-run-status.json", "model.patch")
+            name: digest((folder / name).read_bytes()) for name in names
         }
         put(frozen, packet)
         for arm in ("fixed", "draft"):
@@ -422,6 +442,75 @@ class LoopTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.record("fixed")
 
+    def test_residual_patch_can_be_recorded_without_a_verdict(self):
+        self.no_submission(residual=b"unfinished")
+        row = loop.Ledger(self.workspace).measure(self.record("fixed"))
+        case = row["cases"]["task"]
+        self.assertEqual(case["grade_status"], "not_run_residual_patch")
+        self.assertEqual(case["patch_sha256"], digest(b"unfinished"))
+        self.assertFalse(case["correct"])
+        self.assertNotIn("posthoc_grade", case)
+
+    def test_posthoc_success_preserves_the_delivery_failure(self):
+        folder = self.no_submission("max_tokens", residual=b"fix", posthoc={})
+        base = self.record("fixed")
+        row = loop.Ledger(self.workspace).measure(base)
+        case = row["cases"]["task"]
+        self.assertFalse(case["correct"])
+        self.assertIsNone(case["passed"])
+        self.assertIsNone(case["total"])
+        self.assertEqual(
+            case["posthoc_grade"],
+            {"correct": True, "passed": 1, "total": 1, "failed": []},
+        )
+        _, _, terminal = requests_and_terminal(row, "task")
+        self.assertEqual(terminal["termination"], "max_tokens")
+        candidate = self.record("draft", "--based-on", base)
+        comparison = self.cli("compare", "--baseline", base, "--candidate", candidate)
+        self.assertEqual(comparison["wins"], ["task"])
+        self.assertEqual(comparison["jointly_correct"], {})
+        self.assertEqual(
+            comparison["delivery"]["baseline"],
+            {
+                "tasks": 1,
+                "strict_passes": 0,
+                "budget_stops": 1,
+                "residual_patches": 1,
+                "posthoc_graded": 1,
+                "posthoc_passes": 1,
+            },
+        )
+        (folder / "posthoc-report.json").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            loop.verify(row)
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+
+    def test_failed_posthoc_grade_and_missing_report(self):
+        score = {"correct": False, "criteria": [{"name": "delivered", "passed": False}]}
+        folder = self.no_submission(residual=b"unfinished", posthoc={"score": score})
+        row = loop.Ledger(self.workspace).measure(self.record("fixed"))
+        diagnostic = row["cases"]["task"]["posthoc_grade"]
+        self.assertFalse(diagnostic["correct"])
+        self.assertEqual(diagnostic["failed"], ["delivered"])
+        (folder / "posthoc-report.json").unlink()
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+
+    def test_posthoc_requires_a_matching_patch_report_and_complete_grade(self):
+        for residual, posthoc in (
+            (b"", {}),
+            (b"fix", {"instance_id": "other"}),
+            (b"fix", {"patch_sha256": digest(b"other")}),
+            (b"fix", {"report_sha256": digest(b"other")}),
+            (b"fix", {"judge_exit": 1}),
+            (b"fix", {"score": {"correct": True, "criteria": []}}),
+        ):
+            with self.subTest(residual=residual, posthoc=posthoc):
+                self.no_submission(residual=residual, posthoc=posthoc)
+                with self.assertRaises(SystemExit):
+                    self.record("fixed")
+
     def test_unsubmitted_timeout_and_invalid_execution(self):
         self.no_submission("timeout")
         self.record("fixed")
@@ -430,6 +519,7 @@ class LoopTest(unittest.TestCase):
             ("harness_error", {}),
             ("timeout", {"error": "cleanup failed"}),
             ("agent_step_limit", {"has_patch": True}),
+            ("max_tokens", {"residual": b"fix", "patch_bytes": 1}),
         ):
             self.no_submission(reason, **overrides)
             with self.assertRaises(SystemExit):

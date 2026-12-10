@@ -48,6 +48,7 @@ def is_number(value):
 OUTPUT_LIMIT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 TRUNCATED_FINISH = {"length"}
 FILTERED_FINISH = {"content_filter"}
+AGENT_BUDGET_STOPS = {"agent_step_limit", "timeout", "max_tokens"}
 
 
 def call_evidence(request, reply):
@@ -374,10 +375,37 @@ def check_client(folder, public, window):
     )
 
 
+def _grade_summary(score, expected):
+    checks = grade(score, expected)
+    return {
+        "correct": score["correct"],
+        "passed": sum(checks.values()),
+        "total": len(checks),
+        "failed": [k for k, ok in checks.items() if not ok],
+    }
+
+
+def _posthoc_grade(evidence, case, criteria):
+    receipt = json.loads(evidence["posthoc.json"])
+    report = evidence["posthoc-report.json"]
+    check(
+        isinstance(receipt, dict)
+        and receipt.get("instance_id") == case
+        and receipt.get("patch_sha256") == digest(evidence["model.patch"])
+        and type(receipt.get("judge_exit")) is int
+        and receipt["judge_exit"] == 0
+        and report.strip()
+        and receipt.get("report_sha256") == digest(report)
+        and isinstance(receipt.get("score"), dict),
+        f"{case}: invalid posthoc grade evidence",
+    )
+    return _grade_summary(receipt["score"], criteria)
+
+
 def _undelivered(files, folder, case, spec, result):
     """Count an evidenced AgentBench budget stop without inventing a grade."""
     reason = result["termination"]
-    check(reason in ("agent_step_limit", "timeout"), "unsupported delivery failure")
+    check(reason in AGENT_BUDGET_STOPS, "unsupported delivery failure")
     criteria = spec["expected_criteria"]
     check(
         isinstance(criteria, list)
@@ -391,16 +419,25 @@ def _undelivered(files, folder, case, spec, result):
         and not (folder / "grade/score.json").exists(),
         "conflicting grade on unsubmitted task",
     )
+    pins = spec["undelivered"]
+    required = {"task-result.json", "dsh-run-status.json", "model.patch"}
+    diagnostic = {"posthoc.json", "posthoc-report.json"}
+    present = {name for name in diagnostic if (folder / name).exists()}
+    check(
+        (not present or present == diagnostic) and set(pins) == required | present,
+        f"{case}: incomplete or unpinned budget stop evidence",
+    )
     evidence = {}
-    for name in ("task-result.json", "dsh-run-status.json", "model.patch"):
+    for name in sorted(pins):
         raw = files.read(folder / name)
         check(
-            digest(raw) == spec["undelivered"].get(name),
+            digest(raw) == pins[name],
             f"{case}: unsubmitted task evidence mismatch for {name}",
         )
         evidence[name] = raw
     task = json.loads(evidence["task-result.json"])
     status = json.loads(evidence["dsh-run-status.json"])
+    patch = evidence["model.patch"]
     check(
         task.get("instance_id") == case
         and task.get("outcome") == "failed"
@@ -410,11 +447,11 @@ def _undelivered(files, folder, case, spec, result):
         and not task.get("error")
         and not status.get("error")
         and status.get("timed_out") is (reason == "timeout")
-        and status.get("patch") == "no_changes"
-        and task.get("has_patch") is False
+        and status.get("patch") == ("exported" if patch else "no_changes")
+        and task.get("has_patch") is bool(patch)
         and type(task.get("patch_bytes")) is int
-        and task["patch_bytes"] == 0
-        and not evidence["model.patch"],
+        and task["patch_bytes"] == len(patch)
+        and (patch or not present),
         f"{case}: missing or conflicting budget stop evidence",
     )
     if reason == "timeout":
@@ -422,13 +459,20 @@ def _undelivered(files, folder, case, spec, result):
             result["agent_seconds"] >= spec["author_agent_timeout_s"] > 0,
             f"{case}: timeout before the declared agent deadline",
         )
-    return {
+    outcome = {
         "correct": False,
         "grade_status": "not_run_no_submission",
         "passed": None,
         "total": None,
         "failed": [],
     }
+    if patch:
+        outcome.update(
+            grade_status="not_run_residual_patch", patch_sha256=digest(patch)
+        )
+    if present:
+        outcome["posthoc_grade"] = _posthoc_grade(evidence, case, criteria)
+    return outcome
 
 
 def _episode_grade(files, folder, case, spec, result, protocol):
@@ -450,13 +494,7 @@ def _episode_grade(files, folder, case, spec, result, protocol):
         sha(result["judge_sha256"]) == spec["pinned_files"][spec["judge"][-1]],
         "task or judge fingerprint mismatch",
     )
-    checks = grade(score, spec["expected_criteria"])
-    return {
-        "correct": score["correct"],
-        "passed": sum(checks.values()),
-        "total": len(checks),
-        "failed": [k for k, ok in checks.items() if not ok],
-    }
+    return _grade_summary(score, spec["expected_criteria"])
 
 
 def episode(files, root, case, spec, arm, public, config_hash, info, cards, strong):

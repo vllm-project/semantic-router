@@ -294,6 +294,17 @@ def _compare(row):
         f"Baseline ledger record {_label(row['baseline'])}. Candidate ledger record {_label(row['candidate'])}.",
         f"The candidate gained {wins} strict passes, lost {losses} and shared {len(pairs)} successes with the baseline.",
     ]
+    if "delivery" in row:
+        for role in ("baseline", "candidate"):
+            counts = row["delivery"][role]
+            details.append(
+                f"{role.capitalize()} delivered {_count(counts['strict_passes'])}/"
+                f"{_count(counts['tasks'])} strict passes. "
+                f"{_count(counts['budget_stops'])} attempts exhausted a budget and "
+                f"left {_count(counts['residual_patches'])} residual patches. "
+                f"Separate verification passed {_count(counts['posthoc_passes'])} "
+                f"of {_count(counts['posthoc_graded'])} reviewed patches."
+            )
     if pairs:
         for role in ("baseline", "candidate"):
             seconds = math.fsum(

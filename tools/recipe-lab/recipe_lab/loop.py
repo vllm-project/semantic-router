@@ -255,6 +255,25 @@ def check_visible(rows, released):
             )
 
 
+def delivery_summary(cases):
+    """Keep diagnostic patch grades separate from the paired delivery objective."""
+    outcomes = list(cases.values())
+    residual = [
+        case
+        for case in outcomes
+        if case.get("grade_status") == "not_run_residual_patch"
+    ]
+    reviewed = [case["posthoc_grade"] for case in residual if "posthoc_grade" in case]
+    return {
+        "tasks": len(outcomes),
+        "strict_passes": sum(case["correct"] for case in outcomes),
+        "budget_stops": sum("grade_status" in case for case in outcomes),
+        "residual_patches": len(residual),
+        "posthoc_graded": len(reviewed),
+        "posthoc_passes": sum(score["correct"] for score in reviewed),
+    }
+
+
 def compare(ledger, args):
     """Pair two comparable measurements and record the comparison (paired)."""
     base, candidate = ledger.measure(args.baseline), ledger.measure(args.candidate)
@@ -300,19 +319,24 @@ def compare(ledger, args):
         not args.disposition or bool(args.reason and args.reason.strip()),
         "record the reason for the disposition",
     )
-    result = ledger.append(
-        {
-            "kind": "comparison",
-            "baseline": base["record_id"],
-            "candidate": candidate["record_id"],
-            "split": base["split"],
-            "wins": wins,
-            "losses": losses,
-            "jointly_correct": jointly_correct,
-            "disposition": args.disposition,
-            "reason": args.reason,
-        }
-    )
+    delivery = {
+        "baseline": delivery_summary(base["cases"]),
+        "candidate": delivery_summary(candidate["cases"]),
+    }
+    comparison = {
+        "kind": "comparison",
+        "baseline": base["record_id"],
+        "candidate": candidate["record_id"],
+        "split": base["split"],
+        "wins": wins,
+        "losses": losses,
+        "jointly_correct": jointly_correct,
+        "disposition": args.disposition,
+        "reason": args.reason,
+    }
+    if any(counts["budget_stops"] for counts in delivery.values()):
+        comparison["delivery"] = delivery
+    result = ledger.append(comparison)
     if getattr(args, "workspace", None):
         # The local handoff lives outside the signed comparison record.
         report = snapshot(Path(args.workspace), result)

@@ -4,7 +4,13 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from recipe_lab.core.loop_evidence import check, component, digest, sha
+from recipe_lab.core.loop_evidence import (
+    AGENT_BUDGET_STOPS,
+    check,
+    component,
+    digest,
+    sha,
+)
 from recipe_lab.evidence.schedule import (
     canonical,
     decision,
@@ -37,11 +43,14 @@ def requests_and_terminal(row, task):
     result = parse(pinned_episode_file(row, task, "result.json"))
     outcome = row["cases"][task]
     grade = result.get("grade")
-    if outcome.get("grade_status") == "not_run_no_submission":
+    if outcome.get("grade_status") in (
+        "not_run_no_submission",
+        "not_run_residual_patch",
+    ):
         agrees = (
             grade is None
             and outcome["correct"] is False
-            and result["termination"] in ("agent_step_limit", "timeout")
+            and result["termination"] in AGENT_BUDGET_STOPS
         )
     else:
         agrees = isinstance(grade, dict) and grade.get("correct") is outcome["correct"]
@@ -87,7 +96,10 @@ def token_count(obj, key):
 
 
 def output_limit_symptom(strict, terminal):
-    return strict is False and terminal["termination"] == "native_output_limit"
+    return strict is False and terminal["termination"] in (
+        "native_output_limit",
+        "max_tokens",
+    )
 
 
 def route_receipt(ledger, item):
