@@ -197,15 +197,13 @@ _IMPORT_SPEC = re.compile(
 
 
 def _code_of(line: str) -> str:
-    """Return one line of Go with its comments replaced by spaces.
+    """Return one line of Go, read as code from its start, with its comments
+    replaced by spaces.
 
     Go treats a comment as whitespace wherever whitespace may appear, so
     `import /* why */ _ "p"` is an import spec. String literals are kept as
-    they are, including a // or /* inside one. Only this line is seen: a */
-    before any /* closes a comment begun earlier, so the text before it is
-    dropped, and an unclosed /* runs to the end of the line. A line wholly
-    inside a longer comment can still look like a spec; that only adds an
-    edge.
+    they are, including a // or /* inside one. An unclosed /* runs to the end
+    of the line.
     """
     out: list[str] = []
     quote = ""
@@ -232,13 +230,25 @@ def _code_of(line: str) -> str:
                 break
             out.append(" ")
             i = end + 2
-        elif pair == "*/":
-            out = [" "]
-            i += 2
         else:
             out.append(char)
             i += 1
     return "".join(out)
+
+
+def _code_readings(line: str) -> tuple[str, ...]:
+    """Return each way one line of Go can read as code, comments removed.
+
+    Only this line is seen, so it may begin inside a block comment opened on
+    an earlier line. A quote in that comment's text starts no string, and its
+    first */ closes it, so a line holding */ also reads as the code after
+    that */. A line wholly inside a longer comment can still look like a
+    spec; that only adds an edge.
+    """
+    end = line.find("*/")
+    if end < 0:
+        return (_code_of(line),)
+    return (_code_of(line), _code_of(line[end + 2 :]))
 
 
 def added_import_paths(patch: str) -> frozenset[str]:
@@ -252,9 +262,10 @@ def added_import_paths(patch: str) -> frozenset[str]:
     for line in patch.splitlines():
         if not line.startswith("+"):
             continue
-        match = _IMPORT_SPEC.match(_code_of(line[1:].rstrip("\r")))
-        if match:
-            found.add(match[1] if match[1] is not None else match[2])
+        for code in _code_readings(line[1:].rstrip("\r")):
+            match = _IMPORT_SPEC.match(code)
+            if match:
+                found.add(match[1] if match[1] is not None else match[2])
     return frozenset(found)
 
 

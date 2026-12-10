@@ -450,6 +450,20 @@ class AddedImportPathsTests(unittest.TestCase):
                     {"example/router/pkg/config"},
                 )
 
+    def test_a_quote_in_a_comment_this_line_closes(self) -> None:
+        # The line may close a block comment opened above it. A quote or
+        # backtick in that comment's text starts no string.
+        for line in (
+            '+\t   settings" */ "example/router/pkg/config"',
+            '+\t   see `go doc */ _ "example/router/pkg/config"',
+            '+\t   "a" and "b */ import "example/router/pkg/config"',
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    stale_base.added_import_paths(diff(line)),
+                    {"example/router/pkg/config"},
+                )
+
     def test_comments_neither_create_nor_hide_an_import(self) -> None:
         for line, expected in (
             ('+// import "example/router/pkg/config"', set()),
@@ -1133,6 +1147,20 @@ class CollectTests(unittest.TestCase):
         # Review on #8422: the comment between `import` and the name hid the
         # import from the parser, and the result was FRESH.
         verdict = self.collect_listing(f'+import /* comment */ _ "{MODULE}/pkg/config"')
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_an_import_after_a_comment_with_a_quote_is_stale(self) -> None:
+        # Review on #8422: a quote in the text of a block comment that closes
+        # on the import's line read as the start of a string, hid the import,
+        # and the result was FRESH.
+        verdict = self.collect_listing(
+            f'+\t/* the old path was "{MODULE}/pkg/',
+            f'+\t   settings" */ "{MODULE}/pkg/config"',
+        )
         self.assertEqual(verdict.state, STALE)
         self.assertEqual(
             verdict.overlaps[0].units,
