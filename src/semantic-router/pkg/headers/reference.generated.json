@@ -71,7 +71,7 @@
       "sensitivity": "none",
       "owner": "response_contract",
       "version": "v0.5",
-      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
+      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
     },
     {
       "name": "x-vsr-selected-recipe",
@@ -1155,6 +1155,11 @@
       "doc": "Attempts cross-model fallback made, the primary included, when a fallback candidate served the response."
     },
     {
+      "key": "fallback_from",
+      "owner": "fallback",
+      "doc": "The models that failed before the fallback candidate that served the response, in order, each with its HTTP `status`."
+    },
+    {
       "key": "on_unknown",
       "owner": "routing",
       "doc": "Decisions whose unknown result `rules.on_unknown` resolved, each with its `policy`."
@@ -1291,6 +1296,10 @@
     {
       "code": "response_guard",
       "doc": "A `response_guard` rule over any other signal flagged the answer."
+    },
+    {
+      "code": "fallback",
+      "doc": "A model failed before the fallback candidate that answered, with its `model` and HTTP `status`."
     },
     {
       "code": "protocol",
