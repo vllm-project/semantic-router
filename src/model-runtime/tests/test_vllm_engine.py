@@ -18,6 +18,8 @@ from vllm_srun.plugins.base import (
     BackboneSpec,
     DeviceInfo,
     DtypePolicy,
+    Engine,
+    EngineModel,
     EngineOptions,
     ForwardBatch,
     ModelSpec,
@@ -225,24 +227,32 @@ def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone):
 
 
 @pytest.mark.gpu
-def test_vllm_runs_on_each_gpu_it_is_placed_on(tmp_path):
+def test_vllm_on_cuda_1_serves_next_to_native_on_cuda_0(tmp_path):
     accelerator, model_spec = tiny(tmp_path, "qwen3")
     devices = accelerator.devices()
     if len(devices) < 2:
         pytest.skip("needs two CUDA GPUs")
     batch = rows([5, 9], torch.Generator().manual_seed(0))
 
-    def run(device: DeviceInfo) -> torch.Tensor:
-        model = accelerator.execute(
+    def load(engine: Engine, device: DeviceInfo) -> EngineModel:
+        return accelerator.execute(
             device,
-            lambda: VllmEngine().load(model_spec, accelerator, device, EngineOptions()),
+            lambda: engine.load(model_spec, accelerator, device, EngineOptions()),
         )
-        out = accelerator.execute(device, lambda: model.forward(batch))
-        model.close()
-        return out.gathered
 
-    run(devices[0])
-    first_free = torch.cuda.mem_get_info(0)[0]
-    second = run(devices[1])
-    assert second.device == torch.device("cuda", 1)
-    assert torch.cuda.mem_get_info(0)[0] > first_free - (2 << 30)
+    def forward(model: EngineModel, device: DeviceInfo) -> torch.Tensor:
+        return accelerator.execute(device, lambda: model.forward(batch)).gathered
+
+    warm = load(VllmEngine(), devices[0])
+    forward(warm, devices[0])
+    warm.close()
+    native = load(NativeEngine(), devices[0])
+    want = forward(native, devices[0])
+    free = torch.cuda.mem_get_info(0)[0]
+    model = load(VllmEngine(), devices[1])
+    got = forward(model, devices[1])
+    assert got.device == torch.device("cuda", 1)
+    assert torch.equal(forward(native, devices[0]), want)
+    assert torch.cuda.mem_get_info(0)[0] > free - (2 << 30)
+    model.close()
+    native.close()
