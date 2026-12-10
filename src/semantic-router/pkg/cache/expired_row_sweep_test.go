@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -54,18 +55,29 @@ func TestExpiredRowSweeperContinuesAfterPassError(t *testing.T) {
 }
 
 func TestExpiredRowSweeperStopCancelsInFlightPass(t *testing.T) {
-	started := make(chan struct{})
-	passErr := make(chan error, 1)
-	sweeper := startExpiredRowSweeper(time.Millisecond, func(ctx context.Context) error {
-		close(started)
-		<-ctx.Done()
-		passErr <- ctx.Err()
-		return ctx.Err()
-	})
-	<-started
+	synctest.Test(t, func(t *testing.T) {
+		const interval = time.Millisecond
+		started := make(chan struct{})
+		var passes int
+		var passErr error
+		sweeper := startExpiredRowSweeper(interval, func(ctx context.Context) error {
+			passes++
+			if passes > 1 {
+				return nil
+			}
+			close(started)
+			<-ctx.Done()
+			passErr = ctx.Err()
+			return passErr
+		})
+		<-started
 
-	sweeper.stop()
-	assert.ErrorIs(t, <-passErr, context.Canceled)
+		// Advance the fake clock so the next tick is ready while the first pass is blocked.
+		time.Sleep(2 * interval)
+		sweeper.stop()
+		assert.ErrorIs(t, passErr, context.Canceled)
+		assert.Equal(t, 1, passes)
+	})
 }
 
 func TestExpiredRowSweeperStopIsNilSafe(t *testing.T) {
