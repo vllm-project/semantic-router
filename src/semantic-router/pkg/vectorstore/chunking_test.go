@@ -18,6 +18,7 @@ package vectorstore
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -96,6 +97,22 @@ var _ = Describe("ChunkText auto strategy", func() {
 		}
 	})
 
+	DescribeTable("should stop at the first window that reaches the end of a paragraph",
+		func(size int, wantLengths []int) {
+			chunks := ChunkText(strings.Repeat("界", size), nil)
+			lengths := make([]int, len(chunks))
+			for i, chunk := range chunks {
+				lengths[i] = utf8.RuneCountInString(chunk.Content)
+			}
+			Expect(lengths).To(Equal(wantLengths))
+		},
+		Entry("at the stride", 400, []int{400}),
+		Entry("just past the stride", 401, []int{401}),
+		Entry("at the window size", 800, []int{800}),
+		Entry("just past the window size", 801, []int{800, 401}),
+		Entry("at the end of a later full window", 2000, []int{800, 800, 800, 800}),
+	)
+
 	It("should trim whitespace from chunks", func() {
 		text := "  First paragraph.  \n\n  Second paragraph.  "
 		chunks := ChunkText(text, nil)
@@ -137,12 +154,11 @@ var _ = Describe("ChunkText static strategy", func() {
 
 		chunks := ChunkText(text, strategy)
 
-		Expect(len(chunks)).To(BeNumerically(">=", 2))
-		// Verify overlap: the end of chunk 0 should appear at the start of chunk 1.
-		if len(chunks) >= 2 {
-			overlapContent := chunks[0].Content[5:]
-			Expect(chunks[1].Content).To(HavePrefix(overlapContent))
-		}
+		Expect(chunks).To(Equal([]TextChunk{
+			{Content: "0123456789", ChunkIndex: 0},
+			{Content: "56789abcde", ChunkIndex: 1},
+			{Content: "abcdefghij", ChunkIndex: 2},
+		}))
 	})
 
 	It("should use default values when config is nil", func() {

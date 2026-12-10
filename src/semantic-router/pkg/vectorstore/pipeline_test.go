@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -152,6 +153,26 @@ var _ = Describe("IngestionPipeline attach processing", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(updated.FileCounts.Completed).To(Equal(1))
 		Expect(updated.FileCounts.InProgress).To(Equal(0))
+	})
+
+	It("should embed and store each window through the end of the file", func() {
+		vs := f.createStore("overlapping-windows")
+		prefix := strings.Repeat("a", 400)
+		overlap := strings.Repeat("b", 400)
+		record := f.saveFile("test.txt", prefix+overlap+"界")
+
+		vsf, err := f.pipeline.AttachFile(vs.ID, record.ID, nil)
+		Expect(err).NotTo(HaveOccurred())
+		expectPipelineStatus(f.pipeline, vsf.ID, "completed")
+
+		Expect(f.embedder.called).To(Equal(2))
+		chunks, total, err := f.backend.ListChunks(f.ctx, vs.ID, 10, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(total).To(Equal(2))
+		Expect(chunks).To(ConsistOf(
+			SearchResult{FileID: record.ID, Filename: record.Filename, Content: prefix + overlap, ChunkIndex: 0},
+			SearchResult{FileID: record.ID, Filename: record.Filename, Content: overlap + "界", ChunkIndex: 1},
+		))
 	})
 
 	It("should handle markdown files", func() {

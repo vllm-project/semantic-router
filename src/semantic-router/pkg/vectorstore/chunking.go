@@ -169,6 +169,10 @@ func chunkStatic(text string, maxSize, overlap int) []TextChunk {
 			idx++
 		}
 
+		if end == total {
+			break
+		}
+
 		// Advance by (maxSize - overlap) to create the overlap region.
 		step := maxSize - overlap
 		if step <= 0 {
