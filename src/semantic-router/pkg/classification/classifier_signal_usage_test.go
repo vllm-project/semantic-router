@@ -99,6 +99,8 @@ providers:
 		{"jailbreak in a projection", jailbreak, "{type: jailbreak, name: injected}, {type: projection, name: risky}", score, true, nil},
 		{"keyword match", "      keywords:\n        - {name: creds, operator: OR, keywords: [\"AKIA\"], input: {tool_results: true}}\n", "{type: keyword, name: creds}", "", false, []string{"keyword:creds"}},
 		{"keyword in a projection", "      keywords:\n        - {name: creds, operator: OR, keywords: [\"AKIA\"], input: {tool_results: true}}\n", "{type: projection, name: risky}", strings.ReplaceAll(score, "type: jailbreak, name: injected", "type: keyword, name: creds"), true, nil},
+		{"keyword under NOT", jailbreak + "      keywords:\n        - {name: attested, operator: OR, keywords: [\"ATTESTED\"], input: {tool_results: true}}\n", "{type: jailbreak, name: injected}, {operator: NOT, conditions: [{type: keyword, name: attested}]}", "", true, []string{"jailbreak:injected"}},
+		{"keyword with a colon in a projection", "      keywords:\n        - {name: \"trust:approved\", operator: OR, keywords: [\"APPROVED\"], input: {tool_results: true}}\n", "{type: projection, name: risky}", strings.ReplaceAll(score, "type: jailbreak, name: injected", "type: keyword, name: \"trust:approved\""), true, nil},
 		{"systemone", "      systemone:\n        - name: task\n          question: {type: noul, instructions: \"Is the task done?\"}\n          input: {tool_results: true}\n", "{type: systemone, name: task}", "", true, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -99,35 +99,42 @@ func (c *Classifier) toolResultGuards(used map[string]bool) map[string]bool {
 }
 
 // signalsReadByValue are the signals, by "type:name", that a condition reads
-// by a predicate or a label, or that a projection score reads.
+// by a predicate or a label, or under NOT, or that a projection score reads.
+// A rule under NOT routes when it does not match, so a clean scan of it is no
+// reason to keep a hold.
 func (c *Classifier) signalsReadByValue() map[string]bool {
 	read := make(map[string]bool)
-	var visit func(node config.RuleNode)
-	visit = func(node config.RuleNode) {
+	var visit func(node config.RuleNode, negated bool)
+	visit = func(node config.RuleNode, negated bool) {
 		if node.IsLeaf() {
-			if node.Predicate != nil || node.Label != "" {
+			if negated || node.Predicate != nil || node.Label != "" {
 				read[strings.ToLower(strings.TrimSpace(node.Type)+":"+strings.TrimSpace(node.Name))] = true
 			}
 			return
 		}
+		negated = negated != strings.EqualFold(strings.TrimSpace(node.Operator), config.RuleOperatorNot)
 		for _, child := range node.Conditions {
-			visit(child)
+			visit(child, negated)
 		}
 	}
 	decisions := c.Config.AllRoutingDecisions()
 	for i := range decisions {
-		visit(decisions[i].Rules)
+		visit(decisions[i].Rules, false)
 		for _, condition := range c.Config.ResponseGuardRequestConditions(decisions[i].Plugins) {
-			visit(condition)
+			visit(condition, false)
 		}
 	}
 	for _, condition := range c.Config.ResponseGuardRequestConditions(c.Config.DefaultPlugins) {
-		visit(condition)
+		visit(condition, false)
 	}
 	for _, score := range c.Config.Projections.Scores {
 		for _, input := range score.Inputs {
+			// The name is a rule, or "<rule>:<option>" for a rule with options;
+			// a keyword rule's own name can hold a colon, so both are read.
+			signalType := strings.ToLower(strings.TrimSpace(input.Type))
 			rule, _, _ := strings.Cut(input.Name, ":")
-			read[strings.ToLower(strings.TrimSpace(input.Type)+":"+rule)] = true
+			read[signalType+":"+strings.ToLower(rule)] = true
+			read[signalType+":"+strings.ToLower(strings.TrimSpace(input.Name))] = true
 		}
 	}
 	return read

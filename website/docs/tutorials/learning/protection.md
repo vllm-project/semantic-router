@@ -277,6 +277,10 @@ the last user message item.
   the turn is evaluated in full, as any request is: a guard decision with
   `fast_response` refuses it without calling a model, and `on_unknown`
   applies as on a user turn.
+  A rule read under `NOT`, or read by value, by label or by a projection,
+  routes by the tool results, so the turn is evaluated in full. Keyword rules
+  over tool results are the one change on held turns: a held turn used to
+  skip them.
 - **A new instruction is a new decision.** A request whose user message is new
   is evaluated as usual, and its decision can differ from the last one.
 - **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the

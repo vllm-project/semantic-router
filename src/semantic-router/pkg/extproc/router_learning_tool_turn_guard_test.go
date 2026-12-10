@@ -9,6 +9,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/presets"
@@ -148,6 +149,9 @@ func assertHeld(t *testing.T, turn agentTurn) {
 	if turn.ctx.VSRSelectionMethod != selectionMethodHoldDecision || turn.protectionAction() != string(routerLearningActionHoldDecision) {
 		t.Fatalf("held tool turn: method %q, protection action %q", turn.ctx.VSRSelectionMethod, turn.protectionAction())
 	}
+	if move := requestLadderMove(turn.ctx); move != headers.LadderMoveHold {
+		t.Fatalf("held tool turn: x-vsr-ladder-move %q, want %q", move, headers.LadderMoveHold)
+	}
 }
 
 func assertGuarded(t *testing.T, turn agentTurn) {
@@ -157,6 +161,9 @@ func assertGuarded(t *testing.T, turn agentTurn) {
 	}
 	if turn.protectionAction() == string(routerLearningActionHoldDecision) || turn.ctx.VSRSelectionMethod == selectionMethodHoldDecision {
 		t.Fatalf("a guarded turn does not report the hold: method %q, action %q", turn.ctx.VSRSelectionMethod, turn.protectionAction())
+	}
+	if move := requestLadderMove(turn.ctx); move != "" {
+		t.Fatalf("a guarded turn names no ladder move, got %q", move)
 	}
 }
 
