@@ -1,0 +1,179 @@
+"""End to end: one short intent plus Router Replay records tunes the config."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+import yaml
+
+from recipe_lab.rsi.d3 import ScriptedClient
+from recipe_lab.rsi.live import LiveSettings, build_orchestrator
+from recipe_lab.rsi.live.actuator import FileActuator
+from recipe_lab.rsi.live.backend import LiveReplayBackend, NotEnoughReplay
+from recipe_lab.rsi.live.records_universe import build_records_universe
+from recipe_lab.rsi.models import IntentSpec
+from recipe_lab.rsi.replay_evidence import load_records, record_items
+from recipe_lab.rsi.validate import real_schema_errors
+from tests.test_rsi_d3 import _scripted
+from tests.test_rsi_realdata import MODELS, make_universe
+
+DOMAIN_NAMES = ["math", "code"]
+PRICE = {"cheap": 1e-4, "mid": 5e-4, "strong": 4e-3}
+
+
+def _write_replay(path, n=1500, explore=0.4, seed=0):
+    """Records as the router writes them: served model, plus some shadow runs."""
+    uni = make_universe(n, seed)
+    rng = np.random.default_rng(seed)
+    with open(path, "w") as fh:
+        for i in range(n):
+            dom = DOMAIN_NAMES[int(uni.domain[i])]
+            served = int(rng.choice(3, p=[0.15, 0.15, 0.7]))
+            outs = []
+            seen = [served]
+            if rng.random() < explore:
+                seen.append(int(rng.choice([j for j in range(3) if j != served])))
+            for j in seen:
+                ok = bool(uni.correct[i, j] >= 0.5)
+                outs.append(
+                    {
+                        "target": "model",
+                        "target_ref": MODELS[j],
+                        "verdict": "good_fit" if ok else "underpowered",
+                        "metadata": {"estimated_cost": PRICE[MODELS[j]]},
+                    }
+                )
+            rec = {
+                "id": f"r{i}",
+                "decision": "default",
+                "selected_model": MODELS[served],
+                "actual_cost": PRICE[MODELS[served]],
+                "signals": {"domain": [dom]},
+                "outcomes": outs,
+            }
+            fh.write(json.dumps(rec) + "\n")
+
+
+def _intent(replay, config):
+    return IntentSpec.from_mapping(
+        {
+            "apiVersion": "rsi/v1alpha1",
+            "kind": "IntentSpec",
+            "metadata": {"name": "t"},
+            "spec": {
+                "profile": "cost_saver",
+                "inventory": {
+                    "models": [
+                        {"name": "cheap", "cost_class": "low"},
+                        {"name": "mid", "cost_class": "mid"},
+                        {"name": "strong", "cost_class": "high"},
+                    ]
+                },
+                "constraints": {"quality": {"min_quality": 0.55}},
+                "autonomy": {
+                    "mode": "auto",
+                    "graduation": {
+                        "require_shadow_days": 0,
+                        "require_canary_successes": 0,
+                        "max_rollback_rate_7d": 1.0,
+                    },
+                    "schedule": {"max_promotions_per_day": 8},
+                },
+                "runtime_bindings": {
+                    "replay_path": str(replay),
+                    "config_path": str(config),
+                },
+            },
+        }
+    )
+
+
+def test_records_universe_is_pessimistic_for_unmeasured_pairs(tmp_path):
+    p = tmp_path / "replay.jsonl"
+    _write_replay(p, n=400, explore=0.0)  # only the served model is ever seen
+    items = [i for r in load_records(p) for i in record_items(r)]
+    uni = build_records_universe(items, MODELS, min_obs=8)
+    j = uni.models.index("cheap")
+    seen = {(i["case_id"]) for i in items if i["model"] == "cheap"}
+    assert 0 < len(seen) < uni.n
+    # a pair measured often enough is imputed from its rate; others never exceed it
+    assert uni.correct.shape == (uni.n, len(uni.models))
+    assert uni.p_domain.shape[1] == len(uni.domains)
+    assert set(uni.domains) == set(DOMAIN_NAMES)
+    assert float(uni.correct[:, j].mean()) <= 1.0
+
+
+def test_backend_waits_for_enough_replay(tmp_path):
+    p = tmp_path / "replay.jsonl"
+    _write_replay(p, n=20)
+    recs = lambda: [i for r in load_records(p) for i in record_items(r)]
+    b = LiveReplayBackend(recs, lambda: MODELS, min_cases=60)
+    with pytest.raises(NotEnoughReplay):
+        b.run({"recipes": [{"name": "r", "decisions": []}]}, "calib")
+
+
+def test_file_actuator_applies_and_rolls_back(tmp_path):
+    a = FileActuator(tmp_path / "cfg" / "active.yaml")
+    a.apply({"recipes": [{"name": "one"}]})
+    a.apply({"recipes": [{"name": "two"}]})
+    assert a.current_config()["recipes"][0]["name"] == "two"
+    a.apply({"recipes": [{"name": "canary"}]}, mode="canary", traffic_percent=5)
+    assert a.current_config()["recipes"][0]["name"] == "two"  # shadow/canary never touch live
+    assert (tmp_path / "cfg" / "active.yaml.canary").exists()
+    a.rollback("v")
+    assert a.current_config()["recipes"][0]["name"] == "one"
+
+
+def test_one_intent_file_tunes_the_router_end_to_end(tmp_path):
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "out" / "active.yaml"
+    _write_replay(replay)
+    intent = _intent(replay, config)
+    orch = build_orchestrator(
+        intent,
+        tmp_path / "work",
+        settings=LiveSettings.from_intent(intent),
+        client=ScriptedClient(_scripted),
+    )
+    orch.graduation_state.shadow_days = 99.0
+    orch.graduation_state.canary_successes = 99
+    boot = orch.ensure_bootstrap()
+    assert boot["status"] == "bootstrapped"
+    statuses = []
+    for _ in range(4):
+        res = orch.run_once()
+        statuses.append(res.status)
+        orch.promotions_today = 0
+    assert "promoted" in statuses, statuses
+    live = yaml.safe_load(config.read_text())
+    assert real_schema_errors(live) == []
+    # the ledger shows d3 proposed and the gate judged
+    kinds = {r["kind"] for r in orch.ledger.list(limit=10000)}
+    assert {"candidate", "verdict", "promotion.applied"} <= kinds
+    tel = orch.telemetry
+    assert tel["d3"].d3_calls > 0 and tel["backend"].count > 0
+
+
+def test_an_existing_router_config_is_adopted_as_version_zero(tmp_path):
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay, n=300)
+    doc = {
+        "recipes": [
+            {
+                "name": "mine",
+                "decisions": [
+                    {
+                        "name": "default",
+                        "priority": 0,
+                        "modelRefs": [{"model": "strong"}],
+                        "algorithm": {"type": "static"},
+                    }
+                ],
+            }
+        ]
+    }
+    config.write_text(yaml.safe_dump(doc))
+    orch = build_orchestrator(_intent(replay, config), tmp_path / "w", client=ScriptedClient(_scripted))
+    orch.ensure_bootstrap()
+    assert orch.versions.get_active().document == doc

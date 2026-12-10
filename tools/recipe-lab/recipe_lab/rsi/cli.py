@@ -24,6 +24,10 @@ def _load_intent(path: Path) -> IntentSpec:
 def _orch(args: argparse.Namespace) -> RSIOrchestrator:
     intent = _load_intent(Path(args.intent))
     models = list(args.model or [])
+    if (intent.runtime_bindings or {}).get("replay_path") or args.cmd == "autotune":
+        from recipe_lab.rsi.live import build_orchestrator
+
+        return build_orchestrator(intent, Path(args.workdir), models=models)
     evidence_items = []
     if args.evidence:
         for line in Path(args.evidence).read_text(encoding="utf-8").splitlines():
@@ -35,6 +39,26 @@ def _orch(args: argparse.Namespace) -> RSIOrchestrator:
         inventory=StaticInventory(models),
         evidence=MemoryEvidence(evidence_items),
     )
+
+
+def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
+    import itertools
+    import time
+
+    from recipe_lab.rsi.live.backend import NotEnoughReplay
+
+    _print(orch.ensure_bootstrap())
+    rounds = itertools.count() if args.forever else range(args.rounds)
+    for i in rounds:
+        try:
+            res = orch.run_once().to_dict()
+        except NotEnoughReplay as e:
+            res = {"status": "waiting_for_replay", "detail": str(e)}
+        res["round"] = i
+        _print(res)
+        if args.every and (args.forever or i + 1 < args.rounds):
+            time.sleep(args.every)
+    return 0
 
 
 def _print(obj: dict) -> None:
@@ -64,6 +88,20 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("plan", "status", "bootstrap", "run", "ledger"):
         sp = sub.add_parser(name)
         add_common(sp)
+
+    sp = sub.add_parser(
+        "autotune",
+        help="tune the router from replay: bootstrap, then run the loop (needs only the intent)",
+    )
+    add_common(sp)
+    sp.add_argument("--rounds", type=int, default=1, help="iterations to run now")
+    sp.add_argument(
+        "--every",
+        type=float,
+        default=0.0,
+        help="seconds between iterations; 0 runs them back to back",
+    )
+    sp.add_argument("--forever", action="store_true", help="keep going until stopped")
 
     sp = sub.add_parser("set-autonomy")
     add_common(sp)
@@ -229,6 +267,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "run":
         _print(orch.run_once().to_dict())
         return 0
+    if args.cmd == "autotune":
+        return _autotune(orch, args)
     if args.cmd == "ledger":
         _print({"events": orch.ledger.top(limit=50)})
         return 0

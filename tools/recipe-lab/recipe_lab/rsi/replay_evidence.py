@@ -69,7 +69,13 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def load_records(path: str | Path) -> list[dict[str, Any]]:
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    p = Path(path)
+    if not p.exists():
+        return []
+    text = p.read_text(encoding="utf-8")
+    if p.suffix == ".jsonl" or "\n{" in text.strip()[:2000]:
+        return [r for r in (json.loads(x) for x in text.splitlines() if x.strip()) if isinstance(r, dict)]
+    payload = json.loads(text)
     if isinstance(payload, dict):
         payload = payload.get("data") or payload.get("records") or [payload]
     return [r for r in payload if isinstance(r, dict)]

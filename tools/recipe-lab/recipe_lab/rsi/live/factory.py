@@ -1,0 +1,207 @@
+"""Compose the RSI loop for a live router from an intent file.
+
+The intent stays short. Everything else has a default and can be replaced by
+registering an adapter kind, so a new evidence source or actuator never touches
+the orchestrator (ports and adapters, with small registries as factories).
+
+Minimal intent::
+
+    spec:
+      profile: cost_saver
+      inventory:
+        models: [{name: small, cost_class: low}, {name: large, cost_class: high}]
+      constraints: {quality: {min_quality: 0.8}}
+      runtime_bindings:
+        replay_path: .vllm-sr/router-replay.jsonl
+        config_path: .vllm-sr/rsi/active.yaml
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import random
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from recipe_lab.rsi.configspace import default_space
+from recipe_lab.rsi.d3 import (
+    CountingBackend,
+    D3Client,
+    D3ItemProposer,
+    NullClient,
+    TrustBook,
+)
+from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
+from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
+from recipe_lab.rsi.evolve.ladder import BayesianLadderProposer
+from recipe_lab.rsi.evolve.space_proposers import SpaceBOProposer, SpaceEvolveProposer
+from recipe_lab.rsi.live.actuator import FileActuator
+from recipe_lab.rsi.live.backend import LiveReplayBackend
+from recipe_lab.rsi.models import IntentSpec, InventorySnapshot
+from recipe_lab.rsi.orchestrator import RSIOrchestrator
+from recipe_lab.rsi.registry import build_registry
+from recipe_lab.rsi.replay_evidence import ReplayEvidence
+from recipe_lab.rsi.store import FileLedger
+from recipe_lab.rsi.validate import CandidateValidator, real_schema_errors
+
+_COST_RANK = {"low": 0, "mid_low": 1, "mid": 2, "mid_high": 3, "high": 4}
+PROPOSER_ALIASES = {"d3": "d3_items", "bo": "space_bo", "evolve": "space_evolve"}
+
+
+@dataclass
+class LiveSettings:
+    """What ``runtime_bindings`` may say; every field has a default."""
+
+    replay_path: str = ".vllm-sr/router-replay.jsonl"
+    config_path: str = ".vllm-sr/rsi/active.yaml"
+    reload_command: str | None = None
+    evidence: str = "replay_file"
+    actuator: str = "file"
+    d3_model: str = "vllm-sr/d3-flash"
+    budget: int = 64
+    seed: int = 0
+
+    @classmethod
+    def from_intent(cls, intent: IntentSpec) -> "LiveSettings":
+        rb = dict(intent.runtime_bindings or {})
+        known = {f.name for f in dataclasses.fields(cls)}
+        return cls(**{k: v for k, v in rb.items() if k in known})
+
+
+# ---- adapter registries (kind -> factory) ---------------------------------
+EVIDENCE: dict[str, Callable[[LiveSettings], Any]] = {
+    "replay_file": lambda s: ReplayEvidence.from_file(s.replay_path),
+}
+ACTUATORS: dict[str, Callable[[LiveSettings], Any]] = {
+    "file": lambda s: FileActuator(s.config_path, reload_command=s.reload_command),
+}
+
+
+class ReplayInventory:
+    """Models declared in the intent, cheapest first (observed cost, else cost class)."""
+
+    def __init__(self, models: list[str] | None, items: Callable[[], list[dict]]) -> None:
+        self._models, self._items = list(models or []), items
+
+    def snapshot(self, intent: IntentSpec) -> InventorySnapshot:
+        declared = [m if isinstance(m, str) else str(m.get("name")) for m in intent.models]
+        classes = {
+            str(m.get("name")): _COST_RANK.get(str(m.get("cost_class")), 2)
+            for m in intent.models
+            if isinstance(m, dict)
+        }
+        names = list(dict.fromkeys(self._models + declared))
+        spend: dict[str, list[float]] = {}
+        for it in self._items():
+            if "model" in it and "cost" in it:
+                spend.setdefault(str(it["model"]), []).append(float(it["cost"]))
+        if not names:  # nothing declared: use what the router actually served
+            names = sorted(spend)
+        mean = {m: sum(v) / len(v) for m, v in spend.items()}
+        names.sort(key=lambda m: (m not in mean, mean.get(m, 0.0), classes.get(m, 2)))
+        return InventorySnapshot(
+            models=names,
+            providers=[{"name": p.name, "base_url": p.base_url} for p in intent.providers],
+            cost_order=list(names),
+        )
+
+
+def _d3_client(s: LiveSettings, workdir: Path):
+    if os.environ.get("VLLM_SR_API_KEY"):
+        return D3Client(s.d3_model, cache_dir=workdir / "d3cache"), True
+    return NullClient(), False  # no key: BO and evolution still run, d3 is skipped
+
+
+def _proposer_names(intent: IntentSpec) -> list[str]:
+    spec = (intent.raw.get("spec") if "spec" in intent.raw else intent.raw) or {}
+    given = (spec.get("long_loop") or {}).get("proposers")
+    names = given or ["d3_items"]
+    return [PROPOSER_ALIASES.get(n, n) for n in names]
+
+
+def build_orchestrator(
+    intent: IntentSpec,
+    workdir: str | Path,
+    *,
+    settings: LiveSettings | None = None,
+    models: list[str] | None = None,
+    client: Any = None,
+) -> RSIOrchestrator:
+    s = settings or LiveSettings.from_intent(intent)
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    intent = dataclasses.replace(
+        intent,
+        long_loop=dataclasses.replace(
+            intent.long_loop,
+            topology_enabled=True,
+            proposers=_proposer_names(intent),
+        ),
+    )
+
+    evidence = EVIDENCE[s.evidence](s)
+
+    def items() -> list[dict]:
+        return evidence.query("latest", None).items  # type: ignore[arg-type]
+
+    inventory = ReplayInventory(models, items)
+
+    def eligible() -> list[str]:
+        return inventory.snapshot(intent).eligible(intent.redlines.never_route)
+
+    backend = LiveReplayBackend(items, eligible, seed=s.seed)
+    counted = CountingBackend(backend)
+    space = default_space(capabilities=backend.capabilities)
+    d3_client, d3_on = (client, True) if client is not None else _d3_client(s, workdir)
+    trust = TrustBook(state_path=workdir / "d3_trust.json")
+    rng = random.Random(s.seed)
+    extra: dict[str, Any] = {
+        "bayes_ladder": BayesianLadderProposer(counted, rng=random.Random(s.seed + 1)),
+        "space_bo": SpaceBOProposer(counted, space, evidence, rng=random.Random(s.seed + 2)),
+        "space_evolve": SpaceEvolveProposer(
+            counted, space, evidence, rng=random.Random(s.seed + 3),
+            max_evaluations=s.budget, pop_size=8, offspring=8,
+        ),
+        "d3_items": D3ItemProposer(
+            counted, space, evidence, d3_client,
+            budget=s.budget, max_ab=max(2, min(8, s.budget // 2)), refine=True,
+            ledger=FileLedger(workdir / "ledger.jsonl"), trust=trust,
+            rng=random.Random(rng.random()),
+        ),
+    }
+    orch = RSIOrchestrator(
+        intent=intent,
+        workdir=workdir,
+        inventory=inventory,
+        evidence=evidence,
+        diagnoser=OutcomeStatsDiagnoser(),
+        evaluator=StatisticalReplayEvaluator(backend, seed=s.seed),
+        actuator=ACTUATORS[s.actuator](s),
+        registry=build_registry(extra),
+        validator=CandidateValidator((real_schema_errors,)),
+    )
+    orch.telemetry = {"backend": counted, "d3": extra["d3_items"], "d3_enabled": d3_on}  # type: ignore[attr-defined]
+    _adopt_existing_config(orch)
+    return orch
+
+
+def _adopt_existing_config(orch: RSIOrchestrator) -> None:
+    """If a router config is already deployed, start from it instead of a blank recipe."""
+    if orch.versions.get_active() is not None:
+        return
+    current = orch.actuator.current_config()
+    if not current.get("recipes"):
+        return
+    from recipe_lab.rsi.bootstrap import bootstrap_version
+    from recipe_lab.rsi.models import _stable_digest
+    from recipe_lab.rsi.resolve import resolve_goal
+
+    inv = orch.inventory.snapshot(orch.intent)
+    goal = resolve_goal(orch.intent, inv)
+    v = bootstrap_version(orch.intent, inv, goal)
+    v.document = current
+    v.config_digest = _stable_digest(current)
+    orch.versions.put(v, activate=True)
+    orch.ledger.append("version.adopted", {"version_id": v.id, "config_digest": v.config_digest})

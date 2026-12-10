@@ -52,7 +52,13 @@ def build_bootstrap_document(
         )
     decision: dict[str, Any] = {
         "name": "default",
+        "priority": 0,
         "modelRefs": model_refs,
+        # score-based choice among all eligible models; the loop specializes it
+        "algorithm": {
+            "type": "multi_factor",
+            "multi_factor": {"weights": {"quality": 0.5, "cost": 0.5}},
+        },
         "adaptations": {
             "mode": intent.short_loop.default_adaptation_mode,
         },
