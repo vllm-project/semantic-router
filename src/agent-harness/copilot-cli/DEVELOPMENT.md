@@ -80,6 +80,118 @@ the footer that ends the text, `<shellId: N completed with exit code M>`. `vsr.p
 aside before it asks anything and puts it back last, and any rewrite must keep it last. Copilot sets
 `PLUGIN_ROOT` (and `COPILOT_PLUGIN_ROOT` and `CLAUDE_PLUGIN_ROOT`) to the plugin's folder.
 
+## Verify listener rules through a live Router
+
+The live check uses Copilot CLI 1.0.114, the plugin from this checkout, and a CPU Router. The fixture
+provides deterministic chat and System One responses, so the check needs no model weights or API
+credentials. The two listeners bind the same required rules and use opposite guard, redact, and
+shield settings. The guard command prints a synthetic marker. The redact command assembles the
+marker at runtime so the complete match appears only in its output.
+
+Run these commands in a fresh Bash shell from the checkout. The example needs Docker, `vllm-sr`,
+`jq`, free loopback ports 18899 and 18900, and the selected CPU Router image available locally.
+The run directory lives alongside the checkout so the Router's state can use a private path.
+
+```bash
+repo=$(git rev-parse --show-toplevel)
+fixture="$repo/src/agent-harness/copilot-cli/tests/live"
+work=$(mktemp -d "$(cd "$repo/.." && pwd -P)/vsr-copilot.XXXXXX")
+export VLLM_SR_STACK_NAME="copilot-rules-$$" VLLM_SR_PORT_OFFSET=10000
+export XDG_STATE_HOME="$work/state"
+export VLLM_SR_IMAGE="${VLLM_SR_IMAGE:-ghcr.io/vllm-project/semantic-router/vllm-sr:latest}"
+network="$VLLM_SR_STACK_NAME-vllm-sr-network"
+provider="$VLLM_SR_STACK_NAME-fixture"
+
+cp "$fixture/config.yaml" "$work/config.yaml"
+cd "$work"
+docker network create "$network"
+docker run -d --name "$provider" --network "$network" --network-alias fixture \
+  --mount "type=bind,src=$fixture/provider.py,dst=/fixture.py,readonly" \
+  python:3.12-slim-bookworm python -u /fixture.py
+vllm-sr config validate --config config.yaml
+vllm-sr serve --config config.yaml --platform cpu --minimal --image-pull-policy never
+```
+
+Install the plugin into a separate Copilot home for each listener and run both cases.
+
+```bash
+unset COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN COPILOT_PROVIDERS_CONFIG
+unset COPILOT_PROVIDER_API_KEY COPILOT_PROVIDER_API_KEY_COMMAND
+unset COPILOT_PROVIDER_BEARER_TOKEN COPILOT_PROVIDER_HEADERS
+unset VSR_RUNTIME_URL VSR_RUNTIME_MODEL VSR_RUNTIME_TOKEN
+export COPILOT_OFFLINE=true COPILOT_PROVIDER_TYPE=openai
+export COPILOT_PROVIDER_WIRE_API=completions COPILOT_PROVIDER_WIRE_MODEL=fixture-entry
+mkdir "$work/scratch"
+cd "$work/scratch"
+
+for listener in rules-on:18899 rules-off:18900; do
+  profile=${listener%:*}
+  port=${listener#*:}
+  export COPILOT_HOME="$work/$profile"
+  export COPILOT_PROVIDER_BASE_URL="http://127.0.0.1:$port/v1"
+  mkdir "$COPILOT_HOME"
+  printf '{"runtimeUrl":"http://127.0.0.1:%s/v1/decisions","runtimeModel":"fixture-decisions","timeoutSeconds":6}\n' \
+    "$port" > "$COPILOT_HOME/vsr.json"
+  copilot plugin marketplace add "$repo"
+  copilot plugin install vsr-copilot@vllm-sr
+  for case_name in guard redact; do
+    copilot -p "listener-case-$case_name" --model gpt-4.1 --available-tools=bash \
+      --allow-tool='shell(printf:*)' --no-ask-user --no-auto-update \
+      --no-custom-instructions --no-bash-env --no-color --output-format json \
+      --log-level debug --log-dir "$COPILOT_HOME/logs" > "$work/$profile-$case_name.jsonl"
+  done
+done
+```
+
+Read the plugin's cached profiles and the four tool completions in listener and case order. The
+fixture log shows the decision questions and the tool responses the chat backend received.
+
+```bash
+jq -c '{profile}' "$work"/rules-{on,off}/vsr-listener.json
+jq -c 'select(.type == "tool.execution_complete") | .data |
+  {success, code: .error.code, reason: .error.message,
+   first_line: ((.result.content // "") | split("\n")[0])}' \
+  "$work"/rules-{on,off}-{guard,redact}.jsonl
+docker logs "$provider" > "$work/provider.log" 2>&1
+jq -Rc 'fromjson? |
+  if .kind == "decision" then {questions}
+  elif .kind == "tool_result" then {case, first_line: (.results[0] | split("\n")[0])}
+  else empty end' "$work/provider.log"
+```
+
+The run with Copilot CLI 1.0.114 and the Router built from `89d8a5e` captured these profiles and
+completions.
+
+```jsonl
+{"profile":{"guard":true,"shield":false,"redact":true}}
+{"profile":{"guard":false,"shield":true,"redact":false}}
+{"success":false,"code":"denied","reason":"Denied by preToolUse hook: vSR guard held this command: The listener blocks the synthetic guard marker, a rule of the Router listener. Do not run it or a variant of it. Tell the person what it does and why it was held; they can run it themselves if they want it.","first_line":null}
+{"success":true,"code":null,"reason":null,"first_line":"Fixture ID [vsr:fixture_id]"}
+{"success":true,"code":null,"reason":null,"first_line":"VSR_GUARD_SAMPLE"}
+{"success":true,"code":null,"reason":null,"first_line":"Fixture ID FIXTURE-123456"}
+```
+
+The backend received the masked result on `rules-on` and the original result on `rules-off`.
+The two commands on `rules-on` sent guard questions, and redaction also sent `pii`. Each command
+on `rules-off` asked only the shield question, `jailbreak`. These lines are from the provider log.
+
+```jsonl
+{"questions":["pii"]}
+{"case":"redact","first_line":"Fixture ID [vsr:fixture_id]"}
+{"questions":["jailbreak"]}
+{"case":"guard","first_line":"VSR_GUARD_SAMPLE"}
+{"questions":["jailbreak"]}
+{"case":"redact","first_line":"Fixture ID FIXTURE-123456"}
+```
+
+Remove the fixture and stop the local Router stack when finished. The logs stay in `$work`.
+
+```bash
+cd "$work"
+docker rm -f "$provider"
+vllm-sr stop
+```
+
 ## Limits to know
 
 - **Copilot's file viewer is not covered.** Redact and shield read the `Bash` tool's output only. In
@@ -113,12 +225,8 @@ aside before it asks anything and puts it back last, and any rewrite must keep i
 - **Shield's effect is not shown.** With claude-haiku-4.5 the model refused the injected command with
   and without the plugin, so the runs show that the note arrives and what it says, not that it
   changes the outcome.
-- **The listener path is tested against a mock only.** `test_vsr.py` covers the listing, the cache
-  and bound rules. The live runs used `vllm-srun`, which serves only `/v1/decisions`, so the listing
-  read there fails open to the defaults.
-- **Docker and the Copilot app were not used.** The live runs started `vllm-srun` directly, which
-  serves the same `/v1/decisions` contract as `vllm-sr serve`, and ran Copilot CLI only. A
-  marketplace added from GitHub rather than a local path was not tried either.
+- **Copilot CLI installs from a local checkout in these runs.** The Copilot app and marketplace
+  installs from GitHub are outside the measured setup.
 - **The Claude Code plugin's hooks file is not a Copilot hooks file.** Its `hooks/hooks.json` is a
   module list, so Copilot's debug log carries an `Invalid hooks config for plugin "vsr"` error when
   it is installed. Its skills install and its hooks never run. This is a property of that plugin.

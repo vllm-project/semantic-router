@@ -1,0 +1,68 @@
+version: v0.5
+listeners:
+  - name: rules-on
+    address: 127.0.0.1
+    port: 8899
+    apis:
+      chat_completions: {models: [fixture-entry]}
+      systemone:
+        models: [fixture-decisions]
+        schema: vllm-sr/4.0
+        vsr:
+          guard: true
+          redact: true
+          shield: false
+          rules:
+            recipe: default
+            guard: [{type: keyword, name: fixture_guard, enforce: required}]
+            redact: [{type: keyword, name: fixture_id, enforce: required}]
+  - name: rules-off
+    address: 127.0.0.1
+    port: 8900
+    apis:
+      chat_completions: {models: [fixture-entry]}
+      systemone:
+        models: [fixture-decisions]
+        schema: vllm-sr/4.0
+        vsr:
+          guard: false
+          redact: false
+          shield: true
+          rules:
+            recipe: default
+            guard: [{type: keyword, name: fixture_guard, enforce: required}]
+            redact: [{type: keyword, name: fixture_id, enforce: required}]
+providers:
+  defaults: {model: fixture-chat}
+  models:
+    - name: fixture-chat
+      backend_refs:
+        - {endpoint: 'fixture:8181', protocol: http, provider: vllm}
+    - {name: fixture-decisions, api_format: systemone, deployment: fixture-systemone}
+entrypoints:
+  - {model_names: [fixture-entry], recipe: default, default: true}
+global:
+  model_catalog:
+    deployments:
+      fixture-systemone:
+        provider: systemone
+        endpoint: http://fixture:8181/v1/systemone
+        model: e2e/fixture-decisions
+        schema: vllm-sr/4.0
+recipes:
+  - name: default
+    signals:
+      keywords:
+        - name: fixture_guard
+          description: The listener blocks the synthetic guard marker.
+          operator: OR
+          keywords: [VSR_GUARD_SAMPLE]
+        - name: fixture_id
+          operator: OR
+          method: regex
+          keywords: ['\bFIXTURE-\d{6}\b']
+    decisions:
+      - name: fixture
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: fixture-chat}]
