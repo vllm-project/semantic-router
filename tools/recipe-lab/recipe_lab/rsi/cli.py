@@ -93,6 +93,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--workers", type=int, default=8)
     sp.add_argument("--scenario", action="append", default=None)
     sp.add_argument("--arm", action="append", default=None)
+    sp.add_argument(
+        "--validate-router",
+        action="store_true",
+        help="check final recipes with the router image",
+    )
     sp.add_argument("--out", default=None)
 
     sp = sub.add_parser("init")
@@ -171,6 +176,12 @@ def main(argv: list[str] | None = None) -> int:
             workers=args.workers,
         )
         print(rb.format_table(result["summary"]))
+        if args.validate_router:
+            result["router_validation"] = rb.validate_with_router(result["trials"])
+            print(
+                "\nrouter -validate-config:",
+                json.dumps(result["router_validation"], indent=1),
+            )
         if args.out:
             Path(args.out).parent.mkdir(parents=True, exist_ok=True)
             Path(args.out).write_text(

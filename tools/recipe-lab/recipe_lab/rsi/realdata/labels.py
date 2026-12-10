@@ -1,43 +1,37 @@
-"""Map RouterBench task names to router-style domain labels."""
+"""Map RouterBench task names to the router's real domain classifier labels."""
 
 from __future__ import annotations
 
+# The 14 labels the router's domain signal accepts (checked by `-validate-config`).
 DOMAINS = (
     "math",
-    "code",
+    "computer science",
     "law",
     "health",
-    "humanities",
+    "biology",
+    "chemistry",
+    "physics",
+    "engineering",
+    "economics",
     "business",
-    "science",
-    "chinese",
-    "commonsense",
-    "writing",
+    "psychology",
+    "philosophy",
+    "history",
+    "other",
 )
 
 _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("chinese", ("chinese", "chu_ci", "shi_jing", "tang_poet", "song_ci")),
-    ("code", ("mbpp", "computer", "machine-learning")),
-    ("math", ("math", "grade-school", "algebra", "statistics", "econometrics")),
+    ("computer science", ("mbpp", "computer", "machine-learning")),
     ("law", ("law", "jurisprudence")),
-    (
-        "health",
-        (
-            "medic",
-            "biology",
-            "nutrition",
-            "anatomy",
-            "virology",
-            "clinical",
-            "genetics",
-            "aging",
-            "sexuality",
-        ),
-    ),
+    ("health", ("medic", "nutrition", "clinical", "aging")),
+    ("biology", ("biology", "anatomy", "virology")),
+    ("chemistry", ("chemistry",)),
+    ("physics", ("physics", "astronomy")),
+    ("engineering", ("engineering",)),
+    ("economics", ("econom",)),
     (
         "business",
         (
-            "econom",
             "accounting",
             "marketing",
             "management",
@@ -46,28 +40,21 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "public-relations",
         ),
     ),
-    ("science", ("physics", "chemistry", "astronomy", "engineering")),
+    ("math", ("math", "grade-school", "algebra", "statistics")),
+    ("psychology", ("psychology", "sociology", "sexuality")),
+    ("philosophy", ("philosophy", "moral", "logic", "religion", "fallac")),
     (
-        "humanities",
+        "history",
         (
-            "psychology",
-            "sociology",
-            "philosophy",
-            "moral",
             "history",
-            "religion",
+            "prehistory",
             "geography",
             "government",
             "politics",
-            "prehistory",
-            "logic",
             "foreign",
             "security",
-            "global-facts",
-            "fallac",
         ),
     ),
-    ("commonsense", ("hellaswag", "arc-", "winogrande", "miscellaneous")),
 )
 
 
@@ -76,4 +63,4 @@ def domain_of(eval_name: str) -> str:
     for label, keys in _RULES:
         if any(k in n for k in keys):
             return label
-    return "writing"
+    return "other"

@@ -167,7 +167,11 @@ class Router:
             sc = [(wq * q + wc * (1.0 - c / cmax)) / tot for q, c in pri]
             j = cands[int(np.argmax(sc))]
         else:
-            scores = (self.dom_sig.get(dom or "", {}).get("model_scores")) or {}
+            scores = {
+                e.get("model"): e.get("score", 1.0)
+                for e in (self.dom_sig.get(dom or "", {}).get("model_scores")) or []
+                if isinstance(e, dict)
+            }
             sc = [float(scores.get(self.uni.models[j], 1.0)) for j in cands]
             j = cands[int(np.argmax(sc))]
         served[sel] = j

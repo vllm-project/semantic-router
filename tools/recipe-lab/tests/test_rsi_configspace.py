@@ -57,7 +57,7 @@ def test_params_discovered_from_real_schema():
     paths = [p.path for p in default_space().params(DOC, CTX)]
     assert "recipes[name=r].signals.domains[name=math].predicate.gte" in paths
     assert (
-        "recipes[name=r].signals.domains[name=math].model_scores[key=gpt-3.5-turbo-1106]"
+        "recipes[name=r].signals.domains[name=math].model_scores[model=gpt-3.5-turbo-1106].score"
         in paths
     )
     assert (
@@ -193,3 +193,12 @@ def test_rebuild_domain_builds_guided_valid_recipe():
         d["name"]: d["modelRefs"][0]["model"] for d in built["recipes"][0]["decisions"]
     }
     assert by["default__code"] == "y"  # cheap model is poor on code
+
+
+def test_model_scores_use_real_list_schema():
+    sp = default_space(enabled=["model_scores"])
+    p = next(p for p in sp.params(DOC, CTX) if p.path.endswith("[model=x].score"))
+    new = p.with_value(DOC, 0.3)
+    ms = new["recipes"][0]["signals"]["domains"][0]["model_scores"]
+    assert {"model": "x", "score": 0.3} in ms
+    assert not real_schema_errors(new)
