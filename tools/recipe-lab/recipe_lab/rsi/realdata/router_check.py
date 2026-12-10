@@ -57,7 +57,7 @@ def build_router_config(doc: dict[str, Any], uni: Universe) -> dict[str, Any]:
             "records": [
                 {
                     "model": m,
-                    "benchmark": "routerbench@0shot",
+                    "benchmark": "vllm-sr/routerbench@1.0.0",
                     "metrics": {"score": round(pri[m][0], 4)},
                 }
                 for m in uni.models
@@ -71,7 +71,7 @@ def build_router_config(doc: dict[str, Any], uni: Universe) -> dict[str, Any]:
 
 
 def validate_in_docker(
-    config: dict[str, Any], *, image: str = IMAGE, binary: str = "/app/extproc-server"
+    config: dict[str, Any], *, image: str = IMAGE, binary: str = "/usr/local/bin/router"
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "config.yaml"

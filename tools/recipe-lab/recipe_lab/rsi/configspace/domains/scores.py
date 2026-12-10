@@ -32,7 +32,7 @@ class ModelScores:
                 for m in sorted(models):
                     out.append(
                         Param(
-                            f"{rp}.signals.domains[name={dom}].model_scores[key={m}]",
+                            f"{rp}.signals.domains[name={dom}].model_scores[model={m}].score",
                             "float",
                             self.name,
                             1.0,

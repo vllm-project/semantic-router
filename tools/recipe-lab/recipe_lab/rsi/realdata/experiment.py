@@ -137,7 +137,9 @@ def init_world(b: RouterBenchBackend, scenario: str) -> None:
 
 def apply_drift(b: RouterBenchBackend, scenario: str) -> None:
     if scenario == "mix_shift":
-        b.set_world(mix={"math": 4.0, "code": 4.0, "law": 3.0, "health": 2.0})
+        b.set_world(
+            mix={"math": 4.0, "computer science": 4.0, "law": 3.0, "health": 2.0}
+        )
     elif scenario == "price_cut":
         b.set_world(price={STRONGEST: 0.12, "claude-v2": 0.3})
     elif scenario == "onboard":
@@ -352,6 +354,7 @@ def _pack(
         "harmful": harmful,
         "n_decisions": len(decs),
         "algos": kinds,
+        "final_doc": doc,
         "oracle_quality": backend.truth_oracle()["quality"],
         "oracle_cost": backend.truth_oracle()["cost"],
     }
@@ -455,3 +458,34 @@ def format_table(summary: dict[str, Any]) -> str:
                 f"{r['slo_rate']:4.2f} {r['promotions']:5.1f} {r['harmful_per_run']:5.2f} {r['decisions']:4.1f}"
             )
     return "\n".join(lines)
+
+
+def validate_with_router(
+    trials: list[dict[str, Any]], *, image: str | None = None
+) -> dict[str, Any]:
+    """Run the real router's ``-validate-config`` on every distinct final recipe."""
+    from recipe_lab.rsi.realdata.router_check import (
+        IMAGE,
+        build_router_config,
+        validate_in_docker,
+    )
+
+    seen: dict[str, dict[str, Any]] = {}
+    per_arm: dict[str, list[int]] = {}
+    for t in trials:
+        doc = t.get("final_doc")
+        if not doc:
+            continue
+        key = _stable_digest(doc) + str(t["seed"])
+        if key not in seen:
+            cfg = build_router_config(doc, universe(t["seed"]))
+            seen[key] = validate_in_docker(cfg, image=image or IMAGE)
+        per_arm.setdefault(t["arm"], []).append(1 if seen[key].get("valid") else 0)
+    errors = sorted(
+        {r.get("error", "")[:160] for r in seen.values() if not r.get("valid")}
+    )
+    return {
+        "checked": len(seen),
+        "valid_rate": {a: sum(v) / len(v) for a, v in per_arm.items()},
+        "errors": errors,
+    }

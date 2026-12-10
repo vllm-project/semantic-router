@@ -5,6 +5,8 @@ Grammar: ``key(.key)*`` where a key may carry one selector:
 * ``[name=value]``  list of mappings, match on ``name``
 * ``[index]``       list position
 * ``[key=value]``   dict member (for keys that contain dots or slashes)
+* ``[field=value]`` list of mappings, match on any other field (e.g. ``model``);
+  a missing item is appended when the path is written
 
 Dots inside brackets are part of the selector value.
 """
@@ -42,6 +44,9 @@ def parse_path(path: str) -> list[Segment]:
                 out.append((key, ("key", sel[len("key=") :])))
             elif sel.startswith("name="):
                 out.append((key, sel[len("name=") :]))
+            elif "=" in sel:
+                field, value = sel.split("=", 1)
+                out.append((key, ("by:" + field, value)))
             else:
                 out.append((key, int(sel)))
         else:
@@ -55,6 +60,12 @@ def _select(container: Any, key: str, sel: "str | int | None") -> Any:
     node = container[key]
     if sel is None:
         return node
+    if isinstance(sel, tuple) and sel[0].startswith("by:"):
+        field = sel[0][3:]
+        for item in node if isinstance(node, list) else []:
+            if isinstance(item, dict) and str(item.get(field)) == sel[1]:
+                return item
+        raise KeyError(f"{key}[{field}={sel[1]}]")
     if isinstance(sel, tuple):
         if not isinstance(node, dict) or sel[1] not in node:
             raise KeyError(f"{key}[key={sel[1]}]")
@@ -88,12 +99,20 @@ def set_path(document: dict[str, Any], path: str, value: Any) -> None:
         if (
             isinstance(node, dict)
             and key not in node
-            and (sel is None or isinstance(sel, tuple))
+            and (
+                sel is None or (isinstance(sel, tuple) and not sel[0].startswith("by:"))
+            )
         ):
             node[key] = {}
-        if isinstance(sel, tuple):
-            holder = node[key]
-            holder.setdefault(sel[1], {})
+        if isinstance(sel, tuple) and sel[0].startswith("by:"):
+            items = node.setdefault(key, [])
+            field = sel[0][3:]
+            if not any(
+                isinstance(i, dict) and str(i.get(field)) == sel[1] for i in items
+            ):
+                items.append({field: sel[1]})
+        elif isinstance(sel, tuple):
+            node[key].setdefault(sel[1], {})
         node = _select(node, key, sel)
     key, sel = segments[-1]
     if not isinstance(node, dict):
@@ -101,9 +120,11 @@ def set_path(document: dict[str, Any], path: str, value: Any) -> None:
     if sel is None:
         node[key] = value
         return
-    if isinstance(sel, tuple):
+    if isinstance(sel, tuple) and not sel[0].startswith("by:"):
         node.setdefault(key, {})[sel[1]] = value
         return
+    if isinstance(sel, tuple):
+        raise KeyError("set the field of a [field=value] item, not the item")
     target = _select(node, key, None)
     if isinstance(sel, int):
         target[sel] = value

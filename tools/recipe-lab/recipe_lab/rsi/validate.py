@@ -39,6 +39,19 @@ def real_schema_errors(doc: dict[str, Any]) -> list[str]:
         },
     }
 
+    for group, items in sig.items():
+        for s in items if isinstance(items, list) else []:
+            ms = s.get("model_scores") if isinstance(s, dict) else None
+            if ms is not None and not (
+                isinstance(ms, list)
+                and all(
+                    isinstance(e, dict) and "model" in e and "score" in e for e in ms
+                )
+            ):
+                errs.append(
+                    f"signals.{group}[{s.get('name')}]: model_scores must be a list of {{model, score}}"
+                )
+
     def walk(node: Any, where: str) -> None:
         if not isinstance(node, dict):
             errs.append(f"{where}: rules node must be a mapping")

@@ -85,7 +85,7 @@ def test_priority_and_rules_route_by_domain(backend):
     sig = {
         "domains": [
             {"name": "math", "labels": ["math"]},
-            {"name": "code", "labels": ["code"]},
+            {"name": "code", "labels": ["computer science"]},
         ]
     }
     doc = _doc(
@@ -235,3 +235,22 @@ def test_space_bo_improves_multi_factor_weights(backend):
 def test_inventory_orders_by_price(backend):
     snap = RouterBenchInventory(backend).snapshot(IntentSpec.from_mapping({"spec": {}}))
     assert snap.cost_order == ["cheap", "mid", "strong"]
+
+
+def test_static_model_scores_list_form_picks_highest(backend):
+    sig = {
+        "domains": [
+            {
+                "name": "math",
+                "labels": ["math"],
+                "model_scores": [
+                    {"model": "cheap", "score": 0.2},
+                    {"model": "mid", "score": 0.9},
+                ],
+            }
+        ]
+    }
+    rules = {"operator": "AND", "conditions": [{"type": "domain", "name": "math"}]}
+    doc = _doc([_dec("m", ["cheap", "mid"], 10, rules)], sig)
+    served = {r.model for r in backend.run(doc, "dev") if r.group == "math"}
+    assert served == {"mid"}
