@@ -166,6 +166,11 @@ function RunSheetContent({
     loadMoreCalls,
   } = useRunEvidence(id, revision)
   const error = actionError || readError
+  const selectedBenchmark = selected
+    ? report?.benchmarks.find(
+        (row) => row.benchmark === selected.benchmark && row.target_id === selected.target_id,
+      )
+    : undefined
 
   function reloadEvidence() {
     setPage(0)
@@ -607,8 +612,13 @@ function RunSheetContent({
                     </pre>
                     {selected.details?.quality_failure === 'output_limit' ? (
                       <Notice tone="warning" as="p">
-                        The output limit was reached. This case counts as incorrect under the frozen
-                        protocol.
+                        {selectedBenchmark &&
+                        (selectedBenchmark.result_kind === undefined ||
+                          selectedBenchmark.result_kind === 'binary')
+                          ? 'The output limit was reached. This case counts as incorrect under the frozen protocol.'
+                          : selectedBenchmark?.result_kind === 'mrcr-sequence-ratio-v1'
+                            ? 'The output limit was reached. No MRCR grade was recorded.'
+                            : 'The output limit was reached. This result has no binary correctness grade.'}
                       </Notice>
                     ) : selected.details?.strict_format === false ? (
                       <Notice tone="warning" as="p">
