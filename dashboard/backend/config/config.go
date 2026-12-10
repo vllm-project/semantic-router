@@ -40,6 +40,9 @@ type Config struct {
 	RouterMetrics string
 	JaegerURL     string
 	EnvoyURL      string // Envoy proxy for chat completions
+	// RoutingURL is where clients reach routing without Envoy, such as the
+	// Router's own listener; Status checks routing access there.
+	RoutingURL string
 
 	// ReadonlyMode is the explicit, process-wide hard deny. The writable flags
 	// describe the two independent persisted surfaces discovered by the
@@ -180,6 +183,7 @@ type parsedFlags struct {
 	routerMetrics          *string
 	jaegerURL              *string
 	envoyURL               *string
+	routingURL             *string
 	readonlyMode           *bool
 	runtimeConfigWritable  *bool
 	recipeStoreWritable    *bool
@@ -208,6 +212,7 @@ func applyCoreConfig(cfg *Config, flags parsedFlags) {
 	cfg.RouterMetrics = *flags.routerMetrics
 	cfg.JaegerURL = *flags.jaegerURL
 	cfg.EnvoyURL = *flags.envoyURL
+	cfg.RoutingURL = strings.TrimSpace(*flags.routingURL)
 	cfg.ReadonlyMode = *flags.readonlyMode
 	cfg.RuntimeConfigWritable = *flags.runtimeConfigWritable
 	cfg.RecipeStoreWritable = *flags.recipeStoreWritable
@@ -297,6 +302,9 @@ func bindCoreFlags() parsedFlags {
 		),
 		jaegerURL: flag.String("jaeger", env("TARGET_JAEGER_URL", ""), "Jaeger base URL"),
 		envoyURL:  flag.String("envoy", env("TARGET_ENVOY_URL", ""), "Envoy proxy URL for chat completions"),
+		routingURL: flag.String(
+			"routing-url", env("TARGET_ROUTING_URL", ""), "where clients reach routing without Envoy; Status checks routing access there",
+		),
 		readonlyMode: flag.Bool(
 			"readonly", env("DASHBOARD_READONLY", "false") == "true", "enable read-only mode (disable config editing)",
 		),

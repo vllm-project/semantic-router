@@ -134,7 +134,7 @@ func TestStatusHTTPReportsServingModeAndEngineReadiness(t *testing.T) {
 						status = collectManagedStackStatus(context.Background(), "", StackState{}, upstream.URL, upstream.URL)
 					case "direct":
 						var present bool
-						status, present = collectDirectStatus(context.Background(), "", upstream.URL, upstream.URL)
+						status, present = collectDirectStatus(context.Background(), "", upstream.URL, upstream.URL, routingTarget{})
 						if !present {
 							t.Fatal("known engine must remain observable while warming")
 						}

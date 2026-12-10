@@ -70,7 +70,8 @@ func redactURLsForLog(text string) string {
 
 // redactRuntimeLogLines is the final confidentiality boundary before raw
 // producer output reaches a logs.read caller. Source loggers must still avoid
-// content, but this catches common credential shapes and encoded key blocks.
+// content, but this catches common credential shapes, encoded key blocks,
+// request text and email addresses.
 func redactRuntimeLogLines(lines []string) []string {
 	var redactor runtimeLogRedactor
 	redacted := make([]string, 0, len(lines))
@@ -106,9 +107,8 @@ func (redactor *runtimeLogRedactor) redact(line string) (string, bool) {
 	if encodedSecretLinePattern.MatchString(strings.TrimSpace(line)) {
 		return "[REDACTED ENCODED VALUE]", true
 	}
-	line = redactURLsForLog(line)
-	for _, rule := range runtimeLogCredentialPatterns {
-		line = rule.pattern.ReplaceAllString(line, rule.replacement)
+	if rewritten, ok := redactJSONLogLine(line); ok {
+		return rewritten, true
 	}
-	return line, true
+	return redactLogText(line), true
 }
