@@ -167,7 +167,13 @@ spec:
           {{- end }}
         securityContext:
           {{- toYaml .Values.securityContext | nindent 10 }}
-        {{- with .Values.lifecycle }}
+        {{- $lifecycle := .Values.lifecycle }}
+        {{- if kindIs "invalid" $lifecycle }}
+        {{- /* Keep serving while the Service's endpoints drop the stopping Pod.
+        An exec sleep, unlike the sleep action, works before Kubernetes 1.30. */}}
+        {{- $lifecycle = dict "preStop" (dict "exec" (dict "command" (list "sleep" "5"))) }}
+        {{- end }}
+        {{- with $lifecycle }}
         lifecycle:
           {{- toYaml . | nindent 10 }}
         {{- end }}
