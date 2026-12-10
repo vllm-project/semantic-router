@@ -15,9 +15,11 @@ PENDING rather than a guess.
 A Go file overlaps by package (its directory); any other file overlaps by path.
 A main commit also overlaps when it changes a Router package that the PR's
 packages import, read from go list on the trusted main checkout, or the go.mod
-or go.sum of a module the PR's Go files belong to. When that graph is needed
-but cannot be loaded, an overlap found without it is still STALE and no
-overlap is PENDING, never FRESH.
+or go.sum of a module the PR's Go files belong to. Imports the PR adds to
+Router Go files are read from its diff and join that graph; files Go ignores
+add none. When the graph is needed but cannot be loaded, or GitHub sent no
+diff for a changed Router Go file, an overlap found anyway is still STALE and
+no overlap is PENDING, never FRESH.
 
 When the API lists fewer files than a commit or the PR changed, the comparison
 is incomplete, so that commit counts as an overlap instead of being skipped.
@@ -59,6 +61,10 @@ NO_GATE = "no passing PR Gate on the head commit"
 NO_PLAN = "the passing Gate's plan is not available"
 NO_BASE = "the Gate's base is not an ancestor of the target branch"
 NO_GRAPH = "the Go package graph could not be loaded"
+NO_DIFF = (
+    "GitHub sent no diff for a changed Router Go file, so the imports it adds "
+    "are unknown"
+)
 RETRY_AFTER_GATE = (
     "Run Stale Base again once a passing PR Gate exists for the head commit."
 )
@@ -66,6 +72,12 @@ PENDING_STEPS = {
     NO_GRAPH: (
         "Run Stale Base again; if it stays PENDING, its run log names the error "
         "from loading the Go package graph."
+    ),
+    # A rerun sees the same omitted diff; a Gate on current main has no base
+    # for main to move past.
+    NO_DIFF: (
+        "Update the branch so PR Gate reruns on current main, or post Local "
+        "evidence for the PR merged onto current main."
     ),
 }
 # A change to either file changes how every package of its module builds.
@@ -86,6 +98,26 @@ class MainCommit:
     subject: str
     files: tuple[str, ...]
     truncated: bool = False  # the API listed fewer files than the commit changed
+
+
+@dataclass(frozen=True)
+class PrImports:
+    """What the PR's diff says about the Router imports it adds."""
+
+    # changed Router Go file -> import paths its diff adds
+    added: Mapping[str, frozenset[str]]
+    # changed Router Go files GitHub listed without a diff
+    unlisted: tuple[str, ...] = ()
+
+
+NO_IMPORTS = PrImports({})
+
+
+@dataclass(frozen=True)
+class PullFiles:
+    paths: list[str]  # every path the PR touches, both sides of a rename
+    truncated: bool  # the API listed fewer files than the PR changed
+    imports: PrImports
 
 
 @dataclass(frozen=True)
@@ -387,22 +419,28 @@ def evaluate(
     *,
     graph: GoGraph | None = None,
     graph_unavailable: bool = False,
+    pr_imports: PrImports | None = None,
 ) -> Verdict:
     """Compare the PR's units with every main commit made after the Gate's base.
 
     A main commit overlaps the PR when it changes a unit the PR changes, a Go
     package the PR's packages import (given graph), or the go.mod or go.sum
-    of a module the PR's Go files belong to. graph_unavailable says the graph
-    was needed but could not be loaded: an overlap found without it is still
-    STALE, and no overlap is PENDING rather than FRESH.
+    of a module the PR's Go files belong to. The imports the PR's own diff
+    adds (pr_imports) join main's graph first.
+
+    Without an overlap the result is not FRESH when it cannot be ruled out:
+    graph_unavailable says the graph was needed but could not be loaded, and
+    a changed Router Go file without a diff may import any package a main
+    commit changed in a way that reaches importers. Both give PENDING.
     """
     if not base_sha:
         return Verdict(PENDING, reason=NO_GATE)
+    if graph is not None and pr_imports is not None:
+        graph = graph.with_imports(pr_imports.added)
     pr_units = set().union(*(_units(path, graph) for path in pr_files))
+    compared = [c for c in main_commits if not _is_own_commit(c, pr_number)]
     overlaps = []
-    for commit in main_commits:
-        if _is_own_commit(commit, pr_number):
-            continue
+    for commit in compared:
         if commit.truncated or pr_files_truncated:
             overlaps.append(Overlap(commit.sha, commit.subject, (TOO_MANY_FILES,)))
             continue
@@ -413,6 +451,15 @@ def evaluate(
         return Verdict(STALE, tuple(overlaps), base_sha)
     if graph_unavailable:
         return Verdict(PENDING, base_sha=base_sha, reason=NO_GRAPH)
+    # spreads() is true only for Router files that reach importers, the only
+    # changes an import hidden in a Router Go file can pick up.
+    if (
+        graph is not None
+        and pr_imports is not None
+        and pr_imports.unlisted
+        and any(graph.spreads(path) for commit in compared for path in commit.files)
+    ):
+        return Verdict(PENDING, base_sha=base_sha, reason=NO_DIFF)
     return Verdict(FRESH, base_sha=base_sha)
 
 
@@ -565,14 +612,45 @@ def fetch_commit(repo: str, item: dict) -> MainCommit:
     )
 
 
-def fetch_pr_files(repo: str, pr_number: int, changed: int) -> tuple[list[str], bool]:
-    """Return the PR's file names and whether the list is incomplete.
+def pr_imports_of(listed: list[dict]) -> PrImports:
+    """Read the imports each changed Router Go file's diff adds.
+
+    Only Go files under the Router module that Go builds count, and a removed
+    file adds nothing. GitHub omits the patch of a large diff: such a file is
+    unlisted unless it adds no line at all, like a pure rename, whose old
+    path's package already counts as a PR unit. A missing addition count is
+    taken as a change.
+    """
+    added: dict[str, frozenset[str]] = {}
+    unlisted: list[str] = []
+    for item in listed:
+        path = item["filename"]
+        if (
+            not path.startswith(f"{MODULE_PATH}/")
+            or not path.endswith(".go")
+            or _go_ignores(path)
+            or item.get("status") == "removed"
+        ):
+            continue
+        if item.get("patch") is not None:
+            added[path] = added_import_paths(item["patch"])
+        elif (item.get("additions") is None) or item["additions"] > 0:
+            unlisted.append(path)
+    return PrImports(added, tuple(sorted(unlisted)))
+
+
+def fetch_pr_files(repo: str, pr_number: int, changed: int) -> PullFiles:
+    """Return the PR's files, whether the list is incomplete, and their imports.
 
     changed is the file count the pull request itself reports; fewer listed
     files than that, or a list at the API cap, means some files are missing.
     """
     listed = gh_pages(f"repos/{repo}/pulls/{pr_number}/files?per_page=100")
-    return paths_of(listed), len(listed) < changed or len(listed) >= API_FILE_CAP
+    return PullFiles(
+        paths_of(listed),
+        len(listed) < changed or len(listed) >= API_FILE_CAP,
+        pr_imports_of(listed),
+    )
 
 
 def needs_graph(
@@ -627,8 +705,15 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
         listed = None
     if listed is None:
         return head, Verdict(PENDING, reason=NO_BASE)
-    pr_files, pr_truncated = fetch_pr_files(repo, pr_number, pull["changed_files"])
+    pull_files = fetch_pr_files(repo, pr_number, pull["changed_files"])
+    pr_files, pr_truncated = pull_files.paths, pull_files.truncated
     commits = [fetch_commit(repo, item) for item in listed]
+    if pull_files.imports.unlisted:
+        print(
+            f"GitHub sent no diff for {len(pull_files.imports.unlisted)} changed "
+            "Router Go file(s): " + ", ".join(pull_files.imports.unlisted),
+            file=sys.stderr,
+        )
     graph, unavailable = None, False
     if needs_graph(pr_number, pr_files, commits, pr_truncated):
         started = time.monotonic()
@@ -657,6 +742,7 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
         pr_truncated,
         graph=graph,
         graph_unavailable=unavailable,
+        pr_imports=pull_files.imports,
     )
 
 

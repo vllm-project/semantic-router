@@ -184,7 +184,7 @@ class CommentTests(unittest.TestCase):
         self.assertFalse(dequeue_report.gate_not_received(""))
 
     def test_a_pending_comment_gives_the_step_for_its_reason(self) -> None:
-        for reason in (stale_base.NO_GATE, stale_base.NO_GRAPH):
+        for reason in (stale_base.NO_GATE, stale_base.NO_GRAPH, stale_base.NO_DIFF):
             with self.subTest(reason=reason):
                 verdict = stale_base.Verdict(stale_base.PENDING, reason=reason)
                 text = dequeue_report.build_comment(CODE, LEFT_AT, verdict)
