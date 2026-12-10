@@ -29,7 +29,10 @@ from evalscope.models.utils.openai import openai_chat_messages
 from evalscope.utils.model_utils import seed_everything
 
 from bench.router_flow.real_eval.export_sr_bench_gpqa import build_manifest
-from bench.router_flow.real_eval.run_evalscope_suite import DEFAULT_SUITE
+from bench.router_flow.real_eval.run_evalscope_suite import (
+    DEFAULT_SUITE,
+    load_suite,
+)
 
 
 @pytest.fixture
@@ -213,6 +216,71 @@ def test_export_rejects_conflicting_protocol_inputs(
             source_path=source[0],
             revision="synthetic-fixture-v1",
         )
+
+
+@pytest.mark.parametrize(
+    ("default_strategy", "row_strategy"),
+    [
+        ("llm", None),
+        ("auto", None),
+        ("llm", ""),
+        (None, "llm"),
+        (None, "auto"),
+    ],
+)
+def test_export_rejects_unsupported_effective_judge_strategy(
+    tmp_path: Path,
+    source: tuple[Path, list[dict[str, str]]],
+    default_strategy: str | None,
+    row_strategy: str | None,
+) -> None:
+    suite = load_suite(DEFAULT_SUITE)
+    if default_strategy is not None:
+        suite["defaults"]["judge_strategy"] = default_strategy
+    row = next(item for item in suite["benchmarks"] if item["id"] == "gpqa_d")
+    if row_strategy is not None:
+        row["judge_strategy"] = row_strategy
+    suite_path = tmp_path / "suite.yaml"
+    suite_path.write_text(json.dumps(suite), encoding="utf-8")
+    with pytest.raises(ValueError, match="GPQA smoke protocol"):
+        build_manifest(
+            base=target_manifest(),
+            suite_path=suite_path,
+            source_path=source[0],
+            revision="synthetic-fixture-v1",
+            limit=2,
+        )
+
+
+@pytest.mark.parametrize(
+    ("default_strategy", "row_strategy"),
+    [
+        ("rule", None),
+        ("llm", "rule"),
+    ],
+)
+def test_export_accepts_rule_effective_judge_strategy(
+    tmp_path: Path,
+    source: tuple[Path, list[dict[str, str]]],
+    default_strategy: str | None,
+    row_strategy: str | None,
+) -> None:
+    suite = load_suite(DEFAULT_SUITE)
+    if default_strategy is not None:
+        suite["defaults"]["judge_strategy"] = default_strategy
+    row = next(item for item in suite["benchmarks"] if item["id"] == "gpqa_d")
+    if row_strategy is not None:
+        row["judge_strategy"] = row_strategy
+    suite_path = tmp_path / "suite.yaml"
+    suite_path.write_text(json.dumps(suite), encoding="utf-8")
+    manifest = build_manifest(
+        base=target_manifest(),
+        suite_path=suite_path,
+        source_path=source[0],
+        revision="synthetic-fixture-v1",
+        limit=2,
+    )
+    assert len(manifest["cases"]) == 2
 
 
 class _Target(ThreadingHTTPServer):

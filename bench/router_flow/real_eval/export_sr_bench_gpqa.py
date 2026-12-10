@@ -47,18 +47,23 @@ def build_manifest(
     if len(rows) != 1:
         raise ValueError("The suite must contain one gpqa_d row")
     row = rows[0]
+    defaults = suite.get("defaults") or {}
     generation = merge_dicts(
-        suite["defaults"].get("generation_config", {}),
+        defaults.get("generation_config") or {},
         mode_specific_mapping(row, "generation_config", "smoke"),
+    )
+    eval_batch_size = row.get("eval_batch_size") or defaults.get("eval_batch_size") or 1
+    judge_strategy = str(
+        row.get("judge_strategy") or defaults.get("judge_strategy") or ""
     )
     if (
         row["dataset"] != NATIVE_BENCHMARK
         or row["metric"] != "mean_acc"
         or row["smoke_limit"] != SMOKE_LIMIT
-        or row["eval_batch_size"] != NATIVE_GENERATION["batch_size"]
+        or eval_batch_size != NATIVE_GENERATION["batch_size"]
         or generation != NATIVE_GENERATION
         or mode_specific_mapping(row, "dataset_args", "smoke")
-        or row.get("judge_strategy")
+        or judge_strategy not in ("", "rule")
         or row.get("sandbox")
     ):
         raise ValueError("The suite differs from the supported GPQA smoke protocol")
