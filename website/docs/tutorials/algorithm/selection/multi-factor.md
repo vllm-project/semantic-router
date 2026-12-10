@@ -86,9 +86,7 @@ algorithm:
   multi_factor:
     runtime_metrics:
       type: vllm_router
-      endpoint: http://127.0.0.1:8000
-      # bearer_token_env: VLLM_ROUTER_API_KEY
-      # model_ids: {economy: Qwen2.5-7B-Instruct}
+      endpoint: http://fleet-observer:8000
       timeout_millis: 250
       refresh_millis: 1000
       on_error: fail
@@ -99,13 +97,14 @@ algorithm:
       load: 0.2
 ```
 
-The `vllm_router` adapter reads `GET /workers` once per refresh interval and
-shares the observation between concurrent decisions using the same source.
-It matches the exact served `model_id` to a candidate's model name. Set
-`model_ids` when SR uses aliases, mapping each alias to its served ID. Configure
-the provider bindings to send each selected model to that same vllm-router;
-vllm-router continues to choose its replica and apply its native policies.
-No prompts are sent to the metrics endpoint.
+A registered Source (for example the built-in `vllm_router` adapter) reads
+fleet health once per refresh interval and shares the observation between
+concurrent decisions using the same source. It matches the exact served
+`model_id` to a candidate's model name. Set `model_ids` when SR uses aliases,
+mapping each alias to its served ID. Configure provider bindings to send each
+selected model to that same infrastructure router; the router continues to
+choose its replica and apply its native policies. No prompts are sent to the
+metrics endpoint.
 
 The load factor uses in-flight requests on healthy regular replicas divided by
 their replica count. `slo.max_inflight` uses the fleet total, including active
@@ -143,12 +142,13 @@ Optional model-scoped scheduler owners provide **analysis evidence**:
 ```yaml
 runtime_metrics:
   type: vllm_router
-  endpoint: http://router-gateway:8000
+  endpoint: http://fleet-observer:8000
   timeout_millis: 250
-  refresh_millis: 1000
+  refresh_millis: 1000               # >= 2 * timeout_millis
+  # Optional per-model scheduling owners when the Source supports them:
   scheduling_endpoints:
-    Qwen2.5-7B-Instruct: http://economy-scheduler:8100
-    Qwen2.5-32B-Instruct: http://reasoning-scheduler:8200
+    model-a: http://scheduler-a:8100
+    model-b: http://scheduler-b:8200
 ```
 
 Each owner must own Program scheduling for its declared served model pool.
@@ -170,38 +170,82 @@ window means are not TTFT/TPOT percentiles; existing Programs' forecasts are
 not forecasts for a new request. Program/session/request identities are omitted
 from these analysis projections.
 
-Four opt-in weights score the adapter's capacity evidence. They default to 0,
-so omitting them keeps the original ranking:
+Capacity evidence feeds **Validity → Admit → Rank**, not the weighted score.
+`weights.kv_pressure`, `headroom`, `queue`, and `cache_affinity` remain accepted
+for config compatibility and are ignored by scoring.
 
-```yaml
-weights:
-  load: 0.4
-  kv_pressure: 0.3   # highest fresh-rank KV usage; squared, so near-full dominates
-  headroom: 0.2      # tightest fresh-rank estimated token headroom (higher is better)
-  queue: 0.1         # deepest fresh-rank router plus backend queue
-  cache_affinity: 0  # pool-wide cached-prompt mean; not request-specific affinity
-```
-
-The adapter reduces ranks to the worst fresh rank and never sums them. A rank
-whose backend observation is stale contributes nothing, and a missing value is
-unavailable rather than zero. A pressure factor scores only when every
-surviving candidate has that observation, so an unobserved model cannot win by
-lacking a measurement. `cache_affinity` needs at least three rolling samples per
-rank and describes the pool, not the incoming request.
+1. **Validity** keeps only models with healthy regular replicas in the fleet
+   snapshot.
+2. **Admit** removes pools that are infeasible for large requests
+   (`InputTokens + ExpectedOutputTokens >= 512`) when fresh KV is near-full
+   (`>= 0.75`), headroom is below demand, or the queue is a decision-grade
+   hotspot. When KV/headroom evidence is missing, Admit returns Unknown and
+   keeps the candidate unless its queue is hot. Short requests skip the
+   KV/headroom gates, but `QueueHot` can still exclude a pool.
+3. **Rank** compares Admit survivors with `weighted`, `lexicographic`, or
+   `utility` (and optional candidate `estimates`).
 
 Program forecasts, rolling latency means and per-Program state stay
-**analysis-only**: they describe existing Programs, not the new request, so
-selection does not rank models by them. `bench/runtime_metrics` collects them
-for controlled experiments. Collecting a field does not establish a
-performance improvement; each factor needs its own ablation.
+**analysis-only**: they describe existing Programs, not the new request.
+`bench/runtime_metrics` can still collect them for controlled experiments.
+Collecting a field does not establish a performance improvement.
 
 The selector depends on the `runtimemetrics.Source` interface and its normalized
 `Model` and `Pressure`. Backend JSON decoding, authentication, freshness and
 caching live in the adapter package (`runtimemetrics/vllmrouter`), which
-registers itself under `runtime_metrics.type`. Adding another backend means
-adding another adapter package, not changing the scoring policy. Metrics
-describe an observation, not a reservation: concurrent selectors can make the
-same choice, and replica admission remains the backend router's responsibility.
+registers itself under `runtime_metrics.type`. Metrics describe an observation,
+not a reservation: concurrent selectors can make the same choice, and replica
+admission remains the backend router's responsibility.
+
+### Compose Admit with estimates / utility
+
+`runtime_metrics` and `estimates` compose on the same `multi_factor` decision:
+Admit filters first; `estimates.apply` + `objective.strategy: utility` then
+ranks the survivors. Candidate estimates are answered by the decision-model
+deployment (`estimates.deployment`, defaulting to the router decision model).
+
+```yaml
+multi_factor:
+  runtime_metrics:
+    type: vllm_router
+    endpoint: http://fleet-observer:8000
+    timeout_millis: 500
+    refresh_millis: 1500
+    on_error: fail
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
+
+Use this optional compose when fleet pressure matters and you still want
+decision-model estimates on Admit survivors. The fragment default remains
+`weighted` in
+[`config/fragments/algorithm/selection/multi-factor.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/algorithm/selection/multi-factor.yaml).
+Short prompts (`TokensNeeded < 512`) skip KV/headroom Admit checks; `QueueHot`
+can still exclude a pressurized pool.
+
+### Utility only (decision-model estimates)
+
+Omit `runtime_metrics` when you want the decision model to rank quality vs
+cost without Admit. `estimates.apply` still calls the decision-model
+deployment for `success_probability` / `estimated_cost`; latency and load stay
+on live signals.
+
+```yaml
+multi_factor:
+  objective:
+    strategy: utility
+    value_per_success: 0.01
+  estimates:
+    mode: apply
+    # deployment defaults to the decision model
+    timeout_ms: 2500
+  on_no_candidates: fail
+```
 
 ### Accuracy-first
 
