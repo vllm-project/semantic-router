@@ -1,0 +1,95 @@
+"""Path addressing for recipe documents.
+
+Grammar: ``key(.key)*`` where a key may carry one selector, either
+``[name=value]`` (list of mappings, match on ``name``) or ``[index]``.
+Dots inside brackets are part of the selector value.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+Segment = tuple[str, "str | int | None"]
+
+
+def parse_path(path: str) -> list[Segment]:
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in path:
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        if ch == "." and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    parts.append("".join(buf))
+
+    out: list[Segment] = []
+    for part in parts:
+        if not part:
+            raise ValueError(f"empty segment in path {path!r}")
+        if part.endswith("]") and "[" in part:
+            key, sel = part[:-1].split("[", 1)
+            if sel.startswith("name="):
+                out.append((key, sel[len("name=") :]))
+            else:
+                out.append((key, int(sel)))
+        else:
+            out.append((part, None))
+    return out
+
+
+def _select(container: Any, key: str, sel: "str | int | None") -> Any:
+    if not isinstance(container, dict) or key not in container:
+        raise KeyError(key)
+    node = container[key]
+    if sel is None:
+        return node
+    if not isinstance(node, list):
+        raise KeyError(f"{key} is not a list")
+    if isinstance(sel, int):
+        return node[sel]
+    for item in node:
+        if isinstance(item, dict) and item.get("name") == sel:
+            return item
+    raise KeyError(f"{key}[name={sel}]")
+
+
+def get_path(document: dict[str, Any], path: str) -> Any:
+    node: Any = document
+    for key, sel in parse_path(path):
+        node = _select(node, key, sel)
+    return node
+
+
+def set_path(document: dict[str, Any], path: str, value: Any) -> None:
+    """Set ``path`` in place. Missing plain-key parents are created.
+
+    Raises KeyError/IndexError when a selector does not resolve; callers
+    decide whether that is a hard error.
+    """
+    segments = parse_path(path)
+    node: Any = document
+    for key, sel in segments[:-1]:
+        if sel is None and isinstance(node, dict) and key not in node:
+            node[key] = {}
+        node = _select(node, key, sel)
+    key, sel = segments[-1]
+    if not isinstance(node, dict):
+        raise KeyError(key)
+    if sel is None:
+        node[key] = value
+        return
+    target = _select(node, key, None)
+    if isinstance(sel, int):
+        target[sel] = value
+        return
+    for i, item in enumerate(target):
+        if isinstance(item, dict) and item.get("name") == sel:
+            target[i] = value
+            return
+    raise KeyError(f"{key}[name={sel}]")

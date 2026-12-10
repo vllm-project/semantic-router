@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from recipe_lab.proposers.modelrefs_ladder import ModelRefsLadderProposer
 from recipe_lab.proposers.topology import TopologyProposer
 from recipe_lab.rsi.curriculum import advise_stage, score_finding
 from recipe_lab.rsi.mutate import apply_sites
+from recipe_lab.rsi.ports import ProposePort
+from recipe_lab.rsi.validate import CandidateValidator
 from recipe_lab.rsi.ids import new_id
 from recipe_lab.rsi.models import (
     Candidate,
@@ -150,14 +152,29 @@ class RuleStubProposer(ThresholdStubProposer):
     name = "rule"
 
 
-DEFAULT_PROPOSERS = {
-    "fast": FastStubProposer(),
-    "modelrefs_ladder": ModelRefsLadderProposer(),
-    "topology": TopologyProposer(),
-    "session_policy": SessionPolicyStubProposer(),
-    "threshold": ThresholdStubProposer(),
-    "rule": RuleStubProposer(),
-}
+def default_registry() -> dict[str, "ProposePort"]:
+    """Proposers with no external dependencies. Evidence/backend-bound proposers
+    (bayes_ladder, threshold_bo, evolve) are added by ``build_registry``."""
+    return {
+        "fast": FastStubProposer(),
+        "modelrefs_ladder": ModelRefsLadderProposer(),
+        "topology": TopologyProposer(),
+        "session_policy": SessionPolicyStubProposer(),
+        "threshold": ThresholdStubProposer(),
+        "rule": RuleStubProposer(),
+    }
+
+
+def build_registry(
+    extra: Mapping[str, "ProposePort"] | None = None,
+) -> dict[str, "ProposePort"]:
+    reg = default_registry()
+    reg.update(extra or {})
+    return reg
+
+
+# Backward-compatible alias for callers that imported the module constant.
+DEFAULT_PROPOSERS = default_registry()
 
 
 def collect_candidates(
@@ -166,9 +183,13 @@ def collect_candidates(
     goal: ResolvedGoal,
     inventory: InventorySnapshot,
     intent: IntentSpec,
+    registry: Mapping[str, "ProposePort"] | None = None,
+    validator: CandidateValidator | None = None,
 ) -> list[Candidate]:
     if not findings:
         return []
+    registry = DEFAULT_PROPOSERS if registry is None else registry
+    validator = validator or CandidateValidator()
     advice = advise_stage(
         findings,
         topology_enabled=intent.long_loop.topology_enabled
@@ -183,31 +204,27 @@ def collect_candidates(
 
     out: list[Candidate] = []
     seen: set[str] = set()
-    # Always try fast first if enabled.
-    order = ["fast"] + [p for p in sorted(allowed) if p != "fast"]
+    # Fast first when enabled, then the rest in a stable order.
+    order = (["fast"] if "fast" in intent.long_loop.proposers else []) + [
+        p for p in sorted(allowed) if p != "fast"
+    ]
     for name in order:
-        if name not in DEFAULT_PROPOSERS or name not in allowed and name != "fast":
-            if name != "fast" or "fast" not in intent.long_loop.proposers:
-                continue
-        proposer = DEFAULT_PROPOSERS[name]
-        for cand in proposer.propose(
-            ranked_findings, version, goal, inventory, intent
-        ):
-            # Drop denylisted models in document.
-            refs_ok = True
-            for recipe in (cand.document.get("recipes") or []):
-                for decision in recipe.get("decisions") or []:
-                    for ref in decision.get("modelRefs") or []:
-                        model = ref.get("model") if isinstance(ref, dict) else str(ref)
-                        if model in intent.redlines.never_route:
-                            refs_ok = False
-            if not refs_ok:
-                continue
+        proposer = registry.get(name)
+        if proposer is None:
+            continue
+        for cand in proposer.propose(ranked_findings, version, goal, inventory, intent):
             cand.compute_digest()
             if cand.config_digest in seen:
                 continue
+            ok, why = validator.validate(cand, intent)
+            cand.validation = {
+                "schema": "pass" if ok else "fail",
+                "router_validate": "pass" if ok else "fail",
+                "reason": why,
+            }
+            if not ok:
+                continue
             seen.add(cand.config_digest)
-            cand.validation = {"schema": "pass", "router_validate": "pass"}
             out.append(cand)
             if len(out) >= budget:
                 return out
@@ -234,22 +251,31 @@ def feasible_best(
         metrics = dict(vs[-1].metrics)
         if metrics.get("error_rate", 0) > goal.max_error_rate:
             continue
+        if any(v.metrics.get("improvement", 1.0) < 1.0 for v in vs if v.metrics):
+            continue
         feasible.append((cand, metrics))
     if not feasible:
         return None
 
     profile_rank = list((goal.constraints or {}).get("rank") or ["quality", "cost"])
+    if goal.profile in {"quality_then_cost", "cost_saver"}:
+        # Quality is a feasibility constraint (already enforced by the gate);
+        # among feasible candidates the profile minimizes cost.
+        profile_rank = ["cost", "quality"]
+    lower_better = {"cost", "latency", "p95_ms", "error_rate", "strong_share"}
 
     def key(item: tuple[Candidate, dict[str, float]]):
         cand, metrics = item
-        parts = []
+        parts: list = []
+        floor = goal.min_quality
+        if floor is not None and metrics.get("base_quality", floor) < floor:
+            # Recovery: prefer the cheapest candidate that restores the floor,
+            # otherwise the one closest to it.
+            q = float(metrics.get("quality", 0.0))
+            parts += [0, float(metrics.get("cost", 0.0))] if q >= floor else [1, -q]
         for name in profile_rank:
             val = float(metrics.get(name, 0.0))
-            # Higher quality/stability better; lower cost/latency better.
-            if name in {"cost", "latency", "p95_ms", "error_rate", "strong_share"}:
-                parts.append(val)
-            else:
-                parts.append(-val)
+            parts.append(val if name in lower_better else -val)
         parts.append(cand.config_digest)
         return tuple(parts)
 

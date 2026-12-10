@@ -157,9 +157,10 @@ class PassThroughEvaluator:
         goal: ResolvedGoal,
     ) -> list[Verdict]:
         out: list[Verdict] = []
-        failed = candidate.validation.get("schema") == "fail" or candidate.validation.get(
-            "router_validate"
-        ) == "fail"
+        failed = (
+            candidate.validation.get("schema") == "fail"
+            or candidate.validation.get("router_validate") == "fail"
+        )
         for tier in tiers:
             result = VerdictResult.FAIL if failed else VerdictResult.PASS
             metrics = {
@@ -170,7 +171,10 @@ class PassThroughEvaluator:
                 "switch_rate": 0.02,
             }
             # Prefer cheaper candidates slightly for ranking demos.
-            if "demote" in candidate.change_summary.lower() or "ladder" in candidate.proposer:
+            if (
+                "demote" in candidate.change_summary.lower()
+                or "ladder" in candidate.proposer
+            ):
                 metrics["cost"] = 0.03
                 metrics["strong_share"] = 0.2
             else:

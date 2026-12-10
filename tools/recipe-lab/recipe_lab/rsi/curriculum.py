@@ -7,7 +7,6 @@ from typing import Sequence
 
 from recipe_lab.rsi.models import Finding
 
-
 SEVERITY_WEIGHT = {"low": 1.0, "medium": 2.0, "high": 4.0, "critical": 8.0}
 ACTIONABILITY = {
     "threshold": 1.0,
@@ -56,24 +55,32 @@ def advise_stage(
         if support >= 20:
             return StageAdvice(
                 "D",
-                ["topology", "rule", "fast"],
+                ["topology", "evolve", "rule", "fast"],
                 "stable structural mismatch; topology unlocked",
             )
     if has_signal_truth and ({"E1_signal", "E2_policy"} & classes):
         return StageAdvice(
             "C",
-            ["threshold", "rule", "fast", "modelrefs_ladder"],
+            [
+                "threshold",
+                "threshold_bo",
+                "rule",
+                "fast",
+                "modelrefs_ladder",
+                "bayes_ladder",
+                "evolve",
+            ],
             "signal/policy findings with truth available",
         )
     if {"overprovisioned", "underpowered", "E3_capability"} & classes:
         return StageAdvice(
             "B",
-            ["modelrefs_ladder", "fast"],
+            ["modelrefs_ladder", "bayes_ladder", "threshold_bo", "evolve", "fast"],
             "cost/capability ladder refinement",
         )
     return StageAdvice(
         "A",
-        ["fast", "modelrefs_ladder"],
+        ["fast", "modelrefs_ladder", "bayes_ladder", "threshold_bo"],
         "flat bootstrap / low evidence",
     )
 
@@ -82,6 +89,7 @@ FINDING_PROPOSER_TABLE = {
     "overprovisioned": "modelrefs_ladder",
     "underpowered": "modelrefs_ladder",
     "E3_capability": "modelrefs_ladder",
+    "unwinnable": "none",
     "E1_signal": "threshold",
     "decision_mismatch": "rule",
     "E2_policy": "rule",

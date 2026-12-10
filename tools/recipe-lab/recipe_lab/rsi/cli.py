@@ -77,6 +77,15 @@ def build_parser() -> argparse.ArgumentParser:
     add_common(sp)
     sp.add_argument("--to", dest="version_id", default=None)
 
+    sp = sub.add_parser("sim", help="closed-loop study on the synthetic routing world")
+    sp.add_argument("--seeds", type=int, default=20)
+    sp.add_argument("--rounds", type=int, default=12)
+    sp.add_argument("--workers", type=int, default=8)
+    sp.add_argument(
+        "--scenario", action="append", default=None, help="repeatable; default all"
+    )
+    sp.add_argument("--out", default=None, help="write full JSON results here")
+
     sp = sub.add_parser("init")
     sp.add_argument("--output", required=True)
     sp.add_argument("--name", default="default")
@@ -114,8 +123,31 @@ def main(argv: list[str] | None = None) -> int:
         )
         out = Path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(yaml.safe_dump(intent.to_dict(), sort_keys=False), encoding="utf-8")
+        out.write_text(
+            yaml.safe_dump(intent.to_dict(), sort_keys=False), encoding="utf-8"
+        )
         _print({"status": "ok", "path": str(out)})
+        return 0
+
+    if args.cmd == "sim":
+        from recipe_lab.rsi.sim.experiment import (
+            SCENARIOS,
+            format_table,
+            run_experiments,
+        )
+
+        result = run_experiments(
+            seeds=args.seeds,
+            rounds=args.rounds,
+            scenarios=tuple(args.scenario or SCENARIOS),
+            workers=args.workers,
+        )
+        print(format_table(result["summary"]))
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(
+                json.dumps(result, indent=1, sort_keys=True), encoding="utf-8"
+            )
         return 0
 
     orch = _orch(args)

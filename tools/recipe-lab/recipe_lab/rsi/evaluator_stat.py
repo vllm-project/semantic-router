@@ -1,0 +1,192 @@
+"""Evaluator with statistical acceptance gates over a ReplayBackendPort.
+
+Tiers map to independent data draws so that confirmations are not reusing the
+same noise:
+
+    validate -> schema only
+    replay   -> backend split "dev" (fixed)
+    shadow   -> backend split "live", fresh epoch
+    live     -> backend split "live", fresh epoch
+    canary   -> backend split "live", fresh epoch
+
+A candidate PASSes a data tier only if (1) quality is non-inferior to the
+baseline by a one-sided paired test at ``alpha`` and (2) it shows a significant
+gain on the profile's primary objective. FAIL means significantly worse than
+the non-inferiority margin; everything else is INCONCLUSIVE and never ships.
+"""
+
+from __future__ import annotations
+
+import random
+from typing import Sequence
+
+from recipe_lab.rsi.evolve.objective import in_recovery, summarize
+from recipe_lab.rsi.evolve.stats import non_inferiority, paired_diff_ci
+from recipe_lab.rsi.ids import new_id
+from recipe_lab.rsi.models import (
+    Candidate,
+    CaseResult,
+    ResolvedGoal,
+    Verdict,
+    VerdictResult,
+    Version,
+)
+from recipe_lab.rsi.ports import ReplayBackendPort
+from recipe_lab.rsi.validate import schema_errors
+
+_DATA_TIERS = {
+    "replay": ("dev", False),
+    "shadow": ("live", True),
+    "live": ("live", True),
+    "canary": ("live", True),
+}
+
+
+def _pair(base: Sequence[CaseResult], cand: Sequence[CaseResult]):
+    b = {r.case_id: r for r in base}
+    return [(b[r.case_id], r) for r in cand if r.case_id in b]
+
+
+class StatisticalReplayEvaluator:
+    def __init__(
+        self,
+        backend: ReplayBackendPort,
+        *,
+        alpha: float = 0.05,
+        min_n: int = 30,
+        require_gain: bool = True,
+        anchor_budget: float = 2.0,
+        seed: int = 0,
+    ) -> None:
+        self.backend = backend
+        self.alpha = alpha
+        self.min_n = min_n
+        self.require_gain = require_gain
+        self.rng = random.Random(seed)
+        self.anchor_budget = anchor_budget
+        self.anchor: dict | None = None  # first-seen baseline document
+        self._epoch = 0
+        self._last_baseline: dict[str, float] = {}
+
+    def baseline_metrics(
+        self, version: Version, goal: ResolvedGoal
+    ) -> dict[str, float]:
+        """Baseline summary on the same fresh live draw the last canary used."""
+        return dict(self._last_baseline)
+
+    def evaluate(
+        self,
+        candidate: Candidate,
+        tiers: Sequence[str],
+        baseline: Version,
+        goal: ResolvedGoal,
+    ) -> list[Verdict]:
+        self._epoch += 1
+        if self.anchor is None:
+            self.anchor = baseline.document
+        out: list[Verdict] = []
+        failed_early = False
+        for k, tier in enumerate(tiers):
+            if tier == "validate":
+                errs = schema_errors(candidate.document)
+                out.append(
+                    self._verdict(
+                        candidate,
+                        tier,
+                        baseline,
+                        VerdictResult.FAIL if errs else VerdictResult.PASS,
+                        {},
+                        "; ".join(errs),
+                    )
+                )
+                failed_early = failed_early or bool(errs)
+                continue
+            if tier not in _DATA_TIERS or failed_early:
+                continue
+            split, fresh = _DATA_TIERS[tier]
+            epoch = self._epoch * 10 + k if fresh else 0
+            base = self.backend.run(baseline.document, split, epoch=epoch)
+            cand = self.backend.run(candidate.document, split, epoch=epoch)
+            anchor = (
+                self.backend.run(self.anchor, split, epoch=epoch)
+                if self.anchor_budget > 0 and self.anchor is not baseline.document
+                else None
+            )
+            result, metrics, detail = self._judge(base, cand, goal, anchor)
+            if tier == "canary":
+                self._last_baseline = summarize(base)
+            out.append(
+                self._verdict(candidate, tier, baseline, result, metrics, detail)
+            )
+            if result == VerdictResult.FAIL:
+                failed_early = True
+        return out
+
+    def _judge(self, base, cand, goal: ResolvedGoal, anchor=None):
+        pairs = _pair(base, cand)
+        q_d = [c.correct - b.correct for b, c in pairs]
+        c_gain = [b.cost - c.cost for b, c in pairs]
+        res, q_ci = non_inferiority(
+            q_d,
+            goal.non_inferior_delta,
+            alpha=self.alpha,
+            min_n=self.min_n,
+            rng=self.rng,
+        )
+        cost_ci = paired_diff_ci(c_gain, alpha=self.alpha, rng=self.rng)
+        base_q = summarize(base)["quality"]
+        cost_first = goal.profile not in {
+            "quality_first",
+            "agent_stable",
+        } and not in_recovery(goal, base_q)
+        gain_ok = (cost_ci.lo > 0) if cost_first else (q_ci.lo > 0)
+        metrics = summarize(cand)
+        metrics.update(
+            {
+                "base_quality": summarize(base)["quality"],
+                "base_cost": summarize(base)["cost"],
+                "dq": q_ci.mean,
+                "dq_lo": q_ci.lo,
+                "cost_gain": cost_ci.mean,
+                "cost_gain_lo": cost_ci.lo,
+                "improvement": 1.0 if gain_ok else 0.0,
+            }
+        )
+        detail = f"non_inferiority={res} dq={q_ci.mean:+.4f}[{q_ci.lo:+.4f}] cost_gain={cost_ci.mean:+.5f}[{cost_ci.lo:+.5f}]"
+        if res == "PASS" and anchor is not None:
+            # Cumulative guard: chained "within delta" steps must not erode quality
+            # below ``anchor_budget * delta`` of the first deployed recipe.
+            a_d = [c.correct - a.correct for a, c in _pair(anchor, cand)]
+            a_res, a_ci = non_inferiority(
+                a_d,
+                self.anchor_budget * goal.non_inferior_delta,
+                alpha=self.alpha,
+                min_n=self.min_n,
+                rng=self.rng,
+            )
+            metrics["dq_anchor_lo"] = a_ci.lo
+            if a_res != "PASS":
+                return (
+                    (
+                        VerdictResult.FAIL
+                        if a_res == "FAIL"
+                        else VerdictResult.INCONCLUSIVE
+                    ),
+                    metrics,
+                    detail + f" anchor={a_res}",
+                )
+        if res == "PASS" and self.require_gain and not gain_ok:
+            return VerdictResult.INCONCLUSIVE, metrics, detail + " no_significant_gain"
+        return VerdictResult(res), metrics, detail
+
+    @staticmethod
+    def _verdict(candidate, tier, baseline, result, metrics, detail) -> Verdict:
+        return Verdict(
+            id=new_id("vdt"),
+            candidate_id=candidate.id,
+            tier=tier,
+            result=result,
+            metrics=metrics,
+            baseline_version=baseline.id,
+            detail=detail,
+        )

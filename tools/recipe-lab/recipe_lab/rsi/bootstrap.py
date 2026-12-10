@@ -8,7 +8,9 @@ from recipe_lab.rsi.ids import new_id
 from recipe_lab.rsi.models import IntentSpec, InventorySnapshot, ResolvedGoal, Version
 
 
-def rank_by_prior_cost(models: list[str], cost_order: list[str] | None = None) -> list[str]:
+def rank_by_prior_cost(
+    models: list[str], cost_order: list[str] | None = None
+) -> list[str]:
     if not cost_order:
         return list(models)
     rank = {m: i for i, m in enumerate(cost_order)}
@@ -48,6 +50,19 @@ def build_bootstrap_document(
                 "base_url": p.base_url,
             }
         )
+    decision: dict[str, Any] = {
+        "name": "default",
+        "modelRefs": model_refs,
+        "adaptations": {
+            "mode": intent.short_loop.default_adaptation_mode,
+        },
+    }
+    for t in intent.long_loop.tunables:
+        node = decision
+        keys = str(t["param"]).split(".")
+        for k in keys[:-1]:
+            node = node.setdefault(k, {})
+        node[keys[-1]] = float(t.get("init", (float(t["lo"]) + float(t["hi"])) / 2))
     # Minimal v0.5-ish shape: one recipe, one decision, learning on.
     doc: dict[str, Any] = {
         "global": {
@@ -60,21 +75,17 @@ def build_bootstrap_document(
             {
                 "name": "rsi_bootstrap",
                 "public_models": ["vllm-sr/rsi-auto"],
-                "decisions": [
-                    {
-                        "name": "default",
-                        "modelRefs": model_refs,
-                        "adaptations": {
-                            "mode": intent.short_loop.default_adaptation_mode,
-                        },
-                    }
-                ],
+                "decisions": [decision],
             }
         ],
         "metadata": {
             "rsi": {
                 "kind": "BootstrapRecipe",
                 "inventory_models": ordered,
+                "tunables": [
+                    {"param": t["param"], "lo": float(t["lo"]), "hi": float(t["hi"])}
+                    for t in intent.long_loop.tunables
+                ],
             }
         },
     }

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 PROFILES: dict[str, dict[str, Any]] = {
     "quality_then_cost": {
         "description": "Feasibility first, then minimize cost, then latency",
