@@ -18,7 +18,7 @@ import yaml
 
 from recipe_lab.rsi.realdata.universe import Universe
 
-IMAGE = "ghcr.io/vllm-project/semantic-router/extproc:latest"
+IMAGE = "ghcr.io/vllm-project/semantic-router/vllm-sr-rocm:latest"
 
 
 def build_router_config(doc: dict[str, Any], uni: Universe) -> dict[str, Any]:

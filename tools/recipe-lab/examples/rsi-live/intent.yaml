@@ -1,7 +1,7 @@
 apiVersion: rsi/v1alpha1
 kind: IntentSpec
 metadata:
-  name: k100-rsi
+  name: rsi-live
 spec:
   profile: quality_then_cost
   inventory:

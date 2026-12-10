@@ -1,13 +1,13 @@
-# RSI K100 experiment harness (issue #8428)
+# RSI live experiment harness (issue #8428)
 
 Proves RSI can evolve routing configuration **without hand-editing `recipes[]`**.
 
 ## Stack
 
-- 4 local OpenAI-compatible vLLM endpoints (TP=2 each on 8 cards):
+- 4 local OpenAI-compatible vLLM endpoints (tensor-parallel size and device map are set in `launch_models.example.sh`):
   - `Qwen2.5-3B-Instruct` `:8001`
   - `Qwen2.5-7B-Instruct` `:8002`
-  - `Qwen2.5-14B-Instruct` `:8003` (swap if DCU image lacks support)
+  - `Qwen2.5-14B-Instruct` `:8003` (swap if your serving image lacks support)
   - `Qwen2.5-32B-Instruct` `:8004`
 - `vllm-sr serve` router stack
 - Evaluation **only** via `vllm-sr benchmark` (sr-bench) — no new bench
@@ -22,7 +22,7 @@ modelscope download --model Qwen/Qwen2.5-14B-Instruct
 modelscope download --model Qwen/Qwen2.5-32B-Instruct
 ```
 
-Use `./launch_models.example.sh` as a template for HIP/DCU device maps.
+Use `./launch_models.example.sh` as a template for your accelerator device map (CUDA or ROCm).
 
 ## RSI control plane
 
@@ -33,28 +33,28 @@ pip install -e src/vllm-sr   # or your usual vllm-sr install
 vllm-sr rsi init --output /tmp/intent.yaml --autonomy shadow
 # or use the checked-in intent.yaml
 
-vllm-sr rsi plan --intent examples/rsi-k100/intent.yaml \
+vllm-sr rsi plan --intent examples/rsi-live/intent.yaml \
   --model Qwen/Qwen2.5-3B-Instruct \
   --model Qwen/Qwen2.5-7B-Instruct \
   --model Qwen/Qwen2.5-14B-Instruct \
   --model Qwen/Qwen2.5-32B-Instruct \
-  --workdir /tmp/rsi-k100
+  --workdir /tmp/rsi-live
 
-vllm-sr rsi bootstrap --intent examples/rsi-k100/intent.yaml \
+vllm-sr rsi bootstrap --intent examples/rsi-live/intent.yaml \
   --model Qwen/Qwen2.5-3B-Instruct \
   --model Qwen/Qwen2.5-7B-Instruct \
   --model Qwen/Qwen2.5-14B-Instruct \
   --model Qwen/Qwen2.5-32B-Instruct \
-  --workdir /tmp/rsi-k100
+  --workdir /tmp/rsi-live
 
 # feed outcomes / classes as JSONL evidence for diagnose
-vllm-sr rsi run --intent examples/rsi-k100/intent.yaml \
+vllm-sr rsi run --intent examples/rsi-live/intent.yaml \
   --model Qwen/Qwen2.5-3B-Instruct \
   --model Qwen/Qwen2.5-7B-Instruct \
   --model Qwen/Qwen2.5-14B-Instruct \
   --model Qwen/Qwen2.5-32B-Instruct \
-  --evidence examples/rsi-k100/evidence.sample.jsonl \
-  --workdir /tmp/rsi-k100
+  --evidence examples/rsi-live/evidence.sample.jsonl \
+  --workdir /tmp/rsi-live
 ```
 
 ## sr-bench (quality claim)

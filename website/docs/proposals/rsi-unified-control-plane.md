@@ -25,6 +25,6 @@ Humans provide IntentSpec (providers, redlines, autonomy). RSI writes versioned 
 
 - Orchestrator: `tools/recipe-lab/recipe_lab/rsi/`
 - CLI facade: `vllm-sr rsi …`
-- K100 harness: `tools/recipe-lab/examples/rsi-k100/`
+- Live harness: `tools/recipe-lab/examples/rsi-live/`
 
 See issue #8428 for the full design essay, architecture, and experiment protocol.
