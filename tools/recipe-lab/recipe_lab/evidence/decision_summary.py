@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from recipe_lab.core.loop_evidence import (
-    AGENT_BUDGET_STOPS,
+    UNDELIVERED_STOPS,
     check,
     component,
     digest,
@@ -50,7 +50,7 @@ def requests_and_terminal(row, task):
         agrees = (
             grade is None
             and outcome["correct"] is False
-            and result["termination"] in AGENT_BUDGET_STOPS
+            and result["termination"] in UNDELIVERED_STOPS
         )
     else:
         agrees = isinstance(grade, dict) and grade.get("correct") is outcome["correct"]

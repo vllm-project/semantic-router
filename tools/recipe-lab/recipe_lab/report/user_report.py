@@ -297,11 +297,23 @@ def _compare(row):
     if "delivery" in row:
         for role in ("baseline", "candidate"):
             counts = row["delivery"][role]
+            budget = _count(counts["budget_stops"])
+            residual = _count(counts["residual_patches"])
+            if counts.get("agent_stops"):
+                stops = (
+                    f"{budget} attempts exhausted a budget. "
+                    f"{_count(counts['agent_stops'])} stopped on invalid tool calls. "
+                    f"Stopped attempts left {residual} residual patches."
+                )
+            else:
+                stops = (
+                    f"{budget} attempts exhausted a budget and "
+                    f"left {residual} residual patches."
+                )
             details.append(
                 f"{role.capitalize()} delivered {_count(counts['strict_passes'])}/"
                 f"{_count(counts['tasks'])} strict passes. "
-                f"{_count(counts['budget_stops'])} attempts exhausted a budget and "
-                f"left {_count(counts['residual_patches'])} residual patches. "
+                f"{stops} "
                 f"Separate verification passed {_count(counts['posthoc_passes'])} "
                 f"of {_count(counts['posthoc_graded'])} reviewed patches."
             )

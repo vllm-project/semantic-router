@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 import re
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 import yaml
@@ -49,6 +49,11 @@ OUTPUT_LIMIT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 TRUNCATED_FINISH = {"length"}
 FILTERED_FINISH = {"content_filter"}
 AGENT_BUDGET_STOPS = {"agent_step_limit", "timeout", "max_tokens"}
+VALIDATION_STOP = "validation_error_loop"
+UNDELIVERED_STOPS = AGENT_BUDGET_STOPS | {VALIDATION_STOP}
+# Match AgentBench's DSH bridge tool-result window and repeat limit.
+VALIDATION_WINDOW = 8
+VALIDATION_REPEAT_LIMIT = 4
 
 
 def call_evidence(request, reply):
@@ -402,10 +407,97 @@ def _posthoc_grade(evidence, case, criteria):
     return _grade_summary(receipt["score"], criteria)
 
 
+def _validation_events(raw, session, expected_tool, error):
+    """Match the DSH bridge's four identical errors within eight tool results."""
+    pending = {}
+    seen = set()
+    recent = deque(maxlen=VALIDATION_WINDOW)
+    started = False
+    terminal = None
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        check(isinstance(event, dict), "invalid DSH event")
+        kind = event["type"]
+        if not started:
+            check(
+                kind == "session" and event.get("sessionId") == session,
+                "wrong DSH session",
+            )
+            started = True
+            continue
+        check(kind != "session", "multiple DSH sessions")
+        if kind == "tool_call":
+            key = event.get("callId")
+            check(
+                isinstance(key, str) and key and key not in seen,
+                "missing or duplicate tool call ID",
+            )
+            seen.add(key)
+            pending[key] = event["tool"]
+            terminal = None
+        elif kind == "tool_result":
+            tool = pending.pop(event.get("callId"), None)
+            check(tool, "unpaired tool result")
+            matches = (
+                tool == expected_tool
+                and event.get("status") == "error"
+                and event.get("result") == "Error: " + error
+            )
+            recent.append(matches)
+            terminal = None
+        elif kind == "status" and event.get("phase") == "turn_end":
+            terminal = event.get("reason")
+    check(
+        not pending and sum(recent) >= VALIDATION_REPEAT_LIMIT,
+        "validation stop lacks repeated matching DSH errors",
+    )
+    return terminal
+
+
+def _validation_loop(task, status, raw):
+    """Require a single lead agent and matching native and terminal failures."""
+    failure = status.get("failure")
+    topology = task.get("topology")
+    check(
+        isinstance(failure, dict) and isinstance(topology, dict),
+        "missing DSH failure or topology",
+    )
+    session = failure.get("session_id")
+    check(
+        type(status.get("exit_code")) is int
+        and status["exit_code"] == 1
+        and failure.get("reason") == VALIDATION_STOP
+        and isinstance(session, str)
+        and session
+        and topology.get("agent_ids") == [session]
+        and topology.get("agent_roles") == {session: "lead"}
+        and isinstance(task.get("session_id"), str)
+        and task["session_id"]
+        and topology.get("session_id") == task["session_id"],
+        "validation stop lacks a matching DSH failure",
+    )
+    message = failure.get("message")
+    check(isinstance(message, str), "missing validation failure message")
+    match = re.fullmatch(
+        r"Repeated invalid tool call ([^:]+): (invalid arguments: .+)", message
+    )
+    check(match, "unsupported validation failure")
+    terminal = _validation_events(raw, session, *match.groups())
+    check(
+        isinstance(terminal, dict)
+        and terminal.get("kind") == "error"
+        and isinstance(terminal.get("error"), dict)
+        and terminal["error"].get("message") == message,
+        "validation stop lacks matching terminal event",
+    )
+
+
 def _undelivered(files, folder, case, spec, result):
-    """Count an evidenced AgentBench budget stop without inventing a grade."""
+    """Count an evidenced AgentBench stop without inventing a grade."""
     reason = result["termination"]
-    check(reason in AGENT_BUDGET_STOPS, "unsupported delivery failure")
+    check(reason in UNDELIVERED_STOPS, "unsupported delivery failure")
     criteria = spec["expected_criteria"]
     check(
         isinstance(criteria, list)
@@ -421,11 +513,13 @@ def _undelivered(files, folder, case, spec, result):
     )
     pins = spec["undelivered"]
     required = {"task-result.json", "dsh-run-status.json", "model.patch"}
+    if reason == VALIDATION_STOP:
+        required.add("dsh.stdout.log")
     diagnostic = {"posthoc.json", "posthoc-report.json"}
     present = {name for name in diagnostic if (folder / name).exists()}
     check(
         (not present or present == diagnostic) and set(pins) == required | present,
-        f"{case}: incomplete or unpinned budget stop evidence",
+        f"{case}: incomplete or unpinned stop evidence",
     )
     evidence = {}
     for name in sorted(pins):
@@ -452,8 +546,10 @@ def _undelivered(files, folder, case, spec, result):
         and type(task.get("patch_bytes")) is int
         and task["patch_bytes"] == len(patch)
         and (patch or not present),
-        f"{case}: missing or conflicting budget stop evidence",
+        f"{case}: missing or conflicting stop evidence",
     )
+    if reason == VALIDATION_STOP:
+        _validation_loop(task, status, evidence["dsh.stdout.log"])
     if reason == "timeout":
         check(
             result["agent_seconds"] >= spec["author_agent_timeout_s"] > 0,

@@ -26,7 +26,9 @@ from recipe_lab.actions.rule_branch_action import apply_branch
 from recipe_lab.actions.semantic_space import apply_semantic
 from recipe_lab.actions.window_action import apply_window, load_space, space_mapping
 from recipe_lab.core.loop_evidence import (
+    AGENT_BUDGET_STOPS,
     HTTP_OK,
+    VALIDATION_STOP,
     FrozenSplitMismatchError,
     InvalidExecutionError,
     check,
@@ -264,14 +266,19 @@ def delivery_summary(cases):
         if case.get("grade_status") == "not_run_residual_patch"
     ]
     reviewed = [case["posthoc_grade"] for case in residual if "posthoc_grade" in case]
-    return {
+    stops = [case["termination"] for case in outcomes if "grade_status" in case]
+    counts = {
         "tasks": len(outcomes),
         "strict_passes": sum(case["correct"] for case in outcomes),
-        "budget_stops": sum("grade_status" in case for case in outcomes),
+        "budget_stops": sum(reason in AGENT_BUDGET_STOPS for reason in stops),
         "residual_patches": len(residual),
         "posthoc_graded": len(reviewed),
         "posthoc_passes": sum(score["correct"] for score in reviewed),
     }
+    agent_stops = stops.count(VALIDATION_STOP)
+    if agent_stops:
+        counts["agent_stops"] = agent_stops
+    return counts
 
 
 def compare(ledger, args):
@@ -334,7 +341,10 @@ def compare(ledger, args):
         "disposition": args.disposition,
         "reason": args.reason,
     }
-    if any(counts["budget_stops"] for counts in delivery.values()):
+    if any(
+        counts["budget_stops"] or counts.get("agent_stops")
+        for counts in delivery.values()
+    ):
         comparison["delivery"] = delivery
     result = ledger.append(comparison)
     if getattr(args, "workspace", None):

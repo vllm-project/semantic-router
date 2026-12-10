@@ -351,7 +351,13 @@ class LoopTest(unittest.TestCase):
         )
 
     def no_submission(
-        self, reason="agent_step_limit", *, residual=b"", posthoc=None, **overrides
+        self,
+        reason="agent_step_limit",
+        *,
+        residual=b"",
+        posthoc=None,
+        validation_events=None,
+        **overrides,
     ):
         root = self.root / "fixed/dsh"
         folder = root / "runs/task/fixed/main"
@@ -365,17 +371,32 @@ class LoopTest(unittest.TestCase):
             "patch_bytes": len(residual),
             **overrides,
         }
-        put(folder / "task-result.json", task)
-        put(
-            folder / "dsh-run-status.json",
-            {
-                "termination_reason": reason,
-                "timed_out": reason == "timeout",
-                "patch": "exported" if residual else "no_changes",
-            },
-        )
+        status = {
+            "termination_reason": reason,
+            "timed_out": reason == "timeout",
+            "patch": "exported" if residual else "no_changes",
+        }
         (folder / "model.patch").write_bytes(residual)
         names = ["task-result.json", "dsh-run-status.json", "model.patch"]
+        if validation_events is not None:
+            task["session_id"] = "run"
+            task["topology"] = {
+                "session_id": "run",
+                "agent_ids": ["lead-id"],
+                "agent_roles": {"lead-id": "lead"},
+            }
+            status["exit_code"] = 1
+            status["failure"] = {
+                "reason": reason,
+                "session_id": "lead-id",
+                "message": self.validation_message,
+            }
+            (folder / "dsh.stdout.log").write_text(
+                "\n".join(map(json.dumps, validation_events)), encoding="utf-8"
+            )
+            names.append("dsh.stdout.log")
+        put(folder / "task-result.json", task)
+        put(folder / "dsh-run-status.json", status)
         if posthoc is not None:
             report = b'{"verifier": "independent"}'
             (folder / "posthoc-report.json").write_bytes(report)
@@ -441,6 +462,93 @@ class LoopTest(unittest.TestCase):
             loop.verify(row)
         with self.assertRaises(SystemExit):
             self.record("fixed")
+
+    validation_message = (
+        "Repeated invalid tool call read: invalid arguments: missing path"
+    )
+
+    def validation_events(self, *, result_count=8):
+        events = [{"type": "session", "sessionId": "lead-id"}]
+        error = "Error: invalid arguments: missing path"
+        for i in range(result_count):
+            invalid = i in (1, 3, 5, 7)
+            events.append({"type": "tool_call", "callId": str(i), "tool": "read"})
+            events.append(
+                {
+                    "type": "tool_result",
+                    "callId": str(i),
+                    "status": "error" if invalid else "completed",
+                    "result": error if invalid else "ok",
+                }
+            )
+        events.append(
+            {
+                "type": "status",
+                "phase": "turn_end",
+                "reason": {
+                    "kind": "error",
+                    "error": {"message": self.validation_message},
+                },
+            }
+        )
+        return events
+
+    def test_validation_stop_keeps_strict_loss_and_separate_diagnostic(self):
+        folder = self.no_submission(
+            "validation_error_loop",
+            validation_events=self.validation_events(),
+            residual=b"fix",
+            posthoc={},
+        )
+        base = self.record("fixed")
+        row = loop.Ledger(self.workspace).measure(base)
+        case = row["cases"]["task"]
+        self.assertFalse(case["correct"])
+        self.assertTrue(case["posthoc_grade"]["correct"])
+        _, _, terminal = requests_and_terminal(row, "task")
+        self.assertEqual(terminal["termination"], "validation_error_loop")
+        candidate = self.record("draft", "--based-on", base)
+        comparison = self.cli("compare", "--baseline", base, "--candidate", candidate)
+        self.assertEqual(comparison["wins"], ["task"])
+        counts = comparison["delivery"]["baseline"]
+        self.assertEqual(counts["agent_stops"], 1)
+        self.assertEqual(counts["budget_stops"], 0)
+        self.assertEqual(counts["posthoc_passes"], 1)
+        (folder / "dsh.stdout.log").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            loop.verify(row)
+
+    def test_validation_stop_requires_pinned_matching_session_and_repeated_errors(self):
+        self.no_submission("validation_error_loop")
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+        for index, change in (
+            (0, {"sessionId": "other"}),
+            (3, {"tool": "other"}),
+            (4, {"callId": "unknown"}),
+            (4, {"result": "Error: unrelated"}),
+            (-1, {"reason": {"kind": "stop"}}),
+        ):
+            with self.subTest(change=change):
+                events = self.validation_events()
+                events[index].update(change)
+                self.no_submission("validation_error_loop", validation_events=events)
+                with self.assertRaises(SystemExit):
+                    self.record("fixed")
+
+    def test_validation_stop_without_patch_requires_the_bridge_window(self):
+        # Two extra successes push the first error outside the final window.
+        self.no_submission(
+            "validation_error_loop",
+            validation_events=self.validation_events(result_count=10),
+        )
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+        self.no_submission(
+            "validation_error_loop", validation_events=self.validation_events()
+        )
+        row = loop.Ledger(self.workspace).measure(self.record("fixed"))
+        self.assertEqual(row["cases"]["task"]["grade_status"], "not_run_no_submission")
 
     def test_residual_patch_can_be_recorded_without_a_verdict(self):
         self.no_submission(residual=b"unfinished")
