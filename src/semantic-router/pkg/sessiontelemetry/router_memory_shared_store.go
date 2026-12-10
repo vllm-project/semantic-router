@@ -31,7 +31,7 @@ type RedisRouterSessionStoreConfig struct {
 }
 
 type redisRouterSessionStore struct {
-	client    *redis.Client
+	client    redis.UniversalClient
 	timeout   time.Duration
 	ttl       time.Duration
 	keyPrefix string
@@ -93,6 +93,28 @@ func NewRedisRouterSessionStateStore(
 		ttl:       config.TTL,
 		keyPrefix: prefix,
 	}, nil
+}
+
+// NewRedisRouterSessionStateStoreWithClient creates the state store on a
+// client the caller built, such as one of global.stores.redis, which may
+// follow a Sentinel primary. config's connection fields are not used; the
+// store owns client and closes it.
+func NewRedisRouterSessionStateStoreWithClient(
+	client redis.UniversalClient,
+	config RedisRouterSessionStoreConfig,
+) (RouterSessionStateStore, error) {
+	if client == nil {
+		return nil, fmt.Errorf("redis router session store client is required")
+	}
+	timeout := config.Timeout
+	if timeout <= 0 {
+		timeout = 50 * time.Millisecond
+	}
+	prefix := config.KeyPrefix
+	if prefix == "" {
+		prefix = "vsr:router-session:v1:"
+	}
+	return &redisRouterSessionStore{client: client, timeout: timeout, ttl: config.TTL, keyPrefix: prefix}, nil
 }
 
 // NewRouterSessionStateStoreSlot creates an unpublished, generation-owned

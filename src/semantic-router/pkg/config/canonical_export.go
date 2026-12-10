@@ -154,6 +154,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			VectorStore:   cloneVectorStoreConfig(cfg.VectorStore),
 			ToolSessions:  cloneToolSessionStoreConfig(cfg.ToolSessions),
 			GuardVerdicts: cloneGuardVerdictStoreConfig(cfg.GuardVerdicts),
+			Redis:         cloneRedisConnectionConfig(cfg.SharedRedis),
 		},
 		Integrations: CanonicalIntegrationGlobal{
 			KVTransfer: cfg.KVTransfer,

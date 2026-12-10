@@ -314,6 +314,7 @@ func validateAndNormalizeRawConfig(raw map[string]interface{}) error {
 		rejectDeprecatedUserConfigFields,
 		checkRawClientAuth,
 		checkRawGuardVerdictEnvNames,
+		checkRawSharedRedisEnvNames,
 		rejectRemovedTaxonomyLegacyFields,
 		rejectRemovedDecisionToolFields,
 		rejectRemovedRouterLearningFields,

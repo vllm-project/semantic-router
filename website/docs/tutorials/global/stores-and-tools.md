@@ -314,6 +314,57 @@ combined with identity-bound runtime document embeddings. Use `memory`,
 is a separate capability.
 :::
 
+### Shared Redis connection
+
+`global.stores.redis` is the connection the Router's Redis-backed stores share
+when they name no address of their own: the
+[learning state store](../learning/overview.md) (`state_store.backend: redis`)
+and the Response API store (`response_api.store_backend: redis`). Several
+Routers that share it hold the same sessions, so any replica serves any
+session.
+
+```yaml
+global:
+  stores:
+    redis:
+      sentinel:
+        master_name: primary
+        addresses: [valkey-sentinel-0:26379, valkey-sentinel-1:26379, valkey-sentinel-2:26379]
+      username: router
+      password_env: VALKEY_PASSWORD
+      # tls: {ca_file: /etc/ssl/valkey/ca.pem}
+  router:
+    learning:
+      state_store:
+        backend: redis
+        timeout_ms: 500
+        redis: {key_prefix: "stg:router-session:v1:"}
+  services:
+    response_api:
+      enabled: true
+      store_backend: redis
+      redis: {key_prefix: "stg:resp"}
+```
+
+- **One server or Sentinels.** `address` names one server. `sentinel` names the
+  Sentinels that monitor a primary, and the clients follow the primary they
+  announce after a failover.
+- **Secrets stay out of the config.** `password_env` and
+  `sentinel.password_env` name environment variables that hold the passwords.
+  A named variable that is unset stops the store from starting, instead of
+  connecting without a password.
+- **Prefixes keep stores apart.** Each store keeps its own `key_prefix`, so
+  environments that share one Redis keep their keys apart.
+- **A store's own address wins.** A store that names an address, a cluster or
+  a config file keeps using it, so existing configs don't change.
+- **Failover.** During a failover a store's commands fail until the clients
+  reach the new primary, typically a few seconds after the Sentinels' down
+  timeout. The learning state store fails open to the Router's own memory:
+  give it a `timeout_ms` of a few hundred milliseconds so its retries ride
+  over the switch.
+- **Guard verdicts** keep their own connection (`guard_verdicts.redis`), a
+  Router-private store with its own credentials.
+
 ### Tools
 
 Tool catalogs belong to decisions, not to `global`: the `select.tools_db_path`

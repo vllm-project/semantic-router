@@ -3019,6 +3019,20 @@ global:
         database: 0
         tls: false
 
+    # The connection Redis-backed stores share when they name no address of
+    # their own (the learning state store and the Response API store). One
+    # server (address) or Sentinels that monitor a primary; passwords come
+    # from the named environment variables.
+    redis:
+      sentinel:
+        master_name: primary
+        addresses: [redis-sentinel-0:26379, redis-sentinel-1:26379, redis-sentinel-2:26379]
+        # password_env: VLLM_SR_SENTINEL_PASSWORD
+      username: router
+      password_env: VLLM_SR_REDIS_PASSWORD
+      database: 0
+      # tls: {ca_file: /etc/ssl/redis/ca.pem}
+
     # Session-scoped sticky tool-set selection's shared store (issue #3347).
     # Constructed only when at least one decision's tools.select.sticky is
     # enabled; see website/docs/tutorials/plugin/tools.md. backend:
