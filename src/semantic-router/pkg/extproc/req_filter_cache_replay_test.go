@@ -118,3 +118,55 @@ func TestHandleCaching_ReplayUsesSelectedBackendProvenance(t *testing.T) {
 		}
 	}
 }
+
+func TestCachedChatKeepsAlternativeFinishReason(t *testing.T) {
+	stored := []byte(`{
+		"id":"cached","object":"chat.completion","created":1,"model":"backend",
+		"choices":[
+			{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"length"},
+			{"index":1,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}
+		],
+		"usage":{"prompt_tokens":5,"completion_tokens":9,"total_tokens":14}
+	}`)
+	decision := config.Decision{
+		Name:      "cached-route",
+		ModelRefs: []config.ModelRef{{Model: "backend"}},
+		Plugins: []config.DecisionPlugin{{
+			Type: config.DecisionPluginResponseCache,
+			Configuration: config.MustStructuredPayload(map[string]any{
+				"enabled": true, "mode": "exact", "scope": "global",
+			}),
+		}},
+	}
+	router := &OpenAIRouter{
+		Cache: &replayIdentityCache{mockStreamingCache: mockStreamingCache{exactResponse: stored}},
+		Config: &config.RouterConfig{
+			SemanticCache:      config.SemanticCache{InUse: true},
+			IntelligentRouting: config.IntelligentRouting{Decisions: []config.Decision{decision}},
+		},
+	}
+	request := testNeutralRequest("backend", "hello")
+	request.CandidateCount = llmprotocol.Int64(2)
+	ctx := &RequestContext{
+		RequestID: "cached-request", TraceContext: t.Context(),
+		SourceFormat: llmprotocol.OpenAIChatV1, SemanticRequest: request,
+		VSRSelectedDecision: &decision,
+	}
+
+	replayed, hit := router.handleCaching(ctx, decision.Name, "backend")
+	require.True(t, hit)
+	require.NotNil(t, replayed.GetImmediateResponse())
+
+	var got struct {
+		Choices []struct {
+			Index        int    `json:"index"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	require.NoError(t, json.Unmarshal(replayed.GetImmediateResponse().GetBody(), &got))
+	require.Len(t, got.Choices, 2)
+	require.Equal(t, 0, got.Choices[0].Index)
+	require.Equal(t, "length", got.Choices[0].FinishReason)
+	require.Equal(t, 1, got.Choices[1].Index)
+	require.Equal(t, "stop", got.Choices[1].FinishReason)
+}

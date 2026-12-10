@@ -53616,8 +53616,8 @@
     },
     "/v1/models": {
       "get": {
-        "summary": "OpenAI-compatible public model and Entrypoint listing",
-        "description": "OpenAI-compatible public model and Entrypoint listing",
+        "summary": "List OpenAI-compatible models visible to the caller",
+        "description": "List OpenAI-compatible models visible to the caller",
         "operationId": "get_v1_models",
         "tags": [
           "inventory"
@@ -53630,7 +53630,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Model listing, with an empty data array if no model is visible",
             "content": {
               "application/json": {
                 "schema": {
@@ -53717,6 +53717,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "The listing is specific to the caller.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-Id": {
                 "description": "Correlation identifier for this management request.",
                 "schema": {
