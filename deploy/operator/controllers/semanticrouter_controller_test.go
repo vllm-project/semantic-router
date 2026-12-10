@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -25,11 +26,18 @@ import (
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
@@ -67,7 +75,7 @@ func TestGenerateConfigYAMLIncludesBackendTargetAndLoRACatalog(t *testing.T) {
 							Port: 8000,
 						},
 					},
-					Weight: 100,
+					Weight: ptr.To(100),
 				},
 			},
 		},
@@ -405,8 +413,10 @@ func TestUpdateStatus(t *testing.T) {
 			Namespace: "default",
 		},
 		Status: appsv1.DeploymentStatus{
-			Replicas:      2,
-			ReadyReplicas: 2,
+			Replicas:          2,
+			ReadyReplicas:     2,
+			UpdatedReplicas:   2,
+			AvailableReplicas: 2,
 		},
 	}
 
@@ -434,6 +444,529 @@ func TestUpdateStatus(t *testing.T) {
 
 	if updatedSR2.Status.ReadyReplicas != 2 {
 		t.Errorf("expected 2 ready replicas, got %d", updatedSR2.Status.ReadyReplicas)
+	}
+}
+
+func TestUpdateStatusClearsStaleProgressingOnZeroReady(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test",
+			Namespace: "default",
+		},
+		Spec: vllmv1alpha1.SemanticRouterSpec{},
+	}
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test",
+			Namespace: "default",
+		},
+		Status: appsv1.DeploymentStatus{
+			Replicas:          3,
+			ReadyReplicas:     1,
+			UpdatedReplicas:   3,
+			AvailableReplicas: 3,
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment).WithStatusSubresource(sr, deployment).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+	key := types.NamespacedName{Name: "test", Namespace: "default"}
+
+	getSR := func(t *testing.T) *vllmv1alpha1.SemanticRouter {
+		t.Helper()
+		got := &vllmv1alpha1.SemanticRouter{}
+		if err := cl.Get(context.Background(), key, got); err != nil {
+			t.Fatalf("get SemanticRouter: %v", err)
+		}
+		return got
+	}
+	patchDeploymentReady := func(t *testing.T, ready int32) {
+		t.Helper()
+		current := &appsv1.Deployment{}
+		if err := cl.Get(context.Background(), key, current); err != nil {
+			t.Fatalf("get Deployment: %v", err)
+		}
+		patched := current.DeepCopy()
+		patched.Status.ReadyReplicas = ready
+		if err := cl.Status().Patch(context.Background(), patched, client.MergeFrom(current)); err != nil {
+			t.Fatalf("patch Deployment readyReplicas=%d: %v", ready, err)
+		}
+	}
+	runUpdateStatus := func(t *testing.T) *vllmv1alpha1.SemanticRouter {
+		t.Helper()
+		current := getSR(t)
+		if err := r.updateStatus(context.Background(), current, current.DeepCopy()); err != nil {
+			t.Fatalf("updateStatus: %v", err)
+		}
+		return getSR(t)
+	}
+	conditionMessages := func(conditions []metav1.Condition) []string {
+		msgs := make([]string, 0, len(conditions))
+		for _, c := range conditions {
+			msgs = append(msgs, c.Type+":"+c.Message)
+		}
+		return msgs
+	}
+
+	// Seed: 1/3 ready leaves Progressing=True with the partial count.
+	partial := runUpdateStatus(t)
+	if partial.Status.Phase != "Progressing" {
+		t.Fatalf("1/3 seed: phase=%q, want Progressing", partial.Status.Phase)
+	}
+	progressing := meta.FindStatusCondition(partial.Status.Conditions, typeProgressingSemanticRouter)
+	if progressing == nil || progressing.Status != metav1.ConditionTrue {
+		t.Fatalf("1/3 seed: missing Progressing=True: %+v", partial.Status.Conditions)
+	}
+	if progressing.Message != "1/3 replicas ready" {
+		t.Fatalf("1/3 seed: Progressing message=%q, want %q", progressing.Message, "1/3 replicas ready")
+	}
+
+	t.Run("partial_to_zero_clears_stale_progressing", func(t *testing.T) {
+		patchDeploymentReady(t, 0)
+		got := runUpdateStatus(t)
+
+		if got.Status.ReadyReplicas != 0 {
+			t.Errorf("ReadyReplicas=%d, want 0", got.Status.ReadyReplicas)
+		}
+		if got.Status.Phase != "Pending" {
+			t.Errorf("Phase=%q, want Pending", got.Status.Phase)
+		}
+		available := meta.FindStatusCondition(got.Status.Conditions, typeAvailableSemanticRouter)
+		if available == nil || available.Status != metav1.ConditionFalse || available.Message != "No replicas are ready" {
+			t.Errorf("Available condition: %+v", available)
+		}
+		if meta.FindStatusCondition(got.Status.Conditions, typeProgressingSemanticRouter) != nil {
+			t.Errorf("Progressing should be removed at 0 ready, got conditions %v", conditionMessages(got.Status.Conditions))
+		}
+		for _, msg := range conditionMessages(got.Status.Conditions) {
+			if strings.Contains(msg, "1/3 replicas ready") {
+				t.Errorf("stale partial-ready count survived in condition %q", msg)
+			}
+		}
+	})
+
+	t.Run("partial_to_all_ready_clears_progressing", func(t *testing.T) {
+		// Re-seed 1/3 so this case does not depend on the zero-ready branch.
+		patchDeploymentReady(t, 1)
+		if seed := runUpdateStatus(t); meta.FindStatusCondition(seed.Status.Conditions, typeProgressingSemanticRouter) == nil {
+			t.Fatal("re-seed 1/3 did not restore Progressing")
+		}
+
+		patchDeploymentReady(t, 3)
+		got := runUpdateStatus(t)
+
+		if got.Status.ReadyReplicas != 3 {
+			t.Errorf("ReadyReplicas=%d, want 3", got.Status.ReadyReplicas)
+		}
+		if got.Status.Phase != "Running" {
+			t.Errorf("Phase=%q, want Running", got.Status.Phase)
+		}
+		available := meta.FindStatusCondition(got.Status.Conditions, typeAvailableSemanticRouter)
+		if available == nil || available.Status != metav1.ConditionTrue || available.Reason != "AllReplicasReady" {
+			t.Errorf("Available condition: %+v", available)
+		}
+		if meta.FindStatusCondition(got.Status.Conditions, typeProgressingSemanticRouter) != nil {
+			t.Errorf("Progressing should be removed when all replicas are ready, got %v", conditionMessages(got.Status.Conditions))
+		}
+	})
+
+	t.Run("zero_to_partial_sets_progressing", func(t *testing.T) {
+		patchDeploymentReady(t, 0)
+		if seed := runUpdateStatus(t); seed.Status.Phase != "Pending" {
+			t.Fatalf("zero seed: phase=%q, want Pending", seed.Status.Phase)
+		}
+
+		patchDeploymentReady(t, 1)
+		got := runUpdateStatus(t)
+
+		if got.Status.Phase != "Progressing" {
+			t.Errorf("Phase=%q, want Progressing", got.Status.Phase)
+		}
+		progressing := meta.FindStatusCondition(got.Status.Conditions, typeProgressingSemanticRouter)
+		if progressing == nil || progressing.Status != metav1.ConditionTrue {
+			t.Fatalf("expected Progressing=True after 0->1/3, got %v", conditionMessages(got.Status.Conditions))
+		}
+		if progressing.Message != "1/3 replicas ready" {
+			t.Errorf("Progressing message=%q, want %q", progressing.Message, "1/3 replicas ready")
+		}
+	})
+}
+
+func TestUpdateStatusClearsStaleProgressingOnDeploymentNotFound(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+	key := types.NamespacedName{Name: "test", Namespace: "default"}
+
+	assertNoProgressing := func(t *testing.T, got *vllmv1alpha1.SemanticRouter) {
+		t.Helper()
+		if got.Status.Phase != "Pending" {
+			t.Errorf("Phase=%q, want Pending", got.Status.Phase)
+		}
+		available := meta.FindStatusCondition(got.Status.Conditions, typeAvailableSemanticRouter)
+		if available == nil || available.Status != metav1.ConditionFalse || available.Reason != "DeploymentNotFound" {
+			t.Errorf("Available condition: %+v", available)
+		}
+		if p := meta.FindStatusCondition(got.Status.Conditions, typeProgressingSemanticRouter); p != nil {
+			t.Errorf("Progressing should be removed when the Deployment is missing, got %+v", p)
+		}
+	}
+
+	t.Run("initial_reconciling_cleared", func(t *testing.T) {
+		sr := &vllmv1alpha1.SemanticRouter{
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+		}
+		meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+			Type:    typeProgressingSemanticRouter,
+			Status:  metav1.ConditionTrue,
+			Reason:  "Reconciling",
+			Message: "Starting reconciliation",
+		})
+		cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr).WithStatusSubresource(sr).Build()
+		r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+		current := &vllmv1alpha1.SemanticRouter{}
+		if err := cl.Get(context.Background(), key, current); err != nil {
+			t.Fatalf("get SemanticRouter: %v", err)
+		}
+		if err := r.updateStatus(context.Background(), current, current.DeepCopy()); err != nil {
+			t.Fatalf("updateStatus: %v", err)
+		}
+		got := &vllmv1alpha1.SemanticRouter{}
+		if err := cl.Get(context.Background(), key, got); err != nil {
+			t.Fatalf("get SemanticRouter: %v", err)
+		}
+		assertNoProgressing(t, got)
+	})
+
+	t.Run("deleted_mid_rollout_clears_partial_count", func(t *testing.T) {
+		sr := &vllmv1alpha1.SemanticRouter{
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+		}
+		deployment := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+			Status:     appsv1.DeploymentStatus{Replicas: 3, ReadyReplicas: 1},
+		}
+		cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment).WithStatusSubresource(sr, deployment).Build()
+		r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+		run := func(t *testing.T) *vllmv1alpha1.SemanticRouter {
+			t.Helper()
+			current := &vllmv1alpha1.SemanticRouter{}
+			if err := cl.Get(context.Background(), key, current); err != nil {
+				t.Fatalf("get SemanticRouter: %v", err)
+			}
+			if err := r.updateStatus(context.Background(), current, current.DeepCopy()); err != nil {
+				t.Fatalf("updateStatus: %v", err)
+			}
+			got := &vllmv1alpha1.SemanticRouter{}
+			if err := cl.Get(context.Background(), key, got); err != nil {
+				t.Fatalf("get SemanticRouter: %v", err)
+			}
+			return got
+		}
+
+		seed := run(t)
+		if p := meta.FindStatusCondition(seed.Status.Conditions, typeProgressingSemanticRouter); p == nil || p.Message != "1/3 replicas ready" {
+			t.Fatalf("1/3 seed: Progressing=%+v", p)
+		}
+		if err := cl.Delete(context.Background(), deployment); err != nil {
+			t.Fatalf("delete Deployment: %v", err)
+		}
+		got := run(t)
+		assertNoProgressing(t, got)
+		for _, c := range got.Status.Conditions {
+			if strings.Contains(c.Message, "1/3 replicas ready") {
+				t.Errorf("stale partial-ready count survived in condition %s: %q", c.Type, c.Message)
+			}
+		}
+	})
+}
+
+func TestUpdateStatusAvailableFollowsMinimumReadyReplicas(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+	key := types.NamespacedName{Name: "test", Namespace: "default"}
+
+	type step struct {
+		replicas, ready int32
+		status          metav1.ConditionStatus
+		reason          string
+		// rollout marks a step where every existing Pod is ready but fewer
+		// than spec.replicas exist, so the rollout check reports Progressing.
+		rollout bool
+	}
+	rollingUpdate := func(maxUnavailable intstr.IntOrString) appsv1.DeploymentStrategy {
+		return appsv1.DeploymentStrategy{
+			Type:          appsv1.RollingUpdateDeploymentStrategyType,
+			RollingUpdate: &appsv1.RollingUpdateDeployment{MaxUnavailable: &maxUnavailable},
+		}
+	}
+	rollingUpdateWithSurge := func(maxUnavailable, maxSurge intstr.IntOrString) appsv1.DeploymentStrategy {
+		return appsv1.DeploymentStrategy{
+			Type: appsv1.RollingUpdateDeploymentStrategyType,
+			RollingUpdate: &appsv1.RollingUpdateDeployment{
+				MaxUnavailable: &maxUnavailable,
+				MaxSurge:       &maxSurge,
+			},
+		}
+	}
+	tests := []struct {
+		name     string
+		desired  int32
+		strategy appsv1.DeploymentStrategy
+		steps    []step
+	}{
+		{
+			// Default strategy, 3 replicas: maxUnavailable 25% rounds down to 0.
+			name:    "capacity_drop_clears_all_replicas_ready",
+			desired: 3,
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 1, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+			},
+		},
+		{
+			// Every remaining Pod is ready, but only one of the three desired
+			// still exists. status.replicas equals readyReplicas here, so this
+			// must not take the "all Pods ready" shortcut.
+			name:    "lost_pods_all_remaining_ready",
+			desired: 3,
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 1, ready: 1, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable", rollout: true},
+				{replicas: 2, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable", rollout: true},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+			},
+		},
+		{
+			// The same loss stays Available while it is within maxUnavailable:
+			// 25% of 4 allows one Pod to be gone.
+			name:    "lost_pods_within_max_unavailable_keeps_available",
+			desired: 4,
+			steps: []step{
+				{replicas: 4, ready: 4, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "MinimumReplicasAvailable", rollout: true},
+				{replicas: 2, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable", rollout: true},
+			},
+		},
+		{
+			// maxSurge adds a fourth pod while the desired three stay ready.
+			name:    "surge_rollout_keeps_available",
+			desired: 3,
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 4, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 4, ready: 4, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+			},
+		},
+		{
+			// Default 25% of 4 allows one unavailable replica during a rollout.
+			name:    "rollout_within_max_unavailable_keeps_available",
+			desired: 4,
+			steps: []step{
+				{replicas: 4, ready: 4, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 5, ready: 3, status: metav1.ConditionTrue, reason: "MinimumReplicasAvailable"},
+				{replicas: 5, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+			},
+		},
+		{
+			name:     "explicit_max_unavailable_zero",
+			desired:  4,
+			strategy: rollingUpdate(intstr.FromInt32(0)),
+			steps: []step{
+				{replicas: 4, ready: 4, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 4, ready: 3, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+			},
+		},
+		{
+			// maxSurge 0 and maxUnavailable 25%: 25% of 3 rounds down to 0,
+			// so ResolveFenceposts sets maxUnavailable to 1 and 2/3 stays Available.
+			name:     "max_surge_zero_applies_fencepost",
+			desired:  3,
+			strategy: rollingUpdateWithSurge(intstr.FromString("25%"), intstr.FromInt32(0)),
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 2, status: metav1.ConditionTrue, reason: "MinimumReplicasAvailable"},
+				{replicas: 3, ready: 1, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+			},
+		},
+		{
+			name:     "recreate_has_no_unavailable_budget",
+			desired:  3,
+			strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+			},
+		},
+		{
+			// A stale "No replicas are ready" must not outlive recovery to the floor.
+			name:    "zero_to_minimum_sets_available",
+			desired: 4,
+			steps: []step{
+				{replicas: 4, ready: 0, status: metav1.ConditionFalse, reason: "Pending"},
+				{replicas: 4, ready: 3, status: metav1.ConditionTrue, reason: "MinimumReplicasAvailable"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			desired := tt.desired
+			sr := &vllmv1alpha1.SemanticRouter{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"}}
+			deployment := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Spec:       appsv1.DeploymentSpec{Replicas: &desired, Strategy: tt.strategy},
+			}
+			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment).WithStatusSubresource(sr, deployment).Build()
+			r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+			for i, st := range tt.steps {
+				current := &appsv1.Deployment{}
+				if err := cl.Get(context.Background(), key, current); err != nil {
+					t.Fatalf("step %d: get Deployment: %v", i, err)
+				}
+				patched := current.DeepCopy()
+				patched.Status.Replicas = st.replicas
+				patched.Status.ReadyReplicas = st.ready
+				// Report a settled rollout, so that Progressing below comes
+				// from the replica counts and not from missing fixture fields.
+				patched.Status.UpdatedReplicas = st.replicas
+				patched.Status.AvailableReplicas = st.ready
+				if err := cl.Status().Patch(context.Background(), patched, client.MergeFrom(current)); err != nil {
+					t.Fatalf("step %d: patch Deployment status: %v", i, err)
+				}
+
+				got := &vllmv1alpha1.SemanticRouter{}
+				if err := cl.Get(context.Background(), key, got); err != nil {
+					t.Fatalf("step %d: get SemanticRouter: %v", i, err)
+				}
+				if err := r.updateStatus(context.Background(), got, got.DeepCopy()); err != nil {
+					t.Fatalf("step %d: updateStatus: %v", i, err)
+				}
+				if err := cl.Get(context.Background(), key, got); err != nil {
+					t.Fatalf("step %d: get SemanticRouter: %v", i, err)
+				}
+
+				available := meta.FindStatusCondition(got.Status.Conditions, typeAvailableSemanticRouter)
+				if available == nil || available.Status != st.status || available.Reason != st.reason {
+					t.Fatalf("step %d (%d/%d ready, desired %d): Available=%+v, want %s/%s",
+						i, st.ready, st.replicas, desired, available, st.status, st.reason)
+				}
+				if st.ready < desired && available.Message == "All replicas are ready" {
+					t.Errorf("step %d: Available still claims all replicas ready at %d/%d", i, st.ready, desired)
+				}
+				if got.Status.ReadyReplicas != st.ready || got.Status.Replicas != st.replicas {
+					t.Errorf("step %d: status replicas=%d ready=%d, want %d/%d",
+						i, got.Status.Replicas, got.Status.ReadyReplicas, st.replicas, st.ready)
+				}
+				// Partial readiness keeps reporting Progressing with the pod count,
+				// and so does a Deployment that has fewer Pods than it asks for.
+				progressing := meta.FindStatusCondition(got.Status.Conditions, typeProgressingSemanticRouter)
+				if st.rollout {
+					if got.Status.Phase != "Progressing" || progressing == nil || progressing.Status != metav1.ConditionTrue {
+						t.Errorf("step %d: phase=%q Progressing=%+v, want Progressing=True", i, got.Status.Phase, progressing)
+					}
+				} else if st.ready > 0 && st.ready < st.replicas {
+					if got.Status.Phase != "Progressing" || progressing == nil || progressing.Status != metav1.ConditionTrue {
+						t.Errorf("step %d: phase=%q Progressing=%+v, want Progressing=True", i, got.Status.Phase, progressing)
+					}
+				} else if progressing != nil {
+					t.Errorf("step %d: unexpected Progressing condition %+v", i, progressing)
+				}
+			}
+		})
+	}
+}
+
+func TestDeploymentMaxUnavailableFenceposts(t *testing.T) {
+	desired := int32(3)
+	desiredFour := int32(4)
+	maxSurgeZero := intstr.FromInt32(0)
+	maxUnavailableZero := intstr.FromInt32(0)
+	maxUnavailable25 := intstr.FromString("25%")
+
+	tests := []struct {
+		name       string
+		desired    int32
+		deployment *appsv1.Deployment
+		want       int
+	}{
+		{
+			name:       "zero_replicas",
+			desired:    0,
+			deployment: &appsv1.Deployment{},
+			want:       0,
+		},
+		{
+			name:    "nil_strategy_defaults_keep_surge",
+			desired: 3,
+			deployment: &appsv1.Deployment{
+				Spec: appsv1.DeploymentSpec{Replicas: &desired},
+			},
+			// 25% of 3: unavailable rounds down to 0, surge rounds up to 1.
+			want: 0,
+		},
+		{
+			name:    "max_surge_zero_and_unavailable_25_percent",
+			desired: 3,
+			deployment: &appsv1.Deployment{
+				Spec: appsv1.DeploymentSpec{
+					Replicas: &desired,
+					Strategy: appsv1.DeploymentStrategy{
+						Type: appsv1.RollingUpdateDeploymentStrategyType,
+						RollingUpdate: &appsv1.RollingUpdateDeployment{
+							MaxSurge:       &maxSurgeZero,
+							MaxUnavailable: &maxUnavailable25,
+						},
+					},
+				},
+			},
+			want: 1,
+		},
+		{
+			name:    "recreate",
+			desired: 3,
+			deployment: &appsv1.Deployment{
+				Spec: appsv1.DeploymentSpec{
+					Replicas: &desired,
+					Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
+				},
+			},
+			want: 0,
+		},
+		{
+			name:    "explicit_unavailable_zero_with_default_surge",
+			desired: 4,
+			deployment: &appsv1.Deployment{
+				Spec: appsv1.DeploymentSpec{
+					Replicas: &desiredFour,
+					Strategy: appsv1.DeploymentStrategy{
+						Type: appsv1.RollingUpdateDeploymentStrategyType,
+						RollingUpdate: &appsv1.RollingUpdateDeployment{
+							MaxUnavailable: &maxUnavailableZero,
+						},
+					},
+				},
+			},
+			want: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := deploymentMaxUnavailable(tt.deployment, tt.desired); got != tt.want {
+				t.Fatalf("deploymentMaxUnavailable() = %d, want %d", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -510,37 +1043,128 @@ func TestFinalizeSemanticRouter(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test",
 			Namespace: "default",
+			UID:       "router-uid",
 		},
 		Spec: vllmv1alpha1.SemanticRouterSpec{
 			Persistence: vllmv1alpha1.PersistenceSpec{
-				Enabled: func() *bool { b := true; return &b }(),
+				Enabled: ptr.To(true),
 			},
 		},
 	}
+	owner := metav1.NewControllerRef(sr, vllmv1alpha1.GroupVersion.WithKind("SemanticRouter"))
+	previousOwner := *owner
+	previousOwner.UID = "previous-router-uid"
 
-	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-models",
-			Namespace: "default",
+	for _, tc := range []struct {
+		name          string
+		owner         *metav1.OwnerReference
+		existingClaim string
+		wantDeleted   bool
+	}{
+		{name: "controlled", owner: owner, wantDeleted: true},
+		{name: "unmanaged"},
+		{name: "controlled by a previous Router with the same name", owner: &previousOwner},
+		{name: "explicit existing claim", owner: owner, existingClaim: "test-models"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := sr.DeepCopy()
+			router.Spec.Persistence.ExistingClaim = tc.existingClaim
+			pvc := &corev1.PersistentVolumeClaim{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-models", Namespace: router.Namespace, UID: "pvc-uid"},
+			}
+			if tc.owner != nil {
+				pvc.OwnerReferences = []metav1.OwnerReference{*tc.owner}
+			}
+			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(router, pvc).Build()
+			r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+			if err := r.finalizeSemanticRouter(t.Context(), router); err != nil {
+				t.Fatalf("finalizeSemanticRouter() failed: %v", err)
+			}
+			got := &corev1.PersistentVolumeClaim{}
+			err := cl.Get(t.Context(), client.ObjectKeyFromObject(pvc), got)
+			if tc.wantDeleted {
+				if !apierrors.IsNotFound(err) {
+					t.Fatalf("expected PVC to be deleted, got %v", err)
+				}
+				return
+			}
+			if err != nil || got.UID != pvc.UID {
+				t.Fatalf("expected original PVC %q to be kept, got UID %q, err=%v", pvc.UID, got.UID, err)
+			}
+		})
+	}
+}
+
+func TestFinalizeSemanticRouterPreservesPVCOnStaleRead(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: "router-uid"},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Persistence: vllmv1alpha1.PersistenceSpec{Enabled: ptr.To(true)},
 		},
 	}
-
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, pvc).Build()
-	r := &SemanticRouterReconciler{
-		Client: cl,
-		Scheme: s,
+	stale := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-models", Namespace: sr.Namespace, UID: "claim-uid", ResourceVersion: "1"},
+	}
+	if err := controllerutil.SetControllerReference(sr, stale, s); err != nil {
+		t.Fatal(err)
 	}
 
-	err := r.finalizeSemanticRouter(context.Background(), sr)
-	if err != nil {
-		t.Fatalf("finalizeSemanticRouter() failed: %v", err)
-	}
-
-	// Verify PVC was deleted
-	foundPVC := &corev1.PersistentVolumeClaim{}
-	err = cl.Get(context.Background(), types.NamespacedName{Name: "test-models", Namespace: "default"}, foundPVC)
-	if err == nil {
-		t.Error("expected PVC to be deleted, but it still exists")
+	for _, tc := range []struct {
+		name string
+		uid  types.UID
+	}{
+		{name: "replaced", uid: "replacement-uid"},
+		{name: "ownership changed", uid: stale.UID},
+		{name: "already deleted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := stale.DeepCopy()
+			current.UID, current.ResourceVersion = tc.uid, "2"
+			current.OwnerReferences = nil
+			builder := fake.NewClientBuilder().WithScheme(s)
+			if tc.uid != "" {
+				builder.WithObjects(current)
+			}
+			api := builder.Build()
+			cached := interceptor.NewClient(api, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if claim, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+						stale.DeepCopyInto(claim)
+						return nil
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+				Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					// The fake client enforces only the resource-version precondition.
+					p := (&client.DeleteOptions{}).ApplyOptions(opts).Preconditions
+					if p == nil || p.UID == nil || *p.UID != stale.UID || p.ResourceVersion == nil || *p.ResourceVersion != stale.ResourceVersion {
+						t.Errorf("delete must use the cached UID and resource version as preconditions, got %+v", p)
+					}
+					return c.Delete(ctx, obj, opts...)
+				},
+			})
+			r := &SemanticRouterReconciler{Client: cached, Scheme: s}
+			err := r.finalizeSemanticRouter(t.Context(), sr)
+			if tc.uid == "" {
+				if err != nil {
+					t.Fatalf("expected idempotent cleanup after deletion, got %v", err)
+				}
+				return
+			}
+			if !apierrors.IsConflict(err) {
+				t.Fatalf("finalizeSemanticRouter() error = %v, want a Conflict", err)
+			}
+			got := &corev1.PersistentVolumeClaim{}
+			if err := api.Get(t.Context(), client.ObjectKeyFromObject(current), got); err != nil {
+				t.Fatalf("expected current PVC to be kept, got %v", err)
+			}
+			if got.UID != current.UID || got.ResourceVersion != current.ResourceVersion {
+				t.Fatalf("PVC identity = %s @ %s, want %s @ %s", got.UID, got.ResourceVersion, current.UID, current.ResourceVersion)
+			}
+		})
 	}
 }
 
@@ -957,6 +1581,166 @@ func TestReconcileHPA(t *testing.T) {
 
 	if hpa.Spec.MaxReplicas != 10 {
 		t.Errorf("expected maxReplicas 10, got %d", hpa.Spec.MaxReplicas)
+	}
+}
+
+func TestReconcileHPADisabledOnlyDeletesOwnedHPA(t *testing.T) {
+	tests := []struct {
+		name        string
+		owned       bool
+		wantDeleted bool
+	}{
+		{name: "foreign HPA with the same name is left alone", owned: false, wantDeleted: false},
+		{name: "HPA controlled by the SemanticRouter is deleted", owned: true, wantDeleted: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := runtime.NewScheme()
+			_ = scheme.AddToScheme(s)
+			_ = vllmv1alpha1.AddToScheme(s)
+
+			sr := &vllmv1alpha1.SemanticRouter{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test",
+					Namespace: "default",
+					UID:       types.UID("sr-uid"),
+				},
+				Spec: vllmv1alpha1.SemanticRouterSpec{
+					Autoscaling: vllmv1alpha1.AutoscalingSpec{
+						Enabled: ptr.To(false),
+					},
+				},
+			}
+
+			existing := &autoscalingv2.HorizontalPodAutoscaler{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      sr.Name,
+					Namespace: sr.Namespace,
+				},
+				Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
+					ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{
+						APIVersion: "apps/v1",
+						Kind:       "Deployment",
+						Name:       "other-app",
+					},
+					MaxReplicas: 3,
+				},
+			}
+			if tt.owned {
+				if err := controllerutil.SetControllerReference(sr, existing, s); err != nil {
+					t.Fatalf("SetControllerReference() failed: %v", err)
+				}
+			}
+
+			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, existing).Build()
+			r := &SemanticRouterReconciler{
+				Client: cl,
+				Scheme: s,
+			}
+
+			if err := r.reconcileHPA(context.Background(), sr); err != nil {
+				t.Fatalf("reconcileHPA() failed: %v", err)
+			}
+
+			got := &autoscalingv2.HorizontalPodAutoscaler{}
+			err := cl.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got)
+			if tt.wantDeleted {
+				if !apierrors.IsNotFound(err) {
+					t.Fatalf("expected owned HPA to be deleted, got err=%v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expected foreign HPA to be kept, got err=%v", err)
+			}
+			if got.Spec.ScaleTargetRef.Name != "other-app" {
+				t.Errorf("foreign HPA was modified: scaleTargetRef.name=%q", got.Spec.ScaleTargetRef.Name)
+			}
+		})
+	}
+}
+
+// staleHPAClient returns a fixed (stale) copy of the HPA on Get, the way an
+// informer cache can lag behind the API server.
+type staleHPAClient struct {
+	client.Client
+	stale *autoscalingv2.HorizontalPodAutoscaler
+}
+
+func (c *staleHPAClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if hpa, ok := obj.(*autoscalingv2.HorizontalPodAutoscaler); ok {
+		c.stale.DeepCopyInto(hpa)
+		return nil
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+func TestReconcileHPADisabledStaleReadKeepsReplacementHPA(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test",
+			Namespace: "default",
+			UID:       types.UID("sr-uid"),
+		},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Autoscaling: vllmv1alpha1.AutoscalingSpec{
+				Enabled: ptr.To(false),
+			},
+		},
+	}
+
+	// The cluster now holds a foreign HPA that replaced ours under the same name.
+	replacement := &autoscalingv2.HorizontalPodAutoscaler{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      sr.Name,
+			Namespace: sr.Namespace,
+			UID:       types.UID("foreign-hpa-uid"),
+		},
+		Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
+			ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{
+				APIVersion: "apps/v1",
+				Kind:       "Deployment",
+				Name:       "other-app",
+			},
+			MaxReplicas: 3,
+		},
+	}
+	fakeClient := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, replacement).Build()
+
+	// The cache still returns the old HPA that the SemanticRouter controlled.
+	stale := &autoscalingv2.HorizontalPodAutoscaler{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            sr.Name,
+			Namespace:       sr.Namespace,
+			UID:             types.UID("old-owned-hpa-uid"),
+			ResourceVersion: "1",
+		},
+	}
+	if err := controllerutil.SetControllerReference(sr, stale, s); err != nil {
+		t.Fatalf("SetControllerReference() failed: %v", err)
+	}
+
+	r := &SemanticRouterReconciler{
+		Client: &staleHPAClient{Client: fakeClient, stale: stale},
+		Scheme: s,
+	}
+
+	err := r.reconcileHPA(context.Background(), sr)
+	if !apierrors.IsConflict(err) {
+		t.Fatalf("reconcileHPA() error = %v, want a Conflict so the reconcile is retried", err)
+	}
+
+	got := &autoscalingv2.HorizontalPodAutoscaler{}
+	if err := fakeClient.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
+		t.Fatalf("expected the replacement HPA to be kept, got err=%v", err)
+	}
+	if got.UID != replacement.UID {
+		t.Errorf("HPA UID = %q, want the replacement %q", got.UID, replacement.UID)
 	}
 }
 

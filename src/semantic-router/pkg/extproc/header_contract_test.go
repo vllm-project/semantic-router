@@ -124,7 +124,7 @@ var responseHeaderPaths = []struct {
 		return immediateHeaders(httputil.CreateCacheHitResponseWithBody([]byte(`{}`), "application/json"), ctx)
 	}},
 	{name: "fast response", debug: true, routing: true, write: func(_ *testing.T, _ *OpenAIRouter, ctx *RequestContext) []*core.HeaderValueOption {
-		return immediateHeaders(httputil.CreateFastResponseWithBody([]byte(`{}`), "application/json"), ctx)
+		return immediateHeaders(httputil.CreateFastResponseWithBody([]byte(`{}`), "application/json", headers.ResponsePathFastResponse), ctx)
 	}},
 	{name: "looper", debug: true, routing: true, write: func(_ *testing.T, _ *OpenAIRouter, ctx *RequestContext) []*core.HeaderValueOption {
 		ctx.LooperTrace = newLooperTrace(looperResponseWithLatencyAndUsage())
@@ -302,6 +302,38 @@ func TestClientSentRouterHeadersAreDropped(t *testing.T) {
 		}
 		if !slices.Contains(removed, name) {
 			t.Errorf("the client's %s reaches the provider", name)
+		}
+	}
+}
+
+// The headers a configuration reads the caller's identity from are identity
+// headers too: no provider receives them, on either continue path, as the
+// standalone gateway's upstream layer removes them.
+func TestProviderBoundRequestsCarryNoConfiguredIdentityHeader(t *testing.T) {
+	for _, skip := range []bool{false, true} {
+		router, _ := routingTestRouterForFormat(llmprotocol.OpenAIChatV1)
+		router.Config.SkipProcessing.Enabled = skip
+		router.Config.Authz.Identity = config.IdentityConfig{UserIDHeader: "X-JWT-Sub", UserGroupsHeader: "x-jwt-groups"}
+		sent := map[string]string{"x-jwt-sub": "alice", "x-jwt-groups": "admins"}
+		if skip {
+			sent[headers.VSRSkipProcessing] = "true"
+		}
+		ctx := &RequestContext{Headers: map[string]string{}}
+		response, err := router.handleRequestHeaders(headerContractRequest(sent), ctx)
+		if err != nil {
+			t.Fatalf("handleRequestHeaders() error = %v", err)
+		}
+		if ctx.SkipProcessing != skip {
+			t.Fatalf("SkipProcessing = %t, want %t", ctx.SkipProcessing, skip)
+		}
+		removed := response.GetRequestHeaders().GetResponse().GetHeaderMutation().GetRemoveHeaders()
+		for _, name := range []string{"x-jwt-sub", "x-jwt-groups"} {
+			if !slices.Contains(removed, name) {
+				t.Errorf("skip=%t: %s reaches the provider (removed %v)", skip, name, removed)
+			}
+		}
+		if headerValueCI(ctx, "x-jwt-sub") != "alice" {
+			t.Errorf("skip=%t: the Router no longer reads the identity it was given", skip)
 		}
 	}
 }

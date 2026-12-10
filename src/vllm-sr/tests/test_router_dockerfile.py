@@ -4,6 +4,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from cli.execution_platform import ROCM_IMAGE_GPU_ARCHS
+
 try:
     import tomllib
 except ImportError:  #  Python 3.10: tomllib was added in 3.11
@@ -18,8 +20,13 @@ STAGES = (
     "router-build",
     "python-base",
     "torch-cpu",
+    "torch-rocm-wheel",
     "torch-rocm-base",
+    "causal-wheel-cache",
     "causal-conv1d-rocm",
+    "causal-wheel-output",
+    "causal-wheel-export-source",
+    "causal-wheel-artifact",
     "rocm-torch-release",
     "rocm-lib-slim",
     "torch-rocm",
@@ -55,17 +62,25 @@ def stages() -> dict[str, tuple[str, str]]:
 def test_every_router_image_comes_from_one_stage_graph() -> None:
     graph = stages()
 
-    # vllm-sr is the only image stage, and the default target of every build.
+    # Keep vllm-sr last so it is the default runtime image target.
     assert tuple(graph) == STAGES
     assert graph["runtime"][0] == "torch-${ACCELERATOR}"
-    for stage in ("torch-cpu", "torch-rocm-base", "torch-cuda"):
+    for stage in ("torch-cpu", "torch-rocm-wheel", "torch-rocm-base", "torch-cuda"):
         assert graph[stage][0] == "python-base", stage
     assert graph["causal-conv1d-rocm"][0] == "torch-rocm-base"
+    assert graph["causal-wheel-output"][0] == "causal-conv1d-rocm"
+    assert graph["causal-wheel-export-source"][0] == "python-base"
     assert graph["rocm-torch-release"][0] == "${IMAGE_REGISTRY}${ROCM_TORCH_IMAGE}"
     assert graph["rocm-lib-slim"][0] == "rocm-torch-release"
     assert graph["torch-rocm"][0] == "python-base"
     assert graph["vllm-sr"][0] == "runtime"
     assert "ARG ACCELERATOR=cpu" in router_dockerfile()
+
+
+def test_causal_conv1d_compiles_its_gpu_targets_in_parallel() -> None:
+    # Compiled one after another, one source's four GPU targets took 515 of
+    # the stage's 571 seconds on four cores.
+    assert "-parallel-jobs=$(nproc)" in stages()["causal-conv1d-rocm"][1]
 
 
 def test_router_images_carry_no_native_model_bindings() -> None:
@@ -107,13 +122,22 @@ def test_runtime_takes_pytorch_from_the_accelerator_wheels() -> None:
     graph = stages()
 
     assert "https://download.pytorch.org/whl/cpu" in graph["torch-cpu"][1]
-    assert "https://download.pytorch.org/whl/rocm7.2" in graph["torch-rocm-base"][1]
+    assert (
+        "ARG TORCH_ROCM_INDEX=https://download.pytorch.org/whl/rocm7.2"
+        in router_dockerfile()
+    )
+    rocm_wheel = graph["torch-rocm-wheel"][1]
+    assert "pip download" in rocm_wheel
+    assert '--index-url "$TORCH_ROCM_INDEX"' in rocm_wheel
+    wheel_mount = "from=torch-rocm-wheel,source=/wheels"
+    for consumer in ("torch-rocm-base", "torch-rocm"):
+        assert wheel_mount in graph[consumer][1], consumer
     assert "https://download.pytorch.org/whl/cu" in graph["torch-cuda"][1]
     assert "fla-core" not in graph["torch-cpu"][1]
+    assert 'test "$TARGETARCH" = amd64' in graph["torch-rocm-base"][1]
+    assert 'test "$TARGETARCH" = amd64' not in graph["torch-cuda"][1]
     for stage in ("torch-rocm-base", "torch-cuda"):
-        body = graph[stage][1]
-        assert 'test "$TARGETARCH" = amd64' in body, stage
-        assert "fla-core==" in body, stage
+        assert "fla-core==" in graph[stage][1], stage
 
 
 def test_rocm_image_builds_causal_conv1d_with_the_released_rocm_sdk() -> None:
@@ -131,10 +155,13 @@ def test_rocm_image_builds_causal_conv1d_with_the_released_rocm_sdk() -> None:
     assert "CAUSAL_CONV1D_FORCE_BUILD=TRUE" in build
     assert "--no-build-isolation" in build
     rocm = graph["torch-rocm"][1]
-    assert "from=causal-conv1d-rocm,source=/wheels" in rocm
+    assert "from=causal-wheel-output,source=/wheels" in rocm
     assert "pip install --no-deps /tmp/wheels/causal_conv1d-" in rocm
+    wheel_stages = ("from=causal-conv1d-rocm", "from=causal-wheel-output")
     mounts = [
-        name for name, (_, body) in graph.items() if "from=causal-conv1d-rocm" in body
+        name
+        for name, (_, body) in graph.items()
+        if any(stage in body for stage in wheel_stages)
     ]
     assert mounts == ["torch-rocm"]
 
@@ -264,9 +291,14 @@ def test_entrypoint_dispatches_flags_and_config_paths(tmp_path: Path) -> None:
 
 
 def test_base_images_are_fully_qualified_for_podman() -> None:
+    graph = stages()
+    assert {name for name, (base, _) in graph.items() if base == "scratch"} == {
+        "causal-wheel-cache",
+        "causal-wheel-artifact",
+    }
     local = set(STAGES)
-    for base, _ in stages().values():
-        if base in local or base == "torch-${ACCELERATOR}":
+    for base, _ in graph.values():
+        if base in local or base in ("scratch", "torch-${ACCELERATOR}"):
             continue
         assert base.startswith("${IMAGE_REGISTRY}"), base
 
@@ -314,6 +346,8 @@ def test_rocm_image_keeps_the_gemm_kernels_of_every_gpu_it_serves() -> None:
     conv = re.search(r"^ARG CAUSAL_CONV1D_ARCHS=(\S+)$", dockerfile, re.M)
     assert archs and conv
     assert set(archs.group(1).split(",")) == set(conv.group(1).split(","))
+    # --platform auto picks this image only for a GPU it serves.
+    assert set(ROCM_IMAGE_GPU_ARCHS) == set(archs.group(1).split(","))
     for kept in ("lib/rocblas/library", "lib/hipblaslt/library", "share/miopen/db"):
         assert kept in slim
     assert "find lib -xtype l -delete" in slim

@@ -1516,6 +1516,7 @@ spec:
                                       Type specifies the signal or projection type a leaf references: a type
                                       the router accepts in decision rules.
                                     enum:
+                                    - agent
                                     - authz
                                     - complexity
                                     - context
@@ -3054,10 +3055,12 @@ spec:
                           routing at end-of-stream.
                         type: boolean
                       max_bytes:
+                        default: 10485760
                         description: |-
                           MaxBytes caps the accumulated body size. A larger body is rejected and the
                           ExtProc stream ends; the downstream response follows the gateway's ExtProc
-                          failure policy. Zero disables the limit.
+                          failure policy. The Router refuses an enabled streamed body without a
+                          ceiling, so an omitted value takes the default.
                         format: int64
                         minimum: 0
                         type: integer
@@ -3413,7 +3416,11 @@ spec:
                     type: object
                 type: object
               persistence:
-                description: Persistence configuration
+                default: {}
+                description: |-
+                  Persistence configuration. When omitted it defaults to an empty object,
+                  so enabled, storageClassName, accessMode and size still take their
+                  defaults.
                 properties:
                   accessMode:
                     default: ReadWriteOnce
@@ -3436,8 +3443,9 @@ spec:
                     description: Size is the storage size
                     type: string
                   storageClassName:
-                    default: standard
-                    description: StorageClassName is the storage class name
+                    description: |-
+                      StorageClassName is the storage class name. Leave it empty to use the
+                      cluster's default StorageClass.
                     type: string
                 type: object
               podAnnotations:
@@ -4033,7 +4041,10 @@ spec:
                     type: string
                 type: object
               serviceAccount:
-                description: ServiceAccount configuration
+                default: {}
+                description: |-
+                  ServiceAccount configuration. When omitted it defaults to an empty object,
+                  so create still takes its default.
                 properties:
                   annotations:
                     additionalProperties:
@@ -4045,7 +4056,11 @@ spec:
                     description: Create specifies whether to create a service account
                     type: boolean
                   name:
-                    description: Name of the service account to use
+                    description: |-
+                      Name of the service account the pods run as. When empty, the pods use the
+                      service account the operator creates, which is named after the
+                      SemanticRouter, or the namespace's default service account when create
+                      is false.
                     type: string
                 type: object
               startupProbe:

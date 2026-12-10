@@ -735,11 +735,11 @@ var _ = Describe("Edge Cases and Error Conditions", func() {
 
 			response, err := router.HandleRequestBody(bodyRequest, ctx)
 			Expect(err).NotTo(HaveOccurred())
-			// A model that is not configured is rejected with a clear 400 rather
+			// A model that is not configured is rejected with a clear 404 rather
 			// than being silently forwarded to a backend with no resolvable
 			// credential (which surfaced as a misleading upstream "401 No api key").
 			Expect(response.GetImmediateResponse()).NotTo(BeNil())
-			Expect(int(response.GetImmediateResponse().GetStatus().GetCode())).To(Equal(400))
+			Expect(int(response.GetImmediateResponse().GetStatus().GetCode())).To(Equal(404))
 		})
 
 		It("should handle requests with extremely long message chains", func() {
@@ -1798,7 +1798,7 @@ var _ = Describe("Metrics recording", func() {
 		Expect(afterCompletion).To(BeNumerically(">", beforeCompletion))
 	})
 
-	It("records TTFT on first streamed body chunk for SSE responses", func() {
+	It("records TTFT on first streamed content for SSE responses", func() {
 		ctx := &RequestContext{
 			RequestModel:        "model-stream",
 			ProcessingStartTime: time.Now().Add(-120 * time.Millisecond),
@@ -1824,9 +1824,9 @@ var _ = Describe("Metrics recording", func() {
 		Expect(ctx.IsStreamingResponse).To(BeTrue())
 		Expect(ctx.TTFTRecorded).To(BeFalse())
 
-		// Now simulate the first streamed body chunk
+		// Now simulate the first streamed body chunk that carries content
 		respBody := &ext_proc.ProcessingRequest_ResponseBody{
-			ResponseBody: &ext_proc.HttpBody{Body: []byte("data: chunk-1\n")},
+			ResponseBody: &ext_proc.HttpBody{Body: []byte("data: {\"id\":\"r1\",\"model\":\"model-stream\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hello\"}}]}\n\n")},
 		}
 
 		response2, err := router.handleResponseBody(respBody, ctx)
@@ -1983,11 +1983,35 @@ func (m *MockResponseStore) DeleteResponse(_ context.Context, id string) error {
 	return nil
 }
 
+func (m *MockResponseStore) DeleteResponseIf(ctx context.Context, id string, authorize func(responseapi.ResponseOrigin) error) error {
+	record, err := m.GetResponse(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := authorize(record.Origin); err != nil {
+		return err
+	}
+	return m.DeleteResponse(ctx, id)
+}
+
 func (m *MockResponseStore) GetConversationChain(_ context.Context, responseID string) ([]*responseapi.StoredResponse, error) {
 	if response, ok := m.responses[responseID]; ok {
 		return []*responseapi.StoredResponse{response}, nil
 	}
 	return nil, responsestore.ErrNotFound
+}
+
+func (m *MockResponseStore) ReadAuthorizedChain(ctx context.Context, id string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, error) {
+	records, err := m.GetConversationChain(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range records {
+		if err := authorize(record.Origin); err != nil {
+			return nil, err
+		}
+	}
+	return records, nil
 }
 
 func (m *MockResponseStore) ListResponsesByConversation(_ context.Context, _ string, _ responsestore.ListOptions) ([]*responseapi.StoredResponse, error) {

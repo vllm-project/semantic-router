@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -45,15 +47,16 @@ func (r *Runtime) RemoteEmbedding(ctx context.Context, spec config.ResolvedModel
 		}
 		cfg.APIKeyEnv = ""
 	}
-	connector, err := remoteConnector(cfg)
+	space, err := remoteVectorSpace(cfg)
 	if err != nil {
 		return nil, err
 	}
+	execution := remoteExecutionIdentity(cfg, space)
 	task, err := r.embeddingTask()
 	if err != nil {
 		return nil, err
 	}
-	identity := binding.ResourceIdentity{Artifact: cfg.BaseURL, Revision: cfg.Model, Provider: "http", Device: "external", Precision: "external", Execution: connector}
+	identity := binding.ResourceIdentity{Artifact: cfg.BaseURL, Revision: cfg.Model, Provider: "http", Device: "external", Precision: "external", Execution: execution}
 	budget, gate := resourceAdmission(spec)
 	resource, err := r.Pool.Acquire(ctx, identity, budget, gate, func(context.Context) (io.Closer, error) {
 		// A nil *OpenAICompatibleProvider in an io.Closer is not a nil
@@ -103,6 +106,7 @@ func (r *Runtime) RemoteEmbedding(ctx context.Context, spec config.ResolvedModel
 			}
 			texts[i] = input.Text
 		}
+		ctx = modelservice.WithMeterDeployment(ctx, spec.Binding.Deployment)
 		vectors, embedErr := value.(*embedding.OpenAICompatibleProvider).EmbedBatch(ctx, texts)
 		if embedErr != nil {
 			return nil, embedErr
@@ -118,13 +122,30 @@ func (r *Runtime) RemoteEmbedding(ctx context.Context, spec config.ResolvedModel
 		return nil, err
 	}
 	call.Ready()
-	return &RemoteEmbeddingProvider{call: call, recipe: string(spec.Recipe), model: cfg.Model, dimension: len(warm), space: connector, delegated: delegated}, nil
+	return &RemoteEmbeddingProvider{call: call, recipe: string(spec.Recipe), model: cfg.Model, dimension: len(warm), space: space, delegated: delegated}, nil
 }
 
-// remoteConnector fingerprints the connector's immutable settings. The API
-// key enters only as a digest; a caller-supplied HTTP client is shared only
-// with itself.
-func remoteConnector(cfg embedding.OpenAICompatibleConfig) (string, error) {
+// remoteExecutionIdentity scopes connector reuse to its effective request policy.
+func remoteExecutionIdentity(cfg embedding.OpenAICompatibleConfig, space string) string {
+	deployment := cfg.Deployment
+	if deployment == nil || cfg.HTTPClient != nil {
+		return space
+	}
+	limit := deployment.RequestLimitOr(embedding.DefaultOpenAIRequestBytes)
+	if len(deployment.ForwardRequestHeaders) == 0 && limit == embedding.DefaultOpenAIRequestBytes {
+		return space
+	}
+	forward := make([]string, len(deployment.ForwardRequestHeaders))
+	for i, name := range deployment.ForwardRequestHeaders {
+		forward[i] = strings.ToLower(name)
+	}
+	slices.Sort(forward)
+	return fmt.Sprintf("%s:%d:%q", space, limit, slices.Compact(forward))
+}
+
+// remoteVectorSpace preserves the existing fingerprint for comparable vectors.
+// The API key enters only as a digest and HTTPClient contributes its identity.
+func remoteVectorSpace(cfg embedding.OpenAICompatibleConfig) (string, error) {
 	auth := sha256.Sum256([]byte(cfg.APIKey))
 	var connection []byte
 	if cfg.Deployment != nil {

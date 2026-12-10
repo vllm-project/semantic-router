@@ -316,10 +316,7 @@ func TestPerformDecisionEvaluationSelectsRecipeByEntrypoint(t *testing.T) {
 func TestModelsListingIncludesEntrypointNames(t *testing.T) {
 	router := newEntrypointTestRouter(t)
 
-	response, err := router.handleModelsRequest("/v1/models", nil)
-	if err != nil {
-		t.Fatalf("handleModelsRequest failed: %v", err)
-	}
+	response := router.handleModelsRequest("/v1/models", &RequestContext{})
 	immediateResp := response.GetImmediateResponse()
 	if immediateResp == nil {
 		t.Fatal("expected an immediate response")
@@ -362,10 +359,7 @@ func TestModelsListingUsesExplicitRoutingMetadata(t *testing.T) {
 		},
 	}
 
-	response, err := router.handleModelsRequest("/v1/models", nil)
-	if err != nil {
-		t.Fatalf("handleModelsRequest failed: %v", err)
-	}
+	response := router.handleModelsRequest("/v1/models", &RequestContext{})
 	var modelList OpenAIModelList
 	if err := json.Unmarshal(response.GetImmediateResponse().Body, &modelList); err != nil {
 		t.Fatalf("failed to parse response body: %v", err)
@@ -621,5 +615,27 @@ func TestConcreteModelBypassesSemanticCache(t *testing.T) {
 
 	if router.semanticCacheEnabledForRequest(ctx) {
 		t.Fatal("a concrete backend request must not enter recipe cache state")
+	}
+}
+
+func TestModelsListingGivesCodexAnEmptyCatalogOfItsOwn(t *testing.T) {
+	router := newEntrypointTestRouter(t)
+
+	for path, wantCatalog := range map[string]bool{
+		"/v1/models?client_version=0.166.0": true,
+		"/v1/models":                        false,
+	} {
+		response := router.handleModelsRequest(path, &RequestContext{})
+		var listed map[string]json.RawMessage
+		if err := json.Unmarshal(response.GetImmediateResponse().Body, &listed); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		models, ok := listed["models"]
+		if ok != wantCatalog || (wantCatalog && string(models) != "[]") {
+			t.Fatalf("%s: models = %s (present %v), want an empty catalog only for Codex", path, models, ok)
+		}
+		if len(listed["data"]) < 3 {
+			t.Fatalf("%s: data = %s, want the OpenAI list either way", path, listed["data"])
+		}
 	}
 }

@@ -32,6 +32,13 @@ batches owns the model until they are done, so the caller and the worker
 never run one model at once. Once other jobs are queued the caller stops
 after its forward in flight and leaves its remaining batches to the worker,
 so arrivals still wait for one forward, not for the rest of the request.
+A caller that left (``run_now``'s ``left``) has its jobs cancelled before the
+next batch.
+
+A forward stops at its next layer (``EngineModel.stop_points``) once none of
+its jobs still wants it: each was cancelled (the client left) or is past its
+deadline. A job whose deadline passed before its last forward ended is
+answered ``DEADLINE``, never its late results.
 """
 
 from __future__ import annotations
@@ -39,6 +46,7 @@ from __future__ import annotations
 import contextlib
 import heapq
 import itertools
+import logging
 import threading
 import time
 from collections import deque
@@ -56,6 +64,8 @@ from .planner import cost
 
 __all__ = ["DEADLINE", "Forward", "Scheduler", "SchedulerLimits"]
 
+log = logging.getLogger(__name__)
+
 # Seconds per token assumed until a lane's first forward is measured, and the
 # weight of each later forward in the lane's running estimate.
 INITIAL_TOKEN_COST = 2e-5
@@ -66,6 +76,18 @@ BURST_WINDOWS = 3
 BURST_POLL_S = 0.00025
 # How long ``stop`` waits for the worker by default.
 STOP_SECONDS = 10.0
+
+# The jobs of the forward this thread runs for a scheduler, while it runs.
+_running = threading.local()
+
+
+class _Stopped(BaseException):
+    """A forward stopped at a layer because none of its jobs still wants it.
+
+    A BaseException, like ``asyncio.CancelledError``: code that catches
+    Exception around a forward (a graph capture's eager fallback, a family's
+    per-item errors) lets it through, and no ``device_fault`` sees it.
+    """
 
 
 @dataclass
@@ -126,6 +148,7 @@ class Scheduler:
         execute: Callable[[Callable[[], Any]], Any] | None = None,
         device_fault: Callable[[BaseException], bool] | None = None,
         planning: Callable[[float], bool] | None = None,
+        on_failure: Callable[[BaseException], None] | None = None,
     ):
         """``execute`` runs each batch where the device wants its work (the CPU's one thread).
 
@@ -134,6 +157,8 @@ class Scheduler:
         forward, which fails only the jobs of that batch. ``planning(opened)``
         says whether a request received before ``opened`` is still being
         planned: a batching window then waits for it (``_take``).
+        ``on_failure`` reports an unexpected worker exit before its outstanding
+        jobs are failed. Ordinary forward errors retain their per-batch handling.
         """
         self.model = model
         self.batcher = batcher
@@ -142,8 +167,10 @@ class Scheduler:
         self.execute = execute or (lambda work: work())
         self.device_fault = device_fault or (lambda error: False)
         self.planning = planning or (lambda opened: False)
+        self.on_failure = on_failure or (lambda error: None)
         self._queue: deque[_Pending] = deque()
         # Admitted jobs not yet answered, queued or planned, and their tokens.
+        self._futures: set[Future[Results[Any]]] = set()
         self._pending_jobs = 0
         self._pending_tokens = 0
         self._lock = threading.Condition()
@@ -158,6 +185,9 @@ class Scheduler:
         self._thread = threading.Thread(
             target=self._loop, name="vllm-srun-worker", daemon=True
         )
+        engine_model = getattr(model, "engine_model", None)
+        for layer in engine_model.stop_points() if engine_model is not None else ():
+            layer.register_forward_pre_hook(_stop_unwanted)
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -219,7 +249,12 @@ class Scheduler:
         tokens = sum(entry.tokens for entry in pending)
         with self._lock:
             if self._stopped:
-                raise RuntimeServiceError("not_ready", "the runtime is shutting down")
+                reason = (
+                    "the model worker failed"
+                    if self._failure is not None
+                    else "the runtime is shutting down"
+                )
+                raise RuntimeServiceError("not_ready", reason)
             if self._pending_jobs and (
                 self._pending_jobs + len(pending) > self.limits.max_queue
                 or self._pending_tokens + tokens > self.limits.max_queued_tokens
@@ -238,13 +273,16 @@ class Scheduler:
         *,
         deadlines: list[float | None],
         timing: RunTiming | None = None,
+        left: threading.Event | None = None,
     ) -> list[Future[Results[Any]]] | None:
         """Run a group on the calling thread if the scheduler is idle, else None.
 
         Never call it from the event loop: batches run before it returns. When
         other jobs arrive meanwhile, the worker runs the group's remaining
         batches in order with theirs and answers the futures. Models whose
-        batches go to a device thread always answer None.
+        batches go to a device thread always answer None. Once ``left`` is set
+        (the caller stopped waiting) the group's jobs are cancelled, so their
+        remaining batches never run.
         """
         if self.model.device_thread:
             return None
@@ -258,6 +296,9 @@ class Scheduler:
                 self._admit(pending)
             self._plan(pending)
             while self._ready:
+                if left is not None and left.is_set():
+                    for future in futures:
+                        future.cancel()
                 self._run(heapq.heappop(self._ready))
                 with self._lock:
                     if self._queue:
@@ -308,6 +349,7 @@ class Scheduler:
     def _admit(self, pending: list[_Pending]) -> None:
         """Count jobs as pending until they are answered (the caller holds the lock)."""
         for entry in pending:
+            self._futures.add(entry.future)
             self._pending_jobs += 1
             self._pending_tokens += entry.tokens
             entry.future.add_done_callback(partial(self._settle, entry))
@@ -315,6 +357,7 @@ class Scheduler:
     def _settle(self, entry: _Pending, future: Future[Results[Any]]) -> None:
         """Release an answered job's admission; a cancelled one also leaves the queue."""
         with self._lock:
+            self._futures.discard(future)
             self._pending_jobs -= 1
             self._pending_tokens -= entry.tokens
             if future.cancelled():
@@ -330,16 +373,37 @@ class Scheduler:
 
     def _loop(self) -> None:
         while True:
-            taken = self._take(wait=not self._ready)
-            if taken is None:
-                self._abandon()
-                return
             try:
+                taken = self._take(wait=not self._ready)
+                if taken is None:
+                    self._abandon()
+                    return
                 self._plan(self._unstarted() + taken if taken else taken)
                 if self._ready:
                     self._run(heapq.heappop(self._ready))
+            except BaseException as exc:
+                self._fail_worker(exc)
+                return
             finally:
                 self._release()
+
+    def _fail_worker(self, error: BaseException) -> None:
+        """Close admission and settle all jobs, including work between queue and ready."""
+        with self._lock:
+            self._failure = error
+            self._stopped = True
+            futures = tuple(self._futures)
+            self._queue.clear()
+            self._ready.clear()
+            self._lock.notify_all()
+        log.exception("Model scheduler worker failed")
+        try:
+            self.on_failure(error)
+        except BaseException:
+            log.exception("Reporting model scheduler failure failed")
+        finally:
+            for future in futures:
+                _fail(future, error)
 
     def _unstarted(self) -> list[_Pending]:
         """Take back the planned batches whose jobs have not started, to plan them with new arrivals.
@@ -522,7 +586,7 @@ class Scheduler:
                 work = partial(self.model.run, items)
             self._forward = Forward(started, len(items), tokens, len(members))
             try:
-                values = self.execute(work)
+                values = self.execute(partial(_watched, work, members))
             finally:
                 self._forward = None
             # Validate the whole forward before publishing any job's results.
@@ -530,6 +594,13 @@ class Scheduler:
                 raise RuntimeError(
                     f"model result count mismatch: expected {len(items)}, got {len(values)}"
                 )
+        except _Stopped:
+            # Every job was cancelled or is past its deadline: not a fault, and no forward to measure.
+            _timed(members, sequence, started, time.monotonic())
+            for pending in members:
+                if not pending.future.done():
+                    self._expire(pending)
+            return
         except Exception as exc:
             _timed(members, sequence, started, time.monotonic())
             if self.device_fault(exc):
@@ -563,7 +634,10 @@ class Scheduler:
                 cursor += 1
             pending.remaining -= len(indices)
             if pending.remaining == 0:
-                _resolve(pending.future, pending.results)
+                if _wanted([pending], ended):
+                    _resolve(pending.future, pending.results)
+                elif not pending.future.done():
+                    self._expire(pending)
 
     def _expire(self, pending: _Pending) -> None:
         _resolve(pending.future, DEADLINE)
@@ -581,6 +655,49 @@ class Scheduler:
         error = RuntimeServiceError("not_ready", "the runtime is shutting down")
         for pending in itertools.chain(queued, planned):
             _fail(pending.future, error)
+
+
+def _wanted(members: list[_Pending], now: float) -> bool:
+    """Whether a job of ``members`` is neither answered (a cancelled one too) nor past its deadline at ``now``."""
+    return any(
+        not pending.future.done()
+        and (pending.job.deadline is None or now <= pending.job.deadline)
+        for pending in members
+    )
+
+
+def _watched(work: Callable[[], Any], members: list[_Pending]) -> Any:
+    """``work`` with its jobs known to the stop points on the thread it runs on."""
+    outer = getattr(_running, "members", None)
+    _running.members = members
+    try:
+        return work()
+    finally:
+        _running.members = outer
+
+
+def _stop_unwanted(module: Any, args: Any) -> None:
+    """Stop the thread's forward before this layer once none of its jobs wants it, unless capturing a device graph."""
+    members = getattr(_running, "members", None)
+    if (
+        members is not None
+        and not _wanted(members, time.monotonic())
+        and not _capturing()
+    ):
+        raise _Stopped
+
+
+def _capturing() -> bool:
+    """Whether this thread is capturing a CUDA / NPU graph, which a stop would break."""
+    import torch
+
+    apis: tuple[Any, ...] = (torch.cuda, getattr(torch, "npu", None))
+    return any(
+        hasattr(api, "is_current_stream_capturing")
+        and api.is_available()
+        and api.is_current_stream_capturing()
+        for api in apis
+    )
 
 
 def _timed(

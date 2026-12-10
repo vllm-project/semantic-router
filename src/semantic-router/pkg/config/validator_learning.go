@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/http/httpguts"
@@ -16,7 +17,9 @@ func validateGlobalRouterLearningConfig(cfg *RouterConfig) error {
 	if err := validateRouterLearningAdaptationConfig(cfg.RouterLearning.Adaptation); err != nil {
 		return err
 	}
-	if err := validateRouterLearningProtectionConfig(cfg.RouterLearning.Protection, cfg.Headers.SessionIDHeaderNames()); err != nil {
+	if err := validateRouterLearningProtectionConfig(
+		cfg.RouterLearning.Protection, cfg.Headers.SessionIDHeaderNames(), cfg.Authz.Identity.HeaderNames(),
+	); err != nil {
 		return err
 	}
 	return validateRouterLearningStateStoreConfig(cfg.RouterLearning.StateStore)
@@ -89,7 +92,7 @@ func validateRouterLearningAdaptationConfig(cfg RouterLearningAdaptationConfig) 
 	return nil
 }
 
-func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, sessionHeaders []string) error {
+func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, sessionHeaders, authzIdentityHeaders []string) error {
 	if err := validateProtectionScope(
 		"global.router.learning.protection.scope",
 		cfg.Scope,
@@ -106,7 +109,7 @@ func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, 
 	if cfg.Identity.Headers.Agent != nil && strings.TrimSpace(*cfg.Identity.Headers.Agent) == "" {
 		return fmt.Errorf("global.router.learning.protection.identity.headers.agent cannot be empty")
 	}
-	if err := validateProtectionRelease(cfg, sessionHeaders); err != nil {
+	if err := validateProtectionRelease(cfg, sessionHeaders, authzIdentityHeaders); err != nil {
 		return err
 	}
 
@@ -143,7 +146,21 @@ func validateProtectionTuning(prefix string, tuning RouterLearningProtectionTuni
 	}); err != nil {
 		return err
 	}
+	if err := validateCacheEconomicsTuning(prefix+".cache_economics", tuning.CacheEconomics); err != nil {
+		return err
+	}
 	return validateProgressGateTuning(prefix+".progress_gate", tuning.ProgressGate)
+}
+
+func validateCacheEconomicsTuning(prefix string, tuning *CacheEconomicsTuning) error {
+	cfg := tuning.EffectiveConfig()
+	if cfg.CacheTTLSeconds < 1 || cfg.CacheTTLSeconds > 86400 {
+		return fmt.Errorf("%s.cache_ttl_seconds must be between 1 and 86400", prefix)
+	}
+	if cfg.DefaultRemainingTurns < 1 {
+		return fmt.Errorf("%s.default_remaining_turns must be at least 1", prefix)
+	}
+	return nil
 }
 
 // validateProgressGateTuning checks the switch-gate knobs, including the two
@@ -328,9 +345,11 @@ func isLookupTableConfigConfigured(cfg LookupTableConfig) bool {
 }
 
 // validateProtectionRelease checks the release header against the headers
-// protection reads identity from; sessionHeaders carry the session id when
-// identity.headers.session names none.
-func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeaders []string) error {
+// protection reads identity from, and against authzIdentityHeaders, the
+// headers global.services.authz.identity reads the caller from;
+// sessionHeaders carry the session id when identity.headers.session names
+// none.
+func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeaders, authzIdentityHeaders []string) error {
 	const field = "global.router.learning.protection.release"
 	release := cfg.Release
 	if release.Header != nil {
@@ -347,14 +366,20 @@ func validateProtectionRelease(cfg RouterLearningProtectionConfig, sessionHeader
 		return fmt.Errorf("%s.header %q is reserved; use an x- header the router can remove before the backend", field, header)
 	}
 	for _, identity := range []string{"session", "conversation", "agent"} {
-		names := []string{cfg.HeaderName(identity)}
-		if identity == "session" && names[0] == "" {
-			names = sessionHeaders
+		names := cfg.IdentityHeaderNames(identity)
+		if identity == "session" && cfg.HeaderName(identity) == "" {
+			names = append(slices.Clone(sessionHeaders), names...)
 		}
 		for _, name := range names {
 			if strings.EqualFold(header, name) {
 				return fmt.Errorf("%s.header %q must differ from identity header %s", field, header, identity)
 			}
+		}
+	}
+	// The authenticator sets these on every authenticated request.
+	for _, name := range authzIdentityHeaders {
+		if strings.EqualFold(header, name) {
+			return fmt.Errorf("%s.header %q must differ from authz identity header %q (global.services.authz.identity)", field, header, name)
 		}
 	}
 	if release.MinUserTurnsBetween != nil && *release.MinUserTurnsBetween < 0 {
