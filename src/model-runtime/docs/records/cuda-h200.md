@@ -38,5 +38,7 @@ RunPod image, not the published CUDA image.
 | Fused slots + FLA pins | [`cuda-fused-kernels.md`](cuda-fused-kernels.md) | slots stay off exact; D1/D2/Vela2 `cuda:sm_90` FLA pins recorded; D3 CUDA pins not merged |
 | Decision 1.0 performance | [`cuda-decision1-performance.md`](cuda-decision1-performance.md) | all end-to-end `call` intervals Level or Better |
 | Decision 2.0 vs released | [`cuda-decision2-performance.md`](cuda-decision2-performance.md) | all six models Better, including Vega |
+| Decision 2.0 on the vllm engine, answers | [`cuda-decision2-vllm-parity.md`](cuda-decision2-vllm-parity.md) | 5/5 reruns identical; 1 to 5 of 400 choices change against native |
+| Decision 2.0 on the vllm engine, speed | [`cuda-decision2-vllm-performance.md`](cuda-decision2-vllm-performance.md) | 1.1 to 2.9 times native's throughput at 16 and 64 clients; native faster alone and with shared context |
 | Vela 2.0 performance | [`cuda-vela2-performance.md`](cuda-vela2-performance.md) | H200 follow-up 0.8B@512 and 4B@2048 pass; H200 0.3B@32 p50 **known regression**; Tesla T4 five-round 0.3B@32 p50 Level on that card; earlier 4×4 kept separate |
 | Vela 1.0 vs CPU legacy | [`cuda-vela1-performance.md`](cuda-vela1-performance.md) | 11/11 Better on A100 |
