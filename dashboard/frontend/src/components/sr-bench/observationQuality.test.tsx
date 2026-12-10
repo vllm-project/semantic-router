@@ -1,11 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
-import RunDetails from './RunDetails'
+import { describe, expect, it } from 'vitest'
+import RunResults from './RunResults'
 import { DEFAULT_LIMITS, hasScoredOutcomes } from './model'
 import type { Report, Run, TargetMetrics } from './types'
-import { useRunEvidence } from './useRunEvidence'
-
-vi.mock('./useRunEvidence', () => ({ useRunEvidence: vi.fn() }))
 
 const observation: TargetMetrics = {
   id: 'subject',
@@ -62,33 +59,8 @@ function renderMetrics(metrics: TargetMetrics, status: Run['status'] = 'complete
     limitations: [],
     provenance: {},
   }
-  const page = { total: 0, nextCursor: null, loading: false, error: '' }
-  vi.mocked(useRunEvidence).mockReturnValue({
-    run,
-    report,
-    reportRead: { loading: false, error: '' },
-    readAt: null,
-    results: [],
-    events: [],
-    calls: [],
-    resultsPage: page,
-    eventsPage: page,
-    callsPage: page,
-    loadMoreResults: async () => {},
-    loadMoreEvents: async () => {},
-    loadMoreCalls: async () => {},
-    error: '',
-  })
   return renderToStaticMarkup(
-    <RunDetails
-      id={run.id}
-      actorID="viewer"
-      canRun={false}
-      onSectionChange={() => {}}
-      onChanged={() => {}}
-      onRecovered={() => {}}
-      onCandidate={() => {}}
-    />,
+    <RunResults run={run} report={report} reportRead={{ loading: false, error: '' }} visible />,
   )
 }
 
@@ -112,7 +84,9 @@ describe('observation-only quality presentation', () => {
       'failed',
     )
     expect(html).toContain('>Not applicable<')
-    expect(html).toContain('>failed<')
+    expect(html).not.toContain('>Incomplete<')
+    expect(html).not.toContain('>Pending<')
+    expect(html).toContain('<td>1</td>')
   })
 
   it('keeps incomplete and pending quality states for ordinary ungraded runs', () => {
