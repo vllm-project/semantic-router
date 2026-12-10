@@ -289,7 +289,15 @@ class TimingTest(unittest.TestCase):
 
         self.assertEqual(sent["approval_requested_at"], timing.iso(T0 + 0.2))
         self.assertEqual(sent["started_at"], timing.iso(T0 + 10.25))
-        self.assertEqual(sent["ended_at"], timing.iso(T0 + 11.8))
+        self.assertEqual(sent["ended_at"], timing.iso(T0 + 11.75))
+
+    def test_a_delayed_post_tool_use_does_not_lengthen_the_run(self):
+        # a hook that arrives two seconds after the transcript says the command ended
+        path = self.executed("exec-1", completed=T0 + 11.75, ran=1.5)
+        sent = self.approved("exec-1", path, ended=T0 + 13.75)
+
+        self.assertEqual(sent["started_at"], timing.iso(T0 + 10.25))
+        self.assertEqual(sent["ended_at"], timing.iso(T0 + 11.75))
 
     def test_an_approved_call_without_its_command_item_sends_the_wait_and_run_together(
         self,
