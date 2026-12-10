@@ -29,7 +29,11 @@ from recipe_lab.rsi.d3.policy import (
 )
 from recipe_lab.rsi.evolve.candidates import build_candidate
 from recipe_lab.rsi.evolve.objective import make_objective, summarize
-from recipe_lab.rsi.evolve.space_proposers import SpaceEvolveProposer, build_context
+from recipe_lab.rsi.evolve.space_proposers import (
+    SpaceBOProposer,
+    SpaceEvolveProposer,
+    build_context,
+)
 from recipe_lab.rsi.models import (
     Candidate,
     Finding,
@@ -99,6 +103,10 @@ class D3ItemProposer:
         self.rounds: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------ utils
+    def _reserve(self) -> int:
+        """Evaluations kept back for BO and evolution after d3's own steps."""
+        return self.budget // 2 if self.refine and self.budget >= 32 else 0
+
     def _now(self) -> int:
         """Evaluations spent so far (the backend counts them when it can)."""
         c = getattr(self.backend, "count", None)
@@ -408,7 +416,7 @@ class D3ItemProposer:
                     if k in r:
                         ans[(d, k)] = self._parse(r[k])
 
-        if not ans:
+        if not ans and not self.refine:
             return []
 
         # ---- compose: confident answers applied, the rest left to A/B
@@ -443,7 +451,7 @@ class D3ItemProposer:
         cur, cur_s = P_conf, self._count_score(doc_of(P_conf), objective, seen)
         ab_log: list[tuple[str, str, bool, float]] = []
         for (d, kind) in sorted(unsure, key=lambda k: KINDS.index(k[1])):
-            if self._now() - start_evals >= self.budget:
+            if self._now() - start_evals >= self.budget - self._reserve():
                 break
             a = ans[(d, kind)]
             if isinstance(a["top"], bool):
@@ -511,19 +519,39 @@ class D3ItemProposer:
             uniq.append((s, label, P))
         out = uniq[: self.top_k]
         remaining = self.budget - (self._now() - start_evals)
-        if self.refine and uniq and remaining >= 8:
-            best_s, _, bestP = uniq[0]
-            seed_v = dataclasses.replace(version, document=doc_of(bestP))
-            ev = SpaceEvolveProposer(
+        if self.refine and remaining >= 8:
+            # d3 chose the structure; BO then tunes numeric knobs and evolution
+            # explores the rest, both from d3's best config (or the parent when
+            # d3 found nothing better), on the budget d3 left over.
+            cur_doc = doc_of(uniq[0][2]) if uniq else version.document
+            cur_s = uniq[0][0] if uniq else base
+
+            def seeded() -> Version:
+                return dataclasses.replace(version, document=cur_doc)
+
+            bo = SpaceBOProposer(
                 self.backend, self.space, self.evidence,
                 domain_labels=self.domain_labels,
                 rng=random.Random(self.rng.random()),
-                pop_size=8, offspring=8, generations=64, top_k=2,
-                max_evaluations=remaining,
+                n_init=2, n_iter=3, max_params=max(1, remaining // 10),
             )
-            for c in ev.propose(findings, seed_v, goal, inventory, intent):
+            for c in bo.propose(findings, seeded(), goal, inventory, intent):
                 s = objective(summarize(self.backend.run(c.document, "calib")))
-                if s > best_s + 1e-9:
-                    out.append((s, "refined", c.document))
+                if s > cur_s + 1e-9:
+                    out.append((s, "bo", c.document))
+                    cur_doc, cur_s = c.document, s
+            remaining = self.budget - (self._now() - start_evals)
+            if remaining >= 8:
+                ev = SpaceEvolveProposer(
+                    self.backend, self.space, self.evidence,
+                    domain_labels=self.domain_labels,
+                    rng=random.Random(self.rng.random()),
+                    pop_size=8, offspring=8, generations=64, top_k=2,
+                    max_evaluations=remaining,
+                )
+                for c in ev.propose(findings, seeded(), goal, inventory, intent):
+                    s = objective(summarize(self.backend.run(c.document, "calib")))
+                    if s > cur_s + 1e-9:
+                        out.append((s, "evolve", c.document))
             out = sorted(out, key=lambda t: -t[0])[: self.top_k]
         return out
