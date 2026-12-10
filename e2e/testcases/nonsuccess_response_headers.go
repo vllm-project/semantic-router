@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -41,11 +42,22 @@ const (
 	// nonSuccessUnknownModel is the unknown-model probe unknown-model-error-codes
 	// already pins to the Router's own 404 with code model_not_found.
 	nonSuccessUnknownModel = "e2e-no-such-model"
+
+	// nonSuccessSelectedModel is the backend every 429 must report. The
+	// decision's one modelRef is base-model behind the general-expert adapter
+	// (e2e/profiles/ai-gateway/values.yaml), and the Router reports a
+	// LoRA-backed selection by its lora_name
+	// (src/semantic-router/pkg/extproc/req_filter_classification_runtime.go).
+	// Pinning the exact alias is the one-backend parity rule of #5289 applied
+	// to errors: agreement between the protocols alone would also pass three
+	// responses that all carry the same wrong backend.
+	nonSuccessSelectedModel = "general-expert"
 )
 
 // nonSuccessRoutingFactHeaders are the final routing facts of the public set
 // (src/semantic-router/pkg/headers/headers.go). A response answered before
-// routing selected anything must carry none of them.
+// routing selected anything must carry none of them, absent rather than
+// present with an empty value.
 var nonSuccessRoutingFactHeaders = []string{
 	"x-vsr-selected-recipe",
 	"x-vsr-selected-decision",
@@ -102,22 +114,13 @@ func testNonSuccessResponseHeaders(ctx context.Context, client *kubernetes.Clien
 	runID := fmt.Sprintf("%d", time.Now().UnixNano())
 	details := map[string]interface{}{}
 
-	selectedModel := ""
 	for _, protocol := range parityProtocols {
 		sessionID := fmt.Sprintf("nonsuccess-upstream-%s-%s", protocol.name, runID)
-		model, result, probeErr := runNonSuccessUpstreamErrorProbe(ctx, session, backend, protocol, sessionID)
+		result, probeErr := runNonSuccessUpstreamErrorProbe(ctx, session, backend, protocol, sessionID)
 		if probeErr != nil {
 			return probeErr
 		}
 		details["upstream_error/"+protocol.name] = result
-		// The facts on a failed response must name one backend however the
-		// request came in, the parity rule of #5289 applied to errors.
-		if selectedModel == "" {
-			selectedModel = model
-		} else if model != selectedModel {
-			return fmt.Errorf("upstream error via %s: x-vsr-selected-model %q differs from %q on the same request",
-				protocol.name, model, selectedModel)
-		}
 		if opts.Verbose {
 			fmt.Printf("[Test]   upstream error via %s: 429 with the routing facts kept\n", protocol.name)
 		}
@@ -147,7 +150,7 @@ func runNonSuccessUpstreamErrorProbe(
 	backend *fixtures.ServiceSession,
 	protocol parityProtocol,
 	sessionID string,
-) (string, map[string]interface{}, error) {
+) (map[string]interface{}, error) {
 	label := "upstream error via " + protocol.name
 	response, err := sendProtocolMatrixRaw(
 		ctx,
@@ -158,58 +161,54 @@ func runNonSuccessUpstreamErrorProbe(
 		map[string]string{shortCircuitSessionHeader: sessionID},
 	)
 	if err != nil {
-		return "", nil, fmt.Errorf("%s: request failed: %w", label, err)
+		return nil, fmt.Errorf("%s: request failed: %w", label, err)
 	}
 	if response.StatusCode != http.StatusTooManyRequests {
-		return "", nil, fmt.Errorf("%s: status = %d, want the provider's 429 passed through: %s",
+		return nil, fmt.Errorf("%s: status = %d, want the provider's 429 passed through: %s",
 			label, response.StatusCode, truncateString(string(response.Body), 500))
 	}
 	if !strings.Contains(string(response.Body), nonSuccessErrorMessage) {
-		return "", nil, fmt.Errorf("%s: the answer lost the provider's message %q, so this 429 cannot be tied to the recorded dispatch: %s",
+		return nil, fmt.Errorf("%s: the answer lost the provider's message %q, so this 429 cannot be tied to the recorded dispatch: %s",
 			label, nonSuccessErrorMessage, truncateString(string(response.Body), 500))
 	}
 
 	// The keystone pair and the pinned routing facts. The response was
 	// produced by the upstream, so the path must say so, and the keyword-gated
-	// recipe and decision must still be reported on the failure.
+	// recipe, decision, and backend must still be reported on the failure.
 	expected := []struct{ name, want string }{
 		{"x-vsr-schema-version", routerSchemaVersion},
 		{responsePathHeader, "upstream"},
 		{"x-vsr-selected-recipe", parityPluginRecipe},
 		{"x-vsr-selected-decision", parityPluginDecision},
+		{"x-vsr-selected-model", nonSuccessSelectedModel},
 	}
 	for _, header := range expected {
 		if got := response.Headers.Get(header.name); got != header.want {
-			return "", nil, fmt.Errorf("%s: expected %s=%s, got %q\n%s",
+			return nil, fmt.Errorf("%s: expected %s=%s, got %q\n%s",
 				label, header.name, header.want, got, formatResponseHeaders(response.Headers))
 		}
-	}
-	model := response.Headers.Get("x-vsr-selected-model")
-	if model == "" {
-		return "", nil, fmt.Errorf("%s: expected a non-empty x-vsr-selected-model on a routed request that failed upstream\n%s",
-			label, formatResponseHeaders(response.Headers))
 	}
 
 	observed, observation, err := lookupParityDispatch(ctx, backend, sessionID)
 	if err != nil {
-		return "", nil, fmt.Errorf("%s: %w", label, err)
+		return nil, fmt.Errorf("%s: %w", label, err)
 	}
 	if !observed {
-		return "", nil, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"%s: the simulator never saw session %q, so the 429 did not come from the recorded dispatch and x-vsr-response-path=upstream cannot be trusted",
 			label, sessionID)
 	}
 	if observation.Path != parityUpstreamPath {
-		return "", nil, fmt.Errorf("%s: the failed dispatch reached %q, expected %s",
+		return nil, fmt.Errorf("%s: the failed dispatch reached %q, expected %s",
 			label, observation.Path, parityUpstreamPath)
 	}
 
-	return model, map[string]interface{}{
+	return map[string]interface{}{
 		"status":             response.StatusCode,
 		"response_path":      response.Headers.Get(responsePathHeader),
 		"recipe":             response.Headers.Get("x-vsr-selected-recipe"),
 		"decision":           response.Headers.Get("x-vsr-selected-decision"),
-		"selected_model":     model,
+		"selected_model":     response.Headers.Get("x-vsr-selected-model"),
 		"dispatched":         true,
 		"session_identifier": sessionID,
 	}, nil
@@ -253,10 +252,13 @@ func runNonSuccessUnroutedProbe(
 				label, header.name, header.want, got, formatResponseHeaders(response.Headers))
 		}
 	}
+	// Absence is asserted on the canonical key itself: Header.Get answers ""
+	// for a present-but-empty header too, and an empty routing fact on a
+	// request that selected nothing is still a forged routing fact.
 	for _, name := range nonSuccessRoutingFactHeaders {
-		if got := response.Headers.Get(name); got != "" {
-			return nil, fmt.Errorf("%s: %s=%q on a request that selected nothing; a pre-routing refusal must carry no routing fact\n%s",
-				label, name, got, formatResponseHeaders(response.Headers))
+		if values, present := response.Headers[textproto.CanonicalMIMEHeaderKey(name)]; present {
+			return nil, fmt.Errorf("%s: %s present with %q on a request that selected nothing; a pre-routing refusal must carry no routing fact\n%s",
+				label, name, values, formatResponseHeaders(response.Headers))
 		}
 	}
 
