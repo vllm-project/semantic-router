@@ -182,6 +182,83 @@ class SearchAccountingTest(unittest.TestCase):
         )
         self.assertEqual(opened("random-1", "2")["remaining_method_episodes"], 8)
 
+    def test_trial_stage_is_frozen_before_the_first_assignment(self):
+        self.enroll()
+        stage = {
+            "parent_measurement": "base",
+            "parent_config_sha256": "a" * 64,
+            "guard_task": "guard",
+            "target_task": "task",
+            "controls_sha256": {"guard": "b" * 64, "task": "c" * 64},
+            "repeats": 1,
+            "episode_cap": 4,
+        }
+        first = accounting.before_trial(
+            self.ledger, "random-1", "f" * 64, "2" * 64, stage=stage
+        )
+        accounting.after_trial(self.ledger, "random-1", "f" * 64, "defer", 0)
+        with self.assertRaisesRegex(ValueError, "stage"):
+            accounting.before_trial(
+                self.ledger,
+                "random-2",
+                "f" * 64,
+                "1" * 64,
+                stage=dict(stage, repeats=2),
+            )
+        self.assertEqual(
+            accounting.before_trial(
+                self.ledger, "random-2", "f" * 64, "1" * 64, stage=stage
+            )["enrollment"],
+            first["enrollment"],
+        )
+
+    def test_usage_by_trial_supports_the_admission_check(self):
+        enrolled = self.enroll()
+
+        def call(name, tokens, study):
+            path = self.root / (name + ".json")
+            put(
+                path,
+                {
+                    "schema": "recipe-lab-proposal-call-v1",
+                    "enrollment": enrolled["enrollment"],
+                    "method": "guided",
+                    "trial_study": study,
+                    "response": {
+                        "id": name,
+                        "usage": {
+                            "prompt_tokens": tokens,
+                            "completion_tokens": 0,
+                            "total_tokens": tokens,
+                        },
+                    },
+                },
+            )
+            return pin(path)
+
+        manifest = self.root / "usage.json"
+        put(
+            manifest,
+            {
+                "schema": "recipe-lab-search-usage-v1",
+                "enrollment": enrolled["enrollment"],
+                "method": "guided",
+                "calls": [
+                    call("first", 16, "guided-1"),
+                    call("second", 1, "guided-2"),
+                ],
+            },
+        )
+        tokens, by_trial = accounting.proposal_usage_by_trial(
+            self.root, pin(manifest), set(), enrolled, "guided"
+        )
+        self.assertEqual(tokens, 17)
+        self.assertEqual(by_trial, {"guided-1": 16, "guided-2": 1})
+        slots = enrolled["methods"]["guided"]
+        cap = 16
+        self.assertEqual(sum(by_trial.get(s, 0) for s in slots[:1]), cap)
+        self.assertGreater(sum(by_trial.get(s, 0) for s in slots[:2]), cap)
+
     def test_provider_usage_rechecks_raw_file_and_counts(self):
         enrolled = self.enroll()
         call = self.root / "a.json"

@@ -84,6 +84,49 @@ class SkillReplayTest(unittest.TestCase):
         self.assertGreater(score["counterfactual_episodes_saved"], 0)
         self.assertEqual(score["verdict"], "reject_quality_regression")
 
+    def test_comparison_published_after_the_checkpoint_is_rejected(self):
+        self.args.revision_source = [self.source]
+        packet = self.packet()
+        self.assertIn(self.source, packet["points"]["pilot"]["available_comparisons"])
+        late = self.f.run.cli(
+            "compare",
+            "--baseline",
+            self.f.base,
+            "--candidate",
+            self.f.measured,
+            "--disposition",
+            "keep-baseline",
+            "--reason",
+            "published after the checkpoint",
+        )
+        self.args.revision_source = [late["record_id"]]
+        with self.assertRaisesRegex(ValueError, "after the checkpoint"):
+            self.packet()
+
+    def test_valid_and_invalid_tail_time_stay_separate(self):
+        self.state.unlink()
+        put(self.f.card, dict(self.f.protocol, budget_episodes=6))
+        self.step = self.f.poll()
+        self.take()
+        packet = self.packet()
+        self.take()
+        self.take(status="runner_error", early=True)
+        while self.step["status"] == "run":
+            self.take()
+        self.choices(packet)
+        score = self.packet()
+        study = score["by_study"][0]
+        self.assertGreater(study["before"]["remaining_agent_seconds"], 0)
+        self.assertEqual(study["before"]["remaining_invalid_wall_seconds"], 8)
+        self.assertEqual(study["after"]["remaining_agent_seconds"], 0)
+        self.assertEqual(study["after"]["remaining_invalid_wall_seconds"], 0)
+        self.assertEqual(
+            score["counterfactual_agent_seconds_saved"],
+            study["before"]["remaining_agent_seconds"],
+        )
+        self.assertEqual(score["counterfactual_invalid_wall_seconds_saved"], 8)
+        self.assertNotIn("counterfactual_recorded_seconds_saved", score)
+
     def test_pending_development_and_wrong_choice_contract(self):
         packet = self.packet()
         self.choices(packet)
