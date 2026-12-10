@@ -517,3 +517,227 @@ def test_a_request_without_a_valid_question_answers_as_the_router_answers_it(
                 "invalid_question",
                 reason,
             ), body
+
+
+EMPTY_STATE_MESSAGE = "the state is empty: send the text the questions are about"
+WRONG_TYPE_MESSAGE = "state must be a text or an object of text parts"
+SAMPLE_IMAGE = {"type": "image", "format": "png", "data_base64": "iVBORw0KGgo="}
+SAMPLE_VIDEO = {"type": "video", "format": "mp4", "data_base64": "AAAA"}
+
+
+@pytest.mark.parametrize("schema", [FIVE, FOUR])
+def test_an_empty_or_wrong_typed_state_without_media_is_refused(schema: str) -> None:
+    empty_cases = ("", "   ", "\t\n\r", "\u00a0", "\u3000", "\u2028", "\u0085", {})
+    for state in empty_cases:
+        for extra in (
+            {},
+            {"assets": {}},
+            *([{"images": []}, {"videos": []}] if schema == FOUR else []),
+        ):
+            with pytest.raises(schemas.ReadError, match=EMPTY_STATE_MESSAGE):
+                read(
+                    schema,
+                    schemas.PATH_SYSTEMONE,
+                    {"state": state, "questions": NOUL, **extra},
+                )
+    for bad in (5, True, False, 3.14):
+        with pytest.raises(schemas.ReadError, match=WRONG_TYPE_MESSAGE):
+            read(schema, schemas.PATH_SYSTEMONE, {"state": bad, "questions": NOUL})
+    if schema == FIVE:
+        with pytest.raises(schemas.ReadError, match=WRONG_TYPE_MESSAGE):
+            read(
+                schema,
+                schemas.PATH_SYSTEMONE,
+                {
+                    "state": ["img", 5],
+                    "questions": NOUL,
+                    "assets": {"img": SAMPLE_IMAGE},
+                },
+            )
+    # Normal text, Go-non-whitespace U+001C/U+001F, object with a part, array, and null pass.
+    for state in ("Hi there", "\x1c", "\x1f", {"user": ""}, ["a"], None):
+        read(schema, schemas.PATH_SYSTEMONE, {"state": state, "questions": NOUL})
+    # Empty states are accepted when media is present.
+    for state in ("", "   ", {}):
+        media = [
+            {"state": ["img", state], "assets": {"img": SAMPLE_IMAGE}},
+            {"state": ["clip", state], "assets": {"clip": SAMPLE_VIDEO}},
+            {"state": state, "assets": {"img": SAMPLE_IMAGE}},
+        ]
+        if schema == FOUR:
+            media += [
+                {"state": state, "images": ["data:image/png;base64,iVBORw0KGgo="]},
+                {"state": state, "videos": ["data:video/mp4;base64,AAAA"]},
+            ]
+        for payload in media:
+            read(schema, schemas.PATH_SYSTEMONE, {**payload, "questions": NOUL})
+
+
+@pytest.mark.parametrize("schema", [FIVE, FOUR])
+def test_a_batch_names_an_entry_with_an_empty_or_wrong_typed_state(schema: str) -> None:
+    for state, message in (
+        ("", EMPTY_STATE_MESSAGE),
+        ("   ", EMPTY_STATE_MESSAGE),
+        ({}, EMPTY_STATE_MESSAGE),
+        (5, WRONG_TYPE_MESSAGE),
+        (True, WRONG_TYPE_MESSAGE),
+    ):
+        with pytest.raises(schemas.ReadError, match=rf"^requests\.b\.{message}$"):
+            read(
+                schema,
+                schemas.PATH_BATCH,
+                {
+                    "model": "m",
+                    "requests": {
+                        "a": {"state": "one", "questions": NOUL},
+                        "b": {"state": state, "questions": NOUL},
+                    },
+                },
+            )
+    batch_ok: dict[str, object] = {
+        "a": {"state": "one", "questions": NOUL},
+        "b": {"state": ["img", ""], "questions": NOUL, "assets": {"img": SAMPLE_IMAGE}},
+        "d": {"state": "", "questions": NOUL, "assets": {"img": SAMPLE_IMAGE}},
+    }
+    if schema == FIVE:
+        batch_ok["c"] = {
+            "state": ["clip", ""],
+            "questions": NOUL,
+            "assets": {"clip": SAMPLE_VIDEO},
+        }
+    read(schema, schemas.PATH_BATCH, {"model": "m", "requests": batch_ok})
+    if schema == FOUR:
+        # Both plain and shared-assets 4.0 states batches refuse an empty entry, matching Go.
+        for extra in ({}, {"assets": {"img": SAMPLE_IMAGE}}):
+            with pytest.raises(
+                schemas.ReadError, match=rf"^states\.b\.{EMPTY_STATE_MESSAGE}$"
+            ):
+                read(
+                    schema,
+                    schemas.PATH_SYSTEMONE,
+                    {
+                        **extra,
+                        "states": {
+                            "a": {"state": "one", "questions": NOUL},
+                            "b": {"state": "", "questions": NOUL},
+                        },
+                    },
+                )
+        read(
+            schema,
+            schemas.PATH_SYSTEMONE,
+            {
+                "states": {
+                    "a": {"state": "one", "questions": NOUL},
+                    "b": {
+                        "state": "",
+                        "images": ["data:image/png;base64,iVBORw0KGgo="],
+                        "questions": NOUL,
+                    },
+                }
+            },
+        )
+
+
+@pytest.mark.parametrize("schema", [FIVE, FOUR])
+def test_systemone_refuses_empty_states_before_inference_on_decision2_and_decision3(
+    qwen3_runtime, d3_runtime, png_url, mp4_url, monkeypatch, schema: str
+) -> None:
+    from starlette.testclient import TestClient
+    from vllm_srun.api.app import create_app
+
+    image_url = png_url(64, 48, 7)
+    image_asset = {
+        "type": "image",
+        "format": "png",
+        "data_base64": image_url.split(",", 1)[1],
+    }
+    video_url = mp4_url(64, 48, 4, 4.0, 7)
+    video_asset = {
+        "type": "video",
+        "format": "mp4",
+        "data_base64": video_url.split(",", 1)[1],
+    }
+
+    for runtime in (qwen3_runtime, d3_runtime):
+        calls = 0
+        real_call = runtime.call
+
+        async def counted_call(*args, _real=real_call, **kwargs):
+            nonlocal calls
+            calls += 1
+            return await _real(*args, **kwargs)
+
+        monkeypatch.setattr(runtime, "call", counted_call)
+        with TestClient(create_app(runtime, systemone_schema=schema)) as client:
+            for empty in ("", "   ", {}):
+                refused = client.post(
+                    "/v1/systemone", json={"state": empty, "questions": NOUL}
+                )
+                assert refused.status_code == 400, refused.text
+                body = refused.json()
+                assert (body["code"], body["detail"]) == (
+                    "invalid_request",
+                    EMPTY_STATE_MESSAGE,
+                )
+                assert (
+                    ("error" not in body)
+                    if schema == FIVE
+                    else (body["error"]["message"] == EMPTY_STATE_MESSAGE)
+                )
+            batch_refused = client.post(
+                "/v1/systemone/batch",
+                json={
+                    "model": runtime.served[0].served_id,
+                    "requests": {
+                        "a": {"state": "What is 2+2?", "questions": NOUL},
+                        "b": {"state": "   ", "questions": NOUL},
+                    },
+                },
+            )
+            assert batch_refused.status_code == 400, batch_refused.text
+            assert (batch_refused.json()["code"], batch_refused.json()["detail"]) == (
+                "invalid_request",
+                f"requests.b.{EMPTY_STATE_MESSAGE}",
+            )
+            assert calls == 0
+            answered = client.post(
+                "/v1/systemone", json={"state": "What is 2+2?", "questions": NOUL}
+            )
+            assert (
+                answered.status_code == 200
+                and 0.0 <= answered.json()["answers"]["q"]["noul"] <= 1.0
+            )
+            assert calls > 0
+
+    with TestClient(create_app(d3_runtime, systemone_schema=schema)) as client:
+        for empty in ("", "   ", {}):
+            payloads = (
+                (
+                    {"state": ["<p>", empty], "assets": {"<p>": image_asset}},
+                    {"state": ["<v>", empty], "assets": {"<v>": video_asset}},
+                )
+                if schema == FIVE
+                else (
+                    {"state": empty, "images": [image_url]},
+                    {"state": empty, "videos": [video_url]},
+                    {"state": ["<p>", empty], "assets": {"<p>": image_asset}},
+                )
+            )
+            for payload in payloads:
+                ok = client.post("/v1/systemone", json={**payload, "questions": NOUL})
+                assert (
+                    ok.status_code == 200
+                    and 0.0 <= ok.json()["answers"]["q"]["noul"] <= 1.0
+                )
+        # An unplaced asset beside an empty state passes the empty-state check and reaches question validation.
+        with_asset = client.post(
+            "/v1/systemone",
+            json={
+                "state": "",
+                "questions": {"q": {"type": "noul", "instructions": "Is <p> red?"}},
+                "assets": {"<p>": image_asset},
+            },
+        )
+        assert with_asset.status_code == 422, with_asset.text
+        assert with_asset.json()["reason"] == "question_images_unsupported"

@@ -553,6 +553,12 @@ receives has its question's type: `{"error": {"code": "question_failed", "questi
 The first failed question decides, and the message lists them all.
 `/v1/decisions` answers each failed question in place.
 
+- On `/v1/systemone` and `/v1/systemone/batch`, a state that gives no text
+  (`""`, only white space, or an object without a part) is refused with 400
+  `invalid_request` ("the state is empty") unless the request has an image,
+  a video or an asset; a state of another JSON type is refused the same way,
+  naming the state.
+
 **Long context.** A model whose card has `limits.validated_input_tokens` caps
 each question (the state and that question) at that length, the one it was
 validated at. A request with `"options": {"long_context": true}` may have up

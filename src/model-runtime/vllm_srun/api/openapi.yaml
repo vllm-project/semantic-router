@@ -87,7 +87,10 @@ paths:
         videos, then one other item) are read in front of that item, as `images` and `videos` are; errors are the
         standard `detail` (a list on a 422) with the flat `code`, `question`, `state`, `reason` and `limit`; and an
         overloaded process answers 529 with Retry-After. Under `vllm-sr/4.0` the requests of /v1/decisions below
-        are read as they are, and an error adds `detail` and the flat fields beside `error`.
+        are read as they are, and an error adds `detail` and the flat fields beside `error`. A state that gives no
+        text (`""`, only white space, or an object without a part) is refused with 400 `invalid_request` unless the
+        request has an image, a video or an asset; a state of another JSON type is refused the same way, naming the
+        state.
 
         In the internal form: the requests of /v1/decisions: a standard request (`state` and `questions`) or a batch of named
         standard requests (`states`), whose answers come back under the same names. A request any of whose
@@ -136,7 +139,9 @@ paths:
         repeat the batch's `model`), answered under the same names in `responses`, each as it would be alone
         on /v1/systemone. A failed question answers the batch as /v1/systemone answers a batch, with its
         request's name as the error's `state`. An object state without `roles` gives no part a role under
-        `vllm-sr/5.0` and keeps 4.0's implicit roles under `vllm-sr/4.0`.
+        `vllm-sr/5.0` and keeps 4.0's implicit roles under `vllm-sr/4.0`. A state that gives no text (`""`, only
+        white space, or an object without a part) is refused with 400 `invalid_request` unless the request has an
+        image, a video or an asset; a state of another JSON type is refused the same way, naming the state.
       requestBody:
         required: true
         content:

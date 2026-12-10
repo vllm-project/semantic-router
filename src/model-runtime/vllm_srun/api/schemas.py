@@ -54,6 +54,12 @@ _VIDEO_MIMES = {
     "ts": "video/mp2t",
 }
 _IMAGE_MIMES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg"}
+# Go strings.TrimSpace / unicode.IsSpace (Unicode White_Space): unlike str.strip(), it leaves U+001C-U+001F intact.
+_SPACE = (
+    "\t\n\x0b\x0c\r \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 class ReadError(ValueError):
@@ -82,6 +88,8 @@ def read(schema: str, path: str, body: Any, headers: Any) -> Read:
     else:
         if not isinstance(body, dict):
             raise ReadError("the request body must be a JSON object")
+        if path == PATH_SYSTEMONE:
+            _check_four_body(body)
         internal, names = body, None
     if long_context == "true":
         options = internal.get("options")
@@ -247,7 +255,56 @@ def _request(
         entry["roles"] = given
     elif isinstance(state, dict) and roles is not _IMPLICIT:
         entry["roles"] = roles
+    _check_state(state, assets, images, videos, at)
     return entry
+
+
+def _check_state(state: Any, assets: Any, images: Any, videos: Any, at: str) -> None:
+    """Refuse a state no question can read, naming it (parity with Go ``systemonecodec``)."""
+    if state is None:
+        return
+    if not isinstance(state, (str, dict, list)):
+        raise ReadError(f"{at}state must be a text or an object of text parts")
+    if (
+        (isinstance(assets, dict) and assets)
+        or (isinstance(images, list) and images)
+        or (isinstance(videos, list) and videos)
+    ):
+        return
+    if (isinstance(state, str) and not state.strip(_SPACE)) or (
+        isinstance(state, dict) and not state
+    ):
+        raise ReadError(
+            f"{at}the state is empty: send the text the questions are about"
+        )
+
+
+def _check_four_body(body: dict[str, Any]) -> None:
+    """Apply ``_check_state`` to a vllm-sr/4.0 ``/v1/systemone`` request or ``states`` batch."""
+    if "states" in body:
+        if any(
+            key in body for key in ("state", "questions", "images", "videos", "roles")
+        ):
+            return
+        states = body["states"]
+        if isinstance(states, dict):
+            for name, entry in states.items():
+                if isinstance(entry, dict) and "state" in entry:
+                    _check_state(
+                        entry["state"],
+                        None,
+                        entry.get("images"),
+                        entry.get("videos"),
+                        f"states.{name}.",
+                    )
+    elif "state" in body:
+        _check_state(
+            body["state"],
+            body.get("assets"),
+            body.get("images"),
+            body.get("videos"),
+            "",
+        )
 
 
 def _unplace(
