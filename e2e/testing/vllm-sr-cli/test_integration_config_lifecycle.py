@@ -62,6 +62,36 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
             endpoint=f"http://{mock_container}:{PROVIDER_MOCKER_PORT}/v1",
         )
 
+    def test_request_chat_authenticates_to_a_protected_listener(self):
+        mock_container = f"{self.runtime_stack.stack_name}-chat-auth-upstream"
+        fixture_key = "cli-test-listener-key"
+        key_env = "VSR_CLI_TEST_GATEWAY_KEY"
+        self._write_config(mock_container)
+        self._edit_config(
+            lambda document: document["listeners"][0].update(api_keys=[fixture_key])
+        )
+
+        try:
+            self._serve("--minimal")
+            with self._running_mock_upstream(mock_container):
+                self._send_mock_chat_completion(
+                    mock_container,
+                    request_headers={"Authorization": f"Bearer {fixture_key}"},
+                )
+                args = ["request", "chat", "--model", "test-model", "hello"]
+                env = {key_env: fixture_key}
+                code, stdout, stderr = self.run_cli(args, env=env)
+                self.assertEqual(code, 1, f"{stdout}\n{stderr}")
+                self.assertIn("HTTP 401", stderr)
+
+                code, stdout, stderr = self.run_cli(
+                    [*args, "--api-key-env", key_env], env=env
+                )
+                self.assertEqual(code, 0, f"{stdout}\n{stderr}")
+                self.assertEqual(stdout.strip(), "ok")
+        finally:
+            self.run_cli(["stop"], timeout=120)
+
     def test_status_uses_the_active_management_port(self):
         self.print_test_header(
             "Status with a custom management port",

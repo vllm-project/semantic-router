@@ -146,6 +146,17 @@ def post_chat_completions(
     url: str,
     payload: dict[str, Any],
     timeout: float,
+    api_key: str | None = None,
 ) -> requests.Response:
-    headers = {"Content-Type": "application/json"}
-    return requests.post(url, headers=headers, json=payload, timeout=timeout)
+    # An explicit auth handler takes precedence over Requests' netrc lookup.
+    def bearer_auth(request: requests.PreparedRequest) -> requests.PreparedRequest:
+        request.headers["Authorization"] = f"Bearer {api_key}"
+        return request
+
+    return requests.post(
+        url,
+        headers={"Content-Type": "application/json"},
+        json=payload,
+        timeout=timeout,
+        auth=bearer_auth if api_key is not None else None,
+    )
