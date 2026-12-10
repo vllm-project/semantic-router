@@ -721,6 +721,51 @@ def test_allows_defaulted_host_during_legacy_secret_recovery(
     )
 
 
+def test_allows_defaulted_host_during_revisioned_secret_recovery(
+    credential_validation_backend,
+    monkeypatch,
+):
+    backend, live_config_map = credential_validation_backend
+    original_run = backend._run
+
+    live_config_map["data"]["config.yaml"] = (
+        "providers:\n"
+        "  models:\n"
+        "    - name: test-model\n"
+        '      endpoint: "${OPTIONAL_PROVIDER_HOST:-127.0.0.1}:8000"\n'
+        "      auth:\n"
+        "        api_key_env: OLD_PROVIDER_KEY\n"
+    )
+
+    # The revisioned Secret is no longer in the managed inventory.
+    monkeypatch.setattr(backend, "_list_managed_env_secrets", set)
+
+    def fake_run(cmd, **kwargs):
+        if cmd[2] == "secret":
+            return subprocess.CompletedProcess(
+                cmd,
+                returncode=0,
+                stdout="",
+                stderr="",
+            )
+        return original_run(cmd, **kwargs)
+
+    monkeypatch.setattr(backend, "_run", fake_run)
+
+    replacement_plan = EnvSecretPlan(
+        owner="test-release",
+        name="vllm-sr-env-new",
+        manifest="",
+        key_count=1,
+        keys=frozenset({"OLD_PROVIDER_KEY"}),
+    )
+
+    backend._validate_preserved_config_credentials(
+        values={"configMap": {"applyValuesRevision": "revision-1"}},
+        replacement_secret_plan=replacement_plan,
+    )
+
+
 def test_fails_closed_when_legacy_secret_lookup_is_forbidden(
     credential_validation_backend,
     monkeypatch,

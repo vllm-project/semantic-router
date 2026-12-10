@@ -503,10 +503,13 @@ class K8sBackend:
         previous_managed_keys: set[str] = set()
 
         if missing_managed_secret_refs:
-            # The deleted Secret's contents are unavailable.
-            # Conservatively require replacement coverage for every
-            # environment variable referenced by the preserved ConfigMap.
-            previous_managed_keys.update(required_env_names)
+            # The deleted Secret's contents are unavailable, so only
+            # references without usable defaults require replacement coverage.
+            recovery_required_names = _environment_reference_names(
+                live_config,
+                include_defaulted=False,
+            )
+            previous_managed_keys.update(recovery_required_names)
 
         secrets_to_inspect = managed_secret_names & current_secret_refs
         secrets_to_inspect |= legacy_secret_refs
