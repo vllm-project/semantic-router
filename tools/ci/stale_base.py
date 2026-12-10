@@ -184,15 +184,18 @@ def _go_ignores(path: str) -> bool:
     return "testdata" in parts[:-1] or any(p.startswith(("_", ".")) for p in parts)
 
 
-# One import spec on a line whose comments are removed: an optional `import`
-# keyword, an optional name (an identifier, `_` or `.`), the path as an
-# interpreted or raw string, then an optional semicolon. Go lets these tokens
-# touch, as in import"fmt". A string list element keeps its trailing comma
-# under gofmt, so it does not match. Escapes inside an interpreted string are
-# not decoded: that is legal Go, but gofmt never writes an import path that way.
+# One import spec in a line's code, comments removed and split at semicolons:
+# an optional `import` keyword, an optional ( that opens a group, an optional
+# name (an identifier, `_` or `.`), the path as an interpreted or raw string,
+# then an optional ) that closes a group. gofmt keeps a group's ( or ) on a
+# spec's line, as in `_ "p" /* why */)`, and Go lets the tokens touch, as in
+# import"fmt". A string list element keeps its trailing comma under gofmt, so
+# it does not match; the last argument of a call can end in ), and matching it
+# only adds an edge. Escapes inside an interpreted string are not decoded: that
+# is legal Go, but gofmt never writes an import path that way.
 _IMPORT_SPEC = re.compile(
-    r"""^\s*(?:import\s*)?(?:(?:[^\W\d]\w*|\.)\s*)?"""
-    r"""(?:"([^"\\]*)"|`([^`]*)`)\s*;?\s*$"""
+    r"""^\s*(?:import\s*)?(?:\(\s*)?(?:(?:[^\W\d]\w*|\.)\s*)?"""
+    r"""(?:"([^"\\]*)"|`([^`]*)`)\s*\)?\s*$"""
 )
 
 
@@ -254,18 +257,21 @@ def _code_readings(line: str) -> tuple[str, ...]:
 def added_import_paths(patch: str) -> frozenset[str]:
     """Return the import paths on the lines a unified diff adds.
 
-    Over-matching only adds an edge to the graph, so it can make a result
-    STALE but never FRESH; GoGraph.with_imports keeps only paths that name a
-    package on main.
+    Each reading of a line is split at semicolons, so a one-line group such
+    as import ("a"; "b") gives both paths. The go toolchain rejects ; in an
+    import path, so the split never cuts one. Over-matching only adds an edge
+    to the graph, so it can make a result STALE but never FRESH;
+    GoGraph.with_imports keeps only paths that name a package on main.
     """
     found = set()
     for line in patch.splitlines():
         if not line.startswith("+"):
             continue
         for code in _code_readings(line[1:].rstrip("\r")):
-            match = _IMPORT_SPEC.match(code)
-            if match:
-                found.add(match[1] if match[1] is not None else match[2])
+            for spec in code.split(";"):
+                match = _IMPORT_SPEC.match(spec)
+                if match:
+                    found.add(match[1] if match[1] is not None else match[2])
     return frozenset(found)
 
 

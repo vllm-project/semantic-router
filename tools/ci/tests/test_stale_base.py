@@ -464,6 +464,33 @@ class AddedImportPathsTests(unittest.TestCase):
                     {"example/router/pkg/config"},
                 )
 
+    def test_a_group_paren_on_the_spec_line(self) -> None:
+        # gofmt and gofumpt keep a group's ( or ) on a spec's line.
+        for line in (
+            '+\t_ "example/router/pkg/config" /* why */)',
+            '+\t"example/router/pkg/config")',
+            '+import ("example/router/pkg/config")',
+            '+import ( cfg "example/router/pkg/config"',
+            '+import (\t"example/router/pkg/config" ) ;',
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    stale_base.added_import_paths(diff(line)),
+                    {"example/router/pkg/config"},
+                )
+
+    def test_specs_a_semicolon_separates(self) -> None:
+        for line in (
+            '+import ("fmt"; "example/router/pkg/config")',
+            '+import "fmt"; import "example/router/pkg/config"',
+            '+\t"fmt"; _ "example/router/pkg/config" /* ; */;',
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    stale_base.added_import_paths(diff(line)),
+                    {"fmt", "example/router/pkg/config"},
+                )
+
     def test_comments_neither_create_nor_hide_an_import(self) -> None:
         for line, expected in (
             ('+// import "example/router/pkg/config"', set()),
@@ -1121,16 +1148,19 @@ class CollectTests(unittest.TestCase):
             (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
         )
 
-    def collect_listing(self, *added_lines):
-        """collect for a PR whose only file, pkg/api/a.go, adds these lines,
-        read from GitHub's raw file list; main changes pkg/config after the
-        Gate's base. pkg/api does not import pkg/config on main."""
+    def collect_listing(self, *added_lines, close_group=True):
+        """collect for a PR whose only file, pkg/api/a.go, adds these lines
+        inside an import group, read from GitHub's raw file list; main changes
+        pkg/config after the Gate's base. pkg/api does not import pkg/config
+        on main. With close_group False, the hunk has no ) line after them:
+        the last added line closes the group."""
+        closing = [" )"] if close_group else []
         listing = [
             {
                 "filename": router("pkg/api/a.go"),
                 "status": "modified",
                 "additions": len(added_lines),
-                "patch": diff(" import (", *added_lines, " )"),
+                "patch": diff(" import (", *added_lines, *closing),
             }
         ]
         with contextlib.redirect_stderr(io.StringIO()):
@@ -1160,6 +1190,20 @@ class CollectTests(unittest.TestCase):
         verdict = self.collect_listing(
             f'+\t/* the old path was "{MODULE}/pkg/',
             f'+\t   settings" */ "{MODULE}/pkg/config"',
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
+        )
+
+    def test_an_import_before_a_comment_and_the_closing_paren_is_stale(
+        self,
+    ) -> None:
+        # A ) closing the group after the spec, a form gofmt and gofumpt keep,
+        # hid the import, and the result was FRESH.
+        verdict = self.collect_listing(
+            f'+\t_ "{MODULE}/pkg/config" /* why */)', close_group=False
         )
         self.assertEqual(verdict.state, STALE)
         self.assertEqual(
