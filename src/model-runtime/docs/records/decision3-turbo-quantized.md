@@ -5,16 +5,22 @@ state-once path (`StateOnceModel`, `EngineModel.branch`), NVFP4 first, against
 BF16 `vllm-sr/d3-turbo` on Blackwell.
 
 - **Date:** 2026-12-07.
+- **Runtime:** `main` at `59e546987` with this PR's changes in
+  `engines/native/models/branch.py` and `engines/native/models/qwen3_5.py`
+  (rebased onto `d88db2cca` with no runtime diff).
 - **Device:** NVIDIA Blackwell GPU (compute capability 10.0, 192 GB HBM),
   PyTorch 2.14.1+cu132, CUDA 13.2, Triton 3.8.0, `fla-core` 0.5.2, default
   engine options (`--dtype auto`, `fused_layers: 64`, `static_branches: True`,
   CUDA graphs). On compute capability 10.0, `nvfp4_product` keeps cuBLAS
   (`torch.nn.functional.scaled_mm`), as FlashInfer's FP4 GEMM is scoped to 12.x.
-- **Packages:** BF16 `vllm-sr/d3-turbo` (`ada23d21`, `model_sha256`
-  `bd87578b3778`, 52.18 GB on disk) vs NVFP4 `vllm-sr/d3-turbo-NVFP4`
-  (`e2ba8520`, `model_sha256` `60774b475dca`, `nvfp4-pack-quantized`, 400
-  quantized projections, 80 merged sibling groups — 16 `q/k/v` + 64 `gate/up`,
-  GDN `in_proj_a`/`in_proj_b` and vision tower in BF16, 17.21 GB on disk).
+- **Packages:** public Hugging Face packages BF16 `vllm-sr/d3-turbo`
+  (`ada23d21`, `model_sha256` `bd87578b3778`, 52.18 GB on disk) vs NVFP4
+  `vllm-sr/d3-turbo-NVFP4` (`e2ba8520`, `model_sha256` `60774b475dca`,
+  `nvfp4-pack-quantized`, 400 quantized projections, 80 merged sibling groups —
+  16 `q/k/v` + 64 `gate/up`, GDN `in_proj_qkv`/`in_proj_z` kept as separate
+  weights sharing FP4 input quantization via `quantized.project()` where their
+  `input_global` matches, GDN `in_proj_a`/`in_proj_b` and vision tower in BF16,
+  17.21 GB on disk).
 
 ## Agreement and accuracy
 
