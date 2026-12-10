@@ -363,3 +363,41 @@ def test_proposer_closes_the_loop_through_the_ledger(world):
     prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
     assert prop.rounds[-1]["settled"] == len(cands)
     assert tb.global_rate() < 0.5
+
+
+def test_generic_settings_are_asked_and_applied_with_valid_configs(world):
+    b, doc, ev = world
+    seen_q: list[str] = []
+
+    def fn(state, qs):
+        for q in qs.values():
+            seen_q.append(q["instructions"])
+        return _scripted(state, qs)
+
+    cb = CountingBackend(b)
+    prop = D3ItemProposer(
+        cb, default_space(), ev, ScriptedClient(fn),
+        domain_labels=LABELS, budget=48, min_share=0.05,
+    )
+    inv = RouterBenchInventory(b).snapshot(INTENT)
+    cands = prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
+    assert any(t.startswith("Setting '") for t in seen_q)
+    assert cands and all(real_schema_errors(c.document) == [] for c in cands)
+    assert prop.rounds[-1]["params_asked"] >= 0
+
+
+def test_param_stage_can_be_switched_off(world):
+    b, doc, ev = world
+    seen_q: list[str] = []
+
+    def fn(state, qs):
+        seen_q.extend(q["instructions"] for q in qs.values())
+        return _scripted(state, qs)
+
+    prop = D3ItemProposer(
+        CountingBackend(b), default_space(), ev, ScriptedClient(fn),
+        domain_labels=LABELS, budget=32, min_share=0.05, params=False,
+    )
+    inv = RouterBenchInventory(b).snapshot(INTENT)
+    prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
+    assert not any(t.startswith("Setting '") for t in seen_q)

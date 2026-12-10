@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 import random
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Sequence
 
@@ -81,6 +82,9 @@ class D3ItemProposer:
         max_ab: int = 8,
         top_k: int = 3,
         refine: bool = False,
+        params: bool = True,
+        max_params: int = 48,
+        max_param_ab: int = 6,
         min_share: float = 0.015,
         max_domains: int = 12,
         workers: int = 8,
@@ -97,6 +101,7 @@ class D3ItemProposer:
         self.domain_labels = list(domain_labels)
         self.conf, self.budget, self.max_ab, self.top_k = conf, budget, max_ab, top_k
         self.refine = refine
+        self.params, self.max_params, self.max_param_ab = params, max_params, max_param_ab
         self.min_share, self.max_domains, self.workers = min_share, max_domains, workers
         self.rng = rng or random.Random(0)
         self.ledger, self.trust = ledger, trust
@@ -491,6 +496,19 @@ class D3ItemProposer:
         if cur.key() != P_conf.key():
             scored.append((cur_s, "a/b", cur))
 
+        pchanges: dict[str, dict[str, Any]] = {}
+        if self.params:
+            top_pol = max(
+                (t for t in scored if t[0] > base_score + 1e-9),
+                key=lambda t: t[0], default=None,
+            )
+            pbase = doc_of(top_pol[2]) if top_pol else version.document
+            if self._now() - start_evals < self.budget - self._reserve():
+                extra, pchanges = self._param_stage(
+                    pbase, ctx, goal, floor, ref, objective, seen, start_evals
+                )
+                scored.extend(extra)
+
         out_docs = self._finalize(
             scored, base_score, version, doc_of, objective, seen, goal, inventory, intent,
             findings, start_evals,
@@ -509,7 +527,9 @@ class D3ItemProposer:
             cands.append(cand)
             if self.trust is not None:
                 self.trust.record(
-                    cand.id, self._d3_items(P0, policy_from_doc(doc), ans, rows_by)
+                    cand.id,
+                    self._d3_items(P0, policy_from_doc(doc), ans, rows_by)
+                    + self._param_items(doc, version.document, pchanges),
                 )
         self.rounds.append(
             {
@@ -521,11 +541,160 @@ class D3ItemProposer:
                 "evals": self._now() - start_evals,
                 "settled": settled,
                 "distrusted": len(distrust),
+                "params_asked": len(pchanges),
                 "base": base_score,
                 "best": max((s for s, _, _ in scored), default=base_score),
             }
         )
         return cands
+
+    # ------------------------------------------------------- generic params
+    _HINTS = {
+        "signal_thresholds": (
+            "A higher value makes this signal match fewer requests (stricter); "
+            "a lower value makes it match more."
+        ),
+        "model_scores": (
+            "A higher score makes the router prefer this model for the domain."
+        ),
+        "algorithm": (
+            "Controls how the router weighs or accepts answers when it chooses "
+            "between models."
+        ),
+    }
+
+    @staticmethod
+    def _leaf(path: str) -> str:
+        parts = re.sub(r"\[[^\]]*\]", "", path).split(".")
+        return ".".join(parts[-2:])
+
+    @staticmethod
+    def _owner(path: str) -> str:
+        names = re.findall(r"\[name=([^\]]+)\]", path)
+        return names[-1] if names else "*"
+
+    def _param_options(self, prm, cur) -> list[tuple[str, Any, str]]:
+        if prm.kind in ("float", "int"):
+            span = float(prm.hi) - float(prm.lo)
+            cur_f = float(cur)
+            out = [("keep", cur, f"keep the current value {cur}")]
+            for key, delta, word in (("up", 0.2 * span, "raise"), ("down", -0.2 * span, "lower")):
+                v = prm.clamp(cur_f + delta)
+                if v != prm.clamp(cur_f) and all(v != o[1] for o in out):
+                    out.append((key, v, f"{word} to {v}"))
+            return out
+        if prm.kind == "bool":
+            return [("true", True, "turn on"), ("false", False, "turn off")]
+        return [
+            (str(c), c, ("keep " if c == cur else "set to ") + str(c))
+            for c in prm.choices
+        ]
+
+    def _param_stage(self, base_doc, ctx, goal, floor, ref, objective, seen, start_evals):
+        """Ask d3 about every other tunable setting, one question each."""
+        found = [
+            p for p in self.space.params(base_doc, ctx)
+            if p.risk != "high" and not p.path.endswith("escalate.accept.systemone.gte")
+        ][: self.max_params]
+        pans: dict[str, dict[str, Any]] = {}
+        qs: dict[str, Any] = {}
+        for i, prm in enumerate(found):
+            cur = prm.read(base_doc)
+            opts = self._param_options(prm, cur)
+            if len(opts) < 2:
+                continue
+            owner = self._owner(prm.path)
+            rng_txt = (
+                f" Allowed range {prm.lo} to {prm.hi}."
+                if prm.kind in ("float", "int") else ""
+            )
+            key = f"p{i}"
+            qs[key] = {
+                "type": "choice",
+                "instructions": (
+                    f"Setting '{self._leaf(prm.path)}'"
+                    + (f" for {_q(owner)}" if owner != "*" else "")
+                    + f" (current value {cur}).{rng_txt} "
+                    + self._HINTS.get(prm.domain, "")
+                    + " Which choice fits this scenario best?"
+                ),
+                "choices": [{"key": k, "description": d} for k, _, d in opts],
+            }
+            pans[key] = {
+                "param": prm, "opts": {k: v for k, v, _ in opts}, "cur": cur,
+                "item": (owner, "param:" + self._leaf(prm.path)),
+            }
+        if not qs:
+            return [], {}
+        state = (
+            "You are tuning an LLM router. Goal: serve every request at the lowest "
+            f"cost while overall quality stays at or above {floor:.0%}.\n"
+            f"The current config reaches quality {ref['quality']:.0%} at "
+            f"{_usd(ref['cost'])}"
+            + (
+                ", which is BELOW the requirement: restoring quality comes first."
+                if ref["quality"] < floor
+                else f", which meets the requirement (at least {floor:.0%})."
+            )
+        )
+        keys = list(qs)
+        batches = [keys[i : i + 48] for i in range(0, len(keys), 48)]
+        for b in batches:
+            r = self._ask(state, {k: qs[k] for k in b}) or {}
+            for k in b:
+                if k in r:
+                    a = self._parse(r[k])
+                    pans[k].update(top=a["top"], second=a["second"], conf=a["conf"])
+        pans = {k: v for k, v in pans.items() if "top" in v}
+
+        def factor(v):
+            return self.trust.factor(*v["item"]) if self.trust else 1.0
+
+        def banned(v):
+            return bool(self.trust and self.trust.distrusted(*v["item"]))
+
+        cur_doc = base_doc
+        scored: list[tuple[float, str, Any]] = []
+        changes = {
+            k: v for k, v in pans.items()
+            if v["top"] != "keep" and not banned(v)
+            and v["opts"].get(v["top"]) != v["cur"]
+        }
+        conf_ch = {k: v for k, v in changes.items() if v["conf"] * factor(v) >= self.conf}
+        if conf_ch:
+            doc = cur_doc
+            for v in conf_ch.values():
+                doc = v["param"].with_value(doc, v["opts"][v["top"]])
+            sc = self._count_score(doc, objective, seen)
+            scored.append((sc, "params", doc))
+            cur_doc, cur_s = doc, sc
+        else:
+            cur_s = self._count_score(cur_doc, objective, seen)
+        unsure = sorted(
+            (k for k in changes if k not in conf_ch),
+            key=lambda k: 1 - changes[k]["conf"],
+            reverse=True,
+        )[: self.max_param_ab]
+        accepted = False
+        for k in unsure:
+            if self._now() - start_evals >= self.budget - self._reserve():
+                break
+            v = changes[k]
+            doc = v["param"].with_value(cur_doc, v["opts"][v["top"]])
+            sc = self._count_score(doc, objective, seen)
+            if sc > cur_s + 1e-9:
+                cur_doc, cur_s, accepted = doc, sc, True
+        if accepted:
+            scored.append((cur_s, "params a/b", cur_doc))
+        return scored, changes
+
+    def _param_items(self, doc, parent, changes) -> list[tuple[str, str]]:
+        out = []
+        for v in changes.values():
+            want = v["opts"][v["top"]]
+            if v["param"].read(doc) == want and v["param"].read(parent) != want:
+                out.append(v["item"])
+        return out
 
     def _learn(self) -> int:
         """Settle earlier candidates from the gate's verdicts in the ledger."""
@@ -555,9 +724,10 @@ class D3ItemProposer:
         uniq: list[tuple[float, str, Any]] = []
         keys: set[tuple] = set()
         for s, label, P in good:
-            if P.key() in keys:
+            k = _stable_digest(P) if isinstance(P, dict) else P.key()
+            if k in keys:
                 continue
-            keys.add(P.key())
+            keys.add(k)
             uniq.append((s, label, P))
         out = uniq[: self.top_k]
         remaining = self.budget - (self._now() - start_evals)
@@ -565,7 +735,7 @@ class D3ItemProposer:
             # d3 chose the structure; BO then tunes numeric knobs and evolution
             # explores the rest, both from d3's best config (or the parent when
             # d3 found nothing better), on the budget d3 left over.
-            cur_doc = doc_of(uniq[0][2]) if uniq else version.document
+            cur_doc = (uniq[0][2] if isinstance(uniq[0][2], dict) else doc_of(uniq[0][2])) if uniq else version.document
             cur_s = uniq[0][0] if uniq else base
 
             def seeded() -> Version:

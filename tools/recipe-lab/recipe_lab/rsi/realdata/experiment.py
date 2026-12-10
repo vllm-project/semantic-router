@@ -162,6 +162,11 @@ ARMS: tuple[Arm, ...] = (
         note="BO then evolution, no d3 (same pipeline)",
     ),
     Arm(
+        "X7_hybrid_noparams", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid_np",
+        note="hybrid, d3 judges only the four policy items",
+    ),
+    Arm(
         "X6_hybrid_learn", "rsi", ("d3_items",), topology=True,
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="learn",
         note="hybrid, d3 trust learned from gate verdicts",
@@ -318,7 +323,8 @@ def _build(
             domain_labels=labels,
             budget=budget or BUDGET,
             max_ab=max(2, min(8, (budget or BUDGET) // 2)),
-            refine=arm.d3 in ("hybrid", "null", "learn"),
+            refine=arm.d3 in ("hybrid", "hybrid_np", "null", "learn"),
+            params=arm.d3 != "hybrid_np",
             ledger=FileLedger(Path(workdir) / "ledger.jsonl") if arm.d3 == "learn" else None,
             trust=(
                 TrustBook(state_path=Path(workdir) / "d3_trust.json")
