@@ -85,6 +85,7 @@ zh-Hans	model-runtime/deploy/placement-and-scaling.md
 zh-Hans	model-runtime/deploy/readiness-and-monitoring.md
 zh-Hans	model-runtime/deploy/remote-services.md
 zh-Hans	model-runtime/deploy/troubleshooting.md
+zh-Hans	model-runtime/deploy/vllm-engine.md
 zh-Hans	model-runtime/extend/plugins.md
 zh-Hans	model-runtime/get-started/choose-a-model.md
 zh-Hans	model-runtime/get-started/overview.md
