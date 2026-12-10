@@ -80,8 +80,10 @@ export function useTopologyData(): UseTopologyDataResult {
   const defaultRecipe = scopes.find((scope) => scope.id === rawConfig?.default_recipe?.name)
   // A top-level scope represents the configured default recipe. Keep its
   // authored bindings instead of the editor's synthetic model.
+  // Only an authored default recipe's bindings replace the editor's synthetic
+  // one; an empty list would hide the entrypoint the Router serves.
   const routingScopes = scopes.map((scope) =>
-    scope.source === 'routing' && defaultRecipe && defaultRecipe !== scope
+    scope.source === 'routing' && defaultRecipe && defaultRecipe !== scope && defaultRecipe.entrypointModelNames.length > 0
       ? { ...scope, entrypointModelNames: defaultRecipe.entrypointModelNames }
       : scope,
   )
