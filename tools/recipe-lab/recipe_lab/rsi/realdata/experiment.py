@@ -25,6 +25,7 @@ from recipe_lab.rsi.d3 import (
     D3Client,
     D3ItemProposer,
     NullClient,
+    TrustBook,
     RandomClient,
     RandomSpaceProposer,
 )
@@ -44,6 +45,7 @@ from recipe_lab.rsi.realdata.backend import (
 from recipe_lab.rsi.realdata.matrix import DatasetSpec, World, get_dataset, routerbench_world
 from recipe_lab.rsi.realdata.universe import Universe, load_routerbench
 from recipe_lab.rsi.registry import build_registry
+from recipe_lab.rsi.store import FileLedger
 from recipe_lab.rsi.validate import CandidateValidator, real_schema_errors
 
 DATA = Path(
@@ -158,6 +160,11 @@ ARMS: tuple[Arm, ...] = (
         "X5_bo_evolve", "rsi", ("d3_items",), topology=True,
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="null",
         note="BO then evolution, no d3 (same pipeline)",
+    ),
+    Arm(
+        "X6_hybrid_learn", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="learn",
+        note="hybrid, d3 trust learned from gate verdicts",
     ),
     Arm(
         "X4_hybrid", "rsi", ("d3_items",), topology=True,
@@ -311,7 +318,13 @@ def _build(
             domain_labels=labels,
             budget=budget or BUDGET,
             max_ab=max(2, min(8, (budget or BUDGET) // 2)),
-            refine=arm.d3 in ("hybrid", "null"),
+            refine=arm.d3 in ("hybrid", "null", "learn"),
+            ledger=FileLedger(Path(workdir) / "ledger.jsonl") if arm.d3 == "learn" else None,
+            trust=(
+                TrustBook(state_path=Path(workdir) / "d3_trust.json")
+                if arm.d3 == "learn"
+                else None
+            ),
             rng=random.Random(seed + 6),
         )
     orch = RSIOrchestrator(
@@ -456,6 +469,8 @@ def run_trial(args: tuple) -> dict[str, Any]:
             out["d3_calls"] = d3p.d3_calls
             out["d3_errors"] = len(d3p.errors)
             out["d3_rounds"] = d3p.rounds
+            if d3p.trust is not None:
+                out["d3_trust"] = d3p.trust.summary()
             if d3p.errors:
                 out["d3_error_sample"] = d3p.errors[0]
         return out

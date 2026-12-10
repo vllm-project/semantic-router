@@ -296,3 +296,70 @@ def test_orchestrator_loop_with_d3_proposer_promotes_valid_config(tmp_path):
     assert promoted >= 1
     q = b.truth(orch.versions.get_active().document)
     assert q["quality"] >= 0.7 - 0.02
+
+
+def test_trust_book_learns_from_verdicts_and_persists(tmp_path):
+    from recipe_lab.rsi.d3 import TrustBook
+
+    path = tmp_path / "trust.json"
+    t = TrustBook(state_path=path)
+    assert t.factor("math", "pick") == 1.0 and not t.distrusted("math", "pick")
+    for i in range(4):
+        t.record(f"c{i}", [("math", "pick")])
+    t.ingest(
+        [{"payload": {"candidate_id": f"c{i}", "result": "FAIL"}} for i in range(4)]
+    )
+    assert t.distrusted("math", "pick")
+    assert t.factor("math", "pick") < 1.0
+    assert not t.distrusted("law", "pick")  # other domains are untouched
+    # settled once: replaying the same verdicts changes nothing
+    before = dict(t.bad)
+    t.ingest([{"payload": {"candidate_id": "c0", "result": "FAIL"}}])
+    assert t.bad == before
+    again = TrustBook(state_path=path)
+    assert again.distrusted("math", "pick")
+
+
+def test_trust_blame_is_shared_and_passes_raise_trust():
+    from recipe_lab.rsi.d3 import TrustBook
+
+    t = TrustBook()
+    t.record("a", [("x", "pick"), ("x", "gate")])
+    t.record("b", [("y", "pick")])
+    t.ingest(
+        [
+            {"payload": {"candidate_id": "a", "result": "FAIL"}},
+            {"payload": {"candidate_id": "b", "result": "PASS"}},
+        ]
+    )
+    assert abs(t.bad["x|pick"] - 0.5) < 1e-9
+    assert t.trust("y", "pick") > t.trust("x", "pick")
+
+
+class _FakeLedger:
+    def __init__(self):
+        self.rows = []
+
+    def list(self, kind=None, limit=100):
+        return [r for r in self.rows if kind is None or r["kind"] == kind]
+
+
+def test_proposer_closes_the_loop_through_the_ledger(world):
+    from recipe_lab.rsi.d3 import TrustBook
+
+    b, doc, ev = world
+    led, tb = _FakeLedger(), TrustBook()
+    inv = RouterBenchInventory(b).snapshot(INTENT)
+    prop = D3ItemProposer(
+        CountingBackend(b), default_space(), ev, ScriptedClient(_scripted),
+        domain_labels=LABELS, budget=24, min_share=0.05, ledger=led, trust=tb,
+    )
+    cands = prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
+    assert cands and tb.prov  # provenance recorded for what it emitted
+    for cid in list(tb.prov):
+        led.rows.append(
+            {"kind": "verdict", "payload": {"candidate_id": cid, "result": "FAIL"}}
+        )
+    prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
+    assert prop.rounds[-1]["settled"] == len(cands)
+    assert tb.global_rate() < 0.5

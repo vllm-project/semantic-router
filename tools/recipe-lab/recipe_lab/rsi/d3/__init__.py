@@ -10,6 +10,7 @@ from recipe_lab.rsi.d3.client import (
 )
 from recipe_lab.rsi.d3.policy import Policy, apply_policy, policy_from_doc
 from recipe_lab.rsi.d3.proposer import D3ItemProposer
+from recipe_lab.rsi.d3.trust import TrustBook
 
 __all__ = [
     "CountingBackend",
@@ -17,6 +18,7 @@ __all__ = [
     "D3Client",
     "D3Error",
     "D3ItemProposer",
+    "TrustBook",
     "Policy",
     "NullClient",
     "RandomClient",

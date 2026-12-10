@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Sequence
 
 from recipe_lab.rsi.d3.client import D3Error
+from recipe_lab.rsi.d3.trust import TrustBook
 from recipe_lab.rsi.d3.policy import (
     DEFAULT,
     GATES,
@@ -83,6 +84,8 @@ class D3ItemProposer:
         min_share: float = 0.015,
         max_domains: int = 12,
         workers: int = 8,
+        ledger: Any = None,
+        trust: TrustBook | None = None,
         rng: random.Random | None = None,
     ) -> None:
         self.backend, self.space, self.evidence, self.client = (
@@ -96,16 +99,21 @@ class D3ItemProposer:
         self.refine = refine
         self.min_share, self.max_domains, self.workers = min_share, max_domains, workers
         self.rng = rng or random.Random(0)
+        self.ledger, self.trust = ledger, trust
         # telemetry for the harness
         self.evals = 0
         self.d3_calls = 0
         self.errors: list[str] = []
         self.rounds: list[dict[str, Any]] = []
+        self._distrust_frac = 0.0
 
     # ------------------------------------------------------------------ utils
     def _reserve(self) -> int:
         """Evaluations kept back for BO and evolution after d3's own steps."""
-        return self.budget // 2 if self.refine and self.budget >= 32 else 0
+        if not (self.refine and self.budget >= 32):
+            return 0
+        share = 0.5 + 0.3 * self._distrust_frac
+        return int(self.budget * min(share, 0.8))
 
     def _now(self) -> int:
         """Evaluations spent so far (the backend counts them when it can)."""
@@ -332,6 +340,7 @@ class D3ItemProposer:
         inventory: InventorySnapshot,
         intent: IntentSpec,
     ) -> list[Candidate]:
+        settled = self._learn()
         ctx = build_context(
             inventory, intent, self.evidence, goal, domain_labels=self.domain_labels
         )
@@ -429,8 +438,15 @@ class D3ItemProposer:
                     P = self._set(P, d, kind, a[use], ans, rows_by)
             return P
 
-        all_keys = set(ans)
-        conf_keys = {k for k, a in ans.items() if a["conf"] >= self.conf}
+        distrust = (
+            {k for k in ans if self.trust.distrusted(*k)} if self.trust else set()
+        )
+        self._distrust_frac = len(distrust) / len(ans) if ans else 0.0
+        all_keys = set(ans) - distrust
+        conf_keys = {
+            k for k in all_keys
+            if ans[k]["conf"] * (self.trust.factor(*k) if self.trust else 1.0) >= self.conf
+        }
         unsure = sorted(
             (k for k in all_keys - conf_keys),
             key=lambda k: shares.get(k[0], 0.0) * (1 - ans[k]["conf"]),
@@ -491,6 +507,10 @@ class D3ItemProposer:
             if cand is None:
                 continue
             cands.append(cand)
+            if self.trust is not None:
+                self.trust.record(
+                    cand.id, self._d3_items(P0, policy_from_doc(doc), ans, rows_by)
+                )
         self.rounds.append(
             {
                 "domains": len(doms),
@@ -499,11 +519,33 @@ class D3ItemProposer:
                 "ab": len(ab_log),
                 "ab_accept": sum(1 for x in ab_log if x[2]),
                 "evals": self._now() - start_evals,
+                "settled": settled,
+                "distrusted": len(distrust),
                 "base": base_score,
                 "best": max((s for s, _, _ in scored), default=base_score),
             }
         )
         return cands
+
+    def _learn(self) -> int:
+        """Settle earlier candidates from the gate's verdicts in the ledger."""
+        if self.trust is None or self.ledger is None:
+            return 0
+        try:
+            rows = self.ledger.list(kind="verdict", limit=1_000_000)
+        except OSError:
+            return 0
+        return self.trust.ingest(rows)
+
+    def _d3_items(self, P0: Policy, Pc: Policy, ans, rows_by) -> list[tuple[str, str]]:
+        """Items of a candidate that d3 proposed and that differ from the parent."""
+        out = []
+        for (d, kind), a in ans.items():
+            want = self._get(self._set(P0, d, kind, a["top"], ans, rows_by), d, kind)
+            got, was = self._get(Pc, d, kind), self._get(P0, d, kind)
+            if got != was and got == want:
+                out.append((d, kind))
+        return out
 
     def _finalize(
         self, scored, base, version, doc_of, objective, seen, goal, inventory, intent,
