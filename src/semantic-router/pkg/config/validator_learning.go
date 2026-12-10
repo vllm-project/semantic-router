@@ -79,11 +79,12 @@ func validateRouterLearningAdaptationConfig(cfg RouterLearningAdaptationConfig) 
 		return err
 	}
 	switch strings.TrimSpace(cfg.Strategy) {
-	case "", RouterLearningStrategyRoutingSampling:
+	case "", RouterLearningStrategyRoutingSampling, RouterLearningStrategySuccessConstrained:
 	default:
 		return fmt.Errorf(
-			"global.router.learning.adaptation.strategy must be %q, got %q",
+			"global.router.learning.adaptation.strategy must be %q or %q, got %q",
 			RouterLearningStrategyRoutingSampling,
+			RouterLearningStrategySuccessConstrained,
 			cfg.Strategy,
 		)
 	}

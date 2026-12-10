@@ -15,6 +15,7 @@ from cli.commands.optimize import optimize
 from cli.commands.recipe import recipe
 from cli.commands.request import request
 from cli.commands.route import route
+from cli.commands.rsi import rsi
 from cli.commands.runtime import dashboard, logs, serve, status, stop
 from cli.commands.storage import storage
 from cli.commands.usage import usage
@@ -41,6 +42,7 @@ REGISTERED_COMMANDS = (
     connect,
     benchmark,
     optimize,
+    rsi,
     status,
     logs,
     stop,

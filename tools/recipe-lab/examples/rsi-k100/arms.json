@@ -1,0 +1,40 @@
+{
+  "arms": [
+    {
+      "id": "A0_static",
+      "description": "Frozen bootstrap recipe, learning off",
+      "learning": false,
+      "rsi": false
+    },
+    {
+      "id": "A1_online_only",
+      "description": "Same recipe, Router Learning short loop only",
+      "learning": true,
+      "rsi": false
+    },
+    {
+      "id": "A2_rsi_shadow",
+      "description": "RSI long loop shadow; no primary traffic shift",
+      "learning": true,
+      "rsi": true,
+      "autonomy": "shadow"
+    },
+    {
+      "id": "A4_rsi_auto",
+      "description": "RSI auto after graduation; zero human recipe edits",
+      "learning": true,
+      "rsi": true,
+      "autonomy": "auto"
+    }
+  ],
+  "benchmark": {
+    "tool": "vllm-sr benchmark",
+    "profiles": ["quick", "standard"],
+    "families": ["mmlu-pro", "gpqa-diamond"]
+  },
+  "success_criteria": {
+    "human_recipe_edits": 0,
+    "quality_non_inferior_delta": 0.01,
+    "prefer": "lower_strong_share_or_cost"
+  }
+}
