@@ -64,10 +64,10 @@ func issuedShortToolCallID(id string) string {
 
 // routerToolCallIDs keeps, per session, the provider id behind each short id
 // a client holds.
-var routerToolCallIDs = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+var routerToolCallIDs = newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
 
 func resetToolCallIDsForTesting() {
-	routerToolCallIDs = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+	routerToolCallIDs = newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
 }
 
 // toolCallIDShortener returns the id a client receives for each provider

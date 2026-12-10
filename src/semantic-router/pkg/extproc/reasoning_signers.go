@@ -20,10 +20,10 @@ import (
 
 // routerReasoningSigners keeps, per session, the model that signed each block
 // of reasoning, by a digest of its signature.
-var routerReasoningSigners = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+var routerReasoningSigners = newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
 
 func resetReasoningSignersForTesting() {
-	routerReasoningSigners = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+	routerReasoningSigners = newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
 }
 
 // reasoningSignature is the opaque part of a signed block of reasoning: a

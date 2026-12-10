@@ -303,7 +303,7 @@ func TestAShortToolCallIDIsRestoredOnlyForItsModel(t *testing.T) {
 // A session keeps its ids while it is in use, protection's idle timeout after
 // each use, and the store keeps the most recently used ids within its bound.
 func TestToolCallIDStoreKeepsIDsWhileTheSessionIsInUse(t *testing.T) {
-	store := newSessionMemo(2, sessionMemoBytes)
+	store := newSessionMemo("test", 2, sessionMemoBytes)
 	start := time.Unix(1_700_000_000, 0)
 	ttl := 30 * time.Minute
 	first := sessionMemoKey{scope: "s", id: "call_a"}
@@ -330,7 +330,7 @@ func TestToolCallIDStoreKeepsIDsWhileTheSessionIsInUse(t *testing.T) {
 func TestToolCallIDStoreKeepsWithinItsBytes(t *testing.T) {
 	signed := func(fill byte) string { return strings.Repeat(string(fill), 4000) }
 	entrySize := len("s") + len("call_a") + 4000 + len("gemini")
-	store := newSessionMemo(16, 2*entrySize)
+	store := newSessionMemo("test", 16, 2*entrySize)
 	now, ttl := time.Unix(1_700_000_000, 0), 30*time.Minute
 	key := func(id string) sessionMemoKey { return sessionMemoKey{scope: "s", id: id} }
 	store.put(key("call_a"), signed('a'), "gemini", ttl, now)
