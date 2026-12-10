@@ -1727,6 +1727,9 @@ class RouterLearningIdentityConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     headers: Optional[RouterLearningIdentityHeadersConfig] = None
+    # trust (default) or ignore the session, thread and turn ids a request
+    # carries in its body and in Codex's turn metadata header.
+    body: Optional[Literal["trust", "ignore"]] = None
 
 
 class RouterLearningProtectionTuningConfig(BaseModel):

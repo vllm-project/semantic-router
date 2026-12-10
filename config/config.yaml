@@ -2534,6 +2534,10 @@ global:
             # model inside the session. Unset, protection reads the agent Claude
             # Code (this header, on subagent calls) or Codex (thread-id) sends.
             agent: x-claude-code-agent-id
+          # trust (default) or ignore the session, thread and turn ids a
+          # request carries in its body (Codex's client_metadata) and in
+          # Codex's turn metadata header; ignore leaves the headers above.
+          body: trust
         tuning:
           idle_timeout_seconds: 300
           min_turns_before_switch: 1

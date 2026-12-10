@@ -182,7 +182,7 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	request.Trusted.CorrelationID = ctx.RequestID
 	ctx.IngressBodyBytes = len(body)
 	attachSemanticRequest(ctx, &request)
-	observeAgentTurn(ctx, body)
+	observeAgentTurn(ctx, body, r.Config != nil && r.Config.RouterLearning.Protection.Identity.IgnoresBody())
 	r.observeApprovalReview(ctx, body, &request)
 	observeSessionTitleRequest(ctx, &request)
 	ctx.RequestAutoStore = cloneBoolPtr(request.AutoStore)
