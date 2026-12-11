@@ -1,7 +1,7 @@
 from importlib import metadata
 
 import pytest
-from vllm_srun.accel.kernels import Kernel, KernelSet, reference_kernels
+from vllm_srun.accel.kernels import INVARIANT, Kernel, KernelSet, reference_kernels
 from vllm_srun.plugins import registry
 from vllm_srun.plugins.base import (
     Accelerator,
@@ -141,3 +141,24 @@ def test_kernel_registry_prefers_exact_kernels():
     assert kernels.select("sdpa").source == "fast-but-approximate"
     with pytest.raises(KeyError):
         KernelSet("cpu").select("missing")
+
+
+def test_batch_invariant_kernels_run_where_a_device_registers_them():
+    kernels = reference_kernels("cpu")
+    for name in ("linear", "varlen_attention"):
+        kernels.register(
+            Kernel(name, lambda *a, **k: None, "invariant", True, INVARIANT)
+        )
+    kernels.register(Kernel("varlen_attention", lambda *a, **k: None, "fast", False))
+    assert kernels.select("linear").source == "torch-reference"
+    assert kernels.preferred_source("varlen_attention") == "fast"
+    assert kernels.use_invariant() == (
+        "causal_conv1d",
+        "chunk_gated_delta_rule",
+        "geglu",
+        "rotary_half",
+        "sdpa",
+    )
+    assert kernels.select("linear").source == "invariant"
+    assert kernels.preferred_source("varlen_attention") == "invariant"
+    assert kernels.select("sdpa").source == "torch-reference"

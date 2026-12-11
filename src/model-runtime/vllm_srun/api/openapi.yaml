@@ -1874,6 +1874,11 @@ components:
           description: |
             The most input tokens one question of a Decision model may have, as configured; null keeps the
             package's limit. The limit the model applies is the card's `limits.max_input_tokens`.
+        batch_invariant:
+          type: boolean
+          description: |
+            Whether every row answers the same alone or in any batch: the kernels' invariant variants where the
+            device has them, else each row alone (`max_num_seqs` 1).
     GoldenStatus:
       type: object
       required: [status]

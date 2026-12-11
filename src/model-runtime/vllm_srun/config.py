@@ -60,7 +60,11 @@ class EngineArgs:
     model's family. ``max_model_len`` is the most input tokens one question of
     a Decision model may have: it lowers the package's limit, never raises it,
     and a longer question fails with ``max_length_exceeded`` before any
-    forward; None keeps the package's limit.
+    forward; None keeps the package's limit. ``batch_invariant`` answers every
+    row the same alone or in any batch: the kernels run their ``invariant``
+    variants where the device has them, and a model that still answers a row
+    differently in a batch runs each row alone. It runs at ``dtype`` auto
+    without shared context.
     """
 
     max_num_seqs: int | None = None
@@ -69,6 +73,7 @@ class EngineArgs:
     dtype: str = "auto"
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    batch_invariant: bool = False
 
     def __post_init__(self) -> None:
         if self.max_num_seqs is not None:
@@ -108,6 +113,12 @@ class EngineArgs:
                 raise ValueError("max_model_len must be an integer")
             if self.max_model_len < 1:
                 raise ValueError("max_model_len must be at least 1")
+        if not isinstance(self.batch_invariant, bool):
+            raise ValueError("batch_invariant must be a boolean")
+        if self.batch_invariant and self.enable_shared_context:
+            raise ValueError("batch_invariant runs without enable_shared_context")
+        if self.batch_invariant and self.dtype != "auto":
+            raise ValueError("batch_invariant runs at dtype auto only")
 
     def describe(self, shared_context: bool) -> dict[str, Any]:
         """The arguments as ``/v1/models`` reports them, with shared context resolved."""
@@ -118,6 +129,7 @@ class EngineArgs:
             "dtype": self.dtype,
             "enable_shared_context": shared_context,
             "max_model_len": self.max_model_len,
+            "batch_invariant": self.batch_invariant,
         }
 
 
@@ -156,6 +168,7 @@ class ModelConfig:
     dtype: str | None = None
     enable_shared_context: bool | None = None
     max_model_len: int | None = None
+    batch_invariant: bool | None = None
 
     def engine_args(self, defaults: EngineArgs) -> EngineArgs:
         """This model's engine arguments: its own where it sets them, else ``defaults``."""

@@ -8,6 +8,7 @@ import shutil
 import pytest
 from starlette.testclient import TestClient
 from vllm_srun import dtypes
+from vllm_srun import runtime as runtime_module
 from vllm_srun.accel import onednn
 from vllm_srun.api.app import create_app
 from vllm_srun.config import (
@@ -20,7 +21,8 @@ from vllm_srun.config import (
 from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.errors import RuntimeServiceError, VerificationError
 from vllm_srun.families.task_heads import family as task_heads
-from vllm_srun.plugins.base import BackboneSpec, DtypePolicy, ModelSpec
+from vllm_srun.heads.task import identical
+from vllm_srun.plugins.base import BackboneSpec, DtypePolicy, ModelSpec, SurfaceRequest
 from vllm_srun.runtime import Runtime
 from vllm_srun.testing.fixtures import write_fixture
 
@@ -276,6 +278,7 @@ def test_a_models_own_engine_arguments_reach_its_batcher_and_scheduler(qwen3_pac
             "dtype": "auto",
             "enable_shared_context": True,
             "max_model_len": None,
+            "batch_invariant": False,
         }
     finally:
         runtime.stop()
@@ -346,6 +349,53 @@ def test_a_task_model_is_approximate_where_its_packed_linears_are_not_invariant(
         assert not served.model.engine_model.batch_invariant
         assert not served.model.batch_invariant
         assert served.numerics == "approximate"
+    finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize("family", ["decision2", "vela3"])
+def test_batch_invariant_runs_each_row_alone_where_a_batch_moves_an_answer(
+    family, tmp_path
+):
+    runtime = serve(
+        write_fixture(tmp_path / family, family=family), batch_invariant=True
+    )
+    try:
+        served = runtime.served[0]
+        assert not served.model.batch_invariant and not served.shared
+        assert served.scheduler.batcher.max_num_seqs == 1
+        assert served.numerics == "exact"
+        assert served.card([])["engine_args"]["batch_invariant"]
+        plans = [
+            served.model.plan_surface(
+                golden["surface"],
+                SurfaceRequest(golden["surface"], golden["body"], None, False, 0.0),
+            )
+            for golden in served.family.golden(served.package)
+        ]
+        alone = [served.submit_items(plan.items, None).result() for plan in plans]
+        futures = served.submit_items_group(
+            [plan.items for plan in plans], [None] * len(plans)
+        )
+        assert identical(alone, [future.result() for future in futures])
+    finally:
+        runtime.stop()
+
+
+def test_batch_invariant_merges_requests_where_rows_answer_alike(
+    qwen3_package, monkeypatch
+):
+    monkeypatch.setattr(runtime_module, "answers_alike", lambda *args: True)
+    loads = recorded_loads(monkeypatch)
+    runtime = serve(qwen3_package, batch_invariant=True)
+    try:
+        ((_, options),) = loads
+        assert options.batch_invariant and options.exact_kernels_only
+        assert not options.reduced_precision
+        served = runtime.served[0]
+        assert served.model.batch_invariant and not served.shared
+        assert served.scheduler.batcher.max_num_seqs == DEFAULT_MAX_NUM_SEQS
+        assert served.numerics == "exact"
     finally:
         runtime.stop()
 

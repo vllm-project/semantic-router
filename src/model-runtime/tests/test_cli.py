@@ -115,6 +115,14 @@ def test_removed_flags_name_their_replacements(capsys, argv, message):
         ),
         (["--batch-window-ms", "-1"], "--batch-window-ms must be between 0 and 1000"),
         (["--max-model-len", "0"], "--max-model-len must be at least 1"),
+        (
+            ["--batch-invariant", "--enable-shared-context"],
+            "--batch-invariant runs without enable-shared-context",
+        ),
+        (
+            ["--batch-invariant", "--dtype", "float32"],
+            "--batch-invariant runs at dtype auto only",
+        ),
     ],
 )
 def test_invalid_engine_arguments_are_refused(argv, message):
