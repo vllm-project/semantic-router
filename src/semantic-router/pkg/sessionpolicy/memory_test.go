@@ -30,6 +30,7 @@ func (s *session) instruct(text, continuity, feedback string) {
 		Hash: s.hasher.Hash(text), Decision: "code", Role: "work",
 		Continuity: Answer{Label: continuity, Probability: 0.9},
 		Feedback:   Answer{Label: feedback, Probability: 0.8},
+		Fallback:   continuity == "" || feedback == "",
 	})
 }
 

@@ -2614,12 +2614,36 @@ global:
             max_bytes: 4096
             opener_excerpt_bytes: 120
           # The systemone rules whose answers the memory records; empty
-          # records none.
+          # records none. complexity is a choice of easy, medium or hard.
           questions:
             continuity: continuity
             feedback: ""
             role: request_kind
             pace: ""
+            complexity: ""
+          # The keyword rules the policy reads: another_approach asks for
+          # another approach; satisfied, side, back and wrong stand in for a
+          # continuity or feedback answer the decision model left out.
+          cues:
+            another_approach: ""
+            satisfied: ""
+            side: ""
+            back: ""
+            wrong: ""
+          # In observe mode the policy scores each instruction's actions from the
+          # step the session holds and records its choice in Replay. The base
+          # success rates come from a bench, in priors_file or inline in
+          # priors, named by calibration_id; without them it reads
+          # placeholder rates. value_usd is what an instruction solved first
+          # time is worth; margin_usd how much better than keep a move must be.
+          calibration_id: example@1
+          priors_file: ""
+          priors:
+            bottom: {easy: 0.95, medium: 0.75, hard: 0.45}
+            middle: {easy: 0.96, medium: 0.88, hard: 0.70}
+            top: {easy: 0.97, medium: 0.93, hard: 0.85}
+          value_usd: 1.0
+          margin_usd: 0.02
       state_store:
         backend: redis
         ttl_seconds: 86400

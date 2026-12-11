@@ -6957,6 +6957,47 @@
         },
         "questions": {
           "$ref": "#/$defs/SessionPolicyQuestions"
+        },
+        "cues": {
+          "$ref": "#/$defs/SessionPolicyCues"
+        },
+        "calibration_id": {
+          "type": "string"
+        },
+        "priors_file": {
+          "type": "string"
+        },
+        "priors": {
+          "$ref": "#/$defs/SessionPriorsConfig"
+        },
+        "value_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "margin_usd": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPolicyCues": {
+      "properties": {
+        "another_approach": {
+          "type": "string"
+        },
+        "satisfied": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string"
+        },
+        "back": {
+          "type": "string"
+        },
+        "wrong": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -6975,6 +7016,50 @@
         },
         "pace": {
           "type": "string"
+        },
+        "complexity": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPriorRates": {
+      "properties": {
+        "easy": {
+          "type": "number",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0
+        },
+        "medium": {
+          "type": "number",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0
+        },
+        "hard": {
+          "type": "number",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "easy",
+        "medium",
+        "hard"
+      ]
+    },
+    "SessionPriorsConfig": {
+      "properties": {
+        "bottom": {
+          "$ref": "#/$defs/SessionPriorRates"
+        },
+        "middle": {
+          "$ref": "#/$defs/SessionPriorRates"
+        },
+        "top": {
+          "$ref": "#/$defs/SessionPriorRates"
         }
       },
       "additionalProperties": false,

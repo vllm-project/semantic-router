@@ -17,6 +17,45 @@ type SessionPolicyConfig struct {
 	Memory SessionMemoryConfig `yaml:"memory,omitempty"`
 	// Questions names the systemone rules whose answers the memory records.
 	Questions SessionPolicyQuestions `yaml:"questions,omitempty"`
+	// Cues names the keyword rules the policy reads.
+	Cues SessionPolicyCues `yaml:"cues,omitempty"`
+	// CalibrationID names the base success rates the policy scores each
+	// step with, and PriorsFile is their file; without a file the policy
+	// reads placeholder rates.
+	CalibrationID string `yaml:"calibration_id,omitempty"`
+	PriorsFile    string `yaml:"priors_file,omitempty"`
+	// Priors are the rates inline instead of a file, for a deployment that
+	// renders its config and mounts no other file.
+	Priors *SessionPriorsConfig `yaml:"priors,omitempty"`
+	// ValueUSD is what an instruction solved first time is worth, the
+	// weight that trades quality against spend (default 1), and MarginUSD
+	// how much better than keep another step must be (default 0.02).
+	ValueUSD  *float64 `yaml:"value_usd,omitempty" jsonschema:"minimum=0"`
+	MarginUSD *float64 `yaml:"margin_usd,omitempty" jsonschema:"minimum=0"`
+}
+
+// SessionPriorsConfig are the chances an instruction succeeds first time at a
+// step, by the step's place on its ladder and the instruction's complexity.
+type SessionPriorsConfig struct {
+	Bottom SessionPriorRates `yaml:"bottom"`
+	Middle SessionPriorRates `yaml:"middle"`
+	Top    SessionPriorRates `yaml:"top"`
+}
+
+// SessionPriorRates are one place's rates by complexity.
+type SessionPriorRates struct {
+	Easy   float64 `yaml:"easy" jsonschema:"required,exclusiveMinimum=0,exclusiveMaximum=1"`
+	Medium float64 `yaml:"medium" jsonschema:"required,exclusiveMinimum=0,exclusiveMaximum=1"`
+	Hard   float64 `yaml:"hard" jsonschema:"required,exclusiveMinimum=0,exclusiveMaximum=1"`
+}
+
+// Rates are the priors by place and complexity.
+func (p SessionPriorsConfig) Rates() map[string]map[string]float64 {
+	rates := map[string]map[string]float64{}
+	for place, r := range map[string]SessionPriorRates{"bottom": p.Bottom, "middle": p.Middle, "top": p.Top} {
+		rates[place] = map[string]float64{"easy": r.Easy, "medium": r.Medium, "hard": r.Hard}
+	}
+	return rates
 }
 
 // SessionMemoryConfig bounds a session's routing memory.
@@ -39,6 +78,27 @@ type SessionPolicyQuestions struct {
 	Feedback   *string `yaml:"feedback,omitempty"`
 	Role       *string `yaml:"role,omitempty"`
 	Pace       *string `yaml:"pace,omitempty"`
+	// Complexity names a systemone rule whose choice is easy, medium or
+	// hard; unset, the policy scores every instruction as medium.
+	Complexity *string `yaml:"complexity,omitempty"`
+}
+
+// SessionPolicyCues names the keyword rules the session policy reads. Unset,
+// each reads the rule of config/fragments/signal/keyword/session-cues.yaml.
+type SessionPolicyCues struct {
+	// AnotherApproach is an explicit ask for another approach, read on every
+	// instruction (default approach_cue).
+	AnotherApproach *string `yaml:"another_approach,omitempty"`
+	// Satisfied, Side and Back stand in for a continuity answer the decision
+	// model did not give: the instruction continues the task, asks a side
+	// question, or goes back to an earlier task (defaults satisfied_cue,
+	// side_cue and back_cue). For a missing feedback answer, Satisfied stands
+	// in for an approval and Wrong for a complaint about the last answer
+	// (default wrong_cue).
+	Satisfied *string `yaml:"satisfied,omitempty"`
+	Side      *string `yaml:"side,omitempty"`
+	Back      *string `yaml:"back,omitempty"`
+	Wrong     *string `yaml:"wrong,omitempty"`
 }
 
 // The session policy's modes.
@@ -46,15 +106,27 @@ const SessionPolicyModeObserve = "observe"
 
 // SessionPolicy is the resolved session policy.
 type SessionPolicy struct {
-	Enabled      bool
-	Mode         string
-	TTL          time.Duration
-	MaxBytes     int
-	ExcerptBytes int
-	Continuity   string
-	Feedback     string
-	Role         string
-	Pace         string
+	Enabled         bool
+	Mode            string
+	TTL             time.Duration
+	MaxBytes        int
+	ExcerptBytes    int
+	Continuity      string
+	Feedback        string
+	Role            string
+	Pace            string
+	Complexity      string
+	AnotherApproach string
+	SatisfiedCue    string
+	SideCue         string
+	BackCue         string
+	WrongCue        string
+	CalibrationID   string
+	PriorsFile      string
+	// Priors are the inline rates by place and complexity, nil without them.
+	Priors    map[string]map[string]float64
+	ValueUSD  float64
+	MarginUSD float64
 }
 
 // EffectiveSessionPolicy resolves the session policy's defaults. A policy that
@@ -63,6 +135,8 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	policy := SessionPolicy{
 		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
 		Continuity: "continuity", Feedback: "feedback", Pace: "pace",
+		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
+		ValueUSD: 1, MarginUSD: 0.02,
 	}
 	cfg := c.SessionPolicy
 	if cfg == nil {
@@ -81,6 +155,16 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	if cfg.Memory.OpenerExcerptBytes != nil {
 		policy.ExcerptBytes = *cfg.Memory.OpenerExcerptBytes
 	}
+	policy.CalibrationID, policy.PriorsFile = strings.TrimSpace(cfg.CalibrationID), strings.TrimSpace(cfg.PriorsFile)
+	if cfg.Priors != nil {
+		policy.Priors = cfg.Priors.Rates()
+	}
+	if cfg.ValueUSD != nil {
+		policy.ValueUSD = *cfg.ValueUSD
+	}
+	if cfg.MarginUSD != nil {
+		policy.MarginUSD = *cfg.MarginUSD
+	}
 	for _, question := range []struct {
 		name  *string
 		field *string
@@ -89,6 +173,12 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		{cfg.Questions.Feedback, &policy.Feedback},
 		{cfg.Questions.Role, &policy.Role},
 		{cfg.Questions.Pace, &policy.Pace},
+		{cfg.Questions.Complexity, &policy.Complexity},
+		{cfg.Cues.AnotherApproach, &policy.AnotherApproach},
+		{cfg.Cues.Satisfied, &policy.SatisfiedCue},
+		{cfg.Cues.Side, &policy.SideCue},
+		{cfg.Cues.Back, &policy.BackCue},
+		{cfg.Cues.Wrong, &policy.WrongCue},
 	} {
 		if question.name != nil {
 			*question.field = strings.TrimSpace(*question.name)

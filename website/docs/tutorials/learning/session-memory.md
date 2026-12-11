@@ -9,9 +9,10 @@ model reads a summary of it through a `systemone` rule's
 `input.session_memory`, so a question such as `continuity` can see the tasks
 before the previous instruction and how the last one went.
 
-In `mode: observe`, the only mode so far, the memory changes no routing. It
-records what each instruction's questions answered, for the rules that read
-it and for later analysis.
+In `mode: observe`, the only mode so far, the policy changes no routing. It
+records what each instruction's questions answered, scores what it could do
+from the step the session holds, and records that choice in Replay, for the
+rules that read the memory and for later analysis.
 
 The memory holds labels, counts and hashes. It never holds what a user wrote.
 
@@ -88,6 +89,13 @@ and
 | `memory.opener_excerpt_bytes` | `120` | How much of a task's opening instruction a summary quotes for one call. |
 | `questions.continuity`, `feedback`, `pace` | the rules of those names | The `systemone` rules whose answers the memory records. |
 | `questions.role` | none | A role question to record as well. |
+| `questions.complexity` | none | A choice of `easy`, `medium` or `hard` the policy scores with; without it every instruction is `medium`. |
+| `cues.another_approach` | `approach_cue` | A keyword rule whose match is an explicit ask for another approach. |
+| `cues.satisfied`, `side`, `back`, `wrong` | `satisfied_cue`, `side_cue`, `back_cue`, `wrong_cue` | Keyword rules that stand in for a continuity or feedback answer the decision model left out; see [When the Decision Model Gives No Answer](#when-the-decision-model-gives-no-answer). |
+| `calibration_id`, `priors_file` | placeholder rates | The base success rates the policy scores each step with, and the calibration the file must name. |
+| `priors` | none | The same rates inline instead of a file, named by `calibration_id`. |
+| `value_usd` | `1` | What an instruction solved first time is worth, the weight that trades quality against spend. |
+| `margin_usd` | `0.02` | How much better than keep another action must score. |
 
 The policy asks its questions on every instruction the recipe routes, whether
 or not a decision reads them. A question that reads the same input as the
@@ -100,8 +108,9 @@ when:
 - `input.session_memory` is on a response-stage rule or on a span question.
 
 The policy is global and its questions belong to the recipes that route agent
-sessions, so a `questions` entry no recipe declares records nothing; the
-Router logs a warning when it loads the configuration.
+sessions, so a `questions` entry no recipe declares records nothing, and a
+`cues` entry no recipe declares never matches; the Router logs a warning when
+it loads the configuration.
 
 ## What the Decision Model Reads
 
@@ -178,6 +187,126 @@ harness compacted it, gets a line with its labels only.
   of the session's.
 - **Store traffic.** One read per request, and one write per instruction and
   per response.
+
+## The Policy in Observe Mode
+
+On each instruction of a session that holds a step, the policy scores what it
+could do from that step on the matched decision's ladder, a decision whose
+`modelRefs` carry rungs. It records its choice and takes none of them.
+
+| Action | Step |
+| --- | --- |
+| `keep` | The held step. |
+| `effort_up` | The same model at the ladder's next effort. |
+| `model_up` | The next model up the ladder. |
+| `next_model` | The nearest other model. |
+| `down` | One step down. |
+| `fresh` | The model the decision chose for the instruction. |
+| `return` | The step that last served the task the instruction returns to. |
+
+Each action's utility, in USD, is
+`value_usd · P − tokens − cache − latency − friction − hysteresis`:
+
+- `P` is the chance the instruction succeeds first time at the step: the
+  priors' rate for the step's place on the ladder (bottom, middle or top) and
+  the instruction's complexity. For `keep` the held step's rate moves with the
+  evidence against it: a negative answer (a likelihood ratio of 4.7 at full
+  confidence, less below 0.6), earlier negatives in the task, the last
+  instruction's failed tool results (1.6 for one, 3.4 for two or more), a
+  failed test run, an interrupt and a repeat. The continuity answer's weight
+  on `continues` and `related` mixes that rate with the base rate.
+- `tokens` is the instruction's expected requests at the step's prices, with
+  the session's prompt read from cache.
+- `cache` is the one-time cost of writing the prompt on a model whose cache is
+  cold, relative to `keep`. The harness's static prefix, its system prompt and
+  tools, counts as warm: about 21,800 tokens for Claude Code and 10,000 for
+  OpenClaw.
+- `latency` is the first-byte cost of the cold part.
+- `friction` is $0.02 for another model of the same API format and $0.05 for
+  another format.
+- `hysteresis` is $0.02 for going back to a model the session left within its
+  last four instructions.
+
+The choice then follows these rules:
+
+- An explicit ask wins: `faster` chooses among `down` and `fresh`, `deeper`
+  among `effort_up` and `model_up`, and another approach `next_model`. The
+  session keeps its step only when none of them is on the ladder.
+- `down` needs a new task or an ask for speed, and `fresh` a new task.
+- After a switch the step is held for one instruction, unless a new negative
+  answer, a tool failure or a failed test arrives. At most two switches go
+  into four instructions.
+- Another action must beat `keep` by `margin_usd`.
+
+### When the Decision Model Gives No Answer {#when-the-decision-model-gives-no-answer}
+
+The policy reads the session cues of
+[`config/fragments/signal/keyword/session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml)
+on every instruction. When the decision model leaves out the continuity or
+feedback answer, a matched cue stands in for it at probability 0.8, for the
+policy and the memory alike:
+
+| Cue | Continuity | Feedback |
+| --- | --- | --- |
+| `back` | `returns` | |
+| `side` | `related` | |
+| `satisfied` | `continues` | `positive` |
+| `wrong` | | `negative-explicit` |
+
+A back or side cue outranks the satisfied cue it often opens with, so "OK,
+back to the cache module" returns. With no cue the answer stays empty: the
+instruction continues the open task, and only the tool and test results, an
+interrupt and a repeat count as evidence. Either way the memory's record of
+the instruction says `source: fallback` and the trace `fallback: true`. A
+question the policy does not read has no answer to leave out.
+
+Replay records the decision under `session_policy.utility`, in labels and
+numbers only. Every instruction of a session with a memory gets one: an
+instruction the policy has nothing to score, such as the session's first,
+records its answers and evidence with no actions. For "That's wrong: the entry never expires." in a session held
+on its ladder's cheapest step, whose first answer read nothing from cache, it
+records:
+
+```json
+{"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "instr": 2,
+ "held": {"model": "fast", "rung": 0},
+ "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200},
+ "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.02256, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.417769},
+             "model_up": {"p": 0.88, "quality": 0.88, "tokens": 0.06768, "cache": 0.06946, "latency": 0.00302, "friction": 0.02, "hysteresis": 0, "u": 0.71984}},
+ "steps": {"keep": {"model": "fast", "rung": 0}, "model_up": {"model": "sonnet", "rung": 1}},
+ "chosen": "model_up", "runner_up": "keep", "margin": 0.302071}
+```
+
+The memory's record of the instruction keeps the chosen action as `chosen`.
+A priors file is JSON, the calibration it names and a rate for each place and
+complexity:
+
+```json
+{"calibration_id": "bench@2026-12",
+ "success": {"bottom": {"easy": 0.95, "medium": 0.75, "hard": 0.45},
+             "middle": {"easy": 0.96, "medium": 0.88, "hard": 0.70},
+             "top": {"easy": 0.97, "medium": 0.93, "hard": 0.85}}}
+```
+
+The same rates can go inline as `priors`, for a deployment that renders its
+config and mounts no other file:
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        session_policy:
+          calibration_id: bench@2026-12
+          priors:
+            bottom: {easy: 0.95, medium: 0.75, hard: 0.45}
+            middle: {easy: 0.96, medium: 0.88, hard: 0.70}
+            top: {easy: 0.97, medium: 0.93, hard: 0.85}
+```
+
+Without `priors_file` or `priors` the policy reads placeholder rates in that
+order, `placeholder@0`. Its choices are for analysis until a bench's file replaces
+them.
 
 ## Limitations
 

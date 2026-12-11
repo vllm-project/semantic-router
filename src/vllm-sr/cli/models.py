@@ -1772,6 +1772,41 @@ class RouterLearningSessionPolicyQuestions(BaseModel):
     feedback: Optional[StrictStr] = None
     role: Optional[StrictStr] = None
     pace: Optional[StrictStr] = None
+    complexity: Optional[StrictStr] = None
+
+
+class RouterLearningSessionPolicyCues(BaseModel):
+    """The keyword rules the session policy reads: an explicit ask for another
+    approach, and the cues that stand in for a missing continuity or feedback
+    answer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    another_approach: Optional[StrictStr] = None
+    satisfied: Optional[StrictStr] = None
+    side: Optional[StrictStr] = None
+    back: Optional[StrictStr] = None
+    wrong: Optional[StrictStr] = None
+
+
+class RouterLearningSessionPriorRates(BaseModel):
+    """One ladder place's first-time success rates by complexity."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    easy: float = Field(gt=0, lt=1)
+    medium: float = Field(gt=0, lt=1)
+    hard: float = Field(gt=0, lt=1)
+
+
+class RouterLearningSessionPriors(BaseModel):
+    """The session policy's base success rates inline, by ladder place."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bottom: RouterLearningSessionPriorRates
+    middle: RouterLearningSessionPriorRates
+    top: RouterLearningSessionPriorRates
 
 
 class RouterLearningSessionPolicyConfig(BaseModel):
@@ -1783,6 +1818,13 @@ class RouterLearningSessionPolicyConfig(BaseModel):
     mode: Optional[Literal["observe"]] = None
     memory: Optional[RouterLearningSessionMemoryConfig] = None
     questions: Optional[RouterLearningSessionPolicyQuestions] = None
+    cues: Optional[RouterLearningSessionPolicyCues] = None
+    # The base success rates the policy scores each step with.
+    calibration_id: Optional[StrictStr] = None
+    priors_file: Optional[StrictStr] = None
+    priors: Optional[RouterLearningSessionPriors] = None
+    value_usd: Optional[float] = Field(default=None, ge=0)
+    margin_usd: Optional[float] = Field(default=None, ge=0)
 
 
 class RouterLearningProtectionConfig(BaseModel):
