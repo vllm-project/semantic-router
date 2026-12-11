@@ -219,6 +219,21 @@ global:
 
 没有 `priors_file` 或 `priors` 时，策略读取按此顺序排列的占位比率 `placeholder@0`。在基准测试的文件替换它们之前，它的选择仅供分析。
 
+## 路由记忆 API {#routing-memory-api}
+
+管理 API 按 Router Replay 记录的内容提供每个会话的路由记忆，需要 `replay.read` 权限，只有标签和数字：
+
+| 端点 | 返回 |
+| --- | --- |
+| `GET /api/v1/observability/routing-memory/sessions` | 一页会话摘要，最近活动在前：轮次、请求、任务、花费以及一直保持第一个步骤的成本、缓存读写、切换、升级和来回切换。由 `since`、`recipe`、`harness`、`min_turns`、`sort`（`last_at`、`turns`、`cost`）、`limit`（最多 200）和 `cursor` 选择。 |
+| `GET /api/v1/observability/routing-memory/sessions/{ref}` | 一个会话：每条用户指令一个轮次，包含其答案、策略的决定和每个动作的效用、其循环的工具与测试结果、按部分划分的成本和结果；它的任务以及任务之间的返回；以及步骤之间的移动。最多 500 个轮次，取最近的。 |
+| `GET /api/v1/observability/routing-memory/fleet` | 时间窗口内的会话：按会话长度划分的缓存节省、每个 harness（使用 `group_by=recipe` 时为每个 recipe）的切换率，以及按概率分箱的反馈答案与被评判轮次的工具所显示结果的对照。 |
+| `GET /api/v1/observability/routing-memory/mock` | 形状相同的确定性合成列表、会话和全局视图，用于构建和测试客户端。 |
+
+- `ref` 是会话 ID 在 `USER_SCOPE_NAMESPACE_SECRET` 下的 HMAC，16 个十六进制字符；任何响应都不携带会话 ID、指令的哈希或对话中的文本。
+- `live` 表示会话的最近活动在记忆的 TTL 之内。
+- 一个轮次的工具与测试结果是下一条指令的决定所读取的结果，所以会话的最后一个轮次不显示它们。在有策略执行动作之前，`always_best` 重复实际成本。
+
 ## 限制 {#limitations}
 
 - 只发送 `previous_response_id` 的 Responses 链不携带更早的指令。只有当 Router 从其响应存储中展开历史时，它的指针才能被解析；否则它的任务只得到标签行。
