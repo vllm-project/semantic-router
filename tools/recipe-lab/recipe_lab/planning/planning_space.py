@@ -401,25 +401,23 @@ def _dependencies(rule):
     ]
 
 
-def _existing_edits(doc, recipe, cards, public):
-    """Recognize editable guards by declared signal type, not by one lane shape."""
-    windows, first, seen = [], [], set()
+def _conversation_sources(recipe):
     declared = recipe.get("signals")
     signals = (
         declared.get("conversation") if isinstance(declared, dict) else None
     ) or []
-    sources = {
+    return {
         s["name"]: s.get("feature", {}).get("source", {})
         for s in signals
         if isinstance(s, dict) and "name" in s
     }
-    counters = sorted(
-        name
-        for name, source in sources.items()
-        if source == {"type": "assistant_tool_cycle"}
-    )
-    bindings = [c["name"] for c in cards.values()]
-    pair = set(bindings)
+
+
+def window_targets(doc, recipe, public):
+    """Recognize distinct count windows, including report-only nested guards."""
+    seen = set()
+    sources = _conversation_sources(recipe)
+    signals = (recipe.get("signals") or {}).get("conversation") or []
     for lane in recipe.get("decisions", []):
         rules = lane.get("rules") or {}
         where = {
@@ -442,14 +440,12 @@ def _existing_edits(doc, recipe, cards, public):
                     fields = {**where, "lower_signal": lo, "upper_signal": hi}
                     try:
                         lower, upper = window_bounds(doc, fields)
-                        windows.append(
-                            {
-                                **fields,
-                                "current_lower": lower,
-                                "current_upper": upper,
-                                "editable": True,
-                            }
-                        )
+                        yield {
+                            **fields,
+                            "current_lower": lower,
+                            "current_upper": upper,
+                            "editable": True,
+                        }
                         continue
                     except ValueError:
                         pass
@@ -460,15 +456,32 @@ def _existing_edits(doc, recipe, cards, public):
                         continue
                     if lower > upper or reference_count(recipe, hi) != 1:
                         continue
-                    windows.append(
-                        {
-                            **fields,
-                            "current_lower": lower,
-                            "current_upper": upper,
-                            "editable": False,
-                            "reason": "the window is nested; the editor requires it to be the decision's top-level conjunction",
-                        }
-                    )
+                    yield {
+                        **fields,
+                        "current_lower": lower,
+                        "current_upper": upper,
+                        "editable": False,
+                        "reason": "the window is nested; the editor requires it to be the decision's top-level conjunction",
+                    }
+
+
+def _existing_edits(doc, recipe, cards, public):
+    first = []
+    sources = _conversation_sources(recipe)
+    counters = sorted(
+        name
+        for name, source in sources.items()
+        if source == {"type": "assistant_tool_cycle"}
+    )
+    bindings = [c["name"] for c in cards.values()]
+    pair = set(bindings)
+    for lane in recipe.get("decisions", []):
+        rules = lane.get("rules") or {}
+        where = {
+            "public_model": public,
+            "recipe": recipe["name"],
+            "decision": lane["name"],
+        }
         models = _plain_models(lane)
         if (
             not _guarded(recipe)
@@ -513,7 +526,11 @@ def _existing_edits(doc, recipe, cards, public):
                 }
             )
             break
-    return {"windows": windows, "first": first, "counters": counters}
+    return {
+        "windows": list(window_targets(doc, recipe, public)),
+        "first": first,
+        "counters": counters,
+    }
 
 
 def _inventory(doc, recipe, cards, public, semantic_scores=None):

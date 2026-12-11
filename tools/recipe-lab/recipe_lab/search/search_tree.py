@@ -18,7 +18,7 @@ from recipe_lab.actions.window_action import space_mapping, window_bounds
 from recipe_lab.core.loop_evidence import check, digest, is_number
 from recipe_lab.evidence import decision_summary
 from recipe_lab.planning.planning_space import build_space, native_edits
-from recipe_lab.search import control_map, exposure, legacy_comparisons
+from recipe_lab.search import control_map, exposure, legacy_comparisons, parameter_space
 from recipe_lab.search.allocator import MECHANISMS
 
 SCHEMA = "recipe-lab-search-tree-v1"
@@ -88,18 +88,13 @@ def _semantic_direction(site, after, strong, fast):
 
 
 def _window_bounds(inventory, class_id):
-    parts = class_id.split(":")
-    if len(parts) != 3 or parts[0] != "window":  # noqa: PLR2004
+    sites = parameter_space.matching_windows(
+        class_id, parameter_space.window_sites(inventory)
+    )
+    if len(sites) != 1:
         return None
-    _, lower, upper = parts
-    after = None if upper == "open" else float(upper)
-    for item in (
-        inventory["families"]["trigger"]["tool_result_window_upper"].get("targets")
-        or []
-    ):
-        if _number(item["current_lower"]) == lower:
-            return (item.get("current_upper"), after)
-    return None
+    upper = class_id.rsplit(":", 1)[-1]
+    return sites[0].get("current_upper"), None if upper == "open" else float(upper)
 
 
 def _class_direction(family, class_id, inventory, control, strong, fast):
@@ -148,8 +143,8 @@ def _representative(family, class_id, action):
         if upper is not None:
             return upper
         parts = class_id.split(":")
-        if len(parts) == 3 and parts[0] == "window":  # noqa: PLR2004
-            return None if parts[2] == "open" else int(parts[2])
+        if parts[0] == "window":
+            return None if parts[-1] == "open" else int(parts[-1])
         return None
     if family == "priority":
         try:
@@ -166,7 +161,7 @@ def _representative(family, class_id, action):
     return (action.get("predicate") or {}).get("after")
 
 
-def _space_target(path, card, action, doc=None, boundaries=()):
+def _space_target(path, card, action, doc=None, boundaries=(), windows=()):
     """Recover a native-edit class from the card's pinned edit space."""
     candidate = (action or {}).get("candidate")
     name = card.get("space")
@@ -222,7 +217,7 @@ def _space_target(path, card, action, doc=None, boundaries=()):
                 if doc is None:
                     return None, None
                 lower, _ = window_bounds(doc, space)
-            return "trigger", f"window:{_number(lower)}:{_number(int(value))}"
+            return "trigger", parameter_space.window_class(space, lower, int(value), windows)
     except (KeyError, TypeError, ValueError):
         return None, None
     return None, None
@@ -325,6 +320,8 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
     """
     grouped = {}
     for node in list(classes):
+        for study in node.get("trials") or []:
+            study.setdefault("class_id", node["class_id"])
         order = _priority_order(node, ranks)
         if order:
             if order == tuple(sorted(ranks, key=ranks.get, reverse=True)):
@@ -363,6 +360,10 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
             ),
         )
         aliases = sorted(node["class_id"] for node in nodes)
+        canonical["coordinates"] = sorted(
+            (parameter_space.coordinate(node) for node in nodes),
+            key=lambda coord: coord["class_id"],
+        )
         canonical["aliases"] = aliases
         canonical["merged_from"] = sorted(
             node["class_id"] for node in nodes if node is not canonical
@@ -432,14 +433,20 @@ def _edit_space_classes(
             config_sha256 = digest(
                 yaml.safe_dump(changed, sort_keys=False, allow_unicode=True).encode()
             )
-            if edit.get("action") == "decision_priority":
-                class_id = f"priority:{edit['decision']}:{edit['after_priority']}"
-                by_id[class_id]["declared"] = True
-            elif edit.get("action") == "tool_result_window_upper":
-                lower, upper = edit.get("lower"), edit.get("after_upper")
-                class_id = f"window:{_number(lower)}:{_number(upper)}"
-                if class_id in by_id:
-                    continue
+            family = parameter_space.ACTION_FAMILY[edit["action"]]
+            class_id = parameter_space.edit_class(
+                family,
+                edit,
+                inventory["projection_boundaries"],
+                parameter_space.window_sites(inventory),
+            )
+            if class_id in by_id:
+                by_id[class_id]["config_sha256"] = config_sha256
+                if family == "priority":
+                    by_id[class_id]["declared"] = True
+                continue
+            if family == "trigger":
+                upper = edit["after_upper"]
                 node = _class(
                     {
                         "class_id": class_id,
@@ -462,9 +469,6 @@ def _edit_space_classes(
                 by_id[class_id] = node
                 trigger["classes"].append(class_id)
             elif edit.get("action") == "toggle_conversation_condition":
-                class_id = f"condition:{edit['decision']}:{edit['signal']}:negated"
-                if class_id in by_id:
-                    continue
                 node = _class(
                     {
                         "class_id": class_id,
@@ -486,9 +490,6 @@ def _edit_space_classes(
                 by_id[class_id] = node
                 condition_family["classes"].append(class_id)
             elif edit.get("action") == "remove_rule_branch":
-                class_id = _branch_class(edit)
-                if class_id in by_id:
-                    continue
                 node = _class(
                     {
                         "class_id": class_id,
@@ -558,23 +559,12 @@ def _inventory_classes(inventory, strong, fast, controls):
             )
         )
     window = inventory["families"]["trigger"]["tool_result_window_upper"]
-    window_targets = {}
     for item in window.get("targets") or []:
         lower, upper = item["current_lower"], item["current_upper"]
-        target = (
-            item.get("decision"),
-            item.get("lower_signal"),
-            item.get("upper_signal"),
-        )
-        check(
-            window_targets.setdefault(lower, target) == target,
-            f"ambiguous window classes: multiple targets share lower bound {lower}",
-        )
         trigger.append(
             make(
                 "trigger",
-                class_id=f"window:{_number(lower)}:"
-                + ("open" if upper is None else _number(upper)),
+                class_id=parameter_space.window_class(item, lower, upper, window["targets"]),
                 representative=upper,
                 direction="ambiguous",
                 editable=item["editable"],
@@ -681,7 +671,11 @@ def _inventory_classes(inventory, strong, fast, controls):
         entry = make(
             "semantic",
             class_id=f"semantic:{item['signal']}:{item['shape']}",
-            representative=item["before"],
+            # An ordered-fallback target needs prefix evidence to propose its
+            # new cutoff. Its current value is not an executable neighbor.
+            representative=None
+            if item["shape"] == "ordered_fallback"
+            else item["before"],
             direction=_semantic_direction(item, item["before"], strong, fast),
             editable=bool(item.get("editable")),
             source=source,
@@ -726,19 +720,19 @@ def _study_predicate(action):
     if isinstance(action, dict) and {"lower", "after_upper"} <= set(action):
         return {
             "feature": "tool_results",
-            "lower": action["lower"],
+            **action,
             "upper": action["after_upper"],
         }
     return {}
 
 
-def _locate(predicate):
+def _locate(predicate, windows=()):
     feature = predicate.get("feature")
     if feature == "tool_results":
         lower, upper = predicate.get("lower"), predicate.get("upper")
         return (
             "trigger",
-            f"window:{_number(lower)}:" + ("open" if upper is None else _number(upper)),
+            parameter_space.window_class(predicate, lower, upper, windows),
         )
     if feature == "conversation_condition":
         return (
@@ -750,10 +744,29 @@ def _locate(predicate):
     if feature == "semantic_depth":
         shape = "ordered_fallback" if "bindings" in predicate else "direct_predicate"
         class_id = f"semantic:{predicate.get('signal')}:{shape}"
-        if shape == "direct_predicate" and is_number(predicate.get("after")):
+        if is_number(predicate.get("after")):
             class_id += f":{_number(predicate['after'])}"
         return "semantic", class_id
     return None, None
+
+
+def _study_location(path, card, action, doc, inventory):
+    """Prefer the actual native edit or pinned declaration to the probe's scope."""
+    windows = parameter_space.window_sites(inventory)
+    boundaries = inventory["projection_boundaries"]
+    family = parameter_space.ACTION_FAMILY.get(action.get("action"))
+    if family:
+        try:
+            return family, parameter_space.edit_class(
+                family, action, boundaries, windows
+            )
+        except KeyError:
+            # Old signatures can name the action without its target or value.
+            pass
+    pinned = _space_target(path, card, action, doc, boundaries, windows)
+    if pinned[0] is not None:
+        return pinned
+    return _locate(_study_predicate(action), windows)
 
 
 def _reward(summary, parent):
@@ -1027,7 +1040,7 @@ def _branch_class(payload):
     return f"branch:{payload['decision']}:{key}"
 
 
-def _exposure_class(entry, boundaries=()):
+def _exposure_class(entry, boundaries=(), windows=()):
     name = entry["family"]
     if name == "decision_priority":
         return f"priority:{entry['decision']}:{_number(entry['class'])}"
@@ -1038,7 +1051,7 @@ def _exposure_class(entry, boundaries=()):
     if name == "semantic_cutoff":
         return f"semantic:{entry['signal']}:direct_predicate:{_number(entry['class'])}"
     if name == "tool_result_window_upper":
-        return f"window:{_number(entry['lower'])}:{_number(entry['class'])}"
+        return parameter_space.window_class(entry, entry["lower"], entry["class"], windows)
     if name == "conversation_condition":
         return f"condition:{entry['decision']}:{entry['signal']}:negated"
     if name == "rule_branch":
@@ -1213,15 +1226,8 @@ def build(
         else:
             study["order"] = index
             study["order_source"] = "inferred_card_order"
-        family, class_id = _locate(_study_predicate(summary.get("action") or {}))
-        if family is None:
-            family, class_id = _space_target(
-                path,
-                card,
-                summary.get("action") or {},
-                doc,
-                inventory["projection_boundaries"],
-            )
+        action = summary.get("action") or {}
+        family, class_id = _study_location(path, card, action, doc, inventory)
         study["family"] = family
         study["class_id"] = class_id
         if summary["parent"] in ancestry_by_id:
@@ -1302,12 +1308,21 @@ def build(
             fast,
             unmatched,
         )
-    for node in classes:
+    for node in classes + excluded:
+        key = parameter_space.parameter_key(node["class_id"], inventory)
+        node["parameter_key"] = key
+        if key is None:
+            node["parameter_reason"] = (
+                "parameter cannot be identified uniquely on this parent"
+            )
+        for trial in node["trials"]:
+            trial["parameter_key"] = key
+            trial["parameter_value"] = node["representative"]
         node["untried"] = not node["trials"]
 
     if signal_evidence is not None:
         for entry in result["entries"]:
-            node = by_id.get(_exposure_class(entry, inventory["projection_boundaries"]))
+            node = by_id.get(_exposure_class(entry, inventory["projection_boundaries"], parameter_space.window_sites(inventory)))
             if node is None:
                 continue
             for key in (
@@ -1400,6 +1415,18 @@ def build(
             round(family["reward_sum"] / family["n"], 6) if family["n"] else None
         )
         family["classes"] = nodes
+        parameters = {}
+        for node in nodes:
+            for coord in parameter_space.coordinates(node):
+                if key := coord["parameter_key"]:
+                    parameters.setdefault(key, []).append(
+                        {
+                            "value": coord["value"],
+                            "class_id": coord["class_id"],
+                            "behavior_class_id": node["class_id"],
+                        }
+                    )
+        family["parameters"] = parameters
         if not nodes:
             family["reason"] = family.get("reason") or (
                 "direct predicates are report-only on this parent"

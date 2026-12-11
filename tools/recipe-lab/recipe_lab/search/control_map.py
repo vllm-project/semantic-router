@@ -15,6 +15,8 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.search.parameter_space import coordinates
+
 SCHEMA = "recipe-lab-control-map-v1"
 PATH = Path(__file__).with_name("control_map.yaml")
 FAMILIES = (
@@ -99,9 +101,14 @@ def _nesting(classes):
         return None, "fewer than two classes carry signature evidence"
     groups = {}
     for item in evidence:
-        groups.setdefault(item.get("direction") or "ambiguous", []).append(item)
+        for coord in coordinates(item):
+            if coord["parameter_key"]:
+                key = (coord["parameter_key"], coord["direction"] or "ambiguous")
+                groups.setdefault(key, []).append(
+                    {**item, "representative": coord["value"]}
+                )
     checked = False
-    for direction, group in sorted(groups.items()):
+    for (_, direction), group in sorted(groups.items()):
         if len(group) < 2:  # noqa: PLR2004
             continue
         checked = True

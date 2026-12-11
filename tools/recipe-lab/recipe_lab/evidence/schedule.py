@@ -242,12 +242,15 @@ def validated_plan(ledger, card, plan, candidate_path):
 def check_candidate_matches_node(card, candidate_path):
     """A v3 tree_node that names its edit also pins the candidate bytes."""
     node_sha = (card.get("tree_node") or {}).get("config_sha256")
-    if node_sha is None:
+    selected = (card.get("allocator_receipt") or {}).get("selected") or {}
+    selected_sha = selected.get("config_sha256")
+    if node_sha is None and selected_sha is None:
         return
-    check(
-        node_sha == digest(candidate_path.read_bytes()),
-        "candidate bytes differ from the tree_node edit",
-    )
+    actual = digest(candidate_path.read_bytes())
+    if selected_sha is not None:
+        check(actual == selected_sha, "candidate bytes differ from the allocated edit")
+    if node_sha is not None:
+        check(actual == node_sha, "candidate bytes differ from the tree_node edit")
 
 
 def same_receipt(actual, saved):

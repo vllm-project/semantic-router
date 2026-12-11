@@ -16,6 +16,8 @@ import yaml
 
 from recipe_lab.actions import projection_action, rule_branch_action
 from recipe_lab.core.loop_evidence import check, digest, is_number, target
+from recipe_lab.planning.planning_space import window_targets
+from recipe_lab.search.parameter_space import window_class
 
 
 def _strict(case):
@@ -47,7 +49,7 @@ def _predicate(rule):
     }
 
 
-def _window_edit(parent_recipe, child_recipe):
+def _window_edit(parent_recipe, child_recipe, sites):
     """One count-window upper change, if that is the only signal change."""
     parent_signals = _signals(parent_recipe, "conversation")
     child_signals = _signals(child_recipe, "conversation")
@@ -112,7 +114,12 @@ def _window_edit(parent_recipe, child_recipe):
         upper = int(after_predicate["gte"]) - 1
         if lower > upper:
             return None
-        return "trigger", f"window:{lower}:{upper}", decision["name"]
+        site = {
+            "decision": decision["name"],
+            "lower_signal": lower_names[0],
+            "upper_signal": upper_name,
+        }
+        return "trigger", window_class(site, lower, upper, sites), decision["name"]
     return None
 
 
@@ -355,7 +362,7 @@ def _infer_edit(parent_doc, child_doc, public):
     edits = [
         edit
         for edit in (
-            _window_edit(parent_recipe, child_recipe),
+            _window_edit(parent_recipe, child_recipe, window_targets(parent_doc, parent_recipe, public)),
             _condition_edit(parent_recipe, child_recipe),
             _systemone_edit(parent_recipe, child_recipe),
             _priority_edit(parent_recipe, child_recipe),

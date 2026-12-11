@@ -268,6 +268,8 @@ def _window_entries(doc, recipe_name, base_sha, public, spaces):
                 {
                     "family": "tool_result_window_upper",
                     "decision": space["decision"],
+                    "lower_signal": space["lower_signal"],
+                    "upper_signal": space["upper_signal"],
                     "class": upper,
                     "lower": lower,
                     "before": before,

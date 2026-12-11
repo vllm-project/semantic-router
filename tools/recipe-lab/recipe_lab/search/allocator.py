@@ -11,6 +11,7 @@ import json
 import math
 
 from recipe_lab.core.loop_evidence import check, digest
+from recipe_lab.search.parameter_space import coordinates, measured_coordinate
 
 SCHEMA = "recipe-lab-allocator-receipt-v1"
 MECHANISMS = {
@@ -54,107 +55,118 @@ def _best(classes):
     )[0]
 
 
-def _ordered(family):
-    return bool((family or {}).get("ordered"))
-
-
-def _rank(node):
-    value = node.get("representative")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
-
-
 def _adjacent(tree, best):
-    """Class ids adjacent to the best node inside its ordered family."""
-    if best is None or _rank(best) is None:
+    """Find immediate distinct values of the parameter(s) actually measured."""
+    if best is None:
         return set()
     family = next(
-        (item for item in tree["root"]["families"] if item["family"] == best["family"]),
-        None,
+        item for item in tree["root"]["families"] if item["family"] == best["family"]
     )
-    if family is None or not family.get("ordered"):
+    if not family.get("ordered"):
         return set()
-    ordered = sorted(
-        (item for item in family.get("classes") or [] if _rank(item) is not None),
-        key=_representative,
-    )
-    ids = [item["class_id"] for item in ordered]
-    if best["class_id"] not in ids:
-        return set()
-    index = ids.index(best["class_id"])
-    return {
-        ids[position] for position in (index - 1, index + 1) if 0 <= position < len(ids)
-    }
-
-
-def _representative(node):
-    value = node.get("representative")
-    if isinstance(value, bool):
-        return (1, 0.0, node["class_id"])
-    if isinstance(value, (int, float)):
-        return (0, float(value), node["class_id"])
-    return (1, 0.0, node["class_id"])
-
-
-def _mechanism(node):
-    for study in node.get("trials") or []:
-        name = study.get("mechanism")
-        if (
-            name in DIRECTIONAL
-            and study.get("decision") == "drop"
-            and study.get("guard_regressed")
+    by_parameter = {}
+    for node in family["classes"]:
+        for coord in coordinates(node):
+            key, value = coord["parameter_key"], coord["value"]
+            if key and type(value) in (int, float):
+                by_parameter.setdefault(key, {}).setdefault(value, set()).add(
+                    coord["class_id"]
+                )
+    anchors = [
+        measured_coordinate(best, trial)
+        for trial in best.get("trials") or []
+        if trial.get("counted")
+    ]
+    if not anchors:
+        anchors = [measured_coordinate(best, {})]
+    adjacent = set()
+    for coord in anchors:
+        if not coord:
+            continue
+        values = by_parameter.get(coord["parameter_key"], {})
+        value = coord["value"]
+        if value not in values:
+            continue
+        ordered = sorted(values)
+        index = ordered.index(value)
+        for neighbor in (
+            ordered[max(0, index - 1) : index] + ordered[index + 1 : index + 2]
         ):
-            return name
-    return None
+            adjacent.update(values[neighbor])
+    return adjacent
 
 
 def _pruning(tree, classes):
-    """Downweight classes more aggressive than a guard-regressed drop."""
+    """A regressed edit downweights only comparable edits to the same field."""
     ordered = {
-        family["family"]: bool(family.get("ordered"))
-        for family in tree["root"]["families"]
+        family["family"] for family in tree["root"]["families"] if family.get("ordered")
     }
+    failures = {}
+    for node in classes:
+        if node["family"] not in ordered:
+            continue
+        for study in node.get("trials") or []:
+            if (
+                study.get("mechanism") not in DIRECTIONAL
+                or study.get("decision") != "drop"
+                or not study.get("guard_regressed")
+            ):
+                continue
+            coord = measured_coordinate(node, study)
+            if (
+                not coord
+                or not coord["parameter_key"]
+                or coord["direction"] not in ("toward_fast", "toward_strong")
+                or coord["partial"]
+                or coord["magnitude"] is None
+            ):
+                continue
+            key = (coord["parameter_key"], coord["direction"])
+            failures.setdefault(key, []).append(
+                (coord["magnitude"], study["mechanism"])
+            )
     pruned = {}
     for node in classes:
-        mechanism = _mechanism(node)
-        if mechanism is None or not ordered.get(node["family"]):
+        if (node.get("n") or 0) > 0 and (node.get("reward_mean") or 0) > 0:
             continue
-        for other in classes:
-            if other["family"] != node["family"]:
+        for coord in coordinates(node):
+            if coord["partial"]:
                 continue
-            if other.get("direction") != node.get("direction"):
-                continue
-            if (other.get("magnitude") or 0) <= (node.get("magnitude") or 0):
-                continue
-            # A more aggressive class that already paid off proves the
-            # direction is not wrong; the drop was noise, capacity or the task.
-            if (other.get("n") or 0) > 0 and (other.get("reward_mean") or 0) > 0:
-                continue
-            pruned[other["class_id"]] = {
-                "class_id": other["class_id"],
-                "mechanism": mechanism,
-                "factor": 0.2,
-            }
+            for magnitude, mechanism in failures.get(
+                (coord["parameter_key"], coord["direction"]), []
+            ):
+                if coord["magnitude"] is not None and coord["magnitude"] > magnitude:
+                    pruned[coord["class_id"]] = {
+                        "class_id": coord["class_id"],
+                        "parameter_key": coord["parameter_key"],
+                        "mechanism": mechanism,
+                        "factor": 0.2,
+                    }
+                    break
     return pruned
 
 
 def _cap(classes):
-    """Families whose last two counted studies both lacked a positive reward."""
+    """Consecutive measured failures are local; family visit counts are unchanged."""
     history = {}
     for node in classes:
         for study in node.get("trials") or []:
-            if study.get("counted"):
-                history.setdefault(node["family"], []).append(study)
+            coord = measured_coordinate(node, study)
+            if study.get("counted") and coord and coord["parameter_key"]:
+                history.setdefault((node["family"], coord["parameter_key"]), []).append(
+                    study
+                )
     capped = {}
-    for family, studies in history.items():
-        ordered = sorted(studies, key=lambda item: item.get("order", 0))[-CAP_STUDIES:]
-        if len(ordered) == CAP_STUDIES and all(
-            (item.get("reward") or 0) <= 0 for item in ordered
+    for (family, key), studies in history.items():
+        recent = sorted(
+            studies,
+            key=lambda item: (item.get("order", 0), item.get("completed_at_ns", 0)),
+        )[-CAP_STUDIES:]
+        if len(recent) == CAP_STUDIES and all(
+            (item.get("reward") or 0) <= 0 for item in recent
         ):
-            capped[family] = {
-                "family": family,
-                "consecutive_without_gain": CAP_STUDIES,
+            capped.setdefault(family, {})[key] = {
+                "consecutive_without_gain": CAP_STUDIES
             }
     return capped
 
@@ -167,6 +179,9 @@ def _partition(
     candidates, excluded = [], []
     for node in classes:
         family = families[node["family"]]
+        coords = coordinates(node)
+        adjacent_coords = [coord for coord in coords if coord["class_id"] in adjacent]
+        eligible = coords
         reason = None
         if node.get("parent"):
             reason = "parent_class"
@@ -175,11 +190,16 @@ def _partition(
         elif node.get("consumed") is False:
             reason = "no_decision_consumer"
         elif mode == "EXPLOIT":
-            if not family.get("ordered") or node["class_id"] not in adjacent:
+            eligible = [
+                coord
+                for coord in adjacent_coords
+                if coord["parameter_key"] not in capped.get(node["family"], {})
+            ]
+            if not family.get("ordered") or not adjacent_coords:
                 reason = "not_adjacent"
-            elif node["family"] in capped:
-                reason = "family_cap"
-        elif family.get("ordered") and node["class_id"] in adjacent:
+            elif not eligible:
+                reason = "parameter_cap"
+        elif family.get("ordered") and adjacent_coords:
             reason = "adjacent"
         elif not family.get("ordered") and not node.get("untried"):
             reason = "unordered_tried"
@@ -198,7 +218,22 @@ def _partition(
         if reason is not None:
             excluded.append({"class_id": node["class_id"], "reason": reason})
             continue
-        candidates.append(node)
+        # Issue one proposal per behavior but identify the executable edit that
+        # qualified, even if its canonical representative belongs to another field.
+        chosen = next(
+            (coord for coord in eligible if coord["class_id"] == node["class_id"]),
+            eligible[0],
+        )
+        candidates.append(
+            {
+                **node,
+                "behavior_class_id": node["class_id"],
+                "class_id": chosen["class_id"],
+                "parameter_key": chosen["parameter_key"],
+                "direction": chosen["direction"],
+                "config_sha256": chosen["config_sha256"],
+            }
+        )
     return candidates, excluded
 
 
@@ -345,6 +380,9 @@ def select(tree, state, mode):
             {
                 "family": node["family"],
                 "class_id": node["class_id"],
+                "parameter_key": node["parameter_key"],
+                "config_sha256": node["config_sha256"],
+                "behavior_class_id": node["behavior_class_id"],
                 "score": score,
                 "delivery": node.get("delivery"),
                 "eligible": True,
@@ -374,6 +412,9 @@ def select(tree, state, mode):
                 "family": selected["family"],
                 "class_id": selected["class_id"],
                 "score": selected["score"],
+                "parameter_key": selected["parameter_key"],
+                "config_sha256": selected["config_sha256"],
+                "behavior_class_id": selected["behavior_class_id"],
             }
             if selected
             else None

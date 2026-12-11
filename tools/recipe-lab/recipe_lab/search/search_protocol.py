@@ -21,22 +21,14 @@ from recipe_lab.core.loop_evidence import (
 )
 from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.evidence.signature import prefix_receipts, task_signature
-from recipe_lab.planning.planning_space import native_edits
+from recipe_lab.planning.planning_space import native_edits, window_targets
 from recipe_lab.planning.target_dev import prompt_identities
 from recipe_lab.search import qualification
+from recipe_lab.search.parameter_space import ACTION_FAMILY
+from recipe_lab.search.parameter_space import edit_class as _class_id
 
 METHODS = ["existing_skill", "random", "guided"]
 METHODS_V2 = ["existing_skill", "random", "guided", "tree_guided"]
-ACTION_FAMILY = {
-    "tool_result_window_upper": "trigger",
-    "toggle_conversation_condition": "condition",
-    "remove_rule_branch": "branch",
-    "semantic_cutoff": "semantic",
-    "choice_label": "choice",
-    "projection_boundary": "projection",
-    "decision_priority": "priority",
-    "first_tool_model": "binding",
-}
 BASE_FIELDS = {
     "schema",
     "study",
@@ -184,34 +176,6 @@ def confirm_task_manifest(row, declared, prompt_map, identity_binding):
                 )
 
 
-def _number(value):
-    return str(value) if isinstance(value, int) else repr(float(value))
-
-
-def _class_id(family, edit, boundaries=()):
-    if family == "trigger":
-        return f"window:{_number(edit['lower'])}:{_number(edit['after_upper'])}"
-    if family == "condition":
-        return f"condition:{edit['decision']}:{edit['signal']}:negated"
-    if family == "branch":
-        key = f"{edit['type']}:{edit['name']}"
-        if edit.get("label") is not None:
-            key += f":{edit['label']}"
-        return f"branch:{edit['decision']}:{key}"
-    if family == "semantic":
-        return (
-            f"semantic:{edit['signal']}:direct_predicate:"
-            f"{_number(edit['after_cutoff'])}"
-        )
-    if family == "choice":
-        return f"choice:{edit['decision']}:{edit['signal']}:{edit['after_label']}"
-    if family == "projection":
-        return projection_action.class_id(edit, edit["after_boundary"], boundaries)
-    if family == "priority":
-        return f"priority:{edit['decision']}:{_number(edit['after_priority'])}"
-    return f"first_tool:{edit['decision']}:{edit['after_model']}"
-
-
 def _space_fast(space, strong):
     models = space.get("allowed_models")
     if isinstance(models, list):
@@ -263,6 +227,17 @@ def action_space_classes(doc, base, entries, folder):
             if family == "projection"
             else ()
         )
+        windows = (
+            list(
+                window_targets(
+                    doc,
+                    require_isolated(doc, base["public_model"]),
+                    base["public_model"],
+                )
+            )
+            if family == "trigger"
+            else ()
+        )
         fast = _space_fast(space, base["strong_model"])
         found = 0
         for candidate, changed in native_edits(
@@ -275,7 +250,7 @@ def action_space_classes(doc, base, entries, folder):
         ):
             edit = candidate.get("edit") or {}
             kind = ACTION_FAMILY[edit.get("action")]
-            class_id = _class_id(kind, edit, boundaries)
+            class_id = _class_id(kind, edit, boundaries, windows)
             if class_id in actions:
                 if owners[class_id] == entry["sha256"]:
                     continue
