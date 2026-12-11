@@ -452,6 +452,72 @@ def test_frozen_parent_without_a_trial(trial, initialized):
     assert "parent" in scored["acceptance"][METHOD]["by_baseline"]
 
 
+def test_native_signature_cannot_substitute_other_stage_prefix_evidence(trial, capsys):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    enroll(trial)
+    current = cli(
+        "search-stage",
+        "--study",
+        STUDY,
+        "--parent",
+        trial.base,
+        "--fast",
+        "B",
+        "--signal-evidence",
+        evidence,
+    )
+    path, candidate, _ = build_card(root, trial, current, evidence, "stage-one")
+    card = get(path)
+    selected = card["allocator_receipt"]["selected"]
+    other_measurement = trial.run.record(
+        "fixed", "--hypothesis", "another prefix measurement"
+    )
+    other_packet = root / "other-signals.json"
+    other_packet.write_bytes(evidence.read_bytes() + b"\n")
+    for measurement, packet, error in (
+        (other_measurement, evidence, "different stage prefixes"),
+        (trial.base, other_packet, "different stage signal packet"),
+    ):
+        signature = root / "other-signature.json"
+        put(
+            signature,
+            cli(
+                "signature",
+                "--base",
+                trial.base,
+                "--prefixes",
+                measurement,
+                "--candidate",
+                candidate,
+                "--space",
+                root / card["space"],
+                "--value",
+                selected["proposal"]["value"],
+                "--signal-evidence",
+                packet,
+                "--fast",
+                "B",
+            ),
+        )
+        other = root / "other-card.json"
+        put(
+            other,
+            {
+                **card,
+                "signature": signature.name,
+                "signal_evidence": packet.name,
+                "signature_sha256": evaluation.pin(signature)["sha256"],
+            },
+        )
+        with pytest.raises(SystemExit):
+            cli("schedule", "--card", other)
+        assert error in capsys.readouterr().err
+    assert cli("schedule", "--card", path)["status"] == "run"
+
+
 @pytest.mark.parametrize("scored", [False, True])
 def test_requested_measurement_runs_against_the_exact_candidate_and_cases(
     trial, scored, capsys

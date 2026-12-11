@@ -196,7 +196,9 @@ def historical_card(ledger, card, card_hash):
     return card
 
 
-def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None, binding=None):
+def before_trial(
+    ledger, study, card_hash, candidate_hash, *, stage=None, binding=None, signature=None
+):
     from recipe_lab.search import stages  # noqa: PLC0415
 
     root = enrollment_root(ledger)
@@ -218,6 +220,8 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None, bindin
             selected, events, class_id, mode = stages.validate_trial(
                 folder, enrollment, stage, binding, prior
             )
+            if prior is None and signature is not None:
+                stages.check_signature_scope(selected, signature)
             check(
                 selected["candidates"].get(class_id) == candidate_hash,
                 "candidate outside frozen stage or different edit",

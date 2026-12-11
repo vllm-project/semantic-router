@@ -555,6 +555,22 @@ def trial_cohort(stage):
     }
 
 
+def check_signature_scope(stage, report):
+    if report.get("schema") in {
+        "recipe-lab-window-signature-v1",
+        "recipe-lab-edit-signature-v1",
+    }:
+        check(
+            report["prefixes"] == stage["parent"]["measurement"],
+            "signature uses different stage prefixes",
+        )
+        if report["schema"] == "recipe-lab-edit-signature-v1":
+            check(
+                report["signal_evidence_sha256"] == stage["inputs"]["packet"]["sha256"],
+                "signature uses a different stage signal packet",
+            )
+
+
 def minimum_trial_episodes(repeats):
     """Each repeat measures both policies on the guard and target."""
     return 4 * repeats

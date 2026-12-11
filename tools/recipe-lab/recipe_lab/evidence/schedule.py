@@ -1027,6 +1027,7 @@ def schedule(ledger, args):
             card["study"],
             card_hash,
             report["candidate_sha256"],
+            signature=report,
             stage=trial_stage(
                 card,
                 report,

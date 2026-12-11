@@ -1155,7 +1155,9 @@ recipe-lab loop --workspace ledger search-stage --study tune \
 Each stage freezes its parent, prefix evidence and legal candidates in a
 content-addressed `stage.json`. Closed trials update scores and search
 history; the stage continues to evaluate exposure on its frozen parent
-prefixes. Re-running the same transition returns its
+prefixes. A new staged card using a native signature must use that parent as
+its signature's prefix measurement. A structural signature must also use the
+stage's pinned signal packet. Re-running the same transition returns its
 recorded stage. New prefix episodes count toward the same development budget.
 Prefix episodes already paid for in the enrolled trials count once.
 The paired guard, target, controls and repeats stay fixed. Among candidates

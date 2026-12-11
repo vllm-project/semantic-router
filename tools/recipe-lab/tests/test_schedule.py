@@ -20,6 +20,7 @@ from recipe_lab.evidence.schedule import (
 )
 from recipe_lab.evidence.signature import signature
 from recipe_lab.loop import Ledger
+from recipe_lab.search.stages import check_signature_scope
 
 
 class ScheduleTest(unittest.TestCase):
@@ -415,6 +416,10 @@ class ScheduleTest(unittest.TestCase):
         fixtures.put(self.card, card)
         _, _, report, parent = checked_protocol(self.ledger, self.card)
         self.assertEqual(report["candidate_sha256"], self.report["candidate_sha256"])
+        stage = {"parent": {"measurement": self.base}}
+        check_signature_scope(stage, report)
+        with self.assertRaisesRegex(ValueError, "different stage prefixes"):
+            check_signature_scope(stage, {**report, "prefixes": self.measured})
         # A narrowing window has the same two probe regions in reverse.
         action = report["action"]
         reverse = dict(
