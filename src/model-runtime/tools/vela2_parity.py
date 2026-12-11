@@ -274,7 +274,7 @@ def load_reference(package: Path, device: str, backend: str = "torch") -> Any:
     return vela2_inference.Vela2(str(package), device=torch_device), vela2_inference
 
 
-def pin_choices(package: Path, device: str) -> bool:
+def pin_choices(package: Path, device: str, family: Any = None) -> bool:
     """Run this thread's FLA kernels on a built-in model's recorded choices, as the runtime does.
 
     Both sides answer on this thread, so they run the same kernels.
@@ -284,7 +284,7 @@ def pin_choices(package: Path, device: str) -> bool:
 
     accelerator = ACCELERATORS[device.split(":", maxsplit=1)[0]]()
     info = accelerator.devices()[int(device.split(":")[1]) if ":" in device else 0]
-    family = Vela2Family()
+    family = family or Vela2Family()
     verified = family.verify(PackageRef(package))
     recorded = builtin.kernel_choices(
         verified.model_sha256, info.accelerator, info.arch
