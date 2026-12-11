@@ -73,12 +73,16 @@ def fake_router(backend, choose):
                 {"request": request, "session": self.headers.get("x-session-id")}
             )
             model = choose(request)
-            code, body = backend.answer({**request, "model": model})
+            if model is None:  # the step fails at the Router
+                code, body = 502, {"error": {"message": "upstream failed"}}
+            else:
+                code, body = backend.answer({**request, "model": model})
             data = json.dumps(body).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("x-vsr-selected-model", model)
+            if model is not None:
+                self.send_header("x-vsr-selected-model", model)
             self.send_header(
                 "x-vsr-session-phase",
                 "tool_loop" if request.get("tools") else "user_turn",
@@ -189,7 +193,8 @@ def test_run_report_counts_the_switch_inside_a_run(backend):
     assert summary["runs_with_a_switch"] == 1 and summary["phases"] == {"user_turn": 4}
 
 
-def test_learn_follows_the_chosen_recording_and_posts_its_outcome(backend):
+def outcome_api():
+    """A stand-in management API that keeps every outcome posted to it."""
     posted = []
 
     class Api(BaseHTTPRequestHandler):
@@ -210,7 +215,12 @@ def test_learn_follows_the_chosen_recording_and_posts_its_outcome(backend):
             self.end_headers()
             self.wfile.write(b"{}")
 
-    api, api_url = serve(Api)
+    server, url = serve(Api)
+    return server, url, posted
+
+
+def test_learn_follows_the_chosen_recording_and_posts_its_outcome(backend):
+    api, api_url, posted = outcome_api()
     router, router_url, seen = fake_router(backend, lambda request: "strong")
     tasks = replay.learn_tasks(
         [
@@ -241,6 +251,57 @@ def test_learn_follows_the_chosen_recording_and_posts_its_outcome(backend):
         }
     ]
     assert replay.learn_summary(rows)["served"] == {"strong": 1}
+
+
+def test_a_failed_step_keeps_the_switch_on_the_step_where_it_happened(backend):
+    # Step 1 fails at the Router and the model changes on step 2.
+    def choose(request):
+        replies = sum(1 for m in request["messages"] if m["role"] == "assistant")
+        return {0: "cheap", 1: None}.get(replies, "strong")
+
+    server, url, _ = fake_router(backend, choose)
+    try:
+        rows = replay.replay_runs([recording(steps=4)], "text", url, backend)
+    finally:
+        server.shutdown()
+    assert (rows[0]["errors"], rows[0]["switch_steps"]) == (1, [2])
+
+
+def test_each_invocation_replays_under_its_own_session_ids(backend):
+    server, url, seen = fake_router(backend, lambda request: "cheap")
+    try:
+        for namespace in ("first", "second"):
+            replay.replay_runs([recording()], "text", url, backend, namespace=namespace)
+    finally:
+        server.shutdown()
+    assert [s["session"] for s in seen] == ["first-run-a"] * 3 + ["second-run-a"] * 3
+
+
+def test_learn_skips_a_task_whose_recordings_open_differently():
+    runs = [recording("a", "cheap"), recording("b", "strong", task="Fix the tests")]
+    assert replay.learn_tasks(runs, ["cheap", "strong"]) == []
+
+
+def test_learn_posts_no_outcome_after_a_failed_step(backend):
+    def choose(request):
+        replies = sum(1 for m in request["messages"] if m["role"] == "assistant")
+        return None if replies == 1 else "strong"
+
+    api, api_url, posted = outcome_api()
+    router, router_url, seen = fake_router(backend, choose)
+    tasks = replay.learn_tasks(
+        [recording("a", "cheap", steps=2), recording("b", "strong", steps=3)],
+        ["cheap", "strong"],
+    )
+    try:
+        poster = replay.OutcomePoster(api_url, "test")
+        rows = replay.learn(tasks, "tool", router_url, backend, poster, namespace="ns")
+    finally:
+        router.shutdown()
+        api.shutdown()
+    assert [s["session"] for s in seen] == ["ns-build"] * 3
+    assert (rows[0]["errors"], rows[0]["outcome_post"]["status"]) == (1, "skipped")
+    assert posted == []
 
 
 def test_tbench_rows_mark_strings_the_scrape_did_not_resolve():

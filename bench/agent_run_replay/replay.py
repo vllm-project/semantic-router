@@ -2,7 +2,8 @@
 """Replay recorded agent runs through a running Router and report what it did.
 
 Each step of a recorded run is sent to the Router as the agent sent it, with
-one session and conversation id per run, and a backend started by this script
+one session and conversation id per run under a namespace of its own for each
+invocation, and a backend started by this script
 answers with the recorded reply. The same content can be sent in two wire
 forms: ``text``, where the agent's commands and their outputs travel as
 assistant and user messages (mini-SWE-agent, terminus), and ``tool``, where
@@ -27,6 +28,7 @@ import ast
 import collections
 import json
 import re
+import secrets
 import sys
 import threading
 import time
@@ -277,10 +279,22 @@ def send_step(router: str, session: str, body: dict[str, Any]) -> dict[str, Any]
     return step
 
 
+def session_id(namespace: str, name: str) -> str:
+    return f"{namespace}-{name}" if namespace else name
+
+
 def summarize_run(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, Any]:
     """One report row: what the Router selected on each step of a run."""
-    models = [s["x-vsr-selected-model"] for s in steps if s["status"] == HTTP_OK]
-    switches = [i for i in range(1, len(models)) if models[i] != models[i - 1]]
+    served = [
+        (i, s["x-vsr-selected-model"])
+        for i, s in enumerate(steps)
+        if s["status"] == HTTP_OK
+    ]
+    models = [model for _, model in served]
+    # A switch keeps the index of its own step, past any failed step before it.
+    switches = [
+        served[j][0] for j in range(1, len(served)) if served[j][1] != served[j - 1][1]
+    ]
     return {
         "run_id": run["run_id"],
         "task_id": run["task_id"],
@@ -317,16 +331,17 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def replay_runs(runs, wire, router, backend, model="vllm-sr/auto"):
+def replay_runs(runs, wire, router, backend, model="vllm-sr/auto", namespace=""):
     """Replay every run in full and return one report row per run."""
     rows = []
     for run in runs:
         backend.recordings = {"*": run}
+        session = session_id(namespace, run["run_id"])
         steps = [
-            send_step(router, run["run_id"], request_body(run, k, wire, model))
+            send_step(router, session, request_body(run, k, wire, model))
             for k in range(len(run["steps"]))
         ]
-        rows.append(summarize_run(run, steps))
+        rows.append({**summarize_run(run, steps), "session": session})
     return rows
 
 
@@ -356,7 +371,7 @@ class OutcomePoster:
         }
         headers = {
             "Content-Type": "application/json",
-            "Idempotency-Key": f"{self.run_name}:{run['task_id']}",
+            "Idempotency-Key": f"{self.run_name}:{row['session']}",
         }
         status, _, raw = http_json("POST", self.url, outcome, headers)
         self.sent.append(time.time())
@@ -370,34 +385,51 @@ class OutcomePoster:
 def learn_tasks(
     runs: list[dict[str, Any]], models: list[str]
 ) -> list[dict[str, dict[str, Any]]]:
-    """Tasks recorded for every model, with the first recording per model."""
+    """Tasks recorded for every model, with the first recording per model.
+
+    The first request is sent from one recording and the run then follows
+    another, so a task is kept only when its recordings open with the same
+    system prompt and task text.
+    """
     by_task: dict[str, dict[str, dict[str, Any]]] = collections.defaultdict(dict)
     for run in runs:
         if run["model"] in models:
             by_task[run["task_id"]].setdefault(run["model"], run)
-    return [by_task[t] for t in sorted(by_task) if len(by_task[t]) == len(models)]
+    tasks = []
+    for task_id in sorted(by_task):
+        recordings = by_task[task_id]
+        if len(recordings) != len(models):
+            continue
+        if len({(r.get("system", ""), r["task"]) for r in recordings.values()}) > 1:
+            print(
+                f"skipping {task_id}: its recordings open with different messages",
+                file=sys.stderr,
+            )
+            continue
+        tasks.append(recordings)
+    return tasks
 
 
-def learn(tasks, wire, router, backend, poster=None, model="vllm-sr/auto"):
+def learn(
+    tasks, wire, router, backend, poster=None, model="vllm-sr/auto", namespace=""
+):
     """Stream tasks: the first request's selected model decides which recording a run follows."""
     rows = []
     for recordings in tasks:
         first = next(iter(recordings.values()))
         backend.recordings = dict(recordings)
-        steps = [
-            send_step(router, first["task_id"], request_body(first, 0, wire, model))
-        ]
+        session = session_id(namespace, first["task_id"])
+        steps = [send_step(router, session, request_body(first, 0, wire, model))]
         served = steps[0]["x-vsr-selected-model"]
         run = recordings.get(served)
         if run is not None:
             backend.recordings = {"*": run}
             for k in range(1, len(run["steps"])):
                 steps.append(
-                    send_step(
-                        router, first["task_id"], request_body(run, k, wire, model)
-                    )
+                    send_step(router, session, request_body(run, k, wire, model))
                 )
         row = summarize_run(run or first, steps)
+        row["session"] = session
         row["served_model"] = served
         row["outcome"] = run["outcome"] if run else None
         if (
@@ -406,7 +438,15 @@ def learn(tasks, wire, router, backend, poster=None, model="vllm-sr/auto"):
             and row["first_replay_id"]
             and run["outcome"] is not None
         ):
-            row["outcome_post"] = poster.post(row, run)
+            # The recorded outcome stands for the Router's run only when every
+            # step of it was answered.
+            if row["errors"]:
+                row["outcome_post"] = {
+                    "status": "skipped",
+                    "reason": "a replayed step failed",
+                }
+            else:
+                row["outcome_post"] = poster.post(row, run)
         rows.append(row)
     return rows
 
@@ -569,6 +609,11 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--router", default="http://127.0.0.1:18899")
         p.add_argument("--backend-port", type=int, default=18771)
         p.add_argument("--limit", type=int, default=0)
+        p.add_argument(
+            "--session-namespace",
+            help="prefix of every session and conversation id "
+            "(default: a new one for each invocation)",
+        )
     sub.choices["learn"].add_argument("--models", required=True)
     sub.choices["learn"].add_argument("--api", default="http://127.0.0.1:18080")
     sub.choices["learn"].add_argument("--post-outcomes", action="store_true")
@@ -582,11 +627,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     runs = load_recordings(args.recordings)
+    namespace = args.session_namespace or f"{args.command}-{secrets.token_hex(4)}"
     backend = RecordedBackend(args.backend_port)
     try:
         if args.command == "run":
             runs = runs[: args.limit] if args.limit else runs
-            rows = replay_runs(runs, args.wire, args.router, backend)
+            rows = replay_runs(
+                runs, args.wire, args.router, backend, namespace=namespace
+            )
             write_report(args.out, rows, summarize(rows))
         else:
             tasks = learn_tasks(runs, args.models.split(","))
@@ -594,7 +642,9 @@ def main(argv: list[str] | None = None) -> int:
             poster = (
                 OutcomePoster(args.api, args.run_name) if args.post_outcomes else None
             )
-            rows = learn(tasks, args.wire, args.router, backend, poster)
+            rows = learn(
+                tasks, args.wire, args.router, backend, poster, namespace=namespace
+            )
             write_report(args.out, rows, learn_summary(rows))
     finally:
         backend.close()

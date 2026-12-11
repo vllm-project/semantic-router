@@ -56,7 +56,9 @@ python bench/agent_run_replay/replay.py run --recordings runs.jsonl --wire tool 
 `configs/router.yaml` serves two models from the replay's backend on port 18771
 and adds a probe decision that prefers `strong` once a request reaches 2K
 tokens, so the decision changes inside a run as the history grows. Each run
-uses its `run_id` as session and conversation id. Change
+uses its `run_id` as session and conversation id, prefixed with a namespace
+that is new for each invocation (`--session-namespace` sets it), so the `text`
+and `tool` replays above do not share session state in one Router. Change
 `global.router.learning.protection.scope` to compare protection scopes. The
 Router writes `router-runtime.json` next to the config it serves, so delete it
 afterwards or serve a copy of the config.
@@ -83,7 +85,9 @@ scope switched in none.
 first request decides which model's recording the run follows, and with
 `--post-outcomes` the recorded outcome of that run is posted to
 `/api/v1/observability/outcomes` on the first request's replay record, within
-the API's 60 per minute limit.
+the API's 60 per minute limit. A run with a failed step posts nothing, since
+the recorded outcome no longer describes what the Router served, and a task
+whose recordings open with different system prompts or task text is skipped.
 
 ```bash
 ./bin/router -config bench/agent_run_replay/configs/router-learning.yaml -gateway standalone
