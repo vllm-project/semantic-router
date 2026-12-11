@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 PAGE_LIMIT: int = 100
-API_ERROR_MARKER: str = "API Error"
 
 
 def last_result_event(lines: Iterable[str]) -> dict[str, Any]:
@@ -56,17 +55,99 @@ def init_session_id(lines: Iterable[str]) -> str | None:
     return None
 
 
-def api_errors(lines: Iterable[str]) -> list[str]:
-    """Distinct API error messages Claude Code reported, in order of appearance."""
-    seen: list[str] = []
+# Tools that make a model call of their own, so their errors are API errors.
+MODEL_CALLING_TOOLS: frozenset[str] = frozenset({"WebSearch", "WebFetch"})
+SUBAGENT_TOOLS: frozenset[str] = frozenset({"Agent", "Task"})
+API_ERROR: str = "API Error"
+SUBAGENT_API_ERROR: str = "terminated early due to an API error"
+
+
+def stream_events(lines: Iterable[str]) -> list[dict[str, Any]]:
+    """Claude Code's stream-json events, in order."""
+    events = []
     for line in lines:
-        start = line.find(API_ERROR_MARKER)
-        if start < 0:
+        if not line.startswith("{"):
             continue
-        message = line[start:].split('"', 1)[0].split("\\n", 1)[0][:200]
-        if message not in seen:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def _text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(_text(block) for block in content)
+    if isinstance(content, dict) and content.get("type") in ("text", None):
+        return str(content.get("text") or "")
+    return ""
+
+
+def api_errors(lines: Iterable[str]) -> list[str]:
+    """Distinct API error messages Claude Code reported, in order of appearance.
+
+    Claude Code reports an API error in four places: a reply it marks with
+    ``is_api_error_message``, a failed result of a tool that calls a model
+    itself, a subagent that stopped on one, and a failed compaction. Command
+    output, file contents and replies that only quote such a message are not
+    API errors.
+    """
+    seen: list[str] = []
+    tools: dict[str, str] = {}
+
+    def add(text: str) -> None:
+        start = text.find(API_ERROR)
+        message = text[start:].split("\n", 1)[0][:200] if start >= 0 else ""
+        if message and message not in seen:
             seen.append(message)
+
+    for event in stream_events(lines):
+        message = event.get("message")
+        blocks = message.get("content") if isinstance(message, dict) else None
+        blocks = (
+            [b for b in blocks if isinstance(b, dict)]
+            if isinstance(blocks, list)
+            else []
+        )
+        if event.get("type") == "assistant":
+            tools.update(
+                (b.get("id"), b.get("name"))
+                for b in blocks
+                if b.get("type") == "tool_use"
+            )
+            if event.get("is_api_error_message"):
+                add(_text(blocks))
+        elif event.get("type") == "user":
+            for block in blocks:
+                if block.get("type") != "tool_result":
+                    continue
+                tool = tools.get(block.get("tool_use_id"))
+                text = _text(block.get("content"))
+                if (tool in MODEL_CALLING_TOOLS and block.get("is_error")) or (
+                    tool in SUBAGENT_TOOLS and SUBAGENT_API_ERROR in text
+                ):
+                    add(text)
+        elif event.get("type") == "system":
+            add(str(event.get("compact_error") or ""))
+            if event.get("status") == "failed":
+                add(str(event.get("summary") or ""))
     return seen
+
+
+def ended_on_api_error(lines: Sequence[str], result: dict[str, Any]) -> bool:
+    """The run's result is an error and its last reply was an API error."""
+    if result.get("api_error_status") is not None:
+        return True
+    replies = [e for e in stream_events(lines) if e.get("type") == "assistant"]
+    return (
+        result.get("is_error") is True
+        and bool(replies)
+        and bool(replies[-1].get("is_api_error_message"))
+    )
 
 
 def agent_kind(record: dict[str, Any]) -> str:
@@ -134,7 +215,6 @@ def trial_row(
     lines = stream.read_text(errors="replace").splitlines() if stream.exists() else []
     event = last_result_event(lines)
     stats = event.get("subagent_stats") or {}
-    final = str(event.get("result") or "")
     row: dict[str, Any] = {
         "task": result.get("task_name"),
         "trial": result.get("trial_name") or trial_dir.name,
@@ -147,11 +227,14 @@ def trial_row(
         "subagents_spawned": stats.get("spawned"),
         "subagents_by_type": stats.get("by_type"),
         "api_errors": api_errors(lines),
-        "ended_on_api_error": final.startswith(API_ERROR_MARKER)
-        or event.get("api_error_status") is not None,
+        "ended_on_api_error": ended_on_api_error(lines, event),
     }
     if replays is not None and row["session_id"]:
-        row["router"] = summarize_replays(replays(row["session_id"]))
+        try:
+            row["router"] = summarize_replays(replays(row["session_id"]))
+        except (OSError, ValueError) as error:
+            # A failed lookup leaves the trial's own result in the report.
+            row["router_error"] = f"{type(error).__name__}: {error}"
     return row
 
 

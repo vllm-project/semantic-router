@@ -33,6 +33,41 @@ def _result_event(**fields) -> str:
     return json.dumps(event, separators=(",", ":"))
 
 
+def _api_error_event(text: str) -> str:
+    """The assistant event Claude Code writes for an API error, as lane runs record it."""
+    return json.dumps(
+        {
+            "type": "assistant",
+            "is_api_error_message": True,
+            "error": "server_error",
+            "message": {
+                "model": "<synthetic>",
+                "role": "assistant",
+                "content": [{"type": "text", "text": text}],
+            },
+            "session_id": SESSION,
+        }
+    )
+
+
+def _quoting(text: str) -> list[str]:
+    """A tool result and an ordinary reply that only quote ``text``."""
+    return [
+        json.dumps(
+            {
+                "type": "user",
+                "message": {"content": [{"type": "tool_result", "content": text}]},
+            }
+        ),
+        json.dumps(
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "text", "text": text}]},
+            }
+        ),
+    ]
+
+
 def _write_trial(job: Path, name: str, result: dict, stream: list[str]) -> Path:
     trial = job / name
     (trial / "agent").mkdir(parents=True)
@@ -181,16 +216,15 @@ def test_last_result_event_skips_noise_and_keeps_the_final_result():
 
 def test_api_errors_lists_each_message_once_in_order():
     first = "API Error: 400 translation would lose tool_result.is_error"
+    second = "API Error: 400 System message must be at the beginning."
     lines = [
-        json.dumps({"type": "assistant", "text": first + "\nretry later"}),
-        json.dumps({"type": "result", "result": first}),
-        json.dumps({"text": "API Error: 400 System message must be at the beginning."}),
-        "plain line",
+        _api_error_event(first + "\nretry later"),
+        *_quoting("API Error: 500 from the service under test"),
+        _api_error_event(first),
+        _api_error_event(second),
+        "plain line with API Error: in it",
     ]
-    assert report.api_errors(lines) == [
-        first,
-        "API Error: 400 System message must be at the beginning.",
-    ]
+    assert report.api_errors(lines) == [first, second]
 
 
 def test_replay_summary_splits_main_and_subagent_calls_only_with_agent_identity():
@@ -316,7 +350,7 @@ def test_run_that_ends_on_an_api_error_is_counted(tmp_path):
         tmp_path,
         "a__1",
         {"task_name": "a", "verifier_result": {"rewards": {"reward": 0}}},
-        [json.dumps({"text": message}), _result_event(is_error=True, result=message)],
+        [_api_error_event(message), _result_event(is_error=True, result=message)],
     )
     _write_trial(
         tmp_path,
@@ -336,6 +370,88 @@ def test_run_that_ends_on_an_api_error_is_counted(tmp_path):
         "exceptions": {},
         "subagents_spawned": 0,
     }
+
+
+def test_api_errors_come_from_model_calls_claude_code_makes_itself():
+    def tool_call(call_id, name):
+        block = {"type": "tool_use", "id": call_id, "name": name, "input": {}}
+        return json.dumps({"type": "assistant", "message": {"content": [block]}})
+
+    def tool_result(call_id, content, is_error):
+        block = {
+            "type": "tool_result",
+            "tool_use_id": call_id,
+            "content": content,
+            "is_error": is_error,
+        }
+        return json.dumps({"type": "user", "message": {"content": [block]}})
+
+    search = "API Error: 400 only custom tools enter the model protocol"
+    subagent = "API Error: Server error mid-response. (error type server_error)"
+    compaction = "API Error: 422 the request exceeds the context window"
+    lines = [
+        json.dumps({"type": "system", "subtype": "hook", "message": "a plain string"}),
+        tool_call("bash-1", "Bash"),
+        tool_result("bash-1", "API Error: 503 printed by curl", True),
+        tool_call("search-1", "WebSearch"),
+        tool_result("search-1", search, True),
+        tool_call("agent-1", "Agent"),
+        tool_result(
+            "agent-1",
+            [
+                {
+                    "type": "text",
+                    "text": f"Agent terminated early due to an API error: {subagent}",
+                }
+            ],
+            False,
+        ),
+        json.dumps(
+            {
+                "type": "system",
+                "subtype": "task_notification",
+                "status": "failed",
+                "summary": f"Agent terminated early due to an API error: {subagent}",
+            }
+        ),
+        json.dumps(
+            {"type": "system", "subtype": "status", "compact_error": compaction}
+        ),
+    ]
+    assert report.api_errors(lines) == [search, subagent, compaction]
+
+
+def test_a_successful_run_that_quotes_an_api_error_is_not_counted(tmp_path):
+    text = "API Error: 500 is what the service logged, and the handler is fixed."
+    trial = _write_trial(
+        tmp_path,
+        "a__1",
+        {"task_name": "a", "verifier_result": {"rewards": {"reward": 1}}},
+        [*_quoting(text), _result_event(is_error=False, result=text)],
+    )
+    row = report.trial_row(trial, None)
+    assert (row["api_errors"], row["ended_on_api_error"]) == ([], False)
+
+
+def test_a_failed_replay_lookup_keeps_every_trial_row(tmp_path):
+    for task in ("a", "b"):
+        _write_trial(
+            tmp_path,
+            f"{task}__1",
+            {"task_name": task, "verifier_result": {"rewards": {"reward": 1}}},
+            [_result_event(session_id=f"session-{task}")],
+        )
+
+    def replays(session_id):
+        if session_id == "session-b":
+            raise TimeoutError("timed out")
+        return [{"selected_model": "big", "total_tokens": 1, "response_status": 200}]
+
+    rows = [report.trial_row(path, replays) for path in report.trial_dirs(tmp_path)]
+    assert [row["reward"] for row in rows] == [1, 1]
+    assert rows[0]["router"]["calls"] == {"all:big": 1}
+    assert "router" not in rows[1]
+    assert rows[1]["router_error"] == "TimeoutError: timed out"
 
 
 def test_trial_dirs_ignores_directories_without_a_trial_result(tmp_path):
