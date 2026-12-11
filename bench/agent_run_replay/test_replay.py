@@ -84,8 +84,8 @@ def fake_router(backend, choose):
             if model is not None:
                 self.send_header("x-vsr-selected-model", model)
             self.send_header(
-                "x-vsr-session-phase",
-                "tool_loop" if request.get("tools") else "user_turn",
+                "x-vsr-ladder-move",
+                "hold" if request.get("tools") else "fresh",
             )
             self.send_header("x-vsr-replay-id", f"replay-{len(seen)}")
             self.send_header("x-vsr-cost", "0.5")
@@ -190,7 +190,9 @@ def test_run_report_counts_the_switch_inside_a_run(backend):
     assert row["selected_models"] == {"cheap": 2, "strong": 2}
     assert row["switch_steps"] == [2] and row["first_replay_id"] == "replay-1"
     summary = replay.summarize(rows)
-    assert summary["runs_with_a_switch"] == 1 and summary["phases"] == {"user_turn": 4}
+    assert summary["runs_with_a_switch"] == 1 and summary["ladder_moves"] == {
+        "fresh": 4
+    }
 
 
 def outcome_api():
@@ -277,7 +279,13 @@ def test_each_invocation_replays_under_its_own_session_ids(backend):
     assert [s["session"] for s in seen] == ["first-run-a"] * 3 + ["second-run-a"] * 3
 
 
-def test_learn_skips_a_task_whose_recordings_open_differently():
+def test_learn_sends_one_opening_for_a_task():
+    # One recording holds the scrape's placeholder, the other the task text.
+    placeholder = f"{replay.NOT_RECORDED} Task: build"
+    runs = [recording("a", "cheap", task=placeholder), recording("b", "strong")]
+    [task] = replay.learn_tasks(runs, ["cheap", "strong"])
+    assert {run["task"] for run in task.values()} == {"Fix the build"}
+    # Two recordings that record different text are not one task to follow.
     runs = [recording("a", "cheap"), recording("b", "strong", task="Fix the tests")]
     assert replay.learn_tasks(runs, ["cheap", "strong"]) == []
 

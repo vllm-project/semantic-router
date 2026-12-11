@@ -229,7 +229,7 @@ The related tools are intentionally separate:
 | --- | --- |
 | `agent_task_live_benchmark.py` | Score maintained smoke or long-horizon tasks and their tool transitions |
 | `agent_session_replay.py` | Replay the coding-agent session in `data/coding_agent_session.v1.json`, with its tool catalog and tool result, and record the model chosen for each turn |
-| `agent_run_replay/` | Replay recorded leaderboard agent runs step by step in text or tool-call form, report holds, switches and protection actions per run, and post run outcomes to Router Learning |
+| `agent_run_replay/` | Replay recorded leaderboard agent runs step by step in text or tool-call form, report holds, switches and ladder moves per run, and post run outcomes to Router Learning |
 | `cache_token_probe.py` | Repeat a session prefix and classify cached-token reporting as missing, zero, or positive |
 | `agent_kv_tier/` | Replay production agent sessions against a GPU prefix cache, an LMCache CPU tier, and two replicas under different placement policies |
 | `openai_fault_proxy.py` | Inject controlled upstream failures, plus optional fixed and jittered response latency, for recovery tests |

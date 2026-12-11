@@ -2,8 +2,8 @@
 
 `replay.py` sends recorded agent runs through a running Router, step by step and
 as the agent sent them, and reports what the Router did with each run: the model
-it selected on every step, the switches inside the run, the session phases and
-the protection actions. A backend started by the script answers each request
+it selected on every step, the switches inside the run and what protection did
+on each step. A backend started by the script answers each request
 with the recorded reply, so no model is called and a run costs nothing. The
 recordings come from public leaderboard trajectories, so the replay covers many
 agents, models and tasks rather than one hand-written session
@@ -69,15 +69,14 @@ afterwards or serve a copy of the config.
 | --- | --- |
 | `selected_models` | Steps per model, from `x-vsr-selected-model` |
 | `switch_steps` | Steps where the selected model differs from the step before |
-| `phases` | Steps per `x-vsr-session-phase`, for example `tool_loop` |
-| `learning_actions` | Steps per `x-vsr-learning-actions`, for example `protection=hold_current` |
+| `ladder_moves` | Steps per `x-vsr-ladder-move`, for example `hold` for a tool turn held on its instruction's step |
 | `first_replay_id` | Router Replay record of the run's first request |
 
-On ten Terminal-Bench 2.0 tasks (30 runs, 425 requests) against a Router built
-from main, the text form under conversation scope switched model inside 15 of
-the 30 runs. The tool form under the same config held the first model through
-the tool loop (391 `hold_current`, 1 switch), and the text form under session
-scope switched in none.
+On the first 30 runs of ten Terminal-Bench 2.0 tasks (four tasks, 425 requests)
+against a Router built from main, the text form under conversation scope
+switched model inside 15 of the 30 runs. The tool form under the same config
+kept the first model through the tool loop (391 `keep`, 1 switch), and neither
+form switched under session scope.
 
 ## Learn from outcomes
 
@@ -86,8 +85,10 @@ first request decides which model's recording the run follows, and with
 `--post-outcomes` the recorded outcome of that run is posted to
 `/api/v1/observability/outcomes` on the first request's replay record, within
 the API's 60 per minute limit. A run with a failed step posts nothing, since
-the recorded outcome no longer describes what the Router served, and a task
-whose recordings open with different system prompts or task text is skipped.
+the recorded outcome no longer describes what the Router served. Every request
+of a task carries the same system prompt and task text: the recorded one where
+the scrape left a placeholder in another recording. A task whose recordings
+record different text is skipped.
 
 ```bash
 ./bin/router -config bench/agent_run_replay/configs/router-learning.yaml -gateway standalone

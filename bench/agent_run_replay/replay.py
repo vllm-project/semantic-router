@@ -8,8 +8,8 @@ answers with the recorded reply. The same content can be sent in two wire
 forms: ``text``, where the agent's commands and their outputs travel as
 assistant and user messages (mini-SWE-agent, terminus), and ``tool``, where
 they travel as tool calls and tool results. For every run the report keeps the
-model the Router selected on each step, the switches inside the run, the
-session phases and the protection actions it reported.
+model the Router selected on each step, the switches inside the run and the
+move along its decision's ladder that protection reported for each step.
 
 ``learn`` streams tasks recorded for several models: the Router's choice on the
 first request decides which recording the run follows, and the run's recorded
@@ -69,9 +69,7 @@ BASH_TOOL = {
 REPORTED_HEADERS = (
     "x-vsr-selected-model",
     "x-vsr-selected-decision",
-    "x-vsr-session-phase",
-    "x-vsr-learning-actions",
-    "x-vsr-learning-reasons",
+    "x-vsr-ladder-move",
     "x-vsr-replay-id",
     "x-vsr-cost",
 )
@@ -304,9 +302,8 @@ def summarize_run(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str,
         "selected_models": dict(collections.Counter(models)),
         "first_model": models[0] if models else None,
         "switch_steps": switches,
-        "phases": dict(collections.Counter(s["x-vsr-session-phase"] for s in steps)),
-        "learning_actions": dict(
-            collections.Counter(s["x-vsr-learning-actions"] for s in steps)
+        "ladder_moves": dict(
+            collections.Counter(s["x-vsr-ladder-move"] for s in steps)
         ),
         "first_replay_id": steps[0]["x-vsr-replay-id"] if steps else None,
         "router_cost": sum(float(s["x-vsr-cost"] or 0) for s in steps),
@@ -315,8 +312,7 @@ def summarize_run(run: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str,
 
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     totals: dict[str, collections.Counter] = {
-        k: collections.Counter()
-        for k in ("phases", "learning_actions", "selected_models")
+        k: collections.Counter() for k in ("ladder_moves", "selected_models")
     }
     for row in rows:
         for key, counter in totals.items():
@@ -388,8 +384,9 @@ def learn_tasks(
     """Tasks recorded for every model, with the first recording per model.
 
     The first request is sent from one recording and the run then follows
-    another, so a task is kept only when its recordings open with the same
-    system prompt and task text.
+    another, so every recording of a task is given the same system prompt and
+    task text: the one the scrape recorded where another recording holds a
+    placeholder. A task whose recordings record different text is skipped.
     """
     by_task: dict[str, dict[str, dict[str, Any]]] = collections.defaultdict(dict)
     for run in runs:
@@ -400,13 +397,21 @@ def learn_tasks(
         recordings = by_task[task_id]
         if len(recordings) != len(models):
             continue
-        if len({(r.get("system", ""), r["task"]) for r in recordings.values()}) > 1:
+        opening, conflict = {}, None
+        for field in ("system", "task"):
+            values = [r.get(field) or "" for r in recordings.values()]
+            known = {v for v in values if v and NOT_RECORDED not in v}
+            if len(known) > 1:
+                conflict = field
+                break
+            opening[field] = next(iter(known), values[0])
+        if conflict:
             print(
-                f"skipping {task_id}: its recordings open with different messages",
+                f"skipping {task_id}: its recordings record different {conflict} text",
                 file=sys.stderr,
             )
             continue
-        tasks.append(recordings)
+        tasks.append({m: {**r, **opening} for m, r in recordings.items()})
     return tasks
 
 
