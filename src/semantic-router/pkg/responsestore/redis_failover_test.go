@@ -3,12 +3,15 @@ package responsestore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/alicebob/miniredis/v2/server"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
@@ -21,7 +24,7 @@ func failoverStore(t *testing.T, budget time.Duration) (*RedisStore, *miniredis.
 	failoverBudget = budget
 	t.Cleanup(func() { failoverBudget = previous })
 	server := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1, ContextTimeoutEnabled: true})
 	t.Cleanup(func() { _ = client.Close() })
 	return &RedisStore{client: client, keyPrefix: "sr:", ttl: time.Minute, enabled: true}, server
 }
@@ -86,9 +89,53 @@ func TestRedisStoreDoesNotWaitForWhatAFailoverCannotFix(t *testing.T) {
 	require.Less(t, time.Since(start), 100*time.Millisecond, "a cancelled request kept waiting")
 }
 
+func TestRedisStoreBoundsInFlightRead(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		budget      time.Duration
+		callerLimit time.Duration
+	}{
+		{"store budget", 100 * time.Millisecond, 0},
+		{"earlier caller deadline", 5 * time.Second, 100 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, primary := failoverStore(t, tc.budget)
+			ctx := context.Background()
+			const id = "resp_slow"
+			require.NoError(t, store.StoreResponse(ctx, &responseapi.StoredResponse{ID: id}))
+			release := make(chan struct{})
+			defer close(release)
+			var reading atomic.Bool
+			primary.Server().SetPreHook(func(_ *server.Peer, cmd string, _ ...string) bool {
+				if cmd == "GET" {
+					reading.Store(true)
+					select {
+					case <-release:
+					case <-time.After(time.Second):
+					}
+				}
+				return false
+			})
+			if tc.callerLimit > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.callerLimit)
+				defer cancel()
+			}
+			start := time.Now()
+			_, err := store.GetResponse(ctx, id)
+			require.Less(t, time.Since(start), 750*time.Millisecond)
+			require.True(t, reading.Load())
+			var timeout net.Error
+			require.ErrorAs(t, err, &timeout)
+			require.True(t, timeout.Timeout())
+		})
+	}
+}
+
 func TestTransientRedisError(t *testing.T) {
 	dial := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("i/o timeout")}
 	read := &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")}
+	discovery := errors.New("redis: all sentinels specified in configuration are unreachable: EOF")
 	for _, tc := range []struct {
 		name       string
 		err        error
@@ -96,6 +143,8 @@ func TestTransientRedisError(t *testing.T) {
 		want       bool
 	}{
 		{"a dial never reached Redis", dial, false, true},
+		{"wrapped discovery error on a read", fmt.Errorf("reading response: %w", discovery), true, true},
+		{"write error only mentioning discovery", errors.New("unknown write outcome after " + discovery.Error()), false, false},
 		{"a read may have been applied", read, false, false},
 		{"an idempotent read retries a broken connection", read, true, true},
 		{"EOF on an idempotent op", io.EOF, true, true},

@@ -4,6 +4,7 @@
 package redisconn
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -65,9 +66,19 @@ func NewClient(cfg *config.RedisConnectionConfig, opts Options) (redis.Universal
 		if err != nil {
 			return nil, err
 		}
-		return redis.NewFailoverClient(failoverOptions(cfg, password, sentinelPassword, tlsConfig, opts)), nil
+		return sentinelClient{redis.NewFailoverClient(failoverOptions(cfg, password, sentinelPassword, tlsConfig, opts))}, nil
 	}
 	return redis.NewClient(serverOptions(cfg, password, tlsConfig, opts)), nil
+}
+
+type sentinelClient struct{ *redis.Client }
+
+// Pin SET NX to one connection: if its reply is lost, redialing and replaying
+// the create could report that our own write already existed.
+func (c sentinelClient) SetNX(ctx context.Context, key string, value any, expiration time.Duration) *redis.BoolCmd {
+	conn := c.Conn()
+	defer conn.Close()
+	return conn.SetNX(ctx, key, value, expiration)
 }
 
 func serverOptions(cfg *config.RedisConnectionConfig, password string, tlsConfig *tls.Config, opts Options) *redis.Options {

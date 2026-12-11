@@ -361,9 +361,11 @@ global:
   promote a replica, typically a second after their down timeout. The
   learning state store fails open to the Router's own memory: give it a
   `timeout_ms` of a few hundred milliseconds so its retries ride over the
-  switch. The Response API store waits for the new primary, up to 10 s and
-  never past the request's deadline, so a chain's request doesn't fail in the
-  switch; a create that may already have reached Redis is not repeated.
+  switch. The Response API store waits up to 10 s for the primary, or less if
+  the request has an earlier deadline. Time spent in a Redis command counts
+  toward that limit. The store retries a response create if Sentinel could not
+  locate the primary. If the primary may have applied the create but its reply
+  was lost, the store returns an error instead of sending the create again.
 - **Each store keeps its timeouts.** The learning state store's `timeout_ms`
   and the Response API's `redis.dial_timeout`, `read_timeout` and
   `write_timeout` (seconds), with its `pool_size` and `max_retries`, apply to

@@ -24,21 +24,24 @@ const (
 // rideFailover runs op until it succeeds, fails for a reason a failover does
 // not explain, or the budget or ctx runs out. An op that is not idempotent
 // retries only errors where Redis never applied the command.
-func rideFailover(ctx context.Context, idempotent bool, op func() error) error {
-	deadline := time.Now().Add(failoverBudget)
+func rideFailover(ctx context.Context, idempotent bool, op func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, failoverBudget)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
 	backoff := failoverFirstBackoff
-	for {
-		err := op()
-		if err == nil || !transientRedisError(err, idempotent) || ctx.Err() != nil || time.Now().Add(backoff).After(deadline) {
+	for ctx.Err() == nil {
+		err := op(ctx)
+		if err == nil || !transientRedisError(err, idempotent) || time.Until(deadline) <= backoff {
 			return err
 		}
 		select {
 		case <-ctx.Done():
-			return err
+			return ctx.Err()
 		case <-time.After(backoff):
 		}
 		backoff = min(backoff*2, failoverMaxBackoff)
 	}
+	return ctx.Err()
 }
 
 // transientRedisError reports an error a failover causes: a dial that failed
@@ -57,11 +60,17 @@ func transientRedisError(err error, idempotent bool) bool {
 	if errors.As(err, &opErr) && opErr.Op == "dial" {
 		return true
 	}
+	// go-redis reports failed primary discovery as text, before it sends the command.
+	const noSentinels = "redis: all sentinels specified in configuration are unreachable"
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		if msg := cause.Error(); msg == noSentinels || strings.HasPrefix(msg, noSentinels+": ") {
+			return true
+		}
+	}
 	if !idempotent {
 		return false
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		strings.Contains(err.Error(), "connection reset") ||
-		strings.Contains(err.Error(), "all sentinels specified in configuration are unreachable")
+		strings.Contains(err.Error(), "connection reset")
 }
