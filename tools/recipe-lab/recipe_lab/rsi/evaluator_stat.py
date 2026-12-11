@@ -57,7 +57,14 @@ class StatisticalReplayEvaluator:
         require_gain: bool = True,
         anchor_budget: float = 2.0,
         seed: int = 0,
+        complexity_penalty: float = 0.0,
+        simplify_cost_tol: float = 0.05,
     ) -> None:
+        # A change must earn its size: each component it adds has to pay for itself by
+        # ``complexity_penalty`` (a fraction of baseline cost); each it removes is a gain
+        # on its own as long as cost stays within ``simplify_cost_tol``.
+        self.complexity_penalty = complexity_penalty
+        self.simplify_cost_tol = simplify_cost_tol
         self.backend = backend
         self.alpha = alpha
         self.min_n = min_n
@@ -112,7 +119,9 @@ class StatisticalReplayEvaluator:
                 if self.anchor_budget > 0 and self.anchor is not baseline.document
                 else None
             )
-            result, metrics, detail = self._judge(base, cand, goal, anchor)
+            result, metrics, detail = self._judge(
+                base, cand, goal, anchor, self._dsize(baseline.document, candidate.document)
+            )
             if tier == "canary":
                 self._last_baseline = summarize(base)
             out.append(
@@ -122,7 +131,16 @@ class StatisticalReplayEvaluator:
                 failed_early = True
         return out
 
-    def _judge(self, base, cand, goal: ResolvedGoal, anchor=None):
+    @staticmethod
+    def _dsize(base_doc, cand_doc) -> int:
+        from recipe_lab.rsi.prune.components import size
+
+        try:
+            return size(cand_doc) - size(base_doc)
+        except Exception:
+            return 0
+
+    def _judge(self, base, cand, goal: ResolvedGoal, anchor=None, dsize: int = 0):
         pairs = _pair(base, cand)
         q_d = [c.correct - b.correct for b, c in pairs]
         c_gain = [b.cost - c.cost for b, c in pairs]
@@ -139,7 +157,11 @@ class StatisticalReplayEvaluator:
             "quality_first",
             "agent_stable",
         } and not in_recovery(goal, base_q)
-        gain_ok = (cost_ci.lo > 0) if cost_first else (q_ci.lo > 0)
+        base_cost = summarize(base)["cost"]
+        pen = self.complexity_penalty * max(dsize, 0)
+        gain_ok = (cost_ci.lo > pen * base_cost) if cost_first else (q_ci.lo > pen)
+        if dsize < 0 and cost_ci.lo > -self.simplify_cost_tol * base_cost:
+            gain_ok = True  # fewer components at no meaningful cost is an improvement
         metrics = summarize(cand)
         metrics.update(
             {

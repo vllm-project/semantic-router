@@ -67,6 +67,12 @@ class LiveSettings:
     d3_model: str = "vllm-sr/d3-flash"
     budget: int = 64
     seed: int = 0
+    prune: bool = True  # let the configuration earn its size: remove what is shown to be unneeded
+    prune_every: int = 2
+    prune_alpha: float = 0.05
+    prune_cost_tol: float = 0.05
+    complexity_penalty: float = 0.002
+    protect: list[str] | None = None
     live_canary: bool = False  # canary tier = real scoped canary on the router, not a replay draw
     canary_min_n: int = 60
     canary_timeout_s: float = 1800.0
@@ -161,6 +167,18 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
     orch.round_hooks = [*getattr(orch, "round_hooks", []), track]
 
 
+def _prune_proposer(backend: Any, s: LiveSettings) -> dict[str, Any]:
+    if not s.prune:
+        return {}
+    from recipe_lab.rsi.prune import PruneConfig, PrunerProposer, default_protection
+
+    from recipe_lab.rsi.live.coverage import DEFAULT_DOMAINS
+
+    prot = default_protection(s.domains or DEFAULT_DOMAINS, s.protect or [])
+    cfg = PruneConfig(alpha=s.prune_alpha, cost_tol=s.prune_cost_tol)
+    return {"prune": PrunerProposer(backend, cfg=cfg, protected=prot, every=s.prune_every)}
+
+
 def _file_actuator(s: LiveSettings) -> FileActuator:
     base = load_base(s.base_config)
 
@@ -243,7 +261,9 @@ def build_orchestrator(
         long_loop=dataclasses.replace(
             intent.long_loop,
             topology_enabled=True,
-            proposers=_proposer_names(intent),
+            proposers=_proposer_names(intent) + (
+                ["prune"] if s.prune and "prune" not in _proposer_names(intent) else []
+            ),
         ),
     )
 
@@ -296,6 +316,7 @@ def build_orchestrator(
             counted, space, evidence, rng=random.Random(s.seed + 3),
             max_evaluations=s.budget, pop_size=policy.ga_pop, offspring=policy.ga_offspring,
         ),
+        **_prune_proposer(counted, s),
         "d3_items": D3ItemProposer(
             counted, space, evidence, d3_client,
             budget=s.budget, refine=True, policy=policy,
@@ -309,7 +330,9 @@ def build_orchestrator(
         inventory=inventory,
         evidence=evidence,
         diagnoser=OutcomeStatsDiagnoser(),
-        evaluator=StatisticalReplayEvaluator(backend, seed=s.seed),
+        evaluator=StatisticalReplayEvaluator(
+            backend, seed=s.seed, complexity_penalty=s.complexity_penalty if s.prune else 0.0
+        ),
         actuator=ACTUATORS[s.actuator](s),
         registry=build_registry(extra),
         validator=CandidateValidator((real_schema_errors,)),
