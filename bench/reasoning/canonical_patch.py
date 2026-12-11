@@ -42,6 +42,15 @@ def generate_vsr_canonical_patch(
     reasoning_family: str | None = None,
 ) -> dict[str, Any]:
     """Generate a canonical vSR config patch based on evaluation results."""
+    if not comparisons:
+        return {
+            "status": "no_data",
+            "message": (
+                "No comparisons were available. "
+                "Recommendation and canonical patch generation were skipped."
+            ),
+        }
+
     total_std_accuracy = _average_metric(comparisons, "standard_mode", "accuracy")
     total_reas_accuracy = _average_metric(comparisons, "reasoning_mode", "accuracy")
     avg_token_ratio_std = _average_metric(
@@ -103,6 +112,8 @@ def generate_vsr_canonical_patch(
 
 def _average_metric(comparisons: list[Any], mode_attr: str, metric_attr: str) -> float:
     values = [getattr(getattr(comp, mode_attr), metric_attr) for comp in comparisons]
+    if not values:
+        return 0.0
     return sum(values) / len(values)
 
 

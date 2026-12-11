@@ -212,4 +212,6 @@ RUN gosu nonroot find /app/config -type f -exec head -c 0 {} + >/dev/null
 EXPOSE 8700
 # Note: We run as root initially so entrypoint can fix ownership/permissions, then switch to nonroot
 ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["/app/dashboard-backend", "-port=8700", "-static=/app/frontend", "-config=/app/config/config.yaml"]
+# The listen port comes from DASHBOARD_PORT (default 8700), so a deployment can
+# move it without replacing this command; -port still overrides it.
+CMD ["/app/dashboard-backend", "-static=/app/frontend", "-config=/app/config/config.yaml"]

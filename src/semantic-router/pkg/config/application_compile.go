@@ -129,6 +129,7 @@ func (c *RouterConfig) applicationRuleSpecs() []applicationRuleSpec {
 		specs = append(specs, applicationRuleSpec{
 			signalType: SignalTypeUserFeedback, preset: presets.Feedback, name: r.Name, description: r.Description,
 			deployment: r.Deployment, labels: r.Labels, predicate: r.Predicate, timeoutMs: r.TimeoutMs,
+			input: SystemOneInput{HistoryTurns: r.Input.HistoryTurns, Render: r.Input.Render, MaxStateBytes: r.Input.MaxStateBytes},
 		})
 	}
 	for _, r := range c.JailbreakRules {
@@ -173,7 +174,11 @@ func (c *RouterConfig) applicationRuleSpecs() []applicationRuleSpec {
 	for _, r := range c.TurnRelationRules {
 		specs = append(specs, applicationRuleSpec{
 			signalType: SignalTypeTurnRelation, preset: presets.TurnRelation, name: r.Name, description: r.Description,
-			deployment: r.Deployment, labels: r.Labels, input: SystemOneInput{PreviousTurns: r.Input.PreviousTurns}, timeoutMs: r.TimeoutMs,
+			deployment: r.Deployment, labels: r.Labels, timeoutMs: r.TimeoutMs,
+			input: SystemOneInput{
+				PreviousTurns: r.Input.PreviousTurns, HistoryTurns: r.Input.HistoryTurns, Render: r.Input.Render,
+				MaxStateBytes: r.Input.MaxStateBytes,
+			},
 		})
 	}
 	for _, r := range c.ComplexityRules {
@@ -209,7 +214,9 @@ func (c *RouterConfig) compileApplicationRule(spec applicationRuleSpec) Applicat
 	input.Answer, input.Context = preset.Input.Answer, preset.Input.Context
 	input.PreviousAnswer = preset.Input.PreviousAnswer
 	input.ToolResults = input.ToolResults || preset.Input.ToolResults
-	if input.PreviousTurns == 0 {
+	// A rule that names its earlier instructions reads them in place of the
+	// preset's default turns.
+	if input.PreviousTurns == 0 && input.HistoryTurns == 0 {
 		input.PreviousTurns = preset.Input.PreviousTurns
 	}
 	rule := SystemOneRule{

@@ -19,7 +19,8 @@ const (
 type stream struct {
 	run  *run
 	body io.ReadCloser
-	// head holds bytes read before Do returned, to see the first byte.
+	// head holds bytes read before Do returned, to see the first byte or the
+	// start of the answer.
 	head  []byte
 	idle  *time.Timer
 	every time.Duration

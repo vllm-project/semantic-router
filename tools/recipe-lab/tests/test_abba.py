@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from recipe_lab.abba import paired_summary, schedule
+from recipe_lab.eval.abba import paired_summary, schedule
 
 
 def test_schedule_alternates_starting_with_ab():

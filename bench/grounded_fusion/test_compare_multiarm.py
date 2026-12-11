@@ -112,3 +112,17 @@ def test_missing_placebo_is_inconclusive(tmp_path):
     report = compare(str(tmp_path), ["A", "B", "C"])
     assert report["decision"] == "INCONCLUSIVE"
     assert "placebo" in report["rationale"]
+
+
+def test_missing_solo_baseline_is_inconclusive(tmp_path):
+    # C beats B and D, but without arm A nothing shows fusion is no worse than one model.
+    ids = _ids(12)
+    _write_arm(tmp_path, "B", dict.fromkeys(ids, 0.55))
+    _write_arm(tmp_path, "C", dict.fromkeys(ids, 0.7))
+    _write_arm(tmp_path, "D", dict.fromkeys(ids, 0.58))
+    report = compare(str(tmp_path), ["B", "C", "D"])
+    assert report["decision"] == "INCONCLUSIVE"
+    assert "arm A" in report["rationale"]
+    assert report["pairs"]["C_vs_B"]["normalized"]["favorable"]
+    assert report["pairs"]["C_vs_D"]["normalized"]["favorable"]
+    assert "B_vs_A" not in report["pairs"]

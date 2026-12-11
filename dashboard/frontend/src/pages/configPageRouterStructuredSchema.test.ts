@@ -77,6 +77,16 @@ describe('router defaults structured schemas', () => {
     expect((DEFAULT_SECTIONS.router_replay as { store_backend?: string }).store_backend).toBe('file')
   })
 
+  it('offers exactly the Replay stores the Router accepts', () => {
+    const card = buildRouterSectionCards({ config: null, routerConfig: {}, routerDefaults: null }).find(
+      (item) => item.key === 'router_replay',
+    )!
+    const offered = card.editFields.find((field) => field.name === 'store_backend')?.options
+    const accepted = routerConfigFieldAtPath(['global', 'services', 'router_replay', 'store_backend'])
+    expect(offered).toEqual(accepted?.options?.filter(Boolean))
+    expect(offered).toEqual(['file', 'memory', 'redis', 'postgres', 'milvus', 'qdrant'])
+  })
+
   it('normalizes typed lists and objects while preserving advanced keys', () => {
     const normalized = normalizeRouterStructuredFields('router_core', {
       list_backend_models: true,
@@ -99,17 +109,21 @@ describe('router defaults structured schemas', () => {
     expect(normalized.skip_processing).toEqual({ enabled: true })
   })
 
-  it('does not reintroduce removed automatic model fields', () => {
+  it('saves strict entrypoint mode without reintroducing removed automatic model fields', () => {
     const cards = buildRouterSectionCards({
       config: null,
       routerConfig: { router_core: { strategy: 'priority' } },
       routerDefaults: null,
     })
     const routerCore = cards.find((card) => card.key === 'router_core')
-    const patch = routerCore?.save(routerCore.editData) as {
+    expect(routerCore?.editFields.find((field) => field.name === 'entrypoints_only')?.type).toBe(
+      'boolean',
+    )
+    const patch = routerCore?.save({ ...routerCore.editData, entrypoints_only: true }) as {
       router?: Record<string, unknown>
     }
 
+    expect(patch.router).toHaveProperty('entrypoints_only', true)
     expect(patch.router).not.toHaveProperty('auto_model_names')
   })
 

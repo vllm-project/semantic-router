@@ -42,12 +42,39 @@
 {{- $customConfigMount = true -}}
 {{- end -}}
 {{- end }}
+{{- $dashboardManagement := eq (include "semantic-router.dashboardManagementEnabled" .) "true" -}}
 {{- range .Values.args -}}
 {{- if regexMatch "^--?(gateway|listener-address)(=|$)" (toString .) -}}
 {{- fail (printf "args must not set %s: set gateway.mode instead, from which the chart derives the Router's ports, probes and Service" (toString .)) -}}
 {{- end -}}
+{{- if and $dashboardManagement (regexMatch "^--?(enable-api|api-port|api-bind|management-remote-exposure|management-auth-mode)(=|$)" (toString .)) -}}
+{{- fail (printf "args must not set %s when dashboard.managementApi.enabled is true: set the management API in config and service.api.targetPort" (toString .)) -}}
+{{- end -}}
 {{- end }}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
+{{- if not $standalone -}}
+{{- $grpcTargetPort := toString .Values.service.grpc.targetPort -}}
+{{- $args := .Values.args | default list -}}
+{{- range $i, $raw := $args -}}
+{{- $arg := toString $raw -}}
+{{- if regexMatch "^--?port(=|$)" $arg -}}
+{{- /* The Router accepts both -port=N and -port N. */ -}}
+{{- $value := "" -}}
+{{- $shown := $arg -}}
+{{- if contains "=" $arg -}}
+{{- $value = regexReplaceAll "^--?port=" $arg "" -}}
+{{- else if lt (add1 $i) (len $args) -}}
+{{- $value = toString (index $args (add1 $i)) -}}
+{{- $shown = printf "%s %s" $arg $value -}}
+{{- else -}}
+{{- fail (printf "args set %s without a value: remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $arg) -}}
+{{- end -}}
+{{- if ne $value $grpcTargetPort -}}
+{{- fail (printf "args set %s, but the Router's ext_proc port must match service.grpc.targetPort (%s): remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $shown $grpcTargetPort) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
 {{- $tlsSecret := dig "tls" "secretName" "" (.Values.gateway | default (dict)) -}}
 {{- $extprocGRPCTLS := and (not $standalone) (eq (include "semantic-router.extprocGRPCTLS" .) "true") -}}
 {{- $listeners := list -}}
@@ -73,6 +100,22 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  {{- if and .Values.persistence.enabled (not $customModelsMount) }}
+  {{- $modelAccessMode := default "" .Values.persistence.accessMode }}
+  {{- $modelClaimIsExclusive := eq $modelAccessMode "ReadWriteOncePod" }}
+  {{- if and .Values.persistence.existingClaim (eq $modelAccessMode "auto") }}
+  {{- $claim := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .) .Values.persistence.existingClaim }}
+  {{- if $claim }}
+  {{- $modelClaimIsExclusive = has "ReadWriteOncePod" $claim.spec.accessModes }}
+  {{- end }}
+  {{- end }}
+  {{- if $modelClaimIsExclusive }}
+  strategy:
+    type: Recreate
+    {{- /* Remove server-defaulted rolling parameters from existing Deployments. */}}
+    rollingUpdate: null
+  {{- end }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "semantic-router.selectorLabels" . | nindent 6 }}
@@ -91,8 +134,6 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- $registry := trimSuffix "/" (default "" .Values.global.imageRegistry) }}
-      {{- $prefix := ternary "" (printf "%s/" $registry) (eq $registry "") }}
       serviceAccountName: {{ include "semantic-router.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
@@ -108,7 +149,7 @@ spec:
       # secret automatically if HF_TOKEN is available in the test environment.
       containers:
       - name: {{ .Chart.Name }}
-        image: "{{ $prefix }}{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        image: "{{ include "semantic-router.imagePrefix" . }}{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
           - -gateway={{ include "semantic-router.gatewayMode" . }}
@@ -116,6 +157,10 @@ spec:
           # Every listener binds all of the pod's addresses; the Service decides
           # who reaches it.
           - -listener-address=0.0.0.0
+          {{- else }}
+          # The Router binds ext_proc on -port, so the Services and probes that
+          # follow service.grpc.targetPort reach a port it listens on.
+          - -port={{ .Values.service.grpc.targetPort }}
           {{- end }}
           {{- with .Values.args }}
           {{- toYaml . | nindent 10 }}
@@ -145,6 +190,9 @@ spec:
           name: classify-api
           protocol: TCP
         env:
+          {{- if $dashboardManagement }}
+          {{- include "semantic-router.dashboardManagementEnv" . | nindent 10 }}
+          {{- end }}
           # Persist management API config writes through the Kubernetes API;
           # the mounted ConfigMap file cannot be replaced in place.
           - name: VLLM_SR_K8S_CONFIGMAP_NAME

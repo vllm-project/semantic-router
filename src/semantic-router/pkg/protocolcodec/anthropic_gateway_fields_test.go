@@ -9,8 +9,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// A gateway that serves the Anthropic Messages format adds its own usage
-// fields, such as a cost in exponent form, beside Anthropic's own speed,
+// A gateway that serves the Anthropic Messages format adds its charge for the
+// call to the usage, a cost in exponent form, beside Anthropic's own speed,
 // service tier and inference geography.
 const anthropicGatewayResponseFixture = `{"id":"msg_1","type":"message","role":"assistant","model":"provider-model","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":12,"output_tokens":4,"service_tier":"standard","inference_geo":"global","speed":"standard","total_cost":3e-05}}`
 
@@ -30,15 +30,15 @@ func TestAnthropicGatewayUsageFieldsNeedNoSetting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeResponse() error = %v", err)
 	}
-	if got := droppedFields(diagnostics); !reflect.DeepEqual(got, []string{"usage.total_cost"}) {
-		t.Fatalf("unknown fields = %v, want only usage.total_cost and no renamed counters", got)
-	}
-	if !DiagnosticsDroppedUnknownFields(diagnostics) {
-		t.Fatal("the drop is not marked, so a cache would persist the gateway's bytes")
+	if got := droppedFields(diagnostics); len(got) != 0 {
+		t.Fatalf("unknown fields = %v, want none: total_cost is the call's billed cost", got)
 	}
 	if response.Usage.InputTotal.Value == nil || *response.Usage.InputTotal.Value != 12 ||
 		response.Usage.OutputTotal.Value == nil || *response.Usage.OutputTotal.Value != 4 {
 		t.Fatalf("usage changed: %+v", response.Usage)
+	}
+	if response.Usage.BilledCost == nil || *response.Usage.BilledCost != 3e-05 {
+		t.Fatalf("billed cost = %v, want the gateway's 3e-05", response.Usage.BilledCost)
 	}
 	if !strings.Contains(string(envelope.Response), "total_cost") {
 		t.Fatalf("a same-format replay lost the gateway field: %s", envelope.Response)
@@ -48,7 +48,7 @@ func TestAnthropicGatewayUsageFieldsNeedNoSetting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TranslateResponse() error = %v", err)
 	}
-	if !strings.Contains(string(chat.Body), `"prompt_tokens":12,"completion_tokens":4`) || strings.Contains(string(chat.Body), "total_cost") {
+	if !strings.Contains(string(chat.Body), `"prompt_tokens":12,"completion_tokens":4`) || !strings.Contains(string(chat.Body), `"total_cost":0.00003`) {
 		t.Fatalf("Chat reply = %s", chat.Body)
 	}
 
@@ -61,8 +61,15 @@ func TestAnthropicGatewayUsageFieldsNeedNoSetting(t *testing.T) {
 	}
 }
 
-func TestAnthropicGatewayUsageFieldsFailConformance(t *testing.T) {
-	_, _, _, err := AnthropicMessagesCodec{}.DecodeResponse([]byte(anthropicGatewayResponseFixture), conformancePolicy())
+// total_cost is part of the wire contract; a member no contract declares
+// still fails conformance.
+func TestAnthropicGatewayCostPassesConformance(t *testing.T) {
+	response, _, _, err := AnthropicMessagesCodec{}.DecodeResponse([]byte(anthropicGatewayResponseFixture), conformancePolicy())
+	if err != nil || response.Usage.BilledCost == nil {
+		t.Fatalf("DecodeResponse() = %+v, %v", response.Usage, err)
+	}
+	decorated := strings.Replace(anthropicGatewayResponseFixture, `"total_cost":3e-05`, `"total_cost":3e-05,"credits_used":7`, 1)
+	_, _, _, err = AnthropicMessagesCodec{}.DecodeResponse([]byte(decorated), conformancePolicy())
 	assertProtocolError(t, err, llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_json")
 }
 
@@ -99,7 +106,7 @@ func TestAnthropicGatewayStreamUsageFieldsNeedNoSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := droppedFields(diagnostics); !reflect.DeepEqual(got, []string{"message.usage.total_cost", "usage.total_cost"}) {
+	if got := droppedFields(diagnostics); len(got) != 0 {
 		t.Fatalf("unknown fields = %v", got)
 	}
 	var usage *llmprotocol.Usage
@@ -112,10 +119,15 @@ func TestAnthropicGatewayStreamUsageFieldsNeedNoSetting(t *testing.T) {
 		usage.OutputTotal.Value == nil || *usage.OutputTotal.Value != 4 {
 		t.Fatalf("settled usage = %+v", usage)
 	}
+	// message_start's provisional charge gives way to message_delta's.
+	if usage.BilledCost == nil || *usage.BilledCost != 3e-05 {
+		t.Fatalf("settled billed cost = %v, want message_delta's 3e-05", usage.BilledCost)
+	}
 
 	conformance := AnthropicMessagesCodec{}.NewDecoder(llmprotocol.StreamContext{Context: context.Background()}, conformancePolicy())
-	_, _, err = conformance.Push(anthropicGatewayStream())
-	assertProtocolError(t, err, llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_json")
+	if _, _, err = conformance.Push(anthropicGatewayStream()); err != nil {
+		t.Fatalf("conformance rejected the gateway's cost: %v", err)
+	}
 }
 
 // The monotonic usage merge still guards the counters the Router consumes.

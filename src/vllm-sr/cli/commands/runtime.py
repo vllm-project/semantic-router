@@ -218,7 +218,7 @@ def _deploy_serve_backend(
         router_image=router_image,
         envoy_image=envoy_image,
         dashboard_image=dashboard_image,
-        pull_policy=image_pull_policy,
+        pull_policy=image_pull_policy if resolved_target == TARGET_DOCKER else None,
         enable_observability=observability,
         minimal=minimal,
         readonly=readonly,
@@ -267,10 +267,6 @@ def _execute_serve(
     resolved_gateway = resolve_gateway(gateway)
     if startup_timeout is not None:
         validate_startup_timeout(startup_timeout)
-        if resolved_target != TARGET_DOCKER:
-            raise ValueError(
-                "--startup-timeout is supported only for local Docker deployments"
-            )
     apply_container_runtime_override(runtime)
     platform = resolve_execution_platform(
         platform, target=resolved_target, context=context
@@ -408,7 +404,13 @@ def _execute_serve(
 @click.option(
     "--image",
     default=None,
-    help=f"Docker image to use (default: {VLLM_SR_CONTAINER_IMAGE_DEFAULT})",
+    # The default tag follows the installed release, so the help names the
+    # rule rather than the tag and the generated reference stays put.
+    help=(
+        "Docker image to use (default: "
+        f"{VLLM_SR_CONTAINER_IMAGE_DEFAULT.rsplit(':', 1)[0]} at this release's "
+        "tag, or latest from a source checkout)"
+    ),
 )
 @click.option(
     "--router-image",
@@ -455,8 +457,8 @@ def _execute_serve(
     default=None,
     metavar="SECONDS",
     help=(
-        "Local Docker startup readiness budget in seconds, including model loading "
-        f"and compilation (default: {HEALTH_CHECK_TIMEOUT})."
+        "Startup readiness budget in seconds, including model loading and "
+        f"compilation (default: {HEALTH_CHECK_TIMEOUT} for Docker, 3600 for Kubernetes)."
     ),
 )
 @click.option(
@@ -788,6 +790,15 @@ def status(
 @click.option(
     "--context", default=None, help="kubectl / Helm context (kubernetes target only)"
 )
+@click.option(
+    "--max-log-requests",
+    type=click.IntRange(min=1),
+    default=None,
+    help=(
+        "Maximum number of log streams to follow at once; kubectl allows 5 "
+        "by default (kubernetes target only)"
+    ),
+)
 @_container_runtime_options
 @exit_with_logged_error(log, interrupt_message="\nLog streaming stopped")
 def logs(
@@ -796,6 +807,7 @@ def logs(
     target: str | None,
     namespace: str | None,
     context: str | None,
+    max_log_requests: int | None,
     container_runtime: str | None,
     runtime: str | None,
 ) -> None:
@@ -810,6 +822,7 @@ def logs(
         vllm-sr logs router -f
         vllm-sr logs router --target kubernetes     # Kubernetes logs
         vllm-sr logs router --target kubernetes -f  # Follow K8s logs
+        vllm-sr logs router --target kubernetes -f --max-log-requests 10  # More than five Pods
     """
     apply_container_runtime_override(
         resolve_container_runtime(
@@ -817,7 +830,7 @@ def logs(
         )
     )
     backend = _build_backend(target, namespace=namespace, context=context)
-    backend.logs(service, follow=follow)
+    backend.logs(service, follow=follow, max_log_requests=max_log_requests)
 
 
 @click.command()

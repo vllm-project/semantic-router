@@ -39,6 +39,7 @@ from cli.container_log_spool import (
 )
 from cli.container_management_listener import (
     _managed_management_listener,
+    reject_listener_on_management_port,
     router_management_entrypoint,
 )
 from cli.container_run_command import (
@@ -374,16 +375,9 @@ def _runtime_container_specs(
     management_listener = _managed_management_listener(
         runtime_paths["effective_config_path"], stack_layout
     )
-    listener_host_ports = {
-        stack_layout.host_port(
-            listener["port"],
-            name=f"listener {listener.get('name', 'unknown')} host port",
-        )
-        for listener in listeners
-        if listener.get("port")
-    }
-    if management_listener["host_port"] in listener_host_ports:
-        raise ValueError("management API host port conflicts with a listener host port")
+    reject_listener_on_management_port(
+        management_listener["port"], listeners, stack_layout
+    )
     setup_mode = str(common_env.get("VLLM_SR_SETUP_MODE", "")).lower() == "true"
     inherited_sensitive_env = _sensitive_runtime_env_names(common_env, runtime_paths)
     backend_tls_mounts = _backend_tls_mounts(

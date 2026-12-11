@@ -18,6 +18,9 @@ var errManagerClosed = errors.New("MCP manager is closed")
 // errors that wrap it read "server with ID <id> not found".
 var ErrServerNotFound = errors.New("not found")
 
+// ErrServerAlreadyExists marks an attempt to add a server with a duplicate ID.
+var ErrServerAlreadyExists = errors.New("already exists")
+
 func serverNotFound(id string) error {
 	return fmt.Errorf("server with ID %s %w", id, ErrServerNotFound)
 }
@@ -113,7 +116,7 @@ func (m *Manager) AddServer(config *ServerConfig) error {
 	defer m.mu.Unlock()
 
 	if _, exists := m.configs[config.ID]; exists {
-		return fmt.Errorf("server with ID %s already exists", config.ID)
+		return fmt.Errorf("server with ID %s %w", config.ID, ErrServerAlreadyExists)
 	}
 	if err := m.persistConfig(config); err != nil {
 		return err

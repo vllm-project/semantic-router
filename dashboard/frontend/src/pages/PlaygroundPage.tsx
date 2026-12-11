@@ -3,10 +3,18 @@ import { useLocation, useNavigate } from 'react-router-dom'
 
 import { PageContainer } from '../ui'
 import ChatComponent from '../components/ChatComponent'
+import RoutePreviewPlayground from '../components/RoutePreviewPlayground'
+import { useAuth } from '../contexts/AuthContext'
+import { canRunInference } from '../utils/accessControl'
 import { isPlaygroundInvocation } from '../types/playgroundInvocation'
 import { InsightsDataProviders } from './insightsModelLabelSupport'
 
 const PlaygroundPage = () => {
+  const { user } = useAuth()
+  return canRunInference(user) ? <ChatPlayground /> : <RoutePreviewPlayground />
+}
+
+const ChatPlayground = () => {
   const location = useLocation()
   const navigate = useNavigate()
   const locationState =

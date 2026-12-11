@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net/http"
@@ -361,5 +363,160 @@ func TestLogsHandlerPrefersAMountedSpoolOverPods(t *testing.T) {
 	}
 	if len(streams.options) != 0 {
 		t.Fatal("pods were read while a spool is mounted")
+	}
+
+	added, _ := newPodLogTestSource(map[string]string{"VLLM_SR_K8S_LOG_COMPONENTS": "console", "VLLM_SR_K8S_CONSOLE_LOG_SELECTOR": "app=console"}, streams)
+	request := httptest.NewRequest(http.MethodGet, "/api/logs?component=console", nil)
+	response := httptest.NewRecorder()
+	newLogsHandler(root, added).ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("a mounted spool answered %d for a component only pods have", response.Code)
+	}
+}
+
+// A pod log record longer than the limit is cut before redaction; whatever
+// the cut leaves of a sensitive field is still not shown.
+func TestPodLogsRedactARecordCutInsideRequestText(t *testing.T) {
+	t.Parallel()
+	record := `{"level":"info","msg":"routing","decision":"plan","query":"` + strings.Repeat("SYNTHETIC_PRIVATE_TEXT ", maxRuntimeLogLineBytes/16) + `"}`
+	streams := &podLogTestStreams{tails: map[string]string{"router-a": "2026-11-18T02:40:00Z " + record + "\n"}}
+	source, _ := newPodLogTestSource(nil, streams, podLogTestPod("router-a", "router", corev1.PodRunning, "router"))
+	payload := servePodLogs(t, "", source, "component=router&lines=5")
+	lines := podLogLines(payload)
+	if len(lines) != 1 || strings.Contains(lines[0], "SYNTHETIC_PRIVATE_TEXT") || !strings.Contains(lines[0], `"decision":"plan"`) {
+		t.Fatalf("the cut record was not redacted safely: %.300s", strings.Join(lines, "\n"))
+	}
+}
+
+// A Router that runs as a native sidecar (an init container that keeps
+// running) is read from that container; a component VLLM_SR_K8S_LOG_COMPONENTS
+// adds is read with its own selector and container; a plain init container of
+// the same name is not a sidecar and is not read.
+func TestPodLogsReadNativeSidecarsAndAddedComponents(t *testing.T) {
+	t.Parallel()
+	always := corev1.ContainerRestartPolicyAlways
+	console := podLogTestPod("console-a", "console", corev1.PodRunning, "app")
+	console.Spec.InitContainers = []corev1.Container{{Name: "render-config"}, {Name: "router", RestartPolicy: &always}}
+	plain := podLogTestPod("console-b", "console", corev1.PodRunning, "app")
+	plain.Spec.InitContainers = []corev1.Container{{Name: "router"}}
+	env := map[string]string{
+		"VLLM_SR_K8S_ROUTER_LOG_SELECTOR":   "app=console",
+		"VLLM_SR_K8S_LOG_COMPONENTS":        "console, router, Bad_Name, web-ui",
+		"VLLM_SR_K8S_CONSOLE_LOG_SELECTOR":  "app=console",
+		"VLLM_SR_K8S_CONSOLE_LOG_CONTAINER": "app",
+		"VLLM_SR_K8S_BAD_NAME_LOG_SELECTOR": "app=console",
+	}
+	streams := &podLogTestStreams{}
+	source, _ := newPodLogTestSource(env, streams, console, plain)
+
+	if got := strings.Join(servePodLogs(t, "", source, "component=all").Components, ","); got != "router,dashboard,console" {
+		t.Fatalf("components = %s", got)
+	}
+	servePodLogs(t, "", source, "component=router")
+	if got := streams.options["console-a"].Container; got != "router" {
+		t.Errorf("the native sidecar was not read: container %q", got)
+	}
+	if got := streams.options["console-b"].Container; got != "app" {
+		t.Errorf("a plain init container was read: container %q", got)
+	}
+	servePodLogs(t, "", source, "component=console")
+	if got := streams.options["console-a"].Container; got != "app" {
+		t.Errorf("the console was read from container %q", got)
+	}
+}
+
+// A container a component's CONTAINER variable names is asked for even when
+// the pod lacks it, so the API's answer says it is missing.
+func TestPodLogsAskForTheNamedContainer(t *testing.T) {
+	t.Parallel()
+	streams := &podLogTestStreams{}
+	source, _ := newPodLogTestSource(map[string]string{"VLLM_SR_K8S_ROUTER_LOG_CONTAINER": "semantic-router"}, streams,
+		podLogTestPod("router-a", "router", corev1.PodRunning, "router"))
+	servePodLogs(t, "", source, "component=router")
+	if got := streams.options["router-a"].Container; got != "semantic-router" {
+		t.Fatalf("container = %q", got)
+	}
+}
+
+// A fake Kubernetes API that answers only requests carrying token.
+func fakeKubernetesAPI(t *testing.T, token string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/namespaces/apps/pods":
+			pods := corev1.PodList{Items: []corev1.Pod{*podLogTestPod("router-a", "router", corev1.PodRunning, "router")}}
+			pods.Items[0].Namespace = "apps"
+			_ = json.NewEncoder(w).Encode(pods)
+		case "/api/v1/namespaces/apps/pods/router-a/log":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = io.WriteString(w, "2026-12-11T00:00:00Z routed through a kubeconfig\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func writeTestKubeconfig(t *testing.T, server *httptest.Server, token, namespace string) string {
+	t.Helper()
+	authority := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+	contextNamespace := ""
+	if namespace != "" {
+		contextNamespace = "\n    namespace: " + namespace
+	}
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	config := "apiVersion: v1\nkind: Config\ncurrent-context: logs\nclusters:\n- name: c\n  cluster:\n    certificate-authority-data: " + authority + "\n    server: " + server.URL +
+		"\nusers:\n- name: u\n  user:\n    token: " + token + "\ncontexts:\n- name: logs\n  context:\n    cluster: c\n    user: u" + contextNamespace + "\n"
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// VLLM_SR_K8S_KUBECONFIG's credentials read the pod logs of the namespace
+// VLLM_SR_K8S_NAMESPACE names, else the kubeconfig context's, for a
+// Dashboard whose service account cannot.
+func TestPodLogsReadWithAKubeconfig(t *testing.T) {
+	server := fakeKubernetesAPI(t, "synthetic-token")
+	for name, env := range map[string]map[string]string{
+		"the context's namespace": {"VLLM_SR_K8S_KUBECONFIG": writeTestKubeconfig(t, server, "synthetic-token", "apps")},
+		"VLLM_SR_K8S_NAMESPACE":   {"VLLM_SR_K8S_KUBECONFIG": writeTestKubeconfig(t, server, "synthetic-token", "other"), "VLLM_SR_K8S_NAMESPACE": "apps"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := newClusterPodLogSource(func(key string) string { return env[key] })
+			if source == nil || !source.fromKubeconfig || source.namespace != "apps" {
+				t.Fatalf("source = %+v", source)
+			}
+			payload := servePodLogs(t, "", source, "component=router")
+			if len(payload.Logs) != 1 || payload.Logs[0].Line != "routed through a kubeconfig" || payload.Error != "" {
+				t.Fatalf("payload = %+v", payload)
+			}
+		})
+	}
+
+	unnamed := newClusterPodLogSource(func(key string) string {
+		return map[string]string{"VLLM_SR_K8S_KUBECONFIG": writeTestKubeconfig(t, server, "synthetic-token", "")}[key]
+	})
+	if unnamed == nil || unnamed.namespace == "default" {
+		t.Fatalf("a context without a namespace read %+v", unnamed)
+	}
+
+	rejected := newClusterPodLogSource(func(key string) string {
+		return map[string]string{"VLLM_SR_K8S_KUBECONFIG": writeTestKubeconfig(t, server, "wrong-token", "apps")}[key]
+	})
+	payload := servePodLogs(t, "", rejected, "component=router")
+	if !strings.Contains(payload.Error, "VLLM_SR_K8S_KUBECONFIG") || strings.Contains(payload.Error, "service account") {
+		t.Fatalf("a rejected kubeconfig answered %+v", payload)
+	}
+	if source := newClusterPodLogSource(func(key string) string {
+		return map[string]string{"VLLM_SR_K8S_KUBECONFIG": filepath.Join(t.TempDir(), "missing")}[key]
+	}); source != nil {
+		t.Fatal("a missing kubeconfig built a source")
 	}
 }

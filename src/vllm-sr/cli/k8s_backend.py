@@ -40,6 +40,7 @@ from cli.k8s_env_secret import (
 )
 from cli.logo import print_vllm_logo
 from cli.recipe_topology_contract import MANAGEMENT_CREDENTIAL_ENV
+from cli.runtime_lifecycle import validate_startup_timeout
 from cli.terminal import echo, fields, heading, success
 from cli.utils import get_logger
 
@@ -75,6 +76,14 @@ K8S_SERVICE_TO_LABEL: dict[str, str] = {
     "dashboard": "app.kubernetes.io/component=dashboard",
     "envoy": "app.kubernetes.io/component=envoy",
 }
+
+DASHBOARD_SERVICE_LABELS = "app.kubernetes.io/component=dashboard"
+# The chart gives the Router Service only its common labels. `app` leaves out
+# the Services of chart dependencies; the other two leave out the chart's
+# headless, metrics and Dashboard Services.
+ROUTER_SERVICE_LABELS = (
+    "app=semantic-router,!service,app.kubernetes.io/component!=dashboard"
+)
 
 
 def _external_dashboard_management_entry(
@@ -198,10 +207,14 @@ class K8sBackend:
         readonly: bool = False,
         gateway: str | None = None,
         platform: str | None = None,
+        startup_timeout: int | None = None,
         **kwargs: Any,
     ) -> None:
         self._require_tool("helm")
         self._require_tool("kubectl")
+        if startup_timeout is not None:
+            validate_startup_timeout(startup_timeout)
+        helm_timeout_seconds = startup_timeout if startup_timeout is not None else 3600
 
         print_vllm_logo()
         log.info("Deploying vLLM Semantic Router to Kubernetes")
@@ -246,6 +259,7 @@ class K8sBackend:
                 secret_plan=secret_plan,
                 secret_name=secret_name,
                 client_port=client_service_port(values),
+                timeout_seconds=helm_timeout_seconds,
             )
 
     def _deploy_helm_values(
@@ -255,6 +269,7 @@ class K8sBackend:
         secret_plan: EnvSecretPlan | None,
         secret_name: str | None,
         client_port: int,
+        timeout_seconds: int = 3600,
     ) -> None:
         """Commit one prepared values file and its credential revision."""
 
@@ -273,7 +288,7 @@ class K8sBackend:
             "--cleanup-on-fail",
             "--wait",
             "--timeout",
-            "10m",
+            f"{timeout_seconds}s",
         ]
 
         log.info("Running helm upgrade --install ...")
@@ -336,7 +351,12 @@ class K8sBackend:
         )
         success("Helm release uninstalled")
 
-    def logs(self, service: str, follow: bool = False) -> None:
+    def logs(
+        self,
+        service: str,
+        follow: bool = False,
+        max_log_requests: int | None = None,
+    ) -> None:
         self._require_tool("kubectl")
 
         label = self._label_for_service(service)
@@ -352,6 +372,10 @@ class K8sBackend:
         ]
         if follow:
             cmd.append("--follow")
+            # kubectl follows at most five streams for a selector unless told
+            # otherwise, and a scaled-out release has more Pods than that.
+            if max_log_requests is not None:
+                cmd.append(f"--max-log-requests={max_log_requests}")
 
         log.info(f"Streaming {service} logs from Kubernetes ...")
         try:
@@ -437,7 +461,8 @@ class K8sBackend:
             return None
         return None
 
-    def _dashboard_service_query(self, jsonpath: str) -> str | None:
+    def _service_query(self, labels: str, jsonpath: str) -> str | None:
+        """Query the release's Services that also carry ``labels``."""
         cmd = [
             *self._kubectl_base_cmd(),
             "get",
@@ -445,8 +470,7 @@ class K8sBackend:
             "--namespace",
             self.namespace,
             "-l",
-            f"app.kubernetes.io/instance={self.release_name},"
-            "app.kubernetes.io/component=dashboard",
+            f"app.kubernetes.io/instance={self.release_name},{labels}",
             "-o",
             jsonpath,
         ]
@@ -455,12 +479,32 @@ class K8sBackend:
             return None
         return result.stdout.strip()
 
+    def _dashboard_service_query(self, jsonpath: str) -> str | None:
+        return self._service_query(DASHBOARD_SERVICE_LABELS, jsonpath)
+
+    def _router_service_name(self) -> str | None:
+        """Return the name the chart gave the Router Service, or None.
+
+        ``fullnameOverride`` and ``nameOverride`` rename it, so the release
+        name is not the Service name.
+        """
+        return self._service_query(
+            ROUTER_SERVICE_LABELS, "jsonpath={.items[0].metadata.name}"
+        )
+
     def get_dashboard_url(self) -> str | None:
         """Return the in-cluster Dashboard address, not reachable from outside."""
         address = self._dashboard_service_query(
             "jsonpath={.items[0].spec.clusterIP}:{.items[0].spec.ports[0].port}"
         )
-        return f"http://{address}" if address else None
+        if address is None:
+            return None
+        host, _, port = address.rpartition(":")
+        if not host or not port:
+            return None
+        if ":" in host:
+            host = f"[{host}]"
+        return f"http://{host}:{port}"
 
     def get_dashboard_port_forward(self) -> str | None:
         """Return the command that makes the Dashboard reachable locally."""
@@ -864,6 +908,9 @@ class K8sBackend:
         echo("  vllm-sr status --target kubernetes")
         echo("  vllm-sr logs router --target kubernetes [-f]")
         echo("  vllm-sr stop --target kubernetes")
+        service = self._router_service_name()
+        if service is None:
+            return
         echo()
         heading("Local access")
         fields(
@@ -871,7 +918,7 @@ class K8sBackend:
                 (
                     "Port forward",
                     f"kubectl port-forward -n {self.namespace} "
-                    f"svc/{self.release_name} {client_port}:{client_port}",
+                    f"svc/{service} {client_port}:{client_port}",
                 ),
             )
         )

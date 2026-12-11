@@ -24,7 +24,7 @@ func (r *OpenAIRouter) materializeResponseObjectContext(request *llmprotocol.Req
 		return false, nil
 	}
 
-	changed, err := r.prependStoredResponseHistory(request, state.ConversationHistory, state.HasTopLevelInstructions)
+	changed, err := r.prependStoredResponseHistory(ctx, request, state.ConversationHistory, state.HasTopLevelInstructions)
 	if err != nil {
 		return false, err
 	}
@@ -39,6 +39,7 @@ func (r *OpenAIRouter) materializeResponseObjectContext(request *llmprotocol.Req
 }
 
 func (r *OpenAIRouter) prependStoredResponseHistory(
+	ctx *RequestContext,
 	request *llmprotocol.Request,
 	stored []*responseapi.StoredResponse,
 	hasTopLevelInstructions bool,
@@ -46,7 +47,7 @@ func (r *OpenAIRouter) prependStoredResponseHistory(
 	if len(stored) == 0 {
 		return false, nil
 	}
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return false, err
 	}

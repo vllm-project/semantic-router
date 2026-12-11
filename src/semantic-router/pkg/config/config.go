@@ -82,6 +82,8 @@ type RouterConfig struct {
 	// SkipExternalAssetValidation is set only for untrusted read-only
 	// validation requests, which must never trigger filesystem reads.
 	SkipExternalAssetValidation bool `yaml:"-" json:"-"`
+	// deferredRateLimitTypes identifies types kept for the Router by an editor parse.
+	deferredRateLimitTypes map[int]bool
 
 	// RoutingFragmentOnly marks a config parsed from a routing-only document,
 	// which carries no provider or global state. Validation that depends on
@@ -90,18 +92,21 @@ type RouterConfig struct {
 	RoutingFragmentOnly bool `yaml:"-" json:"-"`
 
 	// Static global configuration.
-	RoutingDefaults  RoutingDefaults `yaml:"-" json:"-"`
-	InlineModels     `yaml:",inline"`
-	SemanticCache    `yaml:"semantic_cache"`
-	Memory           MemoryConfig             `yaml:"memory"`
-	VectorStore      *VectorStoreConfig       `yaml:"vector_store,omitempty"`
-	ToolSessions     *ToolSessionStoreConfig  `yaml:"tool_sessions,omitempty"`
-	GuardVerdicts    *GuardVerdictStoreConfig `yaml:"guard_verdicts,omitempty"`
-	ResponseAPI      ResponseAPIConfig        `yaml:"response_api"`
-	RouterReplay     RouterReplayConfig       `yaml:"router_replay"`
-	MaskingIdentity  MaskingIdentityConfig    `yaml:"-" json:"-"`
-	StartupStatus    StartupStatusConfig      `yaml:"startup_status"`
-	Looper           LooperConfig             `yaml:"looper,omitempty"`
+	RoutingDefaults RoutingDefaults `yaml:"-" json:"-"`
+	InlineModels    `yaml:",inline"`
+	SemanticCache   `yaml:"semantic_cache"`
+	Memory          MemoryConfig             `yaml:"memory"`
+	VectorStore     *VectorStoreConfig       `yaml:"vector_store,omitempty"`
+	ToolSessions    *ToolSessionStoreConfig  `yaml:"tool_sessions,omitempty"`
+	GuardVerdicts   *GuardVerdictStoreConfig `yaml:"guard_verdicts,omitempty"`
+	// SharedRedis is global.stores.redis, the connection Redis-backed stores
+	// without an address of their own use.
+	SharedRedis      *RedisConnectionConfig `yaml:"-" json:"-"`
+	ResponseAPI      ResponseAPIConfig      `yaml:"response_api"`
+	RouterReplay     RouterReplayConfig     `yaml:"router_replay"`
+	MaskingIdentity  MaskingIdentityConfig  `yaml:"-" json:"-"`
+	StartupStatus    StartupStatusConfig    `yaml:"startup_status"`
+	Looper           LooperConfig           `yaml:"looper,omitempty"`
 	LLMObservability `yaml:",inline"`
 	APIServer        `yaml:",inline"`
 	RouterOptions    `yaml:",inline"`
@@ -139,6 +144,8 @@ type RouterConfig struct {
 	// records for canonical export. Compiled results live in
 	// EffectiveModelRegistry.
 	Evaluation *CanonicalEvaluation `yaml:"-" json:"-"`
+	// Tag is the operator-chosen tag of the document (CanonicalConfig.Tag).
+	Tag string `yaml:"-" json:"-"`
 }
 
 // AuthzConfig configures how the router resolves per-user LLM API keys.
@@ -290,6 +297,7 @@ type LLMObservability struct {
 
 type RouterOptions struct {
 	RouterEnabled               *bool                `yaml:"router_enabled,omitempty"`
+	EntrypointsOnly             bool                 `yaml:"entrypoints_only,omitempty"`
 	ListBackendModels           bool                 `yaml:"list_backend_models,omitempty"`
 	ClearRouteCache             bool                 `yaml:"clear_route_cache"`
 	StreamedBodyMode            bool                 `yaml:"streamed_body_mode,omitempty"`
@@ -384,4 +392,18 @@ type ReasoningConfig struct {
 	// a request that states no reasoning preference and sets a smaller output
 	// limit runs with reasoning off. Zero turns the rule off.
 	ReasoningMinOutputTokens int `yaml:"reasoning_min_output_tokens,omitempty"`
+	// ReasoningEffortPolicy is providers.defaults.reasoning_effort_policy:
+	// ReasoningEffortAlways (also when empty), ReasoningEffortWhenClientUnset
+	// or ReasoningEffortNever.
+	ReasoningEffortPolicy string `yaml:"reasoning_effort_policy,omitempty"`
 }
+
+// The values of reasoning_effort_policy: a decision's reasoning always
+// replaces the client's, only where the client set no effort, or never, so
+// the request's reasoning goes as the client sent it, as to a model without
+// a reasoning family.
+const (
+	ReasoningEffortAlways          = "always"
+	ReasoningEffortWhenClientUnset = "when_client_unset"
+	ReasoningEffortNever           = "never"
+)

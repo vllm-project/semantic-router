@@ -389,6 +389,67 @@ class AssignmentCommandReconciliationTests(unittest.TestCase):
         )
         self.assertEqual(client.fetched, [7])
 
+    def test_issue_events_skip_unneeded_permission_checks(self) -> None:
+        for action, label, state in (
+            ("labeled", "bug", "open"),
+            ("unlabeled", "bug", "open"),
+            ("assigned", None, "open"),
+            ("unassigned", None, "open"),
+            ("closed", None, "closed"),
+        ):
+            with self.subTest(action=action, label=label):
+                client = FakeAssignmentApi([issue(state=state)])
+                community_lifecycle_github.sync_issue_event(
+                    client,
+                    {
+                        "repository": {"full_name": REPO},
+                        "issue": {"number": 7},
+                        "action": action,
+                        "label": {"name": label},
+                        "sender": {"login": "contributor"},
+                    },
+                )
+
+                reads = [path for method, path in client.requests if method == "GET"]
+                self.assertEqual(reads, [f"repos/{REPO}/issues/7"])
+
+    def test_protected_label_events_keep_permission_checks_and_enforcement(
+        self,
+    ) -> None:
+        for action, label, permission, expected_label in (
+            ("labeled", "priority/P1", "read", False),
+            ("labeled", "priority/P1", "write", True),
+            ("unlabeled", "wg/mom-routing", "read", True),
+            ("unlabeled", "wg/mom-routing", "write", False),
+        ):
+            with self.subTest(action=action, label=label, permission=permission):
+                current_labels = (
+                    labels("accepted", "wg/mom-routing", label)
+                    if action == "labeled"
+                    else labels("accepted")
+                )
+                client = FakeAssignmentApi(
+                    [issue(labels=current_labels)],
+                    permissions={"contributor": permission},
+                )
+                community_lifecycle_github.sync_issue_event(
+                    client,
+                    {
+                        "repository": {"full_name": REPO},
+                        "issue": {"number": 7},
+                        "action": action,
+                        "label": {"name": label},
+                        "sender": {"login": "contributor"},
+                    },
+                )
+
+                permission_read = (
+                    "GET",
+                    f"repos/{REPO}/collaborators/contributor/permission",
+                )
+                self.assertEqual(client.requests.count(permission_read), 1)
+                self.assertEqual(label in client.label_set(), expected_label)
+
     def test_manual_assignment_then_unassign_of_another_user_keeps_in_progress(
         self,
     ) -> None:

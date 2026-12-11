@@ -209,10 +209,13 @@ func apiInventoryRoutes() []apiRoute {
 func apiOpenAIDataRoutes() []apiRoute {
 	return []apiRoute{
 		managedRoute(
-			EndpointMetadata{Path: "/v1/models", Method: "GET", Description: "OpenAI-compatible public model and Entrypoint listing"},
+			EndpointMetadata{Path: "/v1/models", Method: "GET", Description: "List OpenAI-compatible models visible to the caller"},
 			routePolicy{Permission: PermConfigRead, Sensitivity: SensitivityConfig},
 			(*ClassificationAPIServer).handleOpenAIModels,
-			jsonResponse[publicmodels.OpenAIModelList](http.StatusOK, "Successful response"),
+			jsonResponse[publicmodels.OpenAIModelList](http.StatusOK, "Model listing, with an empty data array if no model is visible"),
+			responseHeaders(http.StatusOK, map[string]OpenAPIHeader{
+				"Cache-Control": {Description: "The listing is specific to the caller.", Schema: OpenAPISchema{Type: "string", Enum: []string{"no-store"}}},
+			}),
 		),
 	}
 }
@@ -239,6 +242,19 @@ func apiObservabilityRoutes() []apiRoute {
 			jsonResponse[RouterOutcomeResponse](http.StatusOK, "Successful response"),
 			errorResponses(400, 404, 409, 429, 503),
 			jsonBodyFor[RouterOutcomeRequest](),
+		),
+		managedRoute(
+			EndpointMetadata{
+				Path:        apiObservabilityToolEventsPath,
+				Method:      "POST",
+				Description: "Report a harness session's tool calls for Router Replay's run view: each call's tool name, call id, start and end, outcome, and when it was put to approval, never its input or output. Router Replay joins them to the run's tool calls by session and call id.",
+			},
+			routePolicy{Permission: PermLearningIngest, Sensitivity: SensitivityMutation, AuditAction: AuditActionToolEventIngest},
+			(*ClassificationAPIServer).handleRouterToolEvents,
+			pluginOperationFor(config.DecisionPluginRouterReplay, "mutation"),
+			jsonResponse[ToolEventsResponse](http.StatusOK, "Successful response"),
+			errorResponses(400, 404, 413, 429, 503),
+			strictJSONBodyWithLimitFor[ToolEventsRequest](toolEventsRequestLimit),
 		),
 	}
 }

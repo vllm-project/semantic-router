@@ -1,7 +1,7 @@
 ---
 title: "vela3-fast"
 sidebar_label: "vela3-fast"
-sidebar_position: 2
+sidebar_position: 3
 description: "The default decision model."
 custom_edit_url: null
 ---

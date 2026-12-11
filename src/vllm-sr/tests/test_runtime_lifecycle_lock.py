@@ -1,5 +1,7 @@
+import grp
 import json
 import os
+import pwd
 import signal
 import stat
 import subprocess
@@ -485,3 +487,48 @@ def test_resolve_lock_directory_prefers_linux_runtime_dir(tmp_path: Path):
     )
 
     assert lock_directory == linux_runtime / "vllm-sr" / "locks"
+
+
+def private_group(monkeypatch, *members: str):
+    """Report every directory's group as one named after the user, with these members."""
+    user = pwd.getpwuid(os.geteuid()).pw_name
+    monkeypatch.setattr(
+        grp,
+        "getgrgid",
+        lambda gid: grp.struct_group((user, "x", gid, list(members))),
+    )
+    return user
+
+
+def test_lock_accepts_an_ancestor_only_the_users_private_group_can_write(
+    private_tmp_path: Path, monkeypatch
+):
+    # Ubuntu's umask 002 leaves ~/.local at 0775 with the user's own group, and
+    # WSL without systemd has no /run/user/<uid>, so the lock lands under it.
+    ancestor = private_tmp_path / ".local"
+    ancestor.mkdir()
+    ancestor.chmod(0o775)
+    user = private_group(monkeypatch)
+    private_group(monkeypatch, user)
+
+    with acquire_runtime_lifecycle_lock(
+        runtime="docker", stack_name="audit-a", lock_root=ancestor / "state" / "locks"
+    ) as lock:
+        assert stat.S_IMODE(lock.lock_path.parent.stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize("mode,shared", [(0o775, True), (0o777, False)])
+def test_lock_rejects_an_ancestor_someone_else_can_write(
+    private_tmp_path: Path, monkeypatch, mode: int, shared: bool
+):
+    ancestor = private_tmp_path / ".local"
+    ancestor.mkdir()
+    ancestor.chmod(mode)
+    user = private_group(monkeypatch)
+    if shared:
+        private_group(monkeypatch, user, "someone-else")
+
+    with pytest.raises(RuntimeLifecycleLockError, match="not safely owned"):
+        acquire_runtime_lifecycle_lock(
+            runtime="docker", stack_name="audit-a", lock_root=ancestor / "locks"
+        )

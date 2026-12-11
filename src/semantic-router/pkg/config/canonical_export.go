@@ -19,11 +19,13 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 		Version:    CanonicalConfigVersion,
 		Listeners:  append([]Listener(nil), cfg.Listeners...),
 		Evaluation: cloneCanonicalEvaluation(cfg.Evaluation),
+		Tag:        cfg.Tag,
 		Providers: CanonicalProviders{
 			Defaults: CanonicalProviderDefaults{
 				DefaultModel:             cfg.DefaultModel,
 				DefaultReasoningEffort:   cfg.DefaultReasoningEffort,
 				ReasoningMinOutputTokens: cfg.ReasoningMinOutputTokens,
+				ReasoningEffortPolicy:    cfg.ReasoningEffortPolicy,
 				TLS:                      cloneProviderDefaultsTLS(cfg.DefaultBackendTLS),
 			},
 			Models: canonicalProviderModelsFromRouterConfig(cfg),
@@ -115,6 +117,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			ConfigSource:      normalizedConfigSource(cfg.ConfigSource),
 			Strategy:          cfg.RoutingDefaults.Strategy,
 			ListBackendModels: cfg.ListBackendModels,
+			EntrypointsOnly:   cfg.EntrypointsOnly,
 			ClearRouteCache:   cfg.ClearRouteCache,
 			StreamedBody: CanonicalStreamedBody{
 				Enabled:    cfg.StreamedBodyMode,
@@ -151,6 +154,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			VectorStore:   cloneVectorStoreConfig(cfg.VectorStore),
 			ToolSessions:  cloneToolSessionStoreConfig(cfg.ToolSessions),
 			GuardVerdicts: cloneGuardVerdictStoreConfig(cfg.GuardVerdicts),
+			Redis:         cloneRedisConnectionConfig(cfg.SharedRedis),
 		},
 		Integrations: CanonicalIntegrationGlobal{
 			KVTransfer: cfg.KVTransfer,

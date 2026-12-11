@@ -5,10 +5,10 @@ release: unreleased
 compatibility:
   cli:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   router:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   config_schema: v0.5
   required_features:
   - entrypoints
@@ -23,7 +23,7 @@ defaults:
 assets:
 - id: mom-v1
   bundle: mom-v1
-  sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+  sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 protocols:
 - id: vllm-sr/systemone@1
   display_name: System One
@@ -289,6 +289,30 @@ providers:
       status: claimed
       verified_at: '2026-11-16'
       source: https://platform.claude.com/docs/en/models/opus-5-5/overview
+  - catalog: anthropic/claude-haiku-5.5
+    relationship: first_party
+    id: claude-haiku-5-5
+    protocols:
+    - anthropic/messages@1
+    pricing:
+      currency: USD
+      prompt_per_1m: 0.1
+      cached_input_per_1m: 0.01
+      cache_write_per_1m: 0.125
+      cache_write_1h_per_1m: 0.2
+      completion_per_1m: 0.5
+    restrictions:
+      long_context_pricing:
+        input_threshold_tokens: 100000
+        prompt_multiplier: 5.0
+        cached_input_multiplier: 5.0
+        cache_write_multiplier: 5.0
+        completion_multiplier: 5.0
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-11-20'
+      source: https://platform.claude.com/docs/en/models/haiku-5-5/overview
   - catalog: anthropic/claude-sonnet-5
     relationship: first_party
     id: claude-sonnet-5
@@ -374,19 +398,6 @@ providers:
       status: claimed
       verified_at: '2026-09-05'
       source: https://docs.anthropic.com/en/docs/about-claude/models/overview
-  price_list:
-  - id: claude-haiku-5-5
-    pricing:
-      currency: USD
-      prompt_per_1m: 0.1
-      cached_input_per_1m: 0.01
-      cache_write_per_1m: 0.125
-      cache_write_1h_per_1m: 0.2
-      completion_per_1m: 0.5
-    verification:
-      status: claimed
-      verified_at: '2026-11-16'
-      source: https://platform.claude.com/docs/en/about-claude/pricing
 - id: apodex
   display_name: Apodex AI
   description: Apodex reasoning models through first-party OpenAI and Anthropic compatible APIs.
@@ -1277,6 +1288,46 @@ providers:
       status: claimed
       verified_at: '2026-09-05'
       source: https://ai.google.dev/gemini-api/docs/models
+  - catalog: google/gemini-4-argon
+    relationship: first_party
+    id: gemini-4-argon
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-11-20'
+      source: https://aistudio.google.com/docs/models/gemini-4-argon
+  - catalog: google/gemini-4-carbon
+    relationship: first_party
+    id: gemini-4-carbon
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-11-20'
+      source: https://aistudio.google.com/docs/models/gemini-4-carbon
+  - catalog: google/gemini-4-hydrogen
+    relationship: first_party
+    id: gemini-4-hydrogen
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-11-20'
+      source: https://aistudio.google.com/docs/models/gemini-4-hydrogen
+  - catalog: google/gemini-4-neon
+    relationship: first_party
+    id: gemini-4-neon
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-11-20'
+      source: https://aistudio.google.com/docs/models/gemini-4-neon
 - id: groq
   display_name: Groq
   description: Low-latency hosted inference.
@@ -1431,7 +1482,8 @@ providers:
     monochrome: true
     featured: true
   conformance:
-    status: unverified
+    status: live_verified
+    verified_at: '2026-12-02'
 - id: longcat
   display_name: LongCat
   description: LongCat models from Meituan through the LongCat API Platform.
@@ -1687,6 +1739,22 @@ providers:
   conformance:
     status: unverified
   models:
+  - catalog: mistral/mistral-large-4
+    relationship: first_party
+    id: mistral-large-4-0
+    protocols:
+    - openai/chat-completions@1
+    reasoning_transport: top_level_effort
+    pricing:
+      currency: USD
+      prompt_per_1m: 0.7
+      cached_input_per_1m: 0.07
+      completion_per_1m: 2.1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-11-28'
+      source: https://docs.mistral.ai/models/mistral-large-4-0
   - catalog: mistral/mistral-small-4
     relationship: first_party
     id: mistral-small-2603
@@ -2982,6 +3050,39 @@ providers:
   conformance:
     status: unverified
   models: []
+- id: reflection
+  display_name: Reflection
+  description: Beam models through the Reflection API.
+  category: model_api
+  support_tier: compatible
+  default_base_url: https://api.reflection.ai/openai/v1
+  protocols:
+  - openai/chat-completions@1
+  default_protocol: openai/chat-completions@1
+  supported_operations:
+  - openai/chat-completions@1#create
+  reasoning_transport: top_level_effort
+  auth:
+    strategy: bearer
+    header: Authorization
+    prefix: Bearer
+  presentation:
+    logo: monogram
+    monogram: R
+    monochrome: true
+  conformance:
+    status: unverified
+  models:
+  - catalog: reflection/beam-1.0
+    relationship: first_party
+    id: Beam-1.0-501B-A23B
+    protocols:
+    - openai/chat-completions@1
+    lifecycle: active
+    verification:
+      status: claimed
+      verified_at: '2026-11-22'
+      source: https://developers.reflection.ai/quickstart
 - id: reka
   display_name: Reka AI
   description: Reka multimodal models through the native OpenAI-compatible API.
@@ -3106,6 +3207,45 @@ providers:
   conformance:
     status: unverified
   models:
+  - catalog: inclusionai/ling-3.1-flash
+    relationship: self_hosted
+    id: inclusionAI/Ling-3.1-flash
+    protocols:
+    - openai/chat-completions@1
+    restrictions:
+      reference_sglang_image: lmsysorg/sglang:dev-ling-3.1-flash
+      trust_remote_code: true
+    lifecycle: experimental
+    verification:
+      status: claimed
+      verified_at: '2026-11-22'
+      source: https://huggingface.co/inclusionAI/Ling-3.1-flash/blob/dde57b1c6a365aa0e0a33e15cecce0f2be96f5a3/README.md
+  - catalog: inclusionai/ling-3.0-flash
+    relationship: self_hosted
+    id: inclusionAI/Ling-3.0-flash
+    protocols:
+    - openai/chat-completions@1
+    restrictions:
+      reference_sglang_image: lmsysorg/sglang:dev-Ling-3.0-flash
+      trust_remote_code: true
+    lifecycle: experimental
+    verification:
+      status: claimed
+      verified_at: '2026-11-22'
+      source: https://huggingface.co/inclusionAI/Ling-3.0-flash/blob/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43/README.md
+  - catalog: inclusionai/ling-3.0-flash-vl
+    relationship: self_hosted
+    id: inclusionAI/Ling-3.0-flash-VL
+    protocols:
+    - openai/chat-completions@1
+    restrictions:
+      reference_sglang_image: lmsysorg/sglang:dev-Ling-3.0-flash-VL
+      trust_remote_code: true
+    lifecycle: experimental
+    verification:
+      status: claimed
+      verified_at: '2026-11-22'
+      source: https://huggingface.co/inclusionAI/Ling-3.0-flash-VL/blob/c22bf252f15b66d18ca00a15989ac7ed46b7f09e/README.md
   - catalog: qwen/qwen3.8-27b
     relationship: self_hosted
     id: Qwen/Qwen3.8-27B
@@ -3561,6 +3701,32 @@ providers:
     status: fixture_verified
     verified_at: '2026-09-04'
   models:
+  - catalog: inclusionai/ling-3.0-flash
+    relationship: self_hosted
+    id: inclusionAI/Ling-3.0-flash
+    protocols:
+    - openai/chat-completions@1
+    restrictions:
+      minimum_vllm_version: 0.28.0
+      trust_remote_code: true
+    lifecycle: experimental
+    verification:
+      status: claimed
+      verified_at: '2026-11-22'
+      source: https://github.com/vllm-project/vllm/releases/tag/v0.28.0
+  - catalog: inclusionai/ling-3.0-flash-vl
+    relationship: self_hosted
+    id: inclusionAI/Ling-3.0-flash-VL
+    protocols:
+    - openai/chat-completions@1
+    restrictions:
+      minimum_vllm_version: 0.30.0
+      trust_remote_code: true
+    lifecycle: experimental
+    verification:
+      status: claimed
+      verified_at: '2026-11-22'
+      source: https://github.com/vllm-project/vllm/releases/tag/v0.30.0
   - catalog: baidu/ernie-4.5-300b-a47b
     relationship: self_hosted
     id: baidu/ERNIE-4.5-300B-A47B-PT
@@ -5166,6 +5332,20 @@ reasoning_families:
   - adaptive
   - disabled
   default_mode: disabled
+- id: claude-effort-adaptive-medium
+  type: reasoning_effort
+  parameter: effort
+  levels:
+  - low
+  - medium
+  - high
+  - xhigh
+  - max
+  default: medium
+  modes:
+  - adaptive
+  - disabled
+  default_mode: adaptive
 - id: kimi-k3
   type: reasoning_effort
   parameter: reasoning_effort
@@ -5245,6 +5425,17 @@ reasoning_families:
   - enabled
   - disabled
   default_mode: disabled
+- id: mistral-large-4
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels:
+  - low
+  - medium
+  - high
+  default: high
+  modes:
+  - enabled
+  default_mode: enabled
 - id: mimo
   type: chat_template_kwargs
   parameter: enable_thinking
@@ -5407,6 +5598,37 @@ reasoning_families:
   - medium
   - high
   default: medium
+  modes:
+  - enabled
+  default_mode: enabled
+- id: reflection-beam
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels:
+  - low
+  - medium
+  - high
+  - xhigh
+  - max
+  modes:
+  - enabled
+  default_mode: enabled
+- id: ling
+  type: chat_template_kwargs
+  parameter: enable_thinking
+  modes:
+  - enabled
+  - disabled
+  default_mode: enabled
+- id: gemini-4-four-level-high
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels:
+  - low
+  - medium
+  - high
+  - xhigh
+  default: high
   modes:
   - enabled
   default_mode: enabled
@@ -5805,6 +6027,47 @@ models:
   - proprietary
   - agentic
   released_at: '2026-09-22'
+- id: anthropic/claude-haiku-5.5
+  display_name: Claude Haiku 5.5
+  description: Anthropic Haiku model for high-volume, latency-sensitive work such as classification, routing, extraction,
+    and subagent tasks.
+  kind: physical
+  publisher: Anthropic
+  presentation:
+    logo: package:anthropic
+    monogram: A
+    monochrome: true
+  distribution:
+    type: proprietary_api
+    source: https://platform.claude.com/docs/en/models/haiku-5-5/overview
+  family: claude-haiku
+  reasoning_family: claude-effort-adaptive-medium
+  lifecycle: active
+  limits:
+    context_window_size: 1000000
+    max_output_tokens: 128000
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - text
+  verification:
+    authority: Anthropic
+    status: claimed
+    verified_at: '2026-11-20'
+    source: https://platform.claude.com/docs/en/models/haiku-5-5/overview
+  tags:
+  - proprietary
+  - efficient
+  - agentic
+  released_at: '2026-10-07'
 - id: anthropic/claude-fable-5.1
   display_name: Claude Fable 5.1
   description: Anthropic high-capability model with extended context and output limits.
@@ -6865,6 +7128,190 @@ models:
   - reasoning
   - moe
   released_at: '2025-01-20'
+- id: google/gemini-4-argon
+  display_name: Gemini 4 Argon
+  description: Google's efficient Gemini 4 reasoning model for coding, agents, math, and science.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://aistudio.google.com/docs/models/gemini-4-argon
+  family: gemini-4
+  reasoning_family: gemini-flash-three-level-medium
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 65536
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    - pdf
+    output:
+    - text
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: '2026-11-20'
+    source: https://aistudio.google.com/docs/models/gemini-4-argon
+  tags:
+  - proprietary
+  - multimodal
+  - agentic
+  released_at: '2026-10-13'
+- id: google/gemini-4-carbon
+  display_name: Gemini 4 Carbon
+  description: Google's Gemini 4 reasoning model for complex software engineering, math, science, and autonomous agents.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://aistudio.google.com/docs/models/gemini-4-carbon
+  family: gemini-4
+  reasoning_family: gemini-flash-three-level-medium
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 65536
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    - pdf
+    output:
+    - text
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: '2026-11-20'
+    source: https://aistudio.google.com/docs/models/gemini-4-carbon
+  tags:
+  - proprietary
+  - multimodal
+  - agentic
+  released_at: '2026-11-10'
+- id: google/gemini-4-hydrogen
+  display_name: Gemini 4 Hydrogen
+  description: Google's Gemini 4 model for efficient everyday coding and agentic workflows.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://aistudio.google.com/docs/models/gemini-4-hydrogen
+  family: gemini-4
+  reasoning_family: gemini-4-four-level-high
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 65536
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    - pdf
+    output:
+    - text
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: '2026-11-20'
+    source: https://aistudio.google.com/docs/models/gemini-4-hydrogen
+  tags:
+  - proprietary
+  - multimodal
+  - agentic
+  released_at: '2026-11-12'
+- id: google/gemini-4-neon
+  display_name: Gemini 4 Neon
+  description: Google's Gemini 4 model for multimodal reasoning, coding, and agentic workflows.
+  kind: physical
+  publisher: Google
+  presentation:
+    logo: package:gemini
+    monogram: G
+    monochrome: false
+  distribution:
+    type: proprietary_api
+    source: https://aistudio.google.com/docs/models/gemini-4-neon
+  family: gemini-4
+  reasoning_family: gemini-4-four-level-high
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 65536
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    - video
+    - pdf
+    output:
+    - text
+  verification:
+    authority: Google
+    status: claimed
+    verified_at: '2026-11-20'
+    source: https://aistudio.google.com/docs/models/gemini-4-neon
+  tags:
+  - proprietary
+  - multimodal
+  - agentic
+  released_at: '2026-11-18'
 - id: google/gemini-3.8-flash
   display_name: Gemini 3.8 Flash
   description: Google's current Flash model for long-horizon coding, autonomous agents, and multimodal work.
@@ -7502,6 +7949,130 @@ models:
   - agentic
   - efficient
   released_at: '2026-08-25'
+- id: inclusionai/ling-3.1-flash
+  display_name: InclusionAI Ling 3.1 Flash
+  description: Open-weight InclusionAI hybrid-linear MoE reasoning model for agents, office work and long-horizon software
+    engineering.
+  kind: physical
+  publisher: InclusionAI
+  presentation:
+    logo: monogram
+    monogram: L
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/inclusionAI/Ling-3.1-flash/tree/dde57b1c6a365aa0e0a33e15cecce0f2be96f5a3
+    license: MIT
+  family: ling-3.1
+  reasoning_family: ling
+  parameter_size: 560B (25B active)
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - long_context
+  modalities:
+    input:
+    - text
+    output:
+    - text
+  verification:
+    authority: InclusionAI
+    status: claimed
+    verified_at: '2026-11-22'
+    source: https://huggingface.co/inclusionAI/Ling-3.1-flash/blob/dde57b1c6a365aa0e0a33e15cecce0f2be96f5a3/README.md
+  tags:
+  - open_weights
+  - moe
+  - reasoning
+  - agentic
+- id: inclusionai/ling-3.0-flash
+  display_name: InclusionAI Ling 3.0 Flash
+  description: Cost-efficient open-weight InclusionAI hybrid-linear MoE reasoning model for high-frequency agentic tasks.
+  kind: physical
+  publisher: InclusionAI
+  presentation:
+    logo: monogram
+    monogram: L
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash/tree/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43
+    license: MIT
+  family: ling-3.0
+  reasoning_family: ling
+  parameter_size: 124B (5.1B active)
+  released_at: '2026-07-23'
+  lifecycle: active
+  limits:
+    context_window_size: 262144
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - long_context
+  modalities:
+    input:
+    - text
+    output:
+    - text
+  verification:
+    authority: InclusionAI
+    status: claimed
+    verified_at: '2026-11-22'
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash/blob/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43/README.md
+  tags:
+  - open_weights
+  - moe
+  - efficient
+  - agentic
+- id: inclusionai/ling-3.0-flash-vl
+  display_name: InclusionAI Ling 3.0 Flash VL
+  description: Open-weight InclusionAI multimodal hybrid reasoning model with image and video input, built on Ling 3.0 Flash.
+  kind: physical
+  publisher: InclusionAI
+  presentation:
+    logo: monogram
+    monogram: L
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash-VL/tree/c22bf252f15b66d18ca00a15989ac7ed46b7f09e
+    license: MIT
+  family: ling-3.0
+  reasoning_family: ling
+  parameter_size: 124B (5.5B active)
+  released_at: '2026-09-04'
+  lifecycle: active
+  limits:
+    context_window_size: 262144
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - vision
+  - video
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - video
+    output:
+    - text
+  verification:
+    authority: InclusionAI
+    status: claimed
+    verified_at: '2026-11-22'
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash-VL/blob/c22bf252f15b66d18ca00a15989ac7ed46b7f09e/README.md
+  tags:
+  - open_weights
+  - moe
+  - multimodal
+  - efficient
 - id: meituan/longcat-2.5
   display_name: LongCat-2.5
   description: Open-weight multimodal Meituan MoE model for long-horizon coding and agentic work.
@@ -8271,6 +8842,51 @@ models:
   - coding
   - agentic
   released_at: '2026-02-12'
+- id: mistral/mistral-large-4
+  display_name: Mistral Large 4
+  description: Open-weight 1T multimodal MoE model with always-on configurable reasoning for coding, agents, and long-context
+    workflows.
+  kind: physical
+  publisher: Mistral AI
+  presentation:
+    logo: package:mistral
+    monogram: M
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B
+    license: Mistral Ecosystem Open-Weight License
+  family: mistral-large-4
+  parameter_size: 1T (52B active)
+  revision: 6c0166e17ab8a3d504ff1553804abec9fb0993dc
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - text
+  reasoning_family: mistral-large-4
+  verification:
+    authority: Mistral AI
+    status: claimed
+    verified_at: '2026-11-28'
+    source: https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/blob/6c0166e17ab8a3d504ff1553804abec9fb0993dc/README.md
+  tags:
+  - open_weights
+  - multimodal
+  - moe
+  - frontier
+  released_at: '2026-10-29'
 - id: mistral/mistral-small-4
   display_name: Mistral Small 4
   description: Open-weight multimodal MoE model with configurable reasoning.
@@ -10100,6 +10716,49 @@ models:
   - moe
   - efficient
   released_at: '2025-07-29'
+- id: reflection/beam-1.0
+  display_name: Reflection Beam 1.0
+  description: Open-weight Reflection MoE model for coding, agentic tool use, and reasoning with a one-million-token context.
+  kind: physical
+  publisher: Reflection
+  presentation:
+    logo: monogram
+    monogram: R
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/tree/12950ae640b48cbbe9b5bb7735bf197507d6383f
+    license: Apache-2.0
+  family: beam
+  reasoning_family: reflection-beam
+  parameter_size: 501B (23B active)
+  released_at: '2026-10-05'
+  knowledge_cutoff: '2026-06-30'
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 131072
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - long_context
+  modalities:
+    input:
+    - text
+    output:
+    - text
+  verification:
+    authority: Reflection
+    status: claimed
+    verified_at: '2026-11-22'
+    source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/README.md
+  tags:
+  - open_weights
+  - moe
+  - reasoning
+  - agentic
 - id: stepfun/step-5-preview
   display_name: Step 5 Preview
   description: StepFun flagship multimodal MoE preview for agentic software engineering and knowledge work.
@@ -11512,7 +12171,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 - id: vllm-sr/mom-v1-lite
   display_name: MoM V1 Lite
   description: Prioritizes known cost within task-specific quality bands for tools, reasoning, and economy routing.
@@ -11579,7 +12238,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 - id: vllm-sr/mom-v1-flash
   display_name: MoM V1 Flash
   description: Prioritizes measured first-token or output-token latency within task-specific quality bands.
@@ -11649,7 +12308,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 - id: vllm-sr/mom-v1-ultra
   display_name: MoM V1 Ultra
   description: Combines strict quality selection with bounded review and agent workflows.
@@ -11734,7 +12393,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 - id: vllm-sr/mom-v1-vault
   display_name: MoM V1 Vault
   description: Contains prompt attacks and routes private or sensitive work to the operator-assigned model pools.
@@ -11787,7 +12446,7 @@ models:
   verification:
     authority: vllm-sr-maintainers
     status: claimed
-    asset_sha256: sha256:e7ea20325f77d089d72a24018eb88b731bf663aeb3ca93ab50b29a63246bba87
+    asset_sha256: sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902
 benchmarks:
 - id: tiger-ai-lab/mmlu-pro@1.0.0
   display_name: MMLU-Pro
@@ -12157,6 +12816,74 @@ benchmarks:
     range:
     - 0
     - 1
+- id: mathllm/math-vision@1.0.0
+  display_name: MATH-Vision
+  domain: multimodal_reasoning
+  source: https://github.com/mathllm/MATH-V
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published MATH-Vision accuracy; the evaluated split (full test or testmini) stays on the evaluation
+      record.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: google/countbench@1.0.0
+  display_name: CountBench
+  domain: visual_reasoning
+  source: https://arxiv.org/abs/2302.12066
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published object-counting accuracy on CountBench with the prompt format retained on the evaluation
+      record.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: moonshotai/worldvqa@1.0.0
+  display_name: WorldVQA
+  domain: visual_reasoning
+  source: https://huggingface.co/datasets/moonshotai/WorldVQA
+  default_profile: published-standard
+  profiles:
+  - id: published-standard
+    display_name: Published standard
+    description: Vendor-published WorldVQA accuracy on atomic vision-centric world knowledge; the category set evaluated stays
+      on the evaluation record.
+  metrics:
+  - id: accuracy
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
+- id: minorjerry/webvoyager@1.0.0
+  display_name: WebVoyager
+  domain: computer_use
+  source: https://github.com/MinorJerry/WebVoyager
+  default_profile: published-agent
+  profiles:
+  - id: published-agent
+    display_name: Published agent
+    description: Vendor-published WebVoyager task success rate on live websites; the agent, judge and task subset stay on
+      the evaluation record.
+  metrics:
+  - id: success_rate
+    unit: proportion
+    direction: higher_is_better
+    range:
+    - 0
+    - 1
 - id: mercor/apex-agents@1.1.0
   display_name: APEX-Agents 1.1
   domain: knowledge_work
@@ -12187,6 +12914,10 @@ benchmarks:
   - id: standard-10-vision-average
     display_name: Standard and vision average
     description: Average of the Standard 10-option and vision-only evaluation settings.
+  - id: published-unspecified
+    display_name: Published setup unspecified
+    description: Vendor-published MMMU-Pro accuracy whose setting (Standard 10-option or the vision average) is not stated;
+      visible as evidence but excluded from the default index.
   metrics:
   - id: accuracy
     unit: proportion
@@ -18068,6 +18799,96 @@ evaluations:
     verification: claimed
     source: https://assets.claude.com/27d60918d218125e7504bc7354c4b4626ec56b11.pdf
     redistributable: true
+- id: independent/claude-haiku-5-5-artificial-analysis-long-context-reasoning@1.1.0
+  model: anthropic/claude-haiku-5.5
+  benchmark: artificial-analysis/lcr@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: max
+  subject:
+    source_model: Claude Haiku 5.5 (Max)
+    source_model_slug: claude-haiku-5-5
+    run_kind: independent
+  metrics:
+    score: 0.826666666666667
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/evaluations/artificial-analysis-long-context-reasoning
+    redistributable: true
+- id: independent/claude-haiku-5-5-critpt@1.0.0
+  model: anthropic/claude-haiku-5.5
+  benchmark: artificial-analysis/critpt@1.0.0
+  benchmark_profile: independent-standard
+  reasoning_effort: max
+  subject:
+    source_model: Claude Haiku 5.5 (Max)
+    source_model_slug: claude-haiku-5-5
+    run_kind: independent
+  metrics:
+    score: 0.188571428571429
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/evaluations/critpt
+    redistributable: true
+- id: independent/claude-haiku-5-5-gdp-pdf@1.0.0
+  model: anthropic/claude-haiku-5.5
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: max
+  subject:
+    source_model: Claude Haiku 5.5 (Max)
+    source_model_slug: claude-haiku-5-5
+    run_kind: independent
+  metrics:
+    all_pass: 0.208
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/evaluations/gdp-pdf
+    redistributable: true
+- id: independent/claude-haiku-5-5-humanitys-last-exam@1.0.0
+  model: anthropic/claude-haiku-5.5
+  benchmark: cais/humanitys-last-exam@1.0.0
+  benchmark_profile: independent-text-only
+  reasoning_effort: max
+  subject:
+    source_model: Claude Haiku 5.5 (Max)
+    source_model_slug: claude-haiku-5-5
+    run_kind: independent
+  metrics:
+    accuracy: 0.443929564411492
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/evaluations/humanitys-last-exam
+    redistributable: true
+- id: independent/claude-haiku-5-5-scicode@1.0.0
+  model: anthropic/claude-haiku-5.5
+  benchmark: scicode-bench/scicode@1.0.0
+  benchmark_profile: independent-test-288
+  reasoning_effort: max
+  subject:
+    source_model: Claude Haiku 5.5 (Max)
+    source_model_slug: claude-haiku-5-5
+    run_kind: independent
+  metrics:
+    score: 0.549768518518518
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/evaluations/scicode
+    redistributable: true
 - id: baidu/ernie-5.1-release-tau3-bench@1.0.0
   model: baidu/ernie-5.1
   benchmark: tau-bench/tau3@1.0.0
@@ -21153,6 +21974,622 @@ evaluations:
     verification: claimed
     source: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/dba1be0a40aa45a94ad051997016db3960a90277/DeepSeek_V41_Tech_Report.pdf
     redistributable: true
+- id: independent/gemini-4-argon-high-gdp-pdf@1.0.0
+  model: google/gemini-4-argon
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Argon (High)
+    source_model_slug: gemini-4-argon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
+      limits permit
+    max_turns: 1
+    judge: GPT-5.6 Luna (medium)
+    grading: Each rubric criterion judged independently; all criteria must pass
+  metrics:
+    all_pass: 0.218
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-argon
+    redistributable: true
+- id: independent/gemini-4-argon-high-terminal-bench@4.0.0
+  model: google/gemini-4-argon
+  benchmark: harbor/terminal-bench@4.0.0
+  benchmark_profile: independent-agent
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Argon (High)
+    source_model_slug: gemini-4-argon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini config and prompts; native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.570707070707071
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-argon
+    redistributable: true
+- id: independent/gemini-4-argon-high-briefcase@1.1.0
+  model: google/gemini-4-argon
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Argon (High)
+    source_model_slug: gemini-4-argon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    grading: Rubric, analytical quality, and presentation; Crowd-BT Elo fitting
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+    judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and matches
+  metrics:
+    elo: 1484.19
+    elo_lower: 1475.15
+    elo_upper: 1493.71
+  status: available
+  observed_at: '2026-11-21'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-argon
+    redistributable: true
+- id: independent/gemini-4-argon-high-omniscience@1.1.0
+  model: google/gemini-4-argon
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Argon (High)
+    source_model_slug: gemini-4-argon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.483
+    net_score: 46.1
+    hallucination_rate: 0.0425531914893617
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-argon
+    redistributable: true
+- id: independent/gemini-4-argon-high-hle-diamond@1.0.0
+  model: google/gemini-4-argon
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Argon (High)
+    source_model_slug: gemini-4-argon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    prompts: Official HLE system prompt and judge prompt/response format
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.567
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-argon
+    redistributable: true
+- id: independent/gemini-4-carbon-high-gdp-pdf@1.0.0
+  model: google/gemini-4-carbon
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Carbon (High)
+    source_model_slug: gemini-4-carbon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
+      limits permit
+    max_turns: 1
+    judge: GPT-5.6 Luna (medium)
+    grading: Each rubric criterion judged independently; all criteria must pass
+  metrics:
+    all_pass: 0.284
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-carbon
+    redistributable: true
+- id: independent/gemini-4-carbon-high-terminal-bench@4.0.0
+  model: google/gemini-4-carbon
+  benchmark: harbor/terminal-bench@4.0.0
+  benchmark_profile: independent-agent
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Carbon (High)
+    source_model_slug: gemini-4-carbon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini config and prompts; native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.651515151515151
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-carbon
+    redistributable: true
+- id: independent/gemini-4-carbon-high-briefcase@1.1.0
+  model: google/gemini-4-carbon
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Carbon (High)
+    source_model_slug: gemini-4-carbon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    grading: Rubric, analytical quality, and presentation; Crowd-BT Elo fitting
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+    judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and matches
+  metrics:
+    elo: 1610.63
+    elo_lower: 1600.75
+    elo_upper: 1621.24
+  status: available
+  observed_at: '2026-11-21'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-carbon
+    redistributable: true
+- id: independent/gemini-4-carbon-high-omniscience@1.1.0
+  model: google/gemini-4-carbon
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Carbon (High)
+    source_model_slug: gemini-4-carbon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.5826666666666667
+    net_score: 53.5
+    hallucination_rate: 0.11421725239616613
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-carbon
+    redistributable: true
+- id: independent/gemini-4-carbon-high-hle-diamond@1.0.0
+  model: google/gemini-4-carbon
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: high
+  subject:
+    source_model: Gemini 4 Carbon (High)
+    source_model_slug: gemini-4-carbon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    prompts: Official HLE system prompt and judge prompt/response format
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.691
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-carbon
+    redistributable: true
+- id: independent/gemini-4-hydrogen-xhigh-gdp-pdf@1.0.0
+  model: google/gemini-4-hydrogen
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Hydrogen (Xhigh)
+    source_model_slug: gemini-4-hydrogen
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
+      limits permit
+    max_turns: 1
+    judge: GPT-5.6 Luna (medium)
+    grading: Each rubric criterion judged independently; all criteria must pass
+  metrics:
+    all_pass: 0.276
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-hydrogen
+    redistributable: true
+- id: independent/gemini-4-hydrogen-xhigh-terminal-bench@4.0.0
+  model: google/gemini-4-hydrogen
+  benchmark: harbor/terminal-bench@4.0.0
+  benchmark_profile: independent-agent
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Hydrogen (Xhigh)
+    source_model_slug: gemini-4-hydrogen
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini config and prompts; native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.535353535353535
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-hydrogen
+    redistributable: true
+- id: independent/gemini-4-hydrogen-xhigh-briefcase@1.1.0
+  model: google/gemini-4-hydrogen
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Hydrogen (Xhigh)
+    source_model_slug: gemini-4-hydrogen
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    grading: Rubric, analytical quality, and presentation; Crowd-BT Elo fitting
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+    judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and matches
+  metrics:
+    elo: 1568.48
+    elo_lower: 1557.9
+    elo_upper: 1579.19
+  status: available
+  observed_at: '2026-11-21'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-hydrogen
+    redistributable: true
+- id: independent/gemini-4-hydrogen-xhigh-omniscience@1.1.0
+  model: google/gemini-4-hydrogen
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Hydrogen (Xhigh)
+    source_model_slug: gemini-4-hydrogen
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.5046666666666667
+    net_score: 46.266666666666666
+    hallucination_rate: 0.0847913862718708
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-hydrogen
+    redistributable: true
+- id: independent/gemini-4-hydrogen-xhigh-hle-diamond@1.0.0
+  model: google/gemini-4-hydrogen
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Hydrogen (Xhigh)
+    source_model_slug: gemini-4-hydrogen
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    prompts: Official HLE system prompt and judge prompt/response format
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.588
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-hydrogen
+    redistributable: true
+- id: independent/gemini-4-neon-xhigh-gdp-pdf@1.0.0
+  model: google/gemini-4-neon
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Neon (Xhigh)
+    source_model_slug: gemini-4-neon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    document_preparation: LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload
+      limits permit
+    max_turns: 1
+    judge: GPT-5.6 Luna (medium)
+    grading: Each rubric criterion judged independently; all criteria must pass
+  metrics:
+    all_pass: 0.28
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-neon
+    redistributable: true
+- id: independent/gemini-4-neon-xhigh-terminal-bench@4.0.0
+  model: google/gemini-4-neon
+  benchmark: harbor/terminal-bench@4.0.0
+  benchmark_profile: independent-agent
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Neon (Xhigh)
+    source_model_slug: gemini-4-neon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    task_resources: Upstream task timeouts and sandbox resources
+    agent_config: Interactive mini config and prompts; native bash tool
+    context_compaction: false
+  metrics:
+    resolved: 0.636363636363636
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-neon
+    redistributable: true
+- id: independent/gemini-4-neon-xhigh-briefcase@1.1.0
+  model: google/gemini-4-neon
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Neon (Xhigh)
+    source_model_slug: gemini-4-neon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    agent_harness: Stirrup
+    harness_version: not disclosed
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    grading: Rubric, analytical quality, and presentation; Crowd-BT Elo fitting
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+    judge_selection: One judge sampled per verdict from the respective panel, balanced across checks and matches
+  metrics:
+    elo: 1698.69
+    elo_lower: 1687.24
+    elo_upper: 1709.65
+  status: available
+  observed_at: '2026-11-21'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-neon
+    redistributable: true
+- id: independent/gemini-4-neon-xhigh-omniscience@1.1.0
+  model: google/gemini-4-neon
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Neon (Xhigh)
+    source_model_slug: gemini-4-neon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.6046666666666667
+    net_score: 54.766666666666666
+    hallucination_rate: 0.14418212478920742
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-neon
+    redistributable: true
+- id: independent/gemini-4-neon-xhigh-hle-diamond@1.0.0
+  model: google/gemini-4-neon
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: xhigh
+  subject:
+    source_model: Gemini 4 Neon (Xhigh)
+    source_model_slug: gemini-4-neon
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    implementation: Artificial Analysis
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    prompts: Official HLE system prompt and judge prompt/response format
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.713
+  status: available
+  observed_at: '2026-11-20'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/gemini-4-neon
+    redistributable: true
 - id: independent/gemini-3-6-flash-critpt@1.0.0
   model: google/gemini-3.6-flash
   benchmark: artificial-analysis/critpt@1.0.0
@@ -23947,6 +25384,321 @@ evaluations:
     provenance: vendor_claimed
     verification: claimed
     source: https://huggingface.co/ibm-granite/granite-4.2-3b
+    redistributable: true
+- id: inclusionai/ling-3.1-flash-model-card-terminal-bench-2-1@1.0.0
+  model: inclusionai/ling-3.1-flash
+  benchmark: harbor/terminal-bench@2.1.0
+  benchmark_profile: published-agent
+  reasoning_effort: unspecified
+  subject:
+    variant: Ling-3.1-flash
+    source_kind: official_model_card
+    source_label: Terminal-Bench-2.1
+    source_column: Ling-3.1-flash
+  metrics:
+    resolved: 0.8118
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.1-flash/blob/dde57b1c6a365aa0e0a33e15cecce0f2be96f5a3/README.md
+    redistributable: true
+- id: inclusionai/ling-3.1-flash-model-card-terminal-bench-4-0@1.0.0
+  model: inclusionai/ling-3.1-flash
+  benchmark: harbor/terminal-bench@4.0.0
+  benchmark_profile: published-agent
+  reasoning_effort: unspecified
+  subject:
+    variant: Ling-3.1-flash
+    source_kind: official_model_card
+    source_label: Terminal-Bench-4.0
+    source_column: Ling-3.1-flash
+    terminal_harness: LingCode (customized from Pi)
+  metrics:
+    resolved: 0.4603
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.1-flash/blob/dde57b1c6a365aa0e0a33e15cecce0f2be96f5a3/README.md
+    redistributable: true
+- id: inclusionai/ling-3.1-flash-model-card-swe-bench-pro@1.0.0
+  model: inclusionai/ling-3.1-flash
+  benchmark: swe-bench/pro@1.0.0
+  benchmark_profile: published-agent
+  reasoning_effort: unspecified
+  subject:
+    variant: Ling-3.1-flash
+    source_kind: official_model_card
+    source_label: SWE-bench Pro
+    source_column: Ling-3.1-flash
+    swe_harness: LingCode (customized from Pi)
+  metrics:
+    resolved: 0.6874
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.1-flash/blob/dde57b1c6a365aa0e0a33e15cecce0f2be96f5a3/README.md
+    redistributable: true
+- id: inclusionai/ling-3.1-flash-model-card-humanitys-last-exam@1.0.0
+  model: inclusionai/ling-3.1-flash
+  benchmark: cais/humanitys-last-exam@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: unspecified
+  subject:
+    variant: Ling-3.1-flash
+    source_kind: official_model_card
+    source_label: HLE
+    source_column: Ling-3.1-flash
+  metrics:
+    accuracy: 0.3744
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.1-flash/blob/dde57b1c6a365aa0e0a33e15cecce0f2be96f5a3/README.md
+    redistributable: true
+- id: inclusionai/ling-3.1-flash-model-card-mcp-atlas@1.0.0
+  model: inclusionai/ling-3.1-flash
+  benchmark: scale/mcp-atlas@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: unspecified
+  subject:
+    variant: Ling-3.1-flash
+    source_kind: official_model_card
+    source_label: Mcp-altas
+    source_column: Ling-3.1-flash
+  metrics:
+    score: 0.83
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.1-flash/blob/dde57b1c6a365aa0e0a33e15cecce0f2be96f5a3/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-model-card-swe-bench-pro@1.0.0
+  model: inclusionai/ling-3.0-flash
+  benchmark: swe-bench/pro@1.0.0
+  benchmark_profile: published-agent
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash
+    source_kind: official_model_card
+    source_label: SWE-Bench Pro
+    source_column: Ling-3.0-flash
+    swe_harness: OpenHands
+    sampling_temperature: 0.6
+    sampling_top_p: 0.95
+  metrics:
+    resolved: 0.566
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash/blob/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-model-card-terminal-bench-2-1@1.0.0
+  model: inclusionai/ling-3.0-flash
+  benchmark: harbor/terminal-bench@2.1.0
+  benchmark_profile: published-agent
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash
+    source_kind: official_model_card
+    source_label: Terminal-Bench 2.1
+    source_column: Ling-3.0-flash
+    terminal_harness: Terminus-2 (Artificial Analysis protocol)
+    trials: 3
+    sampling_temperature: 0.6
+    sampling_top_p: 1.0
+  metrics:
+    resolved: 0.57
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash/blob/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-model-card-mcp-atlas@1.0.0
+  model: inclusionai/ling-3.0-flash
+  benchmark: scale/mcp-atlas@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash
+    source_kind: official_model_card
+    source_label: MCP-Atlas
+    source_column: Ling-3.0-flash
+    harness: official v1 harness, 20-turn limit
+    task_count: 500
+    judge_model: Gemini-2.5-Pro
+    sampling_temperature: 0.6
+    sampling_top_p: 0.95
+  metrics:
+    score: 0.655
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash/blob/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-model-card-livecodebench-v6@1.0.0
+  model: inclusionai/ling-3.0-flash
+  benchmark: livecodebench/livecodebench@6.0.0
+  benchmark_profile: published-code-generation
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash
+    source_kind: official_model_card
+    source_label: LiveCodeBench (2408-2505)
+    source_column: Ling-3.0-flash
+    dataset_release: v6
+    problem_window: 2024-08_to_2025-05
+    sampling_temperature: 0.6
+    sampling_top_p: 0.95
+  metrics:
+    pass_at_1: 0.828
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash/blob/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-model-card-humanitys-last-exam@1.0.0
+  model: inclusionai/ling-3.0-flash
+  benchmark: cais/humanitys-last-exam@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash
+    source_kind: official_model_card
+    source_label: HLE
+    source_column: Ling-3.0-flash
+    sampling_temperature: 0.6
+    sampling_top_p: 0.95
+  metrics:
+    accuracy: 0.227
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash/blob/fcc60a52b34c69c6271d0ac8a8cb0815020b6a43/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-vl-model-card-mmmu-pro@1.0.0
+  model: inclusionai/ling-3.0-flash-vl
+  benchmark: mmmu-benchmark/mmmu-pro@1.0.0
+  benchmark_profile: published-unspecified
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash-VL
+    source_kind: official_model_card
+    source_label: MMMU-Pro
+    source_column: Ling-3.0-flash-VL
+    sampling_temperature: 0.6
+    sampling_top_p: 0.95
+  metrics:
+    accuracy: 0.79
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash-VL/blob/c22bf252f15b66d18ca00a15989ac7ed46b7f09e/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-vl-model-card-math-vision@1.0.0
+  model: inclusionai/ling-3.0-flash-vl
+  benchmark: mathllm/math-vision@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash-VL
+    source_kind: official_model_card
+    source_label: MathVision
+    source_column: Ling-3.0-flash-VL
+    sampling_temperature: 0.6
+    sampling_top_p: 0.95
+  metrics:
+    accuracy: 0.8487
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash-VL/blob/c22bf252f15b66d18ca00a15989ac7ed46b7f09e/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-vl-model-card-countbench@1.0.0
+  model: inclusionai/ling-3.0-flash-vl
+  benchmark: google/countbench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash-VL
+    source_kind: official_model_card
+    source_label: CountBench
+    source_column: Ling-3.0-flash-VL
+    sampling_temperature: 0.6
+    sampling_top_p: 0.95
+  metrics:
+    accuracy: 0.9733
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash-VL/blob/c22bf252f15b66d18ca00a15989ac7ed46b7f09e/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-vl-model-card-worldvqa@1.0.0
+  model: inclusionai/ling-3.0-flash-vl
+  benchmark: moonshotai/worldvqa@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash-VL
+    source_kind: official_model_card
+    source_label: WorldVQA
+    source_column: Ling-3.0-flash-VL
+    sampling_temperature: 0.6
+    sampling_top_p: 0.95
+  metrics:
+    accuracy: 0.4567
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash-VL/blob/c22bf252f15b66d18ca00a15989ac7ed46b7f09e/README.md
+    redistributable: true
+- id: inclusionai/ling-3.0-flash-vl-model-card-webvoyager@1.0.0
+  model: inclusionai/ling-3.0-flash-vl
+  benchmark: minorjerry/webvoyager@1.0.0
+  benchmark_profile: published-agent
+  reasoning_effort: enabled
+  subject:
+    variant: Ling-3.0-flash-VL
+    source_kind: official_model_card
+    source_label: WebVoyager
+    source_column: Ling-3.0-flash-VL
+    sampling_temperature: 0.6
+    sampling_top_p: 0.95
+  metrics:
+    success_rate: 0.9083
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/inclusionAI/Ling-3.0-flash-VL/blob/c22bf252f15b66d18ca00a15989ac7ed46b7f09e/README.md
     redistributable: true
 - id: meituan/longcat-2.5-model-card-terminal-bench-2-1@1.0.0
   model: meituan/longcat-2.5
@@ -27660,6 +29412,147 @@ evaluations:
     provenance: third_party
     verification: imported
     source: https://research.nvidia.com/labs/nemotron/files/NVIDIA-Nemotron-3-Ultra-Technical-Report.pdf
+    redistributable: true
+- id: independent/mistral-large-4-high-gdp-pdf@1.0.0
+  model: mistral/mistral-large-4
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: high
+  subject:
+    source_model: Mistral Large 4 (High)
+    source_model_slug: mistral-large-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/gdp-pdf
+    task_count: 100
+    repeats: 5
+    tool_policy: no_tools
+    judge: GPT-5.6 Luna (medium)
+    scoring: all_pass
+  metrics:
+    all_pass: 0.176
+  status: available
+  observed_at: '2026-11-28'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/mistral-large-4
+    redistributable: true
+- id: independent/mistral-large-4-high-terminal-bench@4.0.0
+  model: mistral/mistral-large-4
+  benchmark: harbor/terminal-bench@4.0.0
+  benchmark_profile: independent-agent
+  reasoning_effort: high
+  subject:
+    source_model: Mistral Large 4 (High)
+    source_model_slug: mistral-large-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/terminalbench-4-0
+    agent_harness: mini-swe-agent
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    max_steps: 500
+    context_compaction: false
+  metrics:
+    resolved: 0.247474747474747
+  status: available
+  observed_at: '2026-11-28'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/mistral-large-4
+    redistributable: true
+- id: independent/mistral-large-4-high-briefcase@1.1.0
+  model: mistral/mistral-large-4
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: high
+  subject:
+    source_model: Mistral Large 4 (High)
+    source_model_slug: mistral-large-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/aa-briefcase
+    agent_harness: Stirrup
+    sandbox: E2B
+    task_count: 91
+    scenario_count: 4
+    task_execution: Independent run per task
+    max_turns: 500
+    internet_access: false
+    rating_method: Crowd-BT
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+  metrics:
+    elo: 1347.08
+    elo_lower: 1337.62
+    elo_upper: 1355.95
+  status: available
+  observed_at: '2026-11-28'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/mistral-large-4
+    redistributable: true
+- id: independent/mistral-large-4-high-omniscience@1.1.0
+  model: mistral/mistral-large-4
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: high
+  subject:
+    source_model: Mistral Large 4 (High)
+    source_model_slug: mistral-large-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/omniscience
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.26
+    net_score: 5.133333333333334
+    hallucination_rate: 0.281981981981982
+  status: available
+  observed_at: '2026-11-28'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/mistral-large-4
+    redistributable: true
+- id: independent/mistral-large-4-high-hle-diamond@1.0.0
+  model: mistral/mistral-large-4
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: high
+  subject:
+    source_model: Mistral Large 4 (High)
+    source_model_slug: mistral-large-4
+    run_kind: independent
+    methodology_source: https://artificialanalysis.ai/evaluations/hle-diamond
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities:
+    - text
+    - image
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.173
+  status: available
+  observed_at: '2026-11-28'
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/mistral-large-4
     redistributable: true
 - id: independent/mistral-large-3-critpt@1.0.0
   model: mistral/mistral-large-3
@@ -40211,6 +42104,136 @@ evaluations:
     verification: imported
     source: https://artificialanalysis.ai/models/qwen3-30b-a3b-2507-reasoning
     redistributable: true
+- id: reflection/beam-1.0-model-card-deep-swe@1.0.0
+  model: reflection/beam-1.0
+  benchmark: datacurve/deep-swe@1.1.0
+  benchmark_profile: published-agent
+  reasoning_effort: max
+  subject:
+    variant: Beam-1.0-501B-A23B
+    precision: BF16
+    source_kind: official_model_card
+    source_label: DeepSWE v1.1
+    source_column: Beam (BF16)
+    sampling_temperature: 0.7
+    sampling_top_p: 0.99
+    reasoning_effort_value: 512
+    effort_source: technical_report_section_5_all_evaluations
+    effort_source_document: https://reflection.ai/documents/beam-model-tech-report
+    effort_mapping_source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/chat_template.jinja
+  metrics:
+    resolved: 0.433
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/README.md
+    redistributable: true
+- id: reflection/beam-1.0-model-card-swe-bench-pro@1.0.0
+  model: reflection/beam-1.0
+  benchmark: swe-bench/pro@1.0.0
+  benchmark_profile: published-agent
+  reasoning_effort: max
+  subject:
+    variant: Beam-1.0-501B-A23B
+    precision: BF16
+    source_kind: official_model_card
+    source_label: SWE Bench Pro v1
+    source_column: Beam (BF16)
+    sampling_temperature: 0.7
+    sampling_top_p: 0.99
+    reasoning_effort_value: 512
+    effort_source: technical_report_section_5_all_evaluations
+    effort_source_document: https://reflection.ai/documents/beam-model-tech-report
+    effort_mapping_source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/chat_template.jinja
+  metrics:
+    resolved: 0.661
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/README.md
+    redistributable: true
+- id: reflection/beam-1.0-model-card-terminal-bench-2-1@1.0.0
+  model: reflection/beam-1.0
+  benchmark: harbor/terminal-bench@2.1.0
+  benchmark_profile: published-agent
+  reasoning_effort: max
+  subject:
+    variant: Beam-1.0-501B-A23B
+    precision: BF16
+    source_kind: official_model_card
+    source_label: Terminal Bench v2.1
+    source_column: Beam (BF16)
+    sampling_temperature: 0.7
+    sampling_top_p: 0.99
+    reasoning_effort_value: 512
+    effort_source: technical_report_section_5_all_evaluations
+    effort_source_document: https://reflection.ai/documents/beam-model-tech-report
+    effort_mapping_source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/chat_template.jinja
+  metrics:
+    resolved: 0.801
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/README.md
+    redistributable: true
+- id: reflection/beam-1.0-model-card-swe-bench-verified@1.0.0
+  model: reflection/beam-1.0
+  benchmark: swe-bench/verified@1.0.0
+  benchmark_profile: published-agent
+  reasoning_effort: max
+  subject:
+    variant: Beam-1.0-501B-A23B
+    precision: BF16
+    source_kind: official_model_card
+    source_label: SWEBench Verified
+    source_column: Beam (BF16)
+    sampling_temperature: 0.7
+    sampling_top_p: 0.99
+    reasoning_effort_value: 512
+    effort_source: technical_report_section_5_all_evaluations
+    effort_source_document: https://reflection.ai/documents/beam-model-tech-report
+    effort_mapping_source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/chat_template.jinja
+  metrics:
+    resolved: 0.816
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/README.md
+    redistributable: true
+- id: reflection/beam-1.0-model-card-gpqa-diamond@1.0.0
+  model: reflection/beam-1.0
+  benchmark: idavidrein/gpqa-diamond@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: max
+  subject:
+    variant: Beam-1.0-501B-A23B
+    precision: BF16
+    source_kind: official_model_card
+    source_label: GPQA Diamond
+    source_column: Beam (BF16)
+    sampling_temperature: 0.7
+    sampling_top_p: 0.99
+    reasoning_effort_value: 512
+    effort_source: technical_report_section_5_all_evaluations
+    effort_source_document: https://reflection.ai/documents/beam-model-tech-report
+    effort_mapping_source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/chat_template.jinja
+  metrics:
+    accuracy: 0.906
+  status: available
+  observed_at: '2026-11-22'
+  evidence:
+    provenance: vendor_claimed
+    verification: claimed
+    source: https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/12950ae640b48cbbe9b5bb7735bf197507d6383f/README.md
+    redistributable: true
 - id: independent/step-5-preview-humanitys-last-exam@1.0.0
   model: stepfun/step-5-preview
   benchmark: cais/humanitys-last-exam@1.0.0
@@ -50087,6 +52110,50 @@ index_results:
   domains:
     competitive_programming: 69.71000000000001
     scientific_coding: 24.11
+- model: inclusionai/ling-3.1-flash
+  reasoning_effort: unspecified
+  index: vllm-sr/agentic@1.0.0
+  status: available
+  score: 81.17999999999999
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.8118
+    normalized: 0.8118
+    benchmark: harbor/terminal-bench@2.1.0
+    metric: resolved
+    benchmark_profiles:
+    - independent-agent
+    - published-agent
+    evaluation: inclusionai/ling-3.1-flash-model-card-terminal-bench-2-1@1.0.0
+    benchmark_profile: published-agent
+  provenance:
+  - inclusionai/ling-3.1-flash-model-card-terminal-bench-2-1@1.0.0
+  domains:
+    agentic_systems: 81.17999999999999
+- model: inclusionai/ling-3.0-flash
+  reasoning_effort: enabled
+  index: vllm-sr/agentic@1.0.0
+  status: available
+  score: 56.99999999999999
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.57
+    normalized: 0.57
+    benchmark: harbor/terminal-bench@2.1.0
+    metric: resolved
+    benchmark_profiles:
+    - independent-agent
+    - published-agent
+    evaluation: inclusionai/ling-3.0-flash-model-card-terminal-bench-2-1@1.0.0
+    benchmark_profile: published-agent
+  provenance:
+  - inclusionai/ling-3.0-flash-model-card-terminal-bench-2-1@1.0.0
+  domains:
+    agentic_systems: 56.99999999999999
 - model: meituan/longcat-2.5
   reasoning_effort: enabled
   index: vllm-sr/agentic@1.0.0
@@ -56015,6 +58082,28 @@ index_results:
   - independent/qwen3-30b-a3b-2507-reasoning-terminalbench-v2-1@1.0.0
   - mmlu-pro-leaderboard/qwen3-30b-a3b-thinking-2507@1.0.0
   - qwen/qwen3-30b-thinking-2507-livecodebench-v6@1.0.0
+- model: reflection/beam-1.0
+  reasoning_effort: max
+  index: vllm-sr/agentic@1.0.0
+  status: available
+  score: 80.10000000000001
+  coverage: 1.0
+  components:
+  - weight: 1.0
+    status: available
+    value: 0.801
+    normalized: 0.801
+    benchmark: harbor/terminal-bench@2.1.0
+    metric: resolved
+    benchmark_profiles:
+    - independent-agent
+    - published-agent
+    evaluation: reflection/beam-1.0-model-card-terminal-bench-2-1@1.0.0
+    benchmark_profile: published-agent
+  provenance:
+  - reflection/beam-1.0-model-card-terminal-bench-2-1@1.0.0
+  domains:
+    agentic_systems: 80.10000000000001
 - model: stepfun/step-3.7-flash
   reasoning_effort: high
   index: vllm-sr/reasoning@1.0.0

@@ -30,6 +30,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	}
 
 	signalInput := r.prepareSignalEvaluationInput(history)
+	signalInput.conversationFacts.TurnIndex, signalInput.conversationFacts.HistoryTokens = sessionPositionFacts(ctx)
 	compressSignalEvaluationInput(&signalInput, ctx.Routing.SelectedRecipe().SignalsCompression())
 	observePromptCompression(ctx, signalInput.compression.outcome, signalInput.compression.elapsed)
 	signalInput.requestFacts.Context = selectionRequestContext(ctx)
@@ -41,7 +42,18 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		return "", 0.0, entropy.ReasoningDecision{}, "", nil
 	}
 
+	r.restoreHeldModel(ctx, signalInput.conversationFacts)
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
+	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
+		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx)
+		if err != nil {
+			return "", 0, entropy.ReasoningDecision{}, "", err
+		}
+		if passes {
+			return r.applyToolTurnHold(hold, originalModel, signalInput, history.currentUserMessage, ctx)
+		}
+	}
+	candidates = r.applicableDecisions(ctx, candidates, signalInput.conversationFacts)
 	signals, authzErr := r.evaluateSignalsForDecision(originalModel, signalInput, history.nonUserMessages, ctx, candidates)
 	if authzErr != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", authzErr
@@ -122,7 +134,16 @@ func (r *OpenAIRouter) modelSelectorForRequest(ctx *RequestContext) *selection.R
 }
 
 func (r *OpenAIRouter) newDecisionMultiFactorSelector(decisionCfg *config.MultiFactorSelectionConfig) selection.Selector {
-	selector := selection.NewMultiFactorSelector(buildMultiFactorSelectionConfig(decisionCfg))
+	selectorCfg := buildMultiFactorSelectionConfig(decisionCfg)
+	if r != nil && decisionCfg != nil && decisionCfg.RuntimeMetrics != nil {
+		selectorCfg.RuntimeMetrics = r.runtimeMetricsSource(*decisionCfg.RuntimeMetrics)
+		selectorCfg.RuntimeMetricsOnError = decisionCfg.RuntimeMetrics.OnError
+		selectorCfg.RuntimeModelIDs = decisionCfg.RuntimeMetrics.ModelIDs
+	}
+	if r != nil && r.Config != nil && decisionCfg != nil && decisionCfg.Estimates != nil {
+		selectorCfg.Estimates = r.multiFactorEstimates(*decisionCfg.Estimates)
+	}
+	selector := selection.NewMultiFactorSelector(selectorCfg)
 	if r != nil && r.Config != nil && r.Config.ModelConfig != nil {
 		selector.InitializeFromConfig(r.Config.ModelConfig)
 	}
@@ -196,11 +217,23 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ExpectedOutputTokens: expectedOutputTokens,
 		UserID:               userID,
 		SessionID:            sessionID,
-		SessionStateKey:      sessiontelemetry.RoutingSessionKey(recipeName, sessionID),
+		SessionStateKey:      sessionKey(reqCtx, recipeName, sessionID),
 		AgenticSession:       r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
 	}
+}
+
+// decisionOutputBudget is the output limit the selected backend receives:
+// the caller's max_tokens or max_completion_tokens after the decision's
+// request_params default, block or cap it, as Preview's demand counts it;
+// zero when the request carries none.
+func decisionOutputBudget(request *llmprotocol.Request, decision *config.Decision) int {
+	view, err := selection.EffectiveCandidateRequest(request, decision)
+	if err != nil || view == nil || view.Sampling.MaxOutputTokens == nil || *view.Sampling.MaxOutputTokens <= 0 {
+		return 0
+	}
+	return int(*view.Sampling.MaxOutputTokens)
 }
 
 func selectionTokenBudget(reqCtx *RequestContext) (int, int) {
@@ -225,7 +258,7 @@ func (r *OpenAIRouter) buildAgenticSessionContext(
 		return nil
 	}
 	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID,
-		sessiontelemetry.RoutingSessionKey(reqCtx.Routing.RecipeName(), sessionID))
+		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), sessionID))
 }
 
 func (r *OpenAIRouter) buildAgenticSessionContextForKey(

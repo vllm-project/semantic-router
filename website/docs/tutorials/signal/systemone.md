@@ -241,8 +241,15 @@ recipes:
 ```
 
 - `history`: the earlier user turns.
+- `history_turns` (0 to 32): only the last N earlier user instructions, not
+  all of them. Text a client sends beside tool results, such as a harness
+  reminder, continues a tool loop and is not an instruction. It reads the
+  history without `history`.
 - `previous_turns` (0 to 32): the last turns of the conversation, user and
   assistant, as a transcript.
+- `render`: how a state that reads more than the current turn goes to the
+  model, `parts` (default) or `text`; see
+  [Send the conversation as one text](#send-the-conversation-as-one-text).
 - `tool_results`: the request's tool results.
 - `request: false`: leave the current user turn out, so a request-stage rule
   reads only the earlier user turns or the tool results it names, as its
@@ -255,8 +262,10 @@ recipes:
   the configuration is refused with `input_modality_unsupported`. No
   deployment reads audio yet, so `input.audio` is always refused.
   Images are read as inline PNG, JPEG or WebP data URLs. Any other image,
-  such as a remote URL or a GIF, is left out: a `coverage: full` rule
-  resolves it as `on_unscanned` says (see
+  such as a remote URL or a GIF, is left out, and so is an image older than
+  the newest ones a deployment reads when its card limits the images of a
+  request (`limits.max_images`): a `coverage: full` rule resolves a left-out
+  image as `on_unscanned` says (see
   [Read the whole input](#read-the-whole-input)), and any other rule reads
   the images it can. The Router never fetches the image, and the backend
   gets the request as sent.
@@ -265,6 +274,63 @@ recipes:
 
 Rules that read the same parts of the request share a call; when rules read
 different parts, the call is a batch with an entry per text they read.
+
+### Send the conversation as one text
+
+A rule that reads more than the current turn sends the model an object state,
+with a part per input. Some deployments take only text states, such as a
+`systemone` deployment whose gateway accepts `vllm-sr/5.0` text states only.
+`input.render: text` sends the same reading as one plain text, a labelled
+section per turn in conversation order:
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      systemone:
+        - name: role
+          question:
+            type: choice
+            instructions: What does the instruction ask for?
+            choices: [{key: plan}, {key: implement}, {key: quick}]
+          input:
+            history_turns: 1
+            render: text
+```
+
+On an agent session's second instruction the model reads:
+
+```text
+Previous instruction:
+Plan the cache migration.
+
+Previous answer:
+Plan: move the reads, then the writes.
+
+Current instruction:
+Now write the tests.
+```
+
+- An earlier instruction is a `Previous instruction:` section. An assistant
+  turn the rule reads is a `Previous answer:` section: through
+  `previous_turns`, or the answer the current instruction replies to, which a
+  rule that reads earlier instructions (`history_turns`, `history`) and a
+  `user_feedbacks` rule read.
+- An answer goes as its first and last bytes, 2 KB at most, enough to read
+  the current instruction against.
+- A text state never carries tool results: the configuration refuses
+  `render: text` with `input.tool_results`, at the response stage, and on a
+  `span` question, whose spans are places in the text it reads.
+- A state of the current turn alone, such as a session's first instruction, is
+  that turn's text, without a label, as without `render`.
+- `max_state_bytes` caps each section, and a long state is bounded section by
+  section, so a long earlier turn never pushes the current instruction out.
+
+[`user_feedbacks`](application/user-feedback) and
+[`turn_relation`](application/turn-relation) rules take `input.history_turns`,
+`input.render` and `input.max_state_bytes` too. Rules of one deployment that
+read the same input, a `systemone` rule's and theirs alike, read the same
+text: the stage asks all their questions about one state, in one call.
 
 ### Read the whole input
 
@@ -276,8 +342,9 @@ or the input exceeds the model's length), `on_unscanned` decides what the
 rule reports: `match`, `no_match`, or `unknown` (default), which leaves the
 decision's failure policy to decide. A tool result the Router cannot read as
 text, such as an image or an unsupported block, is unread input of a rule that
-reads `input.tool_results`, and an image no decision model decodes is unread
-input of a rule that reads `input.image`. `on_unscanned` decides both the same
+reads `input.tool_results`, and an image no decision model decodes, or one
+older than the newest its deployment reads, is unread input of a rule that
+reads `input.image`. `on_unscanned` decides both the same
 way:
 
 ```yaml

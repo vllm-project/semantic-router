@@ -17,15 +17,16 @@ unchanged.
 - Sufficient disk space and compilation time. New SDKs default to two Go/Cargo
   workers; `--jobs N` changes this according to the machine's available memory.
 
-The Debian RISC-V manifest is pinned by digest. Go 1.25.14 and Rust 1.90.0 release
+The Debian RISC-V manifest is pinned by digest. Go 1.25.14 and Rust 1.94.1 release
 archives are pinned by URL and SHA256 in `toolchains.json`. GLIDE source and its
 Rust dependency lock are documented in [valkey-glide](valkey-glide/README.md).
 Debian package repositories remain live; this is a reproducible procedure,
 not a promise of byte-identical images on every date or support for every board.
 
 The SDK uses BusyBox tar to avoid GNU tar's `fchmodat2` dependency with older
-container seccomp profiles. Extraction permissions are checked without relaxing
-the host's sandbox. See the [Docker seccomp update](https://github.com/moby/moby/pull/47341).
+container seccomp profiles. It decompresses Rust archives with XZ Utils before
+extracting them with BusyBox tar. Extraction permissions are checked without
+relaxing the host's sandbox. See the [Docker seccomp update](https://github.com/moby/moby/pull/47341).
 
 ## Build
 

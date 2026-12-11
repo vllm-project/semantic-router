@@ -86,8 +86,10 @@ import {
 } from './InsightsDisplay'
 import { spendSummary, unpricedHint, unpricedNote } from './homeSupport'
 import { recordEvents } from './insightsAgentEvents'
-import { AgentEventChips } from './InsightsAgentEvents'
+import { AgentEventChips } from './InsightsAgentEvents.tsx'
 import {
+  aggregateCostBasisHint,
+  buildCostCoverageLines,
   describeEstimateMethod,
   describeMissingAggregateCost,
   describeRecordSaving,
@@ -95,7 +97,7 @@ import {
   savingsReference,
   type SavingsReference,
 } from './insightsCostAccounting'
-import { HarnessLogo, ToolChips } from './InsightsHarness'
+import { HarnessLogo, ToolChips } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo } from './insightsHarness'
 import { readPage, readPageSize, writePage } from './insightsListData'
 import { ModelChip, modelText, useModelLabels } from './insightsModelLabelSupport'
@@ -126,6 +128,8 @@ import { useSessionRun } from './insightsRunsData'
 import { getRunPath, oneLine, runHeadline } from './insightsRunSupport'
 import { SessionChoice } from './InsightsSessionChoice'
 import { useSessionScope } from './insightsSessionScope'
+import { useAuthUser } from '../contexts/AuthContext'
+import { isViewOnly } from '../utils/accessControl'
 
 const InsightsCharts = lazy(() => import('../components/InsightsCharts'))
 const InsightsSessionsView = lazy(() => import('./InsightsSessionsView'))
@@ -174,9 +178,8 @@ function spendOf(aggregate: InsightsAggregateResponse, reference: SavingsReferen
   const lead = spendSummary(aggregate)
   const compared = lead.saved !== undefined
   const unpriced = unpricedHint(lead)
-  const missing = aggregate.summary.coverage
-    ? describeMissingAggregateCost(aggregate.summary.coverage)
-    : undefined
+  const coverage = aggregate.summary.coverage
+  const missing = coverage ? describeMissingAggregateCost(coverage) : undefined
   const share =
     compared && (lead.baseline ?? 0) > 0
       ? `${formatInsightsShare(Math.abs(lead.saved ?? 0), lead.baseline ?? 0)} ${(lead.saved ?? 0) >= 0 ? 'less' : 'more'}`
@@ -190,11 +193,14 @@ function spendOf(aggregate: InsightsAggregateResponse, reference: SavingsReferen
       : 'Cost only, not a quality comparison',
     savedWhy: compared ? undefined : (missing ?? NO_COMPARISON),
     routerCalls:
-      aggregate.summary.coverage?.router_calls || lead.routerCalls
+      coverage?.router_calls || lead.routerCalls
         ? `Router’s own calls: ${formatInsightsCost(lead.routerCalls, lead.currency, { total: true })}`
         : undefined,
     unpriced,
     unpricedWhy: unpriced ? unpricedNote(lead) : undefined,
+    covers: coverage
+      ? buildCostCoverageLines(coverage, aggregate.summary.cost_record_count).join(' ')
+      : undefined,
   }
 }
 
@@ -309,12 +315,14 @@ export function RequestsSummary({
         <SummaryTile
           label="Estimated spend"
           icon={<CircleDollarSign className="text-chart-6" />}
+          info={money.covers}
+          infoLabel="What the spend covers"
           value={money.spendWhy ? <Unavailable why={money.spendWhy} /> : money.spend}
           hint={
             money.unpriced && money.unpricedWhy ? (
               <HintWithInfo text={money.unpriced} info={money.unpricedWhy} />
             ) : (
-              'Recorded tokens × configured rates'
+              aggregateCostBasisHint(aggregate.summary.coverage)
             )
           }
         />
@@ -614,6 +622,7 @@ function windowNote(data: {
 
 export default function InsightsRequestsView() {
   const navigate = useNavigate()
+  const viewOnly = isViewOnly(useAuthUser())
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => readRequestFilters(params), [params])
   const page = readPage(params)
@@ -1145,7 +1154,9 @@ export default function InsightsRequestsView() {
                 </>
               )}
               empty={
-                onboarding ? (
+                onboarding && viewOnly ? (
+                  <EmptyState compact icon={ListTree} tone="blue" title="No requests yet" />
+                ) : onboarding ? (
                   <EmptyState
                     compact
                     icon={ListTree}

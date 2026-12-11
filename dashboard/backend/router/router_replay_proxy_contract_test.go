@@ -64,7 +64,7 @@ func TestDashboardReplayPathUsesAuthenticatedManagementProxyNotEnvoy(t *testing.
 		},
 		{
 			name:       "write user receives full detail",
-			context:    auth.AuthContext{Role: auth.RoleWrite, Perms: map[string]bool{auth.PermReplayRead: true, auth.PermConfigWrite: true}},
+			context:    auth.AuthContext{Role: auth.RoleWrite, Perms: map[string]bool{auth.PermReplayRead: true, auth.PermConfigWrite: true, auth.PermRequestContentRead: true}},
 			wantPrompt: "private prompt",
 		},
 	}

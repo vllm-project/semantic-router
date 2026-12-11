@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -171,7 +172,7 @@ func TestSystemOneDeploymentsTakeOnlyTheirOwnFields(t *testing.T) {
 			"timeout_ms must be within",
 		},
 		"systemone fields on a model_runtime deployment": {
-			"    system:\n", "      local-d3: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, timeout_ms: 100}\n    system:\n",
+			"    system:\n", "      local-d3: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, max_retries: 1}\n    system:\n",
 			"apply to an attached endpoint, not to a worker the Router starts",
 		},
 		"the default embedding deployment": {
@@ -187,6 +188,33 @@ func TestSystemOneDeploymentsTakeOnlyTheirOwnFields(t *testing.T) {
 			_, err := ParseYAMLBytes([]byte(raw))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// A worker the Router starts takes timeout_ms for its failover attempts and
+// still refuses the rest of the connection block.
+func TestModelRuntimeWorkerTakesOnlyAnAttemptTimeout(t *testing.T) {
+	worker := func(fields string) string {
+		return strings.Replace(systemOneDecisionYAML, "    system:\n", "      local-d3: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, fallbacks: [hosted-d3], "+fields+"}\n    system:\n", 1)
+	}
+	cfg := mustParseDecisionModel(t, worker("timeout_ms: 5000"))
+	if got := cfg.ModelDeployments["local-d3"].CallTimeout(); got != 5*time.Second {
+		t.Fatalf("attempt timeout = %v, want 5s", got)
+	}
+	for fields, want := range map[string]string{
+		"auth: {api_key_env: LOCAL_TEST_KEY}": "apply to an attached endpoint, not to a worker the Router starts",
+		"headers: {X-Team: search}":           "apply to an attached endpoint, not to a worker the Router starts",
+		"max_retries: 1":                      "apply to an attached endpoint, not to a worker the Router starts",
+		"tls: {ca_file: /etc/ssl/ca.pem}":     "apply to an attached endpoint, not to a worker the Router starts",
+		"limits: {max_request_bytes: 1024}":   "apply to an attached endpoint, not to a worker the Router starts",
+		"timeout_ms: -1":                      "timeout_ms must be within [1, 300000] when set",
+		"timeout_ms: 300001":                  "timeout_ms must be within [1, 300000] when set",
+	} {
+		t.Run(fields, func(t *testing.T) {
+			if _, err := ParseYAMLBytes([]byte(worker(fields))); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("error = %v, want %q", err, want)
 			}
 		})
 	}

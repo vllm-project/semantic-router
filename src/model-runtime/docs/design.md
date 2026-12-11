@@ -709,6 +709,14 @@ Before any model code runs, the family verifies the package:
   snapshot, loaded parameter counts are checked after loading, and
   `trust_remote_code` is never used: bundled Python (`modeling_*.py`,
   `decision1_*.py`, `vela2_inference.py`) is hashed but never imported.
+- **Verified digests** (`--digest-cache DIR`, default `$VLLM_SRUN_DIGEST_CACHE`,
+  off when unset): `artifacts.sha256_file`, which every family hashes through,
+  reuses a file's recorded SHA-256 while its resolved path, device, inode,
+  size, `mtime_ns` and `ctime_ns` are unchanged. A file changed while it was
+  hashed, or less than 2 s before, is not recorded. Only the digest is reused;
+  every check of it runs as before. A cache directory that can't be created,
+  or a directory or record another user can write, is not used: the runtime
+  warns and hashes the files.
 
 ### 7.3 First-party models
 
@@ -1114,6 +1122,32 @@ the spans whose probability reaches its own, each whole (words decoded at the
 higher threshold would split an entity at its weaker words); a lower
 `threshold` decodes at itself. The picos read thresholds the same way.
 
+vela3-fast-vision (`vela3v_config.json` format `vela3v-encoder/1`) holds one
+UltraVBERT network per task; the family reads the decision task alone and
+answers Choice and Noul questions over a state and up to three images
+(`vision_model.py`). `vision_package.py` verifies that task's backbone and
+rank-0 head by their safetensors headers against the layout `config.json`
+implies, with the processor and tokenizer files; the package's other networks
+and its Python are never read. `vision_images.py` reproduces the package's
+Idefics3 processor at the decision edge with PyTorch's Lanczos resize, as
+torchvision runs it, so verification refuses the package on PyTorch older than
+2.12; `vision_render.py` builds each question's sequence without truncation.
+Both match the package's own preprocessing bit for bit
+([record](records/vela3v-preprocessing.md)).
+The engine runs the backbone as the native `ultrabert` text stack over
+`text_model.` and a vision tower, `ultravbert_vision`: the SigLIP trunk read at
+its post LayerNorm, then the pixel shuffle, a bias-free projection and the
+connector RMSNorm. The tower loads the SigLIP pooling head, as the release
+does, and never runs it, so the loaded count is the pinned 254,681,857 with the
+decision head. Each question is one unpadded row, as the release runs it: the
+tower's features, computed once per request, replace the `<image>`
+placeholders before the first layer, and the head (`Linear`, exact `GELU`,
+`LayerNorm`, `Linear`) reads each option's mean final hidden state, in FP32 on
+every device. A request with more images than the task's `max_images`, the
+state's assets included, fails with `image_count` before any image is decoded.
+On a CPU the answers equal a stock-Transformers reference bit for bit
+([record](records/vela3v-parity.md)).
+
 ### 8.8 Vela 3.0 d3 sizes (`vela3_d3`)
 
 vela3-lite, -mini, -flash and -turbo (`vela3_config.json` format `vela3/3`)
@@ -1260,11 +1294,13 @@ keeping the batches their arrival formed; a started batch, a job split over
 forwards once one of them ran, and reference forwards keep their plan. Each job
 is answered as soon as its own batches have run. The order of
 forwards never changes a batch's contents, so answers are unchanged. Deadlines
-travel with jobs; a job whose deadline passes before its next batch runs is
-answered `deadline_exceeded` and its remaining batches are skipped. A client
-that disconnects before its answer cancels its jobs the same way: they leave
-the queue at once and stop counting against admission, and the request is
-counted with status 499 in the metrics. Admission
+travel with jobs; a job whose deadline passes before its next batch runs, or
+during its last one, is answered `deadline_exceeded` and its remaining batches
+are skipped. A client that disconnects before its answer cancels its jobs the
+same way: they leave the queue at once and stop counting against admission,
+and the request is counted with status 499 in the metrics. A forward stops at
+its next layer (`EngineModel.stop_points`) once every job in it is cancelled or
+past its deadline, so the next request does not wait for it. Admission
 bounds, per model, the jobs not yet answered (queued, planned or running) and
 their tokens, and answers 429 at once, for a whole group or none of it. On
 CPU, workers of different models share the process's intra-op thread pool
@@ -1359,7 +1395,8 @@ on a device cannot be interrupted, so on SIGTERM the server waits
 `--shutdown-grace-seconds` (8 s) for the requests and forwards in flight, then
 exits with status 4, logging each forward it abandoned. A model that fails
 to load releases its worker and device memory. A package or golden-answer
-failure is final; any other load failure (no device with enough free memory,
+failure, or a `--max-model-len` above the package's limit, is final; any
+other load failure (no device with enough free memory,
 a download, a busy device) is retried `--load-attempts` times in all (5),
 after `--load-retry-seconds` (5 s) doubling up to 300 s, while the model
 reports `loading` with the reason. An attempt, like the first load, reads the
@@ -1706,6 +1743,9 @@ layout and refuse every path below with a pointer to `config migrate`.
   loaded by ONNX Runtime without custom operators.
 - Every loaded byte is verified against the manifest or the built-in file
   digests before load; built-in models are pinned by revision and identity.
+  With `--digest-cache` (section 7.2), whoever can write both a package and the
+  cache could change a file unnoticed, so the runtime creates the cache 0700
+  and doesn't use a directory or record that another user can write.
 - Managed runtimes listen only on a UDS inside a 0700 directory; engine mode
   binds `127.0.0.1` unless `--host` says otherwise.
 - Tokens come from the environment or token files, never argv, logs or

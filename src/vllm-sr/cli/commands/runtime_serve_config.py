@@ -43,6 +43,10 @@ from cli.commands.runtime_support import (
 from cli.commands.validate import ask_router, router_refusal
 from cli.container_images import pulled_this_run
 from cli.container_listener_tls import _listener_tls_mounts
+from cli.container_management_listener import (
+    reject_listener_on_management_port,
+    resolve_managed_management_listener,
+)
 from cli.container_services import container_status_strict
 from cli.decision_model import (
     decision_model_deployment,
@@ -89,11 +93,20 @@ def _prepare_runtime_config_replacement(
         candidate.write_bytes(effective_data)
         prepared = parse_user_config(str(candidate), log_summary=False)
         errors = validate_user_config(prepared, log_summary=False)
+        listeners = prepared.model_dump(include={"listeners"})["listeners"]
         if not errors and gateway == GATEWAY_STANDALONE:
-            tls_listeners = prepared.model_dump(include={"listeners"})["listeners"]
+            tls_listeners = listeners
             # The temporary candidate and active config can both live outside
             # the source directory against which Docker resolves TLS files.
             _listener_tls_mounts(tls_listeners, config_dir)
+        if not errors:
+            # Creating the new containers would refuse this, but only after
+            # the stop below has taken the running Router down.
+            reject_listener_on_management_port(
+                resolve_managed_management_listener(prepared, stack_layout)["port"],
+                listeners,
+                stack_layout,
+            )
         if not errors and not is_setup_mode_config(candidate):
             errors = _router_refusal(candidate, models_dir, served_image)
         if errors:

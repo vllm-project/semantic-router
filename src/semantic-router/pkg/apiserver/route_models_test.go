@@ -3,12 +3,18 @@
 package apiserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 )
 
@@ -72,6 +78,112 @@ func TestOpenAIModelsEndpoint(t *testing.T) {
 			}
 
 			assertOpenAIModelList(t, resp, tt.expectedModels, tt.expectedModelResultLength)
+		})
+	}
+}
+
+func TestRouterAPIModelDiscoveryUsesTheServingClientPolicy(t *testing.T) {
+	t.Setenv("MODELS_CLIENT_KEY", "old-key")
+	t.Setenv("MODELS_CLIENT_KEY_NEXT", "new-key")
+	snapshot := func(env string, protectedOnly bool) *configsnapshot.Snapshot {
+		t.Helper()
+		cfg := openAIModelsEntrypointTestConfig()
+		cfg.Entrypoints[0].ClientAuth = &config.EntrypointClientAuth{
+			Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{env},
+		}
+		if protectedOnly {
+			cfg.EntrypointsOnly = true
+			cfg.Entrypoints = cfg.Entrypoints[:1]
+		}
+		installed, err := configsnapshot.NewManager(configsnapshot.Options{}).Install(context.Background(), configsnapshot.Update{Config: cfg})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = installed.Release(context.Background()) })
+		return installed
+	}
+	initial := snapshot("MODELS_CLIENT_KEY", false)
+	rotated := snapshot("MODELS_CLIENT_KEY_NEXT", false)
+	registry := routerruntime.NewRegistry(nil)
+	server := &ClassificationAPIServer{config: initial.Config(), runtimeRegistry: registry}
+	list := func(key string, want ...string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		if key != "" {
+			request.Header.Set("Authorization", "Bearer "+key)
+		}
+		server.handleOpenAIModels(response, request)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+		var payload OpenAIModelList
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &payload))
+		require.NotNil(t, payload.Data, "the listing must be a JSON array")
+		assertOpenAIModelList(t, payload, want, len(want))
+	}
+	const public, protected = "vllm-sr/default-alias", "vllm-sr/privacy"
+	list("old-key", public) // No activated policy yet.
+	active := initial.ClientAuth()
+	publish := func(current *configsnapshot.Snapshot) {
+		registry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{
+			Config: current.Config(), ConfigSnapshot: current,
+			ActiveClientAuth: func() *clientauth.Policy { return active },
+		})
+	}
+	publish(initial)
+	list("", public)
+	list("old-key", public, protected)
+	list("wrong-key", public)
+	active = rotated.ClientAuth()
+	list("old-key", public) // The serving owner has rotated the key before publication.
+	publish(rotated)
+	list("old-key", public)
+	list("new-key", public, protected)
+
+	protectedOnly := snapshot("MODELS_CLIENT_KEY_NEXT", true)
+	active = protectedOnly.ClientAuth()
+	publish(protectedOnly)
+	list("")
+	list("wrong-key")
+	list("new-key", protected)
+}
+
+func TestRouterAPIModelDiscoveryRequiresManagementPermission(t *testing.T) {
+	t.Setenv("MODELS_MANAGEMENT_TOKEN", "operator-token")
+	t.Setenv("MODELS_DOCS_TOKEN", "docs-token")
+	roles := config.DefaultManagementAPIRoles()
+	roles["docs-reader"] = []string{string(PermDocsRead)}
+	server := testManagementAPIServer(t, config.ManagementAPIConfig{Auth: config.ManagementAPIAuthConfig{
+		Mode:  config.ManagementAuthModeBearer,
+		Roles: roles,
+		Tokens: []config.ManagementAPITokenRef{
+			{Env: "MODELS_MANAGEMENT_TOKEN", Role: "viewer"},
+			{Env: "MODELS_DOCS_TOKEN", Role: "docs-reader"},
+		},
+	}})
+	mux := server.setupRoutes()
+
+	for _, tc := range []struct {
+		name      string
+		token     string
+		status    int
+		errorCode string
+	}{
+		{name: "anonymous", status: http.StatusUnauthorized, errorCode: "UNAUTHORIZED"},
+		{name: "missing config.read", token: "docs-token", status: http.StatusForbidden, errorCode: "FORBIDDEN"},
+		{name: "viewer", token: "operator-token", status: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+			if tc.token != "" {
+				request.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			require.Equal(t, tc.status, response.Code, response.Body.String())
+			if tc.errorCode != "" {
+				assertManagementErrorCode(t, response, tc.errorCode)
+				return
+			}
+			require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
 		})
 	}
 }

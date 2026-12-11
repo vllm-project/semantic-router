@@ -317,3 +317,21 @@ func TestResponsesCompletedItemChoosesLowestBlobIndex(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(bytes.Join(frames, nil)), `"encrypted_content":"first"`)
 }
+
+// A reasoning item with no summary and no ciphertext, as a provider returns
+// when neither was requested, is left out instead of failing the reply.
+func TestResponsesBareReasoningBufferedReply(t *testing.T) {
+	engine := NewBuiltinEngine()
+	body := []byte(`{"id":"resp_1","object":"response","created_at":0,"model":"m","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[]},{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"hello","annotations":[]}]}],"error":null,"incomplete_details":null}`)
+	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
+		t.Run(string(target), func(t *testing.T) {
+			result, err := engine.TranslateResponse(llmprotocol.OpenAIResponsesV1, target, body, func(*llmprotocol.Response) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(result.Body), "hello") || strings.Contains(string(result.Body), "rs_1") {
+				t.Fatalf("reply text missing or the empty reasoning item kept: %s", result.Body)
+			}
+		})
+	}
+}

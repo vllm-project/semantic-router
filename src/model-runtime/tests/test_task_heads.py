@@ -530,6 +530,13 @@ def test_verification_is_local_unless_a_pin_matches(monkeypatch, packages, tmp_p
         root=packages["token"], repo_id=pinned.repo_id, revision=pinned.revision
     )
     assert family.verify(ref).details["verification"] == "builtin"
+    bare = without_special_tokens_map(packages["token"], tmp_path / "bare")
+    with pytest.raises(
+        PackageError, match=r"pinned digests: \['special_tokens_map\.json'\]"
+    ):
+        family.verify(
+            PackageRef(root=bare, repo_id=pinned.repo_id, revision=pinned.revision)
+        )
     tampered = dict(pinned.files, **{"config.json": "0" * 64})
     monkeypatch.setattr(
         builtin,
@@ -538,6 +545,44 @@ def test_verification_is_local_unless_a_pin_matches(monkeypatch, packages, tmp_p
     )
     with pytest.raises(PackageError, match=r"config\.json"):
         family.verify(ref)
+
+
+def without_special_tokens_map(package, root):
+    """A copy of ``package`` as Transformers 5 saves one: no ``special_tokens_map.json``."""
+    import shutil
+
+    shutil.copytree(package, root)
+    (root / "special_tokens_map.json").unlink()
+    return root
+
+
+def test_a_classifier_saved_without_special_tokens_map_serves(packages, tmp_path):
+    bare = without_special_tokens_map(packages["sequence"], tmp_path / "bare")
+    family = TaskHeadsFamily()
+    shipped = family.verify(PackageRef(root=packages["sequence"]))
+    verified = family.verify(PackageRef(root=bare))
+    assert set(shipped.details["files"]) - set(verified.details["files"]) == {
+        "special_tokens_map.json"
+    }
+    assert verified.model_sha256 != shipped.model_sha256
+    models = tuple(
+        ModelConfig(model=str(path), name=name, device="cpu")
+        for name, path in (("shipped", packages["sequence"]), ("bare", bare))
+    )
+    runtime = Runtime(ServeConfig(models=models, result_cache_entries=0))
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        answer, expected = (
+            classify(client, name, [TEXT])["results"][0] for name in ("bare", "shipped")
+        )
+        assert answer["label"] == expected["label"]
+        torch.testing.assert_close(
+            torch.tensor(answer["probabilities"]),
+            torch.tensor(expected["probabilities"]),
+        )
+    finally:
+        runtime.stop()
 
 
 def test_unservable_checkpoints_are_refused(packages, tmp_path):

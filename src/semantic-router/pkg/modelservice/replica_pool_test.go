@@ -250,9 +250,13 @@ func TestReplicaPoolDrainsAcceptedExchangeAcrossLeaseClose(t *testing.T) {
 	}
 	manager.mu.Lock()
 	remaining := len(manager.groups)
+	clients := len(manager.attachedClients)
 	manager.mu.Unlock()
 	if remaining != 1 {
 		t.Fatalf("accepted worker stopped during reload: %d", remaining)
+	}
+	if clients != 1 {
+		t.Fatalf("accepted worker release removed its attached client: %d", clients)
 	}
 	close(finish)
 	if err := <-completed; err != nil {
@@ -260,9 +264,13 @@ func TestReplicaPoolDrainsAcceptedExchangeAcrossLeaseClose(t *testing.T) {
 	}
 	manager.mu.Lock()
 	remaining = len(manager.groups)
+	clients = len(manager.attachedClients)
 	manager.mu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("drained worker leaked: %d", remaining)
+	}
+	if clients != 0 {
+		t.Fatalf("drained worker left its attached client: %d", clients)
 	}
 }
 

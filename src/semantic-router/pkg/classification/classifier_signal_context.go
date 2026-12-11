@@ -131,6 +131,8 @@ func (c *Classifier) evaluateBaseSignals(input SignalEvaluationInput, signalScop
 	case input.ForceEvaluateAll:
 		usedSignals = c.getAllSignalTypes()
 		logging.Debugf("[Signal Computation] Force evaluate all signals mode enabled")
+	case input.rules != nil:
+		usedSignals = input.rules
 	case signalScopeSet:
 		usedSignals = c.getUsedSignalsForDecisions(signalScope)
 	default:
@@ -182,6 +184,11 @@ func (c *Classifier) evaluateBaseSignals(input SignalEvaluationInput, signalScop
 	asks := func(signalType string) []string { return c.signalQuestionDeployments(signalType, usedSignals) }
 	runSignalDispatchers(stage, dispatchers, usedSignals, ready, bundle, asks, &wg)
 
+	// Image evidence is CPU-only and independent of the model bundle. Start
+	// other signals first, and finish collecting evidence before projections.
+	if input.rules == nil {
+		c.recordImageFeatureEvidence(stage, input.RequestFacts.CurrentUserImages, results, &mu)
+	}
 	wg.Wait()
 	request := textForSignal(systemOneQuestionText)
 	for _, evidence := range results.PIIEvidence {

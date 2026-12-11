@@ -82,11 +82,13 @@ type systemOneDeployment struct {
 	// codec and deviations speak the deployment's schema; a schema without
 	// batches splits a stage's states into calls of their own, at most
 	// maxConcurrency in flight. lister reads the listing when it is not
-	// under the endpoint.
+	// under the endpoint. batchDisabled is set when a batch path answers
+	// 404 / not_found, so later asks degrade to one request per state.
 	codec          systemonecodec.SchemaCodec
 	deviations     []systemonecodec.Deviation
 	maxConcurrency int
 	lister         *connector.Client
+	batchDisabled  atomic.Bool
 }
 
 // native reports whether the deployment speaks vllm-sr/4.0, whose calls carry
@@ -272,7 +274,12 @@ func (r *RemoteSystemOne) Close() error {
 	}
 	r.cancel()
 	for _, d := range r.deployments {
-		_ = d.client.Close()
+		if d.client != nil {
+			_ = d.client.Close()
+		}
+		if d.lister != nil {
+			_ = d.lister.Close()
+		}
 	}
 	return nil
 }
@@ -376,7 +383,7 @@ func (d *systemOneDeployment) sendBatch(ctx context.Context, task *bundleTask) {
 func (d *systemOneDeployment) post(ctx context.Context, body api.DecisionRequest) (int, []byte, error) {
 	started := time.Now()
 	status, data, err := d.exchangeDecisions(ctx, body)
-	reportRemoteCall(ctx, d.name, d.model, data)
+	reportRemoteCall(ctx, d.name, d.model, status, data)
 	outcome := err
 	if outcome == nil {
 		outcome = systemOneStatusError(status)

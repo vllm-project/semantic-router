@@ -70,8 +70,13 @@ func Parse(configPath string) (*RouterConfig, error) {
 		"resolved":   resolved,
 		"size_bytes": len(data),
 	})
+	return ParseFileBytes(data, resolved)
+}
 
-	baseDir, err := configBaseDir(filepath.Dir(resolved))
+// ParseFileBytes parses an already read configuration using the resolved file
+// path to locate relative configuration assets.
+func ParseFileBytes(data []byte, resolvedPath string) (*RouterConfig, error) {
+	baseDir, err := configBaseDir(filepath.Dir(resolvedPath))
 	if err != nil {
 		return nil, err
 	}
@@ -200,14 +205,21 @@ func parseYAMLBytesWithOptions(
 	env *envExpander,
 ) (*RouterConfig, error) {
 	var expand func(map[string]interface{})
+	var deferredTypes map[int]bool
 	if env != nil {
-		expand = env.expandMap
+		expand = func(raw map[string]interface{}) {
+			if env.keepUnset {
+				deferredTypes = env.deferredRateLimitTypes(raw)
+			}
+			env.expandMap(raw)
+		}
 	}
 	cfg, err := decodeYAMLBytes(data, expand)
 	if err != nil {
 		return nil, err
 	}
 	cfg.ConfigBaseDir = baseDir
+	cfg.deferredRateLimitTypes = deferredTypes
 	if err := finalizeParsedConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -302,6 +314,7 @@ func validateAndNormalizeRawConfig(raw map[string]interface{}) error {
 		rejectDeprecatedUserConfigFields,
 		checkRawClientAuth,
 		checkRawGuardVerdictEnvNames,
+		checkRawSharedRedisEnvNames,
 		rejectRemovedTaxonomyLegacyFields,
 		rejectRemovedDecisionToolFields,
 		rejectRemovedRouterLearningFields,
@@ -535,7 +548,7 @@ func rejectUnsupportedGlobalRouterLearningFields(raw map[string]interface{}) err
 	if err := rejectUnsupportedProtectionLearningFields(
 		"global.router.learning.protection",
 		nestedStringMap(learning["protection"]),
-		[]string{"enabled", "scope", "identity", "tuning", "release"},
+		[]string{"enabled", "scope", "identity", "tuning", "release", "hold_decision_on_tool_turns"},
 	); err != nil {
 		return err
 	}
@@ -589,7 +602,7 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 	}
 	if identity, ok := raw["identity"]; ok {
 		identityMap := nestedStringMap(identity)
-		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers"}); err != nil {
+		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers", "body"}); err != nil {
 			return err
 		}
 		if err := rejectUnknownMapFields(
