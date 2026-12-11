@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
     from ..accel.kernels import KernelSet
     from ..quantization import QuantizedWeights
+    from ..split import Split
 
 # The API surfaces a model may serve (``/v1/<surface>``).
 SURFACES = ("decisions", "classify", "embeddings", "rerank")
@@ -416,6 +417,7 @@ class EngineOptions:
     reduced_precision: bool = False
     threads: int | None = None
     cpu_neighbors: frozenset[str] = frozenset()
+    split: Split | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 

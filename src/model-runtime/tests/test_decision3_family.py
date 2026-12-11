@@ -11,6 +11,7 @@ import pytest
 import torch
 from vllm_srun import media
 from vllm_srun.accel import cpu
+from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.errors import PackageError
 from vllm_srun.families.decision3 import images as img
 from vllm_srun.families.decision3 import package as pkg
@@ -23,9 +24,10 @@ from vllm_srun.families.decision3.family import (
 )
 from vllm_srun.families.decision3.state_once import StateOnceModel
 from vllm_srun.families.image_decode import MAX_IMAGE_BYTES
-from vllm_srun.plugins.base import PackageRef
+from vllm_srun.plugins.base import EngineOptions, PackageRef
 from vllm_srun.registry.tables.common import REGISTRY_DIR
 from vllm_srun.registry.tables.decision3 import DECISION3_MODELS
+from vllm_srun.split import Split
 from vllm_srun.testing.decision3 import write_fixture
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -70,6 +72,28 @@ QUESTIONS = {
 
 def call(runtime, body):
     return asyncio.run(runtime.call("decisions", body))
+
+
+def load_split(package: Path, accelerator, split: Split | None) -> Decision3Model:
+    """The package loaded straight on the native engine, on ``accelerator``'s first device and ``split``."""
+    family = Decision3Family()
+    verified = family.verify(PackageRef(package))
+    spec = family.describe(verified)
+    engine_model = NativeEngine().load(
+        spec, accelerator, accelerator.devices()[0], EngineOptions(split=split)
+    )
+    return family.load(verified, spec, engine_model)
+
+
+def media_answers(model: Decision3Model, png_url, mp4_url) -> list:
+    """Each image and video question alone, then all of them in one merged forward."""
+    items = model.plan_images(
+        "What is shown?",
+        QUESTIONS,
+        [png_url(80, 60, 21), png_url(64, 96, 22)],
+        [mp4_url(96, 64, frames=12, fps=8.0, seed=1)],
+    ).items
+    return [model.run(items), model.run_approximate(items)]
 
 
 def test_the_card_lists_images_and_their_limits(d3_runtime):
@@ -922,3 +946,22 @@ def test_coalesced_forwards_follow_the_measured_cost_per_token_of_their_lane(
         assert model._token_seconds["media"] < 1.0
     finally:
         model._token_seconds = saved
+
+
+def test_a_split_runs_the_vision_tower_on_its_own_device(d3_package, png_url, mp4_url):
+    if vid.available() is not None:
+        pytest.skip(vid.available())
+    accelerator = cpu.CPUAccelerator()
+    split = Split((torch.device("cpu"), torch.device("cpu", 0)), (0, 0, 0, 0), towers=1)
+    whole = load_split(d3_package, accelerator, None)
+    apart = load_split(d3_package, accelerator, split)
+    assert apart.engine_model.tower_device == torch.device("cpu", 0)
+    assert media_answers(apart, png_url, mp4_url) == media_answers(
+        whole, png_url, mp4_url
+    )
+
+
+def test_a_split_of_the_decoder_layers_waits_for_their_stages(d3_package):
+    split = Split((torch.device("cpu"), torch.device("cpu", 0)), (0, 0, 1, 1))
+    with pytest.raises(ValueError, match="decoder layers on 2 devices"):
+        load_split(d3_package, cpu.CPUAccelerator(), split)
