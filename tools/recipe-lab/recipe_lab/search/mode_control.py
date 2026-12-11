@@ -40,11 +40,20 @@ def previous_from_tree(tree):
         search_tree.local_studies(tree),
         key=lambda item: (item["order"], item.get("completed_at_ns", 0)),
     )
+    joint_proposals = {
+        coord["class_id"]: coord["proposal"]
+        for family in tree["root"].get("families", [])
+        if family["family"] == "joint"
+        for node in family["classes"]
+        for coord in (node.get("coordinates") or [node])
+        if coord.get("proposal")
+    }
     history = []
     for study in studies:
         if study.get("parent") != parent:
             continue
         mode = study.get("execution_mode")
+        joint = study.get("joint_proposal") or joint_proposals.get(study.get("class_id"))
         history.append(
             {
                 "study": study["study"],
@@ -59,6 +68,7 @@ def previous_from_tree(tree):
                 "family": study.get("family"),
                 "class_id": study.get("class_id"),
                 "candidate_sha256": study.get("candidate_sha256"),
+                **({"proposal": joint} if joint else {}),
                 "cases": study.get("measurement_cases")
                 or [
                     task
@@ -78,6 +88,7 @@ def _target(event):
     return {
         key: event.get(key)
         for key in (
+            *(("proposal",) if event.get("proposal") else ()),
             "parent",
             "study",
             "family",

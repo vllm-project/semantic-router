@@ -1,16 +1,17 @@
 """Discover and execute structural candidates through the development CLI."""
 
 import pytest
+import test_loop
 import yaml
 from recipe_lab.actions import rule_branch_action
 from recipe_lab.core.loop_evidence import digest
-from test_loop import LoopTest, get, put
+from test_loop import get, put
 from test_rule_branch_action import document
 
 
 @pytest.fixture
 def project():
-    fixture = LoopTest()
+    fixture = test_loop.LoopTest()
     fixture.setUp()
     try:
         cfg = document()

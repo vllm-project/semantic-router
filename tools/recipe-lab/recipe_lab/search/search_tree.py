@@ -18,7 +18,13 @@ from recipe_lab.actions.window_action import space_mapping, window_bounds
 from recipe_lab.core.loop_evidence import check, digest, is_number
 from recipe_lab.evidence import decision_summary
 from recipe_lab.planning.planning_space import build_space, native_edits
-from recipe_lab.search import control_map, exposure, legacy_comparisons, parameter_space
+from recipe_lab.search import (
+    control_map,
+    exposure,
+    interactions,
+    legacy_comparisons,
+    parameter_space,
+)
 from recipe_lab.search.allocator import MECHANISMS
 
 SCHEMA = "recipe-lab-search-tree-v1"
@@ -702,9 +708,13 @@ def _inventory_classes(inventory, strong, fast, controls):
     add("semantic", semantic)
     add("condition", [])
     add("branch", [])
+    if "joint" in controls:
+        add("joint", [])
 
     family_list = []
     for name in FAMILIES:
+        if name not in families:
+            continue
         family = families[name]
         if not family["classes"]:
             if name == "semantic" and any(
@@ -1159,9 +1169,12 @@ def build(
                 continue
             measurement = (attempt.get("evidence") or {}).get("measurement")
             if isinstance(measurement, str) and measurement:
-                prefix = ledger.measure(measurement)
-                if prefix["config_sha256"] == parent["config_sha256"]:
-                    scoped_measurements.append(prefix)
+                baseline = ledger.measure(measurement)
+                if (
+                    baseline.get("split") == "dev"
+                    and baseline.get("config_sha256") == parent["config_sha256"]
+                ):
+                    scoped_measurements.append(baseline)
     controls, control_sha = control_map.load()
     doc = loop.baseline_config(parent)
     public, strong = parent["public_model"], parent["strong_model"]
@@ -1173,6 +1186,12 @@ def build(
         scope = exposure.request_scope_many(scoped_measurements[1:])
         scope.update(parent_scope)
         scores = semantic_space.read_scores(signal_evidence, scope=scope)
+    joint_spaces = [
+        space_mapping(raw)
+        for raw in edit_spaces
+        if space_mapping(raw).get("action") == "joint_edit"
+    ]
+    edit_spaces = [raw for raw in edit_spaces if space_mapping(raw).get("action") != "joint_edit"]
     space = build_space(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
@@ -1308,6 +1327,72 @@ def build(
         families,
         automatic=() if declared["pinned"] else exposure.automatic_spaces(inventory, parent["config_sha256"], public),
     )
+    joint_report = {
+        "status": "insufficient_evidence",
+        "reason": "no development prefix packet",
+    }
+    if signal_evidence is not None and parent_scope and (proposals or joint_spaces):
+        _, packet_rows = exposure.load(
+            signal_evidence, expected_config=parent["config_sha256"]
+        )
+        joints, joint_report = interactions.discover(
+            doc,
+            proposals,
+            packet_rows,
+            parent_scope,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base_sha=parent["config_sha256"],
+            declared=joint_spaces,
+            pinned=declared["pinned"],
+        )
+        for fingerprint, joint in joints.items():
+            class_id = f"joint:{fingerprint}"
+            node = by_id.get(class_id)
+            if node is None:
+                node = _class(
+                    {
+                        "class_id": class_id,
+                        "family": "joint",
+                        "representative": None,
+                        "editable": True,
+                        "ordered": False,
+                        "direction": "ambiguous",
+                        "source": "four_way_replay",
+                        "config_sha256": fingerprint,
+                    }
+                )
+                by_id[class_id] = node
+                classes.append(node)
+            family = next(f for f in families if f["family"] == "joint")
+            family["editable"], family["reason"] = True, None
+            node.update(
+                {
+                    k: v
+                    for k, v in joint.items()
+                    if k
+                    not in {
+                        "changed_rows",
+                        "witnesses",
+                        "witness_count",
+                        "paths",
+                        "consumers",
+                    }
+                }
+            )
+            node["interaction"] = {
+                k: joint[k]
+                for k in ("paths", "consumers", "witness_count", "witnesses")
+            }
+            node["magnitude"] = node["exposure_seconds"]
+            directions = [k for k, v in node["directions"].items() if v]
+            node["direction"] = (
+                directions[0]
+                if len(directions) == 1 and directions[0] != "other"
+                else "ambiguous"
+            )
+            proposals[class_id] = (fingerprint, joint["proposal"])
     if declared["pinned"]:
         for node in list(classes):
             if node["class_id"] not in proposals and not node["parent"]:
@@ -1495,6 +1580,7 @@ def build(
             "through": parent_id,
             "cards": [_evidence_card(path) for path in paths],
             "edit_spaces": declared,
+            "interactions": {**joint_report, "declared": len(joint_spaces)},
             "unsupported_branches": [site for site in inventory.get("rule_branches", []) if not site["editable"]],
             "signal_evidence_sha256": packet_sha,
             "control_map_sha256": control_sha,

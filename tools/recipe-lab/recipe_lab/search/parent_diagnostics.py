@@ -109,16 +109,16 @@ def _profiles(recipe, rows):
     return profiles
 
 
-def _leaves(node, path=()):
+def rule_leaves(node, path=()):
     if "operator" not in node:
         if "type" in node:
             yield path, node
         return
     for i, child in enumerate(node.get("conditions") or []):
-        yield from _leaves(child, (*path, i))
+        yield from rule_leaves(child, (*path, i))
 
 
-def _projection_sources(recipe):
+def projection_sources(recipe):
     sources = {}
     for mapping in (recipe.get("projections") or {}).get("mappings") or []:
         outputs = {item["name"] for item in mapping.get("outputs") or []}
@@ -127,7 +127,7 @@ def _projection_sources(recipe):
     return sources
 
 
-def _leaf_value(recipe, row, leaf, sources):
+def leaf_value(recipe, row, leaf, sources):
     kind, name = leaf.get("type"), leaf.get("name")
     key = f"{kind}:{name}"
     if key in (row.get("signal_errors") or {}):
@@ -178,7 +178,7 @@ def _stage(row, recipe):
     return "unknown"
 
 
-def _single_model(lane):
+def single_model(lane):
     refs = (lane or {}).get("modelRefs") or []
     if len(refs) == 1:
         return refs[0].get("model")
@@ -186,7 +186,7 @@ def _single_model(lane):
 
 
 def _impact(before, after, strong, fast):
-    old, new = _single_model(before), _single_model(after)
+    old, new = single_model(before), single_model(after)
     if not old or not new:
         return None
     if old != new:
@@ -278,10 +278,10 @@ def build(recipe, rows, *, scope, strong, fast):
             "unknown": 0,
             "covered_by_priority": Counter(),
         }
-        for path, leaf in _leaves(lane.get("rules") or {}):
+        for path, leaf in rule_leaves(lane.get("rules") or {}):
             leaves.append((lane, leaf, _disabled(recipe, lane, path)))
             conditions.append(_condition(lane, path, leaf))
-    sources = _projection_sources(recipe)
+    sources = projection_sources(recipe)
     problems, samples = Counter(), {}
     for row in rows:
         task, stage = scope[signal_evidence.request_key(row)], _stage(row, recipe)
@@ -291,7 +291,7 @@ def build(recipe, rows, *, scope, strong, fast):
         if row.get("decision") in branches:
             branches[row["decision"]]["selected"] += 1
         values = {
-            id(leaf): _leaf_value(recipe, row, leaf, sources) for _, leaf, _ in leaves
+            id(leaf): leaf_value(recipe, row, leaf, sources) for _, leaf, _ in leaves
         }
 
         def read(_recipe, _row, node, values=values):
@@ -312,9 +312,9 @@ def build(recipe, rows, *, scope, strong, fast):
                 issue = "unsupported_parent_ranking"
             elif not before or before["name"] != row.get("decision"):
                 issue = "parent_decision_mismatch"
-            elif not _single_model(before) or not row.get("selected_model"):
+            elif not single_model(before) or not row.get("selected_model"):
                 issue = "unverified_parent_model"
-            elif _single_model(before) != row["selected_model"]:
+            elif single_model(before) != row["selected_model"]:
                 issue = "parent_model_mismatch"
         if issue:
             problems[issue] += 1

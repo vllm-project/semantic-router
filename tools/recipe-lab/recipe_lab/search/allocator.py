@@ -290,6 +290,12 @@ def _scope(tree, classes, status):
 def _empty_status(tree, excluded):
     if not (tree["evidence"].get("edit_spaces") or {}).get("pinned"):
         return "unconfirmed_edit_space"
+    joint_report = tree["evidence"].get("interactions") or {}
+    if joint_report.get("insufficient_paths") or (
+        joint_report.get("declared")
+        and joint_report.get("status") == "insufficient_evidence"
+    ):
+        return "missing_replay_evidence"
     unknown = {"behavior_not_recorded", "condition_signal_not_recorded"}
     reasons = {item["reason"] for item in excluded}
     if reasons & unknown or any(
@@ -386,6 +392,7 @@ def select(tree, state, mode):
                 "parameter_key": node["parameter_key"],
                 "config_sha256": node["config_sha256"],
                 "proposal": node.get("proposal"),
+                **({"interaction": node["interaction"]} if node.get("interaction") else {}),
                 "behavior_class_id": node["behavior_class_id"],
                 "score": score,
                 "delivery": node.get("delivery"),
@@ -420,6 +427,7 @@ def select(tree, state, mode):
                 "config_sha256": selected["config_sha256"],
                 **({"proposal": selected["proposal"]} if selected.get("proposal") else {}),
                 "behavior_class_id": selected["behavior_class_id"],
+                **({"interaction": selected["interaction"]} if selected.get("interaction") else {}),
             }
             if selected
             else None

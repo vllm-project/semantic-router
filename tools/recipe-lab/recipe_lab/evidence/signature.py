@@ -200,29 +200,9 @@ def _declared_value(space, raw):
 
 
 def _apply_structural(doc, action, raw, value, *, public_model, config_sha256):
-    from recipe_lab.actions import condition_action, rule_branch_action  # noqa: PLC0415
-    from recipe_lab.actions.choice_action import apply_choice  # noqa: PLC0415
-    from recipe_lab.actions.first_tool_action import first_tool_edit  # noqa: PLC0415
-    from recipe_lab.actions.priority_action import apply_priority  # noqa: PLC0415
-    from recipe_lab.actions.projection_action import apply_projection  # noqa: PLC0415
-    from recipe_lab.actions.semantic_space import apply_semantic  # noqa: PLC0415
+    from recipe_lab.actions import native_action  # noqa: PLC0415
 
-    kwargs = {"public_model": public_model, "config_sha256": config_sha256}
-    if action == "decision_priority":
-        return apply_priority(doc, raw, priority=value, **kwargs)
-    if action == "choice_label":
-        return apply_choice(doc, raw, label=value, **kwargs)
-    if action == "projection_boundary":
-        return apply_projection(doc, raw, value=value, **kwargs)
-    if action == "semantic_cutoff":
-        return apply_semantic(doc, raw, cutoff=value, **kwargs)
-    if action == "toggle_conversation_condition":
-        return condition_action.apply_condition(doc, raw, present=value, **kwargs)
-    if action == "remove_rule_branch":
-        return rule_branch_action.apply_branch(doc, raw, value=value, **kwargs)
-    if action == "first_tool_model":
-        return first_tool_edit(doc, raw, model=value, **kwargs)
-    raise ValueError(f"unsupported structural edit action: {action}")
+    return native_action.apply(doc, raw, value, public_model=public_model, config_sha256=config_sha256)
 
 
 def structural_signature(ledger, args, base, prefixes, declared, space_bytes):

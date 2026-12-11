@@ -43,3 +43,7 @@ families:
     ordered: false
     direction: "fixed:toward_fast"
     check: target_binding
+  - name: joint
+    ordered: false
+    direction: "fixed:ambiguous"
+    check: none

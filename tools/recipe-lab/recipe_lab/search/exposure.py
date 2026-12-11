@@ -861,7 +861,23 @@ def changed_requests(
     traffic cannot justify a development card.
     """
     check(strong != fast, "distinct planning models are required")
-    raw_packet, rows = load(path)
+    raw_packet, rows = load(path, expected_config=base_sha)
+    if action == "joint_edit":
+        from recipe_lab.search import interactions  # noqa: PLC0415
+
+        plan = space_mapping(raw_space)
+        check(scope, "a joint signature needs scoped development request receipts")
+        _, _, result = interactions.replay(
+            doc,
+            plan,
+            rows,
+            scope,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base_sha=base_sha,
+        )
+        return {**result, "signal_evidence_sha256": digest(raw_packet)}
     if scope is not None:
         check(
             all(

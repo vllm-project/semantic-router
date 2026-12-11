@@ -28,6 +28,7 @@ FAMILIES = (
     "projection",
     "condition",
     "branch",
+    "joint",
 )
 DIRECTIONS = (
     "window",

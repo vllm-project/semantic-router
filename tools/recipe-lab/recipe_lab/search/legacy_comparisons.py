@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions import projection_action, rule_branch_action
+from recipe_lab.actions import native_action, projection_action, rule_branch_action
 from recipe_lab.core.loop_evidence import check, digest, is_number, target
 from recipe_lab.planning.planning_space import window_targets
 from recipe_lab.search.parameter_space import window_class
@@ -376,6 +376,28 @@ def _infer_edit(parent_doc, child_doc, public):
     return edits[0][:2], None
 
 
+def _executed_joint(base, candidate, base_doc, candidate_doc, proposal):
+    check(
+        isinstance(proposal, dict)
+        and set(proposal) == {"space", "value"}
+        and proposal["space"].get("action") == "joint_edit",
+        "missing joint edit from receipt",
+    )
+    changed, edit = native_action.apply(
+        base_doc,
+        json.dumps(proposal["space"]).encode(),
+        proposal["value"],
+        public_model=base["public_model"],
+        config_sha256=base["config_sha256"],
+    )
+    check(
+        changed == candidate_doc
+        and edit["config_sha256"] == candidate["config_sha256"],
+        "joint proposal differs from measured candidate",
+    )
+    return "joint", f"joint:{edit['config_sha256']}"
+
+
 def bind_receipt(path, base, candidate, base_doc, candidate_doc):
     """Bind the decide output to the development comparison it actually ran."""
     raw = path.read_bytes()
@@ -409,13 +431,18 @@ def bind_receipt(path, base, candidate, base_doc, candidate_doc):
             diagnosed in ("EXPLORE", "EXPLOIT") and mode in ("EXPLORE", "EXPLOIT"),
             "the decision receipt does not dispatch a candidate",
         )
-    location, _ = _infer_edit(base_doc, candidate_doc, base["public_model"])
+    joint = None
+    if isinstance(target, dict) and target.get("family") == "joint":
+        joint = target.get("proposal")
+        location = _executed_joint(base, candidate, base_doc, candidate_doc, joint)
+    else:
+        location, _ = _infer_edit(base_doc, candidate_doc, base["public_model"])
     check(
         isinstance(target, dict)
         and location == (target.get("family"), target.get("class_id")),
         "candidate edit differs from the decision receipt",
     )
-    return {"mode": mode, "cases": cases, "receipt_sha256": digest(raw)}
+    return {"mode": mode, "cases": cases, "receipt_sha256": digest(raw), **({"joint_proposal": joint} if joint else {})}
 
 
 def _decision(base, candidate, comparison):
@@ -582,9 +609,18 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
             ):
                 report["unmatched"][row["record_id"]] = "comparison config changed"
                 continue
-            location, reason = _infer_edit(
-                yaml.safe_load(base_raw), yaml.safe_load(child_raw), public
+            base_doc, candidate_doc = (
+                yaml.safe_load(base_raw),
+                yaml.safe_load(child_raw),
             )
+            joint = (row.get("search_event") or {}).get("joint_proposal")
+            if joint:
+                location = _executed_joint(
+                    base, candidate, base_doc, candidate_doc, joint
+                )
+                reason = None
+            else:
+                location, reason = _infer_edit(base_doc, candidate_doc, public)
         except (OSError, yaml.YAMLError, ValueError, KeyError):
             report["unmatched"][row["record_id"]] = "comparison config unreadable"
             continue
@@ -643,6 +679,7 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
             "parent": base["record_id"],
             "execution_mode": event.get("mode"),
             "measurement_cases": event.get("cases"),
+            **({"joint_proposal": event["joint_proposal"]} if event.get("joint_proposal") else {}),
             "source": f"legacy-comparison:{row['record_id']}",
             "inferred": True,
             "order": order,

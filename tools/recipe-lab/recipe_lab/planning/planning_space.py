@@ -1065,6 +1065,16 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             )
             candidate["predicate_scope"] = "conversation_condition"
             candidates.append((state, changed, edit, candidate))
+    elif space.get("action") == "joint_edit":
+        from recipe_lab.actions import native_action  # noqa: PLC0415
+
+        changed, edit = native_action.apply(doc, raw_space, "apply", **args)
+        candidate = _descriptor(
+            "requires_probe",
+            "verify the interacting edits on the same development requests",
+        )
+        candidate["predicate_scope"] = "joint_edit"
+        candidates.append(("apply", changed, edit, candidate))
     elif space.get("action") == "remove_rule_branch":
         space = rule_branch_action.load_space(raw_space)
         decision = named(recipe["decisions"], space.get("decision"), "decision")

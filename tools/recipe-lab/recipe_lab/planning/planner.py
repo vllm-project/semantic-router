@@ -25,7 +25,7 @@ from recipe_lab.planning.planning_space import (
     extract_reference,
     render_handoff,
 )
-from recipe_lab.search import mode_control
+from recipe_lab.search import exposure, interactions, mode_control, parameter_space
 
 
 def add_arguments(subs):
@@ -250,6 +250,12 @@ def reference_candidate(
 def inventory_for(doc, source_sha, public, strong, args, scope=None):
     fast = args.fast
     files, declared = edit_spaces.resolve(args.edit_space)
+    joint_files = [
+        (path, space_mapping(raw))
+        for path, raw in files
+        if space_mapping(raw).get("action") == "joint_edit"
+    ]
+    single_files = [(path, raw) for path, raw in files if space_mapping(raw).get("action") != "joint_edit"]
     packet = getattr(args, "signal_evidence", None)
     scores = semantic_space.read_scores(packet, scope=scope) if packet else None
     space = build_space(
@@ -269,7 +275,7 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
             fast=fast,
             base_sha=source_sha,
             scope=scope,
-            edit_spaces=[raw for _, raw in files],
+            edit_spaces=[raw for _, raw in single_files],
             frozen=declared["pinned"],
         )
     cards = model_cards(doc)
@@ -281,7 +287,8 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
 
     automatic = [] if declared["pinned"] else automatic_spaces(space["inventory"], source_sha, public)
     seen_configs = set()
-    for path, raw_space in [*files, *((None, raw) for raw in automatic)]:
+    proposals = {}
+    for path, raw_space in [*single_files, *((None, raw) for raw in automatic)]:
         for item, draft in native_edits(
             doc, raw_space, base_sha=source_sha, public_model=public, strong=strong, fast=fast,
         ):
@@ -290,12 +297,64 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
             if fingerprint in seen_configs:
                 continue
             seen_configs.add(fingerprint)
+            edit = item["edit"]
+            family = parameter_space.ACTION_FAMILY[edit["action"]]
+            class_id = parameter_space.edit_class(
+                family,
+                edit,
+                space["inventory"]["projection_boundaries"],
+                parameter_space.window_sites(space["inventory"]),
+            )
+            proposals[class_id] = (fingerprint, {"space":space_mapping(raw_space), "value":item["value"]})
             if path is None:
                 item.update(source="discovered_edit_space", edit_space=space_mapping(raw_space))
             else:
                 item["space_file"] = path.name
             configs[item["id"]] = payload
             candidates.append(item)
+    if packet and scope and (proposals or joint_files):
+        _, rows = exposure.load(packet, expected_config=source_sha)
+        pairs, report = interactions.discover(
+            doc,
+            proposals,
+            rows,
+            scope,
+            public=public,
+            strong=strong,
+            fast=fast,
+            base_sha=source_sha,
+            declared=[joint for _, joint in joint_files],
+            pinned=declared["pinned"],
+        )
+        space["interactions"] = report
+        seen_behavior = set()
+        for _, pair in sorted(pairs.items()):
+            if pair["route_digest"] in seen_behavior:
+                continue
+            seen_behavior.add(pair["route_digest"])
+            declaration = pair["proposal"]["space"]
+            plan = json.dumps(declaration, sort_keys=True).encode()
+            [(item, draft)] = native_edits(
+                doc,
+                plan,
+                base_sha=source_sha,
+                public_model=public,
+                strong=strong,
+                fast=fast,
+            )
+            source = next(
+                (path for path, raw in joint_files if raw == declaration), None
+            )
+            if source is not None:
+                item["space_file"] = source.name
+            else:
+                item.update(source="four_way_replay", edit_space=declaration)
+            configs[item["id"]] = yaml.safe_dump(
+                draft, sort_keys=False, allow_unicode=True
+            ).encode()
+            candidates.append(item)
+    elif joint_files:
+        space["interactions"] = {"status":"insufficient_evidence","reason":"no scoped development prefix packet"}
     refs = [(None, path) for path in args.reference]
     refs.extend((entry, Path(path)) for entry, path in args.reference_entry)
     if args.reference_library:

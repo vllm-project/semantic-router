@@ -13,6 +13,7 @@ ACTION_FAMILY = {
     "projection_boundary": "projection",
     "decision_priority": "priority",
     "first_tool_model": "binding",
+    "joint_edit": "joint",
 }
 
 
@@ -40,6 +41,8 @@ def window_class(target, lower, upper, sites):
 
 
 def edit_class(family, edit, boundaries=(), windows=()):
+    if family == "joint":
+        return f"joint:{edit['config_sha256']}"
     if family == "trigger":
         return window_class(edit, edit["lower"], edit["after_upper"], windows)
     if family == "condition":
@@ -105,7 +108,7 @@ def parameter_key(class_id, inventory=None):
         and parts[2] in ("direct_predicate", "ordered_fallback")
     ):
         return ":".join(parts[:3])
-    if head == "branch":
+    if head in ("branch", "joint"):
         return class_id
     if (
         head in ("priority", "first_tool", "choice", "condition", "projection")

@@ -432,6 +432,8 @@ def propose(ledger, args):
     elif args.space is not None:
         raw = edit_spaces.proposal(args.space, member)
         declared = space_mapping(raw).get("action")
+        if declared == "joint_edit":
+            values[declared] = "apply"
         check(declared in values, "unsupported edit space")
         if declared == "remove_rule_branch":
             # The space names the one declared leaf, so no separate value is
