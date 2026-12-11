@@ -83,6 +83,8 @@ type RouterLearningProtectionConfig struct {
 	// the recipe's tool-result guards still check the request's new tool
 	// results. The next user instruction is evaluated as usual.
 	HoldDecisionOnToolTurns bool `yaml:"hold_decision_on_tool_turns,omitempty"`
+	// SessionPolicy keeps a routing memory of each agent session.
+	SessionPolicy *SessionPolicyConfig `yaml:"session_policy,omitempty"`
 }
 
 // RouterLearningProtectionReleaseConfig lets a client ask, on one request, for

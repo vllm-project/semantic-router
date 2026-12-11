@@ -22,6 +22,9 @@ func validateGlobalRouterLearningConfig(cfg *RouterConfig) error {
 	); err != nil {
 		return err
 	}
+	if err := validateSessionPolicyConfig(cfg); err != nil {
+		return err
+	}
 	return validateRouterLearningStateStoreConfig(cfg.RouterLearning.StateStore, cfg.SharedRedis.Configured())
 }
 

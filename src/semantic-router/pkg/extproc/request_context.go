@@ -366,6 +366,9 @@ type RequestContext struct {
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool
+	// routingMemory is the request's view of its session's routing memory,
+	// nil when the session policy keeps none for it.
+	routingMemory *routingMemoryRequest
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string

@@ -1753,6 +1753,38 @@ class RouterLearningProtectionReleaseConfig(BaseModel):
     min_user_turns_between: Optional[int] = Field(default=None, ge=0)
 
 
+class RouterLearningSessionMemoryConfig(BaseModel):
+    """Bounds of a session's routing memory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ttl_seconds: Optional[int] = Field(default=None, ge=60, le=86400)
+    max_bytes: Optional[int] = Field(default=None, ge=1024, le=16384)
+    opener_excerpt_bytes: Optional[int] = Field(default=None, ge=16, le=400)
+
+
+class RouterLearningSessionPolicyQuestions(BaseModel):
+    """The systemone rules whose answers the routing memory records."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    continuity: Optional[StrictStr] = None
+    feedback: Optional[StrictStr] = None
+    role: Optional[StrictStr] = None
+    pace: Optional[StrictStr] = None
+
+
+class RouterLearningSessionPolicyConfig(BaseModel):
+    """Protection's session policy: a routing memory of each agent session."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Optional[StrictBool] = None
+    mode: Optional[Literal["observe"]] = None
+    memory: Optional[RouterLearningSessionMemoryConfig] = None
+    questions: Optional[RouterLearningSessionPolicyQuestions] = None
+
+
 class RouterLearningProtectionConfig(BaseModel):
     """Global Router Learning protection controls."""
 
@@ -1766,6 +1798,8 @@ class RouterLearningProtectionConfig(BaseModel):
     # A tool-loop continuation reuses its instruction's decision and model
     # without evaluating routing signals; tool-result guards still run.
     hold_decision_on_tool_turns: Optional[StrictBool] = None
+    # A routing memory of each agent session, under its protection key.
+    session_policy: Optional[RouterLearningSessionPolicyConfig] = None
 
 
 class RouterLearningRedisStateStoreConfig(BaseModel):
