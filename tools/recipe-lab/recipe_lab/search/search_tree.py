@@ -864,6 +864,7 @@ def _study(summary, card):
     return {
         "study": summary["study"],
         "parent": summary["parent"],
+        **({"search_study": summary["search_study"], "baseline_feedback": summary["baseline_feedback"]} if "baseline_feedback" in summary else {}),
         "execution_mode": (summary.get("allocator_receipt") or {}).get(
             "effective_mode", summary.get("mode")
         ),

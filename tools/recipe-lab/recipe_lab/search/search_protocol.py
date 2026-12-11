@@ -23,7 +23,7 @@ from recipe_lab.evidence.schedule import canonical, parse
 from recipe_lab.evidence.signature import prefix_receipts, task_signature
 from recipe_lab.planning.planning_space import native_edits, window_targets
 from recipe_lab.planning.target_dev import prompt_identities
-from recipe_lab.search import qualification
+from recipe_lab.search import baselines, qualification
 from recipe_lab.search.parameter_space import ACTION_FAMILY
 from recipe_lab.search.parameter_space import edit_class as _class_id
 
@@ -84,7 +84,7 @@ def split_checks(protocol, folder, methods=None):
     methods = list(methods or METHODS)
     expected_schema = (
         "recipe-lab-search-split-v2"
-        if protocol.get("schema") == "recipe-lab-search-preflight-v2"
+        if protocol.get("schema") in ("recipe-lab-search-preflight-v2", "recipe-lab-search-preflight-v3")
         else "recipe-lab-search-split-v1"
     )
     check(
@@ -330,6 +330,7 @@ def preflight(ledger, args):
     raw = args.protocol.read_bytes()
     protocol = parse(raw)
     schema = protocol.get("schema") if isinstance(protocol, dict) else None
+    configurable = schema == "recipe-lab-search-preflight-v3"
     check(
         isinstance(protocol, dict)
         and (
@@ -341,20 +342,23 @@ def preflight(ledger, args):
                 schema == "recipe-lab-search-preflight-v2"
                 and set(protocol) == V2_FIELDS
             )
+            or (configurable and set(protocol) - {"baselines", "objectives", "stage_transitions"} == V2_FIELDS)
         ),
         "invalid preflight protocol fields",
     )
     check(
-        schema in ("recipe-lab-search-preflight-v1", "recipe-lab-search-preflight-v2"),
+        schema in ("recipe-lab-search-preflight-v1", "recipe-lab-search-preflight-v2", "recipe-lab-search-preflight-v3"),
         "unknown search protocol",
     )
+    staged = protocol.get("stage_transitions", False)
+    check(type(staged) is bool, "stage_transitions must be boolean")
     if schema == "recipe-lab-search-preflight-v1":
         methods = list(METHODS)
     else:
         spaces = protocol["action_spaces"]
         check(
             isinstance(spaces, list)
-            and spaces
+            and (spaces or staged)
             and all(
                 isinstance(space, dict)
                 and set(space) == {"file", "sha256", "qualification"}
@@ -373,8 +377,14 @@ def preflight(ledger, args):
             "declare unique v2 search methods",
         )
         check(
-            "tree_guided" in methods
-            and any(name in ("existing_skill", "random", "guided") for name in methods),
+            (
+                methods == ["tree_guided"]
+                if staged
+                else "tree_guided" in methods
+                and any(
+                    name in ("existing_skill", "random", "guided") for name in methods
+                )
+            ),
             "v2 needs tree_guided and at least one control method",
         )
     component(protocol["study"])
@@ -401,7 +411,7 @@ def preflight(ledger, args):
         "preflight requires development measurements",
     )
     tree_sha = None
-    if schema == "recipe-lab-search-preflight-v2" and protocol["tree"] is not None:
+    if schema != "recipe-lab-search-preflight-v1" and protocol["tree"] is not None:
         ref = protocol["tree"]
         check(
             isinstance(ref, dict) and set(ref) == {"file", "sha256"},
@@ -479,10 +489,8 @@ def preflight(ledger, args):
             }
         )
     # Check all declared task identities before opening any episode or request logs.
-    check_visible(
-        [base, prefixes, *targets],
-        released_assignments(ledger, getattr(args, "schedule_card", [])),
-    )
+    released = released_assignments(ledger, getattr(args, "schedule_card", []))
+    check_visible([base, prefixes, *targets], released)
     for row in targets:
         confirm_task_manifest(row, instruction_ids(row), prompt_map, identity_binding)
     verify(base)
@@ -585,6 +593,16 @@ def preflight(ledger, args):
     status = "target_actions_distinguished" if targets else "protocol_ready"
     return {
         "schema": "recipe-lab-search-preflight-report-v2",
+        **({"stage_transitions": True} if staged else {}),
+        **(
+            {
+                "baselines": baselines.resolve(
+                    ledger, protocol, base, methods, released, ids["holdout"]
+                )
+            }
+            if configurable
+            else {}
+        ),
         "study": protocol["study"],
         "protocol_sha256": digest(raw),
         "status": "insufficient" if blockers else status,

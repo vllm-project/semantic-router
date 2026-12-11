@@ -1,0 +1,198 @@
+"""Contracts for declaring, verifying and scoring fixed policy controls."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from recipe_lab.evidence import execution_usage
+from recipe_lab.search import baselines, objectives
+
+
+def episode(seconds=100, passed=True, repeat=1, task="task", usage=None):
+    return {
+        "task": task,
+        "repeat": repeat,
+        "strict": passed,
+        "seconds": seconds,
+        "controls_sha256": "controls",
+        "usage": usage,
+    }
+
+
+def test_guards_and_relative_improvement_use_the_frozen_units():
+    goals = {
+        "delivery": {
+            "guards": [{"metric": "lost_passes"}],
+            "improve_any": [
+                {"metric": "resolved"},
+                {
+                    "metric": "joint_success_seconds",
+                    "scale": "relative",
+                    "min_improvement": 0.05,
+                },
+            ],
+        }
+    }
+    goal = objectives.objective("delivery", goals)
+    base = [episode()]
+    assert objectives.assess(goal, base, [episode(95)], "strong")["status"] == "met"
+    assert objectives.assess(goal, base, [episode(96)], "strong")["status"] == "not_met"
+    assert (
+        objectives.assess(goal, base, [episode(9, passed=False)], "strong")["status"]
+        == "not_met"
+    )
+    assert (
+        objectives.assess(goal, base, [episode(task="different")], "strong")["status"]
+        == "insufficient_evidence"
+    )
+    assert (
+        objectives.assess(goal, base, [episode(), episode(repeat=2)], "strong")[
+            "status"
+        ]
+        == "insufficient_evidence"
+    )
+    assert (
+        objectives.acceptance({"a": {"status": "met"}, "b": {"status": "not_met"}})
+        == "not_met"
+    )
+    assert (
+        objectives.acceptance(
+            {"a": {"status": "met"}, "b": {"status": "insufficient_evidence"}}
+        )
+        == "insufficient_evidence"
+    )
+
+
+def test_optional_cost_objective_includes_invalid_attempts_and_checks_currency():
+    def receipt(cost, currency):
+        native = b'{"request_id":"1","response_headers":{"x-vsr-replay-id":"r","x-vsr-selected-model":"strong"}}'
+        replay = json.dumps(
+            {
+                "id": "r",
+                "selected_model": "strong",
+                "actual_cost": cost,
+                "currency": currency,
+                "cost_accounting": {"cost_source": "billed"},
+            }
+        ).encode()
+        return execution_usage.receipt(native=native, replay=replay)
+
+    goal = objectives.objective(
+        "money",
+        {
+            "money": {
+                "guards": [
+                    {"metric": "seconds", "scale": "relative", "tolerance": 0.05}
+                ],
+                "improve_any": [{"metric": "amount", "currency": "EUR"}],
+            }
+        },
+    )
+    reference = [episode(usage=receipt(3, "EUR"))]
+    candidate = [episode(usage=receipt(1, "EUR"))]
+    assert objectives.assess(goal, reference, candidate, "strong")["status"] == "met"
+    assert (
+        objectives.assess(
+            goal,
+            reference,
+            [*candidate, episode(3, passed=None, usage=receipt(3, "EUR"))],
+            "strong",
+        )["status"]
+        == "not_met"
+    )
+    assert (
+        objectives.assess(
+            goal, reference, [episode(usage=receipt(1, "USD"))], "strong"
+        )["status"]
+        == "insufficient_evidence"
+    )
+    assert (
+        objectives.assess(goal, reference, [episode()], "strong")["status"]
+        == "insufficient_evidence"
+    )
+
+
+def test_direct_policy_validates_route_and_per_request_reasoning():
+    source = {"kind": "direct_model", "model": "m", "use_reasoning": False}
+    recipe = {
+        "name": "single",
+        "decisions": [{"algorithm": {"type": "static"}, "modelRefs": [{"model": "m"}]}],
+    }
+    doc = {
+        "version": "v0.5",
+        "entrypoints": [{"recipe": "single", "model_names": ["public"]}],
+        "recipes": [recipe],
+    }
+    implicit = baselines.direct_settings(doc, "public", source)
+    ref = recipe["decisions"][0]["modelRefs"][0]
+    ref["use_reasoning"] = False
+    assert baselines.direct_settings(doc, "public", source) == implicit
+    with pytest.raises(ValueError, match="differs from deployment"):
+        baselines.direct_settings(doc, "public", {**source, "use_reasoning": True})
+    recipe["decisions"][0]["modelRefs"].append({"model": "another"})
+    with pytest.raises(ValueError, match="multiple"):
+        baselines.direct_settings(doc, "public", source)
+    decoded = execution_usage.receipt(
+        native=b'{"request_id":"q","response_headers":{"x-vsr-selected-model":"m","x-vsr-replay-id":"r"}}'
+    )
+    assert (
+        baselines.direct_receipt(decoded, None, implicit)
+        == "missing served reasoning evidence"
+    )
+    assert baselines.direct_receipt(
+        decoded, b'{"id":"other","selected_model":"m","reasoning_mode":"off"}', implicit
+    )
+    assert baselines.direct_receipt(
+        decoded, b'{"id":"r","selected_model":"m","reasoning_mode":"on"}', implicit
+    )
+    assert baselines.direct_receipt(
+        decoded, b'{"id":"r","selected_model":"other","reasoning_mode":"off"}', implicit
+    )
+    assert (
+        baselines.direct_receipt(
+            decoded, b'{"id":"r","selected_model":"m","reasoning_mode":"off"}', implicit
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("metric", "rule"),
+    [
+        ("new_metric", {}),
+        ("amount", {}),
+        ("resolved", {"tolerance": True}),
+        ("seconds", {"scale": "arbitrary"}),
+    ],
+)
+def test_unknown_or_ambiguous_objectives_rejected(metric, rule):
+    with pytest.raises(ValueError):
+        objectives.objective(
+            "custom",
+            {
+                "custom": {
+                    "guards": [{"metric": metric, **rule}],
+                    "improve_any": [{"metric": "resolved"}],
+                }
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        [],
+        [{"id": "a", "source": {"kind": "missing"}, "objective": "x"}],
+        [{"id": "tree_guided", "source": {"kind": "initial_parent"}, "objective": "x"}],
+    ],
+)
+def test_invalid_baseline_lists_rejected(declaration):
+    with pytest.raises(ValueError):
+        baselines.resolve(
+            SimpleNamespace(),
+            {"baselines": declaration},
+            {},
+            ["tree_guided"],
+            set(),
+            set(),
+        )

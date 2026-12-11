@@ -617,6 +617,7 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
         family, class_id = location
         study = {
             "study": f"legacy:{row['record_id']}",
+            **({"search_study": row["search_study"], "baseline_feedback": row["baseline_feedback"]} if "baseline_feedback" in row else {}),
             "card_sha256": None,
             "complete": True,
             "decision": decision,

@@ -27,6 +27,7 @@ from recipe_lab.core.loop_evidence import (
     check,
     check_client,
     check_termination,
+    component,
     digest,
     packet_split,
     read_run,
@@ -334,6 +335,42 @@ def compare(ledger, args):
         "disposition": args.disposition,
         "reason": args.reason,
     }
+    if getattr(args, "search_study", None):
+        from recipe_lab.search import baselines  # noqa: PLC0415
+
+        check(
+            base["split"] == "dev", "search feedback requires development measurements"
+        )
+        enrollment_path = (
+            search_accounting.enrollment_root(ledger)
+            / component(args.search_study)
+            / "enrollment.json"
+        )
+        enrollment = json.loads(enrollment_path.read_bytes())
+        check(
+            enrollment.get("baselines") and enrollment["study"] == args.search_study,
+            "study lacks frozen baseline objectives",
+        )
+        candidate_attempts = baselines.measurement_attempts(candidate)
+        check(
+            all(
+                enrollment["development_controls"].get(a["task"])
+                == a["controls_sha256"]
+                for a in candidate_attempts
+            ),
+            "comparison differs from enrolled development tasks or controls",
+        )
+        comparison.update(
+            search_study=enrollment["study"],
+            search_enrollment=enrollment["enrollment"],
+            baseline_feedback=baselines.development_feedback(
+                ledger,
+                enrollment["baselines"],
+                base,
+                candidate_attempts,
+                baselines.measurement_attempts(base),
+            ),
+        )
     if getattr(args, "decision_receipt", None):
         from recipe_lab.search import legacy_comparisons  # noqa: PLC0415
 
@@ -725,6 +762,7 @@ def build_parser(*, prog=None):
     prop.add_argument("--out", type=Path, required=True)
     comp = subs.add_parser("compare", help="record paired strict/task timing evidence")
     comp.add_argument("--baseline", required=True)
+    comp.add_argument("--search-study", help="also report development gaps to this enrollment's fixed baselines")
     comp.add_argument("--candidate", required=True)
     comp.add_argument("--disposition", choices=("keep-baseline", "advance-to-holdout"))
     comp.add_argument("--reason")

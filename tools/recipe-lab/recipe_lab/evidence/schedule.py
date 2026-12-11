@@ -992,6 +992,7 @@ def trial_stage(card, report, parent, *, episode_cap):
 
 def schedule(ledger, args):
     from recipe_lab.loop import writer_lock  # noqa: PLC0415
+    from recipe_lab.search.baselines import schedule_context  # noqa: PLC0415
     from recipe_lab.search.search_accounting import (  # noqa: PLC0415
         after_trial,
         before_trial,
@@ -1063,5 +1064,6 @@ def schedule(ledger, args):
             "study": card["study"],
             "card_sha256": card_hash,
             "state": str(path.resolve()),
+            **schedule_context(ledger, card, parent, replay),
             **plan,
         }

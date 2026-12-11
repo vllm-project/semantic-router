@@ -66,6 +66,28 @@ def enroll(ledger, args):
     }
     identity = {
         "schema": "recipe-lab-search-enrollment-v1",
+        **(
+            {
+                "baselines": report["baselines"],
+                "initial_parent_sha256": ledger.measure(report["based_on"])[
+                    "config_sha256"
+                ],
+                "development_controls": {
+                    ref["task"]: digest(
+                        canonical(
+                            ledger.measure(ref["measurement"])["cases"][ref["task"]][
+                                "controls"
+                            ]
+                        ).encode()
+                    )
+                    for ref in report["target_development"][
+                        "tasks_by_instruction"
+                    ].values()
+                },
+            }
+            if "baselines" in report
+            else {}
+        ),
         "study": component(spec["study"]),
         "protocol_sha256": spec["protocol_sha256"],
         "preflight_sha256": digest(canonical(report).encode()),

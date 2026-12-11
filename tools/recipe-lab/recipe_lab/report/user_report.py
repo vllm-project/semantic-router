@@ -439,8 +439,7 @@ def _holdout(row):
                 f"Its search used {_count(metadata['dev_episodes'])} development episodes and "
                 f"{_count(metadata['reported_proposal_tokens'])} recorded proposal tokens."
             )
-        for control in ("baseline", "direct_strong"):
-            result = row["versus_controls"][method][control]
+        for control, result in row["versus_controls"][method].items():
             comparison = (
                 f"{method.replace('_', ' ')} versus {control.replace('_', ' ')}"
             )
@@ -459,6 +458,9 @@ def _holdout(row):
                     f"For {comparison}, the candidate gained {len(_items(result['gained_strict_cells']))} passes and "
                     f"lost {len(_items(result['lost_strict_cells']))}. {timing}"
                 )
+            if "acceptance" in row:
+                outcome = row["acceptance"][method]["by_baseline"][control]
+                details.append(f"The declared objective for {_label(control)} was {_label(outcome['status'])}.")
     for method, result in sorted(
         _object(row.get("guided_versus_other_methods") or {}).items()
     ):
@@ -488,7 +490,7 @@ def _holdout(row):
             )
     return Finding(
         "Evaluate frozen policies on holdout",
-        "Compare the search methods' frozen policies with the baseline recipe and direct strong model on reserved tasks.",
+        "Compare the search methods' frozen policies with the declared controls on reserved tasks.",
         "The sealed study records independent holdout grades.",
         details,
         "Select a policy against the study's quality and latency requirements. A new workload needs its own evaluation.",

@@ -1024,6 +1024,63 @@ study owner.
 For frozen development objectives, historical skill replay, prospective
 three-method enrollment and final scoring see [Search and evaluation](SEARCH.md).
 
+#### Declare acceptance baselines
+
+A `recipe-lab-search-preflight-v3` protocol uses the v2 split and action-space
+format. It defaults to one fixed control named `parent`, the configuration
+recorded by `based_on`. An explicit nonempty `baselines` list replaces the
+default. Each ID is unique across baselines and methods. For example, add
+these members to the protocol JSON:
+
+```json
+{
+  "baselines": [
+    {"id": "parent", "source": {"kind": "initial_parent"}, "objective": "deliver"},
+    {"id": "all_strong", "source": {"kind": "direct_model", "model": "strong", "use_reasoning": true, "measurement": "rec-..."}, "objective": "save_strong"}
+  ],
+  "objectives": {
+    "deliver": {
+      "guards": [{"metric": "lost_passes"}],
+      "improve_any": [{"metric": "resolved"}, {"metric": "joint_success_seconds", "scale": "relative", "min_improvement": 0.05}]
+    },
+    "save_strong": {
+      "guards": [{"metric": "lost_passes"}, {"metric": "seconds", "scale": "relative", "tolerance": 0.05}],
+      "improve_any": [{"metric": "strong_requests", "min_improvement": 1}]
+    }
+  }
+}
+```
+
+`frozen_recipe` pins another development measurement with a `measurement` ID.
+`direct_model` also checks that the public entry routes to one unconditional
+static backend and verifies each request's served model and reasoning mode
+from its ID-matched Router replay. Copy the original AgentBench request log
+and sibling Router replay before recording that development measurement. In
+the holdout adapter pin both files in the native run's `usage_receipts`.
+`reasoning_mode` and `reasoning_effort` can further constrain a direct source.
+The protocol pins the deployment configuration, active runtime hashes, task
+controls, source measurement and effective settings before search.
+
+All guards must pass and at least one primary metric must improve. The default
+parent objective requires zero lost passes and either more solved cells or less
+wall time on joint successes. `lost_passes` counts task-repeat cells that only
+the reference solved. `seconds`, `requests`, `strong_requests` and `amount`
+include invalid attempts and retries; `amount` requires a matching `currency`
+in the rule and in the charge evidence. Bounds use the metric's units unless
+`scale` is `relative`, in which case they are fractions of the reference value.
+The built-in goals are `preserve_guards_improve_delivery_or_time` and
+`preserve_quality_reduce_strong_usage`.
+
+Registered schedules report paired feedback against the current parent and
+gaps to the frozen baselines. A fixed development measurement covers its own
+tasks and one repeat; uncovered cells produce `insufficient_evidence`. For a
+ledger comparison supply `loop compare --search-study STUDY` to bind this
+feedback. For v3 use `recipe-lab-search-selections-v2` without a separate
+direct-strong hash. `search-freeze` emits one assignment per declared arm,
+task and repeat. `improver-eval` reports `acceptance[METHOD].by_baseline`
+and the all-baselines result separately from comparisons between methods.
+Existing v1/v2 fixed-protocol studies retain their frozen two-control contract.
+
 ## Live verdict against sr-bench runs
 
 `verify` drives sr-bench end to end for one candidate on a frozen split;
