@@ -104,7 +104,7 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
 
     store = PluginStore(workdir / "plugins")
 
-    def bench(src: str) -> Any:
+    def bench(src: str, strict: bool = False) -> Any:
         from recipe_lab.rsi.evolve.space_proposers import build_context
         from recipe_lab.rsi.resolve import resolve_goal
 
@@ -113,7 +113,7 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
         active_v = orch.versions.get_active()
         ctx = build_context(inv, orch.intent, orch.evidence, goal, domain_labels=())
         scen = perturbed_scenarios(active_v.document, space, ctx, random.Random(s.seed), n=6)
-        return admit(src, backend, goal, scen)
+        return admit(src, backend, goal, scen, require_isolation=strict)
 
     if s.plugin_dir and Path(s.plugin_dir).is_dir() and orch.versions.get_active() is not None:
         for f in sorted(Path(s.plugin_dir).glob("*.py")):
@@ -127,16 +127,16 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
         have = [n for n, _ in store.active() if n.startswith("agent_")]
         if len(have) < s.agent_plugins:
             intake = FeedbackIntake(s.outcomes_path) if s.outcomes_path else None
-            writer = PluginWriter(RouterLLM(s.router_url), bench, intake=intake)
+            writer = PluginWriter(RouterLLM(s.router_url), lambda x: bench(x, True), intake=intake)
             src, _ = writer.write(
                 "Write a proposer for an LLM router. Goal: cut cost while keeping answer quality; "
                 "the document lists decisions with modelRefs and algorithm thresholds."
             )
             if src:
-                store.save(f"agent_{len(have)}", src, bench(src).to_dict())
+                store.save(f"agent_{len(have)}", src, bench(src, True).to_dict())
     active = store.active()
     for name, src in active:
-        extra[name] = PluginProposer(name, src, backend)
+        extra[name] = PluginProposer(name, src, backend, require_isolation=name.startswith("agent_"))
     orch.registry.update({n: extra[n] for n, _ in active})
     for n, _ in active:
         if n not in orch.intent.long_loop.proposers:
@@ -163,9 +163,16 @@ def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, 
 
 def _file_actuator(s: LiveSettings) -> FileActuator:
     base = load_base(s.base_config)
+
+    def internal_order() -> list[str]:
+        from recipe_lab.rsi.live.renderer import rank_internal
+
+        recs = getattr(s, "_internal_records", lambda: [])()
+        return rank_internal(list(s.internal_models or []), recs)
+
     render = (
         (lambda doc: render_router_config(
-            base, doc, s.internal_models if s.internal_llm else None))
+            base, doc, internal_order if s.internal_llm else None))
         if base is not None else None
     )
     return FileActuator(s.config_path, reload_command=s.reload_command, render=render)
@@ -246,7 +253,17 @@ def build_orchestrator(
     from recipe_lab.rsi.live.archive import ReplayArchive
 
     # the router's store is a rolling window: keep what leaves it
-    evidence = ReplayEvidence(ReplayArchive(evidence.records, workdir / "replay-archive.jsonl").records)
+    archive = ReplayArchive(evidence.records, workdir / "replay-archive.jsonl")
+    from recipe_lab.rsi.live.renderer import INTERNAL_RECIPE
+
+    # the router's own internal calls (judge, writer) are not user traffic: keep them out of learning
+    evidence = ReplayEvidence(lambda: [r for r in archive.records() if r.get("recipe") != INTERNAL_RECIPE])
+    internal_records = lambda: [r for r in archive.records() if r.get("recipe") == INTERNAL_RECIPE]  # noqa: E731
+    if s.outcomes_path:
+        from recipe_lab.rsi.live.outcomes import join_outcomes
+
+        internal_records = join_outcomes(internal_records, s.outcomes_path)
+    s._internal_records = internal_records  # type: ignore[attr-defined]
     if s.outcomes_path:
         from recipe_lab.rsi.live.outcomes import join_outcomes
 

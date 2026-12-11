@@ -41,12 +41,14 @@ class PluginProposer:
         *,
         top_k: int = 2,
         timeout: float = 20.0,
-        wrapper: Sequence[str] = (),
+        wrapper: Sequence[str] | None = None,
+        require_isolation: bool = False,
         stats: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         on_call: Callable[[str, int, str | None], None] | None = None,
     ) -> None:
         self.name, self.source, self.backend = name, source, backend
-        self.top_k, self.timeout, self.wrapper = top_k, timeout, tuple(wrapper)
+        self.top_k, self.timeout, self.wrapper = top_k, timeout, wrapper
+        self.require_isolation = require_isolation
         self.stats, self.on_call = stats, on_call
 
     def suggest(self, document: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
@@ -56,7 +58,8 @@ class PluginProposer:
             "max_candidates": self.top_k * 2,
         }
         try:
-            raw = run_plugin(self.source, request, timeout=self.timeout, wrapper=self.wrapper)
+            raw = run_plugin(self.source, request, timeout=self.timeout, wrapper=self.wrapper,
+                             require_isolation=self.require_isolation)
         except SandboxError as e:
             if self.on_call:
                 self.on_call(self.name, 0, str(e))

@@ -23,6 +23,7 @@ from recipe_lab.rsi.models import Candidate, ResolvedGoal, Verdict, VerdictResul
 _RIGHT = {"good_fit", "overprovisioned"}
 _WRONG = {"underpowered", "failed"}
 Z = 1.645  # one-sided 95%
+Z_SEQ = {1: 1.645, 2: 1.95, 3: 2.13, 4: 2.24}  # one-sided, alpha split across planned looks
 
 
 def served_quality(rec: dict[str, Any]) -> float | None:
@@ -73,7 +74,9 @@ class Arm:
         return sum((x - m) ** 2 for x in xs) / (len(xs) - 1)
 
 
-def pick_canary_decisions(records: list[dict[str, Any]], decisions: list[str], share: float) -> list[str]:
+def pick_canary_decisions(
+    records: list[dict[str, Any]], decisions: list[str], share: float, total: int | None = None
+) -> list[str]:
     """Smallest-traffic decisions first, until their combined share reaches ``share``."""
     count = {d: 0 for d in decisions}
     for r in records:
@@ -90,23 +93,84 @@ def pick_canary_decisions(records: list[dict[str, Any]], decisions: list[str], s
         chosen.append(d)
         acc += n / total
     # never canary every decision: nothing would be left as control
-    return chosen if len(chosen) < len(decisions) else chosen[:-1]
+    return chosen if len(chosen) < (total or len(decisions)) else chosen[:-1]
 
 
-def hybrid(base: dict[str, Any], cand: dict[str, Any], names: list[str]) -> dict[str, Any]:
-    """The incumbent document with the candidate's decisions for ``names``."""
-    out = copy.deepcopy(base)
-    rb, rc = out["recipes"][0], cand["recipes"][0]
-    take = {d["name"]: d for d in rc.get("decisions", []) if d.get("name") in names}
-    rb["decisions"] = [copy.deepcopy(take.get(d.get("name"), d)) for d in rb.get("decisions", [])]
+def _refs(rules: Any) -> list[dict[str, Any]]:
+    """Every ``{type, name}`` signal reference inside a decision's rule tree."""
+    if not isinstance(rules, dict):
+        return []
+    out = [rules] if rules.get("type") and rules.get("name") else []
+    for c in rules.get("conditions") or []:
+        out.extend(_refs(c))
     return out
 
 
-def differs_only_in_decisions(base: dict[str, Any], cand: dict[str, Any]) -> bool:
-    strip = lambda d: {k: v for k, v in d["recipes"][0].items() if k != "decisions"}
-    return strip(base) == strip(cand) and {k: v for k, v in base.items() if k != "recipes"} == {
-        k: v for k, v in cand.items() if k != "recipes"
-    }
+def _group(signals: dict[str, Any], ref: dict[str, Any]) -> str | None:
+    t, n = str(ref["type"]), ref["name"]
+    for g in (t + "s", t, t.rstrip("s")):
+        if any(isinstance(x, dict) and x.get("name") == n for x in signals.get(g) or []):
+            return g
+    return None
+
+
+def _signal(signals: dict[str, Any], group: str, name: str) -> dict[str, Any] | None:
+    return next((x for x in signals.get(group) or [] if isinstance(x, dict) and x.get("name") == name), None)
+
+
+CANARY_SUFFIX = "~canary"
+
+
+def changed_decisions(base: dict[str, Any], cand: dict[str, Any]) -> set[str]:
+    """Decisions whose behaviour differs: edited themselves, or reading an edited signal."""
+    rb, rc = base["recipes"][0], cand["recipes"][0]
+    bdec = {d.get("name"): d for d in rb.get("decisions", [])}
+    out: set[str] = set()
+    for d in rc.get("decisions", []):
+        if bdec.get(d.get("name")) != d:
+            out.add(d.get("name"))
+            continue
+        for ref in _refs(d.get("rules")):
+            g = _group(rc.get("signals") or {}, ref)
+            if g and _signal(rc["signals"], g, ref["name"]) != _signal(rb.get("signals") or {}, g, ref["name"]):
+                out.add(d.get("name"))
+                break
+    return out
+
+
+def hybrid(base: dict[str, Any], cand: dict[str, Any], names: list[str]) -> dict[str, Any]:
+    """The incumbent with the candidate's behaviour for the decisions in ``names``.
+
+    A signal the candidate edited is shared with other decisions, so the canary
+    decisions get their own renamed copy of it and the rest keep the original.
+    """
+    out = copy.deepcopy(base)
+    rb, rc = out["recipes"][0], cand["recipes"][0]
+    sig_b, sig_c = rb.setdefault("signals", {}), rc.get("signals") or {}
+    take = {d["name"]: d for d in rc.get("decisions", []) if d.get("name") in names}
+    decisions = []
+    for d in rb.get("decisions", []):
+        nd = copy.deepcopy(take.get(d.get("name"), d))
+        if d.get("name") in take:
+            for ref in _refs(nd.get("rules")):
+                g = _group(sig_c, ref)
+                if not g or _signal(sig_c, g, ref["name"]) == _signal(sig_b, g, ref["name"]):
+                    continue
+                new = copy.deepcopy(_signal(sig_c, g, ref["name"]))
+                new["name"] = ref["name"] + CANARY_SUFFIX
+                if _signal(sig_b, g, new["name"]) is None:
+                    sig_b.setdefault(g, []).append(new)
+                ref["name"] = new["name"]
+        decisions.append(nd)
+    rb["decisions"] = decisions
+    return out
+
+
+def scopable(base: dict[str, Any], cand: dict[str, Any]) -> bool:
+    """Only decisions and signals can be scoped; anything else touches all traffic."""
+    strip = lambda d: {k: v for k, v in d["recipes"][0].items() if k not in ("decisions", "signals", "name")}
+    top = lambda d: {k: v for k, v in d.items() if k != "recipes"}
+    return strip(base) == strip(cand) and top(base) == top(cand)
 
 
 class ScopedCanary:
@@ -117,46 +181,55 @@ class ScopedCanary:
         records: Callable[[], list[dict[str, Any]]],
         tick: Callable[[], None] = lambda: None,
         min_n: int = 60,
+        looks: int = 3,
         timeout_s: float = 1800.0,
         poll_s: float = 15.0,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.apply, self.records, self.tick = apply, records, tick
-        self.min_n, self.timeout_s, self.poll_s = min_n, timeout_s, poll_s
+        self.min_n, self.timeout_s, self.poll_s, self.looks = min_n, timeout_s, poll_s, max(1, looks)
+        self.z = Z_SEQ.get(self.looks, 2.24)
         self.sleep, self.clock = sleep, clock
 
     def run(self, candidate: Candidate, baseline: Version, goal: ResolvedGoal) -> tuple[VerdictResult, dict[str, float], str]:
         base_doc, cand_doc = baseline.document, candidate.document
-        if not differs_only_in_decisions(base_doc, cand_doc):
-            return VerdictResult.INCONCLUSIVE, {}, "change is not scoped to decisions; no safe canary"
+        if not scopable(base_doc, cand_doc):
+            return VerdictResult.INCONCLUSIVE, {}, "change touches settings shared by all traffic; no safe canary"
         names = [d["name"] for d in base_doc["recipes"][0].get("decisions", []) if d.get("name")]
-        changed = {
-            d["name"] for d in cand_doc["recipes"][0].get("decisions", [])
-            if d.get("name") in names and d not in base_doc["recipes"][0].get("decisions", [])
-        }
+        changed = changed_decisions(base_doc, cand_doc) & set(names)
         if not changed:
             return VerdictResult.PASS, {}, "no decision changed; nothing to canary"
         before = self.records()
-        pool = pick_canary_decisions(before, [n for n in names if n in changed], goal.canary_traffic_percent / 100.0)
+        pool = pick_canary_decisions(
+            before, [n for n in names if n in changed], goal.canary_traffic_percent / 100.0, total=len(names)
+        )
         if not pool:
             return VerdictResult.INCONCLUSIVE, {}, "no traffic on the changed decisions"
         control_names = [n for n in names if n not in pool]
         seen = {str(r.get("id")) for r in before}
         self.apply(hybrid(base_doc, cand_doc, pool))
         t0, new = self.clock(), []
+        verdict: tuple[VerdictResult, dict[str, float], str] | None = None
         try:
-            while True:
-                self.tick()
-                new = [r for r in self.records() if str(r.get("id")) not in seen]
-                if Arm.of(r for r in new if _decision(r) in pool).n >= self.min_n:
-                    break
-                if self.clock() - t0 > self.timeout_s:
-                    return VerdictResult.INCONCLUSIVE, {}, "canary soak timed out before enough outcomes"
-                self.sleep(self.poll_s)
+            for look in range(1, self.looks + 1):
+                target = self.min_n * look
+                while True:
+                    self.tick()
+                    new = [r for r in self.records() if str(r.get("id")) not in seen]
+                    if Arm.of(r for r in new if _decision(r) in pool).n >= target:
+                        break
+                    if self.clock() - t0 > self.timeout_s:
+                        if verdict is not None:
+                            return verdict
+                        return VerdictResult.INCONCLUSIVE, {}, "canary soak timed out before enough outcomes"
+                    self.sleep(self.poll_s)
+                verdict = self._judge(before, new, pool, control_names, goal)
+                if verdict[0] != VerdictResult.INCONCLUSIVE:
+                    break  # decisive either way: stop early (a harmful change should not soak longer)
         finally:
             self.apply(base_doc)
-        return self._judge(before, new, pool, control_names, goal)
+        return verdict  # type: ignore[return-value]
 
     def _judge(self, before, new, pool, control, goal) -> tuple[VerdictResult, dict[str, float], str]:
         pre = Arm.of(r for r in before if _decision(r) in pool)
@@ -172,14 +245,14 @@ class ScopedCanary:
             drift = cnew.mean(cnew.q) - cpre.mean(cpre.q)
             var += cnew.var(cnew.q) / cnew.n + cpre.var(cpre.q) / cpre.n
         adj = dq - drift
-        lo = adj - Z * math.sqrt(var)
+        lo = adj - self.z * math.sqrt(var)
         dc = pre.mean(pre.cost) - can.mean(can.cost)  # positive = cheaper
         metrics = {"canary_n": float(can.n), "dq": adj, "dq_lo": lo, "cost_gain": dc,
                    "base_quality": pre.mean(pre.q), "base_cost": pre.mean(pre.cost),
                    "quality": can.mean(can.q), "cost": can.mean(can.cost)}
         detail = f"canary {pool} n={can.n} dq={adj:+.4f} lo={lo:+.4f} cost_gain={dc:+.6f}"
         if lo <= -goal.non_inferior_delta:
-            return (VerdictResult.FAIL if adj + Z * math.sqrt(var) < -goal.non_inferior_delta else VerdictResult.INCONCLUSIVE,
+            return (VerdictResult.FAIL if adj + self.z * math.sqrt(var) < -goal.non_inferior_delta else VerdictResult.INCONCLUSIVE,
                     metrics, detail)
         if dc < 0 and goal.profile not in {"quality_first", "agent_stable"}:
             return VerdictResult.FAIL, metrics, detail + " costlier"

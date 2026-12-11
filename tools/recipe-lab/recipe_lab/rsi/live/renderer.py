@@ -20,6 +20,30 @@ INTERNAL_RECIPE = "rsi-internal"
 INTERNAL_ALIAS = "vllm-sr/rsi-internal"
 
 
+def rank_internal(
+    models: list[str], records: list[dict[str, Any]], *, min_n: int = 12, floor: float = 0.7
+) -> list[str]:
+    """Preference order for the internal recipe, learned from its own labeled calls.
+
+    ``models`` is cheapest first. Without evidence the strongest goes first.
+    Once a model has ``min_n`` labeled calls with a good_fit rate of at least
+    ``floor``, the cheapest such model goes first and the rest follow strongest
+    first as fallbacks.
+    """
+    from recipe_lab.rsi.live.canary import served_quality
+
+    stats: dict[str, list[float]] = {}
+    for r in records:
+        q = served_quality(r)
+        if q is not None and r.get("selected_model") in models:
+            stats.setdefault(r["selected_model"], []).append(q)
+    for m in models:
+        ys = stats.get(m, [])
+        if len(ys) >= min_n and sum(ys) / len(ys) >= floor:
+            return [m] + [x for x in reversed(models) if x != m]
+    return list(reversed(models))
+
+
 def internal_recipe(models: list[str]) -> dict[str, Any]:
     """The recipe RSI's own language-model calls use: strongest declared model first.
 
@@ -31,8 +55,8 @@ def internal_recipe(models: list[str]) -> dict[str, Any]:
         "name": INTERNAL_RECIPE,
         "decisions": [{
             "name": "default", "priority": 0,
-            # cold start: the strongest model (declared cheapest first, so the last)
-            "modelRefs": [{"model": m} for m in reversed(models)],
+            # preference order, first wins; cold start is the strongest model
+            "modelRefs": [{"model": m} for m in models],
             "algorithm": {"type": "static"},
             "plugins": [{"type": "router_replay", "configuration": {"enabled": True}}],
         }],
@@ -40,7 +64,7 @@ def internal_recipe(models: list[str]) -> dict[str, Any]:
 
 
 def render_router_config(
-    base: dict[str, Any], document: dict[str, Any], internal_models: list[str] | None = None
+    base: dict[str, Any], document: dict[str, Any], internal_models: Any = None
 ) -> dict[str, Any]:
     cfg = copy.deepcopy(base)
     src = (document.get("recipes") or [{}])[0]
@@ -51,6 +75,10 @@ def render_router_config(
     eps = cfg.setdefault("entrypoints", [])
     if not any(e.get("recipe") == RECIPE_NAME for e in eps):
         eps.append({"model_names": ["vllm-sr/auto"], "recipe": RECIPE_NAME, "default": True})
+    if callable(internal_models):
+        internal_models = internal_models()
+    elif internal_models:
+        internal_models = list(reversed(internal_models))  # given cheapest first
     if internal_models:
         cfg["recipes"] = [r for r in cfg["recipes"] if r.get("name") != INTERNAL_RECIPE] + [
             internal_recipe(internal_models)

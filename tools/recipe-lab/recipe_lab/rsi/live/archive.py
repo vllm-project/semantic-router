@@ -17,6 +17,7 @@ def slim(rec: dict[str, Any]) -> dict[str, Any]:
     sig = rec.get("signals") or {}
     return {
         "id": rec.get("id"),
+        "recipe": rec.get("recipe"),
         "timestamp": rec.get("timestamp"),
         "decision": route.get("decision") or rec.get("decision"),
         "category": rec.get("category"),

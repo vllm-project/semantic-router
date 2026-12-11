@@ -36,17 +36,17 @@ class World:
                                            "verdict": "good_fit" if q else "underpowered"}]})
 
 
-def run(cheap_quality):
+def run(cheap_quality, looks=1, hist=600):
     w = World(cheap_quality)
     w.apply(doc({}))
-    w.serve(600)  # history under the incumbent
+    w.serve(hist)  # history under the incumbent
     base = Version(id="v0", parent_id=None, candidate_id=None, verdict_ids=[], config_digest="",
                    resolved_goal_digest="", document=doc({}))
 
     class C:
         document = doc({"a": "cheap", "b": "cheap"})
 
-    cn = ScopedCanary(apply=w.apply, records=lambda: w.out, tick=lambda: w.serve(40), min_n=30,
+    cn = ScopedCanary(apply=w.apply, records=lambda: w.out, tick=lambda: w.serve(40), min_n=60 if looks > 1 else 30, looks=looks,
                       timeout_s=100, poll_s=1, sleep=lambda s: None)
     res, m, detail = cn.run(C, base, goal())
     return res, m, detail, w
@@ -84,3 +84,41 @@ def test_unscopable_change_gets_no_canary():
 
     res, _, _ = ScopedCanary(apply=w.apply, records=lambda: w.out).run(C, base, goal())
     assert res == VerdictResult.INCONCLUSIVE
+
+
+def _sig_doc(gte_a):
+    return {"recipes": [{"name": "r", "signals": {"domains": [
+        {"name": "a", "labels": ["a"], "predicate": {"gte": gte_a}},
+        {"name": "b", "labels": ["b"], "predicate": {"gte": 0.5}}]},
+        "decisions": [{"name": n, "rules": {"operator": "AND", "conditions": [{"type": "domain", "name": n}]},
+                       "modelRefs": [{"model": "m"}]} for n in ("a", "b")]}]}
+
+
+def test_threshold_change_is_scoped_to_decisions_reading_that_signal():
+    from recipe_lab.rsi.live.canary import changed_decisions, scopable
+
+    base, cand = _sig_doc(0.5), _sig_doc(0.8)
+    assert scopable(base, cand) and changed_decisions(base, cand) == {"a"}
+    h = hybrid(base, cand, ["a"])
+    sigs = {s["name"]: s["predicate"]["gte"] for s in h["recipes"][0]["signals"]["domains"]}
+    assert sigs == {"a": 0.5, "b": 0.5, "a~canary": 0.8}  # other decisions keep the original threshold
+    refs = {d["name"]: d["rules"]["conditions"][0]["name"] for d in h["recipes"][0]["decisions"]}
+    assert refs == {"a": "a~canary", "b": "b"}
+
+
+def test_recipe_level_change_is_not_scopable():
+    from recipe_lab.rsi.live.canary import scopable
+
+    cand = _sig_doc(0.5)
+    cand["recipes"][0]["learning"] = {"x": 1}
+    assert not scopable(_sig_doc(0.5), cand)
+
+
+def test_single_changed_decision_can_be_canaried_when_others_exist():
+    recs = [{"decision": d} for d in "a" * 30 + "b" * 70]
+    assert pick_canary_decisions(recs, ["a"], 0.05, total=2) == ["a"]
+
+
+def test_sequential_looks_keep_soaking_while_inconclusive_and_never_fail_a_safe_change():
+    res, m, _, _ = run(0.9, looks=4, hist=6000)
+    assert res != VerdictResult.FAIL and m["canary_n"] > 60

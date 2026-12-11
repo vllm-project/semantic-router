@@ -71,17 +71,20 @@ class PairwiseJudgeGrader:
         m = _PICK.search(text or "")
         return m.group(1).upper() if m else "TIE"
 
-    def run(self, *, seed: str = "rsi", limit: int | None = None) -> dict[str, int]:
-        q = urllib.parse.urlencode({"seed": seed})
+    def run(self, *, seed: str = "rsi", split: str = "all:1", limit: int | None = None) -> dict[str, int]:
+        q = urllib.parse.urlencode({"seed": seed, "split": split})
         manifest = self._fetch(f"{self.base}?{q}")
         tasks = self._fetch(f"{self.base}/judge-tasks?{q}&{urllib.parse.urlencode({'blinding_key': self.key})}")["tasks"]
         arms: dict[str, tuple[str, str]] = {}  # arm -> (replay id, model)
         for ex in manifest.get("examples", []):
             for i, sh in enumerate(ex.get("shadows") or []):
-                arms[_opaque(self.key, "arm", ex["id"], str(i), "True")] = (ex["lineage"]["replay_id"], ex["primary"]["model"])
-                arms[_opaque(self.key, "arm", ex["id"], str(i), "False")] = (ex["lineage"]["replay_id"], sh["model"])
+                arms[_opaque(self.key, "arm", ex["id"], str(i), "true")] = (ex["lineage"]["replay_id"], ex["primary"]["model"])
+                arms[_opaque(self.key, "arm", ex["id"], str(i), "false")] = (ex["lineage"]["replay_id"], sh["model"])
         pairs: dict[str, list[str]] = {}
-        for t in tasks[: limit * 2 if limit else None]:
+        if limit:
+            keep = list(dict.fromkeys(t["pair"] for t in tasks))[:limit]
+            tasks = [t for t in tasks if t["pair"] in set(keep)]
+        for t in tasks:
             pick = self._ask(t)
             arm = {"FIRST": t["first"]["arm"], "SECOND": t["second"]["arm"]}.get(pick, "TIE")
             pairs.setdefault(t["pair"], []).append((t, arm))  # type: ignore[arg-type]

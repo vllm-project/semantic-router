@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import os
+
 import numpy as np
 
 from recipe_lab.rsi.realdata.labels import DOMAINS, domain_of
@@ -73,8 +75,13 @@ def load_routerbench(
 
     path = Path(path)
     cache = Path(cache_dir or path.parent) / f"universe_seed{seed}.npz"
+    z = None
     if cache.exists():
-        z = np.load(cache, allow_pickle=True)
+        try:
+            z = np.load(cache, allow_pickle=True)
+        except Exception:  # a partial file from an interrupted writer: rebuild
+            z = None
+    if z is not None:
         if "cost" in z.files:
             return Universe(
                 [str(m) for m in z["models"]],
@@ -94,8 +101,9 @@ def load_routerbench(
     fold = _folds(len(df), seed)
     texts = [str(p) for p in df["prompt"]]
     p_dom, p_cx, p_ok = _fit_signals(texts, dom, correct, fold, seed)
+    tmp = cache.with_name(f"{cache.stem}.{os.getpid()}.tmp.npz")  # atomic: parallel workers share the cache
     np.savez_compressed(
-        cache,
+        tmp,
         models=np.array(models),
         correct=correct,
         cost=cost,
@@ -105,6 +113,7 @@ def load_routerbench(
         p_complexity=p_cx,
         p_success=p_ok,
     )
+    os.replace(tmp, cache)
     return Universe(models, correct, cost, dom, p_dom, p_cx, p_ok, fold)
 
 

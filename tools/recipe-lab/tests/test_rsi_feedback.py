@@ -44,7 +44,7 @@ def test_router_llm_records_which_model_served_and_its_replay_id():
 def test_pairwise_judge_grades_the_winner_and_ignores_slot_bias(tmp_path):
     key = "k"
     ex = {"id": "e1", "lineage": {"replay_id": "rep1"}, "primary": {"model": "strong"}, "shadows": [{"model": "cheap"}]}
-    arm_p, arm_s = _opaque(key, "arm", "e1", "0", "True"), _opaque(key, "arm", "e1", "0", "False")
+    arm_p, arm_s = _opaque(key, "arm", "e1", "0", "true"), _opaque(key, "arm", "e1", "0", "false")
     mk = lambda i, a, b: {"id": i, "pair": "p", "input": "q", "first": {"arm": a, "text": a}, "second": {"arm": b, "text": b}}
     tasks = [mk("t0", arm_p, arm_s), mk("t1", arm_s, arm_p)]
 
@@ -98,3 +98,16 @@ def test_internal_calls_are_labeled_by_what_their_work_achieved(tmp_path):
     PluginWriter(Llm(), lambda s: AdmissionReport(False, "no", 3, 0), rounds=1, intake=fi).write("b")
     lines = [json.loads(l) for l in open(tmp_path / "o.jsonl")]
     assert lines == [{"replay_id": "w1", "target_ref": "small", "verdict": "underpowered", "source": "plugin_admission"}]
+
+
+def test_internal_recipe_moves_to_cheapest_model_that_labels_show_is_good_enough():
+    from recipe_lab.rsi.live.renderer import rank_internal
+
+    rec = lambda m, ok: {"selected_model": m, "outcomes": [{"target": "model", "target_ref": m,
+                                                              "verdict": "good_fit" if ok else "underpowered"}]}
+    models = ["s", "m", "l"]
+    assert rank_internal(models, []) == ["l", "m", "s"]  # cold start: strongest first
+    bad = [rec("s", i % 5 == 0) for i in range(20)]  # small is mostly wrong: not trusted
+    assert rank_internal(models, bad) == ["l", "m", "s"]
+    good = bad + [rec("m", i % 10 != 0) for i in range(20)]
+    assert rank_internal(models, good) == ["m", "l", "s"]

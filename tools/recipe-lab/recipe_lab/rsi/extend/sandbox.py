@@ -26,6 +26,36 @@ class SandboxError(RuntimeError):
     pass
 
 
+_DETECTED: list[str] | None = None
+
+
+def isolation_wrapper() -> list[str]:
+    """A command prefix giving the child its own empty network namespace, or ``[]``.
+
+    Tries ``bwrap`` (no network, read-only filesystem), then ``unshare``. The
+    in-process audit hook still applies on top, so this adds a kernel-level
+    network cut that a plugin cannot undo from inside Python.
+    """
+    global _DETECTED
+    if _DETECTED is not None:
+        return _DETECTED
+    candidates = [
+        ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"],
+        ["unshare", "--net", "--pid", "--fork"],
+        ["unshare", "--map-root-user", "--net", "--pid", "--fork"],
+    ]
+    for c in candidates:
+        try:
+            r = subprocess.run([*c, "true"], capture_output=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0:
+            _DETECTED = c
+            return c
+    _DETECTED = []
+    return _DETECTED
+
+
 _RUNNER = r'''
 import json, os, resource, sys
 spec = json.loads(sys.stdin.readline())
@@ -71,8 +101,14 @@ def run_plugin(
     *,
     timeout: float = 20.0,
     mem_mb: int = 1024,
-    wrapper: Sequence[str] = (),
+    wrapper: Sequence[str] | None = None,
+    require_isolation: bool = False,
 ) -> list[dict[str, Any]]:
+    """``wrapper=None`` auto-detects kernel isolation; ``require_isolation`` refuses without it."""
+    if wrapper is None:
+        wrapper = isolation_wrapper()
+    if require_isolation and not wrapper:
+        raise SandboxError("no kernel isolation available (bwrap or unshare); refusing untrusted code")
     spec = {"source": source, "request": request, "cpu": int(timeout) + 1, "mem_mb": mem_mb, "mark": MARK}
     with tempfile.TemporaryDirectory(prefix="rsi-plugin-") as tmp:
         cmd = [*wrapper, sys.executable, "-I", "-S", "-c", _RUNNER]

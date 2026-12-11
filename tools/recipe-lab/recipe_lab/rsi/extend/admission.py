@@ -64,7 +64,8 @@ def admit(
     *,
     stats: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     timeout: float = 20.0,
-    wrapper: Sequence[str] = (),
+    wrapper: Sequence[str] | None = None,
+    require_isolation: bool = False,
     min_scenarios: int = 3,
     max_crash_frac: float = 0.2,
     min_gain: float = 0.0,
@@ -80,7 +81,7 @@ def admit(
         obj = make_objective(goal, ref_calib)
         req = {"document": doc, "stats": stats(doc) if stats else {}, "max_candidates": 4}
         try:
-            raw = run_plugin(source, req, timeout=timeout, wrapper=wrapper)
+            raw = run_plugin(source, req, timeout=timeout, wrapper=wrapper, require_isolation=require_isolation)
         except SandboxError:
             crashes += 1
             continue
