@@ -25,6 +25,9 @@ def fused_module(monkeypatch):
     norm = types.ModuleType("vllm_srun.accel.triton_rms_norm")
     norm.rms_norm = lambda *args: "rms_norm"
     monkeypatch.setitem(sys.modules, "vllm_srun.accel.triton_rms_norm", norm)
+    linear = types.ModuleType("vllm_srun.accel.triton_invariant")
+    linear.InvariantLinear = lambda *args: "linear"
+    monkeypatch.setitem(sys.modules, "vllm_srun.accel.triton_invariant", linear)
     monkeypatch.setattr(
         cuda,
         "_optional",
@@ -88,6 +91,20 @@ def test_gpus_before_ampere_have_no_invariant_rms_norm(fused_module):
     kernels = cuda.CUDAAccelerator().kernels(device("sm_75"))
     kernels.use_variants({"rms_norm": INVARIANT})
     assert kernels.select("rms_norm").source == "torch-reference"
+
+
+def test_the_invariant_linear_runs_only_where_a_model_names_it(fused_module):
+    kernels = cuda.CUDAAccelerator().kernels(device("sm_90"))
+    assert kernels.select("linear").source == "torch-reference"
+    kernels.use_variants({"linear": INVARIANT})
+    assert kernels.select("linear").source == "triton"
+    assert kernels.select("linear").exact
+
+
+def test_gpus_before_ampere_have_no_invariant_linear(fused_module):
+    kernels = cuda.CUDAAccelerator().kernels(device("sm_75"))
+    kernels.use_variants({"linear": INVARIANT})
+    assert kernels.select("linear").source == "torch-reference"
 
 
 def flash_built(monkeypatch, available, varlen_attn=None):
