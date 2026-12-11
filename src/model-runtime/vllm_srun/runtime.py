@@ -117,6 +117,14 @@ def _auto_rank(engine: str, preferred: str | None) -> tuple[int, int, str]:
     return (1, priority, engine) if priority is not None else (2, 0, engine)
 
 
+def _in_auto(engine: str) -> bool:
+    """Whether ``auto`` tries an engine: unless its ``Engine.auto`` is False."""
+    try:
+        return bool(registry.plugin("engines", engine).load().auto)
+    except Exception:
+        return True
+
+
 def choose_engine(
     name: str,
     spec: ModelSpec,
@@ -127,13 +135,15 @@ def choose_engine(
     """The named engine, or for ``auto`` the first that runs the spec on the device.
 
     ``auto`` tries ``preferred`` (the built-in table's engine for the device
-    class) first, then the engines in ``_auto_rank`` order. An engine runs
-    the spec only if it runs ``dtype`` (``Engine.dtypes``).
+    class) first, then the engines ``_in_auto`` keeps, in ``_auto_rank``
+    order. An engine runs the spec only if it runs ``dtype``
+    (``Engine.dtypes``).
     """
     candidates = [name]
     if name == AUTO_ENGINE:
         candidates = sorted(
-            registry.names("engines"), key=lambda n: _auto_rank(n, preferred)
+            (n for n in registry.names("engines") if _in_auto(n)),
+            key=lambda n: _auto_rank(n, preferred),
         )
     reasons = []
     for candidate in candidates:
