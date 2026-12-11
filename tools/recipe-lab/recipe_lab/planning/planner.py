@@ -939,7 +939,9 @@ def next_probe(choices, evidence, space, feedback):
             if site.get("shape") == "ordered_fallback"
         ]
         if sites and (
-            opaque is None or opaque.get("source") == "discovered_edit_space"
+            not space.get("depth_evidence")
+            or opaque is None
+            or opaque.get("source") == "discovered_edit_space"
         ):
             return {
                 "action": "collect_depth_observations",
