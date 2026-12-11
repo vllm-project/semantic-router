@@ -11,6 +11,7 @@ from recipe_lab.core.loop_evidence import (
     digest,
     sha,
 )
+from recipe_lab.evidence import execution_usage
 from recipe_lab.evidence.schedule import (
     canonical,
     decision,
@@ -301,6 +302,12 @@ def summarize(ledger, card_path):
         if status != "run" and "completed_after_record" in state:
             result["completed_after_record"] = state["completed_after_record"]
             result["completed_at_ns"] = state["completed_at_ns"]
+        result["execution_usage"] = {
+            role: execution_usage.summarize(
+                item for item in history if item["role"] == role
+            )
+            for role in ("baseline", "candidate")
+        }
         result["cost"] = {
             k: plan[k]
             for k in (

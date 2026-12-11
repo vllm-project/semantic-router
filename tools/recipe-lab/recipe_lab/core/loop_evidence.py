@@ -9,6 +9,8 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.evidence import execution_usage
+
 # The replay receipts' HTTP convention and the near-stream-cutoff timing
 # window (seconds) the evidence reader reports as incomplete-at-cutoff.
 HTTP_OK = 200
@@ -235,7 +237,11 @@ class Files:
     def read(self, path):
         path = path.resolve(strict=True)
         data = path.read_bytes()
-        self.refs[str(path)] = digest(data)
+        fingerprint = digest(data)
+        check(
+            self.refs.setdefault(str(path), fingerprint) == fingerprint,
+            "source receipt changed while recording",
+        )
         return data
 
     def json(self, path):
@@ -739,6 +745,17 @@ def read_run(args):
         "active configuration changed between tasks",
     )
     run_root = root.parent
+    roles = {args.strong: "strong"}
+    pricing = {
+        m["name"]: m["pricing"] for m in doc["providers"]["models"] if "pricing" in m
+    }
+    fast = getattr(args, "fast", None)
+    if fast is not None:
+        check(
+            fast in cards and fast != args.strong,
+            "fast model must be a distinct declared provider",
+        )
+        roles[fast] = "fast"
     if len(cases) == 1:
         for root_log in (
             run_root / "requests.jsonl",
@@ -747,13 +764,27 @@ def read_run(args):
             if root_log.is_file():
                 files.read(root_log)
                 break
-    for case in cases:
+    for case, observation in cases.items():
         for per_task in (
             run_root / case / "requests.jsonl",
             run_root.parent / case / "requests.jsonl",
         ):
             if per_task.is_file():
                 files.read(per_task)
+        folder = root / "runs" / case / arm / "main"
+        observation["usage"] = execution_usage.receipt(
+            dsh=files.read(folder / "requests.jsonl"),
+            **execution_usage.native_sources(
+                run_root, case, len(cases) == 1, files.read
+            ),
+            roles=roles,
+            config=config_hash,
+            pricing=pricing,
+        )
+    usage = execution_usage.summarize(
+        {"usage": case["usage"], "seconds": case["seconds"], "strict": case["correct"]}
+        for case in cases.values()
+    )
     return {
         "kind": "measurement",
         "arm": arm,
@@ -762,9 +793,11 @@ def read_run(args):
         "based_on": args.based_on,
         "public_model": args.public_model,
         "strong_model": args.strong,
+        **({"fast_model": fast} if fast else {}),
         "recipe": recipe["name"],
         "config": str(config),
         "config_sha256": config_hash,
         "cases": cases,
+        "execution_usage": usage,
         "evidence": files.refs,
     }

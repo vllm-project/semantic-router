@@ -12,7 +12,7 @@ from recipe_lab.core.loop_evidence import (
     require_isolated,
     sha,
 )
-from recipe_lab.evidence import decision_summary
+from recipe_lab.evidence import decision_summary, execution_usage
 from recipe_lab.evidence.schedule import canonical, episode_ids, parse
 from recipe_lab.planning.headroom import paired, read_matrix, summarize
 from recipe_lab.search import search_accounting, search_protocol
@@ -318,6 +318,7 @@ def freeze(ledger, args):
             "direct_strong": direct["policy_sha256"],
         },
         "direct_strong_evidence": direct,
+        **({"fast_model": parent["fast_model"]} if parent.get("fast_model") else {}),
         "holdout_instructions": sorted(allocated["holdout"]),
         "holdout_repeats": n,
     }
@@ -419,7 +420,7 @@ def development_episodes(ledger):
     return seen
 
 
-def verify_holdout_sources(folder, row, fingerprint, valid, dev_episodes):
+def verify_holdout_sources(folder, row, fingerprint, valid, dev_episodes, roles):
     expected = assignment_id(
         fingerprint, row["arm"], row["instruction_sha256"], row["repeat"]
     )
@@ -476,6 +477,24 @@ def verify_holdout_sources(folder, row, fingerprint, valid, dev_episodes):
             result["assessment"] == "invalid" and result["reason"] == row["reason"],
             "adapter invalid outcome differs",
         )
+    refs = native.get("usage_receipts", {})
+    check(
+        isinstance(refs, dict) and set(refs) <= {"dsh", "native", "replay"},
+        "unknown native usage receipt",
+    )
+    sources = {name: pinned_path(folder, ref)[1] for name, ref in refs.items()}
+    return {
+        "task": row["task"],
+        "repeat": row["repeat"],
+        "policy_sha256": row["policy_sha256"],
+        "episode_sha256": row["episode_sha256"],
+        "seconds": row["seconds"],
+        "termination": native.get("termination") if valid else row["reason"],
+        "strict": row["strict"] if valid else None,
+        "usage": execution_usage.receipt(
+            **sources, roles=roles, config=row["policy_sha256"]
+        ),
+    }
 
 
 def method_comparison(fixed, policies, baseline, candidate):
@@ -485,6 +504,26 @@ def method_comparison(fixed, policies, baseline, candidate):
             "scope": "Both methods delivered the same policy. Compare search costs.",
         }
     return {"same_policy": False, **paired(fixed[baseline], fixed[candidate])}
+
+
+def check_distinct_request_usage(by_arm):
+    seen = set()
+    for attempts in by_arm.values():
+        for attempt in attempts:
+            usage = attempt["usage"]
+            ids = set()
+            for call in usage["calls"] or []:
+                if call.get("replay_id"):
+                    ids.add(("replay", call["replay_id"]))
+                if call.get("request_id") and call.get("run_id"):
+                    ids.add(("native", call["run_id"], call["request_id"]))
+            if usage["calls"] and "native" in usage["source_sha256"]:
+                ids.add(("native_log", usage["source_sha256"]["native"]))
+            check(
+                seen.isdisjoint(ids),
+                "holdout requests reused across assignments or retries",
+            )
+            seen.update(ids)
 
 
 def score(ledger, study, fingerprint, manifest_path):
@@ -508,6 +547,10 @@ def score(ledger, study, fingerprint, manifest_path):
         "holdout repeats changed",
     )
     tasks, used, controls = {}, set(), {}
+    usage = {arm: [] for arm in policies}
+    roles = {study["direct_strong_evidence"]["strong_model"]: "strong"}
+    if study.get("fast_model"):
+        roles[study["fast_model"]] = "fast"
     for arm, cells in fixed.items():
         for (task, _), row in cells.items():
             identity = sha(row["instruction_sha256"])
@@ -520,8 +563,10 @@ def score(ledger, study, fingerprint, manifest_path):
                 and row["policy_sha256"] == policies[arm],
                 "episode lacks the frozen assignment or uses a different policy",
             )
-            verify_holdout_sources(
-                manifest_path.parent, row, fingerprint, True, dev_episodes
+            usage[arm].append(
+                verify_holdout_sources(
+                    manifest_path.parent, row, fingerprint, True, dev_episodes, roles
+                )
             )
             used.add(row["episode_sha256"])
             controls[task] = row["controls_sha256"]
@@ -558,12 +603,15 @@ def score(ledger, study, fingerprint, manifest_path):
             and elapsed >= 0,
             "invalid or reused holdout attempt",
         )
-        verify_holdout_sources(
-            manifest_path.parent, row, fingerprint, False, dev_episodes
+        usage[arm].append(
+            verify_holdout_sources(
+                manifest_path.parent, row, fingerprint, False, dev_episodes, roles
+            )
         )
         used.add(key)
         invalid_cost[arm]["attempts"] += 1
         invalid_cost[arm]["wall_seconds"] += elapsed
+    check_distinct_request_usage(usage)
     by_task = {
         task: {
             arm: [
@@ -590,6 +638,10 @@ def score(ledger, study, fingerprint, manifest_path):
         "holdout": {arm: summarize(cells.values()) for arm, cells in fixed.items()},
         "by_task": by_task,
         "invalid_holdout": invalid_cost,
+        "execution_usage": {
+            arm: {"summary": execution_usage.summarize(attempts), "attempts": attempts}
+            for arm, attempts in usage.items()
+        },
         "versus_controls": {
             m: {c: method_comparison(fixed, policies, c, m) for c in CONTROLS}
             for m in methods

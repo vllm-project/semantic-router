@@ -923,6 +923,30 @@ Supply one `--schedule-card` per study to pass completed decisions to the next
 proposer. The unpaired list always withholds assignment-bound measurements.
 A changed source receipt invalidates readback.
 
+#### Read execution usage
+
+`loop record` saves each task's request usage in `cases[task].usage` and the
+arm totals in `execution_usage`. The required `--strong` and optional `--fast`
+label observed model aliases. The per-task DSH log counts dispatches, including
+unsuccessful calls. For AgentBench, place the original `requests.jsonl` in
+`RUN/TASK/` (or `RUN/` for a single task). A sibling `router-replay.jsonl`
+adds backend charges and router-model overhead by matching the response replay
+ID. The receipt retains the source hashes. Each request must match by ID or,
+for older bridges, by a unique combination of selected model, HTTP status and
+the exact proxy duration copied into the DSH log. Conflicting or ambiguous
+matches leave the original DSH evidence in place.
+
+`loop decision-summary` reports execution usage separately for the parent and
+challenger. In a holdout matrix the assignment-bound native run can pin sibling
+JSONL files in `usage_receipts` using the usual `file` and `sha256` references.
+The keys are `dsh` for dispatch/response events, `native` for AgentBench requests
+and `replay` for Router records. `improver-eval` reports one row per attempt
+with its policy, task, repeat, duration and termination. Proposal-model tokens
+remain in the search method's budget. An unpriced call still contributes its
+known tokens. A missing counter or a partially priced arm has a null total
+and reports its observed coverage. Cost per solved task-repeat includes failed
+attempts and retries and is null when no task-repeat was solved.
+
 ### Check whether a matched-budget search comparison can start
 
 Use `search-preflight --protocol protocol.json` through the same CLI before

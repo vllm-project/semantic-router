@@ -660,7 +660,14 @@ class LoopTest(unittest.TestCase):
             json.dumps(
                 {
                     "request_id": "req-1",
-                    "response_headers": {"x-vsr-replay-id": "rp-1"},
+                    "input_tokens": 120,
+                    "output_tokens": 11,
+                    "status_code": 200,
+                    "latency_seconds": 1.23,
+                    "response_headers": {
+                        "x-vsr-replay-id": "rp-1",
+                        "x-vsr-selected-model": "A",
+                    },
                 }
             )
             + "\n",
@@ -669,6 +676,10 @@ class LoopTest(unittest.TestCase):
         record = self.record("fixed")
         row = loop.Ledger(self.workspace).measure(record)
         self.assertIn(str(harness.resolve()), row["evidence"])
+        model = row["execution_usage"]["by_model"]["A"]
+        self.assertEqual(model["roles"], ["strong"])
+        self.assertEqual(model["input_tokens"]["total"], 120)
+        self.assertIsNone(model["cache_read_tokens"]["total"])
         loop.verify_evidence(row)
 
     def test_working_proposal_targets_only_public_recipe(self):

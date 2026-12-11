@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import shutil
 import unittest
 
@@ -291,10 +292,23 @@ class ImproverEvalTest(unittest.TestCase):
                 ),
             )
             native = root / f"native-{index}.json"
+            requests = root / f"usage-{index}.jsonl"
+            requests.write_text(
+                json.dumps(
+                    {
+                        "request_id": f"request-{index}",
+                        "input_tokens": 100,
+                        "output_tokens": 10,
+                        "response_headers": {"x-vsr-selected-model": "A"},
+                    }
+                ),
+                encoding="utf-8",
+            )
             fixtures.put(
                 native,
                 {
                     "assignment_id": assigned[row["arm"]],
+                    "usage_receipts": {"native": pin(requests)},
                     "episode_sha256": row["episode_sha256"],
                     "instruction_sha256": row["instruction_sha256"],
                     "policy_sha256": row["policy_sha256"],
@@ -365,6 +379,13 @@ class ImproverEvalTest(unittest.TestCase):
             dict.fromkeys(METHODS, 1),
         )
         self.assertEqual(result["invalid_holdout"]["existing_skill"]["wall_seconds"], 3)
+        usage = result["execution_usage"]["existing_skill"]
+        self.assertEqual(usage["summary"]["attempts"], 2)
+        self.assertEqual(
+            usage["summary"]["by_model"]["A"]["input_tokens"]["total"], 200
+        )
+        self.assertEqual(usage["attempts"][-1]["termination"], "judge unavailable")
+        self.assertIsNone(usage["summary"]["amount"])
         self.assertEqual(self.cli(*args), result)
         fixtures.put(manifest, dict(fixtures.get(manifest), invalid_attempts=[]))
         self.invalid(*args)

@@ -20,6 +20,7 @@ from recipe_lab.core.loop_evidence import (
     packet_split,
     sha,
 )
+from recipe_lab.evidence import execution_usage
 from recipe_lab.evidence.signature import signature
 from recipe_lab.planning.headroom import unique_fields
 
@@ -549,6 +550,12 @@ def measurements_for(ledger, attempt, parent, config_hash):
         "strict": case["correct"],
         "seconds": case["seconds"],
         "timing_source": "dsh_agent_seconds",
+        "termination": case["termination"],
+        "usage": case.get("usage")
+        or execution_usage.receipt(
+            dsh=result.with_name("requests.jsonl").read_bytes(),
+            roles={row["strong_model"]: "strong"},
+        ),
         "run_fingerprints": files,
         "evidence": {"measurement": row["record_id"]},
     }
@@ -660,11 +667,14 @@ def invalid_attempt(attempt, parent, config_hash):
         check(reason == "runner_error", "native execution protocol missing")
     if (folder / "provider.json").is_file():
         check_client(folder, parent["public_model"], controls["client_window"])
-    files = {
-        n: digest((folder / n).read_bytes())
-        for n in ("result.json", "requests.jsonl")
-        if (folder / n).is_file()
-    }
+    files = {}
+    requests = None
+    for name in ("result.json", "requests.jsonl"):
+        if (folder / name).is_file():
+            raw = (folder / name).read_bytes()
+            files[name] = digest(raw)
+            if name == "requests.jsonl":
+                requests = raw
     if len(files) != 2:  # noqa: PLR2004
         files.update(
             {
@@ -677,6 +687,18 @@ def invalid_attempt(attempt, parent, config_hash):
         "reason": reason,
         "seconds": (end["monotonic_ns"] - start["monotonic_ns"]) / 1_000_000_000,
         "timing_source": "driver_attempt_wall_seconds",
+        "termination": reason,
+        "usage": execution_usage.receipt(
+            dsh=requests,
+            config=config_hash,
+            roles={
+                parent["strong_model"]: "strong",
+                **({parent["fast_model"]: "fast"} if parent.get("fast_model") else {}),
+            },
+            **execution_usage.native_sources(
+                root.parent, task, len(frozen["cases"]) == 1, Path.read_bytes
+            ),
+        ),
         "run_fingerprints": files,
         "evidence": {"invalid_run": str(root.parent), "arm": arm, "file_sha256": meta},
     }
@@ -925,6 +947,11 @@ def replay_attempts(ledger, card, report, parent, state, attempt_file=None):
             "task outside development card",
         )
         item = collect(ledger, attempt, parent, report)
+        # Keep pre-accounting frozen attempts byte-for-byte replayable.
+        previous = old or physical.get(item["episode_sha256"])
+        if previous is not None and "usage" not in previous:
+            item.pop("usage", None)
+            item.pop("termination", None)
         identity = item["episode_sha256"]
         check(
             identity not in state["historical_episodes"],

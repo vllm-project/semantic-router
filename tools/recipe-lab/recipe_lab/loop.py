@@ -559,6 +559,7 @@ def build_parser(*, prog=None):
     )
     for flag in ("run", "arm", "config", "public-model", "strong", "hypothesis"):
         record.add_argument("--" + flag, required=True)
+    record.add_argument("--fast", help="model alias to label as fast in execution usage")
     record.add_argument(
         "--based-on", help="development measurement that motivated this change"
     )

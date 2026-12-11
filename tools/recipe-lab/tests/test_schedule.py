@@ -2,6 +2,7 @@
 
 import shutil
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -461,6 +462,29 @@ class ScheduleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "retain as historical"):
             self.poll()
         self.assertEqual(fixtures.get(state), old)
+
+    def test_legacy_failed_attempt_with_torn_request_log_can_be_replayed(self):
+        slot = self.poll()["next"]
+        attempt = self.fresh_run(slot, status="model_endpoint_error")
+        log = (
+            Path(attempt["invalid_run"])
+            / "dsh"
+            / "runs"
+            / slot["task"]
+            / attempt["arm"]
+            / "main"
+            / "requests.jsonl"
+        )
+        with log.open("ab") as stream:
+            stream.write(b'\n{"event":')
+        plan = self.poll(attempt)
+        path = self.root / "ledger/schedules/pilot/state.json"
+        state = fixtures.get(path)
+        old = state["attempts"][0]
+        self.assertEqual(old["usage"]["status"], "partial_dispatch_receipts")
+        del old["usage"], old["termination"]
+        fixtures.put(path, state)
+        self.assertEqual(self.poll(attempt), plan)
 
     def test_paired_guard_loss_blocks_advance_despite_more_total_passes(self):
         card = dict(self.protocol, repeats=4, budget_episodes=16)
