@@ -178,6 +178,10 @@ Deployment facts, which have no flags:
 | `VLLM_SR_K8S_ROUTER_LOG_SELECTOR` | Label selector of the Router pods **Logs** reads when no spool is mounted and the Dashboard runs in Kubernetes; default `app=router`. |
 | `VLLM_SR_K8S_DASHBOARD_LOG_SELECTOR` | Label selector of the Dashboard pods; default `app=dashboard`. |
 | `VLLM_SR_K8S_ENVOY_LOG_SELECTOR` | Label selector of the Envoy pods; unset, Envoy logs are not read from Kubernetes. |
+| `VLLM_SR_K8S_LOG_COMPONENTS` | More components **Logs** reads from pods, as comma-separated lowercase names such as `api,worker`; each needs its own `VLLM_SR_K8S_<NAME>_LOG_SELECTOR`, with `-` in the name written `_`. |
+| `VLLM_SR_K8S_<NAME>_LOG_CONTAINER` | The container a component's logs come from, for example `VLLM_SR_K8S_ROUTER_LOG_CONTAINER=semantic-router`; default the container named after the component. |
+| `VLLM_SR_K8S_KUBECONFIG` | A kubeconfig whose credentials read pod logs in place of the Dashboard's service account, for clusters where it cannot be granted a Role. Mount it from a Secret. |
+| `VLLM_SR_K8S_NAMESPACE` | The namespace of the pods **Logs** reads. |
 
 ### External decision APIs
 
@@ -210,11 +214,16 @@ account needs `get` and `update` on that ConfigMap, which the chart's
 
 Without a log spool, a Dashboard running in Kubernetes reads recent log lines
 of the pods those selectors match through the Kubernetes API, with its own
-service account. It reads the namespace in `VLLM_SR_K8S_CONFIGMAP_NAMESPACE`,
-else its own, and the container named after the component, else each pod's
-first container. Replicas are merged by timestamp and each line names its
-pod. Lines pass the same redaction and size limits as the spool, and the
-Dashboard still runs no container runtime. The service account needs this
+service account, or with the credentials of the kubeconfig in
+`VLLM_SR_K8S_KUBECONFIG` when that is set. It reads the namespace in
+`VLLM_SR_K8S_NAMESPACE`, else `VLLM_SR_K8S_CONFIGMAP_NAMESPACE`, else the
+kubeconfig context's, else its own. From each pod it reads the container a
+component's `_LOG_CONTAINER` variable names, else the container named after
+the component, else the pod's first container; a native sidecar (an init
+container with `restartPolicy: Always`) counts as a container. Replicas are
+merged by timestamp and each line names its pod. Lines pass the same
+redaction and size limits as the spool, and the Dashboard still runs no
+container runtime. The service account, or the kubeconfig's user, needs this
 Role in that namespace, bound to it with a RoleBinding:
 
 ```yaml

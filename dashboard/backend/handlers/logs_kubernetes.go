@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/k8s/configwriter"
 )
@@ -34,17 +36,34 @@ const (
 	maxPodLogStreamBytes = 8 << 20
 	// Room for the RFC 3339 timestamp the kubelet puts before each line.
 	podLogTimestampAllowance = 64
+
+	// podLogKubeconfigEnv names a kubeconfig whose credentials read the pod
+	// logs, for a Dashboard whose service account has no Role to read them.
+	podLogKubeconfigEnv = "VLLM_SR_K8S_KUBECONFIG"
+	// podLogNamespaceEnv names the namespace of the pods to read.
+	podLogNamespaceEnv = "VLLM_SR_K8S_NAMESPACE"
+	// podLogComponentsEnv lists more components to read, each with its own
+	// VLLM_SR_K8S_<NAME>_LOG_SELECTOR.
+	podLogComponentsEnv = "VLLM_SR_K8S_LOG_COMPONENTS"
 )
 
 // podLogComponents name the label selector variable and default of each
 // component. Envoy has no default, so it is read only from pods a deployment
 // names.
 var podLogComponents = []struct {
-	name, selectorEnv, defaultSelector string
+	name, defaultSelector string
 }{
-	{name: "router", selectorEnv: "VLLM_SR_K8S_ROUTER_LOG_SELECTOR", defaultSelector: "app=router"},
-	{name: "envoy", selectorEnv: "VLLM_SR_K8S_ENVOY_LOG_SELECTOR"},
-	{name: "dashboard", selectorEnv: "VLLM_SR_K8S_DASHBOARD_LOG_SELECTOR", defaultSelector: "app=dashboard"},
+	{name: "router", defaultSelector: "app=router"},
+	{name: "envoy"},
+	{name: "dashboard", defaultSelector: "app=dashboard"},
+}
+
+// podLogComponentName is a name VLLM_SR_K8S_LOG_COMPONENTS may add.
+var podLogComponentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// podLogEnv is a component's VLLM_SR_K8S_<NAME>_LOG_<kind> variable.
+func podLogEnv(component, kind string) string {
+	return "VLLM_SR_K8S_" + strings.ToUpper(strings.ReplaceAll(component, "-", "_")) + "_LOG_" + kind
 }
 
 // podLogStreamer opens the log tail of one pod container.
@@ -54,7 +73,9 @@ type podLogComponent struct {
 	name        string
 	selectorEnv string
 	selector    string
-	invalid     bool
+	// container is the container its CONTAINER variable names, if any.
+	container string
+	invalid   bool
 }
 
 type podLogTarget struct {
@@ -69,35 +90,92 @@ type podLogLine struct {
 }
 
 // podLogSource reads component logs from pods through the Kubernetes API,
-// with the service account of the Dashboard pod.
+// with the service account of the Dashboard pod or a kubeconfig's
+// credentials.
 type podLogSource struct {
 	client     kubernetes.Interface
 	namespace  string
 	components []podLogComponent
 	stream     podLogStreamer
+	// fromKubeconfig is set when VLLM_SR_K8S_KUBECONFIG's credentials read.
+	fromKubeconfig bool
 }
 
-// newInClusterPodLogSource returns nil outside a Kubernetes cluster.
-func newInClusterPodLogSource() *podLogSource {
+// readsComponent reports whether the source reads a component of that name;
+// a nil source reads none.
+func (source *podLogSource) readsComponent(name string) bool {
+	if source == nil {
+		return false
+	}
+	for _, component := range source.components {
+		if component.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// newClusterPodLogSource reads pod logs with VLLM_SR_K8S_KUBECONFIG's
+// credentials when it is set, else with the Dashboard pod's service account.
+// It returns nil when neither is available.
+func newClusterPodLogSource(getenv func(string) string) *podLogSource {
+	if path := strings.TrimSpace(getenv(podLogKubeconfigEnv)); path != "" {
+		clientConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+			&clientcmd.ClientConfigLoadingRules{ExplicitPath: path}, &clientcmd.ConfigOverrides{})
+		config, err := clientConfig.ClientConfig()
+		if err != nil {
+			log.Printf("Logs: %s could not be loaded: %s", podLogKubeconfigEnv, redactURLsForLog(err.Error()))
+			return nil
+		}
+		contextNamespace, overridden, _ := clientConfig.Namespace()
+		if !overridden && !kubeconfigNamesNamespace(clientConfig) {
+			contextNamespace = ""
+		}
+		source := newPodLogSourceFromConfig(config, podLogNamespace(getenv, contextNamespace), getenv)
+		if source != nil {
+			source.fromKubeconfig = true
+			log.Printf("Logs: without a log spool, pod logs are read from namespace %q with %s", source.namespace, podLogKubeconfigEnv)
+		}
+		return source
+	}
 	config, err := rest.InClusterConfig()
 	if err != nil {
 		return nil
 	}
-	client, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		log.Printf("Logs: the Kubernetes client could not be built: %v", err)
-		return nil
+	source := newPodLogSourceFromConfig(config, podLogNamespace(getenv, ""), getenv)
+	if source != nil {
+		log.Printf("Logs: without a log spool, pod logs are read from namespace %q", source.namespace)
 	}
-	source := newPodLogSource(client, inClusterNamespace(), os.Getenv)
-	log.Printf("Logs: without a log spool, pod logs are read from namespace %q", source.namespace)
 	return source
 }
 
-// inClusterNamespace is the namespace of the Router ConfigMap, else the
-// Dashboard pod's own.
-func inClusterNamespace() string {
-	if namespace := strings.TrimSpace(os.Getenv(configwriter.ConfigMapNamespaceEnv)); namespace != "" {
-		return namespace
+func newPodLogSourceFromConfig(config *rest.Config, namespace string, getenv func(string) string) *podLogSource {
+	client, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		log.Printf("Logs: the Kubernetes client could not be built: %s", redactURLsForLog(err.Error()))
+		return nil
+	}
+	return newPodLogSource(client, namespace, getenv)
+}
+
+// kubeconfigNamesNamespace reports whether the kubeconfig's current context
+// names a namespace, as clientcmd otherwise answers "default".
+func kubeconfigNamesNamespace(clientConfig clientcmd.ClientConfig) bool {
+	raw, err := clientConfig.RawConfig()
+	if err != nil {
+		return false
+	}
+	current, ok := raw.Contexts[raw.CurrentContext]
+	return ok && current.Namespace != ""
+}
+
+// podLogNamespace is VLLM_SR_K8S_NAMESPACE, else the namespace of the Router
+// ConfigMap, else the kubeconfig context's, else the Dashboard pod's own.
+func podLogNamespace(getenv func(string) string, contextNamespace string) string {
+	for _, namespace := range []string{getenv(podLogNamespaceEnv), getenv(configwriter.ConfigMapNamespaceEnv), contextNamespace} {
+		if namespace = strings.TrimSpace(namespace); namespace != "" {
+			return namespace
+		}
 	}
 	data, err := os.ReadFile(serviceAccountNamespaceFile)
 	if err != nil {
@@ -114,21 +192,40 @@ func newPodLogSource(client kubernetes.Interface, namespace string, getenv func(
 			return client.CoreV1().Pods(namespace).GetLogs(pod, options).Stream(ctx)
 		},
 	}
-	for _, component := range podLogComponents {
-		selector := strings.TrimSpace(getenv(component.selectorEnv))
+	add := func(name, defaultSelector string) {
+		selectorEnv := podLogEnv(name, "SELECTOR")
+		selector := strings.TrimSpace(getenv(selectorEnv))
 		if selector == "" {
-			selector = component.defaultSelector
+			selector = defaultSelector
 		}
 		if selector == "" {
-			continue
+			return
 		}
 		_, err := labels.Parse(selector)
 		source.components = append(source.components, podLogComponent{
-			name:        component.name,
-			selectorEnv: component.selectorEnv,
+			name:        name,
+			selectorEnv: selectorEnv,
 			selector:    selector,
+			container:   strings.TrimSpace(getenv(podLogEnv(name, "CONTAINER"))),
 			invalid:     err != nil,
 		})
+	}
+	known := map[string]bool{"all": true}
+	for _, component := range podLogComponents {
+		known[component.name] = true
+		add(component.name, component.defaultSelector)
+	}
+	for _, name := range strings.Split(getenv(podLogComponentsEnv), ",") {
+		name = strings.TrimSpace(name)
+		if name == "" || known[name] {
+			continue
+		}
+		known[name] = true
+		if !podLogComponentName.MatchString(name) {
+			log.Printf("Logs: %s names %q, which is not a lowercase component name; it is skipped", podLogComponentsEnv, name)
+			continue
+		}
+		add(name, "")
 	}
 	return source
 }
@@ -149,7 +246,7 @@ func (source *podLogSource) read(ctx context.Context, component string, lines in
 	}
 	selected := source.selectComponents(component)
 	if len(selected) == 0 {
-		response.Message = fmt.Sprintf("No pod selector is set for %s. Set %s to the label selector of its pods.", component, podLogSelectorEnv(component))
+		response.Message = fmt.Sprintf("No pod selector is set for %s. Set %s to the label selector of its pods.", component, podLogEnv(component, "SELECTOR"))
 		return response
 	}
 
@@ -167,7 +264,7 @@ func (source *podLogSource) read(ctx context.Context, component string, lines in
 		if err != nil {
 			return source.failed(response, err, "list pods", "list", "pods")
 		}
-		found, waiting, omitted := podLogTargets(candidate.name, list.Items)
+		found, waiting, omitted := podLogTargets(candidate, list.Items)
 		switch {
 		case len(list.Items) == 0:
 			notes = append(notes, fmt.Sprintf("No pods match %s in namespace %q.", candidate.selector, source.namespace))
@@ -235,27 +332,26 @@ func (source *podLogSource) selectComponents(component string) []podLogComponent
 	return nil
 }
 
-func podLogSelectorEnv(component string) string {
-	for _, candidate := range podLogComponents {
-		if candidate.name == component {
-			return candidate.selectorEnv
-		}
-	}
-	return ""
-}
-
 // failed answers a Kubernetes API error. A permission the service account
 // lacks is a deployment fault the answer names; anything else is an error.
 func (source *podLogSource) failed(response LogsResponse, err error, action, verb, resource string) LogsResponse {
 	response.Logs = []LogEntry{}
 	response.Pods = nil
 	switch {
+	case apierrors.IsForbidden(err) && source.fromKubeconfig:
+		response.Supported = false
+		response.Message = fmt.Sprintf(
+			"The credentials in %s cannot %s in namespace %q. They need the %s verb on %s there.",
+			podLogKubeconfigEnv, action, source.namespace, verb, resource,
+		)
 	case apierrors.IsForbidden(err):
 		response.Supported = false
 		response.Message = fmt.Sprintf(
-			"The Dashboard's service account cannot %s in namespace %q. Grant it the %s verb on %s in a Role bound to that service account.",
-			action, source.namespace, verb, resource,
+			"The Dashboard's service account cannot %s in namespace %q. Grant it the %s verb on %s in a Role bound to that service account, or set %s to a kubeconfig that may.",
+			action, source.namespace, verb, resource, podLogKubeconfigEnv,
 		)
+	case apierrors.IsUnauthorized(err) && source.fromKubeconfig:
+		response.Error = fmt.Sprintf("The Kubernetes API rejected the credentials in %s.", podLogKubeconfigEnv)
 	case apierrors.IsUnauthorized(err):
 		response.Error = "The Kubernetes API rejected the Dashboard's service account credentials."
 	case errors.Is(err, context.DeadlineExceeded):
@@ -269,7 +365,7 @@ func (source *podLogSource) failed(response LogsResponse, err error, action, ver
 
 // podLogTargets picks the started pods of one component, running pods first,
 // at most maxPodLogPodsPerComponent of them.
-func podLogTargets(component string, pods []corev1.Pod) (targets []podLogTarget, waiting, omitted int) {
+func podLogTargets(component podLogComponent, pods []corev1.Pod) (targets []podLogTarget, waiting, omitted int) {
 	started := make([]corev1.Pod, 0, len(pods))
 	for _, pod := range pods {
 		if pod.Status.Phase == corev1.PodPending {
@@ -291,18 +387,33 @@ func podLogTargets(component string, pods []corev1.Pod) (targets []podLogTarget,
 		started = started[:maxPodLogPodsPerComponent]
 	}
 	for _, pod := range started {
-		targets = append(targets, podLogTarget{component: component, pod: pod.Name, container: podLogContainer(pod, component)})
+		targets = append(targets, podLogTarget{component: component.name, pod: pod.Name, container: podLogContainer(pod, component.name, component.container)})
 	}
 	return targets, waiting, omitted
 }
 
-// podLogContainer prefers the container named after the component, else the
-// pod's first container.
-func podLogContainer(pod corev1.Pod, component string) string {
+// podLogContainer is the container a component's logs come from: the one its
+// CONTAINER variable names, else the one named after the component, among
+// the pod's containers and its native sidecars (init containers that keep
+// running), else the pod's first container. A named container the pod lacks
+// is still asked for, so the API's answer says it is missing.
+func podLogContainer(pod corev1.Pod, component, named string) string {
+	want := named
+	if want == "" {
+		want = component
+	}
 	for _, container := range pod.Spec.Containers {
-		if container.Name == component {
+		if container.Name == want {
 			return container.Name
 		}
+	}
+	for _, container := range pod.Spec.InitContainers {
+		if container.Name == want && container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			return container.Name
+		}
+	}
+	if named != "" {
+		return named
 	}
 	if len(pod.Spec.Containers) > 0 {
 		return pod.Spec.Containers[0].Name
