@@ -924,6 +924,33 @@ recipes:
             history_turns: 1
             render: text
             max_state_bytes: 8000
+            session_memory: segment
+        # The session's tasks, as protection's session policy remembers them,
+        # go first for a rule that reads them (input.session_memory): the open
+        # task and up to three earlier ones, each with its labels and, while
+        # the conversation holds it, the first sentence of its opening
+        # instruction. The whole question is in
+        # config/fragments/signal/systemone/continuity.yaml.
+        - name: continuity
+          description: Whether the instruction continues the previous task, starts a related one, returns to an earlier one or starts a new one.
+          deployment: decision-gateway
+          question:
+            type: choice
+            instructions: How does the current instruction relate to the task the previous instruction asked for?
+            choices:
+              - key: continues
+                description: the same task goes on
+              - key: related
+                description: a new subtask toward the same goal
+              - key: returns
+                description: back to a task from before the previous instruction
+              - key: new
+                description: an unrelated task or a question on another topic
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
+            session_memory: segment
         # Image and video parts of the current turn go to a deployment that
         # declares the input modality (input.audio is refused until one can).
         - name: chart_request
@@ -2574,6 +2601,25 @@ global:
         # model of the instruction it serves, without evaluating routing
         # signals. Guard rules over tool results still check its new results.
         hold_decision_on_tool_turns: false
+        # Keep a routing memory of each agent session under its protection
+        # key: the tasks it works on, how each answer went and the models
+        # whose prompt cache is warm, as labels, counts and hashes, never the
+        # user's text. Observe mode records only. Rules read its summary with
+        # input.session_memory.
+        session_policy:
+          enabled: true
+          mode: observe
+          memory:
+            ttl_seconds: 7200
+            max_bytes: 4096
+            opener_excerpt_bytes: 120
+          # The systemone rules whose answers the memory records; empty
+          # records none.
+          questions:
+            continuity: continuity
+            feedback: ""
+            role: request_kind
+            pace: ""
       state_store:
         backend: redis
         ttl_seconds: 86400

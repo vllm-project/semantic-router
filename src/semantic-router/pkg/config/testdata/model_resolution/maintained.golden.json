@@ -29,6 +29,7 @@
       "default/systemone.chart_request": "systemone https://gateway.example.com/Unified/v1/systemone vllm-sr/d3-ultra",
       "default/systemone.clinical_query_intent": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
       "default/systemone.content-risk": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
+      "default/systemone.continuity": "systemone https://gateway.example.com/Unified/v1/systemone vllm-sr/d3-ultra",
       "default/systemone.difficulty": "model_runtime vllm-sr/Decision-2.0-Kai-0.6B@cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764 auto replicas=0",
       "default/systemone.generic-safety-score": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
       "default/systemone.instruction_follow_up": "systemone https://gateway.example.com/Unified/v1/systemone vllm-sr/d3-ultra",

@@ -1,0 +1,87 @@
+package config
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+)
+
+const sessionPolicyField = "global.router.learning.protection.session_policy"
+
+// validateSessionPolicyConfig checks the session policy: its mode and
+// bounds, that protection, whose key the memory is kept under, is on, that
+// the questions it reads are systemone rules, and that a rule reads
+// input.session_memory only where there is a memory.
+func validateSessionPolicyConfig(cfg *RouterConfig) error {
+	protection := cfg.RouterLearning.Protection
+	policy := protection.EffectiveSessionPolicy()
+	if session := protection.SessionPolicy; session != nil {
+		switch session.Mode {
+		case "", SessionPolicyModeObserve:
+		default:
+			return fmt.Errorf("%s.mode must be %q, got %q", sessionPolicyField, SessionPolicyModeObserve, session.Mode)
+		}
+		for _, bound := range []struct {
+			field    string
+			value    *int
+			min, max int
+		}{
+			{"memory.ttl_seconds", session.Memory.TTLSeconds, 60, 86400},
+			{"memory.max_bytes", session.Memory.MaxBytes, 1024, 16384},
+			{"memory.opener_excerpt_bytes", session.Memory.OpenerExcerptBytes, 16, 400},
+		} {
+			if bound.value != nil && (*bound.value < bound.min || *bound.value > bound.max) {
+				return fmt.Errorf("%s.%s must be within [%d, %d], got %d", sessionPolicyField, bound.field, bound.min, bound.max, *bound.value)
+			}
+		}
+	}
+	rules := systemOneRuleNames(cfg)
+	if !policy.Enabled {
+		for _, rule := range rules {
+			if rule.readsMemory {
+				return fmt.Errorf("systemone rule %q reads input.session_memory, which needs %s.enabled", rule.name, sessionPolicyField)
+			}
+		}
+		return nil
+	}
+	if !cfg.RouterLearning.Enabled || !protection.EffectiveEnabled() {
+		return fmt.Errorf("%s keeps each session's memory under its protection key; enable global.router.learning and its protection", sessionPolicyField)
+	}
+	// A question no recipe asks records no answer; the policy is global and
+	// the questions belong to the recipes that route agent sessions.
+	if session := protection.SessionPolicy; session != nil {
+		for _, question := range []struct {
+			field string
+			name  *string
+		}{
+			{"continuity", session.Questions.Continuity},
+			{"feedback", session.Questions.Feedback},
+			{"role", session.Questions.Role},
+			{"pace", session.Questions.Pace},
+		} {
+			if question.name != nil && *question.name != "" && !slices.ContainsFunc(rules, func(rule systemOneRuleName) bool { return rule.name == *question.name }) {
+				logging.Warnf("%s.questions.%s names %q, which no recipe declares as a systemone rule; the memory records no answer for it",
+					sessionPolicyField, question.field, *question.name)
+			}
+		}
+	}
+	return nil
+}
+
+type systemOneRuleName struct {
+	name        string
+	readsMemory bool
+}
+
+// systemOneRuleNames lists the systemone rules of every recipe that may
+// route a request.
+func systemOneRuleNames(cfg *RouterConfig) []systemOneRuleName {
+	var names []systemOneRuleName
+	for _, scoped := range cfg.consumerScopes() {
+		for _, rule := range scoped.SystemOneRules {
+			names = append(names, systemOneRuleName{name: rule.Name, readsMemory: rule.Input.ReadsSessionMemory()})
+		}
+	}
+	return names
+}

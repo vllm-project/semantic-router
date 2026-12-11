@@ -89,6 +89,7 @@ type ConversationTurn struct {
 
 // The labels of a text state's sections (SystemOneInput.Render).
 const (
+	textLabelSessionTasks        = "Session tasks:"
 	textLabelPreviousInstruction = "Previous instruction:"
 	textLabelPreviousAnswer      = "Previous answer:"
 	textLabelCurrentInstruction  = "Current instruction:"
@@ -141,6 +142,7 @@ type systemOneReading struct {
 	images                []string
 	videos                []string
 	videosIncomplete      bool
+	sessionMemory         string
 }
 
 // previousAnswer is the last assistant turn before the current user turn,
@@ -218,6 +220,9 @@ func (r systemOneReading) textSections(input config.SystemOneInput) []textSectio
 			sections = append(sections, textSection{label: label, text: tailCap(text, input.MaxStateBytes)})
 		}
 	}
+	if input.ReadsSessionMemory() {
+		add(textLabelSessionTasks, r.sessionMemory)
+	}
 	for index, turn := range r.turns {
 		switch {
 		case !read[index]:
@@ -269,6 +274,9 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 			return
 		}
 		parts[name] = tailCap(text, input.MaxStateBytes)
+	}
+	if input.ReadsSessionMemory() {
+		add("session_memory", r.sessionMemory)
 	}
 	if input.ReadsHistory() {
 		add("history", strings.Join(r.historyTexts(input), "\n\n"))

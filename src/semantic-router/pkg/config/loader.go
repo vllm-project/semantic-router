@@ -548,7 +548,7 @@ func rejectUnsupportedGlobalRouterLearningFields(raw map[string]interface{}) err
 	if err := rejectUnsupportedProtectionLearningFields(
 		"global.router.learning.protection",
 		nestedStringMap(learning["protection"]),
-		[]string{"enabled", "scope", "identity", "tuning", "release", "hold_decision_on_tool_turns"},
+		[]string{"enabled", "scope", "identity", "tuning", "release", "hold_decision_on_tool_turns", "session_policy"},
 	); err != nil {
 		return err
 	}
@@ -610,6 +610,20 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 			nestedStringMap(identityMap["headers"]),
 			[]string{"session", "conversation", "agent"},
 		); err != nil {
+			return err
+		}
+	}
+	if session, ok := raw["session_policy"]; ok {
+		sessionMap := nestedStringMap(session)
+		if err := rejectUnknownMapFields(prefix+".session_policy", sessionMap, []string{"enabled", "mode", "memory", "questions"}); err != nil {
+			return err
+		}
+		if err := rejectUnknownMapFields(prefix+".session_policy.memory", nestedStringMap(sessionMap["memory"]),
+			[]string{"ttl_seconds", "max_bytes", "opener_excerpt_bytes"}); err != nil {
+			return err
+		}
+		if err := rejectUnknownMapFields(prefix+".session_policy.questions", nestedStringMap(sessionMap["questions"]),
+			[]string{"continuity", "feedback", "role", "pace"}); err != nil {
 			return err
 		}
 	}

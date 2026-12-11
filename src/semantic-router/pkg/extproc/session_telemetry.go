@@ -76,6 +76,7 @@ func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing 
 	// Routing ownership follows the dispatch identity; protocol telemetry keeps
 	// its own Chat fingerprint or Responses lineage without creating an owner.
 	recordRouterSessionUsageFromContext(ctx, usage, pricing, accounting)
+	recordRoutingMemoryUsage(ctx, usage, sessionTurnCost(usage, pricing))
 
 	domain := consts.UnknownLabel
 	if ctx.VSRSelectedCategory != "" {

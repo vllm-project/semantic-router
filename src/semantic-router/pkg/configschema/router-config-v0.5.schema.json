@@ -6319,6 +6319,9 @@
         },
         "hold_decision_on_tool_turns": {
           "type": "boolean"
+        },
+        "session_policy": {
+          "$ref": "#/$defs/SessionPolicyConfig"
         }
       },
       "additionalProperties": false,
@@ -6917,6 +6920,66 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "SessionMemoryConfig": {
+      "properties": {
+        "ttl_seconds": {
+          "type": "integer",
+          "maximum": 86400,
+          "minimum": 60
+        },
+        "max_bytes": {
+          "type": "integer",
+          "maximum": 16384,
+          "minimum": 1024
+        },
+        "opener_excerpt_bytes": {
+          "type": "integer",
+          "maximum": 400,
+          "minimum": 16
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPolicyConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe"
+          ]
+        },
+        "memory": {
+          "$ref": "#/$defs/SessionMemoryConfig"
+        },
+        "questions": {
+          "$ref": "#/$defs/SessionPolicyQuestions"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPolicyQuestions": {
+      "properties": {
+        "continuity": {
+          "type": "string"
+        },
+        "feedback": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "pace": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "ShadowBudgetConfig": {
       "properties": {
         "max_response_bytes": {
@@ -7156,6 +7219,12 @@
           "enum": [
             "parts",
             "text"
+          ]
+        },
+        "session_memory": {
+          "type": "string",
+          "enum": [
+            "segment"
           ]
         }
       },
