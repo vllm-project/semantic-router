@@ -584,9 +584,11 @@ func (s *ClassificationAPIServer) handleConfigHash(w http.ResponseWriter, _ *htt
 	active := s.activeConfigIdentity()
 	activeHash := active.hash
 	status := s.configActivationStatus(runtimeHash, activeHash)
-	if kubernetesTarget && status != "active" {
-		// A mismatch here can never resolve by polling: the ConfigMap write
-		// never touches the running process, so only a restart picks it up.
+	if kubernetesTarget && !configwriter.ConfigLiveReloadEnabled() && status != "active" {
+		// A mismatch on a subPath mount can never resolve by polling: the
+		// ConfigMap write never touches the running process, so only a
+		// restart picks it up. A live-reload directory mount does refresh,
+		// so its status keeps reporting active, failed or pending.
 		status = "persisted"
 	}
 	s.writeJSONResponse(w, http.StatusOK, configHashResponse{
@@ -604,8 +606,9 @@ func (s *ClassificationAPIServer) handleConfigHash(w http.ResponseWriter, _ *htt
 // resolveConfigSourceAndRuntimeHash reads the current source and runtime
 // document hashes. On a Kubernetes ConfigMap target, both come from the
 // ConfigMap itself (the single document that backs the mounted file, per
-// issue #3688): the mounted file is read-only and never reflects an API
-// write, so reading it here would report stale hashes indefinitely.
+// issue #3688): the mounted file is read-only and lags an API write until a
+// rollout on a subPath mount, or the kubelet sync on a live-reload mount, so
+// reading it here would report stale hashes in between.
 func (s *ClassificationAPIServer) resolveConfigSourceAndRuntimeHash(paths configPersistencePaths) (sourceHash, runtimeHash string, kubernetesTarget bool, err error) {
 	if target, ok := configwriter.ConfigMapTargetFromEnv(); ok {
 		writer, writerErr := resolvedConfigMapWriter()

@@ -91,6 +91,10 @@ log_info "Testing Dashboard management access..."
 python3 -m unittest discover -s deploy/helm -p test_dashboard_management.py -v
 echo ""
 
+log_info "Testing the opt-in ConfigMap live-reload mount..."
+python3 -m unittest discover -s deploy/helm -p test_config_live_reload.py -v
+echo ""
+
 # A Dashboard config edit on Kubernetes is saved to a ConfigMap and activated
 # after rollout. The backup history needed for rollback must outlive that pod.
 log_info "Testing default Dashboard backup persistence..."
@@ -414,6 +418,12 @@ for expected in 'subPath: config.yaml' 'subPath: tools_db.json'; do
         exit 1
     fi
 done
+
+if grep -qE "config-live|VLLM_SR_K8S_CONFIG_LIVE_RELOAD" "$TEMP_DIR/default-template.yaml"; then
+    log_error "Default render enabled the opt-in ConfigMap live-reload mount"
+    exit 1
+fi
+log_success "Default render keeps the subPath mounts without live reload"
 echo ""
 
 # Test 8: Validate the default router pod security contract

@@ -319,6 +319,19 @@ func SetupActivateHandler(
 			})
 			return
 		}
+		if configLiveReload() {
+			// The running Router reads the saved setup after the kubelet
+			// syncs the directory mount; the local mount still holds the
+			// previous revision, so do not parse or sync it here.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(SetupActivateResponse{
+				Status:    "pending",
+				SetupMode: true,
+				Message:   configLiveReloadPendingMessage,
+			})
+			return
+		}
 
 		// The config no longer declares setup mode. Drop the cached resolution
 		// here, right after the write and before any later step can return

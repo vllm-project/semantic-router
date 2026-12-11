@@ -70,7 +70,11 @@ func (s *ClassificationAPIServer) acquireConfigMutationGuard(
 		}
 		if !bytes.Equal(mounted, persisted) {
 			guard.Release()
-			s.writeErrorResponse(w, http.StatusConflict, "CONFIG_ROLLOUT_REQUIRED", "The ConfigMap has a saved change that this pod has not loaded. Roll out the deployment before another mutation.")
+			message := "The ConfigMap has a saved change that this pod has not loaded. Roll out the deployment before another mutation."
+			if configwriter.ConfigLiveReloadEnabled() {
+				message = "The ConfigMap has a saved change that this pod has not loaded yet. Wait for the kubelet sync to deliver it, then retry."
+			}
+			s.writeErrorResponse(w, http.StatusConflict, "CONFIG_ROLLOUT_REQUIRED", message)
 			return nil, false
 		}
 	}
@@ -216,7 +220,8 @@ func (s *ClassificationAPIServer) configMutationReadOnly() bool {
 	}
 	if _, ok := configwriter.ConfigMapTargetFromEnv(); ok {
 		// A declared ConfigMap target persists writes through the Kubernetes API.
-		// The mounted file is intentionally read-only and remains stale until rollout.
+		// The mounted file is intentionally read-only and remains stale until
+		// the kubelet sync on a live-reload mount, or a rollout on a subPath mount.
 		return false
 	}
 	if s.configPath == "" {

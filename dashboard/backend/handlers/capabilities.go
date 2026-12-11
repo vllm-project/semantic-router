@@ -172,7 +172,7 @@ func setupFacts(cfg *config.Config, setupResolver *setupmode.Resolver, configRea
 	if cfg.ReadonlyMode {
 		facts.configured = fail(reasonServerReadonly, "The Dashboard runs in read-only mode; setup activation is disabled.")
 	}
-	if !configActivationDeferred() && !serveAttached(cfg.AbsConfigPath) {
+	if !configActivationDeferred() && !configLiveReload() && !serveAttached(cfg.AbsConfigPath) {
 		facts.healthy = fail(reasonServeNotAttached, "Activation will be saved; run `vllm-sr serve` to start the Router.")
 	}
 	return facts

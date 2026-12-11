@@ -693,6 +693,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       const warnings = configSaveWarnings(data)
       if (
         data.status === 'persisted' ||
+        data.status === 'pending' ||
         data.status === 'restart_required' ||
         data.status === 'unconfirmed'
       ) {
@@ -706,7 +707,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
               data.message ||
               'Configuration saved. Roll out the routing deployments to activate it.',
             outcome:
-              data.status === 'persisted'
+              data.status === 'persisted' || data.status === 'pending'
                 ? 'persisted'
                 : data.status === 'unconfirmed'
                   ? 'reload-unknown'
@@ -819,6 +820,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
 
       if (
         data.status === 'persisted' ||
+        data.status === 'pending' ||
         data.status === 'restart_required' ||
         data.status === 'unconfirmed'
       ) {

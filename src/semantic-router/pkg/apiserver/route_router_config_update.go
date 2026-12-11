@@ -692,19 +692,31 @@ func (s *ClassificationAPIServer) activeConfigDocumentHash() string {
 // asynchronous behavior.
 //
 // generatedDocument is the document this write just persisted. On a
-// Kubernetes ConfigMap target, runtimePath is a read-only mount that this
-// write never touches, so hashing it and comparing against the active
+// Kubernetes ConfigMap subPath mount, runtimePath is a read-only mount that
+// this write never touches, so hashing it and comparing against the active
 // runtime would find the old, unrelated match and falsely report "active"
 // (review on #3814). Report the honest "persisted" status instead, hashing
 // the document that was actually written rather than the untouched file.
+//
+// A live-reload deployment mounts the ConfigMap as a directory the kubelet
+// refreshes in place, so a write does reach the running Router, after the
+// sync. Watch the written document's hash rather than the mounted file, which
+// still holds the previous revision until that sync lands.
 func (s *ClassificationAPIServer) waitForRuntimeConfigActivation(runtimePath string, generatedDocument []byte, afterAttempt uint64) (string, string) {
-	if _, ok := configwriter.ConfigMapTargetFromEnv(); ok {
+	_, kubernetesTarget := configwriter.ConfigMapTargetFromEnv()
+	if kubernetesTarget && !configwriter.ConfigLiveReloadEnabled() {
 		return configDocumentETagHash(generatedDocument), "persisted"
 	}
 
-	runtimeHash, err := configFileHash(runtimePath)
-	if err != nil {
-		return "", "unknown"
+	runtimeHash := ""
+	if kubernetesTarget {
+		runtimeHash = configDocumentETagHash(generatedDocument)
+	} else {
+		hash, err := configFileHash(runtimePath)
+		if err != nil {
+			return "", "unknown"
+		}
+		runtimeHash = hash
 	}
 	if s.runtimeRegistry == nil {
 		return runtimeHash, "unknown"

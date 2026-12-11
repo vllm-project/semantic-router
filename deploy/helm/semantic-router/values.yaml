@@ -314,6 +314,16 @@ configOverride: null
 decisionModel: {}
 # Runtime management APIs may update the live Router ConfigMap after install.
 configMap:
+  # -- Mount the config ConfigMap as a directory at /app/config-live instead
+  # of relying on the subPath mounts for config.yaml. The kubelet refreshes a
+  # directory mount in place, so a config saved from the Dashboard or the
+  # Router API activates without a rollout, after the cluster's kubelet sync
+  # (about a minute with the defaults). While the sync is pending, saves
+  # report pending and the next save waits for the mounted file to catch up.
+  # The subPath mounts and the checksum rollout for Helm upgrades stay; keys a
+  # save moves into the key Secret still need a rollout to reach the pods'
+  # environment. Off by default.
+  liveReload: false
   # -- Helm values seed config.yaml at install. Change this revision to
   # explicitly replace the live config.yaml with config/configOverride on an
   # upgrade; reusing the same revision preserves later management API edits.
