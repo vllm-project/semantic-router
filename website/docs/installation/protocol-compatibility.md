@@ -1345,10 +1345,10 @@ checked with Codex CLI 0.166.0 on Chat, Responses and Messages backends.
 - Tool filters, conversation signals and Router Replay see the flat name.
 
 A Codex Goal can send untrusted context as a text `function_call_output`
-with a name and namespace and no `call_id`. Responses backends receive the
-named item. Chat and Messages backends receive the context as user-role text
-with its namespace, name, and output enclosed as data. Ordinary tool results
-still require the original call ID.
+with a name and namespace and no `call_id`. OpenAI-hosted Responses backends
+receive the named item. Other Responses backends, Chat, and Messages receive
+the context as user-role text with its namespace, name, and output enclosed as
+data. Ordinary tool results still require the original call ID.
 
 A multi-agent child is a separate Codex request. Codex CLI 0.166.0 sends it with
 the parent's `session-id`, its own `thread-id`, `x-codex-parent-thread-id`

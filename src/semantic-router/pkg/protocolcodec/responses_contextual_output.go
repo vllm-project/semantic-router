@@ -2,6 +2,7 @@ package protocolcodec
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -32,9 +33,31 @@ func encodeResponsesContextualOutput(message llmprotocol.Message) responsesItemW
 	}
 }
 
+// ProjectContextualOutputsAsUserText adapts named outputs for Responses
+// backends that require every tool result to reference a real call.
+func ProjectContextualOutputsAsUserText(request llmprotocol.Request) llmprotocol.Request {
+	var messages []llmprotocol.Message
+	for index, message := range request.Messages {
+		projected := projectContextualOutputAsUserText(message)
+		if message.ContextualOutput == nil || projected.ContextualOutput != nil {
+			continue
+		}
+		if messages == nil {
+			messages = slices.Clone(request.Messages)
+		}
+		messages[index] = projected
+	}
+	if messages != nil {
+		request.Messages = messages
+		// A same-format encode must not replay the original input item.
+		request.Generation++
+	}
+	return request
+}
+
 func projectContextualOutputAsUserText(message llmprotocol.Message) llmprotocol.Message {
 	context := message.ContextualOutput
-	if context == nil {
+	if context == nil || len(message.Content) != 1 || message.Content[0].Kind != llmprotocol.ContentText {
 		return message
 	}
 	// Encode delimiters in the untrusted data so text cannot close the frame.

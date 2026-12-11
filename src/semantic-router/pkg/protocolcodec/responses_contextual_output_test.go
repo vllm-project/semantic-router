@@ -75,3 +75,26 @@ func TestResponsesContextualOutputDoesNotRelaxToolPairing(t *testing.T) {
 		})
 	}
 }
+
+func TestContextualOutputProjectionInvalidatesResponsesByteReplay(t *testing.T) {
+	const input = `{"model":"m","input":[{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":"Reply OK."}]}`
+	engine := NewBuiltinEngine()
+	request, envelope, _, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIResponsesV1, []byte(input))
+	require.NoError(t, err)
+	replayed, err := engine.EncodeRequest(llmprotocol.OpenAIResponsesV1, request, envelope)
+	require.NoError(t, err)
+	require.JSONEq(t, input, string(replayed.Body))
+
+	projected := ProjectContextualOutputsAsUserText(request)
+	require.Greater(t, projected.Generation, request.Generation)
+	encoded, err := engine.EncodeRequest(llmprotocol.OpenAIResponsesV1, projected, envelope)
+	require.NoError(t, err)
+	var wire struct{ Input []responsesItemWire }
+	require.NoError(t, json.Unmarshal(encoded.Body, &wire))
+	require.Len(t, wire.Input, 1)
+	require.Equal(t, "message", wire.Input[0].Type)
+	require.Equal(t, "user", wire.Input[0].Role)
+	require.NotContains(t, string(encoded.Body), "function_call_output")
+	require.Equal(t, "goal_objective", request.Messages[0].ContextualOutput.Name)
+	require.Equal(t, projected.Generation, ProjectContextualOutputsAsUserText(projected).Generation)
+}
