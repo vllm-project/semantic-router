@@ -70,7 +70,7 @@ func TestInlineImageFeaturesKeepGrayscaleAndAlphaSemantics(t *testing.T) {
 	jpegImage.Y[0], jpegImage.Cb[0], jpegImage.Cr[0] = 21, 144, 245
 	for _, im := range []image.Image{pngImage, jpegImage} {
 		bounds := im.Bounds()
-		gray, ok := averageFeaturePixels(t.Context(), im, bounds, 194, 4)
+		gray, ok := averageFeaturePixels(t.Context(), im, bounds, 194, 4, nil)
 		if !ok {
 			t.Fatal("unexpected cancellation")
 		}

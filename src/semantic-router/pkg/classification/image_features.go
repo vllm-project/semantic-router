@@ -117,12 +117,24 @@ func measureImageFeatures(ctx context.Context, im image.Image) (imageFeatures, b
 	if side := max(w, h); side > featureImageSide {
 		w, h = max(3, w*featureImageSide/side), max(3, h*featureImageSide/side)
 	}
-	gray, ok := averageFeaturePixels(ctx, im, b, w, h)
+	var hist [256]int
+	gray, ok := averageFeaturePixels(ctx, im, b, w, h, &hist)
 	if !ok {
 		return imageFeatures{}, false
 	}
 	var features imageFeatures
 	measureGrayFeatures(&features, gray, w, h)
+	features.set(featureSmallDimensions, 1-float64(min(b.Dx(), b.Dy()))/featureImageSide)
+	if len(gray) < featureMinSamples {
+		return features, true
+	}
+	measureLowContrast(&features, &hist)
+	measureGrayQuality(&features, gray, w, h)
+	tiles, ok := readFeatureTiles(ctx, im, b)
+	if !ok {
+		return imageFeatures{}, false
+	}
+	measureTileQuality(&features, tiles)
 	if ctx.Err() != nil {
 		return imageFeatures{}, false
 	}
@@ -131,7 +143,8 @@ func measureImageFeatures(ctx context.Context, im image.Image) (imageFeatures, b
 
 // Box-average grayscale when reducing dimensions to avoid aliasing dense
 // patterns into spurious edges. Accumulate a row at a time for cancellation.
-func averageFeaturePixels(ctx context.Context, im image.Image, b image.Rectangle, w, h int) ([]float64, bool) {
+// A non-nil hist counts the full-resolution pixels of each box's first row.
+func averageFeaturePixels(ctx context.Context, im image.Image, b image.Rectangle, w, h int, hist *[256]int) ([]float64, bool) {
 	gray := make([]float64, w*h)
 	grayAt := featureGraySampler(im)
 	xBounds := make([]int, w+1)
@@ -144,6 +157,17 @@ func averageFeaturePixels(ctx context.Context, im image.Image, b image.Rectangle
 		for sy := y0; sy < y1; sy++ {
 			if ctx.Err() != nil {
 				return nil, false
+			}
+			if hist != nil && sy == y0 {
+				for x, sum := range row {
+					for sx := xBounds[x]; sx < xBounds[x+1]; sx++ {
+						v := grayAt(sx, sy)
+						sum += v
+						hist[featureGrayBin(v)]++
+					}
+					row[x] = sum
+				}
+				continue
 			}
 			for x, sum := range row {
 				for sx := xBounds[x]; sx < xBounds[x+1]; sx++ {
