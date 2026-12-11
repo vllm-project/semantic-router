@@ -4,6 +4,11 @@ Run these commands from `tools/recipe-lab` with the same workspace and installed
 
 ## Reuse one edit space across rounds
 
+For a first search, `tree` and `decide` can discover edits from the parent
+recipe and its development replays. An explicit manifest limits the allowed
+edits. Use `propose --decision-receipt` to materialize the choice returned
+by `decide`, including a joint edit or a named remeasurement.
+
 Keep the parent's native edit declarations together in a dedicated directory.
 `--edit-space` accepts an individual file, a directory (immediate JSON and YAML
 files), or a manifest of sibling filenames and SHA-256 hashes. Use the same
@@ -59,6 +64,18 @@ python recipe_lab/loop.py --workspace "$WORK" skill-replay \
 The integer sets how many attempts are visible at the checkpoint. Give each agent its own skill and the same exported point. Each agent chooses `continue` or `keep_parent`. Save both choices in a file with the packet's `packet_sha256` and `choices[study][before|after]`. Each choice records its `choice` and `skill_sha256`. Repeat the command with `--decisions FILE`. The Lab freezes the paired choices before scoring the rest of the verified development history. Read lost advancing candidates and counterfactual remaining episodes separately. This tests one early-stop decision. A new task family provides independent evidence for transfer.
 
 ## Compare search methods
+
+To improve one recipe with `tree_guided`, use the v3 staged protocol.
+Declare the fixed acceptance baselines before enrollment. Each development
+trial compares the challenger to the current parent. An advancing trial can
+supply a new parent for the next edit. The final holdout evaluates the frozen
+best policy against every declared baseline. A rerun of identical policy
+bytes reports its measured differences and `same_policy`. See the
+[baseline configuration](REFERENCE.md#declare-acceptance-baselines),
+[stage commands](REFERENCE.md#continue-a-search-from-a-verified-development-improvement)
+and [two-stage CLI regression](tests/test_staged_search_cli.py).
+
+### Matched-budget method comparison
 
 Use one workspace for the study. First run `search-preflight` on the common tool-window edit space, development allocation, independent holdout allocation and proposal/episode budgets described in the [command reference](REFERENCE.md#check-whether-a-matched-budget-search-comparison-can-start). Supply `--target-prefixes` for the allocated development tasks and `--candidate-trials-per-method`. Enrollment requires distinguishable options beyond the number one method may try.
 
