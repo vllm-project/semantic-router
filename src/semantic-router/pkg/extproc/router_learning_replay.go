@@ -83,6 +83,7 @@ func (p routerLearningPolicy) toReplayProtection() *routerreplay.LearningProtect
 	if diag == nil {
 		return out
 	}
+	out.IdentitySource = diag.identity.identitySource
 	out.Identity = diag.identity.toReplay()
 	out.Sampling = strings.TrimSpace(diag.samplingPolicy)
 	out.BaseModel = strings.TrimSpace(diag.baseModel)

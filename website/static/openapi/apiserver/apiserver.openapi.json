@@ -20463,6 +20463,9 @@
                                       }
                                     }
                                   },
+                                  "identity_source": {
+                                    "type": "string"
+                                  },
                                   "idle_expired": {
                                     "type": "boolean"
                                   },
@@ -20778,6 +20781,9 @@
                                         }
                                       }
                                     }
+                                  },
+                                  "identity_source": {
+                                    "type": "string"
                                   },
                                   "idle_expired": {
                                     "type": "boolean"
@@ -28600,6 +28606,9 @@
                                 }
                               }
                             },
+                            "identity_source": {
+                              "type": "string"
+                            },
                             "idle_expired": {
                               "type": "boolean"
                             },
@@ -28915,6 +28924,9 @@
                                   }
                                 }
                               }
+                            },
+                            "identity_source": {
+                              "type": "string"
                             },
                             "idle_expired": {
                               "type": "boolean"

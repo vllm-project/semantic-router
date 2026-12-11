@@ -606,6 +606,10 @@ func (r *OpenAIRouter) protectionIdentity(
 	ctx *RequestContext,
 	cfg config.RouterLearningProtectionConfig,
 ) (routerLearningIdentity, bool) {
+	return resolveProtectionIdentity(ctx, cfg)
+}
+
+func resolveProtectionIdentity(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (routerLearningIdentity, bool) {
 	scope := cfg.EffectiveScope()
 	sessionID, sessionHeader := protectionSessionID(ctx, cfg)
 	agentID, agentHeader := protectionAgentID(ctx, cfg)
@@ -614,6 +618,14 @@ func (r *OpenAIRouter) protectionIdentity(
 		// A client that names its conversation and no session, such as a
 		// browser chat, holds that conversation as a session of its own.
 		sessionID, sessionHeader = conversationID, conversationHeader
+	}
+	synthesized := false
+	if sessionID == "" && conversationID == "" {
+		if start := synthesizedProtectionStart(ctx, cfg); start != "" {
+			sessionID, conversationID = start, start
+			sessionHeader, conversationHeader = "", ""
+			synthesized, conversationDerived = true, true
+		}
 	}
 	if sessionID == "" {
 		return routerLearningIdentity{}, false
@@ -634,11 +646,18 @@ func (r *OpenAIRouter) protectionIdentity(
 	if sideClass != "" {
 		components = append(components, "class", sideClass)
 	}
+	memoryKey := sessionKey(ctx, config.DefaultRecipeName, components...)
+	if synthesized {
+		// Explicit identity components are escaped, so this namespace cannot
+		// overlap keys derived from a client-provided ID.
+		memoryKey = "synthesized:" + memoryKey
+	}
 	return routerLearningIdentity{
+		synthesized:         synthesized,
 		sessionID:           sessionID,
 		conversationID:      conversationID,
 		conversationDerived: conversationDerived,
-		memoryKey:           sessionKey(ctx, config.DefaultRecipeName, components...),
+		memoryKey:           memoryKey,
 		scope:               scope,
 		sessionHeader:       sessionHeader,
 		conversationHeader:  conversationHeader,

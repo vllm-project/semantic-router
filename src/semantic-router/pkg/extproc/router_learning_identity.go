@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -99,4 +100,34 @@ func protectionIdentityHeader(ctx *RequestContext, cfg config.RouterLearningProt
 		return codexTurnID, headers.XCodexTurnMetadata
 	}
 	return "", ""
+}
+
+// synthesizedProtectionStart is deliberately separate from the request session
+// identity used by sticky tools and KV placement.
+func synthesizedProtectionStart(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) string {
+	if cfg.Identity.Synthesize != config.RouterLearningIdentityConversationStart ||
+		strings.TrimSpace(authHeaderUserID(ctx)) == "" ||
+		strings.TrimSpace(headerValueCI(ctx, headers.XConversationID)) != "" {
+		return ""
+	}
+	if session, _ := pinnedSessionID(ctx); session != "" {
+		return ""
+	}
+	if thread, _ := codexConversationThread(ctx); thread != "" {
+		return ""
+	}
+	if _, keyed := stickyToolIdentitySecret(); !keyed {
+		return ""
+	}
+	return ctx.conversationStart()
+}
+
+func validateSynthesizedProtectionSecret(cfg config.RouterLearningProtectionConfig) error {
+	if cfg.Identity.Synthesize != config.RouterLearningIdentityConversationStart {
+		return nil
+	}
+	if _, keyed := stickyToolIdentitySecret(); !keyed {
+		return fmt.Errorf("USER_SCOPE_NAMESPACE_SECRET is required for synthesized protection identity")
+	}
+	return nil
 }

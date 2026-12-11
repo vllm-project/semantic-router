@@ -44,9 +44,10 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	}
 	// The protection key names the session, its agent and the user it is
 	// authenticated as. A session id that is only the request's own repeats
-	// nowhere, so there is nothing to remember for it.
+	// nowhere, so there is nothing to remember for it unless protection
+	// resolved a stable synthesized key.
 	identity, ok := r.protectionIdentity(ctx, protection)
-	if !ok || identity.memoryKey == "" || ctx.SessionProvenance == SessionProvenanceRequestID {
+	if !ok || identity.memoryKey == "" || (ctx.SessionProvenance == SessionProvenanceRequestID && !identity.synthesized) {
 		return
 	}
 	request := &routingMemoryRequest{key: sessionMemoKey{id: identity.memoryKey}, policy: policy, memory: &sessionpolicy.Memory{}}

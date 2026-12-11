@@ -120,6 +120,9 @@ func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, 
 		return fmt.Errorf("global.router.learning.protection.identity.body must be %q or %q, got %q",
 			RouterLearningIdentityBodyTrust, RouterLearningIdentityBodyIgnore, cfg.Identity.Body)
 	}
+	if value := cfg.Identity.Synthesize; value != "" && value != RouterLearningIdentityConversationStart {
+		return fmt.Errorf("global.router.learning.protection.identity.synthesize must be %q, got %q", RouterLearningIdentityConversationStart, value)
+	}
 	if err := validateProtectionRelease(cfg, sessionHeaders, authzIdentityHeaders); err != nil {
 		return err
 	}

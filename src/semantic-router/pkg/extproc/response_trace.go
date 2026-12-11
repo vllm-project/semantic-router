@@ -282,6 +282,9 @@ func addLearningTrace(trace *headers.Trace, ctx *RequestContext) {
 				item = item.With(field.key, headers.Token(value))
 			}
 		}
+		if protection := policy.Details.Protection; protection != nil && protection.identity.identitySource != "" {
+			item = item.With("identity_source", headers.Token(protection.identity.identitySource))
+		}
 		methods = append(methods, item)
 	}
 	trace.Set(headers.TraceLearning, headers.List(methods...))

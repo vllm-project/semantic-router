@@ -32,14 +32,15 @@ type routerLearningProtectionDiagnostics struct {
 }
 
 type routerLearningIdentityDiagnostics struct {
-	scope         string
-	sessionHeader string
-	convoHeader   string
-	agentHeader   string
-	session       routerLearningIdentityPart
-	conversation  routerLearningIdentityPart
-	agent         routerLearningIdentityPart
-	memoryKeyHash string
+	scope          string
+	sessionHeader  string
+	convoHeader    string
+	agentHeader    string
+	session        routerLearningIdentityPart
+	conversation   routerLearningIdentityPart
+	agent          routerLearningIdentityPart
+	memoryKeyHash  string
+	identitySource string
 }
 
 type routerLearningIdentityPart struct {
@@ -62,6 +63,12 @@ func newProtectionPolicy(
 	policy.Action = action
 	policy.Reason = reason
 	policy.Scope = scope
+	if cfg.Identity.Synthesize == config.RouterLearningIdentityConversationStart {
+		if identity, ok := resolveProtectionIdentity(ctx, cfg); ok && identity.synthesized {
+			policy.Details.Protection = newRouterLearningProtectionDiagnostics(nil, newRouterLearningIdentityDiagnostics(identity))
+			return policy
+		}
+	}
 	sessionID, sessionHeader := protectionSessionID(ctx, cfg)
 	conversationID, conversationHeader, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
 	agentID, agentHeader := protectionAgentID(ctx, cfg)
@@ -262,6 +269,7 @@ func (d *routerLearningProtectionDiagnostics) toPolicyMap() map[string]interface
 			}
 		}
 	}
+	setLearningPolicyString(out, "identity_source", d.identity.identitySource)
 	setLearningPolicyValue(out, learningPolicyFieldIdentity, d.identity.toPolicyMap())
 	setLearningPolicyString(out, learningPolicyFieldBaseModel, d.baseModel)
 	setLearningPolicyString(out, learningPolicyFieldProposalModel, d.proposalModel)
@@ -303,6 +311,11 @@ func newRouterLearningIdentityDiagnostics(identity routerLearningIdentity) route
 	}
 	if identity.conversationDerived {
 		diagnostics.conversation.source = string(SessionProvenanceMessageHash)
+	}
+	if identity.synthesized {
+		diagnostics.identitySource = "synthesized"
+		diagnostics.session.source = diagnostics.identitySource
+		diagnostics.conversation.source = diagnostics.identitySource
 	}
 	if identity.agentHeader != "" {
 		diagnostics.agent = newRouterLearningIdentityPart(identity.agentHeader, identity.agentID, false)

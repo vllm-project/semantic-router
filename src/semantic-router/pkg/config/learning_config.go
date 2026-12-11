@@ -105,7 +105,12 @@ type RouterLearningIdentityConfig struct {
 	// x-codex-turn-metadata header: trust, the default, or ignore. With
 	// ignore, a Codex session needs its session-id and thread-id headers.
 	Body string `yaml:"body,omitempty"`
+	// Synthesize is an optional fallback for authenticated requests without client identity.
+	Synthesize string `yaml:"synthesize,omitempty"`
 }
+
+// RouterLearningIdentityConversationStart opts in to protection by a keyed conversation start.
+const RouterLearningIdentityConversationStart = "conversation_start"
 
 // The values identity.body accepts.
 const (

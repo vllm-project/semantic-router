@@ -2565,6 +2565,7 @@ global:
           # request carries in its body (Codex's client_metadata) and in
           # Codex's turn metadata header; ignore leaves the headers above.
           body: trust
+          synthesize: "" # Set to conversation_start to opt in for authenticated requests.
         tuning:
           idle_timeout_seconds: 300
           min_turns_before_switch: 1

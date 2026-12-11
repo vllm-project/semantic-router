@@ -911,3 +911,19 @@ If a legacy v0.3 configuration is loaded, `vllm-sr config validate` rejects `ses
 ```text
 routing.decisions[<index>].algorithm.type=session_aware is no longer supported; remove algorithm.type=session_aware and enable global.router.learning.protection
 ```
+
+## Protect headerless conversations
+
+Set `global.router.learning.protection.identity.synthesize: conversation_start`
+to hold authenticated requests without client session or conversation IDs.
+Configure `USER_SCOPE_NAMESPACE_SECRET` when enabling this option. The Router
+derives the key from the conversation's initial system and developer instructions
+and first user message, inside the authenticated user and tenant scope.
+
+With `hold_decision_on_tool_turns: true`, a headerless client that sends the full
+conversation can keep the original decision during subsequent tool turns.
+Replay, the session policy trace, and the `learning` member of `x-vsr-trace` report
+`identity_source: synthesized` when this fallback is used. Two conversations
+with identical starts for the same user and tenant share a protection key.
+Leave the option unset to keep existing behavior. Explicit IDs retain
+precedence. The synthesized key serves protection and its routing memory only.

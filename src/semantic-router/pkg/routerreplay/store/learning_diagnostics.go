@@ -62,6 +62,7 @@ type LearningCandidateScore struct {
 type LearningProtectionDiagnostics struct {
 	LearningPolicyDiagnostics
 
+	IdentitySource  string                       `json:"identity_source,omitempty"`
 	Identity        *LearningIdentityDiagnostics `json:"identity,omitempty"`
 	Sampling        string                       `json:"sampling,omitempty"`
 	BaseModel       string                       `json:"base_model,omitempty"`
