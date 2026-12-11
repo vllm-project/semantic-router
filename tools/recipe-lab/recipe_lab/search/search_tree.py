@@ -1145,6 +1145,7 @@ def build(
     headroom=None,
     edit_spaces=(),
     legacy=False,
+    include_trial_prefixes=True,
 ):
     """Project the evidence bundle into one deterministic search tree."""
     loop = _loop()
@@ -1155,7 +1156,8 @@ def build(
     paths = [Path(path) for path in cards]
     loop.check_visible([parent], loop.released_assignments(ledger, paths))
     scoped_measurements = [parent]
-    for card_path in paths:
+    prefix_cards = paths if include_trial_prefixes else ()
+    for card_path in prefix_cards:
         card = json.loads(card_path.read_text(encoding="utf-8"))
         study = card.get("study") if isinstance(card, dict) else None
         if not isinstance(study, str) or not study:

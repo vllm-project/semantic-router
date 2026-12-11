@@ -279,7 +279,10 @@ def run_card(trial, card, grade=lambda slot: True):
     while step["status"] == "run":
         slot = step["next"]
         attempt = trial.fresh_run(
-            slot, strict=grade(slot), seconds=12 if slot["role"] == "baseline" else 8
+            slot,
+            strict=grade(slot),
+            seconds=12 if slot["role"] == "baseline" else 8,
+            fresh_replay_ids=True,
         )
         put(trial.attempt, attempt)
         step = cli(*schedule, "--attempt", trial.attempt)
@@ -478,6 +481,22 @@ def test_requested_measurement_runs_against_the_exact_candidate_and_cases(
             assert "at least 8 episodes" in capsys.readouterr().err
         result = run_card(trial, card, initial_grade)
         assert result["status"] == ("drop" if scored else "defer")
+        if scored and name == "first":
+            # The general tree still includes the fresh guard baseline's 12
+            # requests. Only the enrolled stage fixes its exposure cohort.
+            with pytest.raises(SystemExit):
+                cli(
+                    "tree",
+                    "--parent",
+                    trial.base,
+                    "--fast",
+                    "B",
+                    "--signal-evidence",
+                    evidence,
+                    "--schedule-card",
+                    card,
+                )
+            assert "24 of 36 scoped requests" in capsys.readouterr().err
     decision = cli(*stage, "--decide")["receipt"]
     assert decision["mode"] == "MEASURE" and decision["selected"] is None
     target = decision["measurement"]["target"]

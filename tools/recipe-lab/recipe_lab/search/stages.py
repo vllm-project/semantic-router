@@ -92,6 +92,7 @@ def decide(ledger, folder, enrollment, events):
         stage["parent"]["measurement"],
         fast=inputs["fast"],
         cards=list(dict.fromkeys(cards)),
+        include_trial_prefixes=False,
         signal_evidence=_read_pin(inputs["packet"]),
         edit_spaces=[_read_pin(ref) for ref in inputs["spaces"]],
     )
@@ -447,6 +448,7 @@ def transition(ledger, args):
                 signal_evidence=args.signal_evidence,
                 edit_spaces=args.edit_space,
                 cards=cards,
+                include_trial_prefixes=False,
             )
             search_tree.require_sufficient_evidence(tree)
             check(

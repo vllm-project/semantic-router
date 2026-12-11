@@ -1,5 +1,6 @@
 """Freeze a development card over real CLI test packets and resume its comparisons."""
 
+import json
 import shutil
 import unittest
 from pathlib import Path
@@ -173,6 +174,7 @@ class ScheduleTest(unittest.TestCase):
         early=False,
         rewrap=False,
         receipts=None,
+        fresh_replay_ids=False,
         strict=None,
         termination=None,
         single_task=True,
@@ -209,6 +211,23 @@ class ScheduleTest(unittest.TestCase):
             (folder / "requests.jsonl").write_bytes(
                 test_signature.encode_rows(receipts)
             )
+        if fresh_replay_ids:
+            native_log = source / task / "requests.jsonl"
+            dsh_log = folder / "requests.jsonl"
+            native_rows = [
+                json.loads(line) for line in native_log.read_bytes().splitlines()
+            ]
+            dsh_rows = [json.loads(line) for line in dsh_log.read_bytes().splitlines()]
+            replies = {r["replay_id"]: r for r in dsh_rows if r["event"] == "response"}
+            for index, row in enumerate(native_rows):
+                headers = row["response_headers"]
+                reply = replies[headers["x-vsr-replay-id"]]
+                rid = f"{assignment}-{index}"
+                row["request_id"] = headers["x-vsr-replay-id"] = reply["replay_id"] = (
+                    rid
+                )
+            native_log.write_bytes(test_signature.encode_rows(native_rows))
+            dsh_log.write_bytes(test_signature.encode_rows(dsh_rows))
         result = folder / "result.json"
         native = fixtures.get(result)
         if strict is not None:
