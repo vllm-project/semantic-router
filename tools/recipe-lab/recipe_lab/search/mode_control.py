@@ -43,7 +43,7 @@ def previous_from_tree(tree):
     joint_proposals = {
         coord["class_id"]: coord["proposal"]
         for family in tree["root"].get("families", [])
-        if family["family"] == "joint"
+        if family.get("family") == "joint"
         for node in family["classes"]
         for coord in (node.get("coordinates") or [node])
         if coord.get("proposal")
