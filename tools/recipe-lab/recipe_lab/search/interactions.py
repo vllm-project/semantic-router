@@ -46,6 +46,39 @@ def _lanes(recipe, proposal):
     }
 
 
+def _recorded_policy(ref, row):
+    """Use the backend and only reasoning dimensions observable on this prefix.
+
+    The Router reports the dispatched on/off state, not the provider's symbolic
+    enabled/adaptive mode or the final values of arbitrary recipe plugins.
+    An omitted target effort cannot prove a change from the recorded effort.
+    """
+    model = ref["model"]
+    mode = effort = None
+    if model == row.get("selected_model") and row.get("reasoning_mode") in (
+        "on",
+        "off",
+    ):
+        mode = "on" if ref.get("use_reasoning", False) else "off"
+        if mode == "on" and row.get("reasoning_effort"):
+            effort = ref.get("reasoning_effort") or row["reasoning_effort"]
+    return json.dumps([model, mode, effort])
+
+
+def _matches_reasoning(lane, row):
+    ref = lane["modelRefs"][0]
+    mode = row.get("reasoning_mode")
+    if mode and mode != ("on" if ref.get("use_reasoning", False) else "off"):
+        return False
+    observed = row.get("reasoning_effort")
+    return not (
+        ref.get("use_reasoning")
+        and ref.get("reasoning_effort")
+        and observed
+        and ref["reasoning_effort"] != observed
+    )
+
+
 def routes(recipe, rows, steps=()):
     """Return actual decision, backend and settings. Unknown inputs stay unknown."""
     sources = parent_diagnostics.projection_sources(recipe)
@@ -63,10 +96,6 @@ def routes(recipe, rows, steps=()):
         step["space"]["signal"]
         for step in steps
         if step["space"]["action"] == "semantic_cutoff"
-    }
-    policies = {
-        d["name"]: json.dumps(rule_replay.delivery_policy(d), sort_keys=True)
-        for d in recipe["decisions"]
     }
 
     def read(recipe, row, leaf):
@@ -114,7 +143,11 @@ def routes(recipe, rows, steps=()):
         except rule_replay.UndecidableRouteError:
             lane = None
         model = parent_diagnostics.single_model(lane)
-        result.append((lane["name"], model, policies[lane["name"]]) if model else None)
+        result.append(
+            (lane["name"], model, _recorded_policy(lane["modelRefs"][0], row))
+            if model
+            else None
+        )
     return result
 
 
@@ -216,6 +249,14 @@ def _parent_routes(recipe, rows, scope):
             for row, outcome in zip(rows, vector, strict=True)
         ),
         "parent decision or model could not be verified",
+    )
+    decisions = {lane["name"]: lane for lane in recipe["decisions"]}
+    check(
+        all(
+            _matches_reasoning(decisions[outcome[0]], row)
+            for row, outcome in zip(rows, vector, strict=True)
+        ),
+        "parent reasoning settings disagree with dispatch evidence",
     )
     return vector
 

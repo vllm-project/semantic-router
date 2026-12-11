@@ -7,7 +7,8 @@ import test_loop
 import yaml
 from recipe_lab.actions import native_action
 from recipe_lab.core.loop_evidence import digest
-from recipe_lab.search import interactions, legacy_comparisons
+from recipe_lab.evidence import signal_evidence
+from recipe_lab.search import interactions, legacy_comparisons, rule_replay
 from test_loop import get, put
 from test_rule_branch_action import document
 
@@ -159,12 +160,38 @@ def test_decision_name_alone_cannot_qualify_a_pair():
         not found
         and report["reasons"]["joint repeats parent or single edit behavior"] == 2
     )
-    doc["recipes"][0]["decisions"][1]["plugins"] = [
-        {"type": "request_params", "configuration": {"max_tokens": 64}}
-    ]
+    # Missing and explicit false both become a disabled static model reference.
+    near = doc["recipes"][0]["decisions"][1]["modelRefs"][0]
+    near.update(use_reasoning=False, reasoning_mode="disabled")
+    lanes = doc["recipes"][0]["decisions"]
+    assert rule_replay.delivery_policy(lanes[0]) == rule_replay.delivery_policy(
+        lanes[1]
+    )
+    found, _ = interactions.discover(doc, proposals, rows, scope, **args)
+    assert not found
+    # Unknown historical controls cannot certify a same-backend effect.
+    near.update(use_reasoning=True, reasoning_mode="enabled")
+    found, _ = interactions.discover(doc, proposals, rows, scope, **args)
+    assert not found
+    packet = signal_evidence.normalize([{**rows[0], "reasoning_mode": "off"}])
+    assert packet["requests"][0]["reasoning_mode"] == "off"
+    rows[0]["reasoning_mode"] = packet["requests"][0]["reasoning_mode"]
     found, _ = interactions.discover(doc, proposals, rows, scope, **args)
     joint = next(iter(found.values()))
     assert joint["delivery"]["same_model_policy_changes"] == 1
+    rows[0]["reasoning_mode"] = "on"
+    found, report = interactions.discover(doc, proposals, rows, scope, **args)
+    assert (
+        not found
+        and "parent reasoning settings disagree with dispatch evidence"
+        in report["reasons"]
+    )
+    rows[0]["reasoning_effort"] = "medium"
+    doc["recipes"][0]["decisions"][0]["modelRefs"][0].update(
+        use_reasoning=True, reasoning_effort="high"
+    )
+    found, report = interactions.discover(doc, proposals, rows, scope, **args)
+    assert not found and report["status"] == "insufficient_evidence"
 
 
 def test_four_way_receipt_materializes_same_hash_and_signs_request_scope():

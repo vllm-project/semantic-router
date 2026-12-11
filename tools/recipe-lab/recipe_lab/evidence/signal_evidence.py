@@ -144,6 +144,10 @@ def _diagnostic_fields(record):
     ):
         if key in record:
             extra[key] = record[key]
+    for key in ("reasoning_mode", "reasoning_effort"):
+        value = record.get(key)
+        if isinstance(value, str) and value:
+            extra[key] = value
     if isinstance(record.get("projections"), list):
         extra["projection_matches_recorded"] = True
     if isinstance(record.get("scan_coverage"), dict):

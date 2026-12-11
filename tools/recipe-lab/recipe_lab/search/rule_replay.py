@@ -235,11 +235,23 @@ def route(decision):
 
 def delivery_policy(decision):
     """Static backend and execution settings that survive rule selection."""
-    return {
+    policy = {
         key: value
         for key, value in decision.items()
         if key not in {"name", "description", "rules", "priority"}
     }
+    if (policy.get("algorithm") or {}).get("type", "static") == "static":
+        policy.setdefault("algorithm", {"type": "static"})
+        refs = []
+        for raw in policy.get("modelRefs") or []:
+            ref = dict(raw)
+            ref.pop("reasoning_description", None)
+            ref.setdefault("use_reasoning", False)
+            if not ref["use_reasoning"] and ref.get("reasoning_mode") == "disabled":
+                ref.pop("reasoning_mode")
+            refs.append(ref)
+        policy["modelRefs"] = refs
+    return policy
 
 
 def replay(recipe, rows):
