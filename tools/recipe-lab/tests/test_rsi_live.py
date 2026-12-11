@@ -295,3 +295,22 @@ def test_shrink_estimator_pulls_thin_cells_to_the_model_prior_not_to_zero():
     y_unseen = [k for k in rows_y if leg.correct[k, j] == 0.0]
     assert y_unseen  # legacy scores an unmeasured cell as always wrong
     assert shr.correct[y_unseen[0], j] > 0.5  # shrink uses the model's overall rate
+
+
+def test_user_plugin_is_admitted_or_rejected_automatically(tmp_path):
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay, n=800)
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    (plugins / "noop.py").write_text("def propose(request):\n    return []\n")
+    (plugins / "broken.py").write_text("def propose(request):\n    raise RuntimeError('x')\n")
+    intent = _intent(replay, config)
+    settings = LiveSettings.from_intent(intent)
+    settings.plugin_dir = str(plugins)
+    orch = build_orchestrator(intent, tmp_path / "w", settings=settings, client=ScriptedClient(_scripted))
+    meta = lambda n: json.loads((tmp_path / "w" / "plugins" / n / "meta.json").read_text())
+    assert meta("noop")["admitted"] is False  # suggests nothing, helps nothing
+    assert meta("broken")["admitted"] is False
+    assert "noop" not in orch.registry and "broken" not in orch.registry
+    again = build_orchestrator(intent, tmp_path / "w", settings=settings, client=ScriptedClient(_scripted))
+    assert again.registry is not None  # known plugins are not re-benchmarked

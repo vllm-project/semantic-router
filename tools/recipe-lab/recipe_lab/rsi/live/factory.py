@@ -67,6 +67,12 @@ class LiveSettings:
     d3_model: str = "vllm-sr/d3-flash"
     budget: int = 64
     seed: int = 0
+    live_canary: bool = False  # canary tier = real scoped canary on the router, not a replay draw
+    canary_min_n: int = 60
+    canary_timeout_s: float = 1800.0
+    agent_plugins: int = 0  # let the router-served agent write up to N proposers (admission still applies)
+    router_url: str = "http://127.0.0.1:8899"
+    plugin_dir: str | None = None  # user-written proposer plugins, admitted automatically
     internal_llm: bool = True  # RSI's own LLM calls go through this router (alias vllm-sr/rsi-internal)
     internal_models: list[str] | None = None
     capture_answers: bool = False  # keep answer text in replay so graders can read it
@@ -90,6 +96,69 @@ def _replay_api(s: LiveSettings) -> ReplayEvidence:
 
     url = s.router_mgmt_url or "http://127.0.0.1:8080"
     return ReplayEvidence(lambda: fetch_records(url))
+
+
+def _attach_plugins(orch: Any, extra: dict[str, Any], backend: Any, space: Any, workdir: Path, s: LiveSettings) -> None:
+    """Admit user plugins, load the admitted ones, and track their gate record."""
+    from recipe_lab.rsi.extend import PluginProposer, PluginStore, admit, perturbed_scenarios
+
+    store = PluginStore(workdir / "plugins")
+
+    def bench(src: str) -> Any:
+        from recipe_lab.rsi.evolve.space_proposers import build_context
+        from recipe_lab.rsi.resolve import resolve_goal
+
+        inv = orch.inventory.snapshot(orch.intent)
+        goal = resolve_goal(orch.intent, inv)
+        active_v = orch.versions.get_active()
+        ctx = build_context(inv, orch.intent, orch.evidence, goal, domain_labels=())
+        scen = perturbed_scenarios(active_v.document, space, ctx, random.Random(s.seed), n=6)
+        return admit(src, backend, goal, scen)
+
+    if s.plugin_dir and Path(s.plugin_dir).is_dir() and orch.versions.get_active() is not None:
+        for f in sorted(Path(s.plugin_dir).glob("*.py")):
+            src = f.read_text(encoding="utf-8")
+            if not store.is_known(f.stem, src):
+                store.save(f.stem, src, bench(src).to_dict())
+    if s.agent_plugins and orch.versions.get_active() is not None:
+        from recipe_lab.rsi.extend import PluginWriter
+        from recipe_lab.rsi.feedback import FeedbackIntake, RouterLLM
+
+        have = [n for n, _ in store.active() if n.startswith("agent_")]
+        if len(have) < s.agent_plugins:
+            intake = FeedbackIntake(s.outcomes_path) if s.outcomes_path else None
+            writer = PluginWriter(RouterLLM(s.router_url), bench, intake=intake)
+            src, _ = writer.write(
+                "Write a proposer for an LLM router. Goal: cut cost while keeping answer quality; "
+                "the document lists decisions with modelRefs and algorithm thresholds."
+            )
+            if src:
+                store.save(f"agent_{len(have)}", src, bench(src).to_dict())
+    active = store.active()
+    for name, src in active:
+        extra[name] = PluginProposer(name, src, backend)
+    orch.registry.update({n: extra[n] for n, _ in active})
+    for n, _ in active:
+        if n not in orch.intent.long_loop.proposers:
+            orch.intent.long_loop.proposers.append(n)
+
+    def track(candidates: Any, verdicts: Any, picked: Any) -> None:
+        by: dict[str, list[Any]] = {}
+        for c in candidates:
+            by.setdefault(c.id, [])
+        for v in verdicts:
+            by.setdefault(v.candidate_id, []).append(v)
+        count: dict[str, list[int]] = {}
+        for c in candidates:
+            if c.proposer in extra and any(c.proposer == n for n, _ in active):
+                ok = by[c.id] and all(v.result.name == "PASS" for v in by[c.id])
+                row = count.setdefault(c.proposer, [0, 0])
+                row[0] += 1
+                row[1] += int(bool(ok))
+        for name, (proposed, passed) in count.items():
+            store.record(name, proposed, passed)
+
+    orch.round_hooks = [*getattr(orch, "round_hooks", []), track]
 
 
 def _file_actuator(s: LiveSettings) -> FileActuator:
@@ -230,6 +299,17 @@ def build_orchestrator(
     )
     orch.telemetry = {"backend": counted, "d3": extra["d3_items"], "d3_enabled": d3_on}  # type: ignore[attr-defined]
     _adopt_existing_config(orch, s.domains, s)
+    _attach_plugins(orch, extra, counted, space, workdir, s)
+    if s.live_canary:
+        from recipe_lab.rsi.live.canary import LiveCanaryEvaluator, ScopedCanary
+
+        orch.evaluator = LiveCanaryEvaluator(
+            orch.evaluator,
+            ScopedCanary(
+                apply=lambda d: orch.actuator.apply(d, mode="full", traffic_percent=100),
+                records=evidence.records, min_n=s.canary_min_n, timeout_s=s.canary_timeout_s,
+            ),
+        )
     return orch
 
 

@@ -168,6 +168,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--out", default=None)
 
+    sp = sub.add_parser("feedback", help="record a result signal, or judge shadow answers pairwise")
+    fb = sp.add_subparsers(dest="fb_cmd", required=True)
+    f1 = fb.add_parser("submit")
+    f1.add_argument("--outcomes", required=True)
+    f1.add_argument("--replay-id", required=True)
+    f1.add_argument("--model", required=True)
+    f1.add_argument("--verdict", required=True, choices=["good_fit", "overprovisioned", "underpowered", "failed"])
+    f1.add_argument("--source", default="user")
+    f2 = fb.add_parser("judge")
+    f2.add_argument("--outcomes", required=True)
+    f2.add_argument("--mgmt-url", default="http://127.0.0.1:8080")
+    f2.add_argument("--router-url", default="http://127.0.0.1:8899")
+    f2.add_argument("--blinding-key", required=True)
+    f2.add_argument("--limit", type=int, default=None)
+
     sp = sub.add_parser("init")
     sp.add_argument("--output", required=True)
     sp.add_argument("--name", default="default")
@@ -209,6 +224,18 @@ def main(argv: list[str] | None = None) -> int:
             yaml.safe_dump(intent.to_dict(), sort_keys=False), encoding="utf-8"
         )
         _print({"status": "ok", "path": str(out)})
+        return 0
+
+    if args.cmd == "feedback":
+        from recipe_lab.rsi.feedback import FeedbackIntake, PairwiseJudgeGrader, RouterLLM
+
+        intake = FeedbackIntake(args.outcomes)
+        if args.fb_cmd == "submit":
+            _print({"recorded": intake.submit(args.replay_id, args.model, args.verdict, source=args.source)})
+        else:
+            _print(PairwiseJudgeGrader(
+                args.mgmt_url, RouterLLM(args.router_url), intake, blinding_key=args.blinding_key
+            ).run(limit=args.limit))
         return 0
 
     if args.cmd == "sim":

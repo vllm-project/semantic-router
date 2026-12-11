@@ -82,3 +82,19 @@ def test_internal_entrypoint_is_rendered_and_separate_from_evolved_recipe():
     assert any(INTERNAL_ALIAS in e["model_names"] and e["recipe"] == "rsi-internal" for e in cfg["entrypoints"])
     again = render_router_config(cfg, doc, internal_models=["a", "b"])
     assert len(again["recipes"]) == 2 and len(again["entrypoints"]) == 2
+
+
+def test_internal_calls_are_labeled_by_what_their_work_achieved(tmp_path):
+    from recipe_lab.rsi.extend import PluginWriter
+    from recipe_lab.rsi.extend.admission import AdmissionReport
+
+    class Llm:
+        last_replay_id, last_model = "w1", "small"
+
+        def chat(self, m, **kw):
+            return "```python\ndef propose(r):\n    return []\n```"
+
+    fi = FeedbackIntake(tmp_path / "o.jsonl")
+    PluginWriter(Llm(), lambda s: AdmissionReport(False, "no", 3, 0), rounds=1, intake=fi).write("b")
+    lines = [json.loads(l) for l in open(tmp_path / "o.jsonl")]
+    assert lines == [{"replay_id": "w1", "target_ref": "small", "verdict": "underpowered", "source": "plugin_admission"}]

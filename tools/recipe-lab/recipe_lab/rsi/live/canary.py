@@ -1,0 +1,205 @@
+"""A real canary scoped by traffic class, using only what the router supports.
+
+The router has no percentage traffic split, but it does route per decision, and
+the decision a request lands on follows its domain. So a canary means: serve the
+candidate's decisions for a few low-traffic domains, keep the incumbent for the
+rest, wait for real outcomes on the canary traffic, and compare against the same
+domains before the change and against the untouched domains over the same
+period. Non-inferior on quality and no worse on cost promotes; anything else
+restores the incumbent.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable
+
+from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
+from recipe_lab.rsi.models import Candidate, ResolvedGoal, Verdict, VerdictResult, Version
+
+_RIGHT = {"good_fit", "overprovisioned"}
+_WRONG = {"underpowered", "failed"}
+Z = 1.645  # one-sided 95%
+
+
+def served_quality(rec: dict[str, Any]) -> float | None:
+    served = rec.get("selected_model")
+    for o in rec.get("outcomes") or []:
+        if not isinstance(o, dict) or o.get("target") != "model":
+            continue
+        if o.get("target_ref", served) != served:
+            continue
+        v = o.get("verdict")
+        if v in _RIGHT:
+            return 1.0
+        if v in _WRONG:
+            return 0.0
+    return None
+
+
+def _decision(rec: dict[str, Any]) -> str:
+    return str(rec.get("decision") or "default")
+
+
+@dataclass
+class Arm:
+    q: list[float]
+    cost: list[float]
+
+    @classmethod
+    def of(cls, recs: Iterable[dict[str, Any]]) -> "Arm":
+        q, c = [], []
+        for r in recs:
+            y = served_quality(r)
+            if y is not None and r.get("actual_cost") is not None:
+                q.append(y)
+                c.append(float(r["actual_cost"]))
+        return cls(q, c)
+
+    @property
+    def n(self) -> int:
+        return len(self.q)
+
+    def mean(self, xs: list[float]) -> float:
+        return sum(xs) / len(xs) if xs else 0.0
+
+    def var(self, xs: list[float]) -> float:
+        if len(xs) < 2:
+            return 0.25 if xs is self.q else 0.0
+        m = self.mean(xs)
+        return sum((x - m) ** 2 for x in xs) / (len(xs) - 1)
+
+
+def pick_canary_decisions(records: list[dict[str, Any]], decisions: list[str], share: float) -> list[str]:
+    """Smallest-traffic decisions first, until their combined share reaches ``share``."""
+    count = {d: 0 for d in decisions}
+    for r in records:
+        d = _decision(r)
+        if d in count:
+            count[d] += 1
+    total = sum(count.values()) or 1
+    chosen, acc = [], 0.0
+    for d, n in sorted(count.items(), key=lambda kv: kv[1]):
+        if n == 0:
+            continue
+        if chosen and acc + n / total > share:
+            break
+        chosen.append(d)
+        acc += n / total
+    # never canary every decision: nothing would be left as control
+    return chosen if len(chosen) < len(decisions) else chosen[:-1]
+
+
+def hybrid(base: dict[str, Any], cand: dict[str, Any], names: list[str]) -> dict[str, Any]:
+    """The incumbent document with the candidate's decisions for ``names``."""
+    out = copy.deepcopy(base)
+    rb, rc = out["recipes"][0], cand["recipes"][0]
+    take = {d["name"]: d for d in rc.get("decisions", []) if d.get("name") in names}
+    rb["decisions"] = [copy.deepcopy(take.get(d.get("name"), d)) for d in rb.get("decisions", [])]
+    return out
+
+
+def differs_only_in_decisions(base: dict[str, Any], cand: dict[str, Any]) -> bool:
+    strip = lambda d: {k: v for k, v in d["recipes"][0].items() if k != "decisions"}
+    return strip(base) == strip(cand) and {k: v for k, v in base.items() if k != "recipes"} == {
+        k: v for k, v in cand.items() if k != "recipes"
+    }
+
+
+class ScopedCanary:
+    def __init__(
+        self,
+        *,
+        apply: Callable[[dict[str, Any]], None],
+        records: Callable[[], list[dict[str, Any]]],
+        tick: Callable[[], None] = lambda: None,
+        min_n: int = 60,
+        timeout_s: float = 1800.0,
+        poll_s: float = 15.0,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.apply, self.records, self.tick = apply, records, tick
+        self.min_n, self.timeout_s, self.poll_s = min_n, timeout_s, poll_s
+        self.sleep, self.clock = sleep, clock
+
+    def run(self, candidate: Candidate, baseline: Version, goal: ResolvedGoal) -> tuple[VerdictResult, dict[str, float], str]:
+        base_doc, cand_doc = baseline.document, candidate.document
+        if not differs_only_in_decisions(base_doc, cand_doc):
+            return VerdictResult.INCONCLUSIVE, {}, "change is not scoped to decisions; no safe canary"
+        names = [d["name"] for d in base_doc["recipes"][0].get("decisions", []) if d.get("name")]
+        changed = {
+            d["name"] for d in cand_doc["recipes"][0].get("decisions", [])
+            if d.get("name") in names and d not in base_doc["recipes"][0].get("decisions", [])
+        }
+        if not changed:
+            return VerdictResult.PASS, {}, "no decision changed; nothing to canary"
+        before = self.records()
+        pool = pick_canary_decisions(before, [n for n in names if n in changed], goal.canary_traffic_percent / 100.0)
+        if not pool:
+            return VerdictResult.INCONCLUSIVE, {}, "no traffic on the changed decisions"
+        control_names = [n for n in names if n not in pool]
+        seen = {str(r.get("id")) for r in before}
+        self.apply(hybrid(base_doc, cand_doc, pool))
+        t0, new = self.clock(), []
+        try:
+            while True:
+                self.tick()
+                new = [r for r in self.records() if str(r.get("id")) not in seen]
+                if Arm.of(r for r in new if _decision(r) in pool).n >= self.min_n:
+                    break
+                if self.clock() - t0 > self.timeout_s:
+                    return VerdictResult.INCONCLUSIVE, {}, "canary soak timed out before enough outcomes"
+                self.sleep(self.poll_s)
+        finally:
+            self.apply(base_doc)
+        return self._judge(before, new, pool, control_names, goal)
+
+    def _judge(self, before, new, pool, control, goal) -> tuple[VerdictResult, dict[str, float], str]:
+        pre = Arm.of(r for r in before if _decision(r) in pool)
+        can = Arm.of(r for r in new if _decision(r) in pool)
+        cpre = Arm.of(r for r in before if _decision(r) in control)
+        cnew = Arm.of(r for r in new if _decision(r) in control)
+        if pre.n < 20:
+            return VerdictResult.INCONCLUSIVE, {}, f"only {pre.n} prior outcomes in canary domains"
+        dq = can.mean(can.q) - pre.mean(pre.q)
+        var = can.var(can.q) / can.n + pre.var(pre.q) / pre.n
+        drift = 0.0
+        if cpre.n >= 20 and cnew.n >= 20:  # difference in differences removes drift in the world
+            drift = cnew.mean(cnew.q) - cpre.mean(cpre.q)
+            var += cnew.var(cnew.q) / cnew.n + cpre.var(cpre.q) / cpre.n
+        adj = dq - drift
+        lo = adj - Z * math.sqrt(var)
+        dc = pre.mean(pre.cost) - can.mean(can.cost)  # positive = cheaper
+        metrics = {"canary_n": float(can.n), "dq": adj, "dq_lo": lo, "cost_gain": dc,
+                   "base_quality": pre.mean(pre.q), "base_cost": pre.mean(pre.cost),
+                   "quality": can.mean(can.q), "cost": can.mean(can.cost)}
+        detail = f"canary {pool} n={can.n} dq={adj:+.4f} lo={lo:+.4f} cost_gain={dc:+.6f}"
+        if lo <= -goal.non_inferior_delta:
+            return (VerdictResult.FAIL if adj + Z * math.sqrt(var) < -goal.non_inferior_delta else VerdictResult.INCONCLUSIVE,
+                    metrics, detail)
+        if dc < 0 and goal.profile not in {"quality_first", "agent_stable"}:
+            return VerdictResult.FAIL, metrics, detail + " costlier"
+        return VerdictResult.PASS, metrics, detail
+
+
+class LiveCanaryEvaluator:
+    """Statistical replay tiers first; the ``canary`` tier is a real scoped canary."""
+
+    def __init__(self, inner: StatisticalReplayEvaluator, canary: ScopedCanary) -> None:
+        self.inner, self.canary = inner, canary
+
+    def baseline_metrics(self, version: Version, goal: ResolvedGoal) -> dict[str, float]:
+        return self.inner.baseline_metrics(version, goal)
+
+    def evaluate(self, candidate: Candidate, tiers, baseline: Version, goal: ResolvedGoal) -> list[Verdict]:
+        offline = [t for t in tiers if t not in ("canary", "live")]
+        out = self.inner.evaluate(candidate, offline, baseline, goal)
+        wants = "canary" in tiers
+        if wants and all(v.result == VerdictResult.PASS for v in out):
+            res, metrics, detail = self.canary.run(candidate, baseline, goal)
+            out.append(self.inner._verdict(candidate, "canary", baseline, res, metrics, detail))
+        return out

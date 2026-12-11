@@ -21,7 +21,7 @@ INTERNAL_ALIAS = "vllm-sr/rsi-internal"
 
 
 def internal_recipe(models: list[str]) -> dict[str, Any]:
-    """The recipe RSI's own language-model calls use: quality first, router's choice.
+    """The recipe RSI's own language-model calls use: strongest declared model first.
 
     It is a separate recipe, so the evolved document never rewrites it; the
     router's own online learning picks among the models from the outcomes of
@@ -31,8 +31,9 @@ def internal_recipe(models: list[str]) -> dict[str, Any]:
         "name": INTERNAL_RECIPE,
         "decisions": [{
             "name": "default", "priority": 0,
-            "modelRefs": [{"model": m} for m in models],
-            "algorithm": {"type": "multi_factor", "multi_factor": {"weights": {"quality": 0.8, "cost": 0.2}}},
+            # cold start: the strongest model (declared cheapest first, so the last)
+            "modelRefs": [{"model": m} for m in reversed(models)],
+            "algorithm": {"type": "static"},
             "plugins": [{"type": "router_replay", "configuration": {"enabled": True}}],
         }],
     }

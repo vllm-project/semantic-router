@@ -267,6 +267,8 @@ class RSIOrchestrator:
             self.ledger.append("verdict", v.to_dict())
 
         picked = feasible_best(candidates, verdicts, goal)
+        for hook in getattr(self, "round_hooks", ()):
+            hook(candidates, verdicts, picked)
         result = IterationResult(
             findings=findings,
             candidates=candidates,

@@ -62,10 +62,12 @@ class PairwiseJudgeGrader:
             return json.loads(r.read().decode())
 
     def _ask(self, task: dict[str, Any]) -> str:
+        self._calls = getattr(self, "_calls", {})
         text = self.llm.chat([
             {"role": "system", "content": "You compare two answers to the same request. Reply with exactly one word: FIRST, SECOND or TIE."},
             {"role": "user", "content": f"Request:\n{task['input']}\n\nFIRST answer:\n{task['first']['text']}\n\nSECOND answer:\n{task['second']['text']}\n\nWhich answer is more correct and helpful?"},
         ], max_tokens=8)
+        self._calls[task["id"]] = (getattr(self.llm, "last_replay_id", None), getattr(self.llm, "last_model", None))
         m = _PICK.search(text or "")
         return m.group(1).upper() if m else "TIE"
 
@@ -98,9 +100,18 @@ class PairwiseJudgeGrader:
                 done["ties"] += 1
             else:  # the verdict follows the slot, not the answer: no information
                 done["disagree"] += 1
+                self._label_judge_calls((t0, a0), votes[1], "underpowered")
                 continue
+            self._label_judge_calls((t0, a0), votes[1], "good_fit")
             for arm, verdict in outcome:
                 if arm in arms:
                     rid, model = arms[arm]
                     done["recorded"] += int(self.intake.submit(rid, model, verdict, source=self.source))
         return done
+
+    def _label_judge_calls(self, v0: Any, v1: Any, verdict: str) -> None:
+        """A judge call is good when its pair was judged consistently across both orders."""
+        for t, _ in (v0, v1):
+            rid, model = self._calls.get(t["id"], (None, None))
+            if rid and model:
+                self.intake.submit(rid, model, verdict, source="judge_consistency")
