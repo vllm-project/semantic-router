@@ -67,6 +67,9 @@ class LiveSettings:
     d3_model: str = "vllm-sr/d3-flash"
     budget: int = 64
     seed: int = 0
+    meta_every: int = 8  # rounds between meta tuning of the improver itself; 0 = off
+    meta_seeds: int = 4
+    meta_proposals: int = 4
 
     @classmethod
     def from_intent(cls, intent: IntentSpec) -> "LiveSettings":
@@ -181,17 +184,20 @@ def build_orchestrator(
     space = default_space(capabilities=backend.capabilities)
     d3_client, d3_on = (client, True) if client is not None else _d3_client(s, workdir)
     trust = TrustBook(state_path=workdir / "d3_trust.json")
+    from recipe_lab.rsi.meta import ImproverPolicy
+
+    policy = ImproverPolicy.load(workdir / "improver_policy.json")
     rng = random.Random(s.seed)
     extra: dict[str, Any] = {
         "bayes_ladder": BayesianLadderProposer(counted, rng=random.Random(s.seed + 1)),
         "space_bo": SpaceBOProposer(counted, space, evidence, rng=random.Random(s.seed + 2)),
         "space_evolve": SpaceEvolveProposer(
             counted, space, evidence, rng=random.Random(s.seed + 3),
-            max_evaluations=s.budget, pop_size=8, offspring=8,
+            max_evaluations=s.budget, pop_size=policy.ga_pop, offspring=policy.ga_offspring,
         ),
         "d3_items": D3ItemProposer(
             counted, space, evidence, d3_client,
-            budget=s.budget, max_ab=max(2, min(8, s.budget // 2)), refine=True,
+            budget=s.budget, refine=True, policy=policy,
             ledger=FileLedger(workdir / "ledger.jsonl"), trust=trust,
             rng=random.Random(rng.random()),
         ),

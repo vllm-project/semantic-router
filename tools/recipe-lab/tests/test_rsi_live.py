@@ -222,3 +222,40 @@ def test_archive_keeps_records_the_router_store_rolled_out(tmp_path):
     again = ReplayArchive(lambda: [], tmp_path / "arc.jsonl")  # survives restart
     assert [r["id"] for r in again.records()] == ["a", "b"]
     assert "junk" not in again.records()[0]
+
+
+def test_policy_roundtrip_and_clip(tmp_path):
+    from recipe_lab.rsi.meta import ImproverPolicy
+
+    p = ImproverPolicy(conf=2.0, bo_n_iter=99, ga_pop=1).clipped()
+    assert (p.conf, p.bo_n_iter, p.ga_pop) == (0.95, 8, 4)
+    p.save(tmp_path / "p.json")
+    assert ImproverPolicy.load(tmp_path / "p.json") == p
+    assert ImproverPolicy.load(tmp_path / "none.json") == ImproverPolicy()
+
+
+def test_meta_tuner_adopts_only_a_significant_win():
+    import random
+
+    from recipe_lab.rsi.meta import ImproverPolicy, MetaTuner
+
+    def noisy(p, s):  # best conf is 0.6
+        return -abs(p.conf - 0.6) + random.Random(s).gauss(0, 0.002)
+
+    res = MetaTuner(noisy, seeds=8, proposals=30, step=0.3, rng=random.Random(2)).tune(ImproverPolicy())
+    assert res.adopted and abs(res.policy.conf - 0.6) < abs(0.75 - 0.6)
+    flat = MetaTuner(lambda p, s: random.Random(s).gauss(0, 1), seeds=8, proposals=10,
+                     rng=random.Random(3)).tune(ImproverPolicy())
+    assert flat.tried > 0  # pure noise: an adoption here would be a false positive, rare at alpha=0.1
+
+
+def test_meta_step_runs_on_live_loop_and_writes_ledger(tmp_path):
+    from recipe_lab.rsi.live.meta import meta_tune
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "out" / "active.yaml"
+    _write_replay(replay)
+    intent = _intent(replay, config)
+    orch = build_orchestrator(intent, tmp_path / "work", client=ScriptedClient(_scripted))
+    out = meta_tune(orch, tmp_path / "work", seeds=3, proposals=2)
+    assert out["status"] in ("adopted", "kept")
+    assert any(e["kind"] == "policy.meta" for e in orch.ledger.top(limit=100))

@@ -401,3 +401,56 @@ def test_param_stage_can_be_switched_off(world):
     inv = RouterBenchInventory(b).snapshot(INTENT)
     prop.propose([], _version(doc), _goal(0.7), inv, INTENT)
     assert not any(t.startswith("Setting '") for t in seen_q)
+
+
+def _pick_meta(rng, n=5):
+    rows = sorted(
+        ([f"m{i}", rng.uniform(0.3, 0.95), rng.uniform(0.001, 0.02)] for i in range(n)),
+        key=lambda r: -r[1],
+    )
+    best = rows[0]
+    return {
+        "kind": "pick", "dom": "x", "share": 0.2, "floor": 0.6, "now_q": 0.7, "cur": None,
+        "best": best[0], "best_q": best[1], "best_c": best[2],
+        "cheapest": min(rows, key=lambda r: r[2])[0], "rows": rows,
+    }
+
+
+def _truth(meta):  # cheapest model within 8 points of the best
+    ok = [r for r in meta["rows"] if r[1] >= meta["best_q"] - 0.08]
+    return min(ok, key=lambda r: r[2])[0]
+
+
+def test_local_judge_learns_a_rule_from_labels_and_speaks_the_d3_interface():
+    import random
+
+    from recipe_lab.rsi.d3.learn import LocalClient, LocalJudge, TeacherStudentClient
+
+    rng = random.Random(0)
+    train = []
+    for _ in range(300):
+        m = _pick_meta(rng)
+        train.append({"meta": {"pick": m}, "labels": {"pick": _truth(m)}, "answers": {}})
+    judge = LocalJudge().fit(train, l2=1.0)
+    test = [_pick_meta(rng) for _ in range(100)]
+    hit = sum(max(judge.proba(m), key=judge.proba(m).get) == _truth(m) for m in test)
+    assert hit >= 60  # chance is 20
+
+    m = test[0]
+    q = {"pick": {"type": "choice", "choices": [{"key": r[0], "description": ""} for r in m["rows"]]}}
+    ans = LocalClient(judge).ask("", q, meta={"pick": m})["pick"]
+    assert ans["choice"] in {r[0] for r in m["rows"]} and abs(sum(ans["probabilities"].values()) - 1) < 1e-6
+
+    calls = []
+
+    class Hosted:
+        def ask(self, state, qs):
+            calls.append(list(qs))
+            return {n: {"type": "choice", "choice": "m0", "probabilities": {"m0": 1.0}, "confidence": 1.0} for n in qs}
+
+    ts = TeacherStudentClient(LocalClient(judge), Hosted(), tau=0.0)  # always trust the local judge
+    ts.ask("", q, meta={"pick": m})
+    assert calls == [] and ts.local_answers == 1
+    ts_unknown = TeacherStudentClient(LocalClient(LocalJudge()), Hosted(), tau=0.0)  # untrained: asks the hosted d3
+    ts_unknown.ask("", q, meta={"pick": m})
+    assert calls == [["pick"]]

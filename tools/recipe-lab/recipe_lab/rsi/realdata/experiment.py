@@ -33,6 +33,7 @@ from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
 from recipe_lab.rsi.evolve.ladder import BayesianLadderProposer
 from recipe_lab.rsi.evolve.space_proposers import SpaceBOProposer, SpaceEvolveProposer
+from recipe_lab.rsi.meta.policy import ImproverPolicy
 from recipe_lab.rsi.models import IntentSpec, Version, _stable_digest
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
 from recipe_lab.rsi.realdata.backend import (
@@ -176,6 +177,21 @@ ARMS: tuple[Arm, ...] = (
         domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid",
         note="d3, then BO, then evolution",
     ),
+    Arm(
+        "X8_local", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="local",
+        note="local judge trained from replay (no hosted d3)",
+    ),
+    Arm(
+        "X9_student", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="student",
+        note="local judge answers when sure, hosted d3 otherwise",
+    ),
+    Arm(
+        "X10_collect", "rsi", ("d3_items",), topology=True,
+        domains=ALL_DOMAIN_NAMES, budget=BUDGET, d3="hybrid",
+        note="X4 that also records questions and replay-truth labels",
+    ),
 )
 
 _UNI: dict[tuple[str, int], Universe] = {}
@@ -305,8 +321,19 @@ def _build(
         ),
     }
     if arm.d3:
+        def _judge_client():
+            from recipe_lab.rsi.d3.learn import LocalClient, LocalJudge, TeacherStudentClient
+
+            local = LocalClient(LocalJudge.load(opts["judge_path"]))
+            if arm.d3 == "local":
+                return local
+            hosted = D3Client(opts.get("d3_model", "vllm-sr/d3-flash"), cache_dir=opts.get("d3_cache"))
+            return TeacherStudentClient(local, hosted, tau=float(opts.get("tau", 0.8)))
+
         client = (
-            RandomClient(seed + 5)
+            _judge_client()
+            if arm.d3 in ("local", "student")
+            else RandomClient(seed + 5)
             if arm.d3 == "random"
             else NullClient()
             if arm.d3 == "null"
@@ -323,7 +350,7 @@ def _build(
             domain_labels=labels,
             budget=budget or BUDGET,
             max_ab=max(2, min(8, (budget or BUDGET) // 2)),
-            refine=arm.d3 in ("hybrid", "hybrid_np", "null", "learn"),
+            refine=arm.d3 in ("hybrid", "hybrid_np", "null", "learn", "local", "student"),
             params=arm.d3 != "hybrid_np",
             ledger=FileLedger(Path(workdir) / "ledger.jsonl") if arm.d3 == "learn" else None,
             trust=(
@@ -331,6 +358,10 @@ def _build(
                 if arm.d3 == "learn"
                 else None
             ),
+            policy=(
+                ImproverPolicy.from_dict(opts["policy"]) if opts.get("policy") else None
+            ),
+            oracle=arm.name == "X10_collect",
             rng=random.Random(seed + 6),
         )
     orch = RSIOrchestrator(
@@ -479,6 +510,17 @@ def run_trial(args: tuple) -> dict[str, Any]:
                 out["d3_trust"] = d3p.trust.summary()
             if d3p.errors:
                 out["d3_error_sample"] = d3p.errors[0]
+            if d3p.recorder is not None and opts.get("record_dir"):
+                import json as _json
+
+                rd = Path(opts["record_dir"])
+                rd.mkdir(parents=True, exist_ok=True)
+                with open(rd / f"{tag}.jsonl", "w") as fh:
+                    for e in d3p.recorder:
+                        fh.write(_json.dumps(e) + "\n")
+            cl = d3p.client
+            if hasattr(cl, "local_answers"):
+                out["student"] = {"local": cl.local_answers, "hosted": cl.hosted_answers}
         return out
 
 

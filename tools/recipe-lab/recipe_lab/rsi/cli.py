@@ -48,6 +48,11 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
     from recipe_lab.rsi.live.backend import NotEnoughReplay
 
     _print(orch.ensure_bootstrap())
+    from recipe_lab.rsi.live.factory import LiveSettings
+
+    st = LiveSettings.from_intent(orch.intent)
+    args._meta = {"every": st.meta_every, "seeds": st.meta_seeds,
+                  "proposals": st.meta_proposals, "dir": Path(args.workdir)}
     rounds = itertools.count() if args.forever else range(args.rounds)
     for i in rounds:
         try:
@@ -56,6 +61,15 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
             res = {"status": "waiting_for_replay", "detail": str(e)}
         res["round"] = i
         _print(res)
+        meta = getattr(args, "_meta", None)
+        if meta and meta["every"] and (i + 1) % meta["every"] == 0:
+            from recipe_lab.rsi.live.meta import meta_tune
+
+            try:
+                _print({"meta": meta_tune(orch, meta["dir"], seeds=meta["seeds"],
+                                          proposals=meta["proposals"], round_id=i)})
+            except NotEnoughReplay as e:
+                _print({"meta": {"status": "waiting_for_replay", "detail": str(e)}})
         if args.every and (args.forever or i + 1 < args.rounds):
             time.sleep(args.every)
     return 0

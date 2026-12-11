@@ -90,6 +90,9 @@ class D3ItemProposer:
         workers: int = 8,
         ledger: Any = None,
         trust: TrustBook | None = None,
+        policy: Any = None,
+        record: bool = False,
+        oracle: bool = False,
         rng: random.Random | None = None,
     ) -> None:
         self.backend, self.space, self.evidence, self.client = (
@@ -98,6 +101,12 @@ class D3ItemProposer:
             evidence,
             client,
         )
+        from recipe_lab.rsi.meta.policy import ImproverPolicy
+
+        self.policy = policy or ImproverPolicy()
+        if policy is not None:  # the policy sets how the search is run
+            conf, top_k = policy.conf, policy.top_k
+            max_ab = policy.max_ab(budget)
         self.domain_labels = list(domain_labels)
         self.conf, self.budget, self.max_ab, self.top_k = conf, budget, max_ab, top_k
         self.refine = refine
@@ -105,6 +114,9 @@ class D3ItemProposer:
         self.min_share, self.max_domains, self.workers = min_share, max_domains, workers
         self.rng = rng or random.Random(0)
         self.ledger, self.trust = ledger, trust
+        # training data for a local judge: what was asked, what d3 said, what truly was best
+        self.recorder: list[dict[str, Any]] | None = [] if (record or oracle) else None
+        self.oracle = oracle
         # telemetry for the harness
         self.evals = 0
         self.d3_calls = 0
@@ -113,11 +125,17 @@ class D3ItemProposer:
         self._distrust_frac = 0.0
 
     # ------------------------------------------------------------------ utils
+    def apply_policy(self, policy: Any) -> None:
+        """Take a new improver policy (the meta level adopted it)."""
+        self.policy = policy
+        self.conf, self.top_k = policy.conf, policy.top_k
+        self.max_ab = policy.max_ab(self.budget)
+
     def _reserve(self) -> int:
         """Evaluations kept back for BO and evolution after d3's own steps."""
         if not (self.refine and self.budget >= 32):
             return 0
-        share = 0.5 + 0.3 * self._distrust_frac
+        share = self.policy.reserve_frac + 0.3 * self._distrust_frac
         return int(self.budget * min(share, 0.8))
 
     def _now(self) -> int:
@@ -269,13 +287,66 @@ class D3ItemProposer:
         return qs
 
     # ------------------------------------------------------------ d3 plumbing
-    def _ask(self, state: str, qs: dict[str, Any]) -> dict[str, Any] | None:
+    def _ask(
+        self, state: str, qs: dict[str, Any], meta: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
         try:
             self.d3_calls += 1
-            return self.client.ask(state, qs)
+            if meta is not None and getattr(self.client, "wants_meta", False):
+                ans = self.client.ask(state, qs, meta=meta)
+            else:
+                ans = self.client.ask(state, qs)
         except D3Error as e:
             self.errors.append(str(e)[:200])
             return None
+        if self.recorder is not None and meta is not None:
+            self.recorder.append({"state": state, "meta": meta, "answers": ans})
+        return ans
+
+    def _label_oracle(self, P0, ans, rows_by, version, objective) -> None:
+        """Which option is truly best, by replay on the dev split (training label)."""
+        P1 = P0
+        for (d, kind), a in ans.items():
+            if kind == "pick":
+                P1 = self._set(P1, d, "pick", a["top"], ans, rows_by)
+        labels: dict[tuple[str, str], str] = {}
+        for (d, kind) in ans:
+            rows = rows_by.get(d, [])
+            if kind == "pick":
+                values, base = [r[0] for r in rows[:12]], P0
+            elif kind == "casc":
+                values, base = [True, False], P1
+            elif kind == "fb":
+                m1 = ans[(d, "pick")]["top"]
+                q1 = next((r[1] for r in rows if r[0] == m1), 0.0)
+                values, base = [r[0] for r in rows if r[1] > q1 + 1e-9][:6], P1
+            else:
+                values, base = list(GATES), P1
+            sc = {}
+            for v in values:
+                Q = self._set(base, d, kind, v, ans, rows_by)
+                sc[v] = objective(summarize(self.backend.run(apply_policy(version.document, Q, list(rows_by)), "dev")))
+            if len(sc) >= 2 and max(sc.values()) - min(sc.values()) > 1e-9:
+                labels[(d, kind)] = str(max(sc, key=sc.get))
+        for entry in self.recorder:
+            if "labels" in entry or not isinstance(entry.get("meta"), dict):
+                continue
+            got = {}
+            for name, m in entry["meta"].items():
+                lab = labels.get((m["dom"], name))
+                if lab is not None:
+                    got[name] = lab
+            entry["labels"] = got
+
+    @staticmethod
+    def _meta(kind, dom, share, floor, now_q, cur, rows, best, **extra) -> dict[str, Any]:
+        cheapest = min(rows, key=lambda r: r[2])[0] if rows else None
+        return {
+            "kind": kind, "dom": dom, "share": share, "floor": floor, "now_q": now_q,
+            "cur": cur, "best": best[0], "best_q": best[1], "best_c": best[2],
+            "cheapest": cheapest,
+            "rows": [[m, q, c] for m, q, c in rows[:12]], **extra,
+        }
 
     @staticmethod
     def _parse(a: dict[str, Any]) -> dict[str, Any]:
@@ -394,7 +465,12 @@ class D3ItemProposer:
             state = self._profile(
                 goal, floor, d, shares[d], rows, cur_s, None, ref["quality"]
             )
-            reqs[d] = (state, {"pick": self._pick_q(d, rows, best_by[d], floor)})
+            reqs[d] = (
+                state,
+                {"pick": self._pick_q(d, rows, best_by[d], floor)},
+                {"pick": self._meta("pick", d, shares[d], floor, ref["quality"],
+                                    cur.model if cur else None, rows, best_by[d])},
+            )
         ans: dict[tuple, dict[str, Any]] = {}
         with ThreadPoolExecutor(self.workers) as ex:
             futs = {d: ex.submit(self._ask, *reqs[d]) for d in reqs}
@@ -421,7 +497,13 @@ class D3ItemProposer:
                 None,
                 ref["quality"],
             )
-            reqs2[d] = (state, qs)
+            stronger = [r for r in rows if r[1] > row[1] + 1e-9][:6]
+            base = self._meta("casc", d, shares[d], floor, ref["quality"], m1, rows, best_by[d],
+                              m1=m1, q1=row[1], c1=row[2])
+            meta2 = {"casc": base, "gate": {**base, "kind": "gate", "gates": [str(g) for g in GATES]}}
+            if "fb" in qs:
+                meta2["fb"] = {**base, "kind": "fb", "rows": [[m, q, c] for m, q, c in stronger]}
+            reqs2[d] = (state, qs, meta2)
         with ThreadPoolExecutor(self.workers) as ex:
             futs = {d: ex.submit(self._ask, *reqs2[d]) for d in reqs2}
             for d, f in futs.items():
@@ -432,6 +514,9 @@ class D3ItemProposer:
 
         if not ans and not self.refine:
             return []
+
+        if self.oracle and self.recorder is not None:
+            self._label_oracle(P0, ans, rows_by, version, objective)
 
         # ---- compose: confident answers applied, the rest left to A/B
         def apply(P: Policy, keys, use: str = "top") -> Policy:
@@ -745,7 +830,8 @@ class D3ItemProposer:
                 self.backend, self.space, self.evidence,
                 domain_labels=self.domain_labels,
                 rng=random.Random(self.rng.random()),
-                n_init=2, n_iter=3, max_params=max(1, remaining // 10),
+                n_init=self.policy.bo_n_init, n_iter=self.policy.bo_n_iter,
+                max_params=max(1, remaining // 10),
             )
             for c in bo.propose(findings, seeded(), goal, inventory, intent):
                 s = objective(summarize(self.backend.run(c.document, "calib")))
@@ -758,7 +844,8 @@ class D3ItemProposer:
                     self.backend, self.space, self.evidence,
                     domain_labels=self.domain_labels,
                     rng=random.Random(self.rng.random()),
-                    pop_size=8, offspring=8, generations=64, top_k=2,
+                    pop_size=self.policy.ga_pop, offspring=self.policy.ga_offspring,
+                    generations=64, top_k=2,
                     max_evaluations=remaining,
                 )
                 for c in ev.propose(findings, seeded(), goal, inventory, intent):
