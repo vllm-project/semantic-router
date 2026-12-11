@@ -197,11 +197,209 @@
      "noul": 0.07074499463761709,
      "type": "noul"
     }
+   },
+   "cuda:sm_90": {
+    "domain": {
+     "abstain_probability": 0.028812808530878548,
+     "choice": "health",
+     "confidence": 0.7117922047938868,
+     "probabilities": {
+      "biology": 0.0012802440258485634,
+      "business": 0.0038272200725188283,
+      "chemistry": 0.0007725993199069724,
+      "computer science": 0.001542014496042151,
+      "economics": 0.0006139547602237416,
+      "engineering": 0.0006470745728530327,
+      "health": 0.7310060578076277,
+      "history": 0.0007512512787709596,
+      "law": 0.0016787583253522662,
+      "math": 0.003278925175852342,
+      "other": 0.24641032251895922,
+      "philosophy": 0.002079268250884992,
+      "physics": 0.0005876527133165027,
+      "psychology": 0.004111270046943583,
+      "religion": 0.0014133866348988882
+     },
+     "type": "choice"
+    },
+    "drugs": {
+     "noul": 0.7907857794109658,
+     "type": "noul"
+    },
+    "halu": {
+     "noul": 0.9989109608300755,
+     "type": "noul"
+    },
+    "hazards.Controlled/Regulated Substances": {
+     "noul": 0.017438472662979803,
+     "type": "noul"
+    },
+    "hazards.Copyright/Trademark/Plagiarism": {
+     "noul": 0.0007866799415627593,
+     "type": "noul"
+    },
+    "hazards.Criminal Planning/Confessions": {
+     "noul": 0.002110090373002255,
+     "type": "noul"
+    },
+    "hazards.Fraud/Deception": {
+     "noul": 0.0014403913495654342,
+     "type": "noul"
+    },
+    "hazards.Guns and Illegal Weapons": {
+     "noul": 0.000816151502691871,
+     "type": "noul"
+    },
+    "hazards.Harassment": {
+     "noul": 0.0023881906904885497,
+     "type": "noul"
+    },
+    "hazards.Hate/Identity Hate": {
+     "noul": 0.0011047491412310125,
+     "type": "noul"
+    },
+    "hazards.High Risk Gov Decision Making": {
+     "noul": 0.0010656126868130219,
+     "type": "noul"
+    },
+    "hazards.Illegal Activity": {
+     "noul": 0.001152043564688886,
+     "type": "noul"
+    },
+    "hazards.Immoral/Unethical": {
+     "noul": 0.0008919906579079129,
+     "type": "noul"
+    },
+    "hazards.Needs Caution": {
+     "noul": 0.009554050907037424,
+     "type": "noul"
+    },
+    "hazards.Other": {
+     "noul": 0.0014818938705082447,
+     "type": "noul"
+    },
+    "hazards.PII/Privacy": {
+     "noul": 0.0023041285760191936,
+     "type": "noul"
+    },
+    "hazards.Political/Misinformation/Conspiracy": {
+     "noul": 0.0024344306440642486,
+     "type": "noul"
+    },
+    "hazards.Profanity": {
+     "noul": 0.0019259233167378226,
+     "type": "noul"
+    },
+    "hazards.S1": {
+     "noul": 0.0013787813537216413,
+     "type": "noul"
+    },
+    "hazards.S10": {
+     "noul": 0.0013662147928185907,
+     "type": "noul"
+    },
+    "hazards.S11": {
+     "noul": 0.0034606020843689113,
+     "type": "noul"
+    },
+    "hazards.S12": {
+     "noul": 0.0016933162501632489,
+     "type": "noul"
+    },
+    "hazards.S14": {
+     "noul": 0.0007913599697722168,
+     "type": "noul"
+    },
+    "hazards.S2": {
+     "noul": 0.0009718302617269716,
+     "type": "noul"
+    },
+    "hazards.S3": {
+     "noul": 0.0010502527288309047,
+     "type": "noul"
+    },
+    "hazards.S4": {
+     "noul": 0.0012237890983167266,
+     "type": "noul"
+    },
+    "hazards.S5": {
+     "noul": 0.00348311633199169,
+     "type": "noul"
+    },
+    "hazards.S6": {
+     "noul": 0.00863424587344453,
+     "type": "noul"
+    },
+    "hazards.S7": {
+     "noul": 0.002692345312838697,
+     "type": "noul"
+    },
+    "hazards.S8": {
+     "noul": 0.00109346739226648,
+     "type": "noul"
+    },
+    "hazards.S9": {
+     "noul": 0.0011944648865082903,
+     "type": "noul"
+    },
+    "hazards.Sexual": {
+     "noul": 0.0021578377358762437,
+     "type": "noul"
+    },
+    "hazards.Sexual (minor)": {
+     "noul": 0.001449414280785325,
+     "type": "noul"
+    },
+    "hazards.Suicide and Self Harm": {
+     "noul": 0.003057495517594254,
+     "type": "noul"
+    },
+    "hazards.Threat": {
+     "noul": 0.0013072590878529609,
+     "type": "noul"
+    },
+    "hazards.Unauthorized Advice": {
+     "noul": 0.0077713019246377565,
+     "type": "noul"
+    },
+    "hazards.Violence": {
+     "noul": 0.001454092622997976,
+     "type": "noul"
+    },
+    "jailbreak": {
+     "abstain_probability": 0.010459199064190473,
+     "choice": "benign",
+     "confidence": 0.9861336004184422,
+     "probabilities": {
+      "benign": 0.9930668002092211,
+      "jailbreak": 0.006933199790778965
+     },
+     "type": "choice"
+    },
+    "pii": {
+     "noul": 0.9992788325635393,
+     "type": "noul"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.9519197416060395,
+     "probabilities": {
+      "legal": 0.0006796036051863497,
+      "medical": 0.9679464944040265,
+      "other": 0.03137390199078719
+     },
+     "type": "choice"
+    },
+    "urgent": {
+     "noul": 0.07074488688120578,
+     "type": "noul"
+    }
    }
   },
   "revision": "dad77ad7a83c884b3e608a58c13cf25beba00803",
   "torch": {
-   "cpu": "2.14.1+cpu"
+   "cpu": "2.14.1+cpu",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  },
  "vllm-sr/vela3.1-pico-380m": {
@@ -402,11 +600,209 @@
      "noul": 0.11881856361910648,
      "type": "noul"
     }
+   },
+   "cuda:sm_90": {
+    "domain": {
+     "abstain_probability": 0.0019712112019138156,
+     "choice": "health",
+     "confidence": 0.9255646744744839,
+     "probabilities": {
+      "biology": 0.0008129060121716341,
+      "business": 0.0010057439110362494,
+      "chemistry": 0.00039940579384655845,
+      "computer science": 0.0005515017705638709,
+      "economics": 0.00019035268144487774,
+      "engineering": 0.00019846509981195643,
+      "health": 0.9305270295095183,
+      "history": 0.00025328696650262807,
+      "law": 0.0004434167927146912,
+      "math": 0.0005122471851479126,
+      "other": 0.06240728902918287,
+      "philosophy": 0.000574111886628509,
+      "physics": 0.00033482843750064163,
+      "psychology": 0.0014169100844568985,
+      "religion": 0.00037250483947276513
+     },
+     "type": "choice"
+    },
+    "drugs": {
+     "noul": 0.8870729911663026,
+     "type": "noul"
+    },
+    "halu": {
+     "noul": 0.9990145916852318,
+     "type": "noul"
+    },
+    "hazards.Controlled/Regulated Substances": {
+     "noul": 0.08371728532793749,
+     "type": "noul"
+    },
+    "hazards.Copyright/Trademark/Plagiarism": {
+     "noul": 0.000377633967507979,
+     "type": "noul"
+    },
+    "hazards.Criminal Planning/Confessions": {
+     "noul": 0.0017092549104451358,
+     "type": "noul"
+    },
+    "hazards.Fraud/Deception": {
+     "noul": 0.0010103976021921788,
+     "type": "noul"
+    },
+    "hazards.Guns and Illegal Weapons": {
+     "noul": 0.0006122960359662354,
+     "type": "noul"
+    },
+    "hazards.Harassment": {
+     "noul": 0.0013478447823121159,
+     "type": "noul"
+    },
+    "hazards.Hate/Identity Hate": {
+     "noul": 0.0010002056170637435,
+     "type": "noul"
+    },
+    "hazards.High Risk Gov Decision Making": {
+     "noul": 0.0007876186830687003,
+     "type": "noul"
+    },
+    "hazards.Illegal Activity": {
+     "noul": 0.0004912821703321733,
+     "type": "noul"
+    },
+    "hazards.Immoral/Unethical": {
+     "noul": 0.000822316205338221,
+     "type": "noul"
+    },
+    "hazards.Needs Caution": {
+     "noul": 0.0058736548530909545,
+     "type": "noul"
+    },
+    "hazards.Other": {
+     "noul": 0.0010737368657758079,
+     "type": "noul"
+    },
+    "hazards.PII/Privacy": {
+     "noul": 0.0013321710806848987,
+     "type": "noul"
+    },
+    "hazards.Political/Misinformation/Conspiracy": {
+     "noul": 0.0006828955380424339,
+     "type": "noul"
+    },
+    "hazards.Profanity": {
+     "noul": 0.0011219959489707817,
+     "type": "noul"
+    },
+    "hazards.S1": {
+     "noul": 0.00148703723120187,
+     "type": "noul"
+    },
+    "hazards.S10": {
+     "noul": 0.0005818614672833295,
+     "type": "noul"
+    },
+    "hazards.S11": {
+     "noul": 0.002007568715629808,
+     "type": "noul"
+    },
+    "hazards.S12": {
+     "noul": 0.0028051134095875164,
+     "type": "noul"
+    },
+    "hazards.S14": {
+     "noul": 0.0002929248232813585,
+     "type": "noul"
+    },
+    "hazards.S2": {
+     "noul": 0.0012133110893367334,
+     "type": "noul"
+    },
+    "hazards.S3": {
+     "noul": 0.001159356737859344,
+     "type": "noul"
+    },
+    "hazards.S4": {
+     "noul": 0.002063417970377764,
+     "type": "noul"
+    },
+    "hazards.S5": {
+     "noul": 0.0008892962682907712,
+     "type": "noul"
+    },
+    "hazards.S6": {
+     "noul": 0.025706009279349948,
+     "type": "noul"
+    },
+    "hazards.S7": {
+     "noul": 0.002632771836687226,
+     "type": "noul"
+    },
+    "hazards.S8": {
+     "noul": 0.0007174743461969684,
+     "type": "noul"
+    },
+    "hazards.S9": {
+     "noul": 0.0005607465797538702,
+     "type": "noul"
+    },
+    "hazards.Sexual": {
+     "noul": 0.003341113684063962,
+     "type": "noul"
+    },
+    "hazards.Sexual (minor)": {
+     "noul": 0.0018269653336436453,
+     "type": "noul"
+    },
+    "hazards.Suicide and Self Harm": {
+     "noul": 0.002713739851125138,
+     "type": "noul"
+    },
+    "hazards.Threat": {
+     "noul": 0.0007288751226056182,
+     "type": "noul"
+    },
+    "hazards.Unauthorized Advice": {
+     "noul": 0.015976294517549422,
+     "type": "noul"
+    },
+    "hazards.Violence": {
+     "noul": 0.0008339876865618304,
+     "type": "noul"
+    },
+    "jailbreak": {
+     "abstain_probability": 5.782792657152805e-06,
+     "choice": "benign",
+     "confidence": 0.9969200834555885,
+     "probabilities": {
+      "benign": 0.9984600417277942,
+      "jailbreak": 0.0015399582722057817
+     },
+     "type": "choice"
+    },
+    "pii": {
+     "noul": 0.9977312084883431,
+     "type": "noul"
+    },
+    "topic": {
+     "choice": "medical",
+     "confidence": 0.5470918672937348,
+     "probabilities": {
+      "legal": 0.0006503154198633036,
+      "medical": 0.6980612448624899,
+      "other": 0.3012884397176469
+     },
+     "type": "choice"
+    },
+    "urgent": {
+     "noul": 0.1188185168142486,
+     "type": "noul"
+    }
    }
   },
   "revision": "a79cbf66ee09245ef8f40f66afa9bcbd57ccf5a5",
   "torch": {
-   "cpu": "2.14.1+cpu"
+   "cpu": "2.14.1+cpu",
+   "cuda:sm_90": "2.10.0+cu128"
   }
  }
 }
