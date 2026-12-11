@@ -103,6 +103,33 @@ def test_any_difference_fails_the_run() -> None:
         )
 
 
+def test_a_gpu_run_holds_the_decisions_and_the_bar() -> None:
+    row = {
+        "case": "c",
+        "question": "q0",
+        "staged": True,
+        "frames": 5,
+        "probabilities_max_abs": 0.01,
+        **dict.fromkeys(
+            parity.QUESTION_CHECKS + parity.STAGE_CHECKS + parity.IMAGE_STAGE_CHECKS,
+            False,
+        ),
+        "input_ids_identical": True,
+        "answer_identical": True,
+    }
+    request = {"case": "c", "usage_identical": True}
+    counts = {"reference": 7, "runtime": 7, "pin": 7}
+    assert parity.failures([row], [request], counts, parity.GPU_BAR) == []
+    assert parity.failures([row], [request], counts)
+    assert parity.failures(
+        [{**row, "probabilities_max_abs": 0.03}], [request], counts, parity.GPU_BAR
+    )
+    for check in ("input_ids_identical", "answer_identical"):
+        assert parity.failures(
+            [{**row, check: False}], [request], counts, parity.GPU_BAR
+        ) == [f"c, q0: not {check}"]
+
+
 @needs_lanczos
 def test_the_runtime_side_answers_as_served_and_the_mask_diagnostic_agrees(
     model,

@@ -143,7 +143,8 @@ same versions and 8 threads. Its output is
 ## Not covered
 
 - **GPUs.** The runtime computes in FP32 there too, while the package
-  autocasts to BF16 on CUDA. No GPU run is recorded.
+  autocasts to BF16 on CUDA. [cuda-vela3v-parity.md](cuda-vela3v-parity.md)
+  records an H200 run.
 - **Thread counts other than 8.** Both sides used the same count.
 - **Rows at the 32,768-token limit.** The longest row run is 8,581 tokens.
 - **The package's own runtime.** By the no-package-code rule, the reference is
