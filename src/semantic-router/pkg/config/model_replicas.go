@@ -2,8 +2,14 @@ package config
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 )
+
+// modelRuntimeListedDevice is one device of a list a worker splits a model
+// across: an accelerator name with its index.
+var modelRuntimeListedDevice = regexp.MustCompile(`^([a-z][a-z0-9_]*):([0-9]+)$`)
 
 // ModelReplica places one worker. Model identity, input policy and numerical
 // profile belong to the logical deployment and cannot vary between workers.
@@ -58,9 +64,31 @@ func (d ModelDeployment) validateReplicas() error {
 		if placement.Model != "" {
 			return fmt.Errorf("replica %d: model requires an attached endpoint", i)
 		}
-		if !modelRuntimeDevice.MatchString(placement.Device) {
-			return fmt.Errorf("replica %d: device must be an accelerator name with an optional index, such as cpu, cuda:0 or rocm:1", i)
+		if !validModelRuntimeDevice(placement.Device) {
+			return fmt.Errorf("replica %d: device must be an accelerator name with an optional index, such as cpu, cuda:0 or rocm:1, or a list of two or more devices of one accelerator, such as cuda:0,cuda:1", i)
 		}
 	}
 	return nil
+}
+
+// validModelRuntimeDevice reports whether device is one device, or a list of
+// two or more distinct indexed devices of one accelerator that one worker
+// splits its model across. The runtime decides which models can split.
+func validModelRuntimeDevice(device string) bool {
+	if !strings.Contains(device, ",") {
+		return modelRuntimeDevice.MatchString(device)
+	}
+	accelerator, seen := "", make(map[int]bool)
+	for _, listed := range strings.Split(device, ",") {
+		match := modelRuntimeListedDevice.FindStringSubmatch(listed)
+		if match == nil || (accelerator != "" && match[1] != accelerator) {
+			return false
+		}
+		index, err := strconv.Atoi(match[2])
+		if err != nil || seen[index] {
+			return false
+		}
+		accelerator, seen[index] = match[1], true
+	}
+	return true
 }

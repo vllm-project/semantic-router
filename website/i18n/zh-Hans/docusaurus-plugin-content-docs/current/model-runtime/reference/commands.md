@@ -42,7 +42,7 @@ translation:
 | `MODEL ...` | | Hub 仓库、内置模型名或本地包目录。多个模型共用一个进程。`MODEL@REVISION` 钉 revision。 |
 | `--models FILE` | | 用 models 文件代替 `MODEL` 参数。 |
 | `--revision SHA` | | 要加载的 40 位 commit，对一个 `MODEL` 生效。 |
-| `--device` | `auto` | `auto`，或带可选索引的加速器：`cpu`、`cuda[:N]`、`rocm[:N]`、`xpu[:N]`、`npu[:N]`、`mps`，或插件加的。 |
+| `--device` | `auto` | `auto`，或带可选索引的加速器：`cpu`、`cuda[:N]`、`rocm[:N]`、`xpu[:N]`、`npu[:N]`、`mps`，或插件加的。同一种加速器的 GPU 列表，例如 `cuda:0,cuda:1`，会把模型的层拆到这些 GPU 上（CUDA，Qwen3.5 骨干）。 |
 | `--host` | `127.0.0.1` | 监听地址。 |
 | `--port` | `8100` | 监听端口。 |
 | `--uds PATH` | | 监听 Unix socket，不走 TCP。 |
