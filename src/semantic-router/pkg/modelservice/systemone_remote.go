@@ -440,7 +440,7 @@ func (d *systemOneDeployment) exchangeDecisions(ctx context.Context, body api.De
 		remaining := math.Floor(float64(time.Until(deadline)) / float64(time.Millisecond))
 		if remaining < 1 {
 			<-ctx.Done()
-			return 0, nil, ctx.Err()
+			return 0, nil, preDispatchDeadline(ctx.Err())
 		}
 		options := api.RequestOptions{}
 		if body.Options != nil {
@@ -453,14 +453,36 @@ func (d *systemOneDeployment) exchangeDecisions(ctx context.Context, body api.De
 	if err != nil {
 		return 0, nil, err
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return 0, nil, preDispatchDeadline(ctxErr)
+	}
 	status, data, err := d.exchange(ctx, http.MethodPost, "", encoded)
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		if isPreDispatchDeadline(err) {
+			return 0, nil, preDispatchDeadline(ctxErr)
+		}
 		return 0, nil, ctxErr
 	}
 	if err != nil {
 		return 0, nil, fmt.Errorf("%w: systemone deployment %q: %w", ErrFailed, d.name, err)
 	}
 	return status, data, nil
+}
+
+func connectorDispatched(err error) bool {
+	var remote *connector.Error
+	if !errors.As(err, &remote) {
+		return true
+	}
+	if remote.Attempt > 1 {
+		return true
+	}
+	switch remote.Kind {
+	case connector.KindRequest, connector.KindAuthorization, connector.KindBudget:
+		return false
+	default:
+		return true
+	}
 }
 
 // systemOneOperation is a call to a System One API: POST <endpoint> asks
@@ -495,6 +517,9 @@ func (d *systemOneDeployment) exchange(ctx context.Context, method, path string,
 		var urlErr *url.Error
 		if errors.As(cause, &urlErr) {
 			cause = urlErr.Err
+		}
+		if !connectorDispatched(remote) && errors.Is(cause, context.DeadlineExceeded) {
+			return 0, nil, preDispatchDeadline(cause)
 		}
 		// A call its caller cancelled did not fail at the deployment; once
 		// reported, it would also hide the deployment's next real failure. A

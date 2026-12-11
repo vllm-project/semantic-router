@@ -400,3 +400,227 @@ func TestSystemOneDecisionBreakerProbeReleasedWithoutAnswered(t *testing.T) {
 	}
 	d.breaker.finish(probe, now(), context.Canceled, true)
 }
+
+// preDispatchTestContext passes initial request encoding and breaker admission,
+// then presents <1ms remaining and expires when the deployment prepares its wire
+// exchange, deterministically exercising pre-dispatch timeouts without scheduler races.
+type preDispatchTestContext struct {
+	context.Context
+	mu          sync.Mutex
+	ownDeadline time.Time
+	latched     time.Time
+	reads       int
+	done        chan struct{}
+	closed      bool
+}
+
+func newPreDispatchTestContext(parent context.Context) (*preDispatchTestContext, time.Time) {
+	own := time.Now()
+	return &preDispatchTestContext{
+		Context:     parent,
+		ownDeadline: own,
+		done:        make(chan struct{}),
+	}, own
+}
+
+func (c *preDispatchTestContext) Deadline() (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reads++
+	if c.reads == 1 {
+		return c.ownDeadline.Add(time.Second), true
+	}
+	if c.latched.IsZero() {
+		c.latched = time.Now()
+		if c.latched.Before(c.ownDeadline) {
+			c.latched = c.ownDeadline
+		}
+		if !c.closed {
+			c.closed = true
+			close(c.done)
+		}
+	}
+	return c.latched, true
+}
+
+func (c *preDispatchTestContext) Done() <-chan struct{} { return c.done }
+
+func (c *preDispatchTestContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func TestSystemOneDecisionBreakerPreDispatchTimeouts(t *testing.T) {
+	// A real wire timeout in a fused codec exchange must not be masked by a
+	// sibling state's pre-dispatch deadline.
+	preErr := preDispatchDeadline(context.DeadlineExceeded)
+	if got := codecHealthOutcome([]error{preErr, context.DeadlineExceeded}); isPreDispatchDeadline(got) || !errors.Is(got, context.DeadlineExceeded) {
+		t.Fatalf("codecHealthOutcome([preDispatch, wireTimeout]) = %v, want wire DeadlineExceeded", got)
+	}
+	if got := codecHealthOutcome([]error{preErr, ErrRejected}); !errors.Is(got, ErrRejected) {
+		t.Fatalf("codecHealthOutcome([preDispatch, ErrRejected]) = %v, want ErrRejected", got)
+	}
+
+	for _, schema := range []string{"vllm-sr/4.0", "vllm-sr/5.0"} {
+		t.Run(schema+"/closed", func(t *testing.T) {
+			var calls, status atomic.Int32
+			status.Store(http.StatusOK)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					http.NotFound(w, r)
+					return
+				}
+				calls.Add(1)
+				if code := int(status.Load()); code != http.StatusOK {
+					http.Error(w, "test upstream failure", code)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(routeAnswer))
+			}))
+			defer server.Close()
+
+			remote, _, _ := newClockedSystemOne(t, schema, "        endpoint: "+server.URL+"/v1/systemone\n        model: vllm-sr/d3-ultra\n")
+			baseCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			breaker := &remote.deployment("remote-d3").breaker
+
+			for i := range systemOneFailureThreshold + 1 {
+				pctx, own := newPreDispatchTestContext(baseCtx)
+				_, err := remote.Decide(WithDecisionFailover(pctx, own), "remote-d3", Request{
+					State: fmt.Sprintf("pre-dispatch closed %d", i), Questions: []Question{routeQuestion},
+				})
+				if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrDecisionCircuitOpen) {
+					t.Fatalf("attempt %d: got %v, want pre-dispatch context.DeadlineExceeded", i, err)
+				}
+			}
+			if got := calls.Load(); got != 0 {
+				t.Fatalf("pre-dispatch timeouts sent %d POSTs, want 0", got)
+			}
+			breaker.mu.Lock()
+			failures, retryAfter := breaker.failures, breaker.retryAfter
+			breaker.mu.Unlock()
+			if failures != 0 || !retryAfter.IsZero() {
+				t.Fatalf("pre-dispatch timeouts altered closed breaker state: failures=%d retryAfter=%v", failures, retryAfter)
+			}
+
+			// Pre-dispatch timeouts must neither tip partial wire failures over the
+			// threshold nor wipe them out.
+			status.Store(http.StatusServiceUnavailable)
+			deadline, _ := baseCtx.Deadline()
+			for i := range systemOneFailureThreshold - 1 {
+				_, err := remote.Decide(WithDecisionFailover(baseCtx, deadline), "remote-d3", Request{
+					State: fmt.Sprintf("wire failure %d", i), Questions: []Question{routeQuestion},
+				})
+				if !errors.Is(err, ErrUnavailable) {
+					t.Fatalf("wire failure %d: got %v, want ErrUnavailable", i, err)
+				}
+			}
+			pctx, own := newPreDispatchTestContext(baseCtx)
+			if _, err := remote.Decide(WithDecisionFailover(pctx, own), "remote-d3", Request{
+				State: "pre-dispatch after partial failures", Questions: []Question{routeQuestion},
+			}); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrDecisionCircuitOpen) {
+				t.Fatalf("got %v, want pre-dispatch context.DeadlineExceeded", err)
+			}
+			breaker.mu.Lock()
+			failures, retryAfter = breaker.failures, breaker.retryAfter
+			breaker.mu.Unlock()
+			if failures != systemOneFailureThreshold-1 || !retryAfter.IsZero() {
+				t.Fatalf("breaker state after partial wire failures + pre-dispatch timeout: failures=%d retryAfter=%v", failures, retryAfter)
+			}
+
+			status.Store(http.StatusOK)
+			if _, err := remote.Decide(WithDecisionFailover(baseCtx, deadline), "remote-d3", Request{
+				State: "healthy call", Questions: []Question{routeQuestion},
+			}); err != nil {
+				t.Fatalf("healthy call after pre-dispatch timeouts failed: %v", err)
+			}
+			if got, want := calls.Load(), int32(systemOneFailureThreshold); got != want {
+				t.Fatalf("upstream POSTs = %d, want %d", got, want)
+			}
+		})
+
+		t.Run(schema+"/half-open", func(t *testing.T) {
+			var calls, status atomic.Int32
+			status.Store(http.StatusServiceUnavailable)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					http.NotFound(w, r)
+					return
+				}
+				calls.Add(1)
+				if code := int(status.Load()); code != http.StatusOK {
+					http.Error(w, "test upstream failure", code)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(routeAnswer))
+			}))
+			defer server.Close()
+
+			remote, advance, _ := newClockedSystemOne(t, schema, "        endpoint: "+server.URL+"/v1/systemone\n        model: vllm-sr/d3-ultra\n")
+			baseCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			deadline, _ := baseCtx.Deadline()
+			ask := func(state string) error {
+				_, err := remote.Decide(WithDecisionFailover(baseCtx, deadline), "remote-d3", Request{
+					State: state, Questions: []Question{routeQuestion},
+				})
+				return err
+			}
+			for i := range systemOneFailureThreshold {
+				if err := ask(fmt.Sprintf("failing %d", i)); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrDecisionCircuitOpen) {
+					t.Fatalf("failure %d: got %v, want ErrUnavailable", i, err)
+				}
+			}
+			advance(systemOneProbeCooldown)
+
+			breaker := &remote.deployment("remote-d3").breaker
+			breaker.mu.Lock()
+			epochBefore := breaker.epoch
+			retryAfterBefore := breaker.retryAfter
+			breaker.mu.Unlock()
+
+			pctx, own := newPreDispatchTestContext(baseCtx)
+			if _, err := remote.Decide(WithDecisionFailover(pctx, own), "remote-d3", Request{
+				State: "unsent half-open probe", Questions: []Question{routeQuestion},
+			}); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrDecisionCircuitOpen) {
+				t.Fatalf("unsent half-open probe returned %v, want context.DeadlineExceeded", err)
+			}
+			if got, want := calls.Load(), int32(systemOneFailureThreshold); got != want {
+				t.Fatalf("unsent half-open probe sent a POST: calls=%d, want %d", got, want)
+			}
+			breaker.mu.Lock()
+			probing := breaker.probing
+			epochAfter := breaker.epoch
+			retryAfterAfter := breaker.retryAfter
+			breaker.mu.Unlock()
+			if probing {
+				t.Fatal("unsent half-open probe did not release its probe slot")
+			}
+			if epochAfter != epochBefore+1 {
+				t.Fatalf("half-open probe did not pass through breaker admission/release: epoch=%d, want %d", epochAfter, epochBefore+1)
+			}
+			if !retryAfterAfter.Equal(retryAfterBefore) {
+				t.Fatalf("unsent half-open probe altered cooldown: got %v, want %v", retryAfterAfter, retryAfterBefore)
+			}
+
+			// Without advancing the clock, the very next request with budget must be
+			// admitted as a recovery probe and close the circuit on HTTP 200.
+			status.Store(http.StatusOK)
+			if err := ask("immediate recovery probe"); err != nil {
+				t.Fatalf("recovery probe after unsent probe failed: %v", err)
+			}
+			if err := ask("post-recovery traffic"); err != nil {
+				t.Fatalf("post-recovery traffic failed: %v", err)
+			}
+			if got, want := calls.Load(), int32(systemOneFailureThreshold+2); got != want {
+				t.Fatalf("upstream POSTs = %d, want %d", got, want)
+			}
+		})
+	}
+}

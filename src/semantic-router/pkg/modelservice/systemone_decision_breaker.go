@@ -35,11 +35,29 @@ func WithDecisionFailover(attempt context.Context, ownDeadline time.Time) contex
 	return context.WithValue(attempt, decisionFailoverKey{}, ownDeadline)
 }
 
+type preDispatchDeadlineError struct{ err error }
+
+func (e preDispatchDeadlineError) Error() string { return e.err.Error() }
+func (e preDispatchDeadlineError) Unwrap() error { return e.err }
+
+func preDispatchDeadline(err error) error {
+	if err == nil {
+		return nil
+	}
+	return preDispatchDeadlineError{err: err}
+}
+
+func isPreDispatchDeadline(err error) bool {
+	var target preDispatchDeadlineError
+	return errors.As(err, &target)
+}
+
 // callerEndedExchange uses the deadline that actually governed the wire
 // exchange. A fused exchange gets the latest caller's deadline, so an early
 // caller's expiry cannot hide another caller's full deployment timeout.
+// Deadlines that expire before a wire request is dispatched are also excluded.
 func callerEndedExchange(ctx context.Context, task *bundleTask, err error) bool {
-	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+	if isPreDispatchDeadline(err) || errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 		return true
 	}
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(ctx.Err(), context.DeadlineExceeded) {

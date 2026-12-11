@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
@@ -45,6 +46,15 @@ func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask, f
 	if probe {
 		exchange.MaxConcurrency = 1
 	}
+	var dispatched atomic.Bool
+	send := exchange.Send
+	exchange.Send = func(callCtx context.Context, call systemonecodec.WireCall, body []byte) (systemonecodec.WireReply, error) {
+		reply, sendErr := send(callCtx, call, body)
+		if !isPreDispatchDeadline(sendErr) {
+			dispatched.Store(true)
+		}
+		return reply, sendErr
+	}
 	var outcomes sync.Mutex
 	left := len(states)
 	exchange.Answered = func(index int, result systemonecodec.ItemResult) {
@@ -53,7 +63,11 @@ func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask, f
 			outcomes.Lock()
 			left--
 			if left == 0 {
-				finish(codecHealthOutcome(errs))
+				outcome := codecHealthOutcome(errs)
+				if !dispatched.Load() && errors.Is(outcome, context.DeadlineExceeded) {
+					outcome = preDispatchDeadline(outcome)
+				}
+				finish(outcome)
 			}
 			outcomes.Unlock()
 		}
@@ -89,7 +103,11 @@ func codecHealthOutcome(errs []error) error {
 		if err == nil {
 			return nil
 		}
-		if CanFailOverDecision(err) && (!errors.Is(err, context.DeadlineExceeded) || !CanFailOverDecision(result)) {
+		if isPreDispatchDeadline(err) {
+			continue
+		}
+		if isPreDispatchDeadline(result) ||
+			(CanFailOverDecision(err) && (!errors.Is(err, context.DeadlineExceeded) || !CanFailOverDecision(result))) {
 			result = err
 		}
 	}
@@ -228,9 +246,15 @@ func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemoneco
 	}
 	operation := systemOneOperation
 	operation.Method, operation.Path = http.MethodPost, call.Path
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return systemonecodec.WireReply{}, preDispatchDeadline(ctxErr)
+	}
 	result, err := d.client.DoRequest(ctx, operation, connector.Request{Body: body, Headers: headers})
 	meteredStatus, meteredBody = result.StatusCode, result.Body
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		if !connectorDispatched(err) {
+			return systemonecodec.WireReply{}, preDispatchDeadline(ctxErr)
+		}
 		return systemonecodec.WireReply{}, ctxErr
 	}
 	if err == nil {
