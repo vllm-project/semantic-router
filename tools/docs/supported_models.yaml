@@ -190,7 +190,7 @@ models:
       A CPU-friendly encoder that reads images: it answers choice and noul
       questions about a state and up to three images. It answers no span or
       score questions, and needs PyTorch 2.12 or newer.
-    records: [vela3v-parity.md, vela3v-preprocessing.md]
+    records: [vela3v-parity.md, cuda-vela3v-parity.md, vela3v-preprocessing.md]
   vllm-sr/vela3-lite:
     page: vela3-lite
     summary: >-
