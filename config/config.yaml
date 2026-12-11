@@ -927,8 +927,9 @@ recipes:
             session_memory: segment
         # The session's tasks, as protection's session policy remembers them,
         # go first for a rule that reads them (input.session_memory): the open
-        # task and up to three earlier ones, each with its labels and, while
-        # the conversation holds it, the first sentence of its opening
+        # task and up to three earlier ones, numbered 1 to 3 as returns:1 to
+        # returns:3 name them, each with its labels and, while the
+        # conversation holds it, the first sentence of its opening
         # instruction. The whole question is in
         # config/fragments/signal/systemone/continuity.yaml.
         - name: continuity
@@ -942,8 +943,12 @@ recipes:
                 description: the same task goes on
               - key: related
                 description: a new subtask toward the same goal
-              - key: returns
-                description: back to a task from before the previous instruction
+              - key: returns:1
+                description: back to the earlier task listed as [1], the most recent
+              - key: returns:2
+                description: back to the earlier task listed as [2]
+              - key: returns:3
+                description: back to the earlier task listed as [3]
               - key: new
                 description: an unrelated task or a question on another topic
           input:

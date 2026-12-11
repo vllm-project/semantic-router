@@ -461,7 +461,8 @@ text, so the stage asks them in the instruction's one call:
 - [`continuity.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/continuity.yaml):
   whether it continues the previous instruction's task (`continues`), starts
   a new subtask toward the same goal (`related`), goes back to a task from
-  before the previous instruction (`returns`), or starts an unrelated task or
+  before the previous instruction (`returns:1` to `returns:3`, by its number in
+  the session memory's list of earlier tasks), or starts an unrelated task or
   a question on another topic (`new`).
 - [`feedback.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/feedback.yaml):
   whether it says the previous answer is wrong (`negative-explicit`), shows
@@ -495,7 +496,7 @@ recipes:
           question:
             type: choice
             instructions: How does the current instruction relate to the task the previous instruction asked for?
-            choices: [{key: continues}, {key: related}, {key: returns}, {key: new}]
+            choices: [{key: continues}, {key: related}, {key: "returns:1"}, {key: "returns:2"}, {key: "returns:3"}, {key: new}]
           input: {history_turns: 1, render: text, max_state_bytes: 8000}
       keywords:
         # Shortened; the whole cue is in session-cues.yaml.
