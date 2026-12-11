@@ -234,7 +234,7 @@ func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, 
 	where, args := postgresReplayWhere(filters)
 	//nolint:gosec // tableName is validated during store creation; filters are parameters
 	query := fmt.Sprintf(`SELECT id, COALESCE(request_id,''), COALESCE(recipe,''), COALESCE(decision,''),
-		COALESCE(original_model,''), COALESCE(selected_model,''), COALESCE(session_id,''),
+		COALESCE(original_model,''), COALESCE(selected_model,''), COALESCE(session_id,''), COALESCE(turn_index, 0),
 		from_cache, streaming, lifecycle_state, COALESCE(signals, '{}'::jsonb),
 		prompt_tokens, completion_tokens, total_tokens, actual_cost, baseline_cost, cost_savings, currency, baseline_model,
 		provider_cache, timestamp, COALESCE(duration_ms, 0), request_kind, %s, COALESCE(turn_id, ''), COALESCE(parent_turn_id, ''), cost_accounting,
@@ -248,7 +248,7 @@ func (p *PostgresStore) ScanMetadata(ctx context.Context, filters QueryFilters, 
 	for rows.Next() {
 		row := postgresRecordRow{}
 		if err = rows.Scan(&row.record.ID, &row.record.RequestID, &row.record.Recipe, &row.record.Decision,
-			&row.record.OriginalModel, &row.record.SelectedModel, &row.record.SessionID,
+			&row.record.OriginalModel, &row.record.SelectedModel, &row.record.SessionID, &row.record.TurnIndex,
 			&row.record.FromCache, &row.record.Streaming, &row.record.LifecycleState, &row.signalsJSON,
 			&row.promptTokens, &row.completionTokens, &row.totalTokens, &row.actualCost,
 			&row.baselineCost, &row.costSavings, &row.currency, &row.baselineModel, &row.providerCacheJSON,

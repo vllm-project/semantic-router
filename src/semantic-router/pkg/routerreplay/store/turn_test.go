@@ -92,7 +92,7 @@ func TestPostgresTurnQueriesIntegration(t *testing.T) {
 		{ID: "own-call", TurnID: "turn-1", ThreadID: "thread-1"},
 		{ID: "review", TurnID: "review-turn", ThreadID: "review-thread", ParentTurnID: "turn-1"},
 		{ID: "subagent", TurnID: "child-turn", ThreadID: "child-thread", ParentTurnID: "turn-1"},
-		{ID: "next-turn", TurnID: "turn-2", ThreadID: "thread-1"},
+		{ID: "next-turn", TurnID: "turn-2", ThreadID: "thread-1", TurnIndex: 2},
 		{ID: "no-turn"},
 	}
 	for index, record := range records {
@@ -120,5 +120,9 @@ func TestPostgresTurnQueriesIntegration(t *testing.T) {
 	}
 	if scan := scanned["review"]; scan.TurnID != "review-turn" || scan.ParentTurnID != "turn-1" {
 		t.Fatalf("metadata scan turn = %q %q", scan.TurnID, scan.ParentTurnID)
+	}
+	// The routing-memory API groups a session's records into user turns by it.
+	if scan := scanned["next-turn"]; scan.TurnIndex != 2 {
+		t.Fatalf("metadata scan turn index = %d, want 2", scan.TurnIndex)
 	}
 }
