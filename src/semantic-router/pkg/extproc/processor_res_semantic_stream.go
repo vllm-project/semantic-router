@@ -52,6 +52,7 @@ type semanticStreamItem struct {
 	id               string
 	role             llmprotocol.Role
 	text             string
+	hasText          bool
 	refusal          string
 	reasoning        string
 	reasoningSig     string
@@ -484,12 +485,24 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 				call := *event.ToolCall
 				item.toolCall = &call
 			}
-			if event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
-				item.reasoningSig = event.Content.Signature
-				item.reasoningScope = event.Content.Reasoning
-			}
-			if event.Content != nil && event.Content.Kind == llmprotocol.ContentServerTool {
-				item.serverTool = event.Content.Raw
+			if event.Content != nil {
+				switch event.Content.Kind {
+				case llmprotocol.ContentText:
+					item.hasText = true
+					item.text += event.Content.Text
+					if len(event.Content.Raw) > 0 {
+						if len(item.citations) == 0 {
+							item.citations = append(json.RawMessage(nil), event.Content.Raw...)
+						} else {
+							item.citations = llmprotocol.AppendCitations(item.citations, event.Content.Raw)
+						}
+					}
+				case llmprotocol.ContentReasoning:
+					item.reasoningSig = event.Content.Signature
+					item.reasoningScope = event.Content.Reasoning
+				case llmprotocol.ContentServerTool:
+					item.serverTool = event.Content.Raw
+				}
 			}
 		case llmprotocol.EventOutputTextDelta:
 			item := state.item(event.ItemIndex)
@@ -686,7 +699,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 		if item.refusal != "" {
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: item.refusal})
 		}
-		if item.text != "" {
+		if item.text != "" || item.hasText {
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentText, Text: item.text, Raw: item.citations})
 		}
 		if item.serverTool != nil {

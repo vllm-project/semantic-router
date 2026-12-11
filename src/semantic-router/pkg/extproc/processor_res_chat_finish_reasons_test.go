@@ -129,6 +129,86 @@ func TestSameFormatChatBufferedAcceptsProviderFinishReasons(t *testing.T) {
 	})
 }
 
+func assertSameFormatChatProviderFinishStream(
+	t *testing.T,
+	payload []byte,
+	reason string,
+	wantStop llmprotocol.StopReason,
+	held bool,
+	wantEmptyText bool,
+	chunkMod int,
+) {
+	t.Helper()
+	includeUsage := true
+	ctx := &RequestContext{
+		SourceFormat:         llmprotocol.OpenAIChatV1,
+		TargetFormat:         llmprotocol.OpenAIChatV1,
+		RequestModel:         "public-model",
+		UpstreamBodyStreamed: true,
+		TraceContext:         t.Context(),
+		SemanticRequest: &llmprotocol.Request{
+			Generation:    1,
+			Model:         "public-model",
+			Stream:        true,
+			StreamOptions: llmprotocol.StreamOptions{IncludeUsage: &includeUsage},
+		},
+	}
+	if held {
+		ctx.ResponseGuardHold = &responseGuardHold{guarded: true}
+	}
+	var public bytes.Buffer
+	for offset := 0; offset < len(payload); {
+		end := min(offset+1+offset%chunkMod, len(payload))
+		endOfStream := end == len(payload)
+		response := (&OpenAIRouter{}).handleSemanticStreamingResponseBody(payload[offset:end], endOfStream, ctx)
+		if response.GetImmediateResponse() != nil || response.GetResponseBody() == nil {
+			t.Fatalf("streaming reply with finish_reason=%q failed: %+v", reason, response)
+		}
+		mutation := response.GetResponseBody().GetResponse().GetBodyMutation()
+		if held && !endOfStream {
+			if mutation == nil || len(mutation.GetBody()) > 0 {
+				t.Fatalf("held stream emitted bytes before end_of_stream for finish_reason=%q: mutation=%+v", reason, mutation)
+			}
+		}
+		if mutation != nil {
+			public.Write(mutation.GetBody())
+		}
+		offset = end
+	}
+	if ctx.StreamingAborted || !ctx.StreamingComplete {
+		t.Fatalf("stream with finish_reason=%q did not complete cleanly: aborted=%t complete=%t", reason, ctx.StreamingAborted, ctx.StreamingComplete)
+	}
+	if held {
+		if ctx.ResponseGuardHold.outcome != "passed" {
+			t.Fatalf("held stream with finish_reason=%q outcome = %q, want %q", reason, ctx.ResponseGuardHold.outcome, "passed")
+		}
+		if bytes.Contains(public.Bytes(), []byte("stream_incomplete")) {
+			t.Fatalf("held stream with finish_reason=%q turned into stream_incomplete:\n%s", reason, public.String())
+		}
+	}
+	wantFinish := fmt.Sprintf(`"finish_reason":%q`, reason)
+	if !bytes.Contains(public.Bytes(), []byte(wantFinish)) || !bytes.Contains(public.Bytes(), []byte("data: [DONE]")) {
+		t.Fatalf("public stream lost finish_reason %q or [DONE]:\n%s", reason, public.String())
+	}
+	if ctx.SemanticResponse == nil || ctx.SemanticResponse.StopReason != wantStop || ctx.SemanticResponse.SourceStopReason != reason {
+		t.Fatalf("reconstructed stream stop = %+v, want (%q, source=%q)", ctx.SemanticResponse, wantStop, reason)
+	}
+	if wantEmptyText {
+		if len(ctx.SemanticResponse.Output) != 1 || len(ctx.SemanticResponse.Output[0].Content) != 1 ||
+			ctx.SemanticResponse.Output[0].Content[0].Kind != llmprotocol.ContentText || ctx.SemanticResponse.Output[0].Content[0].Text != "" {
+			t.Fatalf("reconstructed empty stream output = %+v, want single empty ContentText", ctx.SemanticResponse.Output)
+		}
+	}
+	// Verify the reconstructed response also re-encodes cleanly for Router Replay.
+	replayed, err := (&OpenAIRouter{}).encodeClientResponse(*ctx.SemanticResponse, ctx)
+	if err != nil {
+		t.Fatalf("encodeClientResponse(reconstructed %q) error = %v", reason, err)
+	}
+	if !bytes.Contains(replayed, []byte(wantFinish)) {
+		t.Fatalf("re-encoded replay body lost finish_reason %q: %s", reason, replayed)
+	}
+}
+
 func TestSameFormatChatStreamAcceptsProviderFinishReasons(t *testing.T) {
 	for _, tc := range extProcChatProviderFinishReasons {
 		t.Run(tc.reason, func(t *testing.T) {
@@ -137,50 +217,24 @@ func TestSameFormatChatStreamAcceptsProviderFinishReasons(t *testing.T) {
 				fmt.Sprintf(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{},"finish_reason":%q}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}`+"\n\n", tc.reason),
 				"data: [DONE]\n\n",
 			}, ""))
-			includeUsage := true
-			ctx := &RequestContext{
-				SourceFormat:         llmprotocol.OpenAIChatV1,
-				TargetFormat:         llmprotocol.OpenAIChatV1,
-				RequestModel:         "public-model",
-				UpstreamBodyStreamed: true,
-				TraceContext:         t.Context(),
-				SemanticRequest: &llmprotocol.Request{
-					Generation:    1,
-					Model:         "public-model",
-					Stream:        true,
-					StreamOptions: llmprotocol.StreamOptions{IncludeUsage: &includeUsage},
-				},
-			}
-			var public bytes.Buffer
-			for offset := 0; offset < len(payload); {
-				end := min(offset+1+offset%19, len(payload))
-				response := (&OpenAIRouter{}).handleSemanticStreamingResponseBody(payload[offset:end], end == len(payload), ctx)
-				if response.GetImmediateResponse() != nil || response.GetResponseBody() == nil {
-					t.Fatalf("streaming reply with finish_reason=%q failed: %+v", tc.reason, response)
-				}
-				if mutation := response.GetResponseBody().GetResponse().GetBodyMutation(); mutation != nil {
-					public.Write(mutation.GetBody())
-				}
-				offset = end
-			}
-			if ctx.StreamingAborted || !ctx.StreamingComplete {
-				t.Fatalf("stream with finish_reason=%q did not complete cleanly: aborted=%t complete=%t", tc.reason, ctx.StreamingAborted, ctx.StreamingComplete)
-			}
-			wantFinish := fmt.Sprintf(`"finish_reason":%q`, tc.reason)
-			if !bytes.Contains(public.Bytes(), []byte(wantFinish)) || !bytes.Contains(public.Bytes(), []byte("data: [DONE]")) {
-				t.Fatalf("public stream lost finish_reason %q or [DONE]:\n%s", tc.reason, public.String())
-			}
-			if ctx.SemanticResponse == nil || ctx.SemanticResponse.StopReason != tc.stop || ctx.SemanticResponse.SourceStopReason != tc.reason {
-				t.Fatalf("reconstructed stream stop = %+v, want (%q, source=%q)", ctx.SemanticResponse, tc.stop, tc.reason)
-			}
-			// Verify the reconstructed response also re-encodes cleanly for Router Replay.
-			replayed, err := (&OpenAIRouter{}).encodeClientResponse(*ctx.SemanticResponse, ctx)
-			if err != nil {
-				t.Fatalf("encodeClientResponse(reconstructed %q) error = %v", tc.reason, err)
-			}
-			if !bytes.Contains(replayed, []byte(wantFinish)) {
-				t.Fatalf("re-encoded replay body lost finish_reason %q: %s", tc.reason, replayed)
-			}
+			assertSameFormatChatProviderFinishStream(t, payload, tc.reason, tc.stop, false, false, 19)
+		})
+
+		t.Run("empty/"+tc.reason, func(t *testing.T) {
+			payload := []byte(strings.Join([]string{
+				`data: {"id":"chatcmpl-empty","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}` + "\n\n",
+				fmt.Sprintf(`data: {"id":"chatcmpl-empty","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{},"finish_reason":%q}],"usage":{"prompt_tokens":5,"completion_tokens":0,"total_tokens":5}}`+"\n\n", tc.reason),
+				"data: [DONE]\n\n",
+			}, ""))
+			assertSameFormatChatProviderFinishStream(t, payload, tc.reason, tc.stop, false, true, 19)
+		})
+
+		t.Run("empty_held/"+tc.reason, func(t *testing.T) {
+			payload := []byte(strings.Join([]string{
+				fmt.Sprintf(`data: {"id":"chatcmpl-empty-held","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":%q}],"usage":{"prompt_tokens":5,"completion_tokens":0,"total_tokens":5}}`+"\n\n", tc.reason),
+				"data: [DONE]\n\n",
+			}, ""))
+			assertSameFormatChatProviderFinishStream(t, payload, tc.reason, tc.stop, true, true, 23)
 		})
 	}
 
@@ -204,6 +258,122 @@ func TestSameFormatChatStreamAcceptsProviderFinishReasons(t *testing.T) {
 		mutation := response.GetResponseBody().GetResponse().GetBodyMutation()
 		if mutation == nil || !bytes.Contains(mutation.GetBody(), []byte(`"code":"invalid_chat_finish_reason"`)) {
 			t.Fatalf("expected invalid_chat_finish_reason error frame, got: %+v", response)
+		}
+	})
+}
+
+func TestSemanticResponseStreamStatePreservesStartedEmptyTextItem(t *testing.T) {
+	t.Run("started_empty_content_text_preserved", func(t *testing.T) {
+		state := &semanticResponseStreamState{
+			usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+			items: make(map[int]*semanticStreamItem),
+		}
+		state.observe([]llmprotocol.Event{
+			{
+				Type:       llmprotocol.EventOutputItemStarted,
+				ResponseID: "chatcmpl-empty",
+				Model:      "m",
+				ItemIndex:  0,
+				Role:       llmprotocol.RoleAssistant,
+				Content:    &llmprotocol.Content{Kind: llmprotocol.ContentText},
+			},
+			{
+				Type:       llmprotocol.EventOutputItemCompleted,
+				ItemIndex:  0,
+				StopReason: llmprotocol.StopContextWindow,
+				Content:    &llmprotocol.Content{Kind: llmprotocol.ContentText},
+			},
+			{
+				Type:             llmprotocol.EventResponseCompleted,
+				StopReason:       llmprotocol.StopContextWindow,
+				SourceStopReason: "model_length",
+			},
+		})
+		resp, err := state.response()
+		if err != nil {
+			t.Fatalf("response() returned unexpected error: %v", err)
+		}
+		if len(resp.Output) != 1 || len(resp.Output[0].Content) != 1 ||
+			resp.Output[0].Content[0].Kind != llmprotocol.ContentText || resp.Output[0].Content[0].Text != "" {
+			t.Fatalf("response output = %+v, want single empty ContentText", resp.Output)
+		}
+		if resp.StopReason != llmprotocol.StopContextWindow || resp.SourceStopReason != "model_length" {
+			t.Fatalf("response stop = (%q, %q), want (%q, %q)", resp.StopReason, resp.SourceStopReason, llmprotocol.StopContextWindow, "model_length")
+		}
+	})
+
+	t.Run("started_empty_content_text_preserves_start_citations", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			raw  json.RawMessage
+		}{
+			{name: "empty_array", raw: json.RawMessage(`[]`)},
+			{name: "populated_array", raw: json.RawMessage(`[{"type":"web_search_result_location","url":"https://go.dev"}]`)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				state := &semanticResponseStreamState{
+					usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+					items: make(map[int]*semanticStreamItem),
+				}
+				state.observe([]llmprotocol.Event{
+					{
+						Type:       llmprotocol.EventOutputItemStarted,
+						ResponseID: "msg_empty_citations",
+						Model:      "m",
+						ItemIndex:  0,
+						Role:       llmprotocol.RoleAssistant,
+						Content:    &llmprotocol.Content{Kind: llmprotocol.ContentText, Raw: tc.raw},
+					},
+					{
+						Type:       llmprotocol.EventOutputItemCompleted,
+						ItemIndex:  0,
+						StopReason: llmprotocol.StopEndTurn,
+					},
+					{
+						Type:       llmprotocol.EventResponseCompleted,
+						StopReason: llmprotocol.StopEndTurn,
+					},
+				})
+				resp, err := state.response()
+				if err != nil {
+					t.Fatalf("response() returned unexpected error: %v", err)
+				}
+				if len(resp.Output) != 1 || len(resp.Output[0].Content) != 1 ||
+					resp.Output[0].Content[0].Kind != llmprotocol.ContentText || resp.Output[0].Content[0].Text != "" {
+					t.Fatalf("response output = %+v, want single empty ContentText", resp.Output)
+				}
+				if string(resp.Output[0].Content[0].Raw) != string(tc.raw) {
+					t.Fatalf("response content raw = %s, want %s", resp.Output[0].Content[0].Raw, tc.raw)
+				}
+			})
+		}
+	})
+
+	t.Run("untyped_empty_item_still_rejected", func(t *testing.T) {
+		state := &semanticResponseStreamState{
+			usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+			items: make(map[int]*semanticStreamItem),
+		}
+		state.observe([]llmprotocol.Event{
+			{
+				Type:       llmprotocol.EventOutputItemStarted,
+				ResponseID: "chatcmpl-bad",
+				Model:      "m",
+				ItemIndex:  0,
+				Role:       llmprotocol.RoleAssistant,
+			},
+			{
+				Type:       llmprotocol.EventOutputItemCompleted,
+				ItemIndex:  0,
+				StopReason: llmprotocol.StopEndTurn,
+			},
+			{
+				Type:       llmprotocol.EventResponseCompleted,
+				StopReason: llmprotocol.StopEndTurn,
+			},
+		})
+		if _, err := state.response(); err == nil || !strings.Contains(err.Error(), "semantic stream output item is empty") {
+			t.Fatalf("response() error = %v, want semantic stream output item is empty", err)
 		}
 	})
 }
@@ -325,7 +495,32 @@ func TestUpdateResponseCacheSkipsNonCacheableStopReasons(t *testing.T) {
 		{
 			name:     "model_length",
 			response: &llmprotocol.Response{StopReason: llmprotocol.StopContextWindow, SourceStopReason: "model_length", Output: baseOutput},
-			cached:   true,
+		},
+		{
+			name: "model_length_empty_text",
+			response: &llmprotocol.Response{
+				StopReason:       llmprotocol.StopContextWindow,
+				SourceStopReason: "model_length",
+				Output: []llmprotocol.OutputItem{{
+					Role:    llmprotocol.RoleAssistant,
+					Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: ""}},
+				}},
+			},
+		},
+		{
+			name:     "context_window_without_source",
+			response: &llmprotocol.Response{StopReason: llmprotocol.StopContextWindow, Output: baseOutput},
+		},
+		{
+			name: "alternative_model_length_stop",
+			response: &llmprotocol.Response{
+				StopReason:                   llmprotocol.StopEndTurn,
+				SourceStopReason:             "stop",
+				Output:                       baseOutput,
+				Alternatives:                 [][]llmprotocol.OutputItem{baseOutput},
+				AlternativeStopReasons:       []llmprotocol.StopReason{llmprotocol.StopContextWindow},
+				AlternativeSourceStopReasons: []string{"model_length"},
+			},
 		},
 		{
 			name:     "unknown_without_source_stop",
@@ -413,8 +608,18 @@ func TestSameFormatChatBufferedSkipsCacheForAbnormalProviderStops(t *testing.T) 
 			cached: false,
 		},
 		{
-			name:   "model_length_cached",
+			name:   "model_length_partial",
 			body:   `{"id":"chatcmpl-6","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"partial"},"finish_reason":"model_length"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+			cached: false,
+		},
+		{
+			name:   "model_length_null_content",
+			body:   `{"id":"chatcmpl-6b","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"model_length"}],"usage":{"prompt_tokens":1,"completion_tokens":0,"total_tokens":1}}`,
+			cached: false,
+		},
+		{
+			name:   "length_cached",
+			body:   `{"id":"chatcmpl-6c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"truncated"},"finish_reason":"length"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
 			cached: true,
 		},
 		{
@@ -464,34 +669,50 @@ func TestSameFormatChatBufferedSkipsCacheForAbnormalProviderStops(t *testing.T) 
 
 func TestSameFormatChatStreamSkipsCacheForAbnormalProviderStops(t *testing.T) {
 	for _, tc := range []struct {
+		name   string
 		reason string
+		empty  bool
 		cached bool
 	}{
-		{reason: "abort", cached: false},
-		{reason: "error", cached: false},
-		{reason: "insufficient_system_resource", cached: false},
-		{reason: "repetition", cached: false},
-		{reason: "model_length", cached: true},
-		{reason: "stop", cached: true},
+		{name: "abort", reason: "abort", cached: false},
+		{name: "abort_empty", reason: "abort", empty: true, cached: false},
+		{name: "error", reason: "error", cached: false},
+		{name: "error_empty", reason: "error", empty: true, cached: false},
+		{name: "insufficient_system_resource", reason: "insufficient_system_resource", cached: false},
+		{name: "insufficient_system_resource_empty", reason: "insufficient_system_resource", empty: true, cached: false},
+		{name: "repetition", reason: "repetition", cached: false},
+		{name: "repetition_empty", reason: "repetition", empty: true, cached: false},
+		{name: "model_length", reason: "model_length", cached: false},
+		{name: "model_length_empty", reason: "model_length", empty: true, cached: false},
+		{name: "stop", reason: "stop", cached: true},
+		{name: "stop_empty", reason: "stop", empty: true, cached: true},
 	} {
-		t.Run(tc.reason, func(t *testing.T) {
-			payload := []byte(strings.Join([]string{
-				`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{"role":"assistant","content":"partial"},"finish_reason":null}]}` + "\n\n",
-				fmt.Sprintf(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{},"finish_reason":%q}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}`+"\n\n", tc.reason),
-				"data: [DONE]\n\n",
-			}, ""))
+		t.Run(tc.name, func(t *testing.T) {
+			var payload []byte
+			if tc.empty {
+				payload = []byte(strings.Join([]string{
+					fmt.Sprintf(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":%q}],"usage":{"prompt_tokens":5,"completion_tokens":0,"total_tokens":5}}`+"\n\n", tc.reason),
+					"data: [DONE]\n\n",
+				}, ""))
+			} else {
+				payload = []byte(strings.Join([]string{
+					`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{"role":"assistant","content":"partial"},"finish_reason":null}]}` + "\n\n",
+					fmt.Sprintf(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{},"finish_reason":%q}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}`+"\n\n", tc.reason),
+					"data: [DONE]\n\n",
+				}, ""))
+			}
 
 			mockCache, router, decision := exactAndSemanticCacheRouter()
 			req := testNeutralRequest("public-model", "hello")
 			req.Stream = true
 			ctx := withSelectedDecision(&RequestContext{
-				RequestID:                     "req-stream-" + tc.reason,
+				RequestID:                     "req-stream-" + tc.name,
 				UpstreamStatusCode:            200,
 				RequestModel:                  "public-model",
 				RequestQuery:                  "hello",
 				CacheRequestModel:             "public-model",
 				CacheSelectedModel:            "test-model",
-				CacheExactFingerprint:         "fingerprint-stream-" + tc.reason,
+				CacheExactFingerprint:         "fingerprint-stream-" + tc.name,
 				CacheCompatibilityFingerprint: "compatibility",
 				CacheSemanticSafe:             true,
 				CacheQuery:                    "hello",
@@ -507,20 +728,44 @@ func TestSameFormatChatStreamSkipsCacheForAbnormalProviderStops(t *testing.T) {
 
 			response := router.handleSemanticStreamingResponseBody(payload, true, ctx)
 			if response.GetImmediateResponse() != nil || response.GetResponseBody() == nil {
-				t.Fatalf("stream %q failed: %+v", tc.reason, response)
+				t.Fatalf("stream %q failed: %+v", tc.name, response)
 			}
 			if ctx.StreamingAborted || !ctx.StreamingComplete {
-				t.Fatalf("stream %q did not complete cleanly: aborted=%t complete=%t", tc.reason, ctx.StreamingAborted, ctx.StreamingComplete)
+				t.Fatalf("stream %q did not complete cleanly: aborted=%t complete=%t", tc.name, ctx.StreamingAborted, ctx.StreamingComplete)
 			}
 			if mockCache.addEntryCalled != tc.cached || mockCache.exactAdded != tc.cached {
-				t.Fatalf("stream %q cache written = (semantic=%v, exact=%v), want %v", tc.reason, mockCache.addEntryCalled, mockCache.exactAdded, tc.cached)
+				t.Fatalf("stream %q cache written = (semantic=%v, exact=%v), want %v", tc.name, mockCache.addEntryCalled, mockCache.exactAdded, tc.cached)
 			}
 			wantSkipDelta := 0.0
 			if !tc.cached {
 				wantSkipDelta = 1.0
 			}
 			if got := testutil.ToFloat64(skipped) - before; got != wantSkipDelta {
-				t.Fatalf("stream %q non_cacheable_stop skip metric delta = %v, want %v", tc.reason, got, wantSkipDelta)
+				t.Fatalf("stream %q non_cacheable_stop skip metric delta = %v, want %v", tc.name, got, wantSkipDelta)
+			}
+			if tc.cached && tc.empty {
+				if len(mockCache.addEntryResponse) == 0 || !bytes.Equal(mockCache.addEntryResponse, mockCache.exactResponseAdded) {
+					t.Fatalf("cached empty response mismatch: semantic=%q exact=%q", mockCache.addEntryResponse, mockCache.exactResponseAdded)
+				}
+				hitCtx := &RequestContext{
+					RequestID:               "req-stream-hit-" + tc.name,
+					RequestModel:            "public-model",
+					SourceFormat:            llmprotocol.OpenAIChatV1,
+					TargetFormat:            llmprotocol.OpenAIChatV1,
+					ExpectStreamingResponse: true,
+					SemanticRequest:         req,
+					TraceContext:            t.Context(),
+				}
+				hitResp := router.createCacheHitResponse(hitCtx, mockCache.addEntryResponse)
+				immediate := hitResp.GetImmediateResponse()
+				if immediate == nil || immediate.GetStatus().GetCode() != typev3.StatusCode_OK {
+					t.Fatalf("createCacheHitResponse(%q) = %+v, want 200 OK", tc.name, hitResp)
+				}
+				replayed := immediate.GetBody()
+				wantFinish := fmt.Sprintf(`"finish_reason":%q`, tc.reason)
+				if !bytes.Contains(replayed, []byte(wantFinish)) || !bytes.Contains(replayed, []byte("data: [DONE]")) {
+					t.Fatalf("cached empty stream replay lost %s or [DONE]:\n%s", wantFinish, replayed)
+				}
 			}
 		})
 	}
