@@ -193,7 +193,7 @@ var registry = []Header{
 	{XCodexPromoMessage, ToClient, SurfacePublic, SensitivityNone, "cost", "v0.5", "The message of an out-of-budget refusal on the Responses API, which Codex shows with the usage limit error it ends the turn on."},
 	{AnthropicOverageDisabledReason, ToClient, SurfacePublic, SensitivityNone, "cost", "v0.5", "`budget_exceeded` on an out-of-budget refusal on the Messages API, as Anthropic marks a spend limit refusal: Claude Code on a Claude login or a gateway login then shows the message as it is, rather than as a temporary limit that is not the user's."},
 	{RateLimitLimit, ToClient, SurfacePublic, SensitivityNone, "rate_limit", "v0.2", "Limit of the rate-limit window that rejected the request."},
-	{RateLimitRemaining, ToClient, SurfacePublic, SensitivityNone, "rate_limit", "v0.2", "Requests left in that window."},
+	{RateLimitRemaining, ToClient, SurfacePublic, SensitivityNone, "rate_limit", "v0.2", "Requests or tokens left in that window. A local token window reports `0` when usage reaches or exceeds its limit."},
 	{RateLimitReset, ToClient, SurfacePublic, SensitivityNone, "rate_limit", "v0.2", "Unix time the window resets at."},
 	{RequestID, FromClient | ToClient | ToProvider, SurfacePublic, SensitivityNone, "observability", "v0.1", "Request correlation id, forwarded to providers; the native gateway adds one when absent, and the management API echoes it."},
 	{XContentTypeOptions, ToClient, SurfacePublic, SensitivityNone, "router_replay", "v0.4", "`nosniff` on Router Replay management responses."},

@@ -35,7 +35,9 @@ func TestStreamWithoutUsageDebitsItsAnswerFromTheBudget(t *testing.T) {
 		t.Fatal("the answer estimate reported no tokens")
 	}
 
-	after, err := router.RateLimiter.Check(*ctx.RateLimitCtx)
+	next := *ctx.RateLimitCtx
+	next.TokenCount = 1
+	after, err := router.RateLimiter.Check(next)
 	if err != nil || after == nil {
 		t.Fatalf("check after the stream = %+v, %v", after, err)
 	}

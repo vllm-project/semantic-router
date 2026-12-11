@@ -136,7 +136,7 @@ export const X_PARENT_SESSION_ID = 'x-parent-session-id'
 /** Limit of the rate-limit window that rejected the request. Surface: public. */
 export const X_RATELIMIT_LIMIT = 'x-ratelimit-limit'
 
-/** Requests left in that window. Surface: public. */
+/** Requests or tokens left in that window. A local token window reports `0` when usage reaches or exceeds its limit. Surface: public. */
 export const X_RATELIMIT_REMAINING = 'x-ratelimit-remaining'
 
 /** Unix time the window resets at. Surface: public. */

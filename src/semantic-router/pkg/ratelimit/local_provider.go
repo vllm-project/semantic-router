@@ -256,13 +256,13 @@ func (b *bucket) tryConsume(cost int64, now time.Time) (bool, int64, time.Time) 
 		b.windowEnd = now.Add(b.unit)
 	}
 
-	remaining := b.limit - b.count
+	remaining := max(0, b.limit-b.count)
 	if cost > remaining {
 		return false, remaining, b.windowEnd
 	}
 
 	b.count += cost
-	return true, b.limit - b.count, b.windowEnd
+	return true, remaining - cost, b.windowEnd
 }
 
 // consumeOnly decrements the bucket, whose lock the caller holds, without
