@@ -82,7 +82,7 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--device",
         default=MODEL_DEFAULTS["device"],
-        help="auto, or an installed accelerator with an optional :N: cpu, cuda, npu, rocm, xpu and mps are built in (default: %(default)s)",
+        help="auto, or an installed accelerator with an optional :N: cpu, cuda, npu, rocm, xpu and mps are built in; a list of cuda devices (cuda:0,cuda:1) splits a Qwen3.5 model's layers across them (default: %(default)s)",
     )
     parser.add_argument(
         "--host",
