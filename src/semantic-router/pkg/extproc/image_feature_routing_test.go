@@ -28,15 +28,7 @@ const imageFeatureRoutingRecipe = `
 `
 
 func TestImageFeatureRoutingSessionSelectsVisionModel(t *testing.T) {
-	corpus, _ := loadParityCorpus(t)
-	baseline := strings.Replace(string(corpus.Config), "    signals:\n", "    signals:\n      input_modality: [{name: has-image, modality: image}]\n", 1)
-	baseline = strings.Replace(baseline, "    decisions:\n", `    decisions:
-      - name: image-fallback
-        priority: 50
-        rules: {type: input_modality, name: has-image}
-        modelRefs: [{model: general-small}]
-`, 1)
-	enabled := strings.Replace(baseline, "    decisions:\n", imageFeatureRoutingRecipe+`    decisions:
+	on, off := imageFeatureRecorders(t, imageFeatureRoutingRecipe, `
       - name: dense-image
         priority: 70
         rules: {type: projection, name: dense, on_unknown: no_match}
@@ -45,7 +37,67 @@ func TestImageFeatureRoutingSessionSelectsVisionModel(t *testing.T) {
         priority: 60
         rules: {type: projection, name: simple, on_unknown: no_match}
         modelRefs: [{model: general-small}]
+`)
+	runImageRoutingCases(t, []imageRoutingCase{
+		{"simple", [][]string{{imageRoutingTestURL(t, false)}}, "general-small", "simple-image", on},
+		{"dense", [][]string{{imageRoutingTestURL(t, true)}}, "general-large", "dense-image", on},
+		{"unavailable", [][]string{{"https://example.com/image.png"}}, "general-small", "image-fallback", on},
+		{"disabled", [][]string{{imageRoutingTestURL(t, true)}}, "general-small", "image-fallback", off},
+	})
+}
+
+const lowContrastRoutingRecipe = `
+    projections:
+      scores:
+        - name: contrast-score
+          method: weighted_sum
+          inputs: [{type: image_features, name: low_contrast, weight: 1, value_source: raw}]
+      mappings:
+        - name: contrast-band
+          source: contrast-score
+          outputs: [{name: faded, gte: 0.5}, {name: clear, lt: 0.5}]
+`
+
+func TestImageFeatureRoutingSendsFadedScansToLargerModel(t *testing.T) {
+	on, off := imageFeatureRecorders(t, lowContrastRoutingRecipe, `
+      - name: faded-scan
+        priority: 70
+        rules: {type: projection, name: faded, on_unknown: no_match}
+        modelRefs: [{model: general-large}]
+      - name: clear-scan
+        priority: 60
+        rules: {type: projection, name: clear, on_unknown: no_match}
+        modelRefs: [{model: general-small}]
+`)
+	clear, faded := imageRoutingScanURL(t, 256, 0, 255), imageRoutingScanURL(t, 256, 150, 190)
+	runImageRoutingCases(t, []imageRoutingCase{
+		{"clear", [][]string{{clear}}, "general-small", "clear-scan", on},
+		{"faded", [][]string{{faded}}, "general-large", "faded-scan", on},
+		// The most faded image of the turn decides, and one that cannot be read
+		// does not hide the others.
+		{"clear and faded", [][]string{{clear, faded}}, "general-large", "faded-scan", on},
+		{"remote and faded", [][]string{{"https://example.com/scan.png", faded}}, "general-large", "faded-scan", on},
+		// Only the current turn's images count.
+		{"faded earlier in the chat", [][]string{{faded}, {clear}}, "general-small", "clear-scan", on},
+		// An 8×8 image has other scores but too few pixels for contrast.
+		{"too small to measure", [][]string{{imageRoutingScanURL(t, 8, 150, 190)}}, "general-small", "image-fallback", on},
+		{"disabled", [][]string{{faded}}, "general-small", "image-fallback", off},
+	})
+}
+
+// imageFeatureRecorders returns routers with and without the recipe and its
+// decisions. Both send any other image to general-small.
+func imageFeatureRecorders(t *testing.T, recipe, decisions string) (on, off *parity.Recorder) {
+	t.Helper()
+	corpus, _ := loadParityCorpus(t)
+	baseline := strings.Replace(string(corpus.Config), "    signals:\n", "    signals:\n      input_modality: [{name: has-image, modality: image}]\n", 1)
+	baseline = strings.Replace(baseline, "    decisions:\n", `    decisions:
+      - name: image-fallback
+        priority: 50
+        rules: {type: input_modality, name: has-image}
+        modelRefs: [{model: general-small}]
 `, 1)
+	enabled := strings.Replace(baseline, "    decisions:\n", recipe+"    decisions:"+decisions, 1)
 	newRecorder := func(raw string) *parity.Recorder {
 		t.Helper()
 		cfg, err := config.ParseYAMLBytes([]byte(raw))
@@ -54,19 +106,34 @@ func TestImageFeatureRoutingSessionSelectsVisionModel(t *testing.T) {
 		}
 		return parity.NewRecorder(newParityRouter(t, cfg), routing.DefaultOptions)
 	}
-	on, off := newRecorder(enabled), newRecorder(baseline)
-	for _, tc := range []struct {
-		name, url, model, decision string
-		recorder                   *parity.Recorder
-	}{
-		{"simple", imageRoutingTestURL(t, false), "general-small", "simple-image", on},
-		{"dense", imageRoutingTestURL(t, true), "general-large", "dense-image", on},
-		{"unavailable", "https://example.com/image.png", "general-small", "image-fallback", on},
-		{"disabled", imageRoutingTestURL(t, true), "general-small", "image-fallback", off},
-	} {
+	return newRecorder(enabled), newRecorder(baseline)
+}
+
+// imageRoutingCase sends each of turns as a user message with those images,
+// with an assistant reply between turns; the last is the current turn.
+type imageRoutingCase struct {
+	name            string
+	turns           [][]string
+	model, decision string
+	recorder        *parity.Recorder
+}
+
+func runImageRoutingCases(t *testing.T, cases []imageRoutingCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{"model":"vllm-sr/auto","messages":[{"role":"user","content":[{"type":"text","text":"Describe this image"},{"type":"image_url","image_url":{"url":"` + tc.url + `"}}]},` +
-				`{"role":"system","content":"Use a concise answer."}]}`
+			var messages []string
+			for i, urls := range tc.turns {
+				if i > 0 {
+					messages = append(messages, `{"role":"assistant","content":"Image description"}`)
+				}
+				parts := []string{`{"type":"text","text":"Describe this image"}`}
+				for _, url := range urls {
+					parts = append(parts, `{"type":"image_url","image_url":{"url":"`+url+`"}}`)
+				}
+				messages = append(messages, `{"role":"user","content":[`+strings.Join(parts, ",")+`]}`)
+			}
+			body := `{"model":"vllm-sr/auto","messages":[` + strings.Join(messages, ",") + `,{"role":"system","content":"Use a concise answer."}]}`
 			record := tc.recorder.Run(context.Background(), parity.Case{
 				Name:     tc.name,
 				Request:  parity.CaseRequest{Method: "POST", Path: "/v1/chat/completions", Body: body, Headers: [][]string{{"content-type", "application/json"}}},
@@ -89,6 +156,26 @@ func imageRoutingTestURL(t *testing.T, dense bool) string {
 				v = x % 2
 			}
 			im.SetGray(x, y, color.Gray{Y: uint8(v * 255)})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, im); err != nil {
+		t.Fatal(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// imageRoutingScanURL draws short text-like lines in the ink shade on paper.
+func imageRoutingScanURL(t *testing.T, side int, ink, paper uint8) string {
+	t.Helper()
+	im := image.NewGray(image.Rect(0, 0, side, side))
+	for y := range side {
+		for x := range side {
+			v := paper
+			if y%8 < 2 && x%6 < 3 {
+				v = ink
+			}
+			im.SetGray(x, y, color.Gray{Y: v})
 		}
 	}
 	var buf bytes.Buffer

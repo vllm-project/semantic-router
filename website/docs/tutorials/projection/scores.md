@@ -53,6 +53,7 @@ The supported input types are:
 - `turn_relation`
 - `conversation`
 - `input_modality`
+- `image_features`
 - `systemone`
 - `projection`
 
