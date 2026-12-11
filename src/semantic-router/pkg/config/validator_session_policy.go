@@ -101,6 +101,8 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"side", session.Cues.Side},
 			{"back", session.Cues.Back},
 			{"wrong", session.Cues.Wrong},
+			{"faster", session.Cues.Faster},
+			{"deeper", session.Cues.Deeper},
 		} {
 			if cue.name != nil && *cue.name != "" && !keywordRuleDeclared(cfg, *cue.name) {
 				logging.Warnf("%s.cues.%s names %q, which no recipe declares as a keyword rule; the policy never reads it as matched",

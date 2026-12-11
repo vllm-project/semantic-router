@@ -91,7 +91,7 @@ and
 | `questions.role` | none | A role question to record as well. |
 | `questions.complexity` | none | A choice of `easy`, `medium` or `hard` the policy scores with; without it every instruction is `medium`. |
 | `cues.another_approach` | `approach_cue` | A keyword rule whose match is an explicit ask for another approach. |
-| `cues.satisfied`, `side`, `back`, `wrong` | `satisfied_cue`, `side_cue`, `back_cue`, `wrong_cue` | Keyword rules that stand in for a continuity or feedback answer the decision model left out; see [When the Decision Model Gives No Answer](#when-the-decision-model-gives-no-answer). |
+| `cues.satisfied`, `side`, `back`, `wrong`, `faster`, `deeper` | `satisfied_cue`, `side_cue`, `back_cue`, `wrong_cue`, `faster_cue`, `deeper_cue` | Keyword rules that stand in for a continuity, feedback or pace answer the decision model left out; see [When the Decision Model Gives No Answer](#when-the-decision-model-gives-no-answer). |
 | `calibration_id`, `priors_file` | placeholder rates | The base success rates the policy scores each step with, and the calibration the file must name. |
 | `priors` | none | The same rates inline instead of a file, named by `calibration_id`. |
 | `value_usd` | `1` | What an instruction solved first time is worth, the weight that trades quality against spend. |
@@ -242,19 +242,25 @@ The choice then follows these rules:
 
 The policy reads the session cues of
 [`config/fragments/signal/keyword/session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml)
-on every instruction. When the decision model leaves out the continuity or
-feedback answer, a matched cue stands in for it at probability 0.8, for the
-policy and the memory alike:
+on every instruction. When the decision model leaves out the continuity,
+feedback or pace answer, a matched cue stands in for it, for the policy and
+the memory alike: at probability 0.8 for continuity and feedback, and as the
+pace itself:
 
-| Cue | Continuity | Feedback |
-| --- | --- | --- |
-| `back` | `returns` | |
-| `side` | `related` | |
-| `satisfied` | `continues` | `positive` |
-| `wrong` | | `negative-explicit` |
+| Cue | Continuity | Feedback | Pace |
+| --- | --- | --- | --- |
+| `back` | `returns` | | |
+| `side` | `related` | | |
+| `satisfied` | `continues` | `positive` | |
+| `wrong` | | `negative-explicit` | |
+| `faster` | | | `faster` |
+| `deeper` | | | `deeper` |
 
 A back or side cue outranks the satisfied cue it often opens with, so "OK,
-back to the cache module" returns. With no cue the answer stays empty: the
+back to the cache module" returns. A pace cue is the user's explicit ask, so
+the choice keeps to the moves that satisfy it; an instruction that matches
+both the faster and the deeper cue asks for neither. With no cue the answer
+stays empty: the
 instruction continues the open task, and only the tool and test results, an
 interrupt and a repeat count as evidence. Either way the memory's record of
 the instruction says `source: fallback` and the trace `fallback: true`. A

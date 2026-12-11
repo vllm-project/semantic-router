@@ -350,7 +350,7 @@ recipes:
 
 每个选项都引用了它的提示语，以及措辞所针对的反例。"Good. Continue with the tests" 既延续任务，也认可回答。提到失败的任务（例如 "fix anything that fails"）并没有评价回答。另一个话题的简短问题是新任务。
 
-决策模型没有给出答案时，决策仍可读取对话。[`conversation`](heuristic/conversation#read-how-the-turn-is-going) 事实统计失败的工具结果与测试运行、打断以及重复的指令。[`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中锚定的提示语以英文和中文识别认可、旁支问题、回到之前的任务、抱怨以及换一种方法的要求。其中 `wrong_cue` 指向上一个回答，如 "that's wrong" 或 "still fails"，所以提到失败的任务不会匹配它。让会话在延续时保持其模型的决策，可以读取答案，并只在没有答案时读取提示语：
+决策模型没有给出答案时，决策仍可读取对话。[`conversation`](heuristic/conversation#read-how-the-turn-is-going) 事实统计失败的工具结果与测试运行、打断以及重复的指令。[`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中锚定的提示语以英文和中文识别认可、旁支问题、回到之前的任务、抱怨、换一种方法的要求，以及要求更快或更仔细推理的请求。其中 `wrong_cue` 指向上一个回答，如 "that's wrong" 或 "still fails"，所以提到失败的任务不会匹配它。让会话在延续时保持其模型的决策，可以读取答案，并只在没有答案时读取提示语：
 
 ```yaml
 recipes:

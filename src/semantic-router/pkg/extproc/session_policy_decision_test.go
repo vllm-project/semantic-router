@@ -194,3 +194,34 @@ func TestInlinePriorsAreThePolicysRates(t *testing.T) {
 	require.Equal(t, 0.915, priors.Success[sessionpolicy.PlaceBottom]["hard"])
 	require.Equal(t, 0.984, priors.Success[sessionpolicy.PlaceTop]["hard"])
 }
+
+// With no answer from the decision model, "Think harder" is an ask for more
+// careful reasoning: the deeper cue stands in for the pace answer, the policy
+// keeps to the moves up the ladder, and the record says it fell back.
+func TestAPaceCueStandsInForAMissingPace(t *testing.T) {
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	withPace := strings.Replace(observedPolicyConfig(t), "      systemone:\n", "      systemone:\n"+sessionQuestion(t, "pace.yaml", "pace"), 1)
+	cfg, err := config.ParseYAMLBytes([]byte(strings.Replace(withPace, "    decisions:\n", sessionCues(t)+"    decisions:\n", 1)))
+	require.NoError(t, err)
+	classifier, err := classification.NewClassifier(cfg)
+	require.NoError(t, err)
+	classifier.SetDecisionDecider(silentDecisionModel{})
+	router := &OpenAIRouter{Config: cfg, Classifier: classifier}
+
+	session := t.Name()
+	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+	answered(t, router, session, messages, 30000, 0)
+	messages = append(messages, agentAssistantText("Here is the module."), agentUserText("Think harder about the empty list case."))
+	second := answered(t, router, session, messages, 32000, 29000)
+
+	trace := second.ctx.routingMemory.trace
+	require.NotNil(t, trace)
+	require.True(t, trace.Fallback)
+	require.Equal(t, sessionpolicy.PaceDeeper, trace.Pace)
+	require.Equal(t, "explicit_deeper", trace.Rule)
+	require.Equal(t, sessionpolicy.ActionModelUp, trace.Chosen, "actions %+v", trace.Actions)
+	memory := storedRoutingMemory(t, second)
+	require.Equal(t, sessionpolicy.PaceDeeper, memory.Records[1].Pace)
+	require.Equal(t, sessionpolicy.SourceFallback, memory.Records[1].Source)
+}
