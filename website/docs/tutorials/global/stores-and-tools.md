@@ -362,6 +362,13 @@ global:
   timeout. The learning state store fails open to the Router's own memory:
   give it a `timeout_ms` of a few hundred milliseconds so its retries ride
   over the switch.
+- **Each store keeps its timeouts.** The learning state store's `timeout_ms`
+  and the Response API's `redis.dial_timeout`, `read_timeout` and
+  `write_timeout` (seconds), with its `pool_size` and `max_retries`, apply to
+  its client on the shared connection. A client asks a Sentinel for the
+  primary on every new connection, and a Sentinel that went down with the old
+  primary costs a dial timeout before the next one is asked; give the Response
+  API a `dial_timeout` of 1 so history reads ride over the switch.
 - **Guard verdicts** keep their own connection (`guard_verdicts.redis`), a
   Router-private store with its own credentials.
 
