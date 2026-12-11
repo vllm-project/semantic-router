@@ -99,7 +99,7 @@ const AppShellLayout: React.FC<AppShellLayoutProps> = ({ children }) => {
       isItemVisible={isItemVisible}
       onSignOut={() => {
         logout()
-        navigate('/login', { replace: true })
+        navigate('/login', { replace: true, state: { signedOut: true } })
       }}
     >
       {children}

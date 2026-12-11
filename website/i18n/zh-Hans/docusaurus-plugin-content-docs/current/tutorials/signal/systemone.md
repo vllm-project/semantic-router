@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
+  source_commit: "588a18598de17d0ae446c10c65bc5ba283cf10ec"
   source_file: "docs/tutorials/signal/systemone.md"
   outdated: false
 ---
@@ -216,7 +216,7 @@ recipes:
 - `tool_results`：请求中的工具结果。
 - `request: false`：不读取当前用户轮次，请求阶段的规则只把它指定的之前用户轮次或工具结果作为请求读取。它需要 `history` 或 `tool_results`，不能带 `previous_turns` 或媒体输入；这些部分没有文本时，规则不会被询问，因此也不会匹配。
 - `image`：请求携带的所有图片，包括之前轮次、工具结果和已生成的图片，因为后端会读取全部图片。`video`：当前轮次的视频。部署必须能读取该输入，否则配置以 `input_modality_unsupported` 被拒绝。目前还没有部署能读取音频，所以 `input.audio` 总会被拒绝。
-  图片以内联的 PNG、JPEG 或 WebP data URL 读取。其他图片（例如远程 URL 或 GIF）不会被读取：`coverage: full` 规则按 `on_unscanned` 的设置处理（见[读取完整输入](#read-the-whole-input)），其他规则读取它能读取的图片。Router 不会获取该图片，后端收到的仍是客户端发送的请求。
+  图片以内联的 PNG、JPEG 或 WebP data URL 读取。其他图片（例如远程 URL 或 GIF）不会被读取；部署的卡片限制了一个请求的图片数（`limits.max_images`）时，比部署读取的最新几张更早的图片也不会被读取：`coverage: full` 规则按 `on_unscanned` 的设置处理未读取的图片（见[读取完整输入](#read-the-whole-input)），其他规则读取它能读取的图片。Router 不会获取该图片，后端收到的仍是客户端发送的请求。
 - `answer` 和 `context`：模型的答案及其依据上下文，仅用于 `stage: response` 规则。
 
 读取请求相同部分的规则共享一次调用；规则读取不同部分时，这次调用是批量请求，规则读取的每段文本各占一条。
@@ -263,7 +263,7 @@ Now write the tests.
 
 ### 读取完整输入 {#read-the-whole-input}
 
-规则读取能放进模型输入的部分并丢弃其余部分（`coverage: truncate`）。设置 `coverage: full` 时，模型读取全部内容，超过一次输入长度时分窗口读取。当答案无法覆盖完整输入时（扫描预算耗尽、模型无法判断覆盖范围，或输入超过模型长度），`on_unscanned` 决定规则报告什么：`match`、`no_match` 或 `unknown`（默认，交给决策的失败策略处理）：
+规则读取能放进模型输入的部分并丢弃其余部分（`coverage: truncate`）。设置 `coverage: full` 时，模型读取全部内容，超过一次输入长度时分窗口读取。当答案无法覆盖完整输入时（扫描预算耗尽、模型无法判断覆盖范围，或输入超过模型长度），`on_unscanned` 决定规则报告什么：`match`、`no_match` 或 `unknown`（默认，交给决策的失败策略处理）。Router 无法作为文本读取的工具结果（例如图片或不受支持的块），是读取 `input.tool_results` 的规则未读取的输入；没有任何决策模型能解码的图片，或比其部署读取的最新几张更早的图片，是读取 `input.image` 的规则未读取的输入。`on_unscanned` 以同样的方式处理这两种情况：
 
 ```yaml
 recipes:
@@ -339,3 +339,50 @@ recipes:
 当模型正在加载、过载或慢于 `timeout_ms` 时，规则为未知。决策上的 `rules.on_unknown`，或条件上的 `on_error: match | no_match`，决定未知答案意味着什么。截断到部署的扫描预算只缩短规则读取的内容，不会缩短发给所选后端的请求。
 
 要查看哪些规则匹配了，使用路由预览（`POST /api/v1/routing/preview`）；对允许查看调试响应头的调用方，也可以查看 `x-vsr-trace` 响应头的 `signals` 成员。
+
+### 智能体会话的问题 {#questions-for-an-agent-session}
+
+三个片段询问智能体会话的一条指令对服务该会话的模型意味着什么。它们读取上面的输入，即以一段文本读取 `history_turns: 1`，所以该阶段在这条指令的那一次调用中提出它们：
+
+- [`pace.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/pace.yaml)：指令是否明确要求更快或更少深度（`faster`），要求更仔细的推理（`deeper`），或两者都不要求（`normal`）。
+- [`continuity.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/continuity.yaml)：它是延续前一条指令的任务（`continues`），开始同一目标下的新子任务（`related`），回到前一条指令之前的任务（`returns`），还是开始一个无关的任务或另一个话题的问题（`new`）。
+- [`feedback.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/feedback.yaml)：它是说前一个回答是错的（`negative-explicit`），没明说但表明回答没有达到要求（`negative-implicit`），认可它（`positive`），还是没有评价它（`neutral`）。
+
+每个选项都引用了它的提示语，以及措辞所针对的反例。"Good. Continue with the tests" 既延续任务，也认可回答。提到失败的任务（例如 "fix anything that fails"）并没有评价回答。另一个话题的简短问题是新任务。
+
+决策模型没有给出答案时，决策仍可读取对话。[`conversation`](heuristic/conversation#read-how-the-turn-is-going) 事实统计失败的工具结果与测试运行、打断以及重复的指令。[`session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中锚定的提示语以英文和中文识别认可、旁支问题、回到之前的任务、抱怨以及换一种方法的要求。其中 `wrong_cue` 指向上一个回答，如 "that's wrong" 或 "still fails"，所以提到失败的任务不会匹配它。让会话在延续时保持其模型的决策，可以读取答案，并只在没有答案时读取提示语：
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      systemone:
+        # Shortened; the whole question is in continuity.yaml.
+        - name: continuity
+          question:
+            type: choice
+            instructions: How does the current instruction relate to the task the previous instruction asked for?
+            choices: [{key: continues}, {key: related}, {key: returns}, {key: new}]
+          input: {history_turns: 1, render: text, max_state_bytes: 8000}
+      keywords:
+        # Shortened; the whole cue is in session-cues.yaml.
+        - name: satisfied_cue
+          operator: OR
+          method: regex
+          keywords: ['(?i)\A[\s"“*]*(?:good|great|thanks|continue|go on)\b']
+    decisions:
+      - name: keep-going
+        priority: 300
+        rules:
+          operator: OR
+          conditions:
+            - {type: systemone, name: continuity, label: continues, on_error: no_match}
+            - operator: AND
+              conditions:
+                - {type: systemone, name: continuity, label: continues, on_error: match}
+                - {type: keyword, name: satisfied_cue}
+        modelRefs:
+          - model: session-model
+```
+
+答案决定第一个条件。第二个条件让未知的答案通过（`on_error: match`），然后需要提示语，所以给出的答案只要不是 `continues`，两个条件都不匹配。

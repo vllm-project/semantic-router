@@ -208,7 +208,7 @@ providers:
 | `total_timeout` | the listener's `timeout` | Time for the whole call: every attempt and the streamed response. `0s` turns it off. |
 | `idle_timeout` | the listener's `timeout` | Longest wait for more of a streamed response. `0s` turns it off. |
 | `per_try_timeout` | none | Time for each attempt until its response starts. |
-| `first_byte_timeout` | none | Time for the first response byte, so a stream that stalls before it starts can still be retried. Standalone mode only. |
+| `first_byte_timeout` | none | Time until the response starts, so a stream that stalls before it starts can still be retried or fall back. A stream the Router reads starts with its first text, reasoning or tool call, not with a role or an empty chunk; any other response starts with its first byte. Standalone mode only. |
 | `retry_count` | `2` when `retry_on` is unset too, else `0` | Retries after the first attempt, up to 5. `0` turns retries off. |
 | `retry_on` | `connect-failure,refused-stream` | When to retry, with Envoy's condition names. Both gateways act on `5xx`, `gateway-error`, `reset`, `connect-failure`, `refused-stream`, `retriable-status-codes`, `retriable-4xx`, `reset-before-request`, and `envoy-ratelimited`. Envoy's other names (`retriable-headers`, `http3-post-connect-failure`, and the gRPC `cancelled`, `deadline-exceeded`, `internal`, `resource-exhausted`, `unavailable`) load, and the standalone gateway ignores them. A name Envoy does not know fails the configuration load. |
 | `retriable_status_codes` | none | Statuses retried under `retriable-status-codes`, such as `429`. |

@@ -30,11 +30,16 @@ Send `x-conversation-id` when your harness tracks its conversations: it
 replaces the fingerprint and survives a change to the conversation's opening,
 such as compaction. Replay reports a fingerprinted conversation with the
 identity source `message_hash`. Codex names its conversations: its `thread-id`
-replaces the fingerprint the same way. On `/v1/responses` the conversation is
-named without the header only for a request that carries its whole
-conversation: no `previous_response_id`, and `store: false`, as Codex sends
-it, or `store` left unset. A request with `store: true` keeps the lineage of
-its stored responses instead.
+replaces the fingerprint the same way. On `/v1/responses` a request that
+carries its whole conversation, with no `previous_response_id` and
+`store: false` as Codex sends it, or `store` left unset, is named the same
+way. A request whose turns are tied by stored responses is named by the root
+of that lineage instead: a request with `store: true` by the response it
+creates, and a `previous_response_id` continuation by the first response of
+the stored chain the Router reads for it. Every request of a chain then shares
+the chain's key, keyed with `USER_SCOPE_NAMESPACE_SECRET` as the fingerprint
+is, and never stands in for a session id. Replay reports it with the identity
+source `response_chain`.
 
 Without the session header the request still routes, but protection does not
 retain a model.
@@ -125,8 +130,9 @@ Router keeps no Conversations objects and refuses a request that names a
 `previous_response_id` retrieves retained history and provides an internal
 lineage tracking key, without joining or creating a conversation. Without it,
 the router generates an internal tracking identity. These telemetry identities
-do not replace the configured identity headers required by Router Learning
-protection.
+do not replace the session header Router Learning protection requires; under
+`scope: conversation` protection names the chain's conversation by its root,
+as above.
 
 ## Chat and Messages API priority
 

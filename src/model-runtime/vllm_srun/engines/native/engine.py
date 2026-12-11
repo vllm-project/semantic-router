@@ -1372,6 +1372,17 @@ class NativeEngineModel(EngineModel):
             lay_out_linears(module, self.linear.fn)
         return module
 
+    def stop_points(self) -> list[nn.Module]:
+        """Every layer of the stacks, towers and reduced copies: the children of their layer lists."""
+        layers = {
+            id(layer): layer
+            for stack in (*self._modules(), *self.reduced.values())
+            for module in stack.modules()
+            if isinstance(module, nn.ModuleList)
+            for layer in module
+        }
+        return list(layers.values())
+
     def close(self) -> None:
         self.backbone = None  # type: ignore[assignment]  # close() releases the backbone; a closed model runs nothing
         self.lm_head = None

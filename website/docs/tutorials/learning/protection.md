@@ -83,9 +83,12 @@ how it starts, its first instructions and user message, so each conversation of
 the session keeps its own key. A Codex request is named by its thread instead,
 its `thread-id` or the `thread_id` of its turn metadata, which outlives the
 compactions that rewrite how a conversation starts.
-On `/v1/responses` a request is named either way only when it carries its whole
-conversation, with `store: false` and no `previous_response_id`, as Codex
-sends it; a request that continues stored state needs a conversation header.
+On `/v1/responses` a request that carries its whole conversation, with
+`store: false` and no `previous_response_id` as Codex sends it, is named
+either way. A request that continues stored state is named by the root of its
+lineage: the response a `store: true` request creates, which every
+`previous_response_id` continuation of it reads back as the first response of
+its chain.
 See
 [Session identification](../../api/session-identification#choose-the-identity-you-need).
 
@@ -256,9 +259,31 @@ MCP tools it declares in a namespace, and `apply_patch`. The reasoning items
 Codex sends before its calls do not end a tool loop, and the instruction is
 the last user message item.
 
-- **No decision-model call.** The turn's request-stage signals and the
-  decision's algorithm do not run. The decision's plugins, the model's
-  fallbacks and its response-stage guards run as on any request.
+- **No routing question.** The turn's routing signals and the decision's
+  algorithm do not run. The decision's plugins and its response-stage guards
+  run as on any request.
+- **Fallback on the held model's rung.** On a
+  [`retention.move`](../decision/retention#move-along-a-ladder) ladder a held
+  turn fails over to the other models of the held model's rung, as a `keep`
+  does, or, for a model alone on its rung, to the nearest rungs, the one above
+  first; a decision without a ladder fails over to its other models. The model that answers holds the rest of the
+  instruction, so a loop whose model fails meets one failure, not one per tool
+  turn, and the next instruction starts again from the model the instruction
+  was held on.
+- **Tool results still meet the guard.** A `keyword`, `jailbreak` or `pii`
+  rule with `input.tool_results` that decisions read only by whether it
+  matches runs on the held turn. A `jailbreak` rule reads the tool results
+  of the step the turn adds; `keyword` and `pii` rules read every tool result
+  in the request, as on any request. A tool result a rule cannot read follows
+  its `on_unscanned`, so with `best_effort` the turn keeps the hold. When the
+  rules come back clean the turn keeps the hold. When one matches or fails,
+  the turn is evaluated in full, as any request is: a guard decision with
+  `fast_response` refuses it without calling a model, and `on_unknown`
+  applies as on a user turn.
+  A rule read under `NOT`, or read by value, by label or by a projection,
+  routes by the tool results, so the turn is evaluated in full. Keyword rules
+  over tool results are the one change on held turns: a held turn used to
+  skip them.
 - **A new instruction is a new decision.** A request whose user message is new
   is evaluated as usual, and its decision can differ from the last one.
 - **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the
@@ -273,23 +298,45 @@ before:
 | The key holds a decision from the same user turn, made for the same authenticated user | a turn reuses its own instruction's decision, never another key's, turn's or user's |
 | The decision is still in the recipe, lists the held model, and selects a model in `apply` or `bypass` mode | a configuration change, a route action or an executor algorithm is evaluated again |
 | The held model can serve the request: its context window, its capabilities and the recipe's candidate requirements | a loop that outgrows its model is evaluated again, and can move to a decision that fits it |
-| No request-stage rule the recipe's decisions use reads tool results (`input.tool_results`) | a guard over tool output keeps checking every tool turn |
+| No request-stage rule the recipe's decisions use routes by tool results: a `systemone` rule with `input.tool_results`, or a guard rule with it that a condition reads by `predicate` or `label`, or a projection reads | a route that depends on tool output is decided again on every tool turn |
 
-A held turn's signals do not run, so its matched-signal headers and Replay's
-signal fields are empty, and its answer is not written to the response cache,
-whose PII check did not run. The recipe's `authz` bindings still run.
+A held turn runs only its tool-result guards. Its matched-signal headers and
+Replay's signal fields show what that pass read: the guards' answers, and
+every keyword rule's match when a keyword guard runs. They stay empty on a
+recipe without guards. Its answer is not written to the response cache, whose
+PII check did not run. The recipe's `authz` bindings still run.
 
 ### Agent-session routing
 
-For an agent harness, two options make one routing decision per user
+For an agent harness, three options make one routing decision per user
 instruction:
 
-- `hold_decision_on_tool_turns: true` asks the decision model once per
+- `hold_decision_on_tool_turns: true` asks the routing question once per
   instruction and keeps the model through the instruction's tool loop.
 - [`retention.move`](../decision/retention#move-along-a-ladder) on the
-  decisions a follow-up matches routes from the model the conversation holds,
-  under either scope: `keep` for a continuation ("continue", "looks good"),
-  `up` when the user rejects the answer, `down` for a quick question.
+  decisions a follow-up matches routes from the step, a model at a reasoning
+  effort, the conversation holds, under either scope: `keep` for a
+  continuation ("continue", "looks good") or a clarification, `up` when the
+  user rejects the answer ("that's wrong", "think harder"), which raises the
+  effort on the held model before it changes model, `next_model` when the user
+  wants another approach, and `down` when the user explicitly asks for speed
+  or less depth ("quicker", "just the answer", "skip the explanation"), which
+  lowers the effort before it changes model. A limit on the answer's length or
+  format ("at most 120 words", a Slack version, bullet points) is a
+  continuation, not a move down. A new task is a fresh choice of the decision
+  it matches, at that decision's effort.
+- [`input.history_turns: 1` and `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)
+  on the `systemone`, `user_feedbacks` and `turn_relation` rules that judge an
+  instruction let them read the previous instruction, a short previous answer
+  and the current instruction as plain text, which a text-only decision
+  deployment accepts. Rules that read the same input share that text: one
+  state in the stage's one call. The pace question in
+  `config/fragments/signal/systemone/pace.yaml` asks there, with no call of
+  its own, whether the instruction explicitly asks for speed or less depth
+  (`faster`), for more careful reasoning (`deeper`), or for neither
+  (`normal`). A limit on the answer's length or format, such as a word count,
+  a shorter answer, a Slack version or bullet points, is `normal`; each option
+  quotes its cues and counter-examples to the decision model.
 
 ```yaml
 recipes:
@@ -298,24 +345,54 @@ recipes:
       turn_relation:
         - name: continues
           labels: [continue]
+          input: {history_turns: 1, render: text}
       user_feedbacks:
-        - name: rejects
-          labels: [WRONG_ANSWER, WANT_DIFFERENT]
+        - name: wrong
+          labels: [WRONG_ANSWER]
+          input: {history_turns: 1, render: text}
+        - name: different
+          labels: [WANT_DIFFERENT]
+          input: {history_turns: 1, render: text}
+      systemone:
+        - name: pace # config/fragments/signal/systemone/pace.yaml, whose options quote their cues
+          question:
+            type: choice
+            instructions: Does the current instruction explicitly ask the assistant for speed or less depth (faster), for more careful reasoning (deeper), or for neither (normal)? A limit on the length or format of the answer, such as a word count, a shorter answer, a Slack version or bullet points, asks for neither. Read the previous instruction and answer, when there are any, only to understand the current instruction.
+            choices: [{key: faster}, {key: normal}, {key: deeper}]
+          input: {history_turns: 1, render: text}
     decisions:
       - name: escalate
-        priority: 300
-        rules: {type: user_feedback, name: rejects}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        priority: 500
+        rules: {type: user_feedback, name: wrong}
+        modelRefs: &ladder
+          - {model: general-model, use_reasoning: true, reasoning_effort: medium, rung: 0}
+          - {model: general-model, use_reasoning: true, reasoning_effort: high, rung: 1}
+          - {model: strong-model, use_reasoning: true, reasoning_effort: high, rung: 2}
+        retention: {move: up}
+      - name: faster
+        priority: 450
+        rules: {type: systemone, name: pace, label: faster}
+        modelRefs: *ladder
+        retention: {move: down}
+      - name: another-approach
+        priority: 400
+        rules: {type: user_feedback, name: different}
+        modelRefs: *ladder
+        retention: {move: next_model}
+      - name: deeper
+        priority: 350
+        rules: {type: systemone, name: pace, label: deeper}
+        modelRefs: *ladder
         retention: {move: up}
       - name: keep
         priority: 200
         rules: {type: turn_relation, name: continues}
-        modelRefs: [{model: general-model, rung: 0}, {model: strong-model, rung: 1}]
+        modelRefs: *ladder
         retention: {move: keep}
       - name: default
         priority: 100
         rules: {operator: AND, conditions: []}
-        modelRefs: [{model: general-model}]
+        modelRefs: [{model: general-model, use_reasoning: true, reasoning_effort: medium}]
 global:
   router:
     learning:
@@ -324,6 +401,59 @@ global:
         enabled: true
         hold_decision_on_tool_turns: true
 ```
+
+Every response names the effort its model was sent with in
+`x-vsr-selected-reasoning-effort` and the step it took in `x-vsr-ladder-move`
+(`effort_up`, `model_up`, `effort_down`, `model_down`, `keep`, `end`, `hold`
+or `fresh`); a buffered response names its reasoning tokens in
+`x-vsr-reasoning-tokens`. Router Replay records `ladder_move`,
+`reasoning_effort`, `reasoning_effort_source` and the usage's
+`cost_accounting.reasoning_tokens`.
+
+### Multi-tenant gateways
+
+Protection keys a session's state (its held decision, model and reasoning
+effort) on ids the client sends. Behind one gateway, every caller controls
+these ids, so two callers that send the same ids would share a session.
+Protection reads identity from:
+
+- the session header: `identity.headers.session`, else `x-vsr-session-id`,
+  a header `global.router.headers.session_id_headers` accepts, or Codex's
+  `session-id`;
+- the conversation header, `identity.headers.conversation` (scope
+  `conversation`);
+- the agent header: `identity.headers.agent`, else Claude Code's
+  `x-claude-code-agent-id` or Codex's `thread-id`;
+- the request body and Codex's turn metadata: a Responses request's
+  `client_metadata` (`session_id`, `thread_id`, `turn_id`, and the turn
+  metadata JSON it carries) and the `x-codex-turn-metadata` header.
+
+When a request has an authenticated user, every protection key is
+namespaced by that user, so two users that send the same ids never share a
+session. The user comes from the trusted user id header
+(`global.services.authz.identity.user_id_header`, `x-authz-user-id` by
+default), which a standalone listener keeps only with
+`listeners[].identity.trust_headers`. Set `USER_SCOPE_NAMESPACE_SECRET` so
+the namespace is keyed. A request without an authenticated user keeps
+today's keys. Upgrading starts new keys for authenticated users, so their
+sessions are decided once again.
+
+`identity.body: ignore` stops protection from reading ids from the request
+body and Codex's turn metadata. A Codex session is then keyed by the
+`session-id` and `thread-id` headers, which Codex also sends:
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          body: ignore   # trust (default) or ignore
+```
+
+Without an authenticator in front of the Router, a gateway that serves
+several callers has to scope each header above per caller, and set
+`identity.body: ignore`.
 
 ## Guards
 
@@ -385,7 +515,8 @@ present:
   lock releases and the new decision routes from its own candidates, traced as
   `decision_drift`. With
   [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns), a tool
-  turn is not classified again, so its decision does not move.
+  turn is not classified again, so its decision does not move unless a
+  tool-result guard flags the turn.
 - **Opaque provider state** stays bound to the model that created it.
 
 ## Cache Economics

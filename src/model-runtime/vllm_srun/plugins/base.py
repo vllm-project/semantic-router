@@ -694,6 +694,10 @@ class EngineModel(ABC):
         """A family's own module (a head) on this device, laid out as the backbone is."""
         return module.to(self.device)
 
+    def stop_points(self) -> Sequence[torch.nn.Module]:
+        """The layers a forward no job still wants may stop before (the scheduler hooks them); none by default."""
+        return ()
+
     def autocast(self) -> AbstractContextManager[Any]:
         from contextlib import nullcontext
 

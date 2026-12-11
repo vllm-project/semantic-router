@@ -82,11 +82,13 @@ type systemOneDeployment struct {
 	// codec and deviations speak the deployment's schema; a schema without
 	// batches splits a stage's states into calls of their own, at most
 	// maxConcurrency in flight. lister reads the listing when it is not
-	// under the endpoint.
+	// under the endpoint. batchDisabled is set when a batch path answers
+	// 404 / not_found, so later asks degrade to one request per state.
 	codec          systemonecodec.SchemaCodec
 	deviations     []systemonecodec.Deviation
 	maxConcurrency int
 	lister         *connector.Client
+	batchDisabled  atomic.Bool
 }
 
 // native reports whether the deployment speaks vllm-sr/4.0, whose calls carry

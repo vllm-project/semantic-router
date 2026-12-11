@@ -263,7 +263,9 @@ func ValidateEnvironmentBindings(configData []byte) error {
 		// allowlist still authorizes each name; runtime initialization validates
 		// its value without requiring the Dashboard to hold the signing key.
 		routerOnly := binding.path == "/global/stores/guard_verdicts/hmac_key_env" ||
-			binding.path == "/global/stores/guard_verdicts/redis/password_env"
+			binding.path == "/global/stores/guard_verdicts/redis/password_env" ||
+			binding.path == "/global/stores/redis/password_env" ||
+			binding.path == "/global/stores/redis/sentinel/password_env"
 		if _, allowed := allowlist[binding.name]; !allowed || (!routerOnly && (!present || value == "")) {
 			return wrapPackageError(ErrorEnvironmentBinding, http.StatusConflict, "Required Recipe environment bindings are not authorized or unavailable.", fmt.Errorf("environment binding %s is unavailable", binding.name))
 		}

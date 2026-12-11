@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
@@ -30,14 +32,50 @@ const (
 type toolTurnHold struct {
 	decision  *config.Decision
 	candidate config.ModelRef
+	// rung is the held step's rung, as a keep routes it: the held model
+	// first, then the others of its rung as its failover, or, on a ladder,
+	// the nearest rungs with another model for a step alone on its rung. A
+	// decision without a ladder has all its models on rung 0.
+	rung retentionMove
+}
+
+// holdOn is the decision a tool turn held on step routes by: decision, or a
+// copy that lists step when decision lists its model at another reasoning
+// setting only, as after a move to a step the ladder does not list or a
+// keep of the current model, and the step's rung. It reports false when
+// decision does not list step's model.
+func (r *OpenAIRouter) holdOn(decision *config.Decision, step config.ModelRef) (*config.Decision, retentionMove, bool) {
+	held := *decision
+	if !decision.Moves() {
+		held.ModelRefs = refsHoldingStep(decision.ModelRefs, step)
+		listed := candidateWithIdentity(held.ModelRefs, step)
+		if listed == nil {
+			return nil, retentionMove{}, false
+		}
+		return &held, retentionMove{from: step, to: step, rung: ladderRung(held.ModelRefs, listed.Rung, *listed), ladder: headers.LadderMoveHold}, true
+	}
+	place, onLadder := r.placeOnLadder(decision.ModelRefs, step)
+	if !onLadder {
+		return nil, retentionMove{}, false
+	}
+	var rung retentionMove
+	if listed := candidateWithIdentity(decision.ModelRefs, step); listed != nil {
+		rung = ladderStep(decision.ModelRefs, step, *listed, 0)
+	} else {
+		rung = addedStep(decision.ModelRefs, step, step, place.low, 0)
+		held.ModelRefs = append(slices.Clone(decision.ModelRefs), rung.to)
+	}
+	rung.ladder = headers.LadderMoveHold
+	return &held, rung, true
 }
 
 // heldToolTurn reports the hold a request takes. Protection runs with
 // hold_decision_on_tool_turns, and the request continues an active tool loop
 // of the user turn whose decision its key holds, for the same user. The
 // decision is still the recipe's and lists the held model, which can serve
-// the request. A recipe whose rules read tool results is evaluated on every
-// turn, so a hold never skips a check of the loop's new content.
+// the request. A recipe whose rules route by tool results is evaluated on
+// every turn. A held turn's new content still meets the recipe's tool-result
+// guards first (toolTurnGuardPasses).
 func (r *OpenAIRouter) heldToolTurn(
 	originalModel string,
 	facts classification.ConversationFacts,
@@ -59,19 +97,20 @@ func (r *OpenAIRouter) heldToolTurn(
 		snapshot.UserID != extractUserID(ctx) {
 		return toolTurnHold{}, false
 	}
-	held := decisionWithStateKey(ctx.Routing.RecipeName(), snapshot.LastDecisionName, candidates)
-	if held == nil || held.Adaptations.ProtectionMode() == config.DecisionAdaptationModeObserve ||
-		held.GetFastResponseConfig() != nil || held.Action != nil || r.shouldUseLooper(held) {
+	listed := decisionWithStateKey(ctx.Routing.RecipeName(), snapshot.LastDecisionName, candidates)
+	if listed == nil || listed.Adaptations.ProtectionMode() == config.DecisionAdaptationModeObserve ||
+		listed.GetFastResponseConfig() != nil || listed.Action != nil || r.shouldUseLooper(listed) {
 		return toolTurnHold{}, false
 	}
 	candidate := heldCandidate(snapshot)
-	if !r.heldCandidateServes(ctx, held, candidate) {
+	held, rung, ok := r.holdOn(listed, candidate)
+	if !ok || !r.heldCandidateServes(ctx, held, candidate) {
 		return toolTurnHold{}, false
 	}
 	if classifier := r.classifierForRequest(ctx); classifier == nil || classifier.ReadsToolResults() {
 		return toolTurnHold{}, false
 	}
-	return toolTurnHold{decision: held, candidate: candidate}, true
+	return toolTurnHold{decision: held, candidate: candidate, rung: rung}, true
 }
 
 // routerSessionSnapshotForKey reads protection state the way selection does:
@@ -133,8 +172,8 @@ func (r *OpenAIRouter) heldCandidateServes(ctx *RequestContext, held *config.Dec
 // applyToolTurnHold routes a held tool turn: the held decision as if it had
 // matched, with its plugins, and the held model, without signals or the
 // decision's algorithm. The recipe's authz bindings still run, and the
-// answer is not offered to the response cache, since the turn's PII check
-// did not run.
+// answer is not offered to the response cache, since the turn's full PII
+// check did not run.
 func (r *OpenAIRouter) applyToolTurnHold(
 	hold toolTurnHold,
 	originalModel string,
@@ -178,6 +217,9 @@ func (r *OpenAIRouter) selectHeldCandidate(
 	}
 	selected, err := r.selectPinnedCandidate(filtered, *listed, "router_learning protection: tool turn holds its decision", ctx,
 		routerLearningActionHoldDecision, toolTurnHoldReason)
+	if err == nil {
+		ctx.ladderMove = headers.LadderMoveHold
+	}
 	return selected, selectionMethodHoldDecision, err
 }
 

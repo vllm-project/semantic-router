@@ -30,6 +30,10 @@ const (
 	maxRetryDelay           = 500 * time.Millisecond
 )
 
+// DefaultOpenAIRequestBytes is the request body limit for an OpenAI-compatible
+// embedding connector when the deployment leaves it unset.
+const DefaultOpenAIRequestBytes = 16 * 1024 * 1024
+
 type OpenAICompatibleConfig struct {
 	APIKey            string `json:"-"`
 	BaseURL           string
@@ -140,7 +144,7 @@ func NewOpenAICompatibleProvider(cfg OpenAICompatibleConfig) (*OpenAICompatibleP
 	if cfg.HTTPClient == nil && cfg.Deployment != nil {
 		deployment := *cfg.Deployment
 		deployment.Endpoint = endpoint
-		remote, err := connector.ForDeployment(deployment, connector.Options{AttemptTimeout: timeout, MaxRetries: provider.maxRetries, MaxRequestBytes: 16 * 1024 * 1024, MaxResponseBytes: maxResponseBytes, MaxErrorBytes: maxErrorBodyBytes})
+		remote, err := connector.ForDeployment(deployment, connector.Options{AttemptTimeout: timeout, MaxRetries: provider.maxRetries, MaxRequestBytes: DefaultOpenAIRequestBytes, MaxResponseBytes: maxResponseBytes, MaxErrorBytes: maxErrorBodyBytes})
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +162,7 @@ func NewOpenAICompatibleProvider(cfg OpenAICompatibleConfig) (*OpenAICompatibleP
 				req.Header.Set("Authorization", "Bearer "+key)
 			}
 			return nil
-		}, connector.Options{AttemptTimeout: timeout, MaxRetries: 0, MaxRequestBytes: 16 * 1024 * 1024, MaxResponseBytes: maxResponseBytes, MaxErrorBytes: maxErrorBodyBytes})
+		}, connector.Options{AttemptTimeout: timeout, MaxRetries: 0, MaxRequestBytes: DefaultOpenAIRequestBytes, MaxResponseBytes: maxResponseBytes, MaxErrorBytes: maxErrorBodyBytes})
 		if err != nil {
 			return nil, err
 		}

@@ -222,6 +222,9 @@ type ProviderInstance struct {
 	// ProviderInstance an internal materialization contract.
 	AuthPrefixSet bool   `json:"-" yaml:"-"`
 	ChatPath      string `json:"chat_path,omitempty" yaml:"chat_path,omitempty"`
+	// ReasoningTransport, when set, replaces the provider's and the model
+	// binding's reasoning transport for this instance.
+	ReasoningTransport ReasoningTransport `json:"reasoning_transport,omitempty" yaml:"reasoning_transport,omitempty"`
 	// AuthCredential is the credential mode: delegated receives the
 	// requesting user's delegated credential in place of a configured one.
 	AuthCredential string `json:"auth_credential,omitempty" yaml:"auth_credential,omitempty"`

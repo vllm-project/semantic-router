@@ -3,7 +3,7 @@ is_mtpe: false
 title: 协议兼容性矩阵
 description: 将面向客户端的推理 API 与受支持的后端模型协议匹配，并理解跨协议功能边界。
 translation:
-  source_commit: "89058cbbb57fd9b4aa273d7e18a28140910ba2b3"
+  source_commit: "176c0d2738d26dccc01f549db1b8e4fc284e4ddd"
   source_file: "docs/installation/protocol-compatibility.md"
   outdated: false
 ---
@@ -453,6 +453,7 @@ Chat 客户端可以用 `reasoning_display`（即 Anthropic 的 thinking display
 
 - **存储的状态。** Responses 客户端仍然可以在 Chat Completions 或 Messages 后端上使用 `previous_response_id`。Router 会取回并展开保留的历史，移除 Router 自己负责的对象控制，然后以所选后端格式编码无状态请求。存储输入开头的 developer 和 system 条目作为指令返回，位于当前请求顶层的 `instructions` 之后。当前输入跟在存储的轮次之后，因此其 developer 和 system 条目保留在那里原来的位置，无论在开头还是之后。之前请求的顶层 `instructions` 不会被带过来。
 - **存储 Response 的访问。** 续接必须使用创建 Response 时的同一入口别名，`store: false` 的请求也遵守此规则。共享 recipe 或密钥的两个别名各自拥有独立的历史。直接向模型发起的请求可以通过同一个模型名续接。客户端要求跳过处理时，Router 也会检查历史归属。读取 Response、列出输入项和删除操作都按创建别名的当前策略鉴权。移除别名后，原有记录仍按 TTL 到期，访问会返回 `401`。如果在记录过期前重新声明该别名，则可按新策略访问。严格路由模式不影响对象访问。历史缺失或过期返回 `404`，存储不可用返回服务端错误。
+- **存储的 Response 与已认证用户。** 由带有已认证用户的请求（可信的用户 ID 请求头，即 `global.services.authz.identity.user_id_header`，默认为 `x-authz-user-id`）存储的 Response 归该用户所有。只有同一用户可以用 `previous_response_id` 续接它、读取它、列出其输入项或删除它，续接链中的每条记录都会检查。其他用户以及没有已认证用户的请求得到的是未知 ID 的答复（`previous_response_not_found`，对象路径上为 `404`），因此 Response ID 不会透露其他用户的任何 Response。记录中保存的是用户的摘要，而不是用户 ID。用户只从可信请求头读取，从不读取请求体；独立部署的监听器只有设置了 `listeners[].identity.trust_headers` 才会保留该请求头。没有已认证用户时存储的 Response，或由旧版 Router 存储的 Response，按上述入口规则处理。
 - **升级与回滚。** Router 将创建来源保存在现有 JSON 记录中。旧版本写入的记录没有来源，仅在所有入口均公开时可访问。回滚到旧版本会恢复旧的访问行为，旧程序重写记录时还可能丢弃来源字段。公开配置将在后续步骤开放 `entrypoints[].client_auth`。
 - **Conversations。** Router 不保存 Conversations 对象，因此它既不能加载会话的条目，也不能把响应加入其中。指定了 `conversation`（无论是 ID 还是对象）的请求会在到达后端之前以 `400` `unsupported_conversation` 和 `param: "conversation"` 失败；`conversation: null` 表示未指定。请改用 `previous_response_id` 延续存储的响应。
 - **自定义工具。** Responses 自定义工具使用 `type: custom`，带有扁平化的 `format` 对象。它们的 `custom_tool_call` 和 `custom_tool_call_output` 条目在 Chat 或 Responses 后端上保留自由格式的输入、工具结果和调用 ID，无论非流式还是流式。Messages 后端以 `unsupported_capability` 拒绝它们。
@@ -549,7 +550,7 @@ providers:
   ```
 
   这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）和 `reasoning_budget_tokens`（见上文的 Chat 推理预算）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
-- 响应保持客户端协议的 JSON 或 SSE 结构。提供方的传输错误和不完整的流与成功的模型响应分开翻译。
+- 响应保持客户端协议的 JSON 或 SSE 结构。提供方的传输错误和不完整的流与成功的模型响应分开翻译。不是可读错误的提供方错误体（例如空响应体）会带着提供方的 HTTP 状态码到达客户端，消息写明该状态码以及收到的内容；错误体的文本不会被转发，因为提供方可能在其中回显提示词，开启响应捕获时 Router Replay 会保留它。
 - 对于 Anthropic 兼容的提供方，缺失的可空 `stop_sequence` 会被解释为 null，并附带一条有界的兼容性诊断。这适用于非流式 Messages、`message_start.message` 和 `message_delta.delta`。显式的 null 不需要诊断；`stop_sequence` 停止原因仍然要求非空的匹配序列，终止增量仍然要求 `stop_reason`。
 - 当 OpenAI 兼容的 Chat 提供方在 `choices[].stop_reason` 中给出匹配到的停止字符串时（vLLM 就是这样），Anthropic Messages 客户端会收到带有该序列的 `stop_sequence` 停止原因。Chat 和 Responses 客户端不受影响。
 - vLLM 的服务元数据无论取什么值都不会使回复失败：回复或流块顶层的 `prompt_logprobs`、`prompt_token_ids`、`prompt_text`、`prompt_routed_experts`、`kv_transfer_params`、`ec_transfer_params` 和 `metrics`，以及其 choices 中的 `token_ids`、`routed_experts` 和 `weight_versions`。任何客户端都收不到它们，也收不到服务器的 `system_fingerprint`（它包含 vLLM 的版本、提交和并行布局）；Router 没有自己的稳定指纹可以代替发送，`x-vsr-config-version` 指出提供服务的配置。Chat 后端的 Chat 客户端按后端发送的原样收到回复的其余部分，无论非流式还是流式。null 或空以外的元数据值报告为 `dropped`。在 vLLM-Omni 的流中，`modality` 不是 `text` 的块会以 `unsupported_upstream_audio`（或 `unsupported_upstream_modality`）失败，因为其 `delta.content` 携带的是编码后的媒体，而不是回答文本。

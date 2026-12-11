@@ -205,14 +205,21 @@ func parseYAMLBytesWithOptions(
 	env *envExpander,
 ) (*RouterConfig, error) {
 	var expand func(map[string]interface{})
+	var deferredTypes map[int]bool
 	if env != nil {
-		expand = env.expandMap
+		expand = func(raw map[string]interface{}) {
+			if env.keepUnset {
+				deferredTypes = env.deferredRateLimitTypes(raw)
+			}
+			env.expandMap(raw)
+		}
 	}
 	cfg, err := decodeYAMLBytes(data, expand)
 	if err != nil {
 		return nil, err
 	}
 	cfg.ConfigBaseDir = baseDir
+	cfg.deferredRateLimitTypes = deferredTypes
 	if err := finalizeParsedConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -307,6 +314,7 @@ func validateAndNormalizeRawConfig(raw map[string]interface{}) error {
 		rejectDeprecatedUserConfigFields,
 		checkRawClientAuth,
 		checkRawGuardVerdictEnvNames,
+		checkRawSharedRedisEnvNames,
 		rejectRemovedTaxonomyLegacyFields,
 		rejectRemovedDecisionToolFields,
 		rejectRemovedRouterLearningFields,
@@ -540,7 +548,7 @@ func rejectUnsupportedGlobalRouterLearningFields(raw map[string]interface{}) err
 	if err := rejectUnsupportedProtectionLearningFields(
 		"global.router.learning.protection",
 		nestedStringMap(learning["protection"]),
-		[]string{"enabled", "scope", "identity", "tuning", "release", "hold_decision_on_tool_turns"},
+		[]string{"enabled", "scope", "identity", "tuning", "release", "hold_decision_on_tool_turns", "session_policy"},
 	); err != nil {
 		return err
 	}
@@ -594,7 +602,7 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 	}
 	if identity, ok := raw["identity"]; ok {
 		identityMap := nestedStringMap(identity)
-		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers"}); err != nil {
+		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers", "body"}); err != nil {
 			return err
 		}
 		if err := rejectUnknownMapFields(
@@ -603,6 +611,33 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 			[]string{"session", "conversation", "agent"},
 		); err != nil {
 			return err
+		}
+	}
+	if session, ok := raw["session_policy"]; ok {
+		sessionMap := nestedStringMap(session)
+		if err := rejectUnknownMapFields(prefix+".session_policy", sessionMap, []string{"enabled", "mode", "memory", "questions", "cues", "calibration_id", "priors_file", "priors", "value_usd", "margin_usd"}); err != nil {
+			return err
+		}
+		if err := rejectUnknownMapFields(prefix+".session_policy.memory", nestedStringMap(sessionMap["memory"]),
+			[]string{"ttl_seconds", "max_bytes", "opener_excerpt_bytes"}); err != nil {
+			return err
+		}
+		if err := rejectUnknownMapFields(prefix+".session_policy.questions", nestedStringMap(sessionMap["questions"]),
+			[]string{"continuity", "feedback", "role", "pace", "complexity"}); err != nil {
+			return err
+		}
+		if err := rejectUnknownMapFields(prefix+".session_policy.cues", nestedStringMap(sessionMap["cues"]),
+			[]string{"another_approach", "satisfied", "side", "back", "wrong"}); err != nil {
+			return err
+		}
+		priors := nestedStringMap(sessionMap["priors"])
+		if err := rejectUnknownMapFields(prefix+".session_policy.priors", priors, []string{"bottom", "middle", "top"}); err != nil {
+			return err
+		}
+		for place, rates := range priors {
+			if err := rejectUnknownMapFields(prefix+".session_policy.priors."+place, nestedStringMap(rates), []string{"easy", "medium", "hard"}); err != nil {
+				return err
+			}
 		}
 	}
 	if release, ok := raw["release"]; ok {
