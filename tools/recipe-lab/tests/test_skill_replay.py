@@ -103,6 +103,22 @@ class SkillReplayTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "after the checkpoint"):
             self.packet()
 
+    def test_packet_hash_is_pinned_when_later_records_arrive(self):
+        packet = self.packet()
+        self.f.run.cli(
+            "compare",
+            "--baseline",
+            self.f.base,
+            "--candidate",
+            self.f.measured,
+            "--disposition",
+            "keep-baseline",
+            "--reason",
+            "published after export",
+        )
+        self.take()
+        self.assertEqual(self.packet(), packet)
+
     def test_valid_and_invalid_tail_time_stay_separate(self):
         self.state.unlink()
         put(self.f.card, dict(self.f.protocol, budget_episodes=6))
