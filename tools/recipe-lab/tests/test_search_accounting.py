@@ -70,6 +70,18 @@ class SearchAccountingTest(unittest.TestCase):
     def enroll(self):
         return accounting.enroll(self.ledger, self.args)
 
+    def write_usage(self, enrolled, method, calls=()):
+        folder = accounting.enrollment_root(self.ledger) / "exp"
+        put(
+            folder / (method + "-usage.json"),
+            {
+                "schema": "recipe-lab-search-usage-v1",
+                "enrollment": enrolled["enrollment"],
+                "method": method,
+                "calls": list(calls),
+            },
+        )
+
     def test_enrollment_is_immutable_and_idempotent(self):
         first = self.enroll()
         self.assertEqual(first, self.enroll())
@@ -130,6 +142,7 @@ class SearchAccountingTest(unittest.TestCase):
             accounting.before_trial(ledger, "random-1", "2" * 64, "2" * 64)
         )
         enrolled = self.enroll()
+        self.write_usage(enrolled, "random")
         with self.assertRaisesRegex(ValueError, "previous trial"):
             accounting.before_trial(ledger, "random-2", "1" * 64, "1" * 64)
         valid = accounting.before_trial(ledger, "random-1", "2" * 64, "2" * 64)[
@@ -161,7 +174,7 @@ class SearchAccountingTest(unittest.TestCase):
             accounting.before_trial(ledger, "guided-1", "4" * 64, "2" * 64)
 
     def test_candidates_and_shared_remaining_budget_are_bound_before_dispatch(self):
-        self.enroll()
+        enrolled = self.enroll()
 
         def opened(study, candidate):
             return accounting.before_trial(self.ledger, study, "f" * 64, candidate * 64)
@@ -172,6 +185,7 @@ class SearchAccountingTest(unittest.TestCase):
             opened("guided-1", "e")
         self.assertEqual(opened("guided-1", "2")["remaining_method_episodes"], 8)
         accounting.after_trial(self.ledger, "guided-1", "f" * 64, "defer", 7)
+        self.write_usage(enrolled, "guided")
         with self.assertRaisesRegex(ValueError, "candidate already used"):
             opened("guided-2", "2")
         opened("guided-2", "1")
@@ -183,7 +197,7 @@ class SearchAccountingTest(unittest.TestCase):
         self.assertEqual(opened("random-1", "2")["remaining_method_episodes"], 8)
 
     def test_trial_stage_is_frozen_before_the_first_assignment(self):
-        self.enroll()
+        enrolled = self.enroll()
         stage = {
             "parent_measurement": "base",
             "parent_config_sha256": "a" * 64,
@@ -197,6 +211,7 @@ class SearchAccountingTest(unittest.TestCase):
             self.ledger, "random-1", "f" * 64, "2" * 64, stage=stage
         )
         accounting.after_trial(self.ledger, "random-1", "f" * 64, "defer", 0)
+        self.write_usage(enrolled, "random")
         with self.assertRaisesRegex(ValueError, "stage"):
             accounting.before_trial(
                 self.ledger,
@@ -259,6 +274,54 @@ class SearchAccountingTest(unittest.TestCase):
         self.assertEqual(sum(by_trial.get(s, 0) for s in slots[:1]), cap)
         self.assertGreater(sum(by_trial.get(s, 0) for s in slots[:2]), cap)
 
+    def test_before_trial_refuses_a_trial_after_the_proposer_cap(self):
+        enrolled = self.enroll()
+        accounting.before_trial(self.ledger, "guided-1", "f" * 64, "1" * 64)
+        accounting.after_trial(self.ledger, "guided-1", "f" * 64, "defer", 0)
+        folder = accounting.enrollment_root(self.ledger) / "exp"
+
+        def usage(tokens):
+            call = folder / "call.json"
+            put(
+                call,
+                {
+                    "schema": "recipe-lab-proposal-call-v1",
+                    "enrollment": enrolled["enrollment"],
+                    "method": "guided",
+                    "trial_study": "guided-1",
+                    "response": {
+                        "id": "budget-call",
+                        "usage": {
+                            "prompt_tokens": tokens,
+                            "completion_tokens": 0,
+                            "total_tokens": tokens,
+                        },
+                    },
+                },
+            )
+            put(
+                folder / "guided-usage.json",
+                {
+                    "schema": "recipe-lab-search-usage-v1",
+                    "enrollment": enrolled["enrollment"],
+                    "method": "guided",
+                    "calls": [pin(call)],
+                },
+            )
+
+        cap = enrolled["budget"]["proposal_model_tokens"]
+        usage(cap + 1)
+        with self.assertRaisesRegex(ValueError, "budget"):
+            accounting.before_trial(self.ledger, "guided-2", "f" * 64, "2" * 64)
+        self.assertFalse((folder / "guided-2.started.json").exists())
+        usage(cap)
+        self.assertEqual(
+            accounting.before_trial(self.ledger, "guided-2", "f" * 64, "2" * 64)[
+                "enrollment"
+            ],
+            enrolled["enrollment"],
+        )
+
     def test_provider_usage_rechecks_raw_file_and_counts(self):
         enrolled = self.enroll()
         call = self.root / "a.json"
@@ -319,6 +382,15 @@ class SearchAccountingTest(unittest.TestCase):
         enrolled = accounting.enroll(trial.ledger, self.args)
         accounting.before_trial(trial.ledger, "guided-1", "f" * 64, "1" * 64)
         accounting.after_trial(trial.ledger, "guided-1", "f" * 64, "defer", 7)
+        put(
+            accounting.enrollment_root(trial.ledger) / "exp" / "guided-usage.json",
+            {
+                "schema": "recipe-lab-search-usage-v1",
+                "enrollment": enrolled["enrollment"],
+                "method": "guided",
+                "calls": [],
+            },
+        )
         put(trial.card, dict(trial.protocol, study="guided-2"))
         first = trial.poll()
         self.assertEqual(first["budget_episodes"], 1)
