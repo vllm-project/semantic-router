@@ -197,11 +197,48 @@ class AllocatorTest(unittest.TestCase):
         ]
         for node in classes:
             node["changed_requests"] = 0
-        receipt = allocator.select(tree(classes), state(), mode("EXPLORE"))
+        data = tree(classes)
+        data["evidence"].update(
+            signal_evidence_sha256="a" * 64,
+            exposure={
+                "rows": 2,
+                "evaluated_requests": 2,
+                "parent_mismatches": 0,
+                "unknown_conditions": {},
+            },
+        )
+        receipt = allocator.select(data, state(), mode("EXPLORE"))
         self.assertEqual(receipt["candidates"], [])
         self.assertEqual(
             {item["reason"] for item in receipt["excluded"]},
             {"zero_behavior_on_packet"},
+        )
+
+    def test_zero_behavior_candidates_survive_incomplete_replay(self):
+        classes = [
+            cls("trigger", "window:1:8", 8, ordered=True, exposure=0.0),
+            cls("trigger", "window:1:12", 12, ordered=True, exposure=0.0),
+        ]
+        for node in classes:
+            node["changed_requests"] = 0
+        data = tree(classes)
+        data["evidence"].update(
+            signal_evidence_sha256="a" * 64,
+            exposure={
+                "rows": 2,
+                "evaluated_requests": 0,
+                "parent_mismatches": 1,
+                "unknown_conditions": {},
+            },
+        )
+        receipt = allocator.select(data, state(), mode("EXPLORE"))
+        self.assertEqual(
+            {item["class_id"] for item in receipt["candidates"]},
+            {"window:1:8", "window:1:12"},
+        )
+        self.assertNotIn(
+            "zero_behavior_on_packet",
+            {item["reason"] for item in receipt["excluded"]},
         )
 
     def test_cap_falls_back_to_explore_when_exploit_has_no_alternative(self):

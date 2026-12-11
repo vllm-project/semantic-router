@@ -80,6 +80,14 @@ class CaptureTest(unittest.TestCase):
             self.run_capture([record()], source="f" * 64)
         self.assertFalse(self.output.exists())
 
+    def test_rejects_a_local_config_that_differs_from_the_api(self):
+        other = self.root / "other.yaml"
+        other.write_bytes(self.config.read_bytes() + b"\n")
+        self.args.config = other
+        with self.assertRaises(ValueError):
+            self.run_capture([record()])
+        self.assertFalse(self.output.exists())
+
     def test_rejects_an_empty_packet(self):
         with self.assertRaises(ValueError):
             self.run_capture([])
