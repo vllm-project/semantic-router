@@ -202,6 +202,118 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/admin/signup-settings": {
+      "get": {
+        "operationId": "getApiAdminSignupSettings",
+        "summary": "GET /api/admin/signup-settings",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "users.view",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "auth",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "put": {
+        "operationId": "putApiAdminSignupSettings",
+        "summary": "PUT /api/admin/signup-settings",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "users.manage",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "auth",
+        "x-vllm-sr-audit-mode": "delegated",
+        "x-vllm-sr-audit-action": "signup.settings",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 4096,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/admin/signups": {
+      "delete": {
+        "operationId": "deleteApiAdminSignups",
+        "summary": "DELETE /api/admin/signups",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "users.manage",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "auth",
+        "x-vllm-sr-audit-mode": "delegated",
+        "x-vllm-sr-audit-action": "user.delete",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "get": {
+        "operationId": "getApiAdminSignups",
+        "summary": "GET /api/admin/signups",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "users.view",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "auth",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/admin/users": {
       "get": {
         "operationId": "getApiAdminUsers",
@@ -710,10 +822,135 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/auth/oidc/{subpath}": {
+      "get": {
+        "operationId": "getApiAuthOidcSubpath",
+        "summary": "GET /api/auth/oidc/",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "subpath",
+            "in": "path",
+            "description": "Remaining path below the registered subtree pattern.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-sensitivity": "public",
+        "x-vllm-sr-resource-owner": "public",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-route-pattern": "/api/auth/oidc/",
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiAuthOidcSubpath",
+        "summary": "POST /api/auth/oidc/",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "subpath",
+            "in": "path",
+            "description": "Remaining path below the registered subtree pattern.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-sensitivity": "public",
+        "x-vllm-sr-resource-owner": "public",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-route-pattern": "/api/auth/oidc/",
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/auth/signup/{subpath}": {
+      "get": {
+        "operationId": "getApiAuthSignupSubpath",
+        "summary": "GET /api/auth/signup/",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "subpath",
+            "in": "path",
+            "description": "Remaining path below the registered subtree pattern.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-sensitivity": "public",
+        "x-vllm-sr-resource-owner": "public",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-route-pattern": "/api/auth/signup/",
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiAuthSignupSubpath",
+        "summary": "POST /api/auth/signup/",
+        "tags": [
+          "auth"
+        ],
+        "parameters": [
+          {
+            "name": "subpath",
+            "in": "path",
+            "description": "Remaining path below the registered subtree pattern.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-sensitivity": "public",
+        "x-vllm-sr-resource-owner": "public",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-route-pattern": "/api/auth/signup/",
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/decision-model/capabilities": {
       "get": {
-        "operationId": "getApiDecisionModelCapabilities",
-        "summary": "GET /api/decision-model/capabilities",
+        "operationId": "getDecisionModelCapabilities",
+        "summary": "List decision deployments and what they serve",
+        "description": "The model runtime's decision deployments, and the external decision APIs the configuration's model catalog declares. An external deployment carries external, its endpoint and its credential mode (auth); the runtime never lists it.",
         "tags": [
           "decision-model"
         ],
@@ -726,8 +963,146 @@
           }
         ],
         "responses": {
-          "default": {
-            "description": "Response body is not yet described by the Dashboard contract."
+          "200": {
+            "description": "Serving mode, timeout and deployments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deployments": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "auth": {
+                            "type": "string"
+                          },
+                          "call_timeout_ms": {
+                            "type": "integer"
+                          },
+                          "endpoint": {
+                            "type": "string"
+                          },
+                          "external": {
+                            "type": "boolean"
+                          },
+                          "family": {
+                            "type": "string"
+                          },
+                          "forwarded": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "max_input_tokens": {
+                            "type": "integer"
+                          },
+                          "max_scan_tokens": {
+                            "type": "integer"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "presets": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "question_types": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "schema": {
+                            "type": "string"
+                          },
+                          "surfaces": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "unavailable_reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "model",
+                          "ready",
+                          "question_types",
+                          "surfaces"
+                        ]
+                      }
+                    },
+                    "serving_mode": {
+                      "type": "string"
+                    },
+                    "timeout_ms": {
+                      "type": "integer"
+                    },
+                    "unknown_fields": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "serving_mode",
+                    "timeout_ms",
+                    "deployments"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The model runtime is unreachable or returned an invalid response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
           }
         },
         "x-vllm-sr-permission": "config.read",
@@ -735,7 +1110,223 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": false,
-        "x-vllm-sr-schema-status": "undocumented"
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/decision-model/observations": {
+      "get": {
+        "operationId": "getDecisionModelObservations",
+        "summary": "Summarize recent decision calls",
+        "description": "From the Router's recent replay records: the requests that asked a decision model, those with a question that failed or timed out, per model and per question, and the answers given. Latency comes from the Router's metrics when the Dashboard reaches them; latency_unavailable and replay_unavailable say why a part is missing.",
+        "tags": [
+          "decision-model"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent decision calls",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "answers": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "answer": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "question": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "question",
+                          "answer",
+                          "count"
+                        ]
+                      }
+                    },
+                    "failed": {
+                      "type": "integer"
+                    },
+                    "latency": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "calls": {
+                            "type": "integer"
+                          },
+                          "deployment": {
+                            "type": "string"
+                          },
+                          "failures": {
+                            "type": "integer"
+                          },
+                          "p50_ms": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "p95_ms": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "timeouts": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "deployment",
+                          "calls",
+                          "timeouts",
+                          "failures"
+                        ]
+                      }
+                    },
+                    "latency_unavailable": {
+                      "type": "string"
+                    },
+                    "models": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "calls": {
+                            "type": "integer"
+                          },
+                          "failed": {
+                            "type": "integer"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "requests": {
+                            "type": "integer"
+                          },
+                          "timed_out": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "model",
+                          "calls",
+                          "requests",
+                          "failed",
+                          "timed_out"
+                        ]
+                      }
+                    },
+                    "questions": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "errors": {
+                            "type": "integer"
+                          },
+                          "question": {
+                            "type": "string"
+                          },
+                          "reasons": {
+                            "nullable": true,
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "integer"
+                            }
+                          },
+                          "timeouts": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "question",
+                          "errors",
+                          "timeouts",
+                          "reasons"
+                        ]
+                      }
+                    },
+                    "records": {
+                      "type": "integer"
+                    },
+                    "replay_unavailable": {
+                      "type": "string"
+                    },
+                    "requests": {
+                      "type": "integer"
+                    },
+                    "since": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "timed_out": {
+                      "type": "integer"
+                    },
+                    "until": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "records",
+                    "requests",
+                    "failed",
+                    "timed_out",
+                    "models",
+                    "questions",
+                    "answers",
+                    "latency"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "replay.read",
+        "x-vllm-sr-sensitivity": "operational",
+        "x-vllm-sr-resource-owner": "replay",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "typed"
       }
     },
     "/api/decision-model/routes": {
@@ -1081,8 +1672,9 @@
     },
     "/api/decision-model/test": {
       "post": {
-        "operationId": "postApiDecisionModelTest",
-        "summary": "POST /api/decision-model/test",
+        "operationId": "testDecisionModel",
+        "summary": "Test one decision deployment",
+        "description": "Sends one native System One request to the selected deployment: through the Router for a runtime deployment, directly or through the configured local forward for an external API. credential is a delegated credential for one test of an external API that answers with the requesting user's credential; it is sent once and never stored or logged.",
         "tags": [
           "decision-model"
         ],
@@ -1094,9 +1686,139 @@
             "sessionCookie": []
           }
         ],
+        "requestBody": {
+          "description": "A deployment, a native System One request and, for a delegated external API, a credential",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "credential": {
+                    "type": "string"
+                  },
+                  "deployment": {
+                    "type": "string"
+                  },
+                  "request": {
+                    "type": "object",
+                    "description": "System One request containing state and named questions",
+                    "additionalProperties": true
+                  }
+                },
+                "required": [
+                  "deployment",
+                  "request"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
-          "default": {
-            "description": "Response body is not yet described by the Dashboard contract."
+          "200": {
+            "description": "The deployment's native answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, a request that is not an object, or a missing delegated credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The selected deployment is no longer available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request exceeds 2 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The deployment is unreachable, refused the call or returned an invalid response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The deployment is not ready, or the Dashboard holds no key for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The deployment did not answer in time",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
           }
         },
         "x-vllm-sr-permission": "evaluation.run",
@@ -1105,7 +1827,7 @@
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
         "x-vllm-sr-max-body-bytes": 2097152,
-        "x-vllm-sr-schema-status": "undocumented"
+        "x-vllm-sr-schema-status": "typed"
       }
     },
     "/api/dependencies": {
@@ -1129,6 +1851,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",
@@ -1168,6 +1893,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",
@@ -1205,6 +1933,62 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/dsl/active": {
+      "get": {
+        "operationId": "getApiDslActive",
+        "summary": "GET /api/dsl/active",
+        "tags": [
+          "dsl"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/dsl/active/compiled": {
+      "get": {
+        "operationId": "getApiDslActiveCompiled",
+        "summary": "GET /api/dsl/active/compiled",
+        "tags": [
+          "dsl"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/dsl/compile": {
       "post": {
         "operationId": "postApiDslCompile",
@@ -1230,7 +2014,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -1259,7 +2043,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -1288,7 +2072,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -1317,7 +2101,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -1346,7 +2130,7 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 2097152,
+        "x-vllm-sr-max-body-bytes": 16781312,
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
@@ -1495,6 +2279,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",
@@ -2413,6 +3200,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",
@@ -2441,6 +3231,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",
@@ -2480,6 +3273,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",
@@ -5014,6 +5810,34 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/router/config/catalog-prices": {
+      "get": {
+        "operationId": "getApiRouterConfigCatalogPrices",
+        "summary": "GET /api/router/config/catalog-prices",
+        "tags": [
+          "router"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/router/config/deploy": {
       "post": {
         "operationId": "postApiRouterConfigDeploy",
@@ -5372,6 +6196,34 @@
         "x-vllm-sr-schema-status": "undocumented"
       }
     },
+    "/api/router/config/summary": {
+      "get": {
+        "operationId": "getApiRouterConfigSummary",
+        "summary": "GET /api/router/config/summary",
+        "tags": [
+          "router"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
     "/api/router/config/update": {
       "post": {
         "operationId": "postApiRouterConfigUpdate",
@@ -5700,6 +6552,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",
@@ -5739,6 +6594,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",
@@ -5774,6 +6632,9 @@
                     "envoyUrl": {
                       "type": "string"
                     },
+                    "hostMemoryBytes": {
+                      "type": "integer"
+                    },
                     "platform": {
                       "type": "string"
                     },
@@ -5804,7 +6665,8 @@
                     "setupMode",
                     "platform",
                     "envoyUrl",
-                    "routerEvalEndpoint"
+                    "routerEvalEndpoint",
+                    "hostMemoryBytes"
                   ]
                 }
               }
@@ -6743,6 +7605,9 @@
           }
         },
         "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "evaluation",
         "x-vllm-sr-audit-mode": "none",
@@ -7028,6 +7893,9 @@
           }
         },
         "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "evaluation",
         "x-vllm-sr-audit-mode": "none",
@@ -7325,6 +8193,9 @@
           }
         },
         "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "evaluation",
         "x-vllm-sr-audit-mode": "none",
@@ -7490,6 +8361,9 @@
           }
         },
         "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "evaluation",
         "x-vllm-sr-audit-mode": "none",
@@ -7536,6 +8410,9 @@
           }
         },
         "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "evaluation",
         "x-vllm-sr-audit-mode": "none",
@@ -7654,6 +8531,9 @@
           }
         },
         "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "evaluation",
         "x-vllm-sr-audit-mode": "none",
@@ -7933,6 +8813,9 @@
           }
         },
         "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "evaluation",
         "x-vllm-sr-audit-mode": "none",
@@ -8236,6 +9119,9 @@
           }
         },
         "x-vllm-sr-permission": "topology.read",
+        "x-vllm-sr-additional-permissions": [
+          "routing.preview"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "evaluation",
         "x-vllm-sr-audit-mode": "required",
@@ -8266,6 +9152,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",
@@ -8305,6 +9194,9 @@
           }
         },
         "x-vllm-sr-permission": "logs.read",
+        "x-vllm-sr-additional-permissions": [
+          "requests.content.read"
+        ],
         "x-vllm-sr-sensitivity": "sensitive",
         "x-vllm-sr-resource-owner": "observability",
         "x-vllm-sr-audit-mode": "none",

@@ -98,12 +98,12 @@ func TestMaterializeResponseObjectContextRemovesRouterControls(t *testing.T) {
 }
 
 func TestPrepareObjectStateCreatesUniquePublicResponseIdentity(t *testing.T) {
-	filter := &ResponseAPIFilter{}
-	first, err := filter.PrepareObjectState(t.Context(), llmprotocol.Request{}, nil)
+	router := &OpenAIRouter{}
+	first, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := filter.PrepareObjectState(t.Context(), llmprotocol.Request{}, nil)
+	second, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,37 +121,34 @@ func TestPrepareObjectStateCreatesUniquePublicResponseIdentity(t *testing.T) {
 
 func TestPrepareObjectStateRejectsUnavailableAndMissingPreviousResponse(t *testing.T) {
 	request := llmprotocol.Request{PreviousResponseID: "resp_missing"}
-	_, err := (&ResponseAPIFilter{}).PrepareObjectState(t.Context(), request, nil)
+	_, err := (&OpenAIRouter{}).prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, request, nil)
 	assertResponseObjectStateError(
 		t, err, llmprotocol.ErrorUpstreamUnavailable, "response_history_unavailable",
 	)
 
-	filter := NewResponseAPIFilter(NewMockResponseStore())
-	_, err = filter.PrepareObjectState(t.Context(), request, nil)
+	router := &OpenAIRouter{ResponseAPIFilter: NewResponseAPIFilter(NewMockResponseStore())}
+	_, err = router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, request, nil)
 	assertResponseObjectStateError(t, err, llmprotocol.ErrorNotFound, "previous_response_not_found")
 }
 
 // TestPrepareObjectStateConversationMembershipIsStrictlyExplicit covers the
-// three ConversationID/SessionTrackingID sources: explicit conversation_id
-// (external membership + a namespaced tracking id), previous_response_id
+// ConversationID/SessionTrackingID sources: a conversation, which the Router
+// refuses because it keeps no Conversations objects; previous_response_id
 // only (lineage: no membership, but tracking continuity is preserved via a
-// separate internal key), and neither field (standalone: no membership, a
+// separate internal key); and neither field (standalone: no membership, a
 // fresh tracking id). Conversation and lineage must never blend: a
 // previous_response_id-only continuation of a conversation-tagged response
 // must not inherit that conversation's ID (see issue #2999 discussion on
 // why chain-only forks must not silently join a Conversation's history).
 func TestPrepareObjectStateConversationMembershipIsStrictlyExplicit(t *testing.T) {
-	t.Run("explicit conversation_id is external membership and namespaces the tracking id", func(t *testing.T) {
-		filter := NewResponseAPIFilter(NewMockResponseStore())
-		state, err := filter.PrepareObjectState(t.Context(), llmprotocol.Request{ConversationID: "conv_y"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if state.ConversationID != "conv_y" {
-			t.Fatalf("ConversationID = %q, want explicit value", state.ConversationID)
-		}
-		if state.SessionTrackingID != "respapi:conversation:conv_y" {
-			t.Fatalf("SessionTrackingID = %q", state.SessionTrackingID)
+	t.Run("a conversation is refused with or without a store", func(t *testing.T) {
+		for _, router := range []*OpenAIRouter{{}, {ResponseAPIFilter: NewResponseAPIFilter(NewMockResponseStore())}} {
+			state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{ConversationID: "conv_y"}, nil)
+			assertResponseObjectStateError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_conversation")
+			var protocolError *llmprotocol.ProtocolError
+			if !errors.As(err, &protocolError) || protocolError.Parameter != "conversation" || state != nil {
+				t.Fatalf("error = %v, state = %+v; want the conversation named", err, state)
+			}
 		}
 	})
 
@@ -161,10 +158,10 @@ func TestPrepareObjectStateConversationMembershipIsStrictlyExplicit(t *testing.T
 		if err := store.StoreResponse(t.Context(), parent); err != nil {
 			t.Fatal(err)
 		}
-		filter := NewResponseAPIFilter(store)
+		router := &OpenAIRouter{ResponseAPIFilter: NewResponseAPIFilter(store)}
 
-		state, err := filter.PrepareObjectState(
-			t.Context(), llmprotocol.Request{PreviousResponseID: "resp_parent"}, nil,
+		state, err := router.prepareResponseObjectState(
+			&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{PreviousResponseID: "resp_parent"}, nil,
 		)
 		if err != nil {
 			t.Fatal(err)
@@ -178,8 +175,8 @@ func TestPrepareObjectStateConversationMembershipIsStrictlyExplicit(t *testing.T
 	})
 
 	t.Run("neither field is a standalone turn with no membership but a fresh tracking id", func(t *testing.T) {
-		filter := NewResponseAPIFilter(NewMockResponseStore())
-		state, err := filter.PrepareObjectState(t.Context(), llmprotocol.Request{}, nil)
+		router := &OpenAIRouter{ResponseAPIFilter: NewResponseAPIFilter(NewMockResponseStore())}
+		state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -477,9 +474,10 @@ func TestMaterializeResponseObjectContextRejectsBrokenRetainedToolLifecycleAtomi
 	}
 }
 
-// previous_response_id replays the stored developer and system input items as
-// instructions in turn order: after the current request's top-level
-// instructions and before the developer items of its own input. The earlier
+// previous_response_id replays the developer and system items at the start of
+// the stored input as instructions, after the current request's top-level
+// instructions. The current input follows the stored turns, so its developer
+// items stay in their place there, at its start or later. The earlier
 // request's top-level instructions are not carried over.
 func TestPreviousResponseReplaysStoredDeveloperItems(t *testing.T) {
 	for _, backend := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1} {
@@ -494,19 +492,28 @@ func TestPreviousResponseReplaysStoredDeveloperItems(t *testing.T) {
 				t.Fatalf("turn 1 reply was replaced: %s", reply.GetImmediateResponse().GetBody())
 			}
 
-			turnOrder := []string{"Always answer in French.", "Now answer in digits.", "What is 2+2?", "hello", "And 3+3?"}
-			for _, instructions := range []string{`"instructions":"Be brief.",`, ""} {
-				second := &RequestContext{Headers: map[string]string{}, SourceFormat: llmprotocol.OpenAIResponsesV1, RequestID: "turn-2", TraceContext: t.Context()}
-				body := dispatchTestTurn(t, router, model, second, `{"model":"`+model+`",`+instructions+`"previous_response_id":"`+
-					first.ResponseObjectState.GeneratedResponseID+`","input":[{"type":"message","role":"developer","content":"Now answer in digits."},`+
-					`{"type":"message","role":"user","content":"And 3+3?"}]}`)
-				want := turnOrder
-				if instructions != "" {
-					want = append([]string{"Be brief."}, turnOrder...)
-				}
-				assertTextOrder(t, body, want...)
-				if bytes.Contains(body, []byte("Old instructions.")) {
-					t.Fatalf("top-level instructions of the earlier request were carried over: %s", body)
+			const developer = `{"type":"message","role":"developer","content":"Now answer in digits."}`
+			const user = `{"type":"message","role":"user","content":"And 3+3?"}`
+			for _, input := range []struct {
+				items string
+				order []string
+			}{
+				{`{"type":"reasoning","id":"rs_empty","encrypted_content":""},` + developer + "," + user, []string{"Always answer in French.", "What is 2+2?", "hello", "Now answer in digits.", "And 3+3?"}},
+				{developer + "," + user, []string{"Always answer in French.", "What is 2+2?", "hello", "Now answer in digits.", "And 3+3?"}},
+				{user + "," + developer, []string{"Always answer in French.", "What is 2+2?", "hello", "And 3+3?", "Now answer in digits."}},
+			} {
+				for _, instructions := range []string{`"instructions":"Be brief.",`, `"instructions":"",`, `"instructions":null,`, ""} {
+					second := &RequestContext{Headers: map[string]string{}, SourceFormat: llmprotocol.OpenAIResponsesV1, RequestID: "turn-2", TraceContext: t.Context()}
+					body := dispatchTestTurn(t, router, model, second, `{"model":"`+model+`",`+instructions+`"previous_response_id":"`+
+						first.ResponseObjectState.GeneratedResponseID+`","input":[`+input.items+`]}`)
+					want := input.order
+					if instructions == `"instructions":"Be brief.",` {
+						want = append([]string{"Be brief."}, input.order...)
+					}
+					assertTextOrder(t, body, want...)
+					if bytes.Contains(body, []byte("Old instructions.")) {
+						t.Fatalf("top-level instructions of the earlier request were carried over: %s", body)
+					}
 				}
 			}
 		})

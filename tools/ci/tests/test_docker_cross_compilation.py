@@ -206,6 +206,28 @@ class DockerCrossCompilationTests(unittest.TestCase):
         self.assertIn("image_artifacts.py promote", publisher)
         self.assertNotIn("docker/build-push-action", publisher)
 
+    def test_rocm_stages_share_the_torch_wheel_without_copying_it(self) -> None:
+        text = (REPO_ROOT / ROUTER_DOCKERFILE).read_text()
+        stages = dict(
+            re.findall(r"(?ms)^FROM [^\n]+ AS ([\w-]+)\n(.*?)(?=^FROM |\Z)", text)
+        )
+        self.assertIn("torch-rocm-wheel", stages)
+        self.assertIn(
+            'pip download --no-deps --only-binary=:all: --index-url "$TORCH_ROCM_INDEX"',
+            stages["torch-rocm-wheel"],
+        )
+        for name in ("torch-rocm-base", "torch-rocm"):
+            with self.subTest(stage=name):
+                self.assertIn(
+                    "RUN --mount=type=bind,from=torch-rocm-wheel,",
+                    stages[name],
+                )
+                self.assertIn(
+                    'pip install --index-url "$TORCH_ROCM_INDEX" /tmp/torch-wheels/torch-*.whl',
+                    stages[name],
+                )
+        self.assertNotRegex(text, r"(?m)^COPY .*--from=torch-rocm-wheel\b")
+
     def test_image_dockerfiles_keep_the_platform_buildkit_sets(self) -> None:
         # A default on TARGETARCH replaces the value BuildKit sets per platform:
         # the operator's ARG TARGETARCH=amd64 put an x86-64 manager binary in

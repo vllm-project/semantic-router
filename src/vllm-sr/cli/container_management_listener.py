@@ -1,5 +1,7 @@
 """Management-listener contract for the local split container stack."""
 
+from collections.abc import Iterable, Mapping
+
 from cli.consts import DEFAULT_METRICS_PORT, DEFAULT_ROUTER_PORT
 from cli.models import UserConfig
 from cli.parser import parse_user_config
@@ -80,6 +82,28 @@ def resolve_managed_management_listener(
         "port": port,
         "host_port": host_port,
     }
+
+
+def reject_listener_on_management_port(
+    management_port: int,
+    listeners: Iterable[Mapping],
+    stack_layout: RuntimeStackLayout,
+) -> None:
+    """Refuse a listener that would publish on the management API's host port."""
+
+    management_host_port = stack_layout.host_port(
+        management_port, name="management API host port"
+    )
+    listener_host_ports = {
+        stack_layout.host_port(
+            listener["port"],
+            name=f"listener {listener.get('name', 'unknown')} host port",
+        )
+        for listener in listeners
+        if listener.get("port")
+    }
+    if management_host_port in listener_host_ports:
+        raise ValueError("management API host port conflicts with a listener host port")
 
 
 def _management_api_config(config: UserConfig) -> dict | None:

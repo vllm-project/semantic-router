@@ -26,6 +26,9 @@ type signalEvaluationInput struct {
 	conversationFacts        classification.ConversationFacts
 	requestFacts             classification.RequestFacts
 	compression              promptCompressionRun
+	// toolResultGuards, when set, are the only rules evaluated: the recipe's
+	// tool-result guards on a tool turn that holds its decision.
+	toolResultGuards map[string]bool
 }
 
 // promptCompressionRun reports what prompt compression did to the evaluation
@@ -64,6 +67,7 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			LastAssistantToolCall:     history.lastAssistantToolCall,
 			LastUserAfterToolResult:   history.lastUserAfterToolResult,
 			FailedToolResults:         history.failedToolResults,
+			InvalidToolCalls:          history.invalidToolCalls,
 		},
 		requestFacts: classification.RequestFacts{
 			JailbreakInput:         history.jailbreakInput,
@@ -77,6 +81,7 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			InputModality:          history.inputModality,
 			Turns:                  append([]classification.ConversationTurn(nil), history.turns...),
 			Images:                 append([]string(nil), history.images...),
+			CurrentUserImages:      history.currentUserImages,
 			Videos:                 append([]string(nil), history.userVideos...),
 		},
 	}
@@ -158,6 +163,7 @@ func (r *OpenAIRouter) applySignalResultsToContext(ctx *RequestContext, signals 
 	ctx.VSRSignalConfidences = cloneReplayFloat64Map(signals.SignalConfidences)
 	ctx.VSRSignalValues = cloneReplayFloat64Map(signals.SignalValues)
 	ctx.VSRSignalErrors = cloneReplayStringMap(signals.SignalErrors)
+	ctx.VSRSignalDeployments = cloneReplayStringMap(signals.SignalDeployments)
 	ctx.VSRSignalErrorMatches = cloneReplayBoolMap(signals.SignalErrorMatches)
 	ctx.VSRScanCoverage = cloneReplayStringMap(signals.ScanCoverage)
 	ctx.VSRProjectionTrace = cloneProjectionTraceForReplay(signals.ProjectionTrace)

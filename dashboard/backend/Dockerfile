@@ -83,6 +83,7 @@ COPY src/vllm-sr/pyproject.toml /app/src/vllm-sr/pyproject.toml
 COPY src/semantic-router/pkg/admission/ /app/src/semantic-router/pkg/admission/
 COPY src/semantic-router/pkg/apiregistry/ /app/src/semantic-router/pkg/apiregistry/
 COPY src/semantic-router/pkg/catalog/ /app/src/semantic-router/pkg/catalog/
+COPY src/semantic-router/pkg/clientauth/ /app/src/semantic-router/pkg/clientauth/
 COPY src/semantic-router/pkg/config/ /app/src/semantic-router/pkg/config/
 COPY src/semantic-router/pkg/configschema/ /app/src/semantic-router/pkg/configschema/
 COPY src/semantic-router/pkg/consts/ /app/src/semantic-router/pkg/consts/
@@ -211,4 +212,6 @@ RUN gosu nonroot find /app/config -type f -exec head -c 0 {} + >/dev/null
 EXPOSE 8700
 # Note: We run as root initially so entrypoint can fix ownership/permissions, then switch to nonroot
 ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["/app/dashboard-backend", "-port=8700", "-static=/app/frontend", "-config=/app/config/config.yaml"]
+# The listen port comes from DASHBOARD_PORT (default 8700), so a deployment can
+# move it without replacing this command; -port still overrides it.
+CMD ["/app/dashboard-backend", "-static=/app/frontend", "-config=/app/config/config.yaml"]

@@ -1,7 +1,9 @@
 package extproc
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/tokencount"
@@ -11,38 +13,155 @@ import (
 // qualification and again before encoding. Only the encoding pass publishes
 // diagnostics, so failed candidate probes cannot leak warnings to the client.
 func (r *OpenAIRouter) projectRequestForBackend(
+	ctx *RequestContext,
 	request llmprotocol.Request,
 	model string,
 	target llmprotocol.WireFormat,
 	shadows ...*shadowTarget,
 ) (llmprotocol.Request, error) {
-	projected, _, err := r.projectRequestForBackendWithDiagnostics(request, model, target, shadows...)
+	projected, _, err := r.projectRequestForBackendWithDiagnostics(ctx, request, model, target, shadows...)
 	return projected, err
 }
 
 func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
+	ctx *RequestContext,
 	request llmprotocol.Request,
 	model string,
 	target llmprotocol.WireFormat,
 	shadows ...*shadowTarget,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
-	projected, systemDiagnostics := r.projectSystemMessages(request, target)
+	projected, systemDiagnostics := r.projectSystemMessages(ctx, request, target)
 	// An OpenAI-hosted Responses target leaves out unsigned thinking, so the
 	// signatures go before that projection runs.
-	projected, signatureDiagnostics, err := r.projectReasoningSignatures(projected, target)
+	projected, signatureDiagnostics, err := r.projectReasoningSignatures(ctx, projected, target)
 	if err != nil {
 		return request, nil, err
 	}
 	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(projected, model, target, shadows...)
+	projected, budgetDiagnostics, err := r.projectUnsupportedReasoningBudget(ctx, projected, model, target)
+	if err != nil {
+		return projected, nil, err
+	}
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, target)
+	projected, samplingDiagnostics := r.projectSamplingForFormat(projected, target)
 	projected, toolChoiceDiagnostics := llmprotocol.ProjectToolChoiceNone(projected, target)
-	projected, fileDiagnostics := r.projectUnreadableFiles(projected, model, target)
-	projected, storeDiagnostics := r.projectUnstoredRequest(projected, target)
+	projected, fileDiagnostics := r.projectUnreadableFiles(ctx, projected, model, target)
+	projected, storeDiagnostics := r.projectUnstoredRequest(ctx, projected, target)
 	projected, capabilityDiagnostics := r.projectUnsupportedCapabilities(projected, model, target)
+	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(projected, model, target)
+	if err != nil {
+		return projected, nil, err
+	}
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
+	projected = projectReasoningDisplay(projected, target)
 	projected = r.projectControlTokens(projected, model)
-	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, verbosityDiagnostics, toolChoiceDiagnostics,
-		fileDiagnostics, storeDiagnostics, capabilityDiagnostics, otherDiagnostics), err
+	projected = r.projectToolCallIDs(ctx, projected, model)
+	projected = r.projectReasoningSigners(ctx, projected, model)
+	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
+		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
+		otherDiagnostics), err
+}
+
+// projectSamplingForFormat sends a backend the request without the optional
+// sampling controls its API cannot carry, such as seed toward Messages, so
+// that candidate qualification never passes a model over for one; dispatch
+// reports each in x-vsr-warnings. Controls the API carries still reach it.
+func (r *OpenAIRouter) projectSamplingForFormat(
+	request llmprotocol.Request,
+	target llmprotocol.WireFormat,
+) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	available, ok := r.codecCapabilitiesForFormat(target)
+	if !ok {
+		return request, nil
+	}
+	return llmprotocol.ProjectSamplingForFormat(request, available, target)
+}
+
+// projectUnsupportedReasoningBudget follows the same projection path during
+// candidate qualification and final dispatch. A non-vLLM Chat provider fails
+// closed unless the operator explicitly accepts dropping its budget.
+func (r *OpenAIRouter) projectUnsupportedReasoningBudget(
+	ctx *RequestContext,
+	request llmprotocol.Request,
+	model string,
+	target llmprotocol.WireFormat,
+) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
+	if request.ReasoningBudgetTokens == nil || target != llmprotocol.OpenAIChatV1 {
+		return request, nil, nil
+	}
+	providerType, err := r.providerTypeForModel(model)
+	if err != nil {
+		return request, nil, err
+	}
+	if providerType == vllmProviderType {
+		return request, nil, nil
+	}
+	field := llmprotocol.LossyFieldReasoningBudget
+	if !slices.Contains(r.acceptedLosses(ctx), field) {
+		return request, nil, llmprotocol.NewError(
+			llmprotocol.ErrorUnsupportedFeature,
+			"lossy_translation",
+			"translation would lose "+field+llmprotocol.OptInHint(field),
+			nil,
+		)
+	}
+	projected, diagnostics := llmprotocol.ProjectUnsupportedReasoningBudget(request, target)
+	return projected, diagnostics, nil
+}
+
+// projectReasoningDisplay leaves out a reasoning display the backend's
+// protocol cannot carry: a display is a preference, applied where a model can
+// show its reasoning and never a reason to pass a model over.
+func projectReasoningDisplay(request llmprotocol.Request, target llmprotocol.WireFormat) llmprotocol.Request {
+	if request.ReasoningDisplay == "" || target == llmprotocol.AnthropicMessagesV1 {
+		return request
+	}
+	request.ReasoningDisplay = ""
+	request.Generation++
+	return request
+}
+
+// providerTypeForModel resolves the provider selected by the same primary
+// backend lookup used for dispatch. Legacy endpoints can still identify their
+// provider through VLLMEndpoint.Type.
+func (r *OpenAIRouter) providerTypeForModel(model string) (string, error) {
+	if r == nil || r.Config == nil {
+		return "", nil
+	}
+	_, endpointName, found, err := r.Config.ResolvePrimaryBackendForModel(model)
+	if err != nil {
+		return "", fmt.Errorf("resolve primary backend for model %q: %w", model, err)
+	}
+	if !found {
+		return "", fmt.Errorf("model %q has no configured backend", model)
+	}
+	profile, profileErr := r.Config.GetProviderProfileForEndpoint(endpointName)
+	if profileErr != nil {
+		return "", fmt.Errorf("resolve provider profile for model %q: %w", model, profileErr)
+	}
+	if profile != nil {
+		if providerType, typeErr := profile.ProviderType(); typeErr == nil {
+			return strings.ToLower(strings.TrimSpace(providerType)), nil
+		}
+		return strings.ToLower(strings.TrimSpace(profile.Type)), nil
+	}
+	if endpoint, exists := r.Config.GetEndpointByName(endpointName); exists {
+		return strings.ToLower(strings.TrimSpace(endpoint.Type)), nil
+	}
+	return "", fmt.Errorf("provider endpoint %q for model %q was not found", endpointName, model)
+}
+
+// appendRequestProjectionDiagnostics keeps a projection warning to one entry
+// when the same request is encoded again during a retry or fallback.
+func appendRequestProjectionDiagnostics(ctx *RequestContext, diagnostics llmprotocol.Diagnostics) {
+	if ctx == nil {
+		return
+	}
+	for _, diagnostic := range diagnostics {
+		if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
+			ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
+		}
+	}
 }
 
 // projectControlTokens escapes the model's control tokens in the request's
@@ -67,13 +186,14 @@ func (r *OpenAIRouter) projectControlTokens(request llmprotocol.Request, model s
 // operator accepts that loss, and otherwise not at all, with a refusal that
 // names the client's own field. An Anthropic backend keeps every signature.
 func (r *OpenAIRouter) projectReasoningSignatures(
+	ctx *RequestContext,
 	request llmprotocol.Request,
 	target llmprotocol.WireFormat,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
 	if available, ok := r.codecCapabilitiesForFormat(target); !ok || available.Supports(llmprotocol.CapabilityReasoningSignature) {
 		return request, nil, nil
 	}
-	if r == nil || r.Config == nil || !slices.Contains(r.Config.AllowLossyTranslation, llmprotocol.LossyFieldReasoningSignature) {
+	if !slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldReasoningSignature) {
 		return request, nil, llmprotocol.RefuseReasoningSignatures(request)
 	}
 	projected, diagnostics := llmprotocol.ProjectReasoningSignatures(request, target)
@@ -86,10 +206,11 @@ func (r *OpenAIRouter) projectReasoningSignatures(
 // positions still describe the conversation, and before the developer-role
 // projection, which then finds no developer message to report.
 func (r *OpenAIRouter) projectSystemMessages(
+	ctx *RequestContext,
 	request llmprotocol.Request,
 	target llmprotocol.WireFormat,
 ) (llmprotocol.Request, llmprotocol.Diagnostics) {
-	if r == nil || r.Config == nil || !slices.Contains(r.Config.AllowLossyTranslation, llmprotocol.LossyFieldSystemMessageRole) {
+	if !slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldSystemMessageRole) {
 		return request, nil
 	}
 	return llmprotocol.ProjectSystemMessages(request, target)
@@ -125,10 +246,11 @@ func (r *OpenAIRouter) projectUnsupportedCapabilities(
 // projectUnstoredRequest sends store: true without it to a backend whose wire
 // format keeps no completions, once the operator accepts that loss.
 func (r *OpenAIRouter) projectUnstoredRequest(
+	ctx *RequestContext,
 	request llmprotocol.Request,
 	target llmprotocol.WireFormat,
 ) (llmprotocol.Request, llmprotocol.Diagnostics) {
-	if r == nil || r.Config == nil || !slices.Contains(r.Config.AllowLossyTranslation, llmprotocol.LossyFieldStore) {
+	if !slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldStore) {
 		return request, nil
 	}
 	if available, ok := r.codecCapabilitiesForFormat(target); ok && available.Supports(llmprotocol.CapabilityRequestStorage) {
@@ -142,11 +264,12 @@ func (r *OpenAIRouter) projectUnstoredRequest(
 // candidate qualification and dispatch project through here, so a model that
 // can read the file is never told it was left out.
 func (r *OpenAIRouter) projectUnreadableFiles(
+	ctx *RequestContext,
 	request llmprotocol.Request,
 	model string,
 	target llmprotocol.WireFormat,
 ) (llmprotocol.Request, llmprotocol.Diagnostics) {
-	if r == nil || r.Config == nil || !slices.Contains(r.Config.AllowLossyTranslation, llmprotocol.LossyFieldUnreadableFile) {
+	if !slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldUnreadableFile) {
 		return request, nil
 	}
 	declared, annotated := r.declaredModelCapabilities(model)

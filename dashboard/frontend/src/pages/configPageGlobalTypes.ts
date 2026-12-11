@@ -228,12 +228,14 @@ export interface RouterCoreConfig {
   config_source?: string
   strategy?: string
   list_backend_models?: boolean
+  entrypoints_only?: boolean
   clear_route_cache?: boolean
   streamed_body?: StreamedBodyConfig
   skip_processing?: { enabled?: boolean }
   model_selection?: ModelSelectionConfig
   learning?: RouterLearningConfig
   allow_lossy_translation?: string[]
+  allow_request_extension_fields?: string[]
 }
 
 export interface CanonicalServiceGlobalConfig {

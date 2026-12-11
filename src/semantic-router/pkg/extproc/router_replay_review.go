@@ -12,12 +12,17 @@ import (
 
 // observeAgentTurn reads the Codex turn a request belongs to at ingress, from
 // its turn metadata header or, for a Responses request, the client_metadata
-// the codec drops.
-func observeAgentTurn(ctx *RequestContext, body []byte) {
+// the codec drops. With identity.body: ignore its ids are left out, and only
+// what started the thread is kept.
+func observeAgentTurn(ctx *RequestContext, body []byte, ignoreIDs bool) {
 	if ctx.SourceFormat != llmprotocol.OpenAIResponsesV1 {
 		body = nil
 	}
-	ctx.AgentTurn = codexreview.ReadTurn(headerValueCI(ctx, headers.XCodexTurnMetadata), body)
+	turn := codexreview.ReadTurn(headerValueCI(ctx, headers.XCodexTurnMetadata), body)
+	if ignoreIDs {
+		turn = codexreview.Turn{ThreadSource: turn.ThreadSource}
+	}
+	ctx.AgentTurn = turn
 }
 
 // observeApprovalReview recognises a Codex approval review at ingress, while
@@ -41,7 +46,7 @@ func (r *OpenAIRouter) observeApprovalReview(ctx *RequestContext, body []byte, r
 // action repeats the request's tool arguments, so its command, directory and
 // arguments are kept as Replay keeps the request's tools: under raw capture
 // with request text captured, and never on a masking route.
-func replayApprovalReview(ctx *RequestContext) (string, *routerreplay.Review) {
+func replayApprovalReview(ctx *RequestContext) (store.RequestKind, *routerreplay.Review) {
 	if ctx == nil || ctx.ApprovalReview == nil {
 		return "", nil
 	}

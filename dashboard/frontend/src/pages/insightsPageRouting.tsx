@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import type { ViewField, ViewSection } from '../components/ViewPanel'
+import { displaySessionId } from './insightsAgentIdentity'
 import type { InsightsRecord } from './insightsPageTypes'
 import type { ReplaySessionPolicy } from './insightsPageRoutingTypes'
 import { ModelName } from './insightsModelLabelSupport'
@@ -116,18 +117,17 @@ export function buildRoutingExplanationSections(record: InsightsRecord): ViewSec
   const sections: ViewSection[] = []
   const diagnostics = record.route_diagnostics
   if (diagnostics?.selection_trace) {
+    const trace = diagnostics.selection_trace
     sections.push({
       title: 'Selection Stages',
       fields: [
         {
-          label: 'Recorded objective filtering',
+          label:
+            trace.stages === undefined && trace.final_survivors === undefined
+              ? 'Recorded candidate estimates'
+              : 'Recorded objective filtering',
           fullWidth: true,
-          value: (
-            <InsightsSelectionTrace
-              trace={diagnostics.selection_trace}
-              selectedModel={record.selected_model}
-            />
-          ),
+          value: <InsightsSelectionTrace trace={trace} selectedModel={record.selected_model} />,
         },
       ],
     })
@@ -139,8 +139,11 @@ export function buildRoutingExplanationSections(record: InsightsRecord): ViewSec
     sections.push({
       title: 'Session Routing',
       fields: [
-        { label: 'Session', value: record.session_id || 'Not recorded' },
-        { label: 'Conversation', value: record.conversation_id || 'Not recorded' },
+        { label: 'Session', value: displaySessionId(record.session_id) || 'Not recorded' },
+        {
+          label: 'Conversation',
+          value: displaySessionId(record.conversation_id) || 'Not recorded',
+        },
         { label: 'Turn', value: record.turn_index + 1 },
         ...codexFields,
         {

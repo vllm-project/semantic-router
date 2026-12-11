@@ -70,8 +70,13 @@ func Parse(configPath string) (*RouterConfig, error) {
 		"resolved":   resolved,
 		"size_bytes": len(data),
 	})
+	return ParseFileBytes(data, resolved)
+}
 
-	baseDir, err := configBaseDir(filepath.Dir(resolved))
+// ParseFileBytes parses an already read configuration using the resolved file
+// path to locate relative configuration assets.
+func ParseFileBytes(data []byte, resolvedPath string) (*RouterConfig, error) {
+	baseDir, err := configBaseDir(filepath.Dir(resolvedPath))
 	if err != nil {
 		return nil, err
 	}
@@ -200,14 +205,21 @@ func parseYAMLBytesWithOptions(
 	env *envExpander,
 ) (*RouterConfig, error) {
 	var expand func(map[string]interface{})
+	var deferredTypes map[int]bool
 	if env != nil {
-		expand = env.expandMap
+		expand = func(raw map[string]interface{}) {
+			if env.keepUnset {
+				deferredTypes = env.deferredRateLimitTypes(raw)
+			}
+			env.expandMap(raw)
+		}
 	}
 	cfg, err := decodeYAMLBytes(data, expand)
 	if err != nil {
 		return nil, err
 	}
 	cfg.ConfigBaseDir = baseDir
+	cfg.deferredRateLimitTypes = deferredTypes
 	if err := finalizeParsedConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -267,21 +279,41 @@ func decodeYAMLBytes(data []byte, expand func(map[string]interface{})) (*RouterC
 // so a component that decodes a document itself and writes it back runs this
 // check on the original bytes.
 func ValidateRawFields(data []byte) error {
-	data, _, err := applyConfigForms(data, configForms)
+	_, err := parseValidatedRawFields(data)
+	return err
+}
+
+// ValidateRawCanonicalFields checks field names and presence constraints before
+// a caller decodes a canonical Router document into typed structs. It uses the
+// Router loader's unknown-field diagnostics without resolving runtime settings.
+func ValidateRawCanonicalFields(data []byte) error {
+	raw, err := parseValidatedRawFields(data)
 	if err != nil {
 		return err
+	}
+	return validateKnownFields(raw, reflect.TypeOf(CanonicalConfig{}))
+}
+
+func parseValidatedRawFields(data []byte) (map[string]interface{}, error) {
+	data, err := CanonicalConfigBytes(data)
+	if err != nil {
+		return nil, err
 	}
 	raw, err := parseRawConfigMap(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return validateAndNormalizeRawConfig(raw)
+	if err := validateAndNormalizeRawConfig(raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 func validateAndNormalizeRawConfig(raw map[string]interface{}) error {
 	validators := []func(map[string]interface{}) error{
 		rejectDeprecatedUserConfigFields,
 		checkRawClientAuth,
+		checkRawGuardVerdictEnvNames,
 		rejectRemovedTaxonomyLegacyFields,
 		rejectRemovedDecisionToolFields,
 		rejectRemovedRouterLearningFields,
@@ -515,7 +547,7 @@ func rejectUnsupportedGlobalRouterLearningFields(raw map[string]interface{}) err
 	if err := rejectUnsupportedProtectionLearningFields(
 		"global.router.learning.protection",
 		nestedStringMap(learning["protection"]),
-		[]string{"enabled", "scope", "identity", "tuning", "release"},
+		[]string{"enabled", "scope", "identity", "tuning", "release", "hold_decision_on_tool_turns"},
 	); err != nil {
 		return err
 	}
@@ -569,7 +601,7 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 	}
 	if identity, ok := raw["identity"]; ok {
 		identityMap := nestedStringMap(identity)
-		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers"}); err != nil {
+		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers", "body"}); err != nil {
 			return err
 		}
 		if err := rejectUnknownMapFields(

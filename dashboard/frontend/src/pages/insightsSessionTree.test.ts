@@ -94,6 +94,12 @@ describe('session tree', () => {
     expect(isDerivedSession('key_3fa9:openclaw-3e87f001-0e05-4131-be78-0eb121f53ba4')).toBe(false)
     expect(isDerivedSession('key_3fa9:49b948ac-48b9-4fd5-b4e8-ccb8f6fba483')).toBe(false)
   })
+
+  it('knows a session the router keyed from a Responses API call without a conversation', () => {
+    expect(isDerivedSession('respapi:standalone:resp_0199a1b2c3d4')).toBe(true)
+    expect(isDerivedSession('key_3fa9:respapi:lineage:resp_0199a1b2c3d4')).toBe(true)
+    expect(isDerivedSession('respapi:conversation:conv_0199a1b2c3d4')).toBe(false)
+  })
 })
 
 describe('agent events', () => {
@@ -121,6 +127,32 @@ describe('agent events', () => {
     ])
     expect(recordEvents({ request_kind: 'session_title' })).toEqual(['housekeeping'])
     expect(recordEvents({ agent: { harness: 'codex' }, image_count: 0 })).toEqual([])
+  })
+
+  it('reads a guard refusal, a guard flag and a failure from a record as the Router marks a call', () => {
+    // the guard's fast response refuses with a 200 and no model
+    expect(
+      recordEvents({
+        jailbreak_detected: true,
+        selection_method: 'fast_response',
+        response_status: 200,
+      }),
+    ).toEqual(['block'])
+    expect(recordEvents({ pii_blocked: true, response_status: 403 })).toEqual(['block'])
+    expect(
+      recordEvents({ hallucination_detected: true, selected_model: 'qwen', response_status: 200 }),
+    ).toEqual(['guard'])
+    expect(
+      recordEvents({ lifecycle_state: 'failed', selected_model: 'qwen', response_status: 502 }),
+    ).toEqual(['failure'])
+    expect(
+      recordEvents({
+        agent: { request_class: 'compaction' },
+        lifecycle_state: 'completed',
+        response_status: 200,
+        selected_model: 'qwen',
+      }),
+    ).toEqual(['compaction'])
   })
 })
 

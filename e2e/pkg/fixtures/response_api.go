@@ -64,6 +64,7 @@ type APIErrorDetail struct {
 type ResponseAPIClient struct {
 	baseURL    string
 	httpClient *http.Client
+	headers    map[string]string
 }
 
 // NewResponseAPIClient binds a Responses client to a port-forward session.
@@ -74,9 +75,17 @@ func NewResponseAPIClient(session *ServiceSession, timeout time.Duration) *Respo
 	}
 }
 
+// WithHeaders returns a client that sends these headers on every request, as
+// an authenticator in front of the Router sets them.
+func (c *ResponseAPIClient) WithHeaders(headers map[string]string) *ResponseAPIClient {
+	next := *c
+	next.headers = headers
+	return &next
+}
+
 // CreateRaw sends a POST /v1/responses request and returns the raw response.
 func (c *ResponseAPIClient) CreateRaw(ctx context.Context, request any) (*HTTPResponse, error) {
-	return doJSONRequest(ctx, c.httpClient, http.MethodPost, c.baseURL+"/v1/responses", request, nil)
+	return doJSONRequest(ctx, c.httpClient, http.MethodPost, c.baseURL+"/v1/responses", request, c.headers)
 }
 
 // Create sends a typed POST /v1/responses request.
@@ -97,7 +106,7 @@ func (c *ResponseAPIClient) Create(
 
 // GetRaw sends a GET /v1/responses/{id} request.
 func (c *ResponseAPIClient) GetRaw(ctx context.Context, responseID string) (*HTTPResponse, error) {
-	return doJSONRequest(ctx, c.httpClient, http.MethodGet, c.baseURL+"/v1/responses/"+responseID, nil, nil)
+	return doJSONRequest(ctx, c.httpClient, http.MethodGet, c.baseURL+"/v1/responses/"+responseID, nil, c.headers)
 }
 
 // Get retrieves a stored response.
@@ -118,7 +127,7 @@ func (c *ResponseAPIClient) Get(
 
 // DeleteRaw sends a DELETE /v1/responses/{id} request.
 func (c *ResponseAPIClient) DeleteRaw(ctx context.Context, responseID string) (*HTTPResponse, error) {
-	return doJSONRequest(ctx, c.httpClient, http.MethodDelete, c.baseURL+"/v1/responses/"+responseID, nil, nil)
+	return doJSONRequest(ctx, c.httpClient, http.MethodDelete, c.baseURL+"/v1/responses/"+responseID, nil, c.headers)
 }
 
 // Delete removes a stored response.
@@ -139,7 +148,7 @@ func (c *ResponseAPIClient) Delete(
 
 // InputItemsRaw sends a GET /v1/responses/{id}/input_items request.
 func (c *ResponseAPIClient) InputItemsRaw(ctx context.Context, responseID string) (*HTTPResponse, error) {
-	return doJSONRequest(ctx, c.httpClient, http.MethodGet, c.baseURL+"/v1/responses/"+responseID+"/input_items", nil, nil)
+	return doJSONRequest(ctx, c.httpClient, http.MethodGet, c.baseURL+"/v1/responses/"+responseID+"/input_items", nil, c.headers)
 }
 
 // InputItems lists stored input items for a response.

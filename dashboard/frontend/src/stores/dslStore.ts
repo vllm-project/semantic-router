@@ -13,6 +13,7 @@
 
 import { create } from 'zustand'
 import { dslCompiler } from '@/lib/dslCompiler'
+import { isLargeDslSource } from '@/lib/dslSourceLimits'
 import {
   updateModel,
   addModel as addModelMut,
@@ -40,6 +41,16 @@ import type { DSLStore } from './dslStoreTypes'
 import { deployBaseYaml, initialDSLState, type DeployStatusResponse } from './dslStoreSupport'
 import { renderCanonicalYaml } from './dslStoreYamlSupport'
 
+/** The active configuration's YAML, or null when it is no longer the revision with this hash. */
+async function activeYamlOfRevision(hash: string, signal: AbortSignal): Promise<string | null> {
+  const yaml = await dslCompiler.activeYaml(signal)
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(yaml))
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  )
+  return hex === hash ? yaml : null
+}
+
 // ---------- Debounce helper ----------
 
 let validateTimer: ReturnType<typeof setTimeout> | null = null
@@ -50,6 +61,7 @@ let compileRequestId = 0
 let analysisRequestId = 0
 let importRequestId = 0
 let initRequestId = 0
+let deployPreviewRequestId = 0
 let editorRequests = new AbortController()
 
 // ---------- Store ----------
@@ -97,8 +109,10 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       compileError: null,
     })
 
-    // Debounced auto-validation
+    // Debounced auto-validation. A large draft is checked on demand: sending
+    // it on every pause in typing would cost more than the check is worth.
     if (validateTimer) clearTimeout(validateTimer)
+    if (isLargeDslSource(source)) return
     validateTimer = setTimeout(() => {
       const state = get()
       if (state.compilerReady && state.dslSource) {
@@ -125,9 +139,24 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
 
     const requestId = ++compileRequestId
     const revision = sourceRevision
+    let unchangedActive =
+      base.activeConfigHash !== '' && base.baseConfigFromRouter && dslSource === base.savedSource
     set({ loading: true })
     try {
-      const result: CompileResult = await dslCompiler.compile(dslSource)
+      let result: CompileResult
+      if (unchangedActive) {
+        // The server's compile is of the active configuration now; use it only
+        // when that is still the revision this editor loaded.
+        const active = await dslCompiler.activeCompiled(editorRequests.signal)
+        if (active.source?.hash === base.activeConfigHash) {
+          result = active
+        } else {
+          unchangedActive = false
+          result = await dslCompiler.compile(dslSource)
+        }
+      } else {
+        result = await dslCompiler.compile(dslSource)
+      }
 
       if (requestId !== compileRequestId || revision !== sourceRevision) return
       const compiledYaml = result.yaml || ''
@@ -136,7 +165,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
         yamlOutput: compiledYaml,
         crdOutput: result.crd || '',
         diagnostics: result.diagnostics || [],
-        ast: result.ast || null,
+        ast: unchangedActive ? get().ast : result.ast || null,
         compileError: result.error || null,
         dirty: false,
         lastCompileAt: Date.now(),
@@ -144,7 +173,15 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       })
       if (compiledYaml) {
         const requestId = ++renderedYamlRequestId
-        void renderCanonicalYaml(compiledYaml, dslSource, base, editorRequests.signal)
+        // The unchanged active configuration is its own full YAML, while it is
+        // still the revision this editor loaded.
+        const rendered = unchangedActive
+          ? activeYamlOfRevision(base.activeConfigHash, editorRequests.signal).then(
+              (yaml) =>
+                yaml ?? renderCanonicalYaml(compiledYaml, dslSource, base, editorRequests.signal),
+            )
+          : renderCanonicalYaml(compiledYaml, dslSource, base, editorRequests.signal)
+        void rendered
           .then((renderedYamlOutput) => {
             if (requestId !== renderedYamlRequestId || get().yamlOutput !== compiledYaml) return
             set({ renderedYamlOutput })
@@ -180,6 +217,9 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       set({ diagnostics: [], compileError: null })
       return
     }
+    // A large draft is not parsed as it is typed, so checking it also brings
+    // the outline and the forms up to date.
+    if (isLargeDslSource(dslSource)) return get().parseAST()
 
     const revision = sourceRevision
     const requestId = ++analysisRequestId
@@ -283,6 +323,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
     if (validateTimer) clearTimeout(validateTimer)
     sourceRevision++
     importRequestId++
+    deployPreviewRequestId++
     set({ ...initialDSLState, compilerReady: get().compilerReady })
   },
 
@@ -294,6 +335,8 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       diagnostics: [],
       compileError: null,
       baseConfigYaml: '',
+      activeConfigHash: '',
+      activeUnknownFields: [],
       renderedYamlOutput: '',
     })
     // Trigger validation after load
@@ -323,6 +366,8 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       compileError: null,
       baseConfigYaml: yaml,
       baseConfigFromRouter: fromRouter,
+      activeConfigHash: '',
+      activeUnknownFields: [],
       renderedYamlOutput: yaml,
     })
     const state = get()
@@ -335,18 +380,31 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
     const { compilerReady } = get()
     if (!compilerReady) throw new Error('Compiler not ready')
 
+    // The server decompiles and parses the active configuration, so opening
+    // it sends nothing from the browser, however large it is.
     const revision = sourceRevision
-    const resp = await fetch('/api/router/config/yaml', { signal: editorRequests.signal })
-    if (!resp.ok) {
-      throw new Error(`Failed to fetch config: HTTP ${resp.status}`)
-    }
-    const yaml = await resp.text()
-    if (!yaml.trim()) {
-      throw new Error('Router config is empty')
-    }
-    if (revision !== sourceRevision)
+    const requestId = ++importRequestId
+    const view = await dslCompiler.active(editorRequests.signal)
+    if (requestId !== importRequestId || revision !== sourceRevision)
       throw new Error('The draft changed while loading. Load again to replace it.')
-    await get().importYaml(yaml, true)
+    if (view.error) throw new Error(view.error)
+    if (!view.dsl.trim()) throw new Error('Router config is empty')
+    set({
+      dslSource: view.dsl,
+      dirty: false,
+      savedSource: view.dsl,
+      diagnostics: view.diagnostics || [],
+      symbols: view.symbols || null,
+      ast: view.ast || null,
+      compileError: null,
+      baseConfigYaml: '',
+      baseConfigFromRouter: true,
+      activeConfigHash: view.source.hash,
+      activeUnknownFields: view.unknown_fields ?? [],
+      renderedYamlOutput: '',
+      yamlOutput: '',
+      crdOutput: '',
+    })
   },
 
   // --- Visual Builder mutations (Phase 2) ---
@@ -516,19 +574,21 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
 
   async requestDeploy() {
     const { yamlOutput, dslSource, compilerReady, dirty } = get()
-    const baseYaml = deployBaseYaml(get())
     if (!compilerReady || !dslSource.trim()) return
 
     const revision = sourceRevision
+    const previewId = ++deployPreviewRequestId
     // Re-compile if DSL was modified since last compile, or never compiled
     if (!yamlOutput || dirty) {
+      set({ showDeployConfirm: false })
       await get().compile()
     }
 
-    if (revision !== sourceRevision) return
+    if (previewId !== deployPreviewRequestId || revision !== sourceRevision) return
 
     // Check for compile errors
     const { diagnostics: diags, yamlOutput: yaml, compileError } = get()
+    const baseYaml = deployBaseYaml(get())
     const hasErrors = diags.some((d) => d.level === 'error')
     if (compileError || hasErrors || !yaml) {
       set({
@@ -551,7 +611,6 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       deployPreviewError: null,
     })
 
-    // Fetch preview asynchronously
     fetch('/api/router/config/deploy/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -565,6 +624,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
         return resp.json()
       })
       .then((data: { current: string; preview: string }) => {
+        if (previewId !== deployPreviewRequestId) return
         set({
           deployPreviewCurrent: data.current,
           deployPreviewMerged: data.preview,
@@ -572,6 +632,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
         })
       })
       .catch((err) => {
+        if (previewId !== deployPreviewRequestId) return
         set({
           deployPreviewLoading: false,
           deployPreviewError: err instanceof Error ? err.message : String(err),
@@ -580,9 +641,9 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
   },
 
   async executeDeploy() {
-    const { yamlOutput, dslSource } = get()
+    const { yamlOutput, dslSource, showDeployConfirm, deployPreviewLoading } = get()
+    if (!showDeployConfirm || deployPreviewLoading || !yamlOutput) return
     const baseYaml = deployBaseYaml(get())
-    if (!yamlOutput) return
 
     console.log(
       '[dslStore.executeDeploy] Sending deploy: YAML size=%d, DSL size=%d',
@@ -630,7 +691,11 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       }
 
       const warnings = configSaveWarnings(data)
-      if (data.status === 'persisted' || data.status === 'restart_required') {
+      if (
+        data.status === 'persisted' ||
+        data.status === 'restart_required' ||
+        data.status === 'unconfirmed'
+      ) {
         set({
           deploying: false,
           deployStep: 'done',
@@ -639,7 +704,12 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
             version: data.version,
             message:
               data.message || 'Configuration saved. Roll out Router and Envoy to activate it.',
-            outcome: data.status === 'persisted' ? 'persisted' : 'restart-required',
+            outcome:
+              data.status === 'persisted'
+                ? 'persisted'
+                : data.status === 'unconfirmed'
+                  ? 'reload-unknown'
+                  : 'restart-required',
             warnings,
           },
           savedSource: dslSource,
@@ -708,6 +778,9 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
   },
 
   dismissDeploy() {
+    // Cancelling the dialog also cancels its in-flight preview: a response
+    // that lands after this must not repopulate the deploy state.
+    deployPreviewRequestId++
     set({
       showDeployConfirm: false,
       deployResult: null,
@@ -743,7 +816,11 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
         return
       }
 
-      if (data.status === 'persisted' || data.status === 'restart_required') {
+      if (
+        data.status === 'persisted' ||
+        data.status === 'restart_required' ||
+        data.status === 'unconfirmed'
+      ) {
         set({
           deploying: false,
           deployStep: 'done',
@@ -817,8 +894,20 @@ if (typeof window !== 'undefined') {
 // Any source edit (including scoped visual mutations) invalidates in-flight
 // analysis. Comparing text alone would miss an A → B → A edit sequence.
 useDSLStore.subscribe((state, previous) => {
-  if (state.dslSource !== previous.dslSource || state.baseConfigYaml !== previous.baseConfigYaml) {
+  const sourceChanged = state.dslSource !== previous.dslSource
+  if (sourceChanged || state.baseConfigYaml !== previous.baseConfigYaml) {
     sourceRevision++
     renderedYamlRequestId++
+  }
+  // A completed import or compilation can replace the draft while the
+  // dialog is open. Require a fresh review if its POST body would change.
+  if (
+    previous.showDeployConfirm &&
+    state.showDeployConfirm &&
+    (sourceChanged ||
+      state.yamlOutput !== previous.yamlOutput ||
+      deployBaseYaml(state) !== deployBaseYaml(previous))
+  ) {
+    state.dismissDeploy()
   }
 })

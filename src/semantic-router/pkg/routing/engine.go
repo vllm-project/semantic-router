@@ -43,6 +43,10 @@ type Plan struct {
 	Call     *Call
 	Budget   Budget
 	Evidence Evidence
+	// EarlyHints are the routing facts a session reports once it has routed
+	// the request, for a gateway to send before the upstream call; empty when
+	// the client did not ask.
+	EarlyHints Header
 
 	session Session
 	finish  sync.Once
@@ -62,6 +66,16 @@ type Call struct {
 	// this call, lowest first: the decision's, then a request-graph step's.
 	// Each merges over the ones before it; none keeps the provider model's.
 	Reliability []*Reliability
+	// ResponseStartDeadline bounds the wait for a response to commit, across
+	// retries. A zero deadline leaves the call's existing timeouts in effect.
+	// The accepted response body keeps its own timeouts.
+	ResponseStartDeadline time.Time
+	// Started, when set, reports whether the first bytes of a streamed
+	// response carry the start of the answer. The call's first-byte timeout
+	// runs until they do, so a stream that opens with chunks that carry
+	// nothing yet, such as a role, and then stalls can still be retried or
+	// fall back. Without it the first byte counts.
+	Started func(head []byte) bool
 }
 
 // Budget bounds the work for one request.
@@ -94,6 +108,9 @@ type UpstreamResponse struct {
 	Header Header
 	// Body is the response body; nil when the response has none.
 	Body io.Reader
+	// Deadline is the upstream call's total deadline, for response phases
+	// that continue the call. Zero means there is no deadline to inherit.
+	Deadline time.Time
 }
 
 // Options configure an Engine.
@@ -197,6 +214,12 @@ func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 				plan.Call.Reliability = []*Reliability{override}
 			}
 		}
+		if startSession, ok := session.(ResponseStartSession); ok {
+			plan.Call.Started = startSession.ResponseStarted()
+		}
+		if hintsSession, ok := session.(EarlyHintsSession); ok {
+			plan.EarlyHints = hintsSession.EarlyHints()
+		}
 	}
 	return plan, nil
 }
@@ -233,6 +256,9 @@ func (e *engine) Respond(ctx context.Context, plan *Plan, resp *UpstreamResponse
 	}
 	session := plan.session
 	defer func() { plan.Evidence = session.Evidence() }()
+	if receiver, ok := session.(interface{ SetUpstreamDeadline(time.Time) }); ok {
+		receiver.SetUpstreamDeadline(resp.Deadline)
+	}
 
 	header := Header{{Name: ":status", Value: strconv.Itoa(resp.Status)}}
 	for _, field := range resp.Header {
@@ -261,7 +287,7 @@ func (e *engine) Respond(ctx context.Context, plan *Plan, resp *UpstreamResponse
 
 	body, err := readBounded(resp.Body, e.opts.MaxBufferedBodyBytes)
 	if err != nil {
-		return nil, err
+		return e.cutBody(ctx, session, err)
 	}
 	effect, err = session.ResponseBody(body, true)
 	if err != nil {
@@ -280,6 +306,25 @@ func (e *engine) Respond(ctx context.Context, plan *Plan, resp *UpstreamResponse
 		body = ApplyBodyMutation(body, effect.Body)
 	}
 	return clientResponse(header, body), nil
+}
+
+// cutBody answers for a buffered upstream body that failed to arrive whole:
+// with the session's answer when it gives one, else with err, which the
+// gateway ends the request on. A body over the buffer limit or a request its
+// client left keeps its error.
+func (e *engine) cutBody(ctx context.Context, session Session, err error) (*Response, error) {
+	cut, ok := session.(CutBodySession)
+	if !ok || ctx.Err() != nil || errors.Is(err, ErrBufferLimit) {
+		return nil, err
+	}
+	effect, cutErr := cut.ResponseBodyCut(err)
+	if cutErr != nil {
+		return nil, cutErr
+	}
+	if effect == nil || effect.Immediate == nil {
+		return nil, err
+	}
+	return RenderImmediate(effect.Immediate, e.opts.Limits), nil
 }
 
 func headerMutationOf(effect *Effect) *HeaderMutation {

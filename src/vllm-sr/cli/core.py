@@ -9,7 +9,7 @@ from cli.commands.runtime_management_credentials import (
     management_credential_env_names,
 )
 from cli.commands.runtime_paths import _runtime_config_filename, resolve_state_root_dir
-from cli.consts import HEALTH_CHECK_TIMEOUT, IMAGE_PULL_POLICY_NEVER
+from cli.consts import HEALTH_CHECK_TIMEOUT
 from cli.container_cli import (
     container_logs,
     container_logs_output,
@@ -21,6 +21,7 @@ from cli.container_cli import (
     container_stop_container,
 )
 from cli.container_images import get_runtime_images
+from cli.container_management_listener import reject_listener_on_management_port
 from cli.container_mounts import (
     ContainerMountsUnavailableError,
     inspect_container_mounts,
@@ -135,9 +136,16 @@ def ensure_runtime_images_for_pull_policy(
     dashboard_disabled=False,
     include_envoy=True,
 ):
+    """Resolve every runtime image this start needs, as the pull policy says.
+
+    This runs before the start stops a running stack, which is what keeps a
+    registry it cannot read from turning a working Router into an outage: the
+    command exits here, with the Router still up and its image already in the
+    local cache. The pull itself is remembered for the run, so the container
+    start that follows does not pull the same image twice.
+    """
+
     env_vars = env_vars or {}
-    if pull_policy != IMAGE_PULL_POLICY_NEVER:
-        return
     get_runtime_images(
         image=image,
         router_image=router_image,
@@ -254,9 +262,10 @@ def _start_vllm_sr_locked(
             f"Applying the change saved {pending.saved_by()} that needed a restart"
             + (f": {pending.detail}" if pending.detail else "")
         )
-    # This start serves whatever the Dashboard saved, so a pending activation
-    # is spent.
-    clear_pending_activation(runtime_config_file)
+    setup_mode = str(env_vars.get("VLLM_SR_SETUP_MODE", "")).lower() == "true"
+    if setup_mode:
+        # A bootstrap config must wait for a fresh Dashboard activation.
+        clear_pending_activation(runtime_config_file)
     management_port = _configured_management_port(user_config)
     stack_layout.host_port(management_port, name="management API host port")
     for listener in listeners:
@@ -264,15 +273,20 @@ def _start_vllm_sr_locked(
             listener["port"],
             name=f"listener {listener.get('name', 'unknown')} host port",
         )
+    # Refuse a port clash here, before the old containers are removed.
+    reject_listener_on_management_port(management_port, listeners, stack_layout)
     readiness_token_env = _readiness_token_env(
         user_config, env_vars, runtime_config_file, state_root_dir, stack_layout
     )
 
     log_startup_banner(source_config_file, listeners, stack_layout)
     log.info(f"Runtime topology: {runtime_topology}")
-    for container_name in stack_layout.runtime_container_names:
-        ensure_clean_runtime_container(container_name)
 
+    # Resolve and obtain the images this start needs before it stops the stack
+    # that is running. A registry it cannot read then leaves that stack serving,
+    # with its image still in the local cache, instead of removing the Router
+    # first and exiting with nothing to start. The requested pull policy still
+    # decides whether an image already present locally is used as is.
     dashboard_disabled = env_vars.get("DISABLE_DASHBOARD") == "true"
     shared_network_name, state_root_dir = _prepare_runtime_network(
         source_config_file,
@@ -287,6 +301,9 @@ def _start_vllm_sr_locked(
         include_envoy=runs_envoy(gateway),
     )
 
+    for container_name in stack_layout.runtime_container_names:
+        ensure_clean_runtime_container(container_name)
+
     started_backends, runtime_network_name = _start_support_services(
         user_config,
         shared_network_name,
@@ -298,7 +315,6 @@ def _start_vllm_sr_locked(
         routing=_routing_enabled(user_config) or not dashboard_disabled,
     )
 
-    setup_mode = str(env_vars.get("VLLM_SR_SETUP_MODE", "")).lower() == "true"
     # The Dashboard reads the heartbeat to tell a Router this command is
     # starting from a stopped one; it has no container runtime to ask.
     with serve_heartbeat(runtime_config_file) as heartbeat:
@@ -377,6 +393,8 @@ def _start_vllm_sr_locked(
             startup_timeout=startup_timeout,
             envoy=runs_envoy(gateway),
         )
+        if not setup_mode:
+            clear_pending_activation(runtime_config_file)
     log_runtime_summary(
         listeners,
         stack_layout,
@@ -819,15 +837,14 @@ def show_status(service: str = "all"):
     echo(f"Detailed logs: vllm-sr logs <{'|'.join(services)}>")
 
 
-def _activation_state(stack_layout: RuntimeStackLayout) -> str | None:
-    """What a saved config waits for before the stack serves it, if anything."""
+def _mounted_state_dir(container_name: str) -> str | None:
+    """The host directory *container_name* mounts as the stack's state dir."""
 
-    setup_waiting = container_status(stack_layout.router_container_name) == "created"
     try:
-        mounts = inspect_container_mounts(stack_layout.dashboard_container_name)
+        mounts = inspect_container_mounts(container_name)
     except ContainerMountsUnavailableError:
         return None
-    state_dir = next(
+    return next(
         (
             mount.get("Source")
             for mount in mounts
@@ -835,6 +852,15 @@ def _activation_state(stack_layout: RuntimeStackLayout) -> str | None:
         ),
         None,
     )
+
+
+def _activation_state(stack_layout: RuntimeStackLayout) -> str | None:
+    """What a saved config waits for before the stack serves it, if anything."""
+
+    setup_waiting = container_status(stack_layout.router_container_name) == "created"
+    state_dir = _mounted_state_dir(stack_layout.dashboard_container_name)
+    has_dashboard = state_dir is not None
+    state_dir = state_dir or _mounted_state_dir(stack_layout.router_container_name)
     if not state_dir:
         return None
     runtime_config = Path(state_dir) / _runtime_config_filename(stack_layout.stack_name)
@@ -845,7 +871,7 @@ def _activation_state(stack_layout: RuntimeStackLayout) -> str | None:
             "`vllm-sr serve` to apply it"
             + (f" ({pending.detail})." if pending.detail else ".")
         )
-    if not setup_waiting:
+    if not setup_waiting or not has_dashboard:
         return None
     if pending is not None:
         return "Setup is complete; run `vllm-sr serve` to start the Router."

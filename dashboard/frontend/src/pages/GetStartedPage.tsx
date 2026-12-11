@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -29,6 +29,7 @@ import {
   IconTile,
   InlineCode,
   Input,
+  Pager,
   PageContainer,
   PageHeader,
   ProviderLogo,
@@ -41,6 +42,7 @@ import {
   TabsTrigger,
   cn,
 } from '../ui'
+import { getPageWindow, paginateRows } from '../components/dataTableSupport'
 import {
   playgroundErrorPresentation,
   type PlaygroundErrorPresentation,
@@ -59,9 +61,11 @@ import {
 } from '../generated/vsrHeaders'
 import { useDashboardObservation } from '../utils/useDashboardObservation'
 import { decisionModelHealth } from './dashboardRouterIntelligenceSupport'
+import { configuredDecisionTransport } from './decisionModelSupport'
+import { useDecisionObservations } from './useDecisionObservations'
 import type { ModelRuntimeInventory } from './decisionModelManagement'
 import { formatLatency, timeAgo } from './insightsDisplayFormat'
-import { HarnessLogo } from './InsightsHarness'
+import { HarnessLogo } from './InsightsHarness.tsx'
 import { formatInsightsDecisionName, getInsightsRecordPath } from './insightsPageSupport'
 import type { InsightsRecord } from './insightsPageTypes'
 import { buildModelProviders, modelProviderId, type ConfigDocument } from './insightsConfigFacts'
@@ -85,6 +89,10 @@ import {
   useGetStartedData,
   type TestRequestResult,
 } from './useGetStartedData'
+import { runTestQueryPreview } from './topology/hooks/useTestQuery'
+import type { TestQueryResult } from './topology/types'
+import { useAuth } from '../contexts/AuthContext'
+import { canPreviewRouting, canRunInference } from '../utils/accessControl'
 
 const GUIDE_URL = 'https://vllm-sr.ai/docs/installation/agent-harness'
 const AGENT_GUIDES: Partial<Record<AgentHarnessId, string>> = {
@@ -94,6 +102,8 @@ const AGENT_GUIDES: Partial<Record<AgentHarnessId, string>> = {
 }
 const BASE_URL_KEY = 'vsr-get-started-base-url'
 const EASE = [0.16, 1, 0.3, 1] as const
+/** Public models the first step shows at once; a large config pages and searches the rest. */
+const MODEL_CHOICES_PER_PAGE = 9
 
 function readStoredBaseUrl(): string {
   try {
@@ -465,6 +475,28 @@ function resultCells(result: TestRequestResult, providers: Record<string, string
   ]
 }
 
+function previewCells(result: TestQueryResult, providers: Record<string, string>): RouteCell[] {
+  const signals = result.matchedSignals.map((signal) => signal.name)
+  const model = result.selectedModel ?? result.matchedModels[0]
+  return [
+    {
+      label: 'Signals matched',
+      value: signals.length ? signals.slice(0, 3).join(' · ') : 'None matched',
+    },
+    {
+      label: 'Decision',
+      value: result.matchedDecision
+        ? formatInsightsDecisionName(result.matchedDecision)
+        : 'None matched',
+    },
+    {
+      label: 'Model',
+      value: model ? <ModelValue name={model} providers={providers} /> : 'Not selected',
+    },
+    { label: 'Routing time', value: formatLatency(result.routingLatency ?? 0) },
+  ]
+}
+
 function recordCells(record: InsightsRecord, providers: Record<string, string>): RouteCell[] {
   return [
     { label: 'Public model', value: record.original_model || '—' },
@@ -495,13 +527,28 @@ function WatchStep({
   replay: ReturnType<typeof useGetStartedData>['replay']
   providers: Record<string, string>
 }) {
+  const { user } = useAuth()
+  // An account that may not make a model answer previews the route instead.
+  const previewOnly = !canRunInference(user) && canPreviewRouting(user)
   const [phase, setPhase] = useState<'idle' | 'sending' | 'done' | 'failed'>('idle')
   const [result, setResult] = useState<TestRequestResult | null>(null)
+  const [preview, setPreview] = useState<TestQueryResult | null>(null)
   const [error, setError] = useState<PlaygroundErrorPresentation | null>(null)
 
   const send = async () => {
     setPhase('sending')
     setError(null)
+    if (previewOnly) {
+      const routed = await runTestQueryPreview('Hello!', model)
+      if (routed.isAccurate) {
+        setPreview(routed)
+        setPhase('done')
+      } else {
+        setError({ message: routed.warning ?? 'The route preview is unavailable.' })
+        setPhase('failed')
+      }
+      return
+    }
     try {
       setResult(await sendGatewayTestRequest(model))
       setPhase('done')
@@ -512,32 +559,42 @@ function WatchStep({
   }
 
   const replayId = result?.headers[X_VSR_REPLAY_ID]
-  const traceId = result ? replayId : latest?.id
-  const cells = result
-    ? resultCells(result, providers)
-    : latest
-      ? recordCells(latest, providers)
-      : null
+  const traceId = preview ? undefined : result ? replayId : latest?.id
+  const cells = preview
+    ? previewCells(preview, providers)
+    : result
+      ? resultCells(result, providers)
+      : latest
+        ? recordCells(latest, providers)
+        : null
   const headline =
     phase === 'sending'
-      ? 'Routing your test request…'
-      : result
-        ? `Routed in ${formatLatency(result.latencyMs)}`
-        : latest
-          ? `Last request ${timeAgo(latest.timestamp)}`
-          : replay.state === 'unavailable'
-            ? replay.reason === 'replay_off'
-              ? 'Router Replay is not recording requests'
-              : replay.reason === 'forbidden'
-                ? 'Your role cannot read recorded requests'
-                : 'The router is not reachable'
-            : 'Listening for your first request…'
-  const tone = result || latest ? 'success' : replay.state === 'unavailable' ? 'warning' : 'info'
+      ? previewOnly
+        ? 'Previewing the route…'
+        : 'Routing your test request…'
+      : preview
+        ? `Previewed in ${formatLatency(preview.routingLatency ?? 0)}; no model was called`
+        : result
+          ? `Routed in ${formatLatency(result.latencyMs)}`
+          : latest
+            ? `Last request ${timeAgo(latest.timestamp)}`
+            : replay.state === 'unavailable'
+              ? replay.reason === 'replay_off'
+                ? 'Router Replay is not recording requests'
+                : replay.reason === 'forbidden'
+                  ? 'Your role cannot read recorded requests'
+                  : 'The router is not reachable'
+              : 'Listening for your first request…'
+  const tone =
+    preview || result || latest ? 'success' : replay.state === 'unavailable' ? 'warning' : 'info'
 
   return (
     <Card className="overflow-hidden" data-testid="get-started-watch">
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
-        <StatusDot tone={tone} pulse={!result && !latest && replay.state !== 'unavailable'} />
+        <StatusDot
+          tone={tone}
+          pulse={!preview && !result && !latest && replay.state !== 'unavailable'}
+        />
         <span className="text-[13px] font-medium" aria-live="polite">
           {headline}
         </span>
@@ -546,15 +603,24 @@ function WatchStep({
           className="ml-auto"
           onClick={() => void send()}
           loading={phase === 'sending'}
-          variant={result ? 'outline' : 'default'}
+          variant={result || preview ? 'outline' : 'default'}
         >
           {phase === 'sending' ? null : <Play />}
-          {result ? 'Send another' : 'Send test request'}
+          {previewOnly
+            ? preview
+              ? 'Preview again'
+              : 'Preview the route'
+            : result
+              ? 'Send another'
+              : 'Send test request'}
         </Button>
       </div>
       {error ? (
         <div className="border-b border-border px-4 py-3">
-          <Alert tone="danger" title="The test request failed">
+          <Alert
+            tone="danger"
+            title={previewOnly ? 'The route preview failed' : 'The test request failed'}
+          >
             <span className="block">{error.message}</span>
             {error.technicalDetails ? (
               <span className="mt-1 block whitespace-pre-wrap font-mono text-[11.5px] text-subtle-foreground">
@@ -567,7 +633,7 @@ function WatchStep({
       <AnimatePresence mode="wait" initial={false}>
         {cells ? (
           <motion.div
-            key={result ? 'result' : `record-${latest?.id}`}
+            key={preview ? 'preview' : result ? 'result' : `record-${latest?.id}`}
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
@@ -646,6 +712,9 @@ function listenerApis(listeners: unknown, name?: string): string {
 
 export default function GetStartedPage() {
   const data = useGetStartedData()
+  const decisionObservations = useDecisionObservations(
+    configuredDecisionTransport(data.config).provider === 'systemone',
+  )
   const inventory = useDashboardObservation<ModelRuntimeInventory>(
     '/api/router/api/v1/inventory/model-runtime',
   )
@@ -678,6 +747,25 @@ export default function GetStartedPage() {
     chatModels.find((model) => model.name === requested) ??
     chatModels.find((model) => model.isDefault) ??
     chatModels[0]
+  const [modelQuery, setModelQuery] = useState('')
+  const [modelPage, setModelPage] = useState(1)
+  const matchingModels = useMemo(() => {
+    const query = modelQuery.trim().toLowerCase()
+    if (!query) return chatModels
+    return chatModels.filter((model) =>
+      [model.name, model.recipe, model.description ?? ''].some((text) =>
+        text.toLowerCase().includes(query),
+      ),
+    )
+  }, [chatModels, modelQuery])
+  const modelWindow = getPageWindow(matchingModels.length, modelPage, MODEL_CHOICES_PER_PAGE)
+  const visibleModels = paginateRows(matchingModels, modelWindow)
+  // Open the page that holds the selected model, as a link to one selects it,
+  // counted among the models the search shows.
+  const selectedIndex = selected ? matchingModels.indexOf(selected) : -1
+  useEffect(() => {
+    if (selectedIndex >= 0) setModelPage(Math.floor(selectedIndex / MODEL_CHOICES_PER_PAGE) + 1)
+  }, [selectedIndex])
   const modelName = selected?.name ?? DEFAULT_PUBLIC_MODEL
   const agentParam = params.get('agent')
   const agent: AgentHarnessId =
@@ -707,7 +795,12 @@ export default function GetStartedPage() {
     config: data.config,
     replay: data.replay,
     decisionModel: data.config
-      ? decisionModelHealth(data.config, inventory.data, data.status?.models)
+      ? decisionModelHealth(
+          data.config,
+          inventory.data,
+          data.status?.models,
+          decisionObservations.data,
+        )
       : null,
   }).map((step) => (step.id === 'first-request' ? { ...step, to: '/observe/requests' } : step))
   const firstRequestSeen = data.replay.state === 'ready' && data.replay.count > 0
@@ -773,15 +866,48 @@ export default function GetStartedPage() {
                 ))}
               </div>
             ) : chatModels.length ? (
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 2xl:grid-cols-3">
-                {chatModels.map((model) => (
-                  <ModelChoice
-                    key={model.name}
-                    model={model}
-                    active={model.name === modelName}
-                    onSelect={() => updateParam('model', model.isDefault ? null : model.name)}
+              <div className="flex flex-col gap-3">
+                {chatModels.length > MODEL_CHOICES_PER_PAGE ? (
+                  <Input
+                    type="search"
+                    value={modelQuery}
+                    onChange={(event) => {
+                      setModelQuery(event.target.value)
+                      setModelPage(1)
+                    }}
+                    placeholder={`Search ${chatModels.length.toLocaleString()} public models`}
+                    aria-label="Search public models"
+                    className="max-w-sm"
                   />
-                ))}
+                ) : null}
+                {visibleModels.length ? (
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 2xl:grid-cols-3">
+                    {visibleModels.map((model) => (
+                      <ModelChoice
+                        key={model.name}
+                        model={model}
+                        active={model.name === modelName}
+                        onSelect={() => updateParam('model', model.isDefault ? null : model.name)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[13px] text-muted-foreground">
+                    No public model matches “{modelQuery.trim()}”.
+                  </p>
+                )}
+                {matchingModels.length > MODEL_CHOICES_PER_PAGE ? (
+                  <Pager
+                    itemLabel="models"
+                    page={modelWindow.page}
+                    totalPages={modelWindow.totalPages}
+                    total={matchingModels.length}
+                    start={modelWindow.start}
+                    end={modelWindow.end}
+                    onPageChange={setModelPage}
+                    className="mt-0"
+                  />
+                ) : null}
               </div>
             ) : (
               <p className="rounded-lg border border-dashed border-border-strong px-4 py-3 text-[13px] text-muted-foreground">
@@ -795,9 +921,12 @@ export default function GetStartedPage() {
             {systemOneModels.length ? (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 <BrainCircuit className="size-3.5 text-chart-3" />
-                {systemOneModels.map((model) => (
+                {systemOneModels.slice(0, 8).map((model) => (
                   <InlineCode key={model.name}>{model.name}</InlineCode>
                 ))}
+                {systemOneModels.length > 8 ? (
+                  <span>+{systemOneModels.length - 8} more</span>
+                ) : null}
                 <span>
                   answer{systemOneModels.length === 1 ? 's' : ''} the System One decision API, not
                   chat.

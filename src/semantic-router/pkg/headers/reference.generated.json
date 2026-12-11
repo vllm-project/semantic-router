@@ -41,6 +41,17 @@
       "doc": "Version of the configuration snapshot that served the request."
     },
     {
+      "name": "x-vsr-config-tag",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "config",
+      "version": "v0.5",
+      "doc": "Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none."
+    },
+    {
       "name": "x-vsr-config-hash",
       "direction": [
         "response"
@@ -60,7 +71,7 @@
       "sensitivity": "none",
       "owner": "response_contract",
       "version": "v0.5",
-      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`."
+      "doc": "Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count."
     },
     {
       "name": "x-vsr-selected-recipe",
@@ -96,6 +107,39 @@
       "doc": "Model alias the Router selected."
     },
     {
+      "name": "x-vsr-selected-reasoning-effort",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "Reasoning effort the request was sent to the selected model with, such as `high`: the decision's after `reasoning_effort_policy` and the model's accepted levels, or the client's where it passes through; omitted when the request carries none, as with reasoning off."
+    },
+    {
+      "name": "x-vsr-ladder-move",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "router_learning",
+      "version": "v0.5",
+      "doc": "What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn held on its instruction's step) or `fresh` (a fresh choice of the decision that matched)."
+    },
+    {
+      "name": "x-vsr-reasoning-tokens",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "cost",
+      "version": "v0.5",
+      "doc": "How many of the output tokens went to reasoning, as the provider's usage reported them (`completion_tokens_details.reasoning_tokens`, `output_tokens_details.reasoning_tokens` or `thinking_tokens`); buffered responses only, omitted when the usage reports none."
+    },
+    {
       "name": "x-vsr-replay-id",
       "direction": [
         "response"
@@ -115,7 +159,7 @@
       "sensitivity": "none",
       "owner": "cost",
       "version": "v0.4",
-      "doc": "Usage priced with the served model's configured pricing; buffered responses only."
+      "doc": "The provider's own charge for the call when its usage reports one (`total_cost`), else the usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price."
     },
     {
       "name": "x-vsr-cost-currency",
@@ -126,7 +170,18 @@
       "sensitivity": "none",
       "owner": "cost",
       "version": "v0.4",
-      "doc": "Currency of `x-vsr-cost`, from `pricing.currency`."
+      "doc": "Currency of `x-vsr-cost`, from `pricing.currency` (USD when unset); a billed cost is read in that currency."
+    },
+    {
+      "name": "x-vsr-cost-source",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "cost",
+      "version": "v0.5",
+      "doc": "Where `x-vsr-cost` came from: `billed`, the provider's charge its usage reported, or `priced`, the usage at the model's pricing. Not sent on a Looper answer, whose calls may differ."
     },
     {
       "name": "x-vsr-budget-remaining",
@@ -137,7 +192,7 @@
       "sensitivity": "none",
       "owner": "cost",
       "version": "v0.5",
-      "doc": "What the tightest spend budget of the request has left, in `global.services.budgets.currency`: after the call's actual cost on a buffered response, after its reservation on a stream and on a `budget_exceeded` refusal."
+      "doc": "What the tightest spend budget of the request has left, in `global.services.budgets.currency`, on every reply to a request a budget covers: after the call's actual cost on a buffered response and a Looper answer, after a failed call's reservation ends, and after its reservation on a stream and on a `budget_exceeded` refusal."
     },
     {
       "name": "x-vsr-budget-scope",
@@ -149,6 +204,39 @@
       "owner": "cost",
       "version": "v0.5",
       "doc": "The spend budget `x-vsr-budget-remaining` reports: `run`, or `user/<rule name>`."
+    },
+    {
+      "name": "x-should-retry",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "cost",
+      "version": "v0.5",
+      "doc": "On a spend budget refusal, whether a retry may succeed: `false` on `budget_unpriced` and on a `budget_exceeded` no retry before the budget's window starts again can clear, `true` on one only calls in flight cause. OpenAI and Anthropic SDKs, Claude Code and Pi follow it."
+    },
+    {
+      "name": "x-codex-promo-message",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "cost",
+      "version": "v0.5",
+      "doc": "The message of an out-of-budget refusal on the Responses API, which Codex shows with the usage limit error it ends the turn on."
+    },
+    {
+      "name": "anthropic-ratelimit-unified-overage-disabled-reason",
+      "direction": [
+        "response"
+      ],
+      "surface": "public",
+      "sensitivity": "none",
+      "owner": "cost",
+      "version": "v0.5",
+      "doc": "`budget_exceeded` on an out-of-budget refusal on the Messages API, as Anthropic marks a spend limit refusal: Claude Code on a Claude login or a gateway login then shows the message as it is, rather than as a temporary limit that is not the user's."
     },
     {
       "name": "x-ratelimit-limit",
@@ -309,7 +397,7 @@
       "sensitivity": "none",
       "owner": "routing",
       "version": "v0.5",
-      "doc": "Class Claude Code gives every request when `CLAUDE_CODE_GATEWAY_HINT_HEADERS` is set: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`; `agent` signal rules match it as a request class, Router Replay reads an `auxiliary` call asking for a JSON object of one `title` field as the session's title request and names its run with the answer, and providers receive it."
+      "doc": "Class Claude Code gives every request when `CLAUDE_CODE_GATEWAY_HINT_HEADERS` is set: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`; `agent` signal rules match it as a request class, protection holds a request of any class but `main`, `subagent` and `workflow` under a key of its class beside its agent's, Router Replay reads an `auxiliary` call asking for a JSON object of one `title` field as the session's title request and names its run with the answer, and providers receive it."
     },
     {
       "name": "session-id",
@@ -333,7 +421,7 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`; providers receive it."
+      "doc": "Thread id Codex sends on every call, which protection and Router Replay read as the agent when `identity.headers.agent` is unset, except on a root thread, where it equals `session-id`, and protection reads as the conversation under `scope: conversation` when the request carries no conversation header; providers receive it."
     },
     {
       "name": "x-openai-subagent",
@@ -429,6 +517,17 @@
       "doc": "`true` asks for `x-vsr-trace` on the response; honored only for a caller `global.router.headers.debug` allows."
     },
     {
+      "name": "x-vsr-early-hints",
+      "direction": [
+        "request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing."
+    },
+    {
       "name": "x-vsr-cache-control",
       "direction": [
         "request"
@@ -438,6 +537,17 @@
       "owner": "response_cache",
       "version": "v0.4",
       "doc": "Response-cache directives for the request, when the plugin's `request_controls` allow them."
+    },
+    {
+      "name": "x-vsr-probe",
+      "direction": [
+        "request"
+      ],
+      "surface": "control",
+      "sensitivity": "none",
+      "owner": "router_replay",
+      "version": "v0.5",
+      "doc": "Any value marks a check request, such as those `vllm-sr connect --check` sends: Router Replay records it with `request_kind: probe` and leaves a session of only such requests out of the runs list."
     },
     {
       "name": "x-vsr-compression-control",
@@ -459,7 +569,7 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "Any non-empty value asks router-learning protection for a fresh decision on the request's protection key; `global.router.learning.protection.release.header` can rename it."
+      "doc": "`true` or `1` (case-insensitive) asks router-learning protection for a fresh decision on the request's protection key; other values are ignored, and the Router removes the header whatever its value. `global.router.learning.protection.release.header` can rename it."
     },
     {
       "name": "x-vsr-bench-expected-config-hash",
@@ -494,6 +604,17 @@
       "owner": "routing",
       "version": "v0.5",
       "doc": "Route key: the model whose route the gateway sends the provider request on; the Router drops a client's value and sets its own."
+    },
+    {
+      "name": "x-vsr-listener",
+      "direction": [
+        "request"
+      ],
+      "surface": "internal",
+      "sensitivity": "none",
+      "owner": "routing",
+      "version": "v0.5",
+      "doc": "Listener an Envoy gateway received the request on; the generated Envoy listener sets it ahead of ext_proc, replacing a client's value, and the Router applies that listener's `apis`. The standalone gateway ignores it."
     },
     {
       "name": "x-vsr-upstream-host",
@@ -1006,18 +1127,24 @@
     "x-vsr-schema-version",
     "x-vsr-response-path",
     "x-vsr-config-version",
+    "x-vsr-config-tag",
     "x-vsr-config-hash",
     "x-vsr-warnings",
     "x-vsr-selected-recipe",
     "x-vsr-selected-decision",
     "x-vsr-selected-model",
+    "x-vsr-selected-reasoning-effort",
+    "x-vsr-ladder-move",
+    "x-vsr-reasoning-tokens",
     "x-vsr-replay-id",
     "x-vsr-cost",
     "x-vsr-cost-currency",
+    "x-vsr-cost-source",
     "x-vsr-budget-remaining",
     "x-vsr-budget-scope",
     "x-vsr-trace",
     "x-vsr-route-model",
+    "x-vsr-listener",
     "x-vsr-upstream-host",
     "x-vsr-kv-source-pod",
     "x-vsr-kv-cache-id",
@@ -1062,6 +1189,11 @@
       "key": "fallback_attempts",
       "owner": "fallback",
       "doc": "Attempts cross-model fallback made, the primary included, when a fallback candidate served the response."
+    },
+    {
+      "key": "fallback_from",
+      "owner": "fallback",
+      "doc": "The models that failed before the fallback candidate that served the response, in order, each with its HTTP `status`."
     },
     {
       "key": "on_unknown",
@@ -1116,7 +1248,7 @@
     {
       "key": "reasoning",
       "owner": "classification",
-      "doc": "Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off."
+      "doc": "Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. With reasoning on, `effort` is the effort the request was sent with and `source` where it came from: `route` for the decision's, `client` for the client's own (see `reasoning_effort_policy`)."
     },
     {
       "key": "modality",
@@ -1136,7 +1268,7 @@
     {
       "key": "retention",
       "owner": "retention",
-      "doc": "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model` and `prefer_prefix` it sets."
+      "doc": "The matched decision's retention directive: the `drop`, `ttl_turns`, `keep_current_model`, `prefer_prefix` and `move` it sets."
     },
     {
       "key": "prompt_cache",
@@ -1202,8 +1334,12 @@
       "doc": "A `response_guard` rule over any other signal flagged the answer."
     },
     {
+      "code": "fallback",
+      "doc": "A model failed before the fallback candidate that answered, with its `model` and HTTP `status`."
+    },
+    {
       "code": "protocol",
-      "doc": "Protocol translation changed or dropped part of the request, with its `action`, `reason` and `field`."
+      "doc": "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."
     },
     {
       "code": "truncated",
