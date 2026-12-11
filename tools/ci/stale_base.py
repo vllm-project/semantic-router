@@ -20,8 +20,9 @@ Go file the PR changes are read from its copy at the PR head, through the API,
 and join that graph; files Go ignores add none. An import of a Router package
 main no longer has, as when main deleted or moved it after the Gate's base,
 joins at that package's directory, so main's change there still overlaps.
-When the graph is needed but cannot be loaded, an overlap found anyway is
-still STALE and no overlap is PENDING, never FRESH.
+When the graph is needed but cannot be loaded, or the PR head's Go files
+cannot all be read in time, an overlap found anyway is still STALE and no
+overlap is PENDING, never FRESH.
 
 When the API lists fewer files than a commit or the PR changed, the comparison
 is incomplete, so that commit counts as an overlap instead of being skipped.
@@ -65,6 +66,8 @@ NO_GATE = "no passing PR Gate on the head commit"
 NO_PLAN = "the passing Gate's plan is not available"
 NO_BASE = "the Gate's base is not an ancestor of the target branch"
 NO_GRAPH = "the Go package graph could not be loaded"
+NO_HEAD_READ = "a changed Router Go file could not be read at the PR head"
+NO_HEAD_TIME = "the changed Router Go files at the PR head were not all read in time"
 RETRY_AFTER_GATE = (
     "Run Stale Base again once a passing PR Gate exists for the head commit."
 )
@@ -73,6 +76,16 @@ PENDING_STEPS = {
         "Run Stale Base again; if it stays PENDING, its run log names the error "
         "from loading the Go package graph."
     ),
+    NO_HEAD_READ: (
+        "Run Stale Base again; if it stays PENDING, its run log names the error "
+        "from reading the file."
+    ),
+    # A rerun meets the same limit. A Gate on current main has no base for
+    # main to move past, so nothing needs reading.
+    NO_HEAD_TIME: (
+        "Update the branch so PR Gate reruns on current main, or post Local "
+        "evidence for the PR merged onto current main."
+    ),
 }
 # A change to either file changes how every package of its module builds.
 GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
@@ -80,14 +93,25 @@ GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # go list may download the module's dependencies on a cold cache: a few seconds
 # warm, about 7 minutes cold on a slow link. Both workflows stop after 10
-# minutes; this leaves about 2 for the API reads, the PR head's Router Go files
-# among them once the graph has loaded, and the status. collect logs each load
-# and read time so this bound can be set from real runs.
+# minutes. The graph load and the PR head reads after it are bounded to leave
+# about 90s for the job's setup, the other API reads and the status, so a slow
+# run still posts a result. collect logs each load and read time so these
+# bounds can be set from real runs.
 GRAPH_TIMEOUT_SECONDS = 480
 GRAPH_ERRORS = (OSError, ValueError, KeyError, subprocess.SubprocessError)
-# Reads of the PR head's Go files in flight at once: quick for a large PR and
-# far below GitHub's limits on concurrent requests.
+# Reading the PR head's changed Router Go files stops after this long: a few
+# hundred files at GitHub's usual latency. Past it the result is PENDING.
+HEAD_READ_SECONDS = 30
+# Reads in flight at once: quick for a large PR and far below GitHub's limits
+# on concurrent requests.
 HEAD_READ_WORKERS = 4
+# What a failed read raises: gh missing, failing or timing out, or a reply
+# that is not the blob expected.
+HEAD_READ_ERRORS = (OSError, ValueError, KeyError, subprocess.SubprocessError)
+
+
+class HeadReadTimeout(Exception):
+    """The PR head's Go files were not all read within HEAD_READ_SECONDS."""
 
 
 @dataclass(frozen=True)
@@ -526,7 +550,7 @@ def evaluate(
     pr_files_truncated: bool = False,
     *,
     graph: GoGraph | None = None,
-    graph_unavailable: bool = False,
+    pending_reason: str = "",
     pr_imports: Mapping[str, Iterable[str]] | None = None,
 ) -> Verdict:
     """Compare the PR's units with every main commit made after the Gate's base.
@@ -537,8 +561,10 @@ def evaluate(
     Go files at its head (pr_imports, file -> import paths) join main's graph
     first.
 
-    Without an overlap the result is not FRESH when graph_unavailable says
-    the graph was needed but could not be loaded; that gives PENDING.
+    pending_reason says why no overlap cannot mean FRESH: the graph was
+    needed but could not be loaded, or the PR head's imports could not all be
+    read. Without an overlap that gives PENDING with the reason. Main's graph
+    alone can only miss an overlap, so one found anyway is still STALE.
     """
     if not base_sha:
         return Verdict(PENDING, reason=NO_GATE)
@@ -556,8 +582,8 @@ def evaluate(
             overlaps.append(Overlap(commit.sha, commit.subject, hit))
     if overlaps:
         return Verdict(STALE, tuple(overlaps), base_sha)
-    if graph_unavailable:
-        return Verdict(PENDING, base_sha=base_sha, reason=NO_GRAPH)
+    if pending_reason:
+        return Verdict(PENDING, base_sha=base_sha, reason=pending_reason)
     return Verdict(FRESH, base_sha=base_sha)
 
 
@@ -591,12 +617,12 @@ def summary_markdown(pr_number: int, head: str, verdict: Verdict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def gh_json(endpoint: str, *args: str):
+def gh_json(endpoint: str, *args: str, timeout: float = GH_TIMEOUT_SECONDS):
     result = subprocess.run(
         ["gh", "api", endpoint, *args],
         capture_output=True,
         text=True,
-        timeout=GH_TIMEOUT_SECONDS,
+        timeout=timeout,
         check=True,
     )
     return json.loads(result.stdout or "null")
@@ -743,15 +769,18 @@ def fetch_pr_files(repo: str, pr_number: int, changed: int) -> PullFiles:
     )
 
 
-def read_blob(repo: str, sha: str) -> str:
+def read_blob(repo: str, sha: str, timeout: float = GH_TIMEOUT_SECONDS) -> str:
     """Return the text of a blob. Go source is UTF-8.
 
     The blobs API serves files up to 100 MB, and a PR head's blobs from a
-    fork too. Raises ValueError for a sha that is not a full blob sha.
+    fork too. Raises ValueError for a sha that is not a full blob sha or a
+    reply without content, and what gh_json raises for a failed call.
     """
     if not SHA.fullmatch(sha):
         raise ValueError(f"not a blob sha: {sha!r}")
-    blob = gh_json(f"repos/{repo}/git/blobs/{sha}")
+    blob = gh_json(f"repos/{repo}/git/blobs/{sha}", timeout=timeout)
+    if not isinstance(blob, dict) or not isinstance(blob.get("content"), str):
+        raise ValueError(f"blob {sha} came back without content")
     return base64.b64decode(blob["content"]).decode(errors="replace")
 
 
@@ -759,13 +788,74 @@ def read_head_imports(
     repo: str, go_files: Mapping[str, str]
 ) -> dict[str, frozenset[str]]:
     """Read the imports of each changed Router Go file from its copy at the
-    PR head. go_files maps the file to its blob sha (see router_go_files)."""
+    PR head. go_files maps the file to its blob sha (see router_go_files).
+
+    Every read ends within HEAD_READ_SECONDS of the first: each gets no more
+    time than is left. A read the limit cuts off, or one it leaves no time
+    to start, raises HeadReadTimeout. Any other failed read raises one of
+    HEAD_READ_ERRORS, and the reads not yet started are dropped.
+    """
+    deadline = time.monotonic() + HEAD_READ_SECONDS
+
+    def read(path: str) -> str:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise HeadReadTimeout
+        try:
+            return read_blob(repo, go_files[path], min(left, GH_TIMEOUT_SECONDS))
+        except subprocess.TimeoutExpired as error:
+            if left <= GH_TIMEOUT_SECONDS:  # cut off by the limit, not its own
+                raise HeadReadTimeout from error
+            raise
+
     paths = sorted(go_files)
-    with ThreadPoolExecutor(max_workers=HEAD_READ_WORKERS) as pool:
-        sources = list(pool.map(lambda path: read_blob(repo, go_files[path]), paths))
+    pool = ThreadPoolExecutor(max_workers=HEAD_READ_WORKERS)
+    try:
+        sources = list(pool.map(read, paths))
+    finally:
+        pool.shutdown(cancel_futures=True)
     return {
         path: go_imports(source) for path, source in zip(paths, sources, strict=True)
     }
+
+
+def _error_text(error: BaseException) -> str:
+    """Name an error for the run log, with the stderr of a failed command."""
+    detail = (getattr(error, "stderr", None) or "").strip()
+    return f"{type(error).__name__}: {error}" + (f"\n{detail}" if detail else "")
+
+
+def head_imports_or_reason(
+    repo: str, go_files: Mapping[str, str]
+) -> tuple[dict[str, frozenset[str]] | None, str]:
+    """Read the PR head's imports (see read_head_imports) and log how it went.
+
+    Returns the imports and "", or None and why a result without them cannot
+    be FRESH: a failed read (NO_HEAD_READ) or the time limit (NO_HEAD_TIME).
+    """
+    started = time.monotonic()
+    try:
+        imports = read_head_imports(repo, go_files)
+    except HeadReadTimeout:
+        print(
+            f"Not all {len(go_files)} changed Router Go file(s) at the PR head "
+            f"were read within {HEAD_READ_SECONDS}s",
+            file=sys.stderr,
+        )
+        return None, NO_HEAD_TIME
+    except HEAD_READ_ERRORS as error:
+        print(
+            f"A changed Router Go file at the PR head could not be read after "
+            f"{time.monotonic() - started:.1f}s: {_error_text(error)}",
+            file=sys.stderr,
+        )
+        return None, NO_HEAD_READ
+    print(
+        f"Read {len(imports)} changed Router Go file(s) at the PR head in "
+        f"{time.monotonic() - started:.1f}s of {HEAD_READ_SECONDS}s",
+        file=sys.stderr,
+    )
+    return imports, ""
 
 
 def needs_graph(
@@ -823,20 +913,19 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
     pull_files = fetch_pr_files(repo, pr_number, pull["changed_files"])
     pr_files, pr_truncated = pull_files.paths, pull_files.truncated
     commits = [fetch_commit(repo, item) for item in listed]
-    graph, unavailable, pr_imports = None, False, None
+    graph, pending_reason, pr_imports = None, "", None
     if needs_graph(pr_number, pr_files, commits, pr_truncated):
         started = time.monotonic()
         try:
             graph = load_router_graph()
         except GRAPH_ERRORS as error:
-            detail = (getattr(error, "stderr", None) or "").strip()
             print(
                 f"Go package graph unavailable after "
                 f"{time.monotonic() - started:.1f}s of {GRAPH_TIMEOUT_SECONDS}s: "
-                f"{type(error).__name__}: {error}" + (f"\n{detail}" if detail else ""),
+                + _error_text(error),
                 file=sys.stderr,
             )
-            unavailable = True
+            pending_reason = NO_GRAPH
         else:
             print(
                 f"Go package graph loaded in {time.monotonic() - started:.1f}s "
@@ -844,12 +933,8 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
                 file=sys.stderr,
             )
             # Only a loaded graph can use the imports, so they are read now.
-            started = time.monotonic()
-            pr_imports = read_head_imports(repo, pull_files.go_files)
-            print(
-                f"Read {len(pr_imports)} changed Router Go file(s) at the PR head "
-                f"in {time.monotonic() - started:.1f}s",
-                file=sys.stderr,
+            pr_imports, pending_reason = head_imports_or_reason(
+                repo, pull_files.go_files
             )
     return head, evaluate(
         pr_number,
@@ -858,7 +943,7 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
         commits,
         pr_truncated,
         graph=graph,
-        graph_unavailable=unavailable,
+        pending_reason=pending_reason,
         pr_imports=pr_imports,
     )
 

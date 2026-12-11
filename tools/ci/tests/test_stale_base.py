@@ -572,8 +572,8 @@ class GoImportsTests(unittest.TestCase):
                 self.assertEqual(self.imports(f"import {literal}"), {self.CONFIG})
         # \x escapes are bytes, read together as UTF-8.
         self.assertEqual(
-            self.imports(r'import "example/router/pkg/caf\xc3\xa9"'),
-            {"example/router/pkg/café"},
+            self.imports(r'import "example/router/pkg/\xe4\xb8\xad"'),
+            {"example/router/pkg/中"},
         )
 
     def test_source_without_a_package_clause_declares_nothing(self) -> None:
@@ -935,32 +935,41 @@ class ModuleFileTests(unittest.TestCase):
         )
 
 
-class GraphUnavailableTests(unittest.TestCase):
-    """A graph that was needed but could not be loaded never reads FRESH."""
+class PendingReasonTests(unittest.TestCase):
+    """What could not be loaded or read never lets the result read FRESH."""
 
-    def verdict(self, pr_files, *commits):
+    REASONS = (stale_base.NO_GRAPH, stale_base.NO_HEAD_READ, stale_base.NO_HEAD_TIME)
+
+    def verdict(self, pr_files, *commits, reason):
         return stale_base.evaluate(
-            PR, pr_files, BASE, list(commits), graph_unavailable=True
+            PR, pr_files, BASE, list(commits), pending_reason=reason
         )
 
-    def test_no_overlap_found_without_the_graph_is_pending(self) -> None:
-        verdict = self.verdict(
-            [router("pkg/extproc/a.go")], commit("1", "c", router("pkg/config/a.go"))
-        )
-        self.assertEqual(
-            (verdict.state, verdict.reason, verdict.base_sha),
-            (PENDING, stale_base.NO_GRAPH, BASE),
-        )
+    def test_no_overlap_found_is_pending_with_the_reason(self) -> None:
+        for reason in self.REASONS:
+            with self.subTest(reason=reason):
+                verdict = self.verdict(
+                    [router("pkg/extproc/a.go")],
+                    commit("1", "c", router("pkg/config/a.go")),
+                    reason=reason,
+                )
+                self.assertEqual(
+                    (verdict.state, verdict.reason, verdict.base_sha),
+                    (PENDING, reason, BASE),
+                )
 
-    def test_an_overlap_found_without_the_graph_is_still_stale(self) -> None:
+    def test_an_overlap_found_anyway_is_still_stale(self) -> None:
         pr = [router("pkg/extproc/a.go")]
         for main in (
             commit("1", "same package", router("pkg/extproc/b.go")),
             commit("2", "bump", router("go.sum")),
             MainCommit("3", "sweep", ("x.md",), truncated=True),
         ):
-            with self.subTest(main=main.subject):
-                self.assertEqual(self.verdict(pr, main).state, STALE)
+            for reason in self.REASONS:
+                with self.subTest(main=main.subject, reason=reason):
+                    self.assertEqual(
+                        self.verdict(pr, main, reason=reason).state, STALE
+                    )
 
 
 class EvaluateTests(unittest.TestCase):
@@ -1138,10 +1147,10 @@ class CollectTests(unittest.TestCase):
         pr_files is (paths, truncated) for a PR with no Router Go file to read.
         pr_listing, when given, is GitHub's raw file list for the PR instead,
         read by the real fetch_pr_files, and blobs maps a blob sha to the
-        source of that file at the PR head. load_graph replaces
-        load_router_graph. By default both a graph load and any blob read
-        fail the test, so every case that passes neither also proves nothing
-        was loaded or read.
+        source of that file at the PR head, or to the error reading it
+        raises. load_graph replaces load_router_graph. By default both a
+        graph load and any blob read fail the test, so every case that passes
+        neither also proves nothing was loaded or read.
         """
         if pr_listing is None:
             pull_files = stale_base.PullFiles(list(pr_files[0]), pr_files[1], {})
@@ -1152,11 +1161,13 @@ class CollectTests(unittest.TestCase):
             pr_read = mock.patch.object(stale_base, "gh_pages", return_value=pr_listing)
         sources = blobs or {}
 
-        def gh_json(endpoint, *args):
+        def gh_json(endpoint, *args, timeout=stale_base.GH_TIMEOUT_SECONDS):
             if "/git/blobs/" in endpoint:
                 sha = endpoint.rsplit("/", 1)[1]
                 if sha not in sources:
                     raise AssertionError(f"blob {sha} read")
+                if isinstance(sources[sha], BaseException):
+                    raise sources[sha]
                 return blob(sources[sha])
             return PULL_REQUEST if "/pulls/" in endpoint else {"check_runs": checks}
 
@@ -1203,11 +1214,14 @@ class CollectTests(unittest.TestCase):
     DEPENDS_ON_CONFIG = (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",)
     CONFIG_CHANGE = (router("pkg/config/a.go"),)
 
-    def collect_head(self, head_source, patch=None, commit_files=CONFIG_CHANGE):
+    def collect_head(
+        self, head_source, patch=None, commit_files=CONFIG_CHANGE, sha=BLOB
+    ):
         """collect for a PR whose only file is pkg/api/a.go, read from GitHub's
-        raw file list with this patch (none by default) and this copy at the
-        PR head. pkg/api does not import pkg/config on main, and main changes
-        pkg/config after the Gate's base unless commit_files says otherwise."""
+        raw file list with this patch (none by default) and blob sha, and
+        this copy at the PR head, or the error reading it raises. pkg/api
+        does not import pkg/config on main, and main changes pkg/config after
+        the Gate's base unless commit_files says otherwise."""
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             verdict = self.collect(
@@ -1216,7 +1230,7 @@ class CollectTests(unittest.TestCase):
                 listed=[{"sha": "1" * 40}],
                 commit_files=commit_files,
                 load_graph=mock.Mock(return_value=ROUTER),
-                pr_listing=[listed_file(router("pkg/api/a.go"), patch)],
+                pr_listing=[listed_file(router("pkg/api/a.go"), patch, sha=sha)],
                 blobs={BLOB: head_source},
             )[1]
         self.log = stderr.getvalue()
@@ -1288,9 +1302,11 @@ class CollectTests(unittest.TestCase):
         verdict = self.collect_head(go_file(f'import "{MODULE}/pkg/config"'))
         self.assertEqual(verdict.state, STALE)
         self.assertEqual(verdict.overlaps[0].units, self.DEPENDS_ON_CONFIG)
-        # The read time is logged, as the graph's load time is.
+        # The read time is logged against the limit, as the graph's load time is.
         self.assertRegex(
-            self.log, r"Read 1 changed Router Go file\(s\) at the PR head in \d+\.\ds"
+            self.log,
+            r"Read 1 changed Router Go file\(s\) at the PR head in \d+\.\ds "
+            rf"of {stale_base.HEAD_READ_SECONDS}s",
         )
 
     def test_an_import_of_a_package_main_deleted_after_the_base_is_stale(
@@ -1339,6 +1355,57 @@ class CollectTests(unittest.TestCase):
                         pr_listing=listing,
                     )[1]
                 self.assertEqual(verdict.state, state)
+
+    def test_a_file_that_cannot_be_read_at_the_head_is_pending(self) -> None:
+        # A failed read used to end the run with no status posted.
+        head_source = go_file(f'import "{MODULE}/pkg/config"')
+        for name, error, sha in (
+            (
+                "API error",
+                subprocess.CalledProcessError(1, "gh", stderr="gh: HTTP 502"),
+                BLOB,
+            ),
+            ("gh missing", FileNotFoundError("gh"), BLOB),
+            ("no sha listed", head_source, ""),
+        ):
+            with self.subTest(name):
+                verdict = self.collect_head(error, sha=sha)
+                self.assertEqual(
+                    (verdict.state, verdict.reason, verdict.base_sha),
+                    (PENDING, stale_base.NO_HEAD_READ, BASE),
+                )
+                self.assertIn("could not be read after", self.log)
+
+    def test_the_read_error_is_logged(self) -> None:
+        error = subprocess.CalledProcessError(1, "gh", stderr="gh: HTTP 502")
+        self.collect_head(error)
+        self.assertIn("CalledProcessError", self.log)
+        self.assertIn("gh: HTTP 502", self.log)
+
+    def test_reads_past_the_time_limit_are_pending(self) -> None:
+        # A large PR or a slow API used to run on toward the job's limit.
+        head_source = go_file(f'import "{MODULE}/pkg/config"')
+        for name, limit, source in (
+            ("no time left to start", 0, head_source),
+            ("a read cut off", 5, subprocess.TimeoutExpired("gh", 5)),
+        ):
+            with (
+                self.subTest(name),
+                mock.patch.object(stale_base, "HEAD_READ_SECONDS", limit),
+            ):
+                verdict = self.collect_head(source)
+                self.assertEqual(
+                    (verdict.state, verdict.reason), (PENDING, stale_base.NO_HEAD_TIME)
+                )
+                self.assertIn(f"were read within {limit}s", self.log)
+
+    def test_an_overlap_found_without_the_head_imports_is_still_stale(self) -> None:
+        # pkg/api imports pkg/router on main, so main's graph alone finds it.
+        error = subprocess.CalledProcessError(1, "gh")
+        for commit_files in ((router("pkg/api/b.go"),), (router("pkg/router/r.go"),)):
+            with self.subTest(commit_files=commit_files):
+                verdict = self.collect_head(error, commit_files=commit_files)
+                self.assertEqual(verdict.state, STALE)
 
     def test_the_graph_finds_a_change_to_an_imported_package(self) -> None:
         loader = mock.Mock(return_value=ROUTER)
@@ -1390,13 +1457,16 @@ class CollectTests(unittest.TestCase):
             rf"unavailable after \d+\.\ds of {stale_base.GRAPH_TIMEOUT_SECONDS}s",
         )
 
-    def test_the_timeout_fits_inside_the_workflow_limit(self) -> None:
-        # Both workflows stop after 10 minutes; the API reads need the rest.
+    def test_the_timeouts_fit_inside_the_workflow_limit(self) -> None:
+        # Both workflows stop after 10 minutes. The graph load and the PR head
+        # reads after it leave the rest for the job's setup, the other API
+        # reads and the status, so a slow run still posts a result.
+        bounded = stale_base.GRAPH_TIMEOUT_SECONDS + stale_base.HEAD_READ_SECONDS
         for name in ("stale-base.yml", "dequeue-report.yml"):
             text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
             limit = int(re.search(r"timeout-minutes: (\d+)", text).group(1)) * 60
             with self.subTest(workflow=name):
-                self.assertLessEqual(stale_base.GRAPH_TIMEOUT_SECONDS, limit - 120)
+                self.assertLessEqual(bounded, limit - 90)
 
     def test_an_overlap_found_without_the_graph_survives_a_load_failure(
         self,
