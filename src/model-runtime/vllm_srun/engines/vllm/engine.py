@@ -66,19 +66,25 @@ class VllmModel(EngineModel):
         ):
             raise ValueError("the vllm engine runs padded causal text rows only")
         rows = {}
-        for row, length in enumerate(batch.lengths):
-            request_id = str(next(self.request_ids))
-            rows[request_id] = row
-            self.llm.add_request(
-                request_id,
-                TokensPrompt(prompt_token_ids=batch.input_ids[row, :length].tolist()),
-                PoolingParams(task="token_embed", use_activation=False),
-            )
-        hidden: list[Any] = [None] * len(rows)
-        while self.llm.has_unfinished_requests():
-            for output in self.llm.step():
-                if output.finished:
-                    hidden[rows[output.request_id]] = output.outputs.data
+        try:
+            for row, length in enumerate(batch.lengths):
+                request_id = str(next(self.request_ids))
+                rows[request_id] = row
+                self.llm.add_request(
+                    request_id,
+                    TokensPrompt(
+                        prompt_token_ids=batch.input_ids[row, :length].tolist()
+                    ),
+                    PoolingParams(task="token_embed", use_activation=False),
+                )
+            hidden: list[Any] = [None] * len(rows)
+            while self.llm.has_unfinished_requests():
+                for output in self.llm.step():
+                    if output.finished:
+                        hidden[rows[output.request_id]] = output.outputs.data
+        except Exception:
+            self.llm.abort_request(list(rows))
+            raise
         gathered = []
         queried = []
         for row, data in enumerate(hidden):
@@ -98,6 +104,7 @@ class VllmModel(EngineModel):
 
 class VllmEngine(Engine):
     name: ClassVar[str] = "vllm"
+    auto: ClassVar[bool] = False
 
     @classmethod
     def descriptor(cls) -> dict[str, Any]:

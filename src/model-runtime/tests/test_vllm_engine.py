@@ -13,6 +13,7 @@ from vllm_srun.accel.cuda import CUDAAccelerator
 from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.engines.vllm.engine import VllmEngine, VllmModel
 from vllm_srun.families.decision2.family import Decision2Family
+from vllm_srun.plugins import registry
 from vllm_srun.plugins.base import (
     BackboneSpec,
     DeviceInfo,
@@ -22,6 +23,7 @@ from vllm_srun.plugins.base import (
     ModelSpec,
     PackageRef,
 )
+from vllm_srun.runtime import choose_engine
 from vllm_srun.testing.fixtures import save, write_package
 
 CUDA = DeviceInfo(accelerator="cuda", index=0, name="cuda", bf16=True)
@@ -51,6 +53,21 @@ class FakeLLM:
                 outputs=types.SimpleNamespace(data=data),
             ),
         ]
+
+
+class RejectingLLM(FakeLLM):
+    def __init__(self, table: torch.Tensor):
+        super().__init__(table)
+        self.aborted: list[str] = []
+
+    def add_request(self, request_id, prompt, params):
+        if self.pending and not self.aborted:
+            raise RuntimeError("rejected")
+        super().add_request(request_id, prompt, params)
+
+    def abort_request(self, request_ids):
+        self.aborted += request_ids
+        self.pending = [p for p in self.pending if p[0] not in request_ids]
 
 
 @pytest.fixture
@@ -136,6 +153,31 @@ def test_forward_gathers_each_rows_positions_from_its_hidden_states(
         assert torch.equal(out.gathered[row], states[batch.gather[row]])
         assert torch.equal(out.query[row], states[length - 1])
     assert out.gathered.dtype == torch.float32
+
+
+def test_a_failed_batch_leaves_no_request_for_the_next(tmp_path, fake_vllm):
+    generator = torch.Generator().manual_seed(0)
+    table = torch.randn(300, 8, generator=generator)
+    model = fake_model(tmp_path, table)
+    model.llm = RejectingLLM(table)
+    with pytest.raises(RuntimeError, match="rejected"):
+        model.forward(rows([5, 9], generator))
+    assert model.llm.aborted == ["0", "1"]
+    batch = rows([4, 6], generator)
+    out = model.forward(batch)
+    for row, length in enumerate(batch.lengths):
+        assert torch.equal(out.query[row], table[batch.input_ids[row, length - 1]])
+
+
+def test_auto_never_falls_back_to_vllm(tmp_path, monkeypatch, fake_vllm):
+    for name in registry.names("engines"):
+        if name != "vllm":
+            engine = registry.plugin("engines", name).load()
+            monkeypatch.setattr(engine, "supports", lambda *_: "declines")
+    with pytest.raises(RuntimeError, match="no engine can run") as error:
+        choose_engine("auto", spec(tmp_path), CUDA)
+    assert "vllm" not in str(error.value)
+    assert choose_engine("vllm", spec(tmp_path), CUDA)[0] == "vllm"
 
 
 def test_forward_refuses_batches_other_than_padded_causal_text(tmp_path, fake_vllm):
