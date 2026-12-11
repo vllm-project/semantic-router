@@ -16,7 +16,31 @@ import yaml
 RECIPE_NAME = "rsi"
 
 
-def render_router_config(base: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]:
+INTERNAL_RECIPE = "rsi-internal"
+INTERNAL_ALIAS = "vllm-sr/rsi-internal"
+
+
+def internal_recipe(models: list[str]) -> dict[str, Any]:
+    """The recipe RSI's own language-model calls use: quality first, router's choice.
+
+    It is a separate recipe, so the evolved document never rewrites it; the
+    router's own online learning picks among the models from the outcomes of
+    that traffic.
+    """
+    return {
+        "name": INTERNAL_RECIPE,
+        "decisions": [{
+            "name": "default", "priority": 0,
+            "modelRefs": [{"model": m} for m in models],
+            "algorithm": {"type": "multi_factor", "multi_factor": {"weights": {"quality": 0.8, "cost": 0.2}}},
+            "plugins": [{"type": "router_replay", "configuration": {"enabled": True}}],
+        }],
+    }
+
+
+def render_router_config(
+    base: dict[str, Any], document: dict[str, Any], internal_models: list[str] | None = None
+) -> dict[str, Any]:
     cfg = copy.deepcopy(base)
     src = (document.get("recipes") or [{}])[0]
     recipe = {k: v for k, v in src.items() if k not in ("name", "public_models")}
@@ -26,6 +50,12 @@ def render_router_config(base: dict[str, Any], document: dict[str, Any]) -> dict
     eps = cfg.setdefault("entrypoints", [])
     if not any(e.get("recipe") == RECIPE_NAME for e in eps):
         eps.append({"model_names": ["vllm-sr/auto"], "recipe": RECIPE_NAME, "default": True})
+    if internal_models:
+        cfg["recipes"] = [r for r in cfg["recipes"] if r.get("name") != INTERNAL_RECIPE] + [
+            internal_recipe(internal_models)
+        ]
+        if not any(INTERNAL_ALIAS in (e.get("model_names") or []) for e in eps):
+            eps.append({"model_names": [INTERNAL_ALIAS], "recipe": INTERNAL_RECIPE})
     return cfg
 
 

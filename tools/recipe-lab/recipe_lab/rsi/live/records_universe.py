@@ -36,7 +36,20 @@ def build_records_universe(
     *,
     min_obs: int = 8,
     seed: int = 0,
+    estimator: str = "legacy",
+    propensity: float | None = None,
+    prior_strength: float = 4.0,
 ) -> Universe:
+    """``estimator``: how outcomes a case never saw are filled in.
+
+    legacy  draw from the (domain, model) rate once it has ``min_obs`` samples,
+            else count as wrong (pessimistic, noisy)
+    shrink  expected value of a rate shrunk toward the model's overall rate;
+            thin cells are pulled to the model prior instead of to zero
+    dr      shrink, plus an inverse-propensity correction on the cells that
+            exploration did observe (``propensity`` = chance a non-served model
+            is run on a case); robust when the rate model is biased
+    """
     by_case: dict[str, dict[str, Any]] = {}
     for it in items:
         if "model" not in it or "correct" not in it:
@@ -46,6 +59,8 @@ def build_records_universe(
         )
         if it.get("domain"):
             c["domain"] = str(it["domain"])
+        if it.get("served"):
+            c["served"] = str(it["model"])
         c["obs"][str(it["model"])] = (
             float(bool(it["correct"])),
             float(it.get("cost", 0.0)),
@@ -74,6 +89,18 @@ def build_records_universe(
         a = cnt.get((dom, mod))
         return None if a is None or a[2] < min_obs else a[0] / a[2]
 
+    glob: dict[str, float] = {}
+    for (_, mod), a in cnt.items():
+        g = glob.setdefault(mod, [0.0, 0.0])  # type: ignore[assignment]
+        g[0] += a[0]
+        g[1] += a[2]
+    mprior = {m: (g[0] / g[1] if g[1] else 0.0) for m, g in glob.items()}  # type: ignore[index]
+
+    def shrunk(dom: str, mod: str) -> float:
+        a = cnt.get((dom, mod), [0.0, 0.0, 0.0])
+        pr = mprior.get(mod, 0.0)
+        return (a[0] + prior_strength * pr) / (a[2] + prior_strength)
+
     def cost_of(dom: str, mod: str) -> float:
         a = cnt.get((dom, mod))
         if a is not None and a[2] > 0:
@@ -96,12 +123,19 @@ def build_records_universe(
         p_dom[k, di[d]] = 1.0
         fold[k] = _fold(cid, seed)
         for mod, j in mi.items():
-            r = rate(d, mod)
+            r = rate(d, mod) if estimator == "legacy" else shrunk(d, mod)
             p_ok[k, j] = 0.0 if r is None else r
             if mod in c["obs"]:
-                correct[k, j], cost[k, j] = c["obs"][mod]
+                y, cost[k, j] = c["obs"][mod]
+                correct[k, j] = y
+                if estimator == "dr" and propensity and mod != c.get("served"):
+                    w = min(1.0 / propensity, 10.0)
+                    correct[k, j] = float(np.clip(r + w * (y - r), 0.0, 1.0))
             else:
-                correct[k, j] = float(rng.random() < r) if r is not None else 0.0
+                if estimator == "legacy":
+                    correct[k, j] = float(rng.random() < r) if r is not None else 0.0
+                else:
+                    correct[k, j] = r
                 cost[k, j] = cost_of(d, mod)
     p_cx = np.full((n, 3), 1.0 / 3.0, dtype=np.float32)
     return Universe(names, correct, cost, dom_idx, p_dom, p_cx, p_ok, fold, domains=doms)

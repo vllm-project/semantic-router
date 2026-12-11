@@ -67,6 +67,12 @@ class LiveSettings:
     d3_model: str = "vllm-sr/d3-flash"
     budget: int = 64
     seed: int = 0
+    internal_llm: bool = True  # RSI's own LLM calls go through this router (alias vllm-sr/rsi-internal)
+    internal_models: list[str] | None = None
+    capture_answers: bool = False  # keep answer text in replay so graders can read it
+    estimator: str = "legacy"  # legacy | shrink | dr: how unseen outcomes are estimated
+    explore_rate: float = 0.1  # share of requests the router also runs on another model
+    explore_max_cost: float | None = None  # per-sampled-request budget for those extra runs
     meta_every: int = 8  # rounds between meta tuning of the improver itself; 0 = off
     meta_seeds: int = 4
     meta_proposals: int = 4
@@ -88,7 +94,11 @@ def _replay_api(s: LiveSettings) -> ReplayEvidence:
 
 def _file_actuator(s: LiveSettings) -> FileActuator:
     base = load_base(s.base_config)
-    render = (lambda doc: render_router_config(base, doc)) if base is not None else None
+    render = (
+        (lambda doc: render_router_config(
+            base, doc, s.internal_models if s.internal_llm else None))
+        if base is not None else None
+    )
     return FileActuator(s.config_path, reload_command=s.reload_command, render=render)
 
 
@@ -161,6 +171,8 @@ def build_orchestrator(
         ),
     )
 
+    if s.internal_llm and not s.internal_models:
+        s.internal_models = [m if isinstance(m, str) else str(m.get("name")) for m in intent.models]
     evidence = EVIDENCE[s.evidence](s)
     from recipe_lab.rsi.live.archive import ReplayArchive
 
@@ -179,7 +191,10 @@ def build_orchestrator(
     def eligible() -> list[str]:
         return inventory.snapshot(intent).eligible(intent.redlines.never_route)
 
-    backend = LiveReplayBackend(items, eligible, seed=s.seed)
+    backend = LiveReplayBackend(
+        items, eligible, seed=s.seed, estimator=s.estimator,
+        propensity=(s.explore_rate / max(len(eligible()) - 1, 1)) if s.explore_rate else None,
+    )
     counted = CountingBackend(backend)
     space = default_space(capabilities=backend.capabilities)
     d3_client, d3_on = (client, True) if client is not None else _d3_client(s, workdir)
@@ -214,14 +229,17 @@ def build_orchestrator(
         validator=CandidateValidator((real_schema_errors,)),
     )
     orch.telemetry = {"backend": counted, "d3": extra["d3_items"], "d3_enabled": d3_on}  # type: ignore[attr-defined]
-    _adopt_existing_config(orch, s.domains)
+    _adopt_existing_config(orch, s.domains, s)
     return orch
 
 
-def _adopt_existing_config(orch: RSIOrchestrator, domains: list[str] | None = None) -> None:
+def _adopt_existing_config(
+    orch: RSIOrchestrator, domains: list[str] | None = None, settings: LiveSettings | None = None
+) -> None:
     """Start from the deployed recipe (or a fresh one), made to record domains."""
     if orch.versions.get_active() is not None:
         return
+    settings = settings or LiveSettings()
     from recipe_lab.rsi.bootstrap import bootstrap_version
     from recipe_lab.rsi.live.coverage import DEFAULT_DOMAINS, cover_domains
     from recipe_lab.rsi.models import _stable_digest
@@ -233,6 +251,14 @@ def _adopt_existing_config(orch: RSIOrchestrator, domains: list[str] | None = No
     current = orch.actuator.current_config()
     doc = current if current.get("recipes") else v.document
     covered = cover_domains(doc, domains or DEFAULT_DOMAINS)
+    if settings.explore_rate:
+        from recipe_lab.rsi.live.exploration import ensure_exploration
+
+        covered = ensure_exploration(
+            covered, orch.inventory.snapshot(orch.intent).eligible(orch.intent.redlines.never_route),
+            rate=settings.explore_rate, max_cost=settings.explore_max_cost,
+            capture=settings.capture_answers,
+        )
     v.document, v.config_digest = covered, _stable_digest(covered)
     if covered != current:
         orch.actuator.apply(covered, mode="full", traffic_percent=100)

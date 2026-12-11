@@ -183,7 +183,8 @@ def test_an_existing_router_config_is_adopted_as_version_zero(tmp_path):
     orch.ensure_bootstrap()
     adopted = orch.versions.get_active().document
     decs = adopted["recipes"][0]["decisions"]
-    assert decs[-1] == doc["recipes"][0]["decisions"][0]  # the operator's own decision stays
+    own = {k: v for k, v in decs[-1].items() if k != "plugins"}
+    assert own == doc["recipes"][0]["decisions"][0]  # the operator's own decision stays
     # every domain now has a decision (a copy of the default), so replay records it
     assert {d["name"] for d in decs} == {"default", *DOMAIN_NAMES}
     assert all(d["modelRefs"] == decs[-1]["modelRefs"] for d in decs)
@@ -259,3 +260,38 @@ def test_meta_step_runs_on_live_loop_and_writes_ledger(tmp_path):
     out = meta_tune(orch, tmp_path / "work", seeds=3, proposals=2)
     assert out["status"] in ("adopted", "kept")
     assert any(e["kind"] == "policy.meta" for e in orch.ledger.top(limit=100))
+
+
+def test_exploration_declares_router_shadow_on_every_decision_and_passes_the_schema():
+    from recipe_lab.rsi.live.exploration import ensure_exploration
+
+    doc = {"recipes": [{"name": "r", "decisions": [
+        {"name": "default", "priority": 0, "modelRefs": [{"model": "a"}], "algorithm": {"type": "static"},
+         "plugins": [{"type": "router_replay", "configuration": {"enabled": True}}]}]}]}
+    out = ensure_exploration(doc, ["a", "b", "c"], rate=0.2, max_cost=0.01, capture=True)
+    cfg = out["recipes"][0]["decisions"][0]["plugins"][0]["configuration"]
+    assert cfg["shadow"] == {"models": ["a", "b", "c"], "sample_rate": 0.2,
+                             "budget": {"max_estimated_cost": 0.01}, "capture": {"enabled": True}}
+    assert real_schema_errors(out) == []
+    assert ensure_exploration(doc, ["a"], rate=0.2) == doc  # nothing to explore with one model
+    assert ensure_exploration(out, ["a", "b"], rate=0.2)["recipes"][0]["decisions"][0]["plugins"].__len__() == 1
+
+
+def test_shrink_estimator_pulls_thin_cells_to_the_model_prior_not_to_zero():
+    from recipe_lab.rsi.live.records_universe import build_records_universe
+
+    items = []
+    for i in range(60):  # model m is right 80% of the time in domain x ...
+        items.append({"case_id": f"x{i}", "domain": "x", "model": "m", "correct": i % 5 != 0, "cost": 1.0})
+    for i in range(3):  # ... and was seen only 3 times in domain y
+        items.append({"case_id": f"y{i}", "domain": "y", "model": "m", "correct": True, "cost": 1.0})
+        items.append({"case_id": f"y{i}", "domain": "y", "model": "n", "correct": True, "cost": 1.0})
+    for i in range(3, 20):
+        items.append({"case_id": f"y{i}", "domain": "y", "model": "n", "correct": True, "cost": 1.0})
+    leg = build_records_universe(items, ["m", "n"], estimator="legacy")
+    shr = build_records_universe(items, ["m", "n"], estimator="shrink")
+    j = leg.models.index("m")
+    rows_y = [k for k in range(leg.n) if leg.domain[k] == list(leg.domains).index("y") and k]
+    y_unseen = [k for k in rows_y if leg.correct[k, j] == 0.0]
+    assert y_unseen  # legacy scores an unmeasured cell as always wrong
+    assert shr.correct[y_unseen[0], j] > 0.5  # shrink uses the model's overall rate

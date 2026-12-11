@@ -31,9 +31,12 @@ class LiveReplayBackend:
         seed: int = 0,
         sample: int = 1500,
         refresh: float = 30.0,
+        estimator: str = "legacy",
+        propensity: float | None = None,
     ) -> None:
         self._items, self._models = items, models
         self.min_obs, self.min_cases, self.seed, self.sample = min_obs, min_cases, seed, sample
+        self.estimator, self.propensity = estimator, propensity
         self.refresh = refresh  # seconds a snapshot of the records stays in use
         self._read_at = 0.0
         self._inner: RouterBenchBackend | None = None
@@ -54,7 +57,10 @@ class LiveReplayBackend:
             raise NotEnoughReplay(
                 f"{len(ids)} replayed cases, need at least {self.min_cases}"
             )
-        uni = build_records_universe(items, models, min_obs=self.min_obs, seed=self.seed)
+        uni = build_records_universe(
+            items, models, min_obs=self.min_obs, seed=self.seed,
+            estimator=self.estimator, propensity=self.propensity,
+        )
         size = {s: max(10, min(self.sample, int((uni.fold == f).sum())))
                 for s, f in (("calib", 1), ("dev", 2), ("live", 3))}
         self._inner = RouterBenchBackend(
