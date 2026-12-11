@@ -149,6 +149,9 @@ func buildOpenAIRouterFromConfig(cfg *config.RouterConfig, pools ...*binding.Poo
 	if err := validateResponseCacheScopeSecret(cfg); err != nil {
 		return nil, err
 	}
+	if err := validateSynthesizedProtectionSecret(cfg.RouterLearning.Protection); err != nil {
+		return nil, err
+	}
 	if err := validateStickyToolSelectionSecret(cfg); err != nil {
 		return nil, err
 	}
@@ -172,6 +175,9 @@ func buildOpenAIRouterSharingSignals(cfg *config.RouterConfig, pool *binding.Poo
 		return nil, err
 	}
 	if err := validateResponseCacheScopeSecret(cfg); err != nil {
+		return nil, err
+	}
+	if err := validateSynthesizedProtectionSecret(cfg.RouterLearning.Protection); err != nil {
 		return nil, err
 	}
 	if err := validateStickyToolSelectionSecret(cfg); err != nil {

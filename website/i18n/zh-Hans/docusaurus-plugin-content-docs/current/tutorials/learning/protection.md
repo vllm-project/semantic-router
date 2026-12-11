@@ -531,3 +531,13 @@ x-vsr-trace: session_phase=user_turn, learning=(protection;action=hold_current;s
 保留设置为保持当前模型的决策会记录 `hold_current`，原因为 `retention_keep_current_model`。保留设置为移动的决策会记录 `move_up` 或 `move_down`，梯级不变时记录 `hold_current`，原因为 `retention_move`。
 
 Router Replay 存储完整的防护追踪：身份来源和哈希、受保护的模型、基础模型、提议的模型、最终模型、切换成本、缓存证据、工具循环状态、模式、范围、动作和原因。
+
+## 防护无会话请求头的对话
+
+将 `global.router.learning.protection.identity.synthesize` 设置为
+`conversation_start`，可为没有会话或对话 ID 的已认证请求启用防护。
+启用时须配置 `USER_SCOPE_NAMESPACE_SECRET`。Router 根据初始的系统指令、开发者指令和首条用户消息生成键，并按已认证用户和租户隔离。
+
+同时启用 `hold_decision_on_tool_turns: true` 后，发送完整对话的客户端可在后续工具轮次保持原有决策。Replay、会话策略追踪及 `x-vsr-trace` 的
+`learning` 字段会记录 `identity_source: synthesized`。同一用户和租户下，开头完全相同的对话会共享防护键。
+未设置该选项时保持原有行为。显式 ID 优先。合成键仅用于防护及其路由记忆。

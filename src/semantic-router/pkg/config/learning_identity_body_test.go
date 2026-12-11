@@ -10,3 +10,12 @@ func TestIdentityBodyAcceptsTrustOrIgnore(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentitySynthesizeAcceptsConversationStart(t *testing.T) {
+	for value, valid := range map[string]bool{"": true, "conversation_start": true, "message_hash": false} {
+		cfg := RouterLearningProtectionConfig{Identity: RouterLearningIdentityConfig{Synthesize: value}}
+		if err := validateRouterLearningProtectionConfig(cfg, nil, nil); (err == nil) != valid {
+			t.Fatalf("identity.synthesize %q: err = %v, want valid %v", value, err, valid)
+		}
+	}
+}

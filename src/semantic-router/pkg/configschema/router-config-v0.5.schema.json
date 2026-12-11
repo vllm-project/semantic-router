@@ -6272,6 +6272,9 @@
         },
         "body": {
           "type": "string"
+        },
+        "synthesize": {
+          "type": "string"
         }
       },
       "additionalProperties": false,

@@ -52,6 +52,7 @@ type routerLearningIdentity struct {
 	// conversationDerived marks a conversationID the Router took from the
 	// request's conversation start because the client named none.
 	conversationDerived bool
+	synthesized         bool
 	memoryKey           string
 	scope               string
 	sessionHeader       string
