@@ -177,8 +177,9 @@ func SplitEndpoint(endpoint string) (base string, query string, err error) {
 	}
 	query = parsed.RawQuery
 	parsed.RawQuery, parsed.ForceQuery = "", false
-	parsed.Path = strings.TrimRight(parsed.Path, "/")
-	parsed.RawPath = ""
+	parsed.RawPath = strings.TrimRight(parsed.EscapedPath(), "/")
+	// EscapedPath returns a valid encoding, and trimming slashes keeps it valid.
+	parsed.Path, _ = url.PathUnescape(parsed.RawPath)
 	return parsed.String(), query, nil
 }
 
