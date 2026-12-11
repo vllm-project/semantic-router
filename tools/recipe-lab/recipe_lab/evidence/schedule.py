@@ -366,7 +366,12 @@ def _protocol(ledger, path):
             "the guard needs a baseline strict success",
         )
         return card, digest(raw), report, parent
-    if card["schema"] in (
+    staged_window = (
+        card["schema"] == "recipe-lab-schedule-v3"
+        and card.get("search_stage_sha256") is not None
+        and report.get("schema") == "recipe-lab-window-signature-v1"
+    )
+    if not staged_window and card["schema"] in (
         "recipe-lab-schedule-v2",
         "recipe-lab-schedule-v3",
     ):
@@ -407,6 +412,8 @@ def _protocol(ledger, path):
         parent["cases"][guard]["correct"] is True,
         "the guard needs a baseline strict success",
     )
+    if staged_window:
+        gateway_evidence(path, card, actual, parent)
     return card, digest(raw), report, parent
 
 
@@ -417,7 +424,7 @@ def gateway_evidence(path, card, report, parent):
     check(
         meaningful(card.get("gateway_receipt"))
         and meaningful(card.get("gateway_receipt_sha256")),
-        "v1 cards require a real paired gateway receipt before issuing assignments",
+        "window signatures require a real paired gateway receipt before issuing assignments",
     )
     raw = (path.parent / card["gateway_receipt"]).read_bytes()
     check(
@@ -429,7 +436,7 @@ def gateway_evidence(path, card, report, parent):
         receipt.get("kind") == "real"
         and receipt.get("backend_mode") == "real"
         and receipt.get("passed") is True,
-        "v1 cards require a passing real gateway receipt before issuing assignments",
+        "window signatures require a passing real gateway receipt before issuing assignments",
     )
     check(
         receipt.get("source_sha") == report["candidate_sha256"]
@@ -466,9 +473,9 @@ def gateway_evidence(path, card, report, parent):
             )
         count = actual_count(row.get("roles"), "tool_results")
         check(count is not None, "gateway probe needs a visible tool-result count")
-        if lower <= count <= before:
+        if lower <= count <= min(before, after):
             retained += int(row["selected"] == parent_row["selected"])
-        elif before < count <= after or after < count <= before:
+        elif min(before, after) < count <= max(before, after):
             changed += int(row["selected"] != parent_row["selected"])
     check(
         retained > 0 and changed > 0,

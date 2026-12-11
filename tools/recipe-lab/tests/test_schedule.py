@@ -10,7 +10,13 @@ import test_loop as fixtures
 import test_signature
 import test_window_action
 from recipe_lab.core.loop_evidence import digest
-from recipe_lab.evidence.schedule import canonical, decision, schedule
+from recipe_lab.evidence.schedule import (
+    canonical,
+    checked_protocol,
+    decision,
+    gateway_evidence,
+    schedule,
+)
 from recipe_lab.evidence.signature import signature
 from recipe_lab.loop import Ledger
 
@@ -373,6 +379,35 @@ class ScheduleTest(unittest.TestCase):
             schedule(self.ledger, SimpleNamespace(card=path, attempt=None))
         summary = self.run.cli("decision-summary", "--card", path)
         self.assertEqual(summary["decision"], "not_enrolled")
+
+    def test_staged_window_signature_checks_both_probe_routes(self):
+        from test_pr14_contracts import v3_card  # noqa: PLC0415
+
+        card = {**self.protocol, **v3_card(), "search_stage_sha256": "c" * 64}
+        node = card["tree_node"]
+        node.update(
+            family="trigger",
+            class_id="window:1:8",
+            config_sha256=self.report["candidate_sha256"],
+        )
+        receipt = card["allocator_receipt"]
+        for option in [*receipt["candidates"], receipt["selected"]]:
+            option.update(family=node["family"], class_id=node["class_id"])
+        fixtures.put(self.card, card)
+        _, _, report, parent = checked_protocol(self.ledger, self.card)
+        self.assertEqual(report["candidate_sha256"], self.report["candidate_sha256"])
+        # A narrowing window has the same two probe regions in reverse.
+        action = report["action"]
+        reverse = dict(
+            action,
+            before_upper=action["after_upper"],
+            after_upper=action["before_upper"],
+        )
+        gateway_evidence(self.card, card, dict(report, action=reverse), parent)
+        card.pop("gateway_receipt")
+        fixtures.put(self.card, card)
+        with self.assertRaisesRegex(ValueError, "real paired gateway receipt"):
+            checked_protocol(self.ledger, self.card)
 
     def test_unrecorded_run_cannot_fill_a_new_slot(self):
         slot = self.poll()["next"]

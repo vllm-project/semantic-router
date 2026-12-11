@@ -1127,6 +1127,11 @@ card. Set its top-level `search_stage_sha256` to the stage returned by
 `--decide`. The scheduler verifies the decision before admitting a new
 slot. Re-polling an open slot resumes its existing assignment.
 
+For a staged window edit, use either the verified development plan or the
+window signature plus a pinned real paired gateway receipt. The latter
+must demonstrate the same route inside both windows and a route change
+between the two upper bounds, for widening and narrowing alike.
+
 After an `advance` decision, the next stage uses target-dev prefixes from
 the measured candidate. Supply the closed card and the previous stage ID.
 Use `--edit-space` to freeze an explicit legal edit space for the new parent.
