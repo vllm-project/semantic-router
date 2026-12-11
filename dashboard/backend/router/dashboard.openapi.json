@@ -6758,6 +6758,9 @@
                     "envoyUrl": {
                       "type": "string"
                     },
+                    "gateway": {
+                      "type": "string"
+                    },
                     "hostMemoryBytes": {
                       "type": "integer"
                     },
@@ -6791,6 +6794,7 @@
                     "setupMode",
                     "platform",
                     "envoyUrl",
+                    "gateway",
                     "routerEvalEndpoint",
                     "hostMemoryBytes"
                   ]

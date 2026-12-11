@@ -315,7 +315,7 @@ func SetupActivateHandler(
 			_ = json.NewEncoder(w).Encode(SetupActivateResponse{
 				Status:    "persisted",
 				SetupMode: true,
-				Message:   "Setup saved to the Kubernetes ConfigMap. Roll out Router and Envoy to activate it.",
+				Message:   "Setup saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
 			})
 			return
 		}
