@@ -138,7 +138,6 @@ def test_missing_higher_priority_score_is_unknown_not_changed(tmp_path):
             "modelRefs": [{"model": "a"}],
             "rules": {
                 "operator": "AND",
-                "on_unknown": "no_match",
                 "conditions": [
                     {"type": "systemone", "name": "task", "label": "agentic"}
                 ],
