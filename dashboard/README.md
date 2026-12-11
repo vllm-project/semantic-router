@@ -617,6 +617,37 @@ standalone Engine, they use that Engine's `/v1/models` and `/v1/systemone` APIs.
 The native System One contract remains owned by the model runtime; request
 targets come from the connected service rather than a caller-supplied URL.
 
+### Routing memory
+
+**Observe → Routing memory** (`/observe/routing-memory`) shows how each
+session's routing memory shaped its decisions. It reads the Router's read-only
+routing-memory API through the management proxy and needs `replay.read`. The
+API serves labels and numbers only; no user or assistant text, and no hash
+that points at it, reaches the page.
+
+| Endpoint (under `/api/router`) | Page view |
+| --- | --- |
+| `GET /api/v1/observability/routing-memory/sessions` | the session list, filtered by `harness` and `min_turns` |
+| `GET /api/v1/observability/routing-memory/sessions/{ref}` | one session: summary, timeline, decision anatomy, segment graph and transition Sankey |
+| `GET /api/v1/observability/routing-memory/fleet?group_by=harness` | the fleet view: stickiness savings, switching, answer calibration and regret |
+| `GET /api/v1/observability/routing-memory/mock` | a deterministic synthetic session for development |
+
+- **Timeline.** Every track shares the turn axis: task segments, role and
+  type lanes, feedback, answer confidence, cache prefix and warm probability,
+  the utility of each action with the chosen one and its hysteresis band, the
+  model and effort, and the cost split. Idle gaps take space, and a gap past
+  the held model's cache TTL is marked. Hover a turn for its exact values;
+  click it, or use the arrow keys, to open its decision anatomy below.
+- **Decision anatomy.** The selected turn's inputs, a waterfall of an
+  action's utility (quality, then token, cache, latency, friction and
+  hysteresis costs) against the runner-up, the counterfactual costs and links
+  to the turn's Replay records.
+- **Charts** use colour-blind-safe palettes (Okabe–Ito for actions and costs,
+  Paul Tol's for models and segments), and each exports as SVG or PNG.
+- A Router that does not serve the API answers 404, and the page says so; its
+  **Preview with sample data** (`?sample=1`) draws a synthetic session and
+  fleet, labelled as such.
+
 ### Router API reference
 
 **Router API reference** in the top bar's help menu opens the running Router's
