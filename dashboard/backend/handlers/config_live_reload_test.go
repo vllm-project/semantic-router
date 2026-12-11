@@ -1,11 +1,17 @@
 package handlers
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -13,10 +19,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	fakeclientset "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/vllm-project/semantic-router/dashboard/backend/setupmode"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/k8s/configwriter"
 )
 
-func installLiveReloadTarget(t *testing.T, configPath string, live bool) {
+func installLiveReloadTarget(t *testing.T, configPath string, live bool) *fakeclientset.Clientset {
 	t.Helper()
 	const namespace, name = "router-test", "router-config"
 	data, err := os.ReadFile(configPath)
@@ -32,6 +39,7 @@ func installLiveReloadTarget(t *testing.T, configPath string, live bool) {
 	t.Setenv(configwriter.ConfigLiveReloadEnv, liveValue)
 	client := newFakeConfigMapClient(t, name, namespace, string(data))
 	t.Cleanup(stubInClusterConfigMapWriter(t, configwriter.NewConfigMapWriter(client)))
+	return client
 }
 
 func TestConfigActivationIsDeferredOnlyOnASubPathMount(t *testing.T) {
@@ -96,6 +104,64 @@ func TestASubPathSaveBeforeTheRolloutStillAsksForOne(t *testing.T) {
 	}
 	if _, err := checkConfigMapMutationFresh(configPath); err == nil || !errors.Is(err, errConfigRolloutRequired) {
 		t.Fatalf("subPath stale mount error = %v, want errConfigRolloutRequired", err)
+	}
+}
+
+// TestSetupActivationReportsTheSavedHashAndKeyWarnings keeps the setup 202
+// honest: it carries the document hash the client must see active, and the
+// warning for a key it moved into the key Secret.
+func TestSetupActivationReportsTheSavedHashAndKeyWarnings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("setup activation fsyncs its backup directory, which Windows does not support")
+	}
+	dir := t.TempDir()
+	configPath := createBootstrapSetupConfig(t, dir)
+	client := installLiveReloadTarget(t, configPath, true)
+	const secretName = "router-keys"
+	if _, err := client.CoreV1().Secrets("router-test").Create(context.Background(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: "router-test"},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(configwriter.KeySecretNameEnv, secretName)
+
+	patch := createValidSetupPatch()
+	models := patch["providers"].(map[string]interface{})["models"].([]map[string]interface{})
+	backendRefs := models[0]["backend_refs"].([]map[string]interface{})
+	backendRefs[0]["api_key"] = "sk-test-secret"
+	body, err := json.Marshal(SetupConfigRequest{Config: mustJSONRaw(t, patch)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	response := httptest.NewRecorder()
+	asSecretReader(SetupActivateHandler(configPath, false, dir, setupmode.New(configPath, false)))(
+		response, httptest.NewRequest(http.MethodPost, "/api/setup/activate", bytes.NewReader(body)))
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("live-reload setup = HTTP %d: %s", response.Code, response.Body.String())
+	}
+	var activation SetupActivateResponse
+	if unmarshalErr := json.Unmarshal(response.Body.Bytes(), &activation); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+	if activation.Status != "pending" || activation.GeneratedRuntimeHash == "" {
+		t.Fatalf("setup activation = %+v, want pending with the saved document hash", activation)
+	}
+	persisted, err := client.CoreV1().ConfigMaps("router-test").Get(context.Background(), "router-config", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%x", sha256.Sum256([]byte(persisted.Data["config.yaml"]))); activation.GeneratedRuntimeHash != want {
+		t.Fatalf("generated hash = %q, want the ConfigMap document %q", activation.GeneratedRuntimeHash, want)
+	}
+	warned := false
+	for _, warning := range activation.Warnings {
+		if warning.Code == "key_environment_restart_required" {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatalf("setup warnings = %+v, want the moved key to warn about its environment entry", activation.Warnings)
 	}
 }
 

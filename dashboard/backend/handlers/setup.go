@@ -65,6 +65,14 @@ type SetupActivateResponse struct {
 	Status    string `json:"status"`
 	SetupMode bool   `json:"setupMode"`
 	Message   string `json:"message,omitempty"`
+	// GeneratedRuntimeHash is the document this activation saved, when a
+	// live-reload deployment reports it pending: the client waits for the
+	// Router to report that same hash active instead of treating an already
+	// healthy Router as serving the saved config.
+	GeneratedRuntimeHash string `json:"generated_runtime_hash,omitempty"`
+	// Warnings are the keys the save kept as written, or moved into a new key
+	// Secret entry the running pods read only when they start.
+	Warnings []routerconfig.ConfigWarning `json:"warnings,omitempty"`
 }
 
 type SetupImportRemoteRequest struct {
@@ -305,7 +313,8 @@ func SetupActivateHandler(
 			return
 		}
 
-		if yamlData, _, err = persistConfig(configPath, yamlData); err != nil {
+		yamlData, saveWarnings, err := persistConfig(configPath, yamlData)
+		if err != nil {
 			writeConfigPersistenceError(w, err)
 			return
 		}
@@ -316,19 +325,24 @@ func SetupActivateHandler(
 				Status:    "persisted",
 				SetupMode: true,
 				Message:   "Setup saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
+				Warnings:  saveWarnings,
 			})
 			return
 		}
 		if configLiveReload() {
 			// The running Router reads the saved setup after the kubelet
 			// syncs the directory mount; the local mount still holds the
-			// previous revision, so do not parse or sync it here.
+			// previous revision, so do not parse or sync it here. The client
+			// waits for this document's hash to become active rather than
+			// treating an already-healthy Router as serving it.
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(SetupActivateResponse{
-				Status:    "pending",
-				SetupMode: true,
-				Message:   configLiveReloadPendingMessage,
+				Status:               "pending",
+				SetupMode:            true,
+				Message:              configLiveReloadPendingMessage,
+				GeneratedRuntimeHash: fmt.Sprintf("%x", sha256.Sum256(yamlData)),
+				Warnings:             saveWarnings,
 			})
 			return
 		}
@@ -361,6 +375,7 @@ func SetupActivateHandler(
 			Status:    "success",
 			SetupMode: false,
 			Message:   setupActivatedMessage(configPath),
+			Warnings:  saveWarnings,
 		}); err != nil {
 			http.Error(w, "Failed to encode response", http.StatusInternalServerError)
 		}

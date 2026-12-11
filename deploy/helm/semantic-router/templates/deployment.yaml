@@ -50,6 +50,9 @@
 {{- if and $dashboardManagement (regexMatch "^--?(enable-api|api-port|api-bind|management-remote-exposure|management-auth-mode)(=|$)" (toString .)) -}}
 {{- fail (printf "args must not set %s when dashboard.managementApi.enabled is true: set the management API in config and service.api.targetPort" (toString .)) -}}
 {{- end -}}
+{{- if and $.Values.configMap.liveReload (regexMatch "^--?config(=|$)" (toString .)) -}}
+{{- fail (printf "args must not set %s when configMap.liveReload is true: the chart starts the Router with -config=/app/config-live/config.yaml so kubelet-refreshed saves activate without a rollout" (toString .)) -}}
+{{- end -}}
 {{- end }}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
 {{- if not $standalone -}}

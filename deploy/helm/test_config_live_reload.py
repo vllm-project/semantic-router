@@ -125,6 +125,21 @@ class ConfigLiveReloadTest(unittest.TestCase):
             "-config=/app/config-live/config.yaml", container(docs, "router")["args"]
         )
 
+    def test_live_reload_rejects_a_router_arg_that_overrides_the_live_config(self):
+        for flag in ("-config=/app/config/config.yaml", "--config", "-config"):
+            with self.subTest(flag=flag):
+                with self.assertRaises(AssertionError) as failure:
+                    render({"configMap": {"liveReload": True}, "args": [flag]})
+                self.assertIn("configMap.liveReload", str(failure.exception))
+
+    def test_a_config_arg_is_allowed_when_live_reload_is_off(self):
+        # The image entrypoint starts the Router on its bundled config; an
+        # override stays the operator's choice on the default subPath mount.
+        docs = render({"args": ["-config=/app/config/config.yaml"]})
+        self.assertIn(
+            "-config=/app/config/config.yaml", container(docs, "router")["args"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

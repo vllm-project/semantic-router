@@ -6872,6 +6872,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "generated_runtime_hash": {
+                      "type": "string"
+                    },
                     "message": {
                       "type": "string"
                     },
@@ -6880,6 +6883,29 @@
                     },
                     "status": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "field",
+                          "message"
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -6891,12 +6917,15 @@
             }
           },
           "202": {
-            "description": "Config saved to the Kubernetes ConfigMap; a rollout applies it",
+            "description": "Config saved to the Kubernetes ConfigMap; a rollout, or the kubelet sync with configMap.liveReload, applies it",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "generated_runtime_hash": {
+                      "type": "string"
+                    },
                     "message": {
                       "type": "string"
                     },
@@ -6905,6 +6934,29 @@
                     },
                     "status": {
                       "type": "string"
+                    },
+                    "warnings": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "field",
+                          "message"
+                        ]
+                      }
                     }
                   },
                   "required": [

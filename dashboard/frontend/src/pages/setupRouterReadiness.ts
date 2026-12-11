@@ -9,7 +9,7 @@ import { fetchDashboardJson } from './dashboardPageRequests'
  * Router comes up later, or not at all when serve has exited. The wizard
  * claims the router is live only once the status reports routing access.
  */
-export type SetupRouterReadinessState = 'checking' | 'starting' | 'ready' | 'stopped'
+export type SetupRouterReadinessState = 'checking' | 'starting' | 'syncing' | 'ready' | 'stopped'
 
 export interface SetupRouterReadiness {
   state: SetupRouterReadinessState
@@ -17,11 +17,51 @@ export interface SetupRouterReadiness {
   detail?: string
 }
 
+/** The Router's view of the document an activation saved. */
+export interface SetupConfigActivation {
+  activation_status?: string
+  generated_runtime_hash?: string
+  active_runtime_hash?: string
+  activation?: {
+    status?: string
+    error?: string
+  }
+}
+
+export const SETUP_CONFIG_SYNC_DETAIL =
+  'Saved to the ConfigMap. The Router keeps serving the previous configuration until the kubelet sync lands; this page updates on its own.'
+
 export const SETUP_READINESS_POLL_MS = 2_000
 
 const STOPPED_SERVICES = new Set(['Router', 'Envoy'])
 
-export function describeSetupRouterReadiness(status: SystemStatus | null): SetupRouterReadiness {
+export function describeSetupRouterReadiness(
+  status: SystemStatus | null,
+  activation?: SetupConfigActivation | null,
+  expectedHash?: string | null,
+): SetupRouterReadiness {
+  if (expectedHash) {
+    // A Router that already answered /api/status is not proof that it serves
+    // the document this activation saved. Wait for the exact saved hash.
+    const active =
+      activation?.activation_status === 'active' &&
+      activation.generated_runtime_hash === expectedHash &&
+      activation.active_runtime_hash === expectedHash
+    if (!active) {
+      if (
+        activation?.activation_status === 'failed' ||
+        activation?.activation?.status === 'failed' ||
+        activation?.activation?.status === 'rejected'
+      ) {
+        return {
+          state: 'stopped',
+          detail:
+            activation?.activation?.error || 'The Router rejected the saved configuration.',
+        }
+      }
+      return { state: 'syncing', detail: SETUP_CONFIG_SYNC_DETAIL }
+    }
+  }
   if (!status) return { state: 'checking' }
   const services = status.services ?? []
   const routingAccess = services.find((service) => service.component === 'gateway')
@@ -43,10 +83,13 @@ export function describeSetupRouterReadiness(status: SystemStatus | null): Setup
 /**
  * Polls `/api/status` while enabled and stops once the Router is ready. A
  * stopped Router keeps being polled, so a fixed `vllm-sr serve` still turns
- * the page live.
+ * the page live. When an activation saved a live-reload document, its exact
+ * hash must also become active: an already-healthy Router is still serving
+ * the previous config until the kubelet sync lands.
  */
 export function useSetupRouterReadiness(
   enabled: boolean,
+  expectedHash?: string | null,
   fetcher: typeof fetch = fetch,
 ): SetupRouterReadiness {
   const [readiness, setReadiness] = useState<SetupRouterReadiness>({ state: 'checking' })
@@ -56,15 +99,26 @@ export function useSetupRouterReadiness(
     let cancelled = false
     let timer: number | undefined
     const poll = async () => {
-      let next: SetupRouterReadiness
+      let status: SystemStatus | null = null
+      let activation: SetupConfigActivation | null = null
       try {
-        next = describeSetupRouterReadiness(
-          await fetchDashboardJson<SystemStatus>('/api/status', 'System status', fetcher),
-        )
+        status = await fetchDashboardJson<SystemStatus>('/api/status', 'System status', fetcher)
       } catch {
-        next = { state: 'checking' }
+        status = null
+      }
+      if (expectedHash) {
+        try {
+          activation = await fetchDashboardJson<SetupConfigActivation>(
+            '/api/router/api/v1/config/hash',
+            'Router config hash',
+            fetcher,
+          )
+        } catch {
+          activation = null
+        }
       }
       if (cancelled) return
+      const next = describeSetupRouterReadiness(status, activation, expectedHash)
       setReadiness(next)
       if (next.state !== 'ready')
         timer = window.setTimeout(() => void poll(), SETUP_READINESS_POLL_MS)
@@ -74,7 +128,7 @@ export function useSetupRouterReadiness(
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [enabled, fetcher])
+  }, [enabled, expectedHash, fetcher])
 
   return readiness
 }
