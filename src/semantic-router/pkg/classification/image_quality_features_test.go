@@ -18,24 +18,53 @@ import (
 
 func fixtureURL(t *testing.T, w, h, jpegQuality int, pixel func(x, y int) float64) string {
 	t.Helper()
+	im := fixtureGray(w, h, pixel)
+	if jpegQuality == 0 {
+		return fixturePNG(t, im)
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, im, &jpeg.Options{Quality: jpegQuality}); err != nil {
+		t.Fatal(err)
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func fixtureGray(w, h int, pixel func(x, y int) float64) *image.Gray {
 	im := image.NewGray(image.Rect(0, 0, w, h))
 	for y := range h {
 		for x := range w {
 			im.SetGray(x, y, color.Gray{Y: uint8(min(255, max(0, math.Round(pixel(x, y)))))})
 		}
 	}
+	return im
+}
+
+func fixturePNG(t *testing.T, im image.Image) string {
+	t.Helper()
 	var buf bytes.Buffer
-	format := "png"
-	err := png.Encode(&buf, im)
-	if jpegQuality > 0 {
-		buf.Reset()
-		format = "jpeg"
-		err = jpeg.Encode(&buf, im, &jpeg.Options{Quality: jpegQuality})
+	if err := png.Encode(&buf, im); err != nil {
+		t.Fatal(err)
 	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// fixtureCroppedJPEG compresses a smooth image as a quality 10 JPEG and
+// returns it whole and with its first row and column cut off, both saved
+// without further loss.
+func fixtureCroppedJPEG(t *testing.T) (whole, cropped string) {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, fixtureGray(257, 257, fixtureSmooth), &jpeg.Options{Quality: 10}); err != nil {
+		t.Fatal(err)
+	}
+	im, err := jpeg.Decode(&buf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "data:image/" + format + ";base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+	sub := im.(interface {
+		SubImage(image.Rectangle) image.Image
+	})
+	return fixturePNG(t, sub.SubImage(image.Rect(0, 0, 256, 256))), fixturePNG(t, sub.SubImage(image.Rect(1, 1, 257, 257)))
 }
 
 func fixtureScores(t *testing.T, url string) imageFeatures {
@@ -66,11 +95,78 @@ func fixtureNoise(sigma float64) func(int, int) float64 {
 }
 
 func fixtureSpot(background float64) func(int, int) float64 {
+	return fixtureSpotAt(128, 128, 24, background)
+}
+
+// fixtureSpotAt is a clipped highlight of radius r centred on cx, cy.
+func fixtureSpotAt(cx, cy, r int, background float64) func(int, int) float64 {
 	return func(x, y int) float64 {
-		if (x-128)*(x-128)+(y-128)*(y-128) < 24*24 {
+		if (x-cx)*(x-cx)+(y-cy)*(y-cy) < r*r {
 			return 255
 		}
 		return background
+	}
+}
+
+// fixtureShift moves a pattern dx right and dy down.
+func fixtureShift(pixel func(int, int) float64, dx, dy int) func(int, int) float64 {
+	return func(x, y int) float64 { return pixel(x-dx, y-dy) }
+}
+
+// fixtureRuled draws a dark rule on every 16th row, starting at row.
+func fixtureRuled(row int) func(int, int) float64 {
+	return func(_, y int) float64 {
+		if y%16 == row {
+			return 40
+		}
+		return 230
+	}
+}
+
+// fixtureFaintRules draws a light gray rule on every 16th row of white paper.
+func fixtureFaintRules(_, y int) float64 {
+	if y%16 == 0 {
+		return 200
+	}
+	return 255
+}
+
+func fixtureChecker(side int) func(int, int) float64 {
+	return func(x, y int) float64 { return float64((x/side + y/side) % 2 * 255) }
+}
+
+// fixtureHatching is diagonal bands 4 pixels wide without clipping or
+// noise: every 8×8 block has edges and none is smooth.
+func fixtureHatching(x, y int) float64 { return float64(60 + 140*((x+y)%8/4)) }
+
+// fixtureColumns has an 8-pixel grid of columns but no compression.
+func fixtureColumns(x, _ int) float64 { return float64(40 + 160*(x/8%2)) }
+
+// fixtureRect centres a square of the given side on a 256×256 page.
+func fixtureRect(side int, ink, paper float64) func(int, int) float64 {
+	return func(x, y int) float64 {
+		if 2*x >= 256-side && 2*x < 256+side && 2*y >= 256-side && 2*y < 256+side {
+			return ink
+		}
+		return paper
+	}
+}
+
+// fixtureMargin leaves three quarters of the image plain.
+func fixtureMargin(x, y int) float64 {
+	if x < 192 {
+		return 128
+	}
+	return fixtureSmooth(x, y)
+}
+
+// fixtureHalf puts left on the left half and right on the rest.
+func fixtureHalf(left, right func(int, int) float64) func(int, int) float64 {
+	return func(x, y int) float64 {
+		if x < 128 {
+			return left(x, y)
+		}
+		return right(x, y)
 	}
 }
 
@@ -167,10 +263,18 @@ func TestImageQualityFeatureScoresRiseWithTheirProperty(t *testing.T) {
 			fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return 150 + fixtureStripes(x, y)*40/255 }),
 		},
 		{"sparsity", featureSparsity, fixtureURL(t, 256, 256, 0, fixtureSquare(128)), fixtureURL(t, 256, 256, 0, fixtureSquare(32))},
+		// The white border is the background, so the larger dark square is more
+		// foreground even though it is the larger class.
+		{"sparsity of a growing mark", featureSparsity, fixtureURL(t, 256, 256, 0, fixtureRect(224, 0, 255)), fixtureURL(t, 256, 256, 0, fixtureRect(170, 0, 255))},
 		{"noise", featureNoise, fixtureURL(t, 256, 256, 0, fixtureNoise(4)), fixtureURL(t, 256, 256, 0, fixtureNoise(12))},
 		// Strong grain clips some pixels of every block on bright paper.
+		// Only the smooth half shows noise; the hatching beside it has none.
+		{"noise beside texture", featureNoise, fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureHatching, fixtureFlat(128))), fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureHatching, fixtureNoise(8)))},
 		{"noise on bright paper", featureNoise, fixtureURL(t, 256, 256, 0, fixtureBright(fixtureNoise(4))), fixtureURL(t, 256, 256, 0, fixtureBright(fixtureNoise(20)))},
 		{"block artifacts", featureBlockArtifacts, fixtureURL(t, 256, 256, 0, fixtureSmooth), fixtureURL(t, 256, 256, 10, fixtureSmooth)},
+		// A plain margin has no steps to compare, so even a wide one does not
+		// hide the blocks beside it, as on a page with little text.
+		{"block artifacts beside a wide plain margin", featureBlockArtifacts, fixtureURL(t, 256, 256, 0, fixtureMargin), fixtureURL(t, 256, 256, 10, fixtureMargin)},
 		{"glare", featureGlare, fixtureURL(t, 256, 256, 0, fixtureSpot(200)), fixtureURL(t, 256, 256, 0, fixtureSpot(60))},
 		{"uneven lighting", featureUnevenLighting, fixtureURL(t, 256, 256, 0, fixtureGradient(210, 190)), fixtureURL(t, 256, 256, 0, fixtureGradient(240, 120))},
 		{"mixed sharpness", featureMixedSharpness, fixtureURL(t, 256, 256, 0, fixtureStripes), fixtureURL(t, 256, 256, 0, fixtureSoftFrom(128))},
@@ -203,12 +307,21 @@ func TestImageQualityFeatureScoresOnKnownImages(t *testing.T) {
 		{"level ramp has no skew", fixtureURL(t, 256, 256, 0, fixtureRamp(0)), featureSkew, 0},
 		{"grainy level text has no skew", fixtureURL(t, 256, 256, 0, fixtureGrainyText()), featureSkew, 0},
 		{"stripes have no blank cells", fixtureURL(t, 256, 256, 0, fixtureStripes), featureBlankness, 0},
+		// One rule across each 32-pixel cell is 3% of its pixels.
+		{"one faint rule per cell is a mark", fixtureURL(t, 256, 256, 0, func(_, y int) float64 { return float64(255 - 55*(1-min(1, (y+16)%32))) }), featureBlankness, 0},
 		{"large image is not small", fixtureURL(t, 384, 400, 0, fixtureStripes), featureSmallDimensions, 0},
 		{"black and white is full contrast", fixtureURL(t, 256, 256, 0, fixtureStripes), featureLowContrast, 0},
 		{"one dark mark is full contrast", fixtureURL(t, 256, 256, 0, fixtureSquare(16)), featureLowContrast, 0},
-		{"half black has no sparsity", fixtureURL(t, 256, 256, 0, fixtureStripes), featureSparsity, 0},
+		{"mostly covered page has no sparsity", fixtureURL(t, 256, 256, 0, fixtureRect(224, 0, 255)), featureSparsity, 0},
 		{"mid gray has no noise", fixtureURL(t, 256, 256, 0, fixtureFlat(128)), featureNoise, 0},
+		{"smooth shading has no noise", fixtureURL(t, 256, 256, 0, fixtureSmooth), featureNoise, 0},
+		// Nine whole 8×8 blocks.
+		{"24 pixel gray square has no noise", fixtureURL(t, 24, 24, 0, fixtureFlat(128)), featureNoise, 0},
 		{"unit ramp has no blocks", fixtureURL(t, 256, 256, 0, func(x, _ int) float64 { return float64(x) }), featureBlockArtifacts, 0},
+		// Edges on the 8-pixel grid along one direction only, and edges that do
+		// not repeat, are content rather than compression.
+		{"columns on the 8-pixel grid are not blocks", fixtureURL(t, 256, 64, 0, fixtureColumns), featureBlockArtifacts, 0},
+		{"one dark square is not a block grid", fixtureURL(t, 256, 256, 0, fixtureRect(170, 0, 255)), featureBlockArtifacts, 0},
 		// Text lines on an 8-pixel pitch, as in a code editor, repeat one way only.
 		{"rows every 8 pixels are not blocks", fixtureURL(t, 256, 256, 0, func(x, y int) float64 {
 			if y%8 == 0 {
@@ -217,6 +330,7 @@ func TestImageQualityFeatureScoresOnKnownImages(t *testing.T) {
 			return fixtureSmooth(x, 0)
 		}), featureBlockArtifacts, 0},
 		{"white page has no glare", fixtureURL(t, 256, 256, 0, func(_, y int) float64 { return float64(255 * min(1, y%16)) }), featureGlare, 0},
+		{"white border around a dark square is not glare", fixtureURL(t, 256, 256, 0, fixtureRect(170, 0, 255)), featureGlare, 0},
 		{"white page under a dark bar has no glare", fixtureURL(t, 256, 256, 0, func(_, y int) float64 { return float64(40 + 215*min(1, y/32)) }), featureGlare, 0},
 		{"even gray has even lighting", fixtureURL(t, 256, 256, 0, fixtureFlat(200)), featureUnevenLighting, 0},
 		{"page beside a dark desk is evenly lit", fixtureURL(t, 256, 256, 0, func(x, _ int) float64 { return float64(240 - 200*min(1, x/128)) }), featureUnevenLighting, 0},
@@ -231,13 +345,19 @@ func TestImageQualityFeatureScoresOnKnownImages(t *testing.T) {
 		{"ramp tilted the other way", fixtureURL(t, 256, 256, 0, fixtureRamp(-30)), featureSkew, 30. / 45},
 		{"45 degrees is the most skew", fixtureURL(t, 256, 256, 0, fixtureRamp(45)), featureSkew, 1},
 		{"flat image is blank", fixtureURL(t, 256, 256, 0, fixtureFlat(200)), featureBlankness, 1},
+		{"light grain leaves a page blank", fixtureURL(t, 256, 256, 0, fixtureNoise(5)), featureBlankness, 1},
 		{"96 pixel side", fixtureURL(t, 96, 400, 0, fixtureStripes), featureSmallDimensions, .75},
 		{"40 gray levels", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return 150 + fixtureStripes(x, y)*40/255 }), featureLowContrast, 1 - 40./255},
 		{"flat image is all low contrast", fixtureURL(t, 256, 256, 0, fixtureFlat(128)), featureLowContrast, 1},
 		{"32 pixel mark", fixtureURL(t, 256, 256, 0, fixtureSquare(32)), featureSparsity, 1 - 2./64},
+		{"light mark on a dark page", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return 255 - fixtureSquare(32)(x, y) }), featureSparsity, 1 - 2./64},
+		{"dark square on a light page", fixtureURL(t, 256, 256, 0, fixtureRect(170, 0, 255)), featureSparsity, 1 - 2*170.*170/256/256},
+		{"light square on a dark page", fixtureURL(t, 256, 256, 0, fixtureRect(170, 200, 60)), featureSparsity, 1 - 2*170.*170/256/256},
 		// Immerkær's mask responds with 16 times a one-pixel checkerboard's amplitude.
 		{"checkerboard of ±3", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return float64(125 + (x+y)%2*6) }), featureNoise, math.Sqrt(math.Pi/2) / 6 * 16 * 3 / 16},
 		{"8 pixel mosaic", fixtureURL(t, 256, 256, 0, fixtureMosaic), featureBlockArtifacts, 1},
+		// A highlight smaller than a cell scores its share of one.
+		{"small spot", fixtureURL(t, 256, 256, 0, fixtureSpotAt(144, 144, 12, 60)), featureGlare, math.Pi * 12 * 12 / 1024},
 		{"white cell in light gray", fixtureURL(t, 256, 256, 0, func(x, y int) float64 {
 			if x/32 == 3 && y/32 == 3 {
 				return 255
@@ -271,10 +391,19 @@ func TestImageQualityFeaturesWithoutEnoughEvidence(t *testing.T) {
 		{"too few pixels for the range", tiny, featureLowContrast},
 		{"flat image has no foreground", fixtureURL(t, 256, 256, 0, fixtureFlat(128)), featureSparsity},
 		{"ramp splits no foreground", fixtureURL(t, 256, 256, 0, func(x, _ int) float64 { return float64(x) }), featureSparsity},
+		// Each tone holds half of the border, so neither is clearly the page.
+		{"halves leave the background unclear", fixtureURL(t, 256, 256, 0, fixtureHalf(fixtureFlat(0), fixtureFlat(255))), featureSparsity},
+		{"clean hatching has no smooth region", fixtureURL(t, 256, 256, 0, fixtureHatching), featureNoise},
+		// Dots vary in every direction, like noise, but far more than their
+		// Immerkær estimate explains.
+		{"clean dots have no smooth region", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return float64(60 + 140*min(1, x%4/2+y%4/2)) }), featureNoise},
 		{"clipped image hides noise", fixtureURL(t, 256, 256, 0, fixtureStripes), featureNoise},
 		{"too few blocks for noise", tiny, featureNoise},
 		{"too few unclipped blocks", fixtureURL(t, 256, 256, 0, fixturePatch(fixtureNoise(8))), featureNoise},
 		{"too few block boundaries", fixtureURL(t, 32, 32, 0, fixtureMosaic), featureBlockArtifacts},
+		// 63 rows leave the tiles too short to compare rows, so the columns
+		// alone cannot decide.
+		{"too few row boundaries", fixtureURL(t, 256, 63, 0, fixtureColumns), featureBlockArtifacts},
 		{"too little surrounding area", fixtureURL(t, 8, 64, 0, fixtureStripes), featureGlare},
 		{"no background", fixtureURL(t, 256, 256, 0, func(x, y int) float64 { return float64((x*7919 + y*104729) % 256) }), featureUnevenLighting},
 		{"too little background", fixtureURL(t, 256, 256, 0, func(x, y int) float64 {
@@ -350,9 +479,9 @@ func TestImageQualityFeaturesAggregatePerFeature(t *testing.T) {
 }
 
 // Photos and scans arrive far larger than the 384-pixel reduced image. The
-// contrast histogram and the tiles read full-resolution pixels, so the same
-// texture scores the same small and large; reducing would gray thin strokes,
-// average noise away and hide the JPEG grid.
+// histogram, the grid cells and the tiles read full-resolution pixels, so the
+// same texture scores the same small and large; reducing would gray thin
+// strokes, average noise away and hide the JPEG grid.
 func TestImageQualityFeaturesKeepTheirScaleOnLargeImages(t *testing.T) {
 	const w, h = 1700, 1100
 	for _, tc := range []struct {
@@ -368,6 +497,12 @@ func TestImageQualityFeaturesKeepTheirScaleOnLargeImages(t *testing.T) {
 		{"JPEG blocks", featureBlockArtifacts, 10, fixtureSmooth, fixtureSmooth},
 		{"half out of focus", featureMixedSharpness, 0, fixtureSoftFrom(128), fixtureSoftFrom(w / 2)},
 		{"tilted lines", featureSkew, 0, fixtureWave(30), fixtureWave(30)},
+		{"faint rules are marks", featureBlankness, 0, fixtureFaintRules, fixtureFaintRules},
+		{"faded strokes are marks", featureBlankness, 0, fixtureStrokes(150, 190), fixtureStrokes(150, 190)},
+		{"thin strokes cover the same share", featureSparsity, 0, fixtureStrokes(0, 255), fixtureStrokes(0, 255)},
+		{"thin strokes have two gray levels", featureGrayscaleEntropy, 0, fixtureStrokes(0, 255), fixtureStrokes(0, 255)},
+		{"thin strokes on evenly lit paper", featureUnevenLighting, 0, fixtureStrokes(0, 255), fixtureStrokes(0, 255)},
+		{"thin strokes on white paper are not glare", featureGlare, 0, fixtureStrokes(0, 255), fixtureStrokes(0, 255)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			small := fixtureScores(t, fixtureURL(t, 256, 256, tc.jpegQuality, tc.small))
@@ -404,7 +539,12 @@ func TestImageQualityFeaturesReadEveryPixelLayout(t *testing.T) {
 		for x := range r.Dx() {
 			v := uint8(255)
 			if x >= 100 {
-				v = uint8(min(255, max(0, math.Round(text(x, y)+grain(x, y)-128))))
+				// Lines of text with blank paper between them.
+				ink := 200.
+				if y%40 < 20 {
+					ink = text(x, y)
+				}
+				v = uint8(min(255, max(0, math.Round(ink+grain(x, y)-128))))
 			}
 			gray.SetGray(x, y, color.Gray{Y: v})
 			gray16.SetGray16(x, y, color.Gray16{Y: uint16(v) * 0x101})
@@ -447,5 +587,77 @@ func TestImageQualityFeaturesOnExtremeSizes(t *testing.T) {
 				t.Fatalf("%d×%d: known %v", w, h, got.known)
 			}
 		}
+	}
+}
+
+// Moving a page by a pixel, or cropping one off, changes nothing about its
+// quality. Scores must not depend on where content falls against the sampled
+// rows, the grid cells or the 8-pixel tiles.
+func TestImageQualityFeaturesIgnoreWherePatternsFall(t *testing.T) {
+	all := []int(nil)
+	litText := func(x, y int) float64 {
+		return fixtureStrokes(40, 255)(x, y) * (240 - 120*float64(x)/255) / 255
+	}
+	jpegWhole, jpegCropped := fixtureCroppedJPEG(t)
+	for _, tc := range []struct {
+		name     string
+		a, b     string
+		features []int
+	}{
+		// A 768-pixel page is reduced 2×2, so the rules fall on the first or
+		// the second row of each box.
+		{"ruled page one row lower", fixtureURL(t, 768, 768, 0, fixtureRuled(0)), fixtureURL(t, 768, 768, 0, fixtureRuled(1)), all},
+		// The 32-pixel squares line up with the 8×8 grid of a 256-pixel image.
+		{"checkerboard one pixel over", fixtureURL(t, 256, 256, 0, fixtureChecker(32)), fixtureURL(t, 256, 256, 0, fixtureShift(fixtureChecker(32), 1, 1)), all},
+		{"spot one pixel over", fixtureURL(t, 256, 256, 0, fixtureSpotAt(128, 128, 12, 60)), fixtureURL(t, 256, 256, 0, fixtureSpotAt(129, 129, 12, 60)), all},
+		// Between four cells or inside one, the same highlight is the same glare.
+		{"spot half a cell over", fixtureURL(t, 256, 256, 0, fixtureSpotAt(128, 128, 12, 60)), fixtureURL(t, 256, 256, 0, fixtureSpotAt(144, 144, 12, 60)), []int{featureGlare}},
+		{"lit text one pixel over", fixtureURL(t, 256, 256, 0, litText), fixtureURL(t, 256, 256, 0, fixtureShift(litText, 1, 1)), all},
+		{"grainy text one row shorter", fixtureURL(t, 256, 256, 0, fixtureGrainyText()), fixtureURL(t, 256, 255, 0, fixtureGrainyText()), all},
+		{"tilted lines one pixel over", fixtureURL(t, 256, 256, 0, fixtureWave(30)), fixtureURL(t, 256, 256, 0, fixtureShift(fixtureWave(30), 1, 1)), all},
+		{"JPEG cropped by a row and a column", jpegWhole, jpegCropped, all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := fixtureScores(t, tc.a), fixtureScores(t, tc.b)
+			features := tc.features
+			if features == nil {
+				for feature := range imageFeatureCount {
+					features = append(features, feature)
+				}
+			}
+			for _, feature := range features {
+				if a.known[feature] != b.known[feature] || math.Abs(a.value[feature]-b.value[feature]) > .05 {
+					t.Errorf("%s: %v (known %v), then %v (known %v)", config.ImageFeatureNames()[feature],
+						a.value[feature], a.known[feature], b.value[feature], b.known[feature])
+				}
+			}
+		})
+	}
+}
+
+// fixtureCancelAtEnd cancels its context when its last pixel is read.
+type fixtureCancelAtEnd struct {
+	*image.Gray
+	cancel context.CancelFunc
+}
+
+func (im fixtureCancelAtEnd) RGBA64At(x, y int) color.RGBA64 {
+	if r := im.Rect; x == r.Max.X-1 && y == r.Max.Y-1 {
+		im.cancel()
+	}
+	return im.Gray.RGBA64At(x, y)
+}
+
+func (im fixtureCancelAtEnd) At(x, y int) color.Color { return im.RGBA64At(x, y) }
+
+// An image canceled while it is read reports failure, whatever its size.
+func TestImageFeaturesFailWhenCanceledOnTheLastPixel(t *testing.T) {
+	for _, side := range []int{8, 256} {
+		ctx, cancel := context.WithCancel(t.Context())
+		im := fixtureCancelAtEnd{Gray: fixtureGray(side, side, fixtureStripes), cancel: cancel}
+		if got, ok := measureImageFeatures(ctx, im); ok {
+			t.Errorf("%d×%d: scored %+v after cancellation", side, side, got)
+		}
+		cancel()
 	}
 }

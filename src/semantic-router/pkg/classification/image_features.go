@@ -117,24 +117,22 @@ func measureImageFeatures(ctx context.Context, im image.Image) (imageFeatures, b
 	if side := max(w, h); side > featureImageSide {
 		w, h = max(3, w*featureImageSide/side), max(3, h*featureImageSide/side)
 	}
-	var hist [256]int
-	gray, ok := averageFeaturePixels(ctx, im, b, w, h, &hist)
+	grid := newFeatureGrid(w, h)
+	gray, ok := averageFeaturePixels(ctx, im, b, w, h, grid)
 	if !ok {
 		return imageFeatures{}, false
 	}
 	var features imageFeatures
 	measureGrayFeatures(&features, gray, w, h)
 	features.set(featureSmallDimensions, 1-float64(min(b.Dx(), b.Dy()))/featureImageSide)
-	if len(gray) < featureMinSamples {
-		return features, true
+	if len(gray) >= featureMinSamples {
+		measureGrayQuality(&features, gray, w, h, grid)
+		tiles, ok := readFeatureTiles(ctx, im, b)
+		if !ok {
+			return imageFeatures{}, false
+		}
+		measureTileQuality(&features, tiles)
 	}
-	measureLowContrast(&features, &hist)
-	measureGrayQuality(&features, gray, w, h)
-	tiles, ok := readFeatureTiles(ctx, im, b)
-	if !ok {
-		return imageFeatures{}, false
-	}
-	measureTileQuality(&features, tiles)
 	if ctx.Err() != nil {
 		return imageFeatures{}, false
 	}
@@ -143,8 +141,8 @@ func measureImageFeatures(ctx context.Context, im image.Image) (imageFeatures, b
 
 // Box-average grayscale when reducing dimensions to avoid aliasing dense
 // patterns into spurious edges. Accumulate a row at a time for cancellation.
-// A non-nil hist counts the full-resolution pixels of each box's first row.
-func averageFeaturePixels(ctx context.Context, im image.Image, b image.Rectangle, w, h int, hist *[256]int) ([]float64, bool) {
+// A non-nil grid counts every pixel in its cells.
+func averageFeaturePixels(ctx context.Context, im image.Image, b image.Rectangle, w, h int, grid *featureGrid) ([]float64, bool) {
 	gray := make([]float64, w*h)
 	grayAt := featureGraySampler(im)
 	xBounds := make([]int, w+1)
@@ -158,8 +156,10 @@ func averageFeaturePixels(ctx context.Context, im image.Image, b image.Rectangle
 			if ctx.Err() != nil {
 				return nil, false
 			}
-			if hist != nil && sy == y0 {
+			if grid != nil {
+				cells := grid.hists[y*grid.gy/h*grid.gx:]
 				for x, sum := range row {
+					hist := &cells[x*grid.gx/w]
 					for sx := xBounds[x]; sx < xBounds[x+1]; sx++ {
 						v := grayAt(sx, sy)
 						sum += v
@@ -179,6 +179,9 @@ func averageFeaturePixels(ctx context.Context, im image.Image, b image.Rectangle
 		for x := range row {
 			row[x] /= float64((xBounds[x+1] - xBounds[x]) * (y1 - y0))
 		}
+	}
+	if grid != nil {
+		grid.addBorders(grayAt, b, xBounds, h)
 	}
 	return gray, true
 }

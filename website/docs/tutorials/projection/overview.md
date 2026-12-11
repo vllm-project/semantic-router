@@ -128,13 +128,13 @@ of the property:
 | `blur` | Lower Laplacian variance, which can indicate blur or simply a smooth image. |
 | `edge_density` | Larger average grayscale changes between adjacent pixels, which can indicate dense text or chart structure. |
 | `skew` | Text or lines tilted further from horizontal or vertical; 1 is 45°. Unknown when no direction dominates, as in most photos. |
-| `blankness` | A larger share of the image is plain, with no detail. |
+| `blankness` | A larger share of the image is plain, with no detail. Light grain is not detail, but a faint line is. |
 | `small_dimensions` | A shorter side further below 384 pixels; 0 at 384 or more. |
 | `low_contrast` | A narrower range between the darkest and lightest pixels, as in a faded scan. |
-| `sparsity` | A smaller share of foreground, such as a page with little text. Unknown when the image does not split into foreground and background, as in most photos. |
-| `noise` | Stronger grain in the smoothest regions. Unknown with fewer than eight 8 × 8 blocks that are at most a quarter pure black or white, as in a screenshot on a pure white background. |
-| `block_artifacts` | Stronger steps on an 8-pixel grid, as left by heavy JPEG compression, wherever the grid starts. Unknown when both sides are under 64 pixels. |
-| `glare` | Clipped highlights surrounded by darker areas, such as a reflection on a photographed page. Unknown on very small or narrow images. |
+| `sparsity` | A smaller share of foreground, such as a page with little text. The background is the tone that fills the image's outer edge. Unknown when the image does not split into two tones, or when neither tone fills the edge, as in most photos. |
+| `noise` | Stronger grain in the smoothest regions. Unknown with fewer than eight smooth 8 × 8 blocks, free of edges, strokes and texture and at most a quarter pure black or white, as in a screenshot on a pure white background or a page of fine hatching. |
+| `block_artifacts` | Stronger steps along most lines of an 8-pixel grid in both directions, as left by heavy JPEG compression, wherever the grid starts. Unknown when either side is under 64 pixels. |
+| `glare` | Clipped highlights away from the image's edges and surrounded by darker areas, such as a reflection on a photographed page. Unknown on very small or narrow images. |
 | `uneven_lighting` | A larger brightness change across the plain background, such as a shadow or vignette. Unknown when too little of the image is plain background. |
 | `mixed_sharpness` | A larger gap between the sharpest and softest regions, as when part of a page is out of focus. Unknown when fewer than two regions have enough edges. |
 | `grayscale_entropy` | More gray levels in use: photos score high and two-tone text low. |
@@ -151,9 +151,11 @@ current turn. System and developer messages do not end the turn; tool results
 and earlier turns do not contribute images. It accepts only inline base64 PNG
 or JPEG and never fetches URLs. After base64 decoding, each image is limited to
 2 MiB of image data and 4,194,304 pixels, with dimensions of at least 3 × 3.
-The analysis reduces the long side to at most 384 pixels; `noise`,
-`block_artifacts` and `mixed_sharpness` also read up to 16 tiles of at most
-96 × 96 pixels at full resolution. Unreadable images do not contribute. If no
+`low_contrast`, `sparsity`, `grayscale_entropy`, `blankness` and
+`uneven_lighting` count every pixel. The other indicators read a copy reduced
+to at most 384 pixels on the long side; `noise`, `block_artifacts` and
+`mixed_sharpness` also read up to 16 tiles of at most 96 × 96 pixels at full
+resolution. Unreadable images do not contribute. If no
 image gives an indicator a value, a score that uses it is unknown; a
 lower-priority image-presence decision can provide the fallback.
 

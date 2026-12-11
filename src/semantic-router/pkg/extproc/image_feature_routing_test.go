@@ -73,6 +73,9 @@ func TestImageFeatureRoutingSendsFadedScansToLargerModel(t *testing.T) {
 	runImageRoutingCases(t, []imageRoutingCase{
 		{"clear", [][]string{{clear}}, "general-small", "clear-scan", on},
 		{"faded", [][]string{{faded}}, "general-large", "faded-scan", on},
+		// Moving thin rules down one row changes nothing about the page.
+		{"ruled page", [][]string{{imageRoutingRuledURL(t, 0)}}, "general-small", "clear-scan", on},
+		{"ruled page one row lower", [][]string{{imageRoutingRuledURL(t, 1)}}, "general-small", "clear-scan", on},
 		// The most faded image of the turn decides, and one that cannot be read
 		// does not hide the others.
 		{"clear and faded", [][]string{{clear, faded}}, "general-large", "faded-scan", on},
@@ -168,14 +171,32 @@ func imageRoutingTestURL(t *testing.T, dense bool) string {
 // imageRoutingScanURL draws short text-like lines in the ink shade on paper.
 func imageRoutingScanURL(t *testing.T, side int, ink, paper uint8) string {
 	t.Helper()
+	return imageRoutingPageURL(t, side, func(x, y int) uint8 {
+		if y%8 < 2 && x%6 < 3 {
+			return ink
+		}
+		return paper
+	})
+}
+
+// imageRoutingRuledURL draws a one-pixel rule on every 16th row of a page
+// large enough to be reduced, starting at row.
+func imageRoutingRuledURL(t *testing.T, row int) string {
+	t.Helper()
+	return imageRoutingPageURL(t, 768, func(_, y int) uint8 {
+		if y%16 == row {
+			return 40
+		}
+		return 230
+	})
+}
+
+func imageRoutingPageURL(t *testing.T, side int, pixel func(x, y int) uint8) string {
+	t.Helper()
 	im := image.NewGray(image.Rect(0, 0, side, side))
 	for y := range side {
 		for x := range side {
-			v := paper
-			if y%8 < 2 && x%6 < 3 {
-				v = ink
-			}
-			im.SetGray(x, y, color.Gray{Y: v})
+			im.SetGray(x, y, color.Gray{Y: pixel(x, y)})
 		}
 	}
 	var buf bytes.Buffer
