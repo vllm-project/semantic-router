@@ -5,6 +5,7 @@ memory works correctly alongside the system_prompt plugin.
 """
 
 import time
+import uuid
 
 from memory_tests.base import PREVIEW_LENGTH, MemoryFeaturesTest
 
@@ -19,12 +20,11 @@ class MemoryStorageTest(MemoryFeaturesTest):
             "Natural conversation, query in NEW sessions to verify Milvus storage",
         )
 
-        conversation_message = """
-        I had a great day today! Had lunch with my brother Tom at the new sushi place
-        downtown. He told me he's getting married next spring to his girlfriend Anna.
-        I'm so happy for them! Oh, and I finally bought that new laptop I've been
-        looking at - a MacBook Pro M3.
-        """
+        laptop_model = f"cedarbook-{uuid.uuid4().hex[:8]}"
+        conversation_message = (
+            "I bought a new laptop this weekend. "
+            f"I chose the {laptop_model} model for my new laptop."
+        )
 
         result = self.send_memory_request(message=conversation_message, auto_store=True)
         self.assertIsNotNone(result, "Failed to process conversation")
@@ -32,47 +32,27 @@ class MemoryStorageTest(MemoryFeaturesTest):
         self.wait_for_storage()
 
         if self.milvus.is_available():
-            count = self.milvus.count_memories(self.test_user)
-            if count > 0:
-                print(f"   ✓ Stored {count} memories in Milvus")
-                for keyword in ["tom", "anna", "macbook"]:
-                    memories = self.milvus.search_memories(self.test_user, keyword)
-                    if memories:
-                        print(f"   ✓ Found '{keyword}' in Milvus")
-            else:
-                self.print_test_result(False, "No turns stored in Milvus")
-                self.fail("Memory storage failed: no memories stored")
+            memories = self.milvus.search_memories(self.test_user, laptop_model)
+            self.assertTrue(
+                memories, f"No stored memory contains laptop model {laptop_model!r}"
+            )
         else:
             print("   ⚠️  Milvus verification skipped (not available)")
 
         self.flush_and_wait(8)
 
-        queries = [
-            ("Tell me about my brother Tom and the sushi lunch", ["tom"]),
-            ("What MacBook laptop did I buy?", ["macbook", "m3"]),
-            ("Who is Tom getting married to?", ["anna"]),
-        ]
-
-        successful_queries = 0
-        for query, expected_keywords in queries:
-            print(f"\n   Querying (NEW SESSION): {query}")
-            _, found = self.query_with_retry(
-                query, expected_keywords, max_attempts=2, wait_between=5
-            )
-            if found:
-                print(f"   ✓ Found from Milvus: {found}")
-                successful_queries += 1
-            else:
-                print(f"   ✗ Keywords not found: {expected_keywords}")
-
-        if successful_queries >= 1:
-            self.print_test_result(
-                True,
-                f"Stored and retrieved {successful_queries}/3 turns from Milvus",
-            )
-        else:
-            self.print_test_result(False, "No turns stored or retrieved from Milvus")
-            self.fail("Memory storage failed: no turns found in Milvus")
+        query = "What model did I choose for the new laptop I bought this weekend?"
+        output, found = self.query_with_retry(
+            query, [laptop_model], max_attempts=2, wait_between=5
+        )
+        self.assertTrue(
+            found,
+            f"New session did not retrieve laptop model {laptop_model!r}. "
+            f"Response: {output[:PREVIEW_LENGTH]!r}",
+        )
+        self.print_test_result(
+            True, f"Retrieved stored laptop model {laptop_model!r} in a new session"
+        )
 
 
 class PluginCombinationTest(MemoryFeaturesTest):

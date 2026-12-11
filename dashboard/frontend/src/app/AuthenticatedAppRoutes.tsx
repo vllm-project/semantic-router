@@ -15,6 +15,7 @@ import NotFoundPage from '../pages/NotFoundPage'
 import type { DashboardCapabilities } from '../contexts/dashboardCapabilities'
 import type { ConfigSection } from '../components/ConfigNav'
 import { canAccessDashboardPath, type PermissionUser } from '../utils/accessControl'
+import NoAccessState from '../components/NoAccessState'
 import {
   loadAgentRunPage,
   loadConfigPage,
@@ -30,6 +31,7 @@ import {
   loadModelHubPage,
   loadMonitoringPage,
   loadPlaygroundPage,
+  loadRoutingMemoryPage,
   loadSetupWizardPage,
   loadStatusPage,
   loadTopologyPage,
@@ -72,6 +74,9 @@ const shellPageElements: Record<ShellRoutePage, React.ReactElement> = {
   requests: <RecoverableLazyRoute loader={loadInsightsPage} routeLabel="Requests" />,
   'request-record': <RecoverableLazyRoute loader={loadInsightsRecordPage} routeLabel="Request" />,
   'agent-run': <RecoverableLazyRoute loader={loadAgentRunPage} routeLabel="Agent run" />,
+  'routing-memory': (
+    <RecoverableLazyRoute loader={loadRoutingMemoryPage} routeLabel="Routing memory" />
+  ),
   evaluations: <RecoverableLazyRoute loader={loadEvaluationPage} routeLabel="Evaluations" />,
   status: <RecoverableLazyRoute loader={loadStatusPage} routeLabel="Status" />,
   logs: <RecoverableLazyRoute loader={loadLogsPage} routeLabel="Logs" />,
@@ -134,7 +139,7 @@ export const renderAuthenticatedAppRoutes = ({
     const allowed = canAccessDashboardPath(user, route.path)
     const page = shellPageElements[route.page]
     const element = !allowed ? (
-      <Navigate to="/" replace />
+      <NoAccessState />
     ) : route.page === 'evaluations' ? (
       <EvaluationAvailabilityRoute
         capability={capabilities?.evaluation}

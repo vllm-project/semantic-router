@@ -150,7 +150,7 @@ func runRouterProcess(ctx context.Context, opts runtimeOptions) (runErr error) {
 	shutdownTracing = initializeTracing(cfg)
 	initializeWindowedMetricsIfEnabled(cfg)
 
-	metricsServer = startMetricsServerIfEnabled(cfg, opts.metricsPort)
+	metricsServer = startMetricsServerIfEnabled(cfg, opts.metricsBind, opts.metricsPort)
 	startProfilingServerIfEnabled(cfg, opts, &shutdownHooks)
 
 	err = initializeRuntimeDependencies(cfg, startupWriter, &shutdownHooks, runtimeRegistry)

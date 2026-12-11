@@ -773,7 +773,7 @@ func TestRouterLearningProtectionAgentHeaderIsOptional(t *testing.T) {
 	}
 	empty := " "
 	cfg.Identity.Headers.Agent = &empty
-	err := validateRouterLearningProtectionConfig(cfg, RouterHeadersConfig{}.SessionIDHeaderNames())
+	err := validateRouterLearningProtectionConfig(cfg, RouterHeadersConfig{}.SessionIDHeaderNames(), IdentityConfig{}.HeaderNames())
 	if err == nil || !strings.Contains(err.Error(), "identity.headers.agent cannot be empty") {
 		t.Fatalf("expected empty agent header to be rejected, got %v", err)
 	}

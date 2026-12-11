@@ -581,7 +581,13 @@ def test_dashboard_prints_cluster_url_and_port_forward(
 
 
 class TestCLITargetRouting:
-    def test_serve_default_target_builds_docker_backend(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize(
+        ("policy_args", "expected_policy"),
+        [([], "always"), (["--image-pull-policy", "never"], "never")],
+    )
+    def test_serve_default_target_builds_docker_backend(
+        self, monkeypatch, tmp_path, policy_args, expected_policy
+    ):
         monkeypatch.setattr(
             "cli.runtime_lifecycle.get_container_runtime", lambda: "docker"
         )
@@ -595,13 +601,11 @@ class TestCLITargetRouting:
             encoding="utf-8",
         )
 
-        class _FakeDocker:
-            def deploy(self, **kw):
-                pass
+        backend = MagicMock()
 
         def _fake_build(target, **kw):
             built.append(resolve_target(target))
-            return _FakeDocker()
+            return backend
 
         monkeypatch.setattr(rt, "_build_backend", _fake_build)
         monkeypatch.setattr(
@@ -617,13 +621,67 @@ class TestCLITargetRouting:
                 "serve",
                 "--config",
                 str(config_path),
-                "--image-pull-policy",
-                "never",
+                *policy_args,
             ],
         )
 
         assert result.exit_code == 0, result.output
         assert built == ["docker"]
+        assert backend.deploy.call_args.kwargs["pull_policy"] == expected_policy
+
+    @pytest.mark.parametrize("profile_policy", [None, "IfNotPresent", "Never"])
+    def test_serve_kubernetes_preserves_helm_pull_policy(
+        self, monkeypatch, tmp_path, profile_policy
+    ):
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text(
+            "version: v0.5\nlisteners:\n  - name: http\n    address: 0.0.0.0\n    port: 8899\n",
+            encoding="utf-8",
+        )
+        args = [
+            "serve",
+            "--target",
+            "kubernetes",
+            "--platform",
+            "cpu",
+            "--config",
+            str(config_path),
+            "--chart-dir",
+            str(tmp_path),
+            "--image",
+            "registry.example/router:cached",
+        ]
+        if profile_policy is not None:
+            (tmp_path / "values-cached.yaml").write_text(
+                yaml.safe_dump({"image": {"pullPolicy": profile_policy}}),
+                encoding="utf-8",
+            )
+            args.extend(["--profile", "cached"])
+
+        image_values = {}
+
+        def capture_helm_values(_backend, values_path, **_kwargs):
+            values = yaml.safe_load(Path(values_path).read_text(encoding="utf-8"))
+            image_values.update(values["image"])
+
+        monkeypatch.setattr(K8sBackend, "_require_tool", lambda *_args: None)
+        monkeypatch.setattr(K8sBackend, "_deploy_helm_values", capture_helm_values)
+
+        result = CliRunner().invoke(main, args)
+
+        assert result.exit_code == 0, result.output
+        expected_image = {"repository": "registry.example/router", "tag": "cached"}
+        if profile_policy is not None:
+            expected_image["pullPolicy"] = profile_policy
+        assert image_values == expected_image
+
+    def test_serve_rejects_explicit_docker_pull_policy_for_kubernetes(self):
+        result = CliRunner().invoke(
+            main, ["serve", "--target", "kubernetes", "--image-pull-policy", "always"]
+        )
+
+        assert result.exit_code == 2, result.output
+        assert "--image-pull-policy applies to the docker target" in result.output
 
     def test_stop_target_k8s_builds_k8s_backend(self, monkeypatch):
         built = []

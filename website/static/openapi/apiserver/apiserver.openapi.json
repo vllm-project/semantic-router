@@ -19945,11 +19945,18 @@
                               "caller_login": {
                                 "type": "boolean"
                               },
+                              "cost_source": {
+                                "type": "string"
+                              },
                               "partial_usage": {
                                 "type": "boolean"
                               },
                               "pricing_source": {
                                 "type": "string"
+                              },
+                              "reasoning_tokens": {
+                                "nullable": true,
+                                "type": "integer"
                               },
                               "router_calls": {
                                 "nullable": true,
@@ -20182,6 +20189,9 @@
                             "type": "boolean"
                           },
                           "jailbreak_type": {
+                            "type": "string"
+                          },
+                          "ladder_move": {
                             "type": "string"
                           },
                           "learning": {
@@ -21356,6 +21366,9 @@
                           "reasoning_effort": {
                             "type": "string"
                           },
+                          "reasoning_effort_source": {
+                            "type": "string"
+                          },
                           "reasoning_mode": {
                             "type": "string"
                           },
@@ -22159,6 +22172,9 @@
                                           },
                                           "Weight": {
                                             "type": "number"
+                                          },
+                                          "rung": {
+                                            "type": "integer"
                                           }
                                         },
                                         "required": [
@@ -22204,6 +22220,9 @@
                                                 },
                                                 "Weight": {
                                                   "type": "number"
+                                                },
+                                                "rung": {
+                                                  "type": "integer"
                                                 }
                                               },
                                               "required": [
@@ -22288,6 +22307,9 @@
                                           },
                                           "Weight": {
                                             "type": "number"
+                                          },
+                                          "rung": {
+                                            "type": "integer"
                                           }
                                         },
                                         "required": [
@@ -22340,6 +22362,9 @@
                                         },
                                         "Weight": {
                                           "type": "number"
+                                        },
+                                        "rung": {
+                                          "type": "integer"
                                         }
                                       },
                                       "required": [
@@ -22395,6 +22420,9 @@
                                                   },
                                                   "Weight": {
                                                     "type": "number"
+                                                  },
+                                                  "rung": {
+                                                    "type": "integer"
                                                   }
                                                 },
                                                 "required": [
@@ -28054,11 +28082,18 @@
                         "caller_login": {
                           "type": "boolean"
                         },
+                        "cost_source": {
+                          "type": "string"
+                        },
                         "partial_usage": {
                           "type": "boolean"
                         },
                         "pricing_source": {
                           "type": "string"
+                        },
+                        "reasoning_tokens": {
+                          "nullable": true,
+                          "type": "integer"
                         },
                         "router_calls": {
                           "nullable": true,
@@ -28291,6 +28326,9 @@
                       "type": "boolean"
                     },
                     "jailbreak_type": {
+                      "type": "string"
+                    },
+                    "ladder_move": {
                       "type": "string"
                     },
                     "learning": {
@@ -29465,6 +29503,9 @@
                     "reasoning_effort": {
                       "type": "string"
                     },
+                    "reasoning_effort_source": {
+                      "type": "string"
+                    },
                     "reasoning_mode": {
                       "type": "string"
                     },
@@ -30268,6 +30309,9 @@
                                     },
                                     "Weight": {
                                       "type": "number"
+                                    },
+                                    "rung": {
+                                      "type": "integer"
                                     }
                                   },
                                   "required": [
@@ -30313,6 +30357,9 @@
                                           },
                                           "Weight": {
                                             "type": "number"
+                                          },
+                                          "rung": {
+                                            "type": "integer"
                                           }
                                         },
                                         "required": [
@@ -30397,6 +30444,9 @@
                                     },
                                     "Weight": {
                                       "type": "number"
+                                    },
+                                    "rung": {
+                                      "type": "integer"
                                     }
                                   },
                                   "required": [
@@ -30449,6 +30499,9 @@
                                   },
                                   "Weight": {
                                     "type": "number"
+                                  },
+                                  "rung": {
+                                    "type": "integer"
                                   }
                                 },
                                 "required": [
@@ -30504,6 +30557,9 @@
                                             },
                                             "Weight": {
                                               "type": "number"
+                                            },
+                                            "rung": {
+                                              "type": "integer"
                                             }
                                           },
                                           "required": [
@@ -30902,6 +30958,2806 @@
                     "jailbreak_score_available",
                     "hallucination_score_available",
                     "confidence_score"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A management bearer token is required or invalid when bearer authentication is enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The authenticated role lacks the operation permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "replay.read",
+        "x-vllm-sr-sensitivity": "replay",
+        "x-vllm-sr-plane": "management",
+        "x-vllm-sr-audiences": [
+          "agent",
+          "operator"
+        ],
+        "x-vllm-sr-stability": "stable",
+        "x-vllm-sr-plugin-operations": [
+          {
+            "plugin": "router_replay",
+            "mode": "read"
+          }
+        ],
+        "x-vllm-sr-visibility": "primary"
+      }
+    },
+    "/api/v1/observability/routing-memory/fleet": {
+      "get": {
+        "summary": "Aggregate the window's sessions: stickiness, switching and answer calibration",
+        "description": "Aggregate the window's sessions: stickiness, switching and answer calibration",
+        "operationId": "get_api_v1_observability_routing_memory_fleet",
+        "tags": [
+          "observability"
+        ],
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Keep the records at or after this RFC 3339 time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recipe",
+            "in": "query",
+            "description": "Keep one recipe's sessions.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "harness",
+            "in": "query",
+            "description": "Keep the sessions of the harnesses listed, comma-separated.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "in": "query",
+            "description": "Group switching by harness (the default) or recipe.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "harness",
+                "recipe"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Routing memory fleet view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "calibration": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "answer": {
+                            "type": "string"
+                          },
+                          "bin_hi": {
+                            "type": "number"
+                          },
+                          "bin_lo": {
+                            "type": "number"
+                          },
+                          "n": {
+                            "type": "integer"
+                          },
+                          "observed_negative_rate": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "answer",
+                          "bin_lo",
+                          "bin_hi",
+                          "n",
+                          "observed_negative_rate"
+                        ]
+                      }
+                    },
+                    "fallbacks_rate": {
+                      "type": "number"
+                    },
+                    "memory_errors_rate": {
+                      "type": "number"
+                    },
+                    "regret": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "bin_usd": {
+                            "type": "number"
+                          },
+                          "turns": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "bin_usd",
+                          "turns"
+                        ]
+                      }
+                    },
+                    "stickiness": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "savings_usd_p50": {
+                            "type": "number"
+                          },
+                          "savings_usd_p90": {
+                            "type": "number"
+                          },
+                          "sessions": {
+                            "type": "integer"
+                          },
+                          "turns_bin": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "turns_bin",
+                          "sessions",
+                          "savings_usd_p50",
+                          "savings_usd_p90"
+                        ]
+                      }
+                    },
+                    "switching": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "escalations_per_turn": {
+                            "type": "number"
+                          },
+                          "flap_rate_per_turn": {
+                            "type": "number"
+                          },
+                          "group": {
+                            "type": "string"
+                          },
+                          "switch_rate_per_turn": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "group",
+                          "switch_rate_per_turn",
+                          "flap_rate_per_turn",
+                          "escalations_per_turn"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "stickiness",
+                    "switching",
+                    "calibration",
+                    "regret",
+                    "fallbacks_rate",
+                    "memory_errors_rate"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A management bearer token is required or invalid when bearer authentication is enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The authenticated role lacks the operation permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "replay.read",
+        "x-vllm-sr-sensitivity": "replay",
+        "x-vllm-sr-plane": "management",
+        "x-vllm-sr-audiences": [
+          "agent",
+          "operator"
+        ],
+        "x-vllm-sr-stability": "stable",
+        "x-vllm-sr-plugin-operations": [
+          {
+            "plugin": "router_replay",
+            "mode": "read"
+          }
+        ],
+        "x-vllm-sr-visibility": "primary"
+      }
+    },
+    "/api/v1/observability/routing-memory/mock": {
+      "get": {
+        "summary": "A deterministic synthetic session list, session and fleet view, for building and testing clients",
+        "description": "A deterministic synthetic session list, session and fleet view, for building and testing clients",
+        "operationId": "get_api_v1_observability_routing_memory_mock",
+        "tags": [
+          "observability"
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Routing memory sample",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fleet": {
+                      "type": "object",
+                      "properties": {
+                        "calibration": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "answer": {
+                                "type": "string"
+                              },
+                              "bin_hi": {
+                                "type": "number"
+                              },
+                              "bin_lo": {
+                                "type": "number"
+                              },
+                              "n": {
+                                "type": "integer"
+                              },
+                              "observed_negative_rate": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "answer",
+                              "bin_lo",
+                              "bin_hi",
+                              "n",
+                              "observed_negative_rate"
+                            ]
+                          }
+                        },
+                        "fallbacks_rate": {
+                          "type": "number"
+                        },
+                        "memory_errors_rate": {
+                          "type": "number"
+                        },
+                        "regret": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "bin_usd": {
+                                "type": "number"
+                              },
+                              "turns": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "bin_usd",
+                              "turns"
+                            ]
+                          }
+                        },
+                        "stickiness": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "savings_usd_p50": {
+                                "type": "number"
+                              },
+                              "savings_usd_p90": {
+                                "type": "number"
+                              },
+                              "sessions": {
+                                "type": "integer"
+                              },
+                              "turns_bin": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "turns_bin",
+                              "sessions",
+                              "savings_usd_p50",
+                              "savings_usd_p90"
+                            ]
+                          }
+                        },
+                        "switching": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "escalations_per_turn": {
+                                "type": "number"
+                              },
+                              "flap_rate_per_turn": {
+                                "type": "number"
+                              },
+                              "group": {
+                                "type": "string"
+                              },
+                              "switch_rate_per_turn": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "group",
+                              "switch_rate_per_turn",
+                              "flap_rate_per_turn",
+                              "escalations_per_turn"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "stickiness",
+                        "switching",
+                        "calibration",
+                        "regret",
+                        "fallbacks_rate",
+                        "memory_errors_rate"
+                      ]
+                    },
+                    "session": {
+                      "type": "object",
+                      "properties": {
+                        "segments": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer"
+                              },
+                              "last_turn": {
+                                "type": "integer"
+                              },
+                              "model_steps": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "effort": {
+                                      "type": "string"
+                                    },
+                                    "model": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "model"
+                                  ]
+                                }
+                              },
+                              "opened_turn": {
+                                "type": "integer"
+                              },
+                              "opener_resolved_last": {
+                                "type": "boolean"
+                              },
+                              "returns_from": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                }
+                              },
+                              "role0": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              },
+                              "turns": {
+                                "type": "integer"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "type",
+                              "role0",
+                              "opened_turn",
+                              "last_turn",
+                              "status",
+                              "turns",
+                              "model_steps",
+                              "returns_from",
+                              "opener_resolved_last"
+                            ]
+                          }
+                        },
+                        "summary": {
+                          "type": "object",
+                          "properties": {
+                            "cache": {
+                              "type": "object",
+                              "properties": {
+                                "read_tokens": {
+                                  "type": "integer"
+                                },
+                                "savings_usd": {
+                                  "type": "number"
+                                },
+                                "write_tokens": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "read_tokens",
+                                "write_tokens",
+                                "savings_usd"
+                              ]
+                            },
+                            "cost_usd": {
+                              "type": "object",
+                              "properties": {
+                                "actual": {
+                                  "type": "number"
+                                },
+                                "always_best": {
+                                  "type": "number"
+                                },
+                                "always_keep": {
+                                  "type": "number"
+                                },
+                                "current_mix": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "actual",
+                                "always_keep",
+                                "always_best",
+                                "current_mix"
+                              ]
+                            },
+                            "escalations": {
+                              "type": "integer"
+                            },
+                            "fallbacks": {
+                              "type": "integer"
+                            },
+                            "first_at": {
+                              "type": "string"
+                            },
+                            "flaps": {
+                              "type": "integer"
+                            },
+                            "harness": {
+                              "type": "string"
+                            },
+                            "last_at": {
+                              "type": "string"
+                            },
+                            "live": {
+                              "type": "boolean"
+                            },
+                            "recipe": {
+                              "type": "string"
+                            },
+                            "requests": {
+                              "type": "integer"
+                            },
+                            "segments": {
+                              "type": "integer"
+                            },
+                            "session_ref": {
+                              "type": "string"
+                            },
+                            "switches": {
+                              "type": "integer"
+                            },
+                            "turns": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "session_ref",
+                            "harness",
+                            "recipe",
+                            "first_at",
+                            "last_at",
+                            "live",
+                            "turns",
+                            "requests",
+                            "segments",
+                            "cost_usd",
+                            "cache",
+                            "switches",
+                            "escalations",
+                            "flaps",
+                            "fallbacks"
+                          ]
+                        },
+                        "transitions": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "count": {
+                                "type": "integer"
+                              },
+                              "from": {
+                                "type": "object",
+                                "properties": {
+                                  "effort": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model"
+                                ]
+                              },
+                              "to": {
+                                "type": "object",
+                                "properties": {
+                                  "effort": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "from",
+                              "to",
+                              "count"
+                            ]
+                          }
+                        },
+                        "turns": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "at": {
+                                "type": "string"
+                              },
+                              "cache": {
+                                "type": "object",
+                                "properties": {
+                                  "curve": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "number"
+                                      }
+                                    }
+                                  },
+                                  "last_write_at": {
+                                    "type": "string"
+                                  },
+                                  "p_warm_at_turn": {
+                                    "type": "number"
+                                  },
+                                  "prefix_tokens": {
+                                    "type": "integer"
+                                  },
+                                  "ttl_s": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "prefix_tokens",
+                                  "ttl_s",
+                                  "p_warm_at_turn",
+                                  "curve"
+                                ]
+                              },
+                              "chosen": {
+                                "type": "string"
+                              },
+                              "complexity": {
+                                "type": "string"
+                              },
+                              "confidence": {
+                                "type": "number"
+                              },
+                              "continuity": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "number"
+                                }
+                              },
+                              "cost": {
+                                "type": "object",
+                                "properties": {
+                                  "cache_read": {
+                                    "type": "number"
+                                  },
+                                  "cache_write": {
+                                    "type": "number"
+                                  },
+                                  "output": {
+                                    "type": "number"
+                                  },
+                                  "total": {
+                                    "type": "number"
+                                  },
+                                  "uncached": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "uncached",
+                                  "cache_read",
+                                  "cache_write",
+                                  "output",
+                                  "total"
+                                ]
+                              },
+                              "counterfactual": {
+                                "type": "object",
+                                "properties": {
+                                  "always_best": {
+                                    "type": "object",
+                                    "properties": {
+                                      "cost": {
+                                        "type": "number"
+                                      },
+                                      "step": {
+                                        "type": "object",
+                                        "properties": {
+                                          "effort": {
+                                            "type": "string"
+                                          },
+                                          "model": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "model"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "step",
+                                      "cost"
+                                    ]
+                                  },
+                                  "always_keep": {
+                                    "type": "object",
+                                    "properties": {
+                                      "cost": {
+                                        "type": "number"
+                                      },
+                                      "step": {
+                                        "type": "object",
+                                        "properties": {
+                                          "effort": {
+                                            "type": "string"
+                                          },
+                                          "model": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "model"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "step",
+                                      "cost"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "always_keep",
+                                  "always_best"
+                                ]
+                              },
+                              "deterministic": {
+                                "type": "object",
+                                "properties": {
+                                  "interrupt": {
+                                    "type": "boolean"
+                                  },
+                                  "retry": {
+                                    "type": "boolean"
+                                  },
+                                  "test": {
+                                    "type": "string"
+                                  },
+                                  "tool_failures": {
+                                    "type": "integer"
+                                  },
+                                  "tool_results": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "tool_results",
+                                  "tool_failures",
+                                  "test",
+                                  "retry",
+                                  "interrupt"
+                                ]
+                              },
+                              "feedback": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "number"
+                                }
+                              },
+                              "gap_s": {
+                                "type": "number"
+                              },
+                              "hysteresis_band": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                }
+                              },
+                              "margin": {
+                                "type": "number"
+                              },
+                              "outcome": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "feedback": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "interrupt": {
+                                    "type": "boolean"
+                                  },
+                                  "retry": {
+                                    "type": "boolean"
+                                  },
+                                  "session_end": {
+                                    "type": "boolean"
+                                  },
+                                  "test": {
+                                    "type": "string"
+                                  },
+                                  "tool_failures": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "feedback",
+                                  "tool_failures",
+                                  "test",
+                                  "retry",
+                                  "interrupt",
+                                  "session_end"
+                                ]
+                              },
+                              "pace": {
+                                "type": "string"
+                              },
+                              "replay_ids": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "requests": {
+                                "type": "integer"
+                              },
+                              "role": {
+                                "type": "string"
+                              },
+                              "rule_fired": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "segment_id": {
+                                "type": "integer"
+                              },
+                              "source": {
+                                "type": "string"
+                              },
+                              "step": {
+                                "type": "object",
+                                "properties": {
+                                  "effort": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "model"
+                                ]
+                              },
+                              "turn": {
+                                "type": "integer"
+                              },
+                              "type": {
+                                "type": "string"
+                              },
+                              "utilities": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "object",
+                                  "properties": {
+                                    "cache": {
+                                      "type": "number"
+                                    },
+                                    "friction": {
+                                      "type": "number"
+                                    },
+                                    "hysteresis": {
+                                      "type": "number"
+                                    },
+                                    "latency": {
+                                      "type": "number"
+                                    },
+                                    "quality": {
+                                      "type": "number"
+                                    },
+                                    "tokens": {
+                                      "type": "number"
+                                    },
+                                    "u": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "u",
+                                    "quality",
+                                    "tokens",
+                                    "cache",
+                                    "latency",
+                                    "friction",
+                                    "hysteresis"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "turn",
+                              "at",
+                              "gap_s",
+                              "segment_id",
+                              "continuity",
+                              "feedback",
+                              "confidence",
+                              "role",
+                              "type",
+                              "complexity",
+                              "pace",
+                              "source",
+                              "deterministic",
+                              "cache",
+                              "utilities",
+                              "chosen",
+                              "margin",
+                              "hysteresis_band",
+                              "rule_fired",
+                              "step",
+                              "requests",
+                              "cost",
+                              "counterfactual",
+                              "outcome",
+                              "replay_ids"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "summary",
+                        "segments",
+                        "turns",
+                        "transitions"
+                      ]
+                    },
+                    "sessions": {
+                      "type": "object",
+                      "properties": {
+                        "next_cursor": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "sessions": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "cache": {
+                                "type": "object",
+                                "properties": {
+                                  "read_tokens": {
+                                    "type": "integer"
+                                  },
+                                  "savings_usd": {
+                                    "type": "number"
+                                  },
+                                  "write_tokens": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "read_tokens",
+                                  "write_tokens",
+                                  "savings_usd"
+                                ]
+                              },
+                              "cost_usd": {
+                                "type": "object",
+                                "properties": {
+                                  "actual": {
+                                    "type": "number"
+                                  },
+                                  "always_best": {
+                                    "type": "number"
+                                  },
+                                  "always_keep": {
+                                    "type": "number"
+                                  },
+                                  "current_mix": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "actual",
+                                  "always_keep",
+                                  "always_best",
+                                  "current_mix"
+                                ]
+                              },
+                              "escalations": {
+                                "type": "integer"
+                              },
+                              "fallbacks": {
+                                "type": "integer"
+                              },
+                              "first_at": {
+                                "type": "string"
+                              },
+                              "flaps": {
+                                "type": "integer"
+                              },
+                              "harness": {
+                                "type": "string"
+                              },
+                              "last_at": {
+                                "type": "string"
+                              },
+                              "live": {
+                                "type": "boolean"
+                              },
+                              "recipe": {
+                                "type": "string"
+                              },
+                              "requests": {
+                                "type": "integer"
+                              },
+                              "segments": {
+                                "type": "integer"
+                              },
+                              "session_ref": {
+                                "type": "string"
+                              },
+                              "switches": {
+                                "type": "integer"
+                              },
+                              "turns": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "session_ref",
+                              "harness",
+                              "recipe",
+                              "first_at",
+                              "last_at",
+                              "live",
+                              "turns",
+                              "requests",
+                              "segments",
+                              "cost_usd",
+                              "cache",
+                              "switches",
+                              "escalations",
+                              "flaps",
+                              "fallbacks"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "sessions",
+                        "next_cursor"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "sessions",
+                    "session",
+                    "fleet"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A management bearer token is required or invalid when bearer authentication is enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The authenticated role lacks the operation permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Management authentication configuration is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "replay.read",
+        "x-vllm-sr-sensitivity": "replay",
+        "x-vllm-sr-plane": "management",
+        "x-vllm-sr-audiences": [
+          "agent",
+          "operator"
+        ],
+        "x-vllm-sr-stability": "stable",
+        "x-vllm-sr-plugin-operations": [
+          {
+            "plugin": "router_replay",
+            "mode": "read"
+          }
+        ],
+        "x-vllm-sr-visibility": "primary"
+      }
+    },
+    "/api/v1/observability/routing-memory/sessions": {
+      "get": {
+        "summary": "List agent sessions with their routing memory summaries, latest activity first",
+        "description": "List agent sessions with their routing memory summaries, latest activity first",
+        "operationId": "get_api_v1_observability_routing_memory_sessions",
+        "tags": [
+          "observability"
+        ],
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Keep the records at or after this RFC 3339 time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recipe",
+            "in": "query",
+            "description": "Keep one recipe's sessions.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "harness",
+            "in": "query",
+            "description": "Keep the sessions of the harnesses listed, comma-separated.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "min_turns",
+            "in": "query",
+            "description": "Keep the sessions of at least this many user turns.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Order by last activity (last_at, the default), turns or cost.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "last_at",
+                "turns",
+                "cost"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Sessions per page, at most 200.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The next_cursor of the previous page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Routing memory sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "next_cursor": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "sessions": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "cache": {
+                            "type": "object",
+                            "properties": {
+                              "read_tokens": {
+                                "type": "integer"
+                              },
+                              "savings_usd": {
+                                "type": "number"
+                              },
+                              "write_tokens": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "read_tokens",
+                              "write_tokens",
+                              "savings_usd"
+                            ]
+                          },
+                          "cost_usd": {
+                            "type": "object",
+                            "properties": {
+                              "actual": {
+                                "type": "number"
+                              },
+                              "always_best": {
+                                "type": "number"
+                              },
+                              "always_keep": {
+                                "type": "number"
+                              },
+                              "current_mix": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "actual",
+                              "always_keep",
+                              "always_best",
+                              "current_mix"
+                            ]
+                          },
+                          "escalations": {
+                            "type": "integer"
+                          },
+                          "fallbacks": {
+                            "type": "integer"
+                          },
+                          "first_at": {
+                            "type": "string"
+                          },
+                          "flaps": {
+                            "type": "integer"
+                          },
+                          "harness": {
+                            "type": "string"
+                          },
+                          "last_at": {
+                            "type": "string"
+                          },
+                          "live": {
+                            "type": "boolean"
+                          },
+                          "recipe": {
+                            "type": "string"
+                          },
+                          "requests": {
+                            "type": "integer"
+                          },
+                          "segments": {
+                            "type": "integer"
+                          },
+                          "session_ref": {
+                            "type": "string"
+                          },
+                          "switches": {
+                            "type": "integer"
+                          },
+                          "turns": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "session_ref",
+                          "harness",
+                          "recipe",
+                          "first_at",
+                          "last_at",
+                          "live",
+                          "turns",
+                          "requests",
+                          "segments",
+                          "cost_usd",
+                          "cache",
+                          "switches",
+                          "escalations",
+                          "flaps",
+                          "fallbacks"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "sessions",
+                    "next_cursor"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A management bearer token is required or invalid when bearer authentication is enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The authenticated role lacks the operation permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "replay.read",
+        "x-vllm-sr-sensitivity": "replay",
+        "x-vllm-sr-plane": "management",
+        "x-vllm-sr-audiences": [
+          "agent",
+          "operator"
+        ],
+        "x-vllm-sr-stability": "stable",
+        "x-vllm-sr-plugin-operations": [
+          {
+            "plugin": "router_replay",
+            "mode": "read"
+          }
+        ],
+        "x-vllm-sr-visibility": "primary"
+      }
+    },
+    "/api/v1/observability/routing-memory/sessions/{ref}": {
+      "get": {
+        "summary": "Read one session's turns, tasks and moves as the session policy saw them",
+        "description": "Read one session's turns, tasks and moves as the session policy saw them",
+        "operationId": "get_api_v1_observability_routing_memory_sessions_ref",
+        "tags": [
+          "observability"
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "description": "ref path parameter",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Keep the records at or after this RFC 3339 time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recipe",
+            "in": "query",
+            "description": "Keep one recipe's sessions.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "harness",
+            "in": "query",
+            "description": "Keep the sessions of the harnesses listed, comma-separated.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Routing memory session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "segments": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "last_turn": {
+                            "type": "integer"
+                          },
+                          "model_steps": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "effort": {
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "model"
+                              ]
+                            }
+                          },
+                          "opened_turn": {
+                            "type": "integer"
+                          },
+                          "opener_resolved_last": {
+                            "type": "boolean"
+                          },
+                          "returns_from": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            }
+                          },
+                          "role0": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "turns": {
+                            "type": "integer"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "type",
+                          "role0",
+                          "opened_turn",
+                          "last_turn",
+                          "status",
+                          "turns",
+                          "model_steps",
+                          "returns_from",
+                          "opener_resolved_last"
+                        ]
+                      }
+                    },
+                    "summary": {
+                      "type": "object",
+                      "properties": {
+                        "cache": {
+                          "type": "object",
+                          "properties": {
+                            "read_tokens": {
+                              "type": "integer"
+                            },
+                            "savings_usd": {
+                              "type": "number"
+                            },
+                            "write_tokens": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "read_tokens",
+                            "write_tokens",
+                            "savings_usd"
+                          ]
+                        },
+                        "cost_usd": {
+                          "type": "object",
+                          "properties": {
+                            "actual": {
+                              "type": "number"
+                            },
+                            "always_best": {
+                              "type": "number"
+                            },
+                            "always_keep": {
+                              "type": "number"
+                            },
+                            "current_mix": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "actual",
+                            "always_keep",
+                            "always_best",
+                            "current_mix"
+                          ]
+                        },
+                        "escalations": {
+                          "type": "integer"
+                        },
+                        "fallbacks": {
+                          "type": "integer"
+                        },
+                        "first_at": {
+                          "type": "string"
+                        },
+                        "flaps": {
+                          "type": "integer"
+                        },
+                        "harness": {
+                          "type": "string"
+                        },
+                        "last_at": {
+                          "type": "string"
+                        },
+                        "live": {
+                          "type": "boolean"
+                        },
+                        "recipe": {
+                          "type": "string"
+                        },
+                        "requests": {
+                          "type": "integer"
+                        },
+                        "segments": {
+                          "type": "integer"
+                        },
+                        "session_ref": {
+                          "type": "string"
+                        },
+                        "switches": {
+                          "type": "integer"
+                        },
+                        "turns": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "session_ref",
+                        "harness",
+                        "recipe",
+                        "first_at",
+                        "last_at",
+                        "live",
+                        "turns",
+                        "requests",
+                        "segments",
+                        "cost_usd",
+                        "cache",
+                        "switches",
+                        "escalations",
+                        "flaps",
+                        "fallbacks"
+                      ]
+                    },
+                    "transitions": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer"
+                          },
+                          "from": {
+                            "type": "object",
+                            "properties": {
+                              "effort": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "model"
+                            ]
+                          },
+                          "to": {
+                            "type": "object",
+                            "properties": {
+                              "effort": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "model"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "to",
+                          "count"
+                        ]
+                      }
+                    },
+                    "turns": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string"
+                          },
+                          "cache": {
+                            "type": "object",
+                            "properties": {
+                              "curve": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "number"
+                                  }
+                                }
+                              },
+                              "last_write_at": {
+                                "type": "string"
+                              },
+                              "p_warm_at_turn": {
+                                "type": "number"
+                              },
+                              "prefix_tokens": {
+                                "type": "integer"
+                              },
+                              "ttl_s": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "prefix_tokens",
+                              "ttl_s",
+                              "p_warm_at_turn",
+                              "curve"
+                            ]
+                          },
+                          "chosen": {
+                            "type": "string"
+                          },
+                          "complexity": {
+                            "type": "string"
+                          },
+                          "confidence": {
+                            "type": "number"
+                          },
+                          "continuity": {
+                            "nullable": true,
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "number"
+                            }
+                          },
+                          "cost": {
+                            "type": "object",
+                            "properties": {
+                              "cache_read": {
+                                "type": "number"
+                              },
+                              "cache_write": {
+                                "type": "number"
+                              },
+                              "output": {
+                                "type": "number"
+                              },
+                              "total": {
+                                "type": "number"
+                              },
+                              "uncached": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "uncached",
+                              "cache_read",
+                              "cache_write",
+                              "output",
+                              "total"
+                            ]
+                          },
+                          "counterfactual": {
+                            "type": "object",
+                            "properties": {
+                              "always_best": {
+                                "type": "object",
+                                "properties": {
+                                  "cost": {
+                                    "type": "number"
+                                  },
+                                  "step": {
+                                    "type": "object",
+                                    "properties": {
+                                      "effort": {
+                                        "type": "string"
+                                      },
+                                      "model": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "model"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "step",
+                                  "cost"
+                                ]
+                              },
+                              "always_keep": {
+                                "type": "object",
+                                "properties": {
+                                  "cost": {
+                                    "type": "number"
+                                  },
+                                  "step": {
+                                    "type": "object",
+                                    "properties": {
+                                      "effort": {
+                                        "type": "string"
+                                      },
+                                      "model": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "model"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "step",
+                                  "cost"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "always_keep",
+                              "always_best"
+                            ]
+                          },
+                          "deterministic": {
+                            "type": "object",
+                            "properties": {
+                              "interrupt": {
+                                "type": "boolean"
+                              },
+                              "retry": {
+                                "type": "boolean"
+                              },
+                              "test": {
+                                "type": "string"
+                              },
+                              "tool_failures": {
+                                "type": "integer"
+                              },
+                              "tool_results": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "tool_results",
+                              "tool_failures",
+                              "test",
+                              "retry",
+                              "interrupt"
+                            ]
+                          },
+                          "feedback": {
+                            "nullable": true,
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "number"
+                            }
+                          },
+                          "gap_s": {
+                            "type": "number"
+                          },
+                          "hysteresis_band": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "number"
+                            }
+                          },
+                          "margin": {
+                            "type": "number"
+                          },
+                          "outcome": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "feedback": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "interrupt": {
+                                "type": "boolean"
+                              },
+                              "retry": {
+                                "type": "boolean"
+                              },
+                              "session_end": {
+                                "type": "boolean"
+                              },
+                              "test": {
+                                "type": "string"
+                              },
+                              "tool_failures": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "feedback",
+                              "tool_failures",
+                              "test",
+                              "retry",
+                              "interrupt",
+                              "session_end"
+                            ]
+                          },
+                          "pace": {
+                            "type": "string"
+                          },
+                          "replay_ids": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "requests": {
+                            "type": "integer"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "rule_fired": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "segment_id": {
+                            "type": "integer"
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "step": {
+                            "type": "object",
+                            "properties": {
+                              "effort": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "model"
+                            ]
+                          },
+                          "turn": {
+                            "type": "integer"
+                          },
+                          "type": {
+                            "type": "string"
+                          },
+                          "utilities": {
+                            "nullable": true,
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "cache": {
+                                  "type": "number"
+                                },
+                                "friction": {
+                                  "type": "number"
+                                },
+                                "hysteresis": {
+                                  "type": "number"
+                                },
+                                "latency": {
+                                  "type": "number"
+                                },
+                                "quality": {
+                                  "type": "number"
+                                },
+                                "tokens": {
+                                  "type": "number"
+                                },
+                                "u": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "u",
+                                "quality",
+                                "tokens",
+                                "cache",
+                                "latency",
+                                "friction",
+                                "hysteresis"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "turn",
+                          "at",
+                          "gap_s",
+                          "segment_id",
+                          "continuity",
+                          "feedback",
+                          "confidence",
+                          "role",
+                          "type",
+                          "complexity",
+                          "pace",
+                          "source",
+                          "deterministic",
+                          "cache",
+                          "utilities",
+                          "chosen",
+                          "margin",
+                          "hysteresis_band",
+                          "rule_fired",
+                          "step",
+                          "requests",
+                          "cost",
+                          "counterfactual",
+                          "outcome",
+                          "replay_ids"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "summary",
+                    "segments",
+                    "turns",
+                    "transitions"
                   ]
                 }
               }
@@ -38045,6 +40901,9 @@
                                 },
                                 "Weight": {
                                   "type": "number"
+                                },
+                                "rung": {
+                                  "type": "integer"
                                 }
                               },
                               "required": [
@@ -38090,6 +40949,9 @@
                                       },
                                       "Weight": {
                                         "type": "number"
+                                      },
+                                      "rung": {
+                                        "type": "integer"
                                       }
                                     },
                                     "required": [
@@ -38174,6 +41036,9 @@
                                 },
                                 "Weight": {
                                   "type": "number"
+                                },
+                                "rung": {
+                                  "type": "integer"
                                 }
                               },
                               "required": [
@@ -38226,6 +41091,9 @@
                               },
                               "Weight": {
                                 "type": "number"
+                              },
+                              "rung": {
+                                "type": "integer"
                               }
                             },
                             "required": [
@@ -38281,6 +41149,9 @@
                                         },
                                         "Weight": {
                                           "type": "number"
+                                        },
+                                        "rung": {
+                                          "type": "integer"
                                         }
                                       },
                                       "required": [
@@ -39842,6 +42713,9 @@
                                     },
                                     "Weight": {
                                       "type": "number"
+                                    },
+                                    "rung": {
+                                      "type": "integer"
                                     }
                                   },
                                   "required": [
@@ -39887,6 +42761,9 @@
                                           },
                                           "Weight": {
                                             "type": "number"
+                                          },
+                                          "rung": {
+                                            "type": "integer"
                                           }
                                         },
                                         "required": [
@@ -39971,6 +42848,9 @@
                                     },
                                     "Weight": {
                                       "type": "number"
+                                    },
+                                    "rung": {
+                                      "type": "integer"
                                     }
                                   },
                                   "required": [
@@ -40023,6 +42903,9 @@
                                   },
                                   "Weight": {
                                     "type": "number"
+                                  },
+                                  "rung": {
+                                    "type": "integer"
                                   }
                                 },
                                 "required": [
@@ -40078,6 +42961,9 @@
                                             },
                                             "Weight": {
                                               "type": "number"
+                                            },
+                                            "rung": {
+                                              "type": "integer"
                                             }
                                           },
                                           "required": [
@@ -53550,8 +56436,8 @@
     },
     "/v1/models": {
       "get": {
-        "summary": "OpenAI-compatible public model and Entrypoint listing",
-        "description": "OpenAI-compatible public model and Entrypoint listing",
+        "summary": "List OpenAI-compatible models visible to the caller",
+        "description": "List OpenAI-compatible models visible to the caller",
         "operationId": "get_v1_models",
         "tags": [
           "inventory"
@@ -53564,7 +56450,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Model listing, with an empty data array if no model is visible",
             "content": {
               "application/json": {
                 "schema": {
@@ -53651,6 +56537,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "The listing is specific to the caller.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-Id": {
                 "description": "Correlation identifier for this management request.",
                 "schema": {

@@ -212,6 +212,37 @@ class SystemOneTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 400, body)
             self.assertEqual(response.json()["error"]["code"], "invalid_request")
 
+    async def test_the_text_only_deployment_answers_text_states_alone(self):
+        follow_up = {
+            "type": "choice",
+            "instructions": "Does the instruction follow up on the previous one?",
+            "criteria": {"new_task": "a new task", "follow_up": "a follow-up"},
+        }
+        text = (
+            "Previous instruction:\nPlan it. __SYSTEMONE_CHOICE__ follow_up\n\n"
+            "Current instruction:\nGo ahead."
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://fixture"
+        ) as client:
+            listing = (await client.get("/v1/systemone/text/models")).json()
+            answered = await client.post(
+                "/v1/systemone/text",
+                json={
+                    "states": {"turn": {"state": text, "questions": {"q": follow_up}}}
+                },
+            )
+            refused = await client.post(
+                "/v1/systemone/text",
+                json={"state": {"request": text}, "questions": {"q": follow_up}},
+            )
+        self.assertEqual(listing["data"][0]["id"], systemone.MODEL)
+        self.assertEqual(answered.status_code, 200, answered.text)
+        answer = answered.json()["states"]["turn"]["answers"]["q"]
+        self.assertEqual(answer["choice"], "follow_up")
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(refused.json()["error"]["code"], "invalid_request")
+
     async def test_an_image_text_chunk_answers_the_questions_of_its_state(self):
         kind = {"type": "choice", "criteria": {"other": "else", "receipt": "a receipt"}}
         image = (

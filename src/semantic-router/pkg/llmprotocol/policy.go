@@ -161,6 +161,10 @@ type Limits struct {
 	ToolNameBytes        int
 	ToolDescriptionBytes int
 	IdentifierBytes      int
+	// ToolCallIDBytes bounds a tool call's ID and the call ID of its result.
+	// A gateway can carry provider state in the ID, such as Gemini's thought
+	// signature, which outgrows IdentifierBytes.
+	ToolCallIDBytes      int
 	SchemaBytes          int
 	MetadataBytes        int
 	MetadataEntries      int
@@ -196,7 +200,7 @@ func DefaultPolicy() Policy {
 			Citations: 256, CitationURLBytes: 16 << 10, CitationTitleBytes: 16 << 10,
 			JSONDepth: 128, ToolResultDepth: 8,
 			Tools: 256, ToolNameBytes: 256, ToolDescriptionBytes: 256 << 10,
-			IdentifierBytes: 1024, SchemaBytes: 4 << 20, MetadataBytes: 64 << 10,
+			IdentifierBytes: 1024, ToolCallIDBytes: 256 << 10, SchemaBytes: 4 << 20, MetadataBytes: 64 << 10,
 			MetadataEntries: 256, MetadataKeyBytes: 256, MetadataValueBytes: 8 << 10,
 			ToolArgumentsBytes: 4 << 20, ReasoningEffortBytes: 32,
 			StopSequences: 16, StopBytes: 64 << 10, LogitBiasEntries: 16_384, TextBytes: 16 << 20,

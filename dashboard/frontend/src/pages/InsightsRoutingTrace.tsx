@@ -26,6 +26,7 @@ import { formatInsightsDecisionName } from './insightsPageSupport'
 import type { InsightsRecord } from './insightsPageTypes'
 import InsightsRecordSection from './InsightsRecordSection'
 import { recordedSignalMatches, signalFamilyLabel } from './insightsRecordSignals'
+import ContentHidden from '../components/ContentHidden'
 
 const ease = [0.16, 1, 0.3, 1] as const
 
@@ -190,7 +191,7 @@ export default function InsightsRoutingTrace({
             ) : null}
           </p>
         ) : promptHidden ? (
-          <p className="text-xs text-subtle-foreground">The prompt is hidden for your role.</p>
+          <ContentHidden />
         ) : null}
       </TraceStep>
 

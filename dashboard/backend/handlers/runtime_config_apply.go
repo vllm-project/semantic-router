@@ -173,7 +173,7 @@ func writeDeferredConfigResponse(w http.ResponseWriter, warnings []routerconfig.
 	w.WriteHeader(http.StatusAccepted)
 	response := map[string]any{
 		"status":  "persisted",
-		"message": "Configuration saved to the Kubernetes ConfigMap. Roll out the Router and Envoy deployments to activate it.",
+		"message": "Configuration saved to the Kubernetes ConfigMap. " + rolloutInstruction(),
 	}
 	if len(warnings) > 0 {
 		response["warnings"] = warnings
@@ -262,39 +262,7 @@ func writeConfigAtomically(configPath string, yamlData []byte) error {
 		return writer.WriteIfUnchanged(ctx, target, mounted, yamlData)
 	}
 
-	tmpConfigFile := configPath + ".tmp"
-	tmpFile, err := os.OpenFile(tmpConfigFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	err = routerconfig.KeepReplacedFileMode(tmpFile, configPath)
-	if err == nil {
-		_, err = tmpFile.Write(yamlData)
-	}
-	if err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := atomicRename(tmpConfigFile, configPath); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	// Best-effort: fsync the directory too so the rename is durable, not just the bytes.
-	if dir, derr := os.Open(filepath.Dir(configPath)); derr == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
+	return routerconfig.WriteFileAtomically(configPath, yamlData, atomicRename)
 }
 
 // checkConfigMapMutationFresh must run before creating a backup or DSL archive

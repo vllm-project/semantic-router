@@ -146,6 +146,11 @@ export const ROUTER_SETTINGS_CARDS: readonly RouterSettingsCardPolicy[] = [
     roots: [{ path: ['stores', 'guard_verdicts'], mode: 'children' }],
   },
   {
+    key: 'shared_redis',
+    layer: 'stores',
+    roots: [{ path: ['stores', 'redis'], mode: 'children' }],
+  },
+  {
     key: 'kv_transfer',
     layer: 'integrations',
     roots: [{ path: ['integrations', 'kv_transfer'], mode: 'children' }],

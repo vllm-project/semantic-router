@@ -73,10 +73,13 @@ type RemainingTurnPriorOverride struct {
 // MultiFactorSelectionConfig configures the multi_factor selector, which
 // compares quality/latency/cost/load with a weighted or ordered objective.
 type MultiFactorSelectionConfig struct {
-	Objective *MultiFactorObjectiveConfig `yaml:"objective,omitempty"`
-	Weights   *MultiFactorWeightsConfig   `yaml:"weights,omitempty"`
-	SLO       *MultiFactorSLOConfig       `yaml:"slo,omitempty"`
-	Quality   *QualityEvidenceConfig      `yaml:"quality,omitempty"`
+	// RuntimeMetrics supplies fleet-wide load and availability. Omission keeps
+	// the in-process signal sources. Quality and pricing keep their own evidence.
+	RuntimeMetrics *RuntimeMetricsConfig       `yaml:"runtime_metrics,omitempty" jsonschema:"nullable"`
+	Objective      *MultiFactorObjectiveConfig `yaml:"objective,omitempty"`
+	Weights        *MultiFactorWeightsConfig   `yaml:"weights,omitempty"`
+	SLO            *MultiFactorSLOConfig       `yaml:"slo,omitempty"`
+	Quality        *QualityEvidenceConfig      `yaml:"quality,omitempty"`
 	// Estimates asks, per request, how likely each candidate is to answer
 	// correctly and how long its answer will be. Omitted, nothing is asked.
 	Estimates *MultiFactorEstimatesConfig `yaml:"estimates,omitempty"`
@@ -94,6 +97,23 @@ type MultiFactorSelectionConfig struct {
 	// OnNoCandidates controls behavior when SLO filtering removes every
 	// candidate. Valid values: "cheapest" (default), "first", "fail".
 	OnNoCandidates string `yaml:"on_no_candidates,omitempty"`
+}
+
+// RuntimeMetricsConfig identifies one backend observation adapter. Credentials
+// are read from an environment variable, never serialized in configuration.
+type RuntimeMetricsConfig struct {
+	// Optional, explicitly model-scoped Program scheduler owners for analysis.
+	SchedulingEndpoints map[string]string `yaml:"scheduling_endpoints,omitempty"`
+	// ModelIDs maps configured aliases to exact IDs served by this source.
+	ModelIDs       map[string]string `yaml:"model_ids,omitempty"`
+	Type           string            `yaml:"type" jsonschema:"enum=vllm_router"`
+	Endpoint       string            `yaml:"endpoint"`
+	BearerTokenEnv string            `yaml:"bearer_token_env,omitempty"`
+	TimeoutMillis  int               `yaml:"timeout_millis,omitempty" jsonschema:"minimum=1,maximum=60000"`
+	RefreshMillis  int               `yaml:"refresh_millis,omitempty" jsonschema:"minimum=1,maximum=60000"`
+	// OnError defaults to fail. local explicitly permits in-process fallback
+	// when a fleet observation is unavailable; unhealthy models never fall back.
+	OnError string `yaml:"on_error,omitempty" jsonschema:"enum=fail,enum=local"`
 }
 
 // QualityEvidenceConfig selects the versioned catalog index used as the
@@ -185,12 +205,18 @@ type MultiFactorPriorityConfig struct {
 
 // MultiFactorWeightsConfig holds per-signal weights for the multi_factor
 // scoring formula score = w_q*quality + w_l*latency + w_c*cost + w_L*load.
-// Weights are normalized to sum to 1 if they do not. All four default to 0.25.
+// kv_pressure, headroom, queue and cache_affinity read the runtime metrics
+// adapter's capacity evidence. They default to 0, which preserves existing
+// behavior, and only score when every candidate has a fresh observation.
 type MultiFactorWeightsConfig struct {
-	Quality float64 `yaml:"quality,omitempty"`
-	Latency float64 `yaml:"latency,omitempty"`
-	Cost    float64 `yaml:"cost,omitempty"`
-	Load    float64 `yaml:"load,omitempty"`
+	Quality       float64 `yaml:"quality,omitempty"`
+	Latency       float64 `yaml:"latency,omitempty"`
+	Cost          float64 `yaml:"cost,omitempty"`
+	Load          float64 `yaml:"load,omitempty"`
+	KVPressure    float64 `yaml:"kv_pressure,omitempty"`
+	Headroom      float64 `yaml:"headroom,omitempty"`
+	Queue         float64 `yaml:"queue,omitempty"`
+	CacheAffinity float64 `yaml:"cache_affinity,omitempty"`
 }
 
 // MultiFactorSLOConfig sets hard ceilings that prune candidates before

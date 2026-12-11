@@ -223,8 +223,15 @@ export function AccountMenu({
           {collapsed ? null : (
             <>
               <span className="flex min-w-0 flex-1 flex-col leading-tight">
-                <span className="truncate text-[13px] font-medium text-foreground">
-                  {account.name}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-[13px] font-medium text-foreground">
+                    {account.name}
+                  </span>
+                  {account.role === 'viewer' ? (
+                    <Badge size="sm" tone="neutral" className="shrink-0">
+                      View only
+                    </Badge>
+                  ) : null}
                 </span>
                 <span className="truncate text-[11px] text-subtle-foreground">{account.email}</span>
               </span>
@@ -244,9 +251,15 @@ export function AccountMenu({
               {account.email}
             </span>
           </span>
-          <Badge size="sm" tone="brand" className="ml-auto capitalize">
-            {account.role}
-          </Badge>
+          {account.role === 'viewer' ? (
+            <Badge size="sm" tone="neutral" className="ml-auto">
+              View only
+            </Badge>
+          ) : (
+            <Badge size="sm" tone="brand" className="ml-auto capitalize">
+              {account.role}
+            </Badge>
+          )}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuSub>

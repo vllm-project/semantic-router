@@ -39,6 +39,7 @@ func (engine *Engine) DecodeResponse(
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
 	}
 	diagnostics = appendDiagnostics(diagnostics, engine.stopAtRequestOutputLimit(format, &response, &envelope), engine.policy.Limits.Diagnostics)
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return response, envelope, diagnostics, err
 	}
@@ -109,6 +110,7 @@ func (engine *Engine) DecodeResponseStream(
 	if err != nil {
 		return llmprotocol.Response{}, diagnostics, err
 	}
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return response, diagnostics, err
 	}

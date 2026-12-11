@@ -20,6 +20,7 @@ from community_lifecycle_policy import (
     MAINTAINER_PERMISSIONS,
     NEEDS_ACCEPTANCE,
     PR_STATE_LABELS,
+    PROTECTED_ISSUE_LABELS,
     RELEASE_BLOCKER,
     WORKGROUP_LABELS,
     WORKGROUP_OPTIONS,
@@ -273,15 +274,20 @@ def sync_issue(
 def sync_issue_event(client: GitHubClient, event: dict[str, Any]) -> None:
     repo = repository_name(event)
     number = int(event["issue"]["number"])
+    event_action = event.get("action", "")
     event_label = (event.get("label") or {}).get("name")
     sender = (event.get("sender") or {}).get("login")
     sync_issue(
         client,
         repo,
         number,
-        event_action=event.get("action", ""),
+        event_action=event_action,
         event_label=event_label,
-        actor_can_manage=actor_can_manage(client, repo, sender),
+        actor_can_manage=(
+            event_action in {"labeled", "unlabeled"}
+            and event_label in PROTECTED_ISSUE_LABELS
+            and actor_can_manage(client, repo, sender)
+        ),
     )
 
 

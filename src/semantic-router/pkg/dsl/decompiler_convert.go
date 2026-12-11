@@ -143,6 +143,7 @@ func (d *decompiler) decisionToRoute(dec *config.Decision) *RouteDecl {
 			Effort:    mr.ReasoningEffort,
 			LoRA:      mr.LoRAName,
 			Weight:    mr.Weight,
+			Rung:      mr.Rung,
 		}
 		ref.ParamSize = routeParamSize(d.cfg.ModelConfig, mr.Model)
 		route.Models = append(route.Models, ref)
@@ -303,6 +304,9 @@ func modelRefOptions(mr *config.ModelRef, modelConfig map[string]config.ModelPar
 	}
 	if mr.Weight != 0 {
 		opts = append(opts, "weight = "+formatDSLFloat(mr.Weight))
+	}
+	if mr.Rung != 0 {
+		opts = append(opts, fmt.Sprintf("rung = %d", mr.Rung))
 	}
 	if size := routeParamSize(modelConfig, mr.Model); size != "" {
 		opts = append(opts, fmt.Sprintf("param_size = %q", size))

@@ -40,6 +40,11 @@ Drive the closed loop with `tools/recipe-lab/recipe_lab/cli.py` (installed as
    evaluate it with `--proposer agent:<id>` in step 5; the id is lowercase
    `[a-z0-9._-]` (e.g. `agent:claude-loop`) and is recorded verbatim in the
    ledger provenance.
+   For threshold-shaped fixes, ground the proposal in traffic first:
+   `recipe-lab diagnose --records <collect-replays --unlabeled output>
+   --config <recipe.yaml> --output-dir diag/` (no ground truth needed),
+   then `recipe-lab propose-calibrated --diagnosis diag/diagnosis.json
+   --base-config <recipe.yaml> --signal <signal> --quantiles ...`.
 4. Validate the candidate: `vllm-sr config validate` on the revision.
    Failure: fix the config; never evaluate an invalid candidate.
 5. Evaluate in the replay tier: `recipe-lab run --spec spec.yaml --split dev
@@ -76,6 +81,42 @@ Read `references/command-reference.md`'s agentic sections and
 `references/red-lines.md` before proposing session-policy candidates
 (`propose-session-policy` - one variable per candidate, causes that must not
 become knobs come back as handoffs).
+
+## Cold start
+
+No recipe exists yet? Two paths start one. Without any dataset, `recipe-lab
+draft` derives a two-backend Speed recipe from declared provider cards
+(static validation only - gateway behavior and task quality stay unmeasured).
+With one labeled MCQ dataset, the measured chain generates candidates: the
+template path observes template lanes (`observe-lanes`), profiles them
+(`profile --lanes`) and compiles capability-aware bindings through the real
+`recipe builtin init` (`bindings`); the legacy 14-domain path stays behind
+`bootstrap --legacy-domain-template` with the Y2 label-agreement gate. Rank
+with `run --proposer bindings` (or `bootstrap`), verify with the model_eval
+driver (`verify --tasks/--labels/--lanes` - the candidate's management
+endpoint must confirm the exact graded config, Y4) and package with `bundle`
+(only a live PASS `--final` record, every hash re-bound). Both paths and the
+answer-bank import (`bank import`) are chained by
+`tools/recipe-lab/examples/cold-start/cold-start.sh`. Read
+`references/command-reference.md`'s cold-start section before driving it.
+
+## Development loop
+
+A deployed recipe plus independently graded development runs drive the
+planning workflow through `recipe-lab loop --workspace W next`: import arms
+(`record`, fingerprints and split allocation enforced), read the evidence
+(`next` - with casebook references for the symptoms it reports), inventory
+supported edits (`plan-space`), rank probes on verified request prefixes
+(`plan-dev`, including the depth-evidence bridge and `--probe-receipt`
+gateway readback), materialize one scoped edit (`propose --space`), measure
+a window edit on recorded prefixes (`signature`), then run and read back the
+paired whole-task study (`schedule` / `decision-summary`). Assigned dev
+measurements stay invisible until a completed `--schedule-card` releases
+them; invalid attempts consume budget slots; a guard regression drops the
+candidate. Offline sizing comes from `headroom` (frozen objective matrix)
+and `screen-dev`. Read `references/command-reference.md`'s development-loop
+section and the red-lines before proposing anything; the live acceptance
+walkthroughs live in `tools/recipe-lab/SCENARIOS.md`.
 
 Run `make check` after changing recipe-lab code; skill changes follow the
 `tools/agent` structure checks and public-skill sync tests.

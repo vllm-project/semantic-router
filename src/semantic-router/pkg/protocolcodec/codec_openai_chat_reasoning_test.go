@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -36,6 +37,41 @@ func TestOpenAIChatReasoningControlsRoundTripThroughNeutralIR(t *testing.T) {
 	}
 	if wire["reasoning_effort"] != "high" || wire["reasoning_budget_tokens"] != float64(512) {
 		t.Fatalf("encoded reasoning controls = %#v", wire)
+	}
+}
+
+// A Chat client's reasoning display, alone or beside a budget, reaches a
+// Messages backend as thinking that shows the model's reasoning.
+func TestOpenAIChatReasoningDisplayReachesMessagesThinking(t *testing.T) {
+	policy := llmprotocol.DefaultPolicy()
+	for extra, want := range map[string]string{
+		`"reasoning_display":"summarized"`:                                `{"display":"summarized","type":"adaptive"}`,
+		`"reasoning_display":"summarized","reasoning_budget_tokens":2048`: `{"budget_tokens":2048,"display":"summarized","type":"enabled"}`,
+	} {
+		request, _, _, err := (OpenAIChatCodec{}).DecodeRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"solve this"}],`+extra+`}`), policy)
+		if err != nil {
+			t.Fatalf("decode %s: %v", extra, err)
+		}
+		if request.ReasoningDisplay != "summarized" {
+			t.Fatalf("decode %s: display = %q", extra, request.ReasoningDisplay)
+		}
+		request.Generation++
+		body, _, err := (AnthropicMessagesCodec{}).EncodeRequest(request, llmprotocol.Envelope{}, policy)
+		if err != nil {
+			t.Fatalf("encode %s for Messages: %v", extra, err)
+		}
+		var wire, expected struct {
+			Thinking map[string]any `json:"thinking"`
+		}
+		if err := json.Unmarshal(body, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(`{"thinking":`+want+`}`), &expected); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(wire.Thinking, expected.Thinking) {
+			t.Fatalf("%s: Messages thinking = %v, want %s", extra, wire.Thinking, want)
+		}
 	}
 }
 

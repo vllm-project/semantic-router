@@ -180,11 +180,22 @@ func firstNonEmpty(values ...string) string {
 }
 
 func sessionPolicyMapForReplay(ctx *RequestContext) map[string]interface{} {
+	utility := sessionPolicyTraceForReplay(ctx)
 	policy, ok := protectionLearningPolicyForContext(ctx)
 	if !ok {
-		return nil
+		if utility == nil {
+			return nil
+		}
+		return map[string]interface{}{"utility": utility}
 	}
-	return cloneReplayInterfaceMap(policy.ToMap())
+	mapped := cloneReplayInterfaceMap(policy.ToMap())
+	if utility != nil {
+		if mapped == nil {
+			mapped = map[string]interface{}{}
+		}
+		mapped["utility"] = utility
+	}
+	return mapped
 }
 
 // replayDecisionRanking carries the ranking the engine recorded into the
