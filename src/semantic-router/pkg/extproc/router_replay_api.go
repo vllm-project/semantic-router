@@ -81,11 +81,14 @@ type routerReplayListResponse = routerreplay.ListResponse
 // handleRouterReplayAPI serves read-only endpoints for router replay records.
 // Reads end with ctx: a caller that leaves stops the storage queries it began.
 func (r *OpenAIRouter) handleRouterReplayAPI(ctx context.Context, method string, path string) *ext_proc.ProcessingResponse {
+	normalizedPath, rawQuery := splitRouterReplayRequestPath(path)
+	if normalizedPath == routingMemoryAPIBasePath || strings.HasPrefix(normalizedPath, routingMemoryAPIBasePath+"/") {
+		return r.handleRoutingMemoryAPI(ctx, method, normalizedPath, rawQuery)
+	}
 	if !r.hasRouterReplayRecorders() {
 		return nil
 	}
 
-	normalizedPath, rawQuery := splitRouterReplayRequestPath(path)
 	if !isRouterReplayPath(normalizedPath) {
 		return nil
 	}

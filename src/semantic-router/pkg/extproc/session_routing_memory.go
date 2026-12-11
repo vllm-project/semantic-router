@@ -29,9 +29,11 @@ type routingMemoryRequest struct {
 	instruction string
 	// harness is the agent harness the request comes from, and trace the
 	// session policy's decision for the instruction, which observe mode
-	// records.
-	harness string
-	trace   *sessionpolicy.Trace
+	// records. resolved are the tasks whose opening instruction the
+	// summary quoted.
+	harness  string
+	trace    *sessionpolicy.Trace
+	resolved map[int]string
 }
 
 // openRoutingMemory reads the routing memory of the request's session, when
@@ -75,7 +77,8 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	if facts != nil {
 		request.harness = facts.Agent.Harness
 		earlier := classification.InstructionTexts(history.turns)
-		facts.SessionMemory = request.memory.Summary(request.memory.Resolve(earlier, request.hasher), policy.ExcerptBytes)
+		request.resolved = request.memory.Resolve(earlier, request.hasher)
+		facts.SessionMemory = request.memory.Summary(request.resolved, policy.ExcerptBytes)
 	}
 }
 
@@ -91,14 +94,15 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 	request := ctx.routingMemory
 	answers := sessionAnswersOf(ctx, request.policy, signals)
 	request.trace = r.decideSessionPolicy(ctx, request, ctx.VSRSelectedDecision, selected, signals, facts, answers)
+	answer := func(rule string) sessionpolicy.Answer { return systemOneChoice(ctx, signals, rule) }
 	if request.trace == nil {
 		trace := request.memory.Unscored(sessionpolicy.Situation{
 			At: time.Now(), Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
+			Complexity: answer(request.policy.Complexity).Label, Pace: answer(request.policy.Pace).Label,
 			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
 		})
 		request.trace = &trace
 	}
-	answer := func(rule string) sessionpolicy.Answer { return systemOneChoice(ctx, signals, rule) }
 	request.memory.Begin(sessionpolicy.Instruction{
 		At: time.Now(), Hash: request.hasher.Hash(request.instruction), Decision: decision,
 		Role: answer(request.policy.Role).Label, Pace: answer(request.policy.Pace).Label,
@@ -108,6 +112,8 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 	if request.trace.Chosen != "" {
 		request.memory.Chose(request.trace.Chosen)
 	}
+	request.trace.Segment = request.memory.Records[len(request.memory.Records)-1].Segment
+	_, request.trace.OpenerResolved = request.resolved[request.trace.Segment]
 	request.instruction = ""
 	request.store()
 }

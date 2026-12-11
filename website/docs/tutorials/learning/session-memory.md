@@ -308,6 +308,26 @@ Without `priors_file` or `priors` the policy reads placeholder rates in that
 order, `placeholder@0`. Its choices are for analysis until a bench's file replaces
 them.
 
+## Routing-Memory API
+
+The management API serves each session's routing memory as Router Replay
+recorded it, with the `replay.read` permission, labels and numbers only:
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/v1/observability/routing-memory/sessions` | A page of session summaries, latest activity first: turns, requests, tasks, spend and what keeping the first step would have cost, cache reads and writes, switches, escalations and flaps. `since`, `recipe`, `harness`, `min_turns`, `sort` (`last_at`, `turns`, `cost`), `limit` (at most 200) and `cursor` select it. |
+| `GET /api/v1/observability/routing-memory/sessions/{ref}` | One session: a turn per user instruction with its answers, the policy's decision and each action's utility, the tool and test results of its loop, its cost by part and its outcome; its tasks with the returns between them; and the moves between its steps. At most 500 turns, the latest. |
+| `GET /api/v1/observability/routing-memory/fleet` | The window's sessions: cache savings by session length, switching rates per harness (or per recipe with `group_by=recipe`), and the feedback answers binned by probability against what the judged turn's tools showed. |
+| `GET /api/v1/observability/routing-memory/mock` | A deterministic synthetic list, session and fleet view in the same shapes, for building and testing a client. |
+
+- `ref` is an HMAC of the session id under `USER_SCOPE_NAMESPACE_SECRET`, 16
+  hex characters; no response carries a session id, a hash of an instruction
+  or text from the conversation.
+- `live` says the session's last activity is within the memory's TTL.
+- A turn's tool and test results are the ones the next instruction's decision
+  read, so the session's last turn shows none. `always_best` repeats the
+  actual cost until a policy acts.
+
 ## Limitations
 
 - A Responses chain that sends only `previous_response_id` carries no earlier

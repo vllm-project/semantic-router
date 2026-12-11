@@ -717,6 +717,10 @@ Inspect routing replays, metrics, and management audit; submit outcome evidence.
 | `GET` | `/api/v1/observability/replays/dataset` | Export a shadow comparison dataset manifest built from the selected Router Replay records |
 | `GET` | `/api/v1/observability/replays/dataset/judge-tasks` | Build blinded pairwise judge tasks over the shadow comparison dataset |
 | `GET` | `/api/v1/observability/replays/{id}` | Read one Router Replay record |
+| `GET` | `/api/v1/observability/routing-memory/sessions` | List agent sessions with their routing memory summaries, latest activity first |
+| `GET` | `/api/v1/observability/routing-memory/sessions/{ref}` | Read one session's turns, tasks and moves as the session policy saw them |
+| `GET` | `/api/v1/observability/routing-memory/fleet` | Aggregate the window's sessions: stickiness, switching and answer calibration |
+| `GET` | `/api/v1/observability/routing-memory/mock` | A deterministic synthetic session list, session and fleet view, for building and testing clients |
 | `GET` | `/api/v1/observability/audit` | Page through this Router process's bounded management mutation audit, configuration lifecycle outcomes included; filter by action and resume after a sequence |
 | `GET` | `/api/v1/observability/plugins/context/compression/stats` | Get redacted context-compression statistics |
 
