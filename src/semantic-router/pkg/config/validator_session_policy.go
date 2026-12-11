@@ -62,6 +62,17 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			}
 		}
 	}
+	for _, decision := range cfg.AllRoutingDecisions() {
+		if decision.SessionPolicy == nil || decision.SessionPolicy.ValueUSD == nil {
+			continue
+		}
+		if *decision.SessionPolicy.ValueUSD < 0 {
+			return fmt.Errorf("decision '%s' session_policy: value_usd cannot be negative, got %v", decision.Name, *decision.SessionPolicy.ValueUSD)
+		}
+		if !policy.Enabled {
+			logging.Warnf("decision '%s' session_policy: value_usd is read by %s, which is not enabled", decision.Name, sessionPolicyField)
+		}
+	}
 	rules := systemOneRuleNames(cfg)
 	if !policy.Enabled {
 		for _, rule := range rules {

@@ -127,6 +127,9 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	}
 	params := sessionpolicy.DefaultParams()
 	params.ValueUSD, params.MarginUSD = request.policy.ValueUSD, request.policy.MarginUSD
+	if override := decision.SessionPolicy; override != nil && override.ValueUSD != nil {
+		params.ValueUSD = *override.ValueUSD
+	}
 	trace := request.memory.Decide(situation, params, loadSessionPriors(request.policy))
 	return &trace
 }

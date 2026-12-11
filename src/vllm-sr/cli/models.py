@@ -2011,6 +2011,14 @@ class DecisionRetention(BaseModel):
 OUTPUT_KINDS = ("text", "image", "audio", "video")
 
 
+class DecisionSessionPolicy(BaseModel):
+    """A decision's override of protection's session policy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value_usd: Optional[float] = Field(default=None, ge=0)
+
+
 class DecisionOutput(BaseModel):
     """The media a decision's answers carry.
 
@@ -2341,6 +2349,7 @@ class Decision(BaseModel):
     fallback: Optional[FallbackOverride] = None
     plugins: Optional[List[PluginConfig]] = []
     retention: Optional[DecisionRetention] = None
+    session_policy: Optional[DecisionSessionPolicy] = None
     output: Optional[DecisionOutput] = None
     annotations: Optional[Dict[str, Any]] = None
 

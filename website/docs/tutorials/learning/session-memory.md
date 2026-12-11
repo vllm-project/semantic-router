@@ -95,6 +95,7 @@ and
 | `calibration_id`, `priors_file` | placeholder rates | The base success rates the policy scores each step with, and the calibration the file must name. |
 | `priors` | none | The same rates inline instead of a file, named by `calibration_id`. |
 | `value_usd` | `1` | What an instruction solved first time is worth, the weight that trades quality against spend. |
+| `decisions[].session_policy.value_usd` | `value_usd` | The same worth for the instructions one decision matches, such as more for code than for chat. |
 | `margin_usd` | `0.02` | How much better than keep another action must score. |
 
 The policy asks its questions on every instruction the recipe routes, whether
@@ -205,7 +206,8 @@ could do from that step on the matched decision's ladder, a decision whose
 | `return` | The step that last served the task the instruction returns to. |
 
 Each action's utility, in USD, is
-`value_usd · P − tokens − cache − latency − friction − hysteresis`:
+`value_usd · P − tokens − cache − latency − friction − hysteresis`, with the
+matched decision's `session_policy.value_usd` when it sets one:
 
 - `P` is the chance the instruction succeeds first time at the step: the
   priors' rate for the step's place on the ladder (bottom, middle or top) and
@@ -274,7 +276,7 @@ on its ladder's cheapest step, whose first answer read nothing from cache, it
 records:
 
 ```json
-{"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "instr": 2,
+{"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "value_usd": 1, "instr": 2,
  "held": {"model": "fast", "rung": 0},
  "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200},
  "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.02256, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.417769},

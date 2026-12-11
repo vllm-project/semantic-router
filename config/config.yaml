@@ -2229,6 +2229,10 @@ recipes:
             rung: 1
         retention:
           move: up
+        # What an instruction this decision matches is worth to the session
+        # policy when solved first time; without it, the policy's value_usd.
+        session_policy:
+          value_usd: 3.0
 
       # A route action sends every request matching this decision to
       # action.destination, overriding a caller-pinned model, so a detected

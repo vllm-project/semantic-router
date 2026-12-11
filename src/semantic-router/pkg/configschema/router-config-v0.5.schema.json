@@ -1930,6 +1930,9 @@
         "retention": {
           "$ref": "#/$defs/DecisionRetention"
         },
+        "session_policy": {
+          "$ref": "#/$defs/DecisionSessionPolicy"
+        },
         "output": {
           "$ref": "#/$defs/DecisionOutput"
         },
@@ -2382,6 +2385,16 @@
             "keep",
             "next_model"
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "DecisionSessionPolicy": {
+      "properties": {
+        "value_usd": {
+          "type": "number",
+          "minimum": 0
         }
       },
       "additionalProperties": false,
