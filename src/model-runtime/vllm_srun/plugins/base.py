@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
     from ..accel.kernels import KernelSet
     from ..quantization import QuantizedWeights
+    from ..split import Split
 
 # The API surfaces a model may serve (``/v1/<surface>``).
 SURFACES = ("decisions", "classify", "embeddings", "rerank")
@@ -406,7 +407,8 @@ class EngineOptions:
     the copy the policy consents to on its device. ``cpu_neighbors`` names
     the engines of the process's other CPU models (``auto`` where only loading
     can tell): threads an engine leaves spinning after a run slow another
-    engine's next forward on those cores.
+    engine's next forward on those cores. ``split`` runs the decoder layers in
+    stages on several devices of one accelerator (``vllm_srun.split``).
     """
 
     graphs: bool = True
@@ -416,6 +418,7 @@ class EngineOptions:
     reduced_precision: bool = False
     threads: int | None = None
     cpu_neighbors: frozenset[str] = frozenset()
+    split: Split | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -716,7 +719,8 @@ class Engine(ABC):
     ``auto_priority`` places the engine in ``--engine auto``'s order, lowest
     first, after the engine a built-in model's table prefers for the device
     class; engines without one (the default) follow, by name. An engine with
-    ``auto`` False runs only when named. ``dtypes`` are
+    ``auto`` False runs only when named. An engine with ``splits`` True runs a
+    model across the devices of ``EngineOptions.split``. ``dtypes`` are
     the ``--dtype`` values it runs: ``auto`` alone for an engine that runs a
     model only in its published precision (a graph's own dtypes); an engine
     that honours any ``DtypePolicy`` lists the others too.
@@ -725,6 +729,7 @@ class Engine(ABC):
     name: ClassVar[str]
     auto_priority: ClassVar[int | None] = None
     auto: ClassVar[bool] = True
+    splits: ClassVar[bool] = False
     dtypes: ClassVar[tuple[str, ...]] = ("auto",)
 
     @classmethod
@@ -825,6 +830,12 @@ class Accelerator(ABC):
     def execute(self, device: DeviceInfo, work: Callable[[], Any]) -> Any:
         """Run device work (loading, forwards, readouts); inline unless the device needs one thread."""
         return work()
+
+    def execute_all(
+        self, devices: Sequence[DeviceInfo], work: Callable[[], Any]
+    ) -> Any:
+        """``execute`` on the first of ``devices``, for a model split across all of them (``vllm_srun.split``)."""
+        return self.execute(devices[0], work)
 
     def device_fault(self, error: BaseException) -> bool:
         """Whether an error from device work left the device unusable until the process restarts.

@@ -2,20 +2,37 @@ from dataclasses import replace
 
 import pytest
 import torch
+from starlette.testclient import TestClient
 from vllm_srun.accel import gpu
 from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.accel.cuda import CUDAAccelerator
 from vllm_srun.accel.rocm import ROCmAccelerator
+from vllm_srun.api.app import create_app
+from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.errors import PackageError, PlacementError, UnsupportedDeviceError
 from vllm_srun.placement import (
+    Placement,
+    assign_layers,
     auto_order,
     device_kind,
     estimate_bytes,
     parse_device,
+    parse_devices,
     place,
+    stages,
 )
-from vllm_srun.plugins.base import BackboneSpec, DeviceInfo, DtypePolicy, ModelSpec
+from vllm_srun.plugins import registry
+from vllm_srun.plugins.base import (
+    BackboneSpec,
+    DeviceInfo,
+    DtypePolicy,
+    ModelSpec,
+    PackageRef,
+)
 from vllm_srun.quantization import FLOAT8, FLOAT8_DEVICES, QuantizedWeights
+from vllm_srun.runtime import Runtime
+from vllm_srun.split import Split
+from vllm_srun.testing.fixtures import write_fixture
 
 SPEC = ModelSpec("tiny", BackboneSpec("qwen3", {}, ()), DtypePolicy(), 1024)
 GPU = torch.cuda.is_available()
@@ -88,6 +105,11 @@ def test_auto_falls_back_to_cpu_without_gpus():
             marks=pytest.mark.skipif(GPU, reason="needs a host without ROCm"),
         ),
         ("cpu:7", "cpu: no device 7"),
+        pytest.param(
+            "cuda:0,cuda:1",
+            "cuda: not available on this host",
+            marks=pytest.mark.skipif(GPU, reason="needs a host without CUDA"),
+        ),
     ],
 )
 def test_an_unusable_device_fails_before_the_model_is_resolved(
@@ -758,3 +780,146 @@ def test_v1_remaining_excludes_inactive_file_cache(tmp_path):
         content="2:memory:/kubepods/pod123\n1:name=systemd:/kubepods/pod123\n",
     )
     assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == limit - anon
+
+
+def test_a_device_list_names_distinct_cuda_devices():
+    assert parse_devices("cuda:1") == ("cuda", (1,))
+    assert parse_devices("auto") == ("auto", (None,))
+    assert parse_devices("cuda:1, cuda:0") == ("cuda", (1, 0))
+    assert device_kind("cuda:0,cuda:1") == "cuda"
+    for bad, reason in (
+        ("auto,cuda:1", "auto takes one device"),
+        ("cuda:0,rocm:1", "devices of one accelerator"),
+        ("cpu,cpu", "across cuda devices only"),
+        ("rocm:0,rocm:1", "across cuda devices only"),
+        ("cuda,cuda:1", "distinct devices with :N"),
+        ("cuda:0,cuda:0", "distinct devices with :N"),
+        ("cuda:0,", "must be auto or one of"),
+    ):
+        with pytest.raises(PlacementError, match=reason):
+            parse_devices(bad)
+
+
+def test_layers_go_to_devices_in_contiguous_ranges_by_room():
+    assert assign_layers([1, 1, 1, 1], [10, 10]) == (0, 0, 1, 1)
+    assert assign_layers([1, 1, 1, 1], [30, 10]) == (0, 0, 0, 1)
+    assert assign_layers([1, 1, 1, 1], [float("inf"), float("inf")]) == (0, 0, 1, 1)
+    assert assign_layers([1, 1, 1, 9], [10, 10]) == (0, 0, 0, 1)
+    assert assign_layers([1, 1, 1, 1], [3, 0.5]) is None
+    assert assign_layers([1], [10, 10]) is None
+    assert assign_layers([4, 4], [3, 10]) is None
+
+
+def test_stages_report_each_devices_layer_range():
+    split = Split((torch.device("cuda", 0), torch.device("cuda", 1)), (0, 0, 0, 1))
+    assert stages(split) == [
+        {"device": "cuda:0", "layers": [0, 2]},
+        {"device": "cuda:1", "layers": [3, 3]},
+    ]
+    one, two = (DeviceInfo("cuda", index, "fake") for index in (0, 1))
+    placement = Placement(CUDAAccelerator(), one, 0, (one, two), split)
+    assert placement.label == "cuda:0,cuda:1"
+    assert Placement(CUDAAccelerator(), one, 0).label == "cuda:0"
+
+
+@pytest.fixture()
+def fake_gpus(monkeypatch):
+    free = {0: 40 * GIB, 1: 40 * GIB, 2: 40 * GIB}
+
+    def devices(self):
+        return [
+            DeviceInfo(
+                "cuda",
+                index,
+                "fake",
+                total_memory=80 * GIB,
+                free_memory=memory,
+                bf16=True,
+                arch="sm_90",
+            )
+            for index, memory in free.items()
+        ]
+
+    monkeypatch.setattr(CUDAAccelerator, "available", lambda self: True)
+    monkeypatch.setattr(CUDAAccelerator, "devices", devices)
+    return free
+
+
+@pytest.fixture()
+def qwen35_spec(tmp_path):
+    package = write_fixture(tmp_path / "package", family="decision2", variant="qwen3_5")
+    family = registry.plugin("families", "decision2").load()()
+    verified = family.verify(PackageRef(package))
+    return family.describe(verified), verified.loaded_parameters
+
+
+def test_a_device_list_splits_the_layers_by_free_memory(fake_gpus, qwen35_spec):
+    spec, parameters = qwen35_spec
+    placement = place(spec, "cuda:1,cuda:0", parameters)
+    assert placement.device.index == 1
+    assert [device.index for device in placement.devices] == [1, 0]
+    assert placement.split is not None
+    assert placement.split.devices == (torch.device("cuda", 1), torch.device("cuda", 0))
+    assert placement.split.layers == (0, 0, 1, 1)
+    assert placement.label == "cuda:1,cuda:0"
+    fake_gpus[1] = 40 * GIB + 1
+    fake_gpus[0] = 2 * GIB + 300_000
+    lopsided = place(spec, "cuda:1,cuda:0", parameters)
+    assert lopsided.split is not None and lopsided.split.layers == (0, 0, 0, 1)
+
+
+def test_a_split_needs_room_for_every_stage(fake_gpus, qwen35_spec):
+    spec, parameters = qwen35_spec
+    with pytest.raises(PlacementError, match="cuda:0,cuda:1 have about"):
+        place(spec, "cuda:0,cuda:1", 30 * 10**9)
+    with pytest.raises(PlacementError, match="under --memory-budget 2"):
+        place(spec, "cuda:0,cuda:1", parameters, memory_budget_gib=2)
+    with pytest.raises(PlacementError, match="cuda: no device 7"):
+        place(spec, "cuda:0,cuda:7", parameters)
+
+
+def test_only_qwen3_5_backbones_split(fake_gpus):
+    with pytest.raises(PlacementError, match="splits qwen3_5_text backbones only"):
+        place(SPEC, "cuda:0,cuda:1", 1000)
+
+
+def test_an_engine_that_cannot_split_refuses_a_device_list(fake_gpus, qwen35_package):
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(qwen35_package), device="cuda:0,cuda:1"),),
+            load_retry_seconds=0.01,
+        )
+    )
+    client = TestClient(create_app(runtime))
+    runtime.start(background=True)
+    try:
+        assert not runtime.wait(timeout=60)
+        assert client.get("/health").json()["reason"] == (
+            "UnsupportedArgumentError: the native engine cannot run a model "
+            "across a --device list"
+        )
+    finally:
+        runtime.stop()
+
+
+def test_a_split_model_takes_every_device_lock_in_index_order(monkeypatch):
+    taken = []
+
+    class Recorded:
+        def __init__(self, index):
+            self.index = index
+
+        def __enter__(self):
+            taken.append(self.index)
+
+        def __exit__(self, *exc):
+            taken.append(-1)
+
+    monkeypatch.setattr(gpu, "device_lock", Recorded)
+    monkeypatch.setattr(
+        CUDAAccelerator, "execute", lambda self, device, work: (device.index, work())
+    )
+    devices = [DeviceInfo("cuda", index, "fake") for index in (2, 0, 1)]
+    result = CUDAAccelerator().execute_all(devices, lambda: list(taken))
+    assert result == (2, [0, 1, 2])
+    assert taken == [0, 1, 2, -1, -1, -1]
