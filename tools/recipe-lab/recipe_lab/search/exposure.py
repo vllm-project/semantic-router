@@ -735,6 +735,7 @@ def annotate(
             continue
         child = route_target(changed, public)
         child_unknown = {}
+        read = rule_replay.edited_leaf_reader({entry["signal"]} if action == "semantic_cutoff" else ())
         changed_rows, scored, undecidable = [], 0, 0
         for row, before in parent_routes:
             probe = row
@@ -745,7 +746,7 @@ def annotate(
                 scored += 1
             try:
                 after = rule_replay.select(
-                    child, probe, child_unknown, require_decidable=True
+                    child, probe, child_unknown, require_decidable=True, evaluate_leaf=read
                 )
             except rule_replay.UndecidableRouteError:
                 undecidable += 1
@@ -923,6 +924,7 @@ def changed_requests(
         doc, action, raw_space, value, base_sha=base_sha, public=public
     )
     child = route_target(changed_doc, public)
+    read = rule_replay.edited_leaf_reader({space["signal"]} if action == "semantic_cutoff" else ())
     changed_rows = []
     observed = 0
     before_hits = after_hits = 0
@@ -934,7 +936,7 @@ def changed_requests(
             if probe is None:
                 raise rule_replay.UndecidableRouteError("missing projection score")
             after = rule_replay.route(
-                rule_replay.select(child, probe, require_decidable=True)
+                rule_replay.select(child, probe, require_decidable=True, evaluate_leaf=read)
             )
         except rule_replay.UndecidableRouteError:
             if task is not None:

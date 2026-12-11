@@ -82,6 +82,8 @@ def leaf_state(recipe, row, condition):
     name = condition.get("name")
     if not isinstance(kind, str) or not isinstance(name, str):
         return None
+    if f"{kind}:{name}" in (row.get("signal_errors") or {}):
+        return None
     if kind == "projection":
         return name in (row.get("projections") or [])
     if kind != "systemone":
@@ -116,13 +118,13 @@ def leaf_state(recipe, row, condition):
     if leaf_predicate is not None:
         return None if value is None else _matches(value, leaf_predicate)
     chosen = (row.get("signals") or {}).get("decision")
-    if question_type in ("choice", "set", "span"):
-        # A bare rule match and a matched option are separate Router facts.
-        if isinstance(chosen, list):
-            reference = name if label is None else f"{name}:{label}"
-            return reference in chosen
-        if label is None:
-            return None
+    if isinstance(chosen, list):
+        # Bare leaves consume the Router's match set. A Noul question can be
+        # inapplicable to this turn and legitimately have no numeric score.
+        reference = name if label is None else f"{name}:{label}"
+        return reference in chosen
+    if question_type in ("choice", "set", "span") and label is None:
+        return None
     if value is None:
         return None
     counted = declared.get("labels")
@@ -153,6 +155,21 @@ def leaf_state(recipe, row, condition):
     if signal_predicate is not None:
         return _matches(value, signal_predicate)
     return value > 0
+
+
+def edited_leaf_reader(changed_cutoffs=()):
+    """Replay a changed cutoff from scores while retaining all other match facts."""
+    if not changed_cutoffs:
+        return leaf_state
+
+    def read(recipe, row, leaf):
+        if leaf.get("type") == "systemone" and leaf.get("name") in changed_cutoffs:
+            signals = (row.get("signals") or {}).copy()
+            signals.pop("decision", None)
+            row = {**row, "signals": signals}
+        return leaf_state(recipe, row, leaf)
+
+    return read
 
 
 def node_state(recipe, row, node, unknown, *, evaluate_leaf=leaf_state):

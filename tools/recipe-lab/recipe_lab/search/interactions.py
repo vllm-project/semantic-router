@@ -98,21 +98,12 @@ def routes(recipe, rows, steps=()):
         if step["space"]["action"] == "semantic_cutoff"
     }
 
+    read_cutoff = rule_replay.edited_leaf_reader(cutoffs)
+
     def read(recipe, row, leaf):
         kind, name = leaf.get("type"), leaf.get("name")
-        if kind == "systemone" and name in cutoffs and leaf.get("predicate") is None:
-            # The old membership receipt is stale for the signal being changed.
-            if f"systemone:{name}" in (row.get("signal_errors") or {}):
-                return None
-            probe = {
-                **row,
-                "signals": {
-                    k: v
-                    for k, v in (row.get("signals") or {}).items()
-                    if k != "decision"
-                },
-            }
-            return rule_replay.leaf_state(recipe, probe, leaf)
+        if kind == "systemone" and name in cutoffs:
+            return read_cutoff(recipe, row, leaf)
         if (
             kind == "conversation"
             and name in count_signals

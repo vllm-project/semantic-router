@@ -303,3 +303,44 @@ def test_empty_or_matches_nothing():
         is False
     )
     assert rule_replay.select({"decisions": []}, observed) is None
+
+
+def test_recorded_noul_membership_survives_branch_removal_but_not_cutoff_changes():
+    recipe = {
+        "signals": {
+            "systemone": [
+                {
+                    "name": "failure",
+                    "question": {"type": "noul"},
+                    "predicate": {"gte": 0.5},
+                }
+            ]
+        }
+    }
+    leaf = {"type": "systemone", "name": "failure"}
+    observed = {"signals": {"decision": ["turn:implement"]}}
+    assert rule_replay.leaf_state(recipe, observed, leaf) is False
+    assert (
+        rule_replay.leaf_state(recipe, {"signals": {"decision": ["failure"]}}, leaf)
+        is True
+    )
+    assert rule_replay.leaf_state(recipe, {}, leaf) is None
+    assert (
+        rule_replay.leaf_state(
+            recipe,
+            {**observed, "signal_errors": {"systemone:failure": "timeout"}},
+            leaf,
+        )
+        is None
+    )
+    assert (
+        rule_replay.leaf_state(recipe, observed, {**leaf, "predicate": {"gte": 0.8}})
+        is None
+    )
+    read = rule_replay.edited_leaf_reader({"failure"})
+    assert read(recipe, observed, leaf) is None
+    assert (
+        read(recipe, {**observed, "signal_values": {"systemone:failure": 0.9}}, leaf)
+        is True
+    )
+    assert rule_replay.edited_leaf_reader({"other"})(recipe, observed,leaf) is False
