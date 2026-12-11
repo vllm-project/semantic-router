@@ -81,6 +81,7 @@ global:
 | `calibration_id`、`priors_file` | 占位比率 | 策略为每个步骤打分所用的基础成功率，以及文件必须声明的校准。 |
 | `priors` | 无 | 不用文件、直接写在配置里的同一组比率，由 `calibration_id` 命名。 |
 | `value_usd` | `1` | 一条指令一次解决的价值，用来权衡质量与花费。 |
+| `decisions[].session_policy.value_usd` | `value_usd` | 某个决策匹配的指令的同一价值，例如代码比闲聊更高。 |
 | `margin_usd` | `0.02` | 其他动作的得分必须比 keep 高出多少。 |
 
 无论是否有决策读取这些问题，策略都会在 recipe 路由的每条指令上提出它们。与该指令其他问题读取相同输入的问题，会共享它们的那次调用。以下情况配置会被拒绝：
@@ -152,7 +153,7 @@ Back to the cache module: add eviction.
 | `fresh` | 决策为这条指令选择的模型。 |
 | `return` | 上一次服务该指令所回到任务的步骤。 |
 
-每个动作的效用（以美元计）为 `value_usd · P − tokens − cache − latency − friction − hysteresis`：
+每个动作的效用（以美元计）为 `value_usd · P − tokens − cache − latency − friction − hysteresis`，若匹配的决策设置了 `session_policy.value_usd` 则用它：
 
 - `P` 是这条指令在该步骤上一次成功的概率：先验中对应该步骤在阶梯上的位置（bottom、middle 或 top）和指令复杂度的比率。对于 `keep`，持有步骤的比率会随不利证据变化：否定的回答（完全置信时似然比为 4.7，低于 0.6 时更小）、任务中更早的否定、上一条指令失败的工具结果（一次为 1.6，两次及以上为 3.4）、失败的测试运行、打断和重复。continuity 答案在 `continues` 和 `related` 上的权重把这个比率与基础比率混合。
 - `tokens` 是这条指令按该步骤价格的预期请求成本，会话的提示从缓存读取。
@@ -184,7 +185,7 @@ back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示�
 Replay 在 `session_policy.utility` 下记录这个决定，只有标签和数字。有记忆的会话的每条指令都有一条：策略无可打分的指令（例如会话的第一条）只记录其答案和证据，没有动作。对于一个持有阶梯最便宜步骤、第一个回答没有从缓存读取任何内容的会话中的 "That's wrong: the entry never expires."，它记录：
 
 ```json
-{"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "instr": 2,
+{"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "value_usd": 1, "instr": 2,
  "held": {"model": "fast", "rung": 0},
  "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200},
  "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.02256, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.417769},

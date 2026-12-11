@@ -122,7 +122,10 @@ type Trace struct {
 	Version       int    `json:"version"`
 	Mode          string `json:"mode"`
 	CalibrationID string `json:"calibration_id"`
-	Instruction   int    `json:"instr"`
+	// ValueUSD is what solving the instruction first time is worth, the
+	// value the actions' quality terms are scored with.
+	ValueUSD    float64 `json:"value_usd,omitempty"`
+	Instruction int     `json:"instr"`
 	// Segment is the task the memory put the instruction on, and
 	// OpenerResolved whether the summary the questions read quoted that
 	// task's opening instruction.
@@ -166,7 +169,7 @@ type Evidence struct {
 // memory as it stands before the instruction is recorded.
 func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 	trace := Trace{
-		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, Instruction: m.Instructions + 1,
+		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, ValueUSD: p.ValueUSD, Instruction: m.Instructions + 1,
 		Held: s.Held, Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
 	}
