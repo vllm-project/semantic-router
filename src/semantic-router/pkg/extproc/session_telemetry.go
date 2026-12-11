@@ -119,7 +119,7 @@ func promptCacheKeyStateKey(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil || requestBypassesRouting(ctx) {
 		return ""
 	}
-	return sessiontelemetry.RoutingSessionKey(ctx.Routing.RecipeName(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
+	return sessionKey(ctx, ctx.Routing.RecipeName(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
 }
 
 // promptCacheKeyModel returns the model that last served this request's

@@ -86,9 +86,10 @@ func retentionErrors(r *RetentionDecl, context string) []retentionFieldDiagnosti
 		issues = append(issues, retentionFieldDiagnostic{r.Pos, fmt.Sprintf("%s: drop=true conflicts with ttl_turns=%d. Use one or the other", context, *r.TTLTurns)})
 	}
 	switch r.Move {
-	case "", config.RetentionMoveUp, config.RetentionMoveDown, config.RetentionMoveKeep:
+	case "", config.RetentionMoveUp, config.RetentionMoveDown, config.RetentionMoveKeep, config.RetentionMoveNextModel:
 	default:
-		issues = append(issues, retentionFieldDiagnostic{r.Pos, fmt.Sprintf("%s: move must be %s, %s or %s, got %q", context, config.RetentionMoveUp, config.RetentionMoveDown, config.RetentionMoveKeep, r.Move)})
+		issues = append(issues, retentionFieldDiagnostic{r.Pos, fmt.Sprintf("%s: move must be %s, %s, %s or %s, got %q", context,
+			config.RetentionMoveUp, config.RetentionMoveDown, config.RetentionMoveKeep, config.RetentionMoveNextModel, r.Move)})
 	}
 	if r.Move != "" && r.KeepCurrentModel != nil && *r.KeepCurrentModel {
 		issues = append(issues, retentionFieldDiagnostic{r.Pos, fmt.Sprintf("%s: keep_current_model and move both route from the model protection holds. Use move: %s", context, config.RetentionMoveKeep)})

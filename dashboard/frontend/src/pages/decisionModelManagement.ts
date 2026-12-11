@@ -1,6 +1,7 @@
 import { configSaveWarnings, type RouterConfigWarning } from '../utils/configSaveWarnings'
 import type { StatusTone } from '../ui'
 import { responseErrorMessage } from './configPageRequestErrors'
+import { formatRate, type ExternalDecisionHealth } from './useDecisionObservations'
 
 export interface ModelRuntimeDeployment {
   name: string
@@ -123,6 +124,8 @@ export interface DecisionDeploymentProgress {
   pending?: string
   degraded: boolean
   failed: boolean
+  /** An external decision API, whose readiness is its recent calls answering. */
+  external?: boolean
 }
 
 export function decisionDeploymentProgress({
@@ -171,6 +174,63 @@ export function decisionDeploymentProgress({
   }
 }
 
+/**
+ * An external decision API runs outside the model runtime, which never reports
+ * it: it is ready when its recent decision calls answer.
+ */
+export function decisionExternalProgress({
+  declared,
+  bound,
+  activation,
+  health,
+}: {
+  declared: boolean
+  bound: boolean
+  activation: DecisionModelActivation | null
+  health: ExternalDecisionHealth | null
+}): DecisionDeploymentProgress {
+  const activationLabel = decisionActivationLabel(activation)
+  const active = activationLabel === 'Active'
+  const calls = health?.requests
+    ? `${formatRate(health.successRate)} of ${health.requests} recent requests answered`
+    : ''
+  const answering = Boolean(health?.requests && (health.successRate ?? 0) >= 0.5)
+  const stage: DecisionDeploymentStage =
+    bound && answering ? 'ready' : bound && active ? 'activated' : 'saved'
+  return {
+    stage,
+    details: {
+      saved: declared ? 'In the saved configuration' : 'Not in the saved configuration',
+      ...(stage !== 'saved'
+        ? {
+            activated: active
+              ? 'Router configuration active'
+              : 'The Router calls it, so its configuration is active',
+          }
+        : {}),
+      ...(stage === 'ready' ? { ready: calls } : {}),
+    },
+    pending:
+      stage === 'saved'
+        ? !bound
+          ? 'No consumer is bound, so nothing calls it'
+          : active
+            ? undefined
+            : activationLabel === 'Not reported'
+              ? 'Activation not reported'
+              : activationLabel
+        : stage === 'activated'
+          ? calls ||
+            (health
+              ? 'No decision calls in recent Router Replay records'
+              : 'Waiting for Router Replay')
+          : undefined,
+    degraded: stage === 'ready' && (health?.successRate ?? 1) < 0.9,
+    failed: activationLabel === 'Activation failed',
+    external: true,
+  }
+}
+
 export function decisionStageStatus(progress: DecisionDeploymentProgress): {
   tone: StatusTone
   label: string
@@ -179,8 +239,8 @@ export function decisionStageStatus(progress: DecisionDeploymentProgress): {
     return { tone: 'danger', label: 'Activation failed' }
   if (progress.stage === 'ready')
     return progress.degraded
-      ? { tone: 'warning', label: 'Degraded capacity' }
-      : { tone: 'success', label: 'Ready' }
+      ? { tone: 'warning', label: progress.external ? 'Some calls fail' : 'Degraded capacity' }
+      : { tone: 'success', label: progress.external ? 'Answering' : 'Ready' }
   if (progress.stage === 'activated') return { tone: 'info', label: 'Activated' }
   return { tone: 'neutral', label: 'Saved' }
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptrace"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,8 +21,13 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/budget"
 )
 
-// firstChunkSize bounds what an attempt reads ahead to see the first byte.
-const firstChunkSize = 4 << 10
+const (
+	// firstChunkSize bounds what an attempt reads ahead to see the first byte.
+	firstChunkSize = 4 << 10
+	// startedHeadLimit bounds what an attempt reads ahead to see a streamed
+	// answer start; a stream that sends this much without starting commits.
+	startedHeadLimit = 256 << 10
+)
 
 // call is the state of one Do.
 type call struct {
@@ -166,8 +173,9 @@ func (c *call) begin(ctx context.Context, ep *endpoint, start time.Time, release
 }
 
 // exchange sends the request and waits until the response is ready to
-// commit: its headers, and its first body byte when the first-byte timeout
-// is set.
+// commit: its headers, and when the first-byte timeout is set, its first body
+// byte, or for a successful event stream with a Started check, the start of
+// the answer.
 func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 	out, err := outbound(httptrace.WithClientTrace(r.ctx, r.conn.clientTrace()),
 		c.req, &c.cluster.spec, &r.ep.spec, c.defaultRoute)
@@ -190,6 +198,9 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 	var head []byte
 	if err == nil && enabled(c.policy.Timeouts.FirstByte) && !c.req.usePrimaryStatus(resp.StatusCode) {
 		head, err = firstChunk(resp.Body)
+		if err == nil && c.req.Started != nil && streamsAnswer(resp) {
+			head, err = readUntilStarted(resp.Body, head, c.req.Started)
+		}
 	}
 	r.timers.stop()
 	if err == nil && r.ctx.Err() != nil {
@@ -273,6 +284,35 @@ func firstChunk(body io.Reader) ([]byte, error) {
 		err = nil
 	}
 	return buf[:n], err
+}
+
+// streamsAnswer reports a successful event stream that arrives as sent, the
+// response whose start a Started check reads. A compressed one, which the
+// transport passes on undecoded, commits at its first byte.
+func streamsAnswer(resp *http.Response) bool {
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	encoding := resp.Header.Get("Content-Encoding")
+	return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices &&
+		mediaType == "text/event-stream" && (encoding == "" || strings.EqualFold(encoding, "identity"))
+}
+
+// readUntilStarted reads on from head until started reports the answer has
+// started, the body ends or head reaches startedHeadLimit. A stream that opens
+// with chunks carrying nothing yet, such as a role, and then stalls thus fails
+// at the first-byte timeout while the attempt can still be retried.
+func readUntilStarted(body io.Reader, head []byte, started func([]byte) bool) ([]byte, error) {
+	buf := make([]byte, firstChunkSize)
+	for !started(head) && len(head) < startedHeadLimit {
+		n, err := body.Read(buf)
+		head = append(head, buf[:n]...)
+		if errors.Is(err, io.EOF) {
+			return head, nil
+		}
+		if err != nil {
+			return head, err
+		}
+	}
+	return head, nil
 }
 
 func statusOf(resp *http.Response) int {

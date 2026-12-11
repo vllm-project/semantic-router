@@ -265,35 +265,19 @@ func outputKindsSchema() *jsonschema.Schema {
 	}
 }
 
-// modelBindingSchema publishes a binding's two forms: the name of the
-// deployment that answers the signal, or an object that also selects a head
-// or pins an operating point. contract, adapter, mapping_path and
-// pair_scorer are deprecated: the signal decides the contract, the provider
-// the adapter, and the rag plugin's rerank block a reranker's layer and
-// dimension.
+// modelBindingSchema publishes the two forms a binding may take: the name of
+// the deployment that answers the signal, or an object naming it. The runtime
+// accepts no other field (config.ModelBinding.UnmarshalYAML refuses one), so
+// the schema publishes none: a former head, operating_point, contract,
+// adapter, mapping_path or pair_scorer is a removed field, not a binding field.
 func modelBindingSchema() *jsonschema.Schema {
-	text := func(description string) *jsonschema.Schema {
-		return &jsonschema.Schema{Type: "string", Description: description}
-	}
-	deprecated := func(description string) *jsonschema.Schema {
-		return &jsonschema.Schema{Type: "string", Description: description, Deprecated: true}
-	}
 	properties := jsonschema.NewProperties()
-	properties.Set("deployment", text("The deployment that answers the signal: a name in global.model_catalog.deployments."))
-	properties.Set("head", text("The classify head of a multi-head model_runtime deployment."))
-	operatingPoint := jsonschema.NewProperties()
-	operatingPoint.Set("path", text("The operating point file in the deployment's package."))
-	operatingPoint.Set("sha256", text("The digest of the operating point file the runtime must serve."))
-	properties.Set("operating_point", &jsonschema.Schema{Type: "object", Properties: operatingPoint, Required: []string{"path", "sha256"}, AdditionalProperties: jsonschema.FalseSchema})
-	properties.Set("contract", deprecated("Deprecated: the signal decides the result contract."))
-	properties.Set("adapter", deprecated("Deprecated: the deployment's provider decides the adapter."))
-	properties.Set("mapping_path", deprecated("Deprecated: the module's own mapping path names the labels."))
-	pairScorer := jsonschema.NewProperties()
-	pairScorer.Set("layer", &jsonschema.Schema{Type: "integer"})
-	pairScorer.Set("dimension", &jsonschema.Schema{Type: "integer"})
-	properties.Set("pair_scorer", &jsonschema.Schema{Type: "object", Properties: pairScorer, Deprecated: true, Description: "Deprecated: write layer and dimension in the rag plugin's rerank block."})
+	properties.Set("deployment", &jsonschema.Schema{
+		Type:        "string",
+		Description: "The deployment that answers the signal: a name in global.model_catalog.deployments.",
+	})
 	return &jsonschema.Schema{
-		Description: "The deployment that answers a signal, by name, or an object that also selects a head or pins an operating point.",
+		Description: "The deployment that answers a signal, by name, or an object naming it.",
 		OneOf: []*jsonschema.Schema{
 			{Type: "string", Description: "The deployment that answers the signal."},
 			{Type: "object", Properties: properties, Required: []string{"deployment"}, AdditionalProperties: jsonschema.FalseSchema},

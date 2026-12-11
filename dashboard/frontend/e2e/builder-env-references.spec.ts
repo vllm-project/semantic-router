@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 
-import { mockAuthenticatedAppShell, test } from './support/compiler'
+import { mockAuthenticatedAppShell, test, routeActiveConfig } from './support/compiler'
 
 test.use({ screenshot: 'only-on-failure' })
 
@@ -103,7 +103,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 async function deployPreviewYaml(page: Page, config: string) {
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: config }))
+  await routeActiveConfig(page, config)
   await page.route('**/api/router/config/deploy/preview', (route) =>
     route.fulfill({ json: { current: config, preview: config } }),
   )

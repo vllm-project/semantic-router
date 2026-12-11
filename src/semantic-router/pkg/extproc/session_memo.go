@@ -98,6 +98,15 @@ func (memo *sessionMemo) get(key sessionMemoKey, ttl time.Duration, now time.Tim
 	return *entry, true
 }
 
+// drop forgets the entry for key.
+func (memo *sessionMemo) drop(key sessionMemoKey) {
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	if element, ok := memo.entries[key]; ok {
+		memo.remove(element)
+	}
+}
+
 func (memo *sessionMemo) remove(element *list.Element) {
 	entry := element.Value.(*sessionMemoEntry)
 	delete(memo.entries, entry.key)

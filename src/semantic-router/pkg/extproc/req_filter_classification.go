@@ -42,9 +42,16 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		return "", 0.0, entropy.ReasoningDecision{}, "", nil
 	}
 
+	r.restoreHeldModel(ctx, signalInput.conversationFacts)
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
 	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
-		return r.applyToolTurnHold(hold, originalModel, signalInput, history.currentUserMessage, ctx)
+		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx)
+		if err != nil {
+			return "", 0, entropy.ReasoningDecision{}, "", err
+		}
+		if passes {
+			return r.applyToolTurnHold(hold, originalModel, signalInput, history.currentUserMessage, ctx)
+		}
 	}
 	candidates = r.applicableDecisions(ctx, candidates, signalInput.conversationFacts)
 	signals, authzErr := r.evaluateSignalsForDecision(originalModel, signalInput, history.nonUserMessages, ctx, candidates)
@@ -210,7 +217,7 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ExpectedOutputTokens: expectedOutputTokens,
 		UserID:               userID,
 		SessionID:            sessionID,
-		SessionStateKey:      sessiontelemetry.RoutingSessionKey(recipeName, sessionID),
+		SessionStateKey:      sessionKey(reqCtx, recipeName, sessionID),
 		AgenticSession:       r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
@@ -251,7 +258,7 @@ func (r *OpenAIRouter) buildAgenticSessionContext(
 		return nil
 	}
 	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID,
-		sessiontelemetry.RoutingSessionKey(reqCtx.Routing.RecipeName(), sessionID))
+		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), sessionID))
 }
 
 func (r *OpenAIRouter) buildAgenticSessionContextForKey(
