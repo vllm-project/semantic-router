@@ -397,7 +397,7 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
             continue
         child = route_target(changed, public)
         child_unknown = {}
-        changed_rows, scored = [], 0
+        changed_rows, scored, unknown_routes = [], 0, 0
         for row, before in parent_routes:
             probe = row
             if action == "projection_boundary":
@@ -405,12 +405,17 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha, edit_spaces=()
                 if probe is None:
                     continue
                 scored += 1
-            after = rule_replay.select(child, probe, child_unknown)
-            if rule_replay.route(after) != before:
+            after, undecided = rule_replay.select_status(child, probe, child_unknown)
+            if undecided:
+                # A missing higher-priority score can fall through to a lower
+                # lane; that is not a confirmed route change.
+                unknown_routes += 1
+            elif rule_replay.route(after) != before:
                 changed_rows.append((row, before, rule_replay.route(after)))
         summary = {
             **entry,
             "changed_requests": len(changed_rows),
+            "unknown_routes": unknown_routes,
             "signature": sorted(row["request_id"] for row, _, _ in changed_rows),
             "exposure_seconds": round(
                 sum(row.get("duration_ms") or 0 for row, _, _ in changed_rows) / 1000,
