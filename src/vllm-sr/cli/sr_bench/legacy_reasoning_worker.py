@@ -6,6 +6,7 @@ import json
 import random
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
@@ -28,7 +29,6 @@ from .canonical import digest
 from .dataset_io import MAX_ROWS, bounded_lines, read_small
 from .harness_worker import call
 from .legacy_mmlu import PROTOCOL as MMLU_PROTOCOL
-from .legacy_mmlu import normalize_records
 from .legacy_reasoning import (
     ALIASES,
     CONFIGURATIONS,
@@ -179,6 +179,14 @@ def load_selection(
     return dataset, questions, source, selection
 
 
+def _with_occurrences(questions: list[Question]) -> Iterator[tuple[Question, int]]:
+    occurrences: Counter[str] = Counter()
+    for question in questions:
+        occurrence = occurrences[question.question_id]
+        occurrences[question.question_id] += 1
+        yield question, occurrence
+
+
 def plain_cases(
     *,
     dataset: DatasetInterface,
@@ -197,10 +205,7 @@ def plain_cases(
         "selection": selection,
     }
     cases: list[dict[str, Any]] = []
-    occurrences: Counter[str] = Counter()
-    for question in questions:
-        occurrence: int = occurrences[question.question_id]
-        occurrences[question.question_id] += 1
+    for question, occurrence in _with_occurrences(questions):
         native_question = asdict(question)
         messages = [
             {"role": "user", "content": dataset.format_prompt(question=question)}
@@ -258,9 +263,10 @@ def export_mode_cases(request: dict[str, Any]) -> dict[str, Any]:
     dataset, questions, source, selection = load_selection(request=request, name=name)
     if name == "mmlu-pro":
         plain = {
-            "cases": normalize_records(
-                [xc.mmlu_record(asdict(question)) for question in questions]
-            ),
+            "cases": [
+                xc.mmlu_plain_case(asdict(question), occurrence)
+                for question, occurrence in _with_occurrences(questions)
+            ],
             "benchmark_options": {
                 "legacy-mmlu-pro": {
                     "protocol": MMLU_PROTOCOL,

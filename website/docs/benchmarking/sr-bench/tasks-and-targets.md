@@ -478,7 +478,9 @@ Plain adapters retain `bench-reasoning-plain-v1` and
 `bench-reasoning-explicit-cot-v1`. The frozen selection records source content
 digests, native order, per-case hashes, eligibility and target bindings.
 Later occurrences of a repeated native ID use the same occurrence number across
-plain and explicit-CoT cases. Frozen member validation checks that order; exact
+plain and explicit-CoT cases, including MMLU-Pro. The first plain MMLU-Pro ID
+keeps its `legacy-mmlu-pro/<id>` form; a repeat gets a separate case ID without
+changing the source question ID. Frozen member validation checks that order;
 repeats remain separate planned rows and keep their own results.
 `execution_cells` prevents a target from receiving another condition's prompt.
 The [condition report](./results.md#reasoning-condition-measurements) reads the

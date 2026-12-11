@@ -15,7 +15,7 @@ from .legacy_reasoning import (
     inspect_runtime,
 )
 from .legacy_reasoning import validate_case as validate_plain_case
-from .legacy_reasoning_modes import FIELD, native_dataset
+from .legacy_reasoning_modes import FIELD, mmlu_plain_id, native_dataset
 
 PROTOCOL: str = "bench-reasoning-explicit-cot-v1"
 SUFFIX: str = "-explicit-cot"
@@ -34,14 +34,19 @@ def configuration(benchmark: str) -> str:
     return name
 
 
-def mmlu_record(question: dict[str, Any]) -> dict[str, Any]:
-    return {
+def mmlu_plain_case(question: dict[str, Any], occurrence: int) -> dict[str, Any]:
+    row = {
         "question_id": question["question_id"],
         "question": question["question"],
         "category": question["category"],
         "options": question["options"],
         "answer": question["correct_answer"],
     }
+    (case,) = normalize_records([row])
+    if occurrence:
+        case["id"] = mmlu_plain_id(case["metadata"]["source_question_id"], occurrence)
+        case["metadata"]["native_question_occurrence"] = occurrence
+    return case
 
 
 def validate_case(case: dict[str, Any], config: dict[str, Any]) -> None:
@@ -106,7 +111,7 @@ def validate_case(case: dict[str, Any], config: dict[str, Any]) -> None:
     if name == "mmlu-pro":
         if (
             config["plain_options"] != {}
-            or normalize_records([mmlu_record(question)])[0] != plain
+            or mmlu_plain_case(question, occurrence) != plain
         ):
             raise ValueError("Explicit-CoT differs from its MMLU plain case")
     else:

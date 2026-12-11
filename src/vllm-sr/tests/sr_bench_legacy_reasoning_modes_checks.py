@@ -27,6 +27,7 @@ from cli.sr_bench.legacy_reasoning_modes import (
 from cli.sr_bench.report import make_report
 from cli.sr_bench.service import Server
 from cli.sr_bench.store import Store
+from cli.vsr_trace import TRACE_HEADER
 from sr_bench_legacy_reasoning_native_checks import (
     native_python,
     source_bundle,
@@ -90,13 +91,16 @@ class ConditionTarget(BaseHTTPRequestHandler):
             "Content-Type",
             "text/event-stream" if body.get("stream") else "application/json",
         )
-        if self.headers.get("X-SR-Bench-Expected-Config-Hash"):
-            self.send_header(
-                "X-SR-Bench-Config-Hash",
-                self.headers["X-SR-Bench-Expected-Config-Hash"],
-            )
-        if self.server.child_usage:
-            self.send_header("x-vsr-model-usage", json.dumps(self.server.child_usage))
+        if config_hash := self.headers.get("X-VSR-Bench-Expected-Config-Hash"):
+            trace = [f"config_hash={json.dumps(config_hash)}"]
+            if self.server.child_usage:
+                trace.append(
+                    f"model_usage={json.dumps(json.dumps(self.server.child_usage))}"
+                )
+            else:
+                trace.append("inference_calls=1")
+            self.send_header(TRACE_HEADER, ", ".join(trace))
+            self.send_header("x-vsr-selected-model", body["model"])
         self.end_headers()
         finish = "length" if self.server.truncated else "stop"
         usage = self.server.usage
@@ -533,6 +537,58 @@ def test_repeated_rows_keep_all_condition_receipts_and_denominators(
             }
         )
     )
+
+
+def test_repeated_mmlu_id_keeps_both_rows_in_every_condition(
+    bundle: Path, target: Any, tmp_path: Path
+) -> None:
+    source = next(
+        entry
+        for entry in json.loads(bundle.read_text())["sources"]
+        if entry["dataset"] == "TIGER-Lab/MMLU-Pro"
+    )
+    row = {
+        "question_id": 7,
+        "question": "Which option is first?",
+        "options": ["first", "second"],
+        "answer": "A",
+        "category": "ordering",
+        "cot_content": "Use the position of each option.",
+    }
+    (tmp_path / source["path"]).write_text(
+        json.dumps(row)
+        + "\n"
+        + json.dumps({**row, "question": "Which option is second?", "answer": "B"})
+        + "\n"
+    )
+    path = tmp_path / "bundle.json"
+    path.write_text(json.dumps({"version": 1, "kind": "fixture", "sources": [source]}))
+    compiled = export_manifest(
+        manifest=template(target, ("NR", "NR_REASONING", "AR", "XC", "Router_NR")),
+        dataset="mmlu-pro",
+        source_bundle=path,
+    )
+    first, second = compiled[FIELD]["members"]
+    assert first["native_id"] == second["native_id"] == "7"
+    assert first["plain_id"] == "legacy-mmlu-pro/7"
+    assert first["plain_id"] != second["plain_id"] and first["xc_id"] != second["xc_id"]
+    assert "native_question_occurrence" not in first
+    assert second["native_question_occurrence"] == 1
+    assert not target.requests
+    store = Store(tmp_path / "store")
+    run = _run(compiled, store)
+    assert run["status"] == "completed", store.results(run["id"])
+    results = store.results(run["id"])
+    assert len(target.requests) == len(results) == 10
+    for condition in make_report(store, run["id"])[FIELD]["conditions"]:
+        prefix = "xc_id" if condition["mode"] == "XC" else "plain_id"
+        assert {
+            result["case_id"]: result["correct"]
+            for result in results
+            if result["target_id"] == condition["target_id"]
+        } == {first[prefix]: True, second[prefix]: False}
+        assert condition["summary"]["total"] == 2
+        assert condition["summary"]["accuracy"] == 0.5
 
 
 @pytest.mark.parametrize("location", ["member", "plain", "xc", "paired_plain"])

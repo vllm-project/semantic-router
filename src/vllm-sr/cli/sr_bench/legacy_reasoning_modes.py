@@ -46,6 +46,13 @@ def native_dataset(value: str) -> str:
     return "mmlu-pro" if value.lower() in {"mmlu", "mmlu-pro"} else configuration(value)
 
 
+def mmlu_plain_id(native_id: str, occurrence: int) -> str:
+    # A separate prefix for repeats cannot collide with an arbitrary source ID.
+    if occurrence:
+        return f"legacy-mmlu-pro-repeat/{occurrence}/{native_id}"
+    return f"legacy-mmlu-pro/{native_id}"
+
+
 def reasoning_controls(params: dict[str, Any]) -> dict[str, Any]:
     from .contracts import (  # noqa: PLC0415 - frozen-plan registry cycle
         DEFAULT_LIMITS,
@@ -397,7 +404,10 @@ def _validate_member(
     elif name != "mmlu-pro":
         question = case.get("answer")
     else:
-        if case["id"] != "legacy-mmlu-pro/" + member["native_id"]:
+        if (
+            case["id"] != mmlu_plain_id(member["native_id"], occurrence)
+            or case["metadata"].get("source_question_id") != member["native_id"]
+        ):
             raise ValueError("Native MMLU question identity changed")
         return
     if (
@@ -574,7 +584,7 @@ def validate_conditions(manifest: dict[str, Any], cache: dict[str, Any]) -> None
         occurrences[member["native_id"]] += 1
         for prefix in ("plain", "xc"):
             identity = (
-                "legacy-mmlu-pro/" + member["native_id"]
+                mmlu_plain_id(member["native_id"], occurrence)
                 if prefix == "plain" and name == "mmlu-pro"
                 else case_identity(
                     benchmark="legacy-"
