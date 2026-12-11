@@ -43,7 +43,7 @@ func keyReferencesKept(existing, updated []byte) bool {
 	if err != nil {
 		return false
 	}
-	check := keyReferenceCheck{stored: stored, saved: saved, unchanged: map[*yaml.Node]bool{}, reached: map[[3]*yaml.Node]bool{}}
+	check := keyReferenceCheck{stored: stored, saved: saved, unchanged: map[keyReferenceUnchangedKey]bool{}, reached: map[[3]*yaml.Node]bool{}}
 	return check.walk(saved.root, stored.root, nil, "")
 }
 
@@ -69,9 +69,16 @@ func readKeyReferenceDocument(data []byte) (*keyReferenceScan, error) {
 // same name or id (matchingConfigSequenceItem), else at the same index.
 type keyReferenceCheck struct {
 	stored, saved *keyReferenceScan
-	unchanged     map[*yaml.Node]bool
+	unchanged     map[keyReferenceUnchangedKey]bool
 	reached       map[[3]*yaml.Node]bool
 	connections   *bool
+}
+
+// keyReferenceUnchangedKey caches enclosingFieldsChanged for a saved mapping,
+// with or without its plain settings.
+type keyReferenceUnchangedKey struct {
+	saved    *yaml.Node
+	settings bool
 }
 
 // keyReferencePair is a saved mapping that encloses a value, its stored
@@ -144,11 +151,16 @@ func (c *keyReferenceCheck) walkField(key string, value, previous *yaml.Node, ch
 // connections and its recipe's model_bindings are unchanged
 // (sameConnections).
 func (c *keyReferenceCheck) kept(chain []keyReferencePair) bool {
-	for _, pair := range chain {
-		same, ok := c.unchanged[pair.saved]
+	if !c.blockKept(chain) {
+		return false
+	}
+	owner := destinationOwner(chain)
+	for i, pair := range chain {
+		key := keyReferenceUnchangedKey{pair.saved, i >= owner}
+		same, ok := c.unchanged[key]
 		if !ok {
-			same = pair.stored != nil && !enclosingFieldsChanged(pair)
-			c.unchanged[pair.saved] = same
+			same = pair.stored != nil && !enclosingFieldsChanged(pair, key.settings)
+			c.unchanged[key] = same
 		}
 		if !same {
 			return false
@@ -156,6 +168,32 @@ func (c *keyReferenceCheck) kept(chain []keyReferencePair) bool {
 	}
 	scope, rides := requestScope(chain)
 	return !rides || (c.sameReach(scope) && (scope[0].saved != nil || c.sameConnections(scope[1])))
+}
+
+// blockKept reports whether the block that sends a reference's value, the
+// mapping that holds it or, for an auth block's field, the mapping that holds
+// the auth block, sends to the same destinations, nested mappings and lists
+// such as a deployment's replicas included (configSecretTargetsChanged).
+func (c *keyReferenceCheck) blockKept(chain []keyReferencePair) bool {
+	block := chain[len(chain)-1]
+	if strings.HasSuffix(block.path, ".auth") && len(chain) > 1 {
+		block = chain[len(chain)-2]
+	}
+	return block.stored != nil && !configSecretTargetsChanged(block.stored, block.saved, block.path)
+}
+
+// destinationOwner is the index in chain of the innermost mapping that names
+// where it sends what it holds, or a store or a service. Its plain settings
+// and those of the mappings inside it can choose how the value is sent; the
+// settings of the mappings around it, such as global.router.strategy beside a
+// session store's password, cannot. Without one, every mapping counts.
+func destinationOwner(chain []keyReferencePair) int {
+	for i := len(chain) - 1; i >= 0; i-- {
+		if namesDestination(chain[i].saved) || connectionBlock(chain[i].path) {
+			return i
+		}
+	}
+	return 0
 }
 
 // modelDestinationFields are the fields of a model that choose where its
@@ -167,13 +205,14 @@ var modelDestinationFields = []string{"deployment", "api_format", "schema", "cat
 // enclosingFieldsChanged reports whether an enclosing mapping changed where
 // it sends what it holds. A model and providers compare their destination
 // fields and modelDestinationFields, so a model's pricing, limits and
-// descriptions stay editable beside a key, and every other mapping compares
-// all its plain fields (directFieldsChanged).
-func enclosingFieldsChanged(pair keyReferencePair) bool {
-	if connectionBlock(pair.path) && nestedTargetsChanged(pair.stored, pair.saved) {
-		return true
-	}
+// descriptions stay editable beside a key. Every other mapping compares its
+// destination fields, and with settings also its plain fields
+// (directFieldsChanged).
+func enclosingFieldsChanged(pair keyReferencePair, settings bool) bool {
 	if pair.path != ".providers" && pair.path != ".providers.models" {
+		if !settings {
+			return configSecretTargetChanged(pair.stored, pair.saved)
+		}
 		return directFieldsChanged(pair.stored, pair.saved)
 	}
 	return configSecretTargetChanged(pair.stored, pair.saved) || slices.ContainsFunc(modelDestinationFields, func(key string) bool {
@@ -181,13 +220,7 @@ func enclosingFieldsChanged(pair keyReferencePair) bool {
 	})
 }
 
-// directFieldsChanged reports whether two mappings differ in a destination
-// field, or in any other field whose value is a scalar naming no reference:
-// a selector such as backend, store_backend, type or deployment, and a plain
-// setting alike.
-// connectionBlock reports whether path names one store or service. Its own
-// fields can send a value to a destination its nested mappings hold, such as
-// guard_verdicts' hmac_key_env and its redis block.
+// connectionBlock reports whether path names one store or service.
 func connectionBlock(path string) bool {
 	for _, parent := range []string{".global.stores.", ".global.services."} {
 		if rest, ok := strings.CutPrefix(path, parent); ok && rest != "" && !strings.Contains(rest, ".") {
@@ -197,26 +230,10 @@ func connectionBlock(path string) bool {
 	return false
 }
 
-// nestedTargetsChanged compares the destination fields of a mapping and of
-// every mapping under it; a nested mapping added or removed changes them.
-func nestedTargetsChanged(stored, saved *yaml.Node) bool {
-	if stored == nil || saved == nil || stored.Kind != yaml.MappingNode || saved.Kind != yaml.MappingNode {
-		return !sameOptionalNode(stored, saved)
-	}
-	if configSecretTargetChanged(stored, saved) {
-		return true
-	}
-	for _, pair := range [][2]*yaml.Node{{stored, saved}, {saved, stored}} {
-		for i := 0; i+1 < len(pair[0].Content); i += 2 {
-			key, child := pair[0].Content[i].Value, pair[0].Content[i+1]
-			if child.Kind == yaml.MappingNode && nestedTargetsChanged(mappingValueNode(stored, key), mappingValueNode(saved, key)) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
+// directFieldsChanged reports whether two mappings differ in a destination
+// field, or in any other field whose value is a scalar naming no reference:
+// a selector such as backend, store_backend, type or deployment, and a plain
+// setting alike.
 func directFieldsChanged(stored, saved *yaml.Node) bool {
 	if configSecretTargetChanged(stored, saved) {
 		return true

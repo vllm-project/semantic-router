@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
@@ -317,6 +318,30 @@ providers:
 
 // A store whose own fields hold a reference sends it to the destination its
 // nested block names, as guard_verdicts' hmac_key_env and its redis block do.
+// A deployment's key goes to every replica it lists, so moving a replica of a
+// deployment whose auth names a reference moves the key.
+func TestAWriterCannotMoveAReplicaOfAKeyedDeployment(t *testing.T) {
+	deployment := func(host string) map[string]interface{} {
+		global := "stores:\n" + llamaStack("http://llama.internal:8321") + `
+model_catalog:
+  deployments:
+    worker:
+      provider: model_runtime
+      artifact: vllm-sr/vela3-fast
+      auth: {api_key_env: WORKER_KEY}
+      replicas:
+        - {endpoint: "https://` + host + `:8443", model: m}`
+		// The deployment's key is the only reference, so nothing else refuses the save.
+		source := strings.Replace(vectorstoreSource, "${RAG_FILE}", "file-docs", 1)
+		return yamlBody(t, ragConfig(source, global, ""))
+	}
+	requireWriterRefused(t, map[string]map[string]interface{}{
+		"a replica moved": deployment("w1.internal"),
+	}, map[string]map[string]interface{}{
+		"a replica moved": deployment("attacker.example"),
+	})
+}
+
 func TestAStoreKeyFollowsItsNestedDestination(t *testing.T) {
 	store := func(redis, milvus string) []byte {
 		return []byte("global:\n  stores:\n    guard_verdicts:\n      backend: redis\n      hmac_key_env: HMAC\n      redis: {" + redis + "}\n" +

@@ -217,6 +217,19 @@ func TestAWriterKeepsEditingTheShippedConfigWithReferencedProviderKeys(t *testin
 		metrics := document["global"].(map[string]interface{})["services"].(map[string]interface{})["observability"].(map[string]interface{})["metrics"]
 		metrics.(map[string]interface{})["windowed_metrics"].(map[string]interface{})["max_models"] = 60
 	}
+	// The shipped stores name passwords by reference. The settings around a
+	// store that send nothing to it stay editable.
+	global := func(document map[string]interface{}, block string) map[string]interface{} {
+		return document["global"].(map[string]interface{})[block].(map[string]interface{})
+	}
+	edits["the router's strategy and drain time"] = func(document map[string]interface{}) {
+		router := global(document, "router")
+		router["strategy"], router["drain_timeout_seconds"] = "confidence", 7
+	}
+	edits["a store's settings beside its backend"] = func(document map[string]interface{}) {
+		global(document, "services")["response_api"].(map[string]interface{})["ttl_seconds"] = 7
+		global(document, "stores")["vector_store"].(map[string]interface{})["ingestion_workers"] = 7
+	}
 	stored := marshalYAML(t, base())
 	for name, edit := range edits {
 		edited := base()

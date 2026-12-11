@@ -218,10 +218,11 @@ what it reads. The Router expands every variable of its environment across the
 whole document, not only a credential field, so an environment reference is a
 value the writer cannot see wherever it sits: a backend `api_key`, a store
 `password`, an `auth.api_key_env`, but also a `chat_path`, a header, a plugin
-prompt or any other string. A reference is `auth.api_key_file`,
-`auth.api_key_env` of any name, or an environment reference (`${NAME}` or
-`$NAME`, with or without a default) in any value the Router expands, anywhere
-in the configuration. A listener's `api_keys` and `api_key_files` check what
+prompt or any other string. A reference is a saved key's file or variable
+(`api_key_file`, `api_key_env`, `key_env`, `password_env` or `hmac_key_env`)
+of any name, or an environment reference (`${NAME}` or `$NAME`, with or
+without a default) in any value the Router expands, anywhere in the
+configuration. A listener's `api_keys` and `api_key_files` check what
 clients send and are not included.
 
 The Dashboard reads a save by such a user, and the configuration it replaces,
@@ -233,12 +234,18 @@ each reference only where all of these hold:
   the same `name` or `id`, else at the same position. A reference moved to
   another field, a new block around it, or an item whose name repeats has no
   counterpart.
-- **Same blocks around it.** Every mapping that encloses the reference keeps
-  its destination fields (`endpoint`, `address`, `url`, `host`, `port`,
-  `provider`, `protocol` and the other fields a redacted key is checked on)
-  and every other field that holds a plain value, such as `backend`,
+- **Same blocks around it.** The block that sends the reference's value, the
+  mapping that holds it or, for a field of an `auth` block, the mapping that
+  holds the `auth` block, keeps its destination fields (`endpoint`,
+  `address`, `url`, `host`, `port`, `provider`, `protocol` and the other
+  fields a redacted key is checked on) at every depth, a deployment's
+  `replicas` and a store's nested `redis` block included. The mappings from
+  that block out to the nearest one that names a destination, or a store or a
+  service, also keep every field that holds a plain value, such as `backend`,
   `backend_type`, `type`, `deployment` or `primary`. These say where a
-  backend, a store, a RAG source or a judge sends what it reads. A model in
+  backend, a store, a RAG source or a judge sends what it reads. The mappings
+  further out keep their destination fields only, so `global.router.strategy`
+  stays editable beside a session store's password. A model in
   `providers.models`, and `providers` itself, keep only their destination
   fields and the model fields that choose where its backends' requests go:
   `deployment`, `api_format`, `schema`, `catalog` and `provider_profile`. A
@@ -278,13 +285,15 @@ store, routing a decision whose system prompt names one to another model,
 moving that model or changing the default model, or adding a model at a new
 address while a global plugin names one. The rule refuses more than it must:
 such a user cannot edit a plain field, such as a description, a priority, a
-threshold or `enabled`, on a block that holds a reference or on any block
-around it other than a model and `providers`, nor change a global connection
-while a plugin, a RAG source, a decision or a recipe holds a reference. Edits
-elsewhere save: routing, descriptions and plugins of decisions that hold no
-reference, models no reference reaches, a keyed model's limits and pricing,
-and a store or service setting with no reference in or below it. To send a
-value somewhere new, enter the value itself. A user with
+threshold or `enabled`, on a block that holds a reference or on a block around
+it out to the nearest one that names a destination, other than a model and
+`providers`, nor change a global connection while a plugin, a RAG source, a
+decision or a recipe holds a reference. Edits elsewhere save: routing,
+descriptions and plugins of decisions that hold no reference, models no
+reference reaches, a keyed model's limits and pricing, a store or service
+setting with no reference in or below it, and the settings around a store that
+holds one, such as the store's `ttl_seconds` beside its `redis` block's
+password. To send a value somewhere new, enter the value itself. A user with
 `config.secrets.read` can name any reference.
 
 A Recipe package carries its own configuration, which can bind an environment
