@@ -2,8 +2,8 @@ import { useRef, useState, type ReactNode } from 'react'
 
 import { StatCard } from '../ui'
 import type { FleetView } from './routingMemoryTypes'
-import { formatPercent, formatUsd, linear, niceTicks } from './routingMemoryLayout'
-import { ChartFrame, HoverTip, LegendSwatch, TipRow } from './RoutingMemoryChart'
+import { formatPercent, formatUsd, groupLabel, linear, niceTicks } from './routingMemoryLayout'
+import { ChartEmpty, ChartFrame, HoverTip, LegendSwatch, TipRow } from './RoutingMemoryChart'
 import { useElementWidth } from './useElementWidth'
 
 const HEIGHT = 260
@@ -11,6 +11,7 @@ const M = { left: 56, right: 14, top: 14, bottom: 34 }
 const TICK = { fontSize: 10, fill: 'var(--subtle-foreground)' } as const
 
 type Tip = { x: number; y: number; title: string; rows: [string, string, string?][] }
+type Empty = { title: string; detail?: string }
 
 function pointer(event: React.MouseEvent<SVGElement>) {
   const box = (event.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect()
@@ -54,12 +55,15 @@ function FleetChart({
   description,
   legend,
   label,
+  empty,
   render,
 }: {
   title: string
   description: string
   legend?: ReactNode
   label: string
+  /** Set when the window has nothing for this chart: says so instead of drawing bare axes. */
+  empty?: Empty | null
   render: (width: number, setTip: (tip: Tip | null) => void) => ReactNode
 }) {
   const [wrapRef, width] = useElementWidth<HTMLDivElement>(560)
@@ -71,7 +75,7 @@ function FleetChart({
       description={description}
       scope="fleet"
       svgRef={svgRef}
-      legend={legend}
+      legend={empty ? undefined : legend}
     >
       <div ref={wrapRef} className="relative">
         <svg
@@ -81,9 +85,13 @@ function FleetChart({
           height={HEIGHT}
           viewBox={`0 0 ${width} ${HEIGHT}`}
           role="img"
-          aria-label={label}
+          aria-label={empty ? `${label}: ${empty.title}` : label}
         >
-          {render(width, setTip)}
+          {empty ? (
+            <ChartEmpty width={width} height={HEIGHT} title={empty.title} detail={empty.detail} />
+          ) : (
+            render(width, setTip)
+          )}
         </svg>
         {tip ? (
           <HoverTip x={tip.x} y={tip.y} width={width}>
@@ -106,6 +114,14 @@ function Stickiness({ fleet }: { fleet: FleetView }) {
       description="Money the cache terms saved against cache-oblivious switching, per session: median bars, p90 whiskers."
       legend={<LegendSwatch color="#0072B2" label="p50 · whisker to p90" />}
       label="Stickiness savings against session length"
+      empty={
+        rows.every((row) => row.savings_usd_p90 <= 0)
+          ? {
+              title: 'No cache savings in this window',
+              detail: `${rows.reduce((sum, row) => sum + row.sessions, 0).toLocaleString()} sessions, none kept a warm cache by staying`,
+            }
+          : null
+      }
       render={(width, setTip) => {
         const max = Math.max(...rows.map((row) => row.savings_usd_p90), 1e-6)
         const y = linear([0, max * 1.08], [HEIGHT - M.bottom, M.top])
@@ -184,6 +200,16 @@ function Switching({ fleet }: { fleet: FleetView }) {
         <LegendSwatch key={series.key} color={series.color} label={series.label} />
       ))}
       label="Switch, escalation and flap rates per turn by group"
+      empty={
+        rows.every((row) => SWITCH_SERIES.every((series) => row[series.key] <= 0))
+          ? {
+              title: 'No switches, escalations or flaps in this window',
+              detail: rows.length
+                ? `Groups: ${rows.map((row) => groupLabel(row.group)).join(', ')}`
+                : undefined,
+            }
+          : null
+      }
       render={(width, setTip) => {
         const max = Math.max(
           ...rows.flatMap((row) => SWITCH_SERIES.map((series) => row[series.key])),
@@ -208,7 +234,7 @@ function Switching({ fleet }: { fleet: FleetView }) {
                   onMouseMove={(event) =>
                     setTip({
                       ...pointer(event),
-                      title: row.group,
+                      title: groupLabel(row.group),
                       rows: SWITCH_SERIES.map((series) => [
                         series.label,
                         formatPercent(row[series.key], 2),
@@ -234,7 +260,7 @@ function Switching({ fleet }: { fleet: FleetView }) {
                     textAnchor="middle"
                     {...TICK}
                   >
-                    {row.group}
+                    {groupLabel(row.group)}
                   </text>
                 </g>
               )
@@ -268,6 +294,14 @@ function Calibration({ fleet }: { fleet: FleetView }) {
         />
       ))}
       label="Reliability diagram of the feedback and continuity answers"
+      empty={
+        fleet.calibration.length === 0
+          ? {
+              title: 'No judged answers yet',
+              detail: "A point needs the decision model's answer and the next turn's outcome",
+            }
+          : null
+      }
       render={(width, setTip) => {
         const size = Math.min(width - M.left - M.right, HEIGHT - M.top - M.bottom)
         const left = M.left + (width - M.left - M.right - size) / 2
@@ -365,6 +399,14 @@ function Regret({ fleet }: { fleet: FleetView }) {
         </>
       }
       label="Histogram of per-turn regret in US dollars"
+      empty={
+        rows.length === 0
+          ? {
+              title: 'No turns with both arms known yet',
+              detail: 'Regret is measured on bench turns',
+            }
+          : null
+      }
       render={(width, setTip) => {
         const max = Math.max(...rows.map((row) => row.turns), 1)
         const y = linear([0, max * 1.08], [HEIGHT - M.bottom, M.top])

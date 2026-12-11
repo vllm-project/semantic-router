@@ -4,9 +4,11 @@ import { describe, expect, it } from 'vitest'
 
 import { TooltipProvider } from '../ui'
 import RoutingMemoryAnatomy from './RoutingMemoryAnatomy'
+import RoutingMemoryFleet from './RoutingMemoryFleet'
+import { TransitionSankey } from './RoutingMemoryGraph'
 import RoutingMemoryTimeline from './RoutingMemoryTimeline'
 import { initialTurn, modelColorsOf } from './routingMemoryLayout'
-import { sampleSession } from './routingMemorySample'
+import { sampleFleet, sampleSession } from './routingMemorySample'
 import type { SessionView } from './routingMemoryTypes'
 
 /** A session as the Router sends it before the session policy scores turns. */
@@ -62,5 +64,40 @@ describe('routing memory before the session policy scores turns', () => {
     expect(out).toContain('The session policy has not scored this turn')
     expect(out).toContain('No answer: the deterministic fallback decided.')
     expect(out).not.toContain('NaN')
+  })
+
+  it('says what an empty fleet window has instead of drawing bare axes', () => {
+    const fleet = sampleFleet()
+    const out = html(
+      <RoutingMemoryFleet
+        fleet={{
+          ...fleet,
+          stickiness: fleet.stickiness.map((row) => ({
+            ...row,
+            savings_usd_p50: 0,
+            savings_usd_p90: 0,
+          })),
+          switching: [
+            { group: '', switch_rate_per_turn: 0, flap_rate_per_turn: 0, escalations_per_turn: 0 },
+          ],
+          calibration: [],
+          regret: [],
+          fallbacks_rate: 1,
+        }}
+      />,
+    )
+    expect(out).toContain('No cache savings in this window')
+    expect(out).toContain('No switches, escalations or flaps in this window')
+    expect(out).toContain('Groups: none')
+    expect(out).toContain('No judged answers yet')
+    expect(out).toContain('No turns with both arms known yet')
+  })
+
+  it('explains a session with no moves between steps', () => {
+    const view = sampleSession()
+    const one = { ...view, turns: view.turns.slice(0, 1), transitions: [] }
+    const out = html(<TransitionSankey view={one} modelColors={modelColorsOf(one)} />)
+    expect(out).toContain('No moves between steps yet')
+    expect(out).toContain('this session has one')
   })
 })
