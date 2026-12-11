@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import errno
 import hashlib
+import multiprocessing
+import signal
 import sys
 
 import httpx
@@ -22,6 +25,43 @@ def _cache_paths(cache):
     blobs.mkdir(parents=True)
     locks.mkdir(parents=True)
     return blobs, locks
+
+
+def _snapshot_from_mock_hub(monkeypatch, cache, get_weights, *, default_cache=False):
+    def hub(request):
+        if request.url.path == f"/api/models/{REPO}/tree/{REVISION}":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "type": "file",
+                        "path": FILENAME,
+                        "size": len(WEIGHTS),
+                        "oid": "f" * 40,
+                    }
+                ],
+            )
+        assert request.url.path == f"/{REPO}/resolve/{REVISION}/{FILENAME}"
+        if request.method == "HEAD":
+            return httpx.Response(
+                200,
+                headers={
+                    "X-Repo-Commit": REVISION,
+                    "ETag": ETAG,
+                    "Content-Length": str(len(WEIGHTS)),
+                },
+            )
+        assert request.method == "GET"
+        return get_weights()
+
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(constants, "HF_HUB_DISABLE_IMPLICIT_TOKEN", True)
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(cache))
+    with httpx.Client(transport=httpx.MockTransport(hub)) as client:
+        monkeypatch.setattr(_http, "_GLOBAL_CLIENT", client)
+        return snapshot(
+            REPO, REVISION, [FILENAME], None if default_cache else cache, False
+        )
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="uses Linux cache locking")
@@ -48,43 +88,13 @@ def test_snapshot_recovers_abandoned_partials(monkeypatch, tmp_path, default_cac
     linked = blobs / f"{ETAG}.6789abcd.incomplete"
     linked.symlink_to(unrelated_blob)
 
-    def hub(request):
-        if request.url.path == f"/api/models/{REPO}/tree/{REVISION}":
-            return httpx.Response(
-                200,
-                json=[
-                    {
-                        "type": "file",
-                        "path": FILENAME,
-                        "size": len(WEIGHTS),
-                        "oid": "f" * 40,
-                    }
-                ],
-            )
-        assert request.url.path == f"/{REPO}/resolve/{REVISION}/{FILENAME}"
-        if request.method == "HEAD":
-            return httpx.Response(
-                200,
-                headers={
-                    "X-Repo-Commit": REVISION,
-                    "ETag": ETAG,
-                    "Content-Length": str(len(WEIGHTS)),
-                },
-            )
-        assert request.method == "GET"
+    def get_weights():
         assert not any(path.exists() for path in stale)
         return httpx.Response(200, content=WEIGHTS)
 
-    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
-    monkeypatch.setattr(constants, "HF_HUB_DISABLE_IMPLICIT_TOKEN", True)
-    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path))
-    with (
-        httpx.Client(transport=httpx.MockTransport(hub)) as client,
-        FileLock(locks / f"{active_etag}.lock"),
-    ):
-        monkeypatch.setattr(_http, "_GLOBAL_CLIENT", client)
-        package = snapshot(
-            REPO, REVISION, [FILENAME], None if default_cache else tmp_path, False
+    with FileLock(locks / f"{active_etag}.lock"):
+        package = _snapshot_from_mock_hub(
+            monkeypatch, tmp_path, get_weights, default_cache=default_cache
         )
 
     assert (package / FILENAME).read_bytes() == WEIGHTS
@@ -92,6 +102,66 @@ def test_snapshot_recovers_abandoned_partials(monkeypatch, tmp_path, default_cac
     for path in (active, soft_locked, unlocked, resumable, unrelated_blob):
         assert path.read_bytes() == b"keep"
     assert linked.is_symlink()
+
+
+def _hold_partial_download(lock_path, partial, ready):
+    from filelock import FileLock
+
+    with FileLock(lock_path):
+        partial.write_bytes(WEIGHTS[:7])
+        ready.set()
+        signal.pause()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="uses Linux cache locking")
+def test_snapshot_recovers_when_waiting_for_the_interrupted_blob(monkeypatch, tmp_path):
+    from filelock import FileLock
+
+    blobs, locks = _cache_paths(tmp_path)
+    partial = blobs / f"{ETAG}.1234abcd.incomplete"
+    lock_path = locks / f"{ETAG}.lock"
+    context = multiprocessing.get_context("spawn")
+    ready = context.Event()
+    holder = context.Process(
+        target=_hold_partial_download, args=(lock_path, partial, ready)
+    )
+    acquire = FileLock._acquire
+
+    def kill_holder_after_contention(lock):
+        acquire(lock)
+        if lock.is_locked:
+            return
+        # The Hub's real lock attempt in the waiting replica lost to the writer.
+        assert lock.lock_file == str(lock_path)
+        assert partial.is_file()
+        holder.kill()
+        holder.join(timeout=10)
+        assert holder.exitcode == -signal.SIGKILL
+
+    blocked_by_partial = []
+
+    def get_weights():
+        disk_full = partial.exists()
+        blocked_by_partial.append(disk_full)
+        if disk_full:
+            raise OSError(errno.ENOSPC, "fixture cache is full")
+        return httpx.Response(200, content=WEIGHTS)
+
+    holder.start()
+    try:
+        assert ready.wait(
+            timeout=10
+        ), "interrupted replica did not acquire the blob lock"
+        monkeypatch.setattr(FileLock, "_acquire", kill_holder_after_contention)
+        package = _snapshot_from_mock_hub(monkeypatch, tmp_path, get_weights)
+    finally:
+        if holder.is_alive():
+            holder.kill()
+        holder.join(timeout=10)
+
+    assert blocked_by_partial == [True, False]
+    assert not partial.exists()
+    assert hashlib.sha256((package / FILENAME).read_bytes()).hexdigest() == ETAG
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="uses Linux cache locking")

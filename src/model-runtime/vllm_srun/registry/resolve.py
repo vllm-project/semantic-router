@@ -12,6 +12,7 @@ the environment or the Hugging Face token file, never from arguments.
 
 from __future__ import annotations
 
+import errno
 import logging
 import re
 import time
@@ -141,6 +142,7 @@ def snapshot(
     """The local snapshot of ``patterns`` at the 40-hex ``revision``, retrying transient Hub failures."""
     from huggingface_hub import constants, snapshot_download
 
+    cache = None
     if not (offline or constants.HF_HUB_OFFLINE):
         cache = Path(cache_dir or constants.HF_HUB_CACHE).expanduser()
         reclaim_abandoned_downloads(cache, repo_id)
@@ -160,6 +162,13 @@ def snapshot(
         except Exception as exc:
             if offline or attempt == DOWNLOAD_ATTEMPTS - 1 or not transient(exc):
                 raise
+            if (
+                cache is not None
+                and isinstance(exc, OSError)
+                and exc.errno == errno.ENOSPC
+            ):
+                # A writer that was holding a blob lock may have died while we waited.
+                reclaim_abandoned_downloads(cache, repo_id)
             delay = 2**attempt
             log.warning(
                 "download of %s@%s failed (%s); retrying in %d s",
