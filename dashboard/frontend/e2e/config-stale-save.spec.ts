@@ -47,6 +47,11 @@ const configWithPriority = (priority: number) => ({
   ],
 })
 
+const configWithEntrypoints = (names: string[], priority = 10) => ({
+  ...configWithPriority(priority),
+  entrypoints: names.map((name) => ({ model_names: [name], recipe: 'default' })),
+})
+
 type StaleSaveHarness = {
   /** The ETag of every save attempt, in order. */
   preconditions: Array<string | undefined>
@@ -54,16 +59,30 @@ type StaleSaveHarness = {
   accepted: () => number
   /** The priority the server would hold now. */
   serverPriority: () => number
+  /** The public model names the server would hold now. */
+  serverEntrypoints: () => string[]
   /** Make the next GET return the current ETag with a body that cannot be parsed. */
   failNextReload: () => void
   /** Simulate another tab saving a newer configuration. */
   saveElsewhere: (priority: number, etag: string) => void
+  /** Simulate another tab saving an arbitrary newer configuration. */
+  saveElsewhereConfig: (config: object, etag: string) => void
 }
 
-async function mockStaleSaveHarness(page: Page): Promise<StaleSaveHarness> {
+type HarnessConfig = ReturnType<typeof configWithPriority> & {
+  entrypoints?: Array<{ model_names: string[]; recipe: string }>
+}
+
+async function mockStaleSaveHarness(
+  page: Page,
+  initialConfig: HarnessConfig = configWithPriority(10),
+): Promise<StaleSaveHarness> {
   await mockAuthenticatedAppShell(page)
 
-  let server = { config: configWithPriority(10), etag: '"v1"' }
+  let server: { config: HarnessConfig; etag: string } = {
+    config: initialConfig,
+    etag: '"v1"',
+  }
   let accepted = 0
   let failNextGet = false
   const preconditions: Array<string | undefined> = []
@@ -91,7 +110,7 @@ async function mockStaleSaveHarness(page: Page): Promise<StaleSaveHarness> {
       return
     }
     accepted += 1
-    server = { config: route.request().postDataJSON(), etag: '"v3"' }
+    server = { config: route.request().postDataJSON() as HarnessConfig, etag: '"v3"' }
     await route.fulfill({ json: {} })
   })
 
@@ -99,11 +118,16 @@ async function mockStaleSaveHarness(page: Page): Promise<StaleSaveHarness> {
     preconditions,
     accepted: () => accepted,
     serverPriority: () => server.config.recipes[0].decisions[0].priority,
+    serverEntrypoints: () =>
+      (server.config.entrypoints ?? []).map((entrypoint) => entrypoint.model_names[0]),
     failNextReload: () => {
       failNextGet = true
     },
     saveElsewhere: (priority, etag) => {
       server = { config: configWithPriority(priority), etag }
+    },
+    saveElsewhereConfig: (config, etag) => {
+      server = { config: config as HarnessConfig, etag }
     },
   }
 }
@@ -174,4 +198,78 @@ test('a retry from an open Create Recipe modal cannot overwrite the newer save',
   expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
   expect(harness.accepted()).toBe(0)
   expect(harness.serverPriority()).toBe(30)
+})
+
+test('a retried public model edit keeps the ETag of the index it opened with', async ({ page }) => {
+  const harness = await mockStaleSaveHarness(
+    page,
+    configWithEntrypoints(['alpha', 'bravo', 'charlie']),
+  )
+  await page.goto('/routing/recipes')
+
+  // Let this tab load the original snapshot before another tab changes it.
+  await expect(page.getByRole('button', { name: 'Actions for alpha' })).toBeVisible({
+    timeout: 20000,
+  })
+
+  // Another tab removes the entry before the one this tab is editing. The
+  // stored index now points at a different entry in the refreshed config.
+  harness.saveElsewhereConfig(configWithEntrypoints(['bravo', 'charlie']), '"v2"')
+
+  await page.getByRole('button', { name: 'Actions for bravo' }).click()
+  await page.getByRole('menuitem', { name: 'Edit' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit public model' })
+  // Rename, so the retry is not rejected by the duplicate-name check before it
+  // reaches the save. The stale index is what would overwrite "charlie".
+  await dialog.getByRole('textbox', { name: 'Model name' }).fill('bravo-renamed')
+  await dialog.getByRole('button', { name: 'Save public model' }).click()
+
+  // First save is refused and the reload brings in the shifted config.
+  await expect(
+    dialog.getByText(
+      'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+    ),
+  ).toBeVisible()
+
+  // The retry still holds the old index. It must also hold the old ETag, or it
+  // would overwrite "charlie" with this tab's stale entry.
+  await dialog.getByRole('button', { name: 'Save public model' }).click()
+  await expect.poll(() => harness.preconditions.length).toBe(2)
+
+  expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverEntrypoints()).toEqual(['bravo', 'charlie'])
+})
+
+test('a retried entrypoint delete keeps the ETag of the index it opened with', async ({ page }) => {
+  const harness = await mockStaleSaveHarness(
+    page,
+    configWithEntrypoints(['alpha', 'bravo', 'charlie']),
+  )
+  await page.goto('/routing/recipes')
+  await expect(page.getByRole('button', { name: 'Actions for alpha' })).toBeVisible({
+    timeout: 20000,
+  })
+
+  harness.saveElsewhereConfig(configWithEntrypoints(['bravo', 'charlie']), '"v2"')
+
+  await page.getByRole('button', { name: 'Actions for bravo' }).click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete bravo?' })
+  await dialog.getByRole('button', { name: 'Delete entrypoint' }).click()
+
+  await expect(
+    dialog.getByText(
+      'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+    ),
+  ).toBeVisible()
+
+  // The retry would filter index 1 from the shifted config, which is now
+  // "charlie". It must stay on the old ETag and be refused.
+  await dialog.getByRole('button', { name: 'Delete entrypoint' }).click()
+  await expect.poll(() => harness.preconditions.length).toBe(2)
+
+  expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverEntrypoints()).toEqual(['bravo', 'charlie'])
 })

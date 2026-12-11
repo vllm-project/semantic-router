@@ -67,9 +67,11 @@ import { ROUTING_STRATEGIES } from './configPageSupport'
 
 interface ConfigPageEntrypointsRecipesSectionProps {
   config: ConfigData
+  /** ETag of the snapshot behind config; bound to actions opened from it. */
+  configETag: string | null
   isReadonly: boolean
   models: NormalizedModel[]
-  saveConfig: (config: ConfigData) => Promise<void>
+  saveConfig: (config: ConfigData, snapshotETag?: string | null) => Promise<void>
   openEditModal: OpenEditModal
   openViewModal: OpenViewModal
 }
@@ -81,12 +83,16 @@ const TABS: RecipesPageTab[] = ['models', 'recipes', 'probes']
 interface PendingEntrypointDelete {
   entrypoint: EntrypointConfig
   index: number
+  /** ETag of the snapshot this index belongs to. */
+  etag: string | null
 }
 
 interface MixtureEditorState {
   entrypoint?: EntrypointConfig
   index?: number
   recipe?: MixtureRecipeChoice
+  /** ETag of the snapshot this entrypoint index belongs to. */
+  etag: string | null
 }
 
 function useRecipePackages() {
@@ -111,6 +117,7 @@ function useRecipePackages() {
 
 export default function ConfigPageEntrypointsRecipesSection({
   config,
+  configETag,
   isReadonly,
   models,
   saveConfig,
@@ -175,8 +182,8 @@ export default function ConfigPageEntrypointsRecipesSection({
   // a link's ?new=1 opens it and leaves when it closes or saves.
   const linkedCreate = !isReadonly && params.get('new') === '1'
   useEffect(() => {
-    if (linkedCreate) setMixtureEditor((current) => current ?? {})
-  }, [linkedCreate])
+    if (linkedCreate) setMixtureEditor((current) => current ?? { etag: configETag })
+  }, [linkedCreate, configETag])
   const clearCreateLink = () => {
     if (params.has('new')) update({ new: null }, { replace: true })
   }
@@ -190,12 +197,18 @@ export default function ConfigPageEntrypointsRecipesSection({
     clearCreateLink()
   }
   const startCreate = (recipe?: MixtureRecipeChoice) => {
-    setMixtureEditor({ recipe })
+    // Bind the snapshot ETag: a retry after a 409 reload must keep failing
+    // rather than publish this draft under the newly loaded ETag.
+    setMixtureEditor({ recipe, etag: configETag })
   }
   const startEdit = (card: PublicModelCard) =>
     setMixtureEditor({
       entrypoint: card.entrypoint,
       index: card.index < 0 ? undefined : card.index,
+      // The index is only meaningful for this snapshot. After a 409 reload
+      // the array may have shifted, so keep the old ETag until the editor is
+      // reopened against the refreshed config.
+      etag: configETag,
     })
 
   const openRecipeEditor = (mode: 'add' | 'edit', recipe?: RecipeConfig) => {
@@ -275,7 +288,10 @@ export default function ConfigPageEntrypointsRecipesSection({
       nextConfig.entrypoints = (nextConfig.entrypoints ?? []).filter(
         (_, index) => index !== entrypointPendingDelete.index,
       )
-      await saveConfig(nextConfig)
+      // The index came from the snapshot the dialog opened with. Keep that
+      // snapshot's ETag so a retry after a 409 reload cannot delete the entry
+      // that shifted into this index.
+      await saveConfig(nextConfig, entrypointPendingDelete.etag)
       const name = entrypointPendingDelete.entrypoint.model_names[0]
       if (activeCard && activeCard.key === name) update({ ep: null, view: null })
       setEntrypointPendingDelete(null)
@@ -486,7 +502,11 @@ export default function ConfigPageEntrypointsRecipesSection({
           onEdit={startEdit}
           onDelete={(card) => {
             setDeleteError(null)
-            setEntrypointPendingDelete({ entrypoint: card.entrypoint, index: card.index })
+            setEntrypointPendingDelete({
+              entrypoint: card.entrypoint,
+              index: card.index,
+              etag: configETag,
+            })
           }}
           onCreate={() => startCreate()}
         />
@@ -544,7 +564,11 @@ export default function ConfigPageEntrypointsRecipesSection({
         onDelete={() => {
           if (!activeCard) return
           setDeleteError(null)
-          setEntrypointPendingDelete({ entrypoint: activeCard.entrypoint, index: activeCard.index })
+          setEntrypointPendingDelete({
+            entrypoint: activeCard.entrypoint,
+            index: activeCard.index,
+            etag: configETag,
+          })
         }}
         onOpenRecipe={(recipe) => openRecipe(recipe)}
       />
@@ -585,7 +609,9 @@ export default function ConfigPageEntrypointsRecipesSection({
           onClose={closeMixture}
           onSave={async (next) => {
             clearCreateLink()
-            await saveConfig(next)
+            // The editor builds next from the snapshot it opened with, so its
+            // retry must keep that snapshot's ETag even after a 409 reload.
+            await saveConfig(next, mixture.etag)
             toast.success(mixture.entrypoint ? 'Public model saved' : 'Public model created', {
               description: mixture.entrypoint
                 ? undefined

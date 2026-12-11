@@ -320,6 +320,7 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     config ? (
       <ConfigPageEntrypointsRecipesSection
         config={config}
+        configETag={configETagRef.current}
         isReadonly={configEditorReadonly}
         models={models}
         saveConfig={saveConfig}
