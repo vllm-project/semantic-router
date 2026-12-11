@@ -104,3 +104,23 @@ func TestSynthesizedProtectionIdentityScope(t *testing.T) {
 	_, ok = resolveProtectionIdentity(newContext("alice", "one"), cfg)
 	require.False(t, ok)
 }
+
+func TestSynthesizedProtectionOpensRoutingMemoryWithPerRequestIDs(t *testing.T) {
+	t.Setenv("USER_SCOPE_NAMESPACE_SECRET", "test-secret")
+	router, _ := agentSessionRouter(t, agentSessionConfig("{previous_turns: 2}",
+		"{enabled: true, session_policy: {enabled: true}, identity: {synthesize: conversation_start}}"), "plan")
+	var firstKey sessionMemoKey
+	for i, id := range []string{"request-one", "request-two"} {
+		ctx := headerlessChatContext(t, "alice", "tenant", "["+chatInstruction+"]")
+		ctx.SessionID, ctx.SessionProvenance = id, SessionProvenanceRequestID
+		router.openRoutingMemory(ctx, extractSignalConversationHistory(ctx.SemanticRequest), nil)
+		require.NotNil(t, ctx.routingMemory)
+		require.Equal(t, id, ctx.SessionID)
+		require.Equal(t, SessionProvenanceRequestID, ctx.SessionProvenance)
+		if i == 0 {
+			firstKey = ctx.routingMemory.key
+		} else {
+			require.Equal(t, firstKey, ctx.routingMemory.key)
+		}
+	}
+}
