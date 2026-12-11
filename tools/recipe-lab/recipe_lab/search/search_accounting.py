@@ -28,11 +28,17 @@ def enrollment_root(ledger):
 
 
 def enroll(ledger, args):
+    from recipe_lab.search import stages  # noqa: PLC0415
+
     report = search_protocol.preflight(ledger, args)
     meta = report["comparison"]
     check(
         report["status"] == "target_actions_distinguished"
-        and meta["target_selection_headroom"] == "non_exhaustive",
+        and (
+            report.get("stage_transitions")
+            or meta["target_selection_headroom"] == "non_exhaustive"
+        )
+        and meta["candidate_trials_per_method"],
         "a ready, non-exhaustive development preflight is required",
     )
     spec = parse(args.allocation.read_bytes())
@@ -100,6 +106,8 @@ def enroll(ledger, args):
         ],
         "random_candidates": [configs[u] for u in meta["random_class_order"]],
     }
+    if report.get("stage_transitions"):
+        identity["stage_transitions"] = stages.enrollment_fields(ledger, report)
     root = enrollment_root(ledger)
     root.mkdir(parents=True, exist_ok=True)
     api = io()
@@ -188,16 +196,42 @@ def historical_card(ledger, card, card_hash):
     return card
 
 
-def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
+def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None, binding=None):
+    from recipe_lab.search import stages  # noqa: PLC0415
+
     root = enrollment_root(ledger)
     if not root.is_dir():
+        check(binding is None, "stage trial requires a reserved search slot")
         return None
     api = io()
     with api.writer_lock(root / "registry.lock"):
         match = lookup_trial(root, study)
         if not match:
+            check(binding is None, "stage trial requires a reserved search slot")
             return None
         folder, enrollment, method, slots = match
+        registered = folder / (study + ".started.json")
+        prior = parse(registered.read_bytes()) if registered.exists() else None
+        adaptive = "stage_transitions" in enrollment
+        events = []
+        if adaptive:
+            selected, events, class_id, mode = stages.validate_trial(
+                folder, enrollment, stage, binding, prior
+            )
+            check(
+                selected["candidates"].get(class_id) == candidate_hash,
+                "candidate outside frozen stage or different edit",
+            )
+            check(
+                prior
+                or not any(
+                    e["parent"]["config_sha256"] == candidate_hash for e in events
+                ),
+                "candidate revisits a stage parent",
+            )
+            stage = stages.trial_cohort(stage)
+        else:
+            check(binding is None, "stage binding not allowed in fixed-root enrollment")
         if stage is not None:
             stage_path = folder / "stage.json"
             if stage_path.exists():
@@ -205,14 +239,13 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
                     parse(stage_path.read_bytes()) == stage,
                     "trial stage differs from the enrolled study",
                 )
-            else:
-                api.publish_config(stage_path, canonical(stage) + "\n")
-        registered = folder / (study + ".started.json")
         identity = {
             "card_sha256": card_hash,
             "enrollment": enrollment["enrollment"],
             "candidate_sha256": candidate_hash,
         }
+        if adaptive:
+            identity["stage_sha256"] = selected["stage_sha256"]
         if registered.exists():
             receipt = parse(registered.read_bytes())
             check(
@@ -230,7 +263,7 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
             "search selections are already frozen",
         )
         position = slots.index(study)
-        remaining = enrollment["budget"]["episodes"]
+        remaining = enrollment["budget"]["episodes"] - stages.prefix_cost(events)
         for earlier in slots[:position]:
             closed = folder / (earlier + ".closed.json")
             check(
@@ -239,13 +272,27 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
             )
             past = parse(closed.read_bytes())
             check(
-                past["candidate_sha256"] != candidate_hash,
+                past["candidate_sha256"] != candidate_hash
+                or (
+                    adaptive
+                    and (
+                        past["stage_sha256"] != selected["stage_sha256"]
+                        or mode == "MEASURE"
+                    )
+                ),
                 "candidate already used by this method",
             )
             remaining -= past["spent_episodes"]
         check(remaining >= 0, "previous trials exceeded the enrolled episode budget")
+        if adaptive:
+            check(remaining > 0, "staged search episode budget exhausted")
+            decision = stages.decide(ledger, folder, enrollment, events)
+            check(
+                decision.get("receipt") == binding[3],
+                "card must dispatch the active stage allocator receipt",
+            )
         check(
-            candidate_hash in enrollment["eligible_candidates"],
+            adaptive or candidate_hash in enrollment["eligible_candidates"],
             "candidate outside enrolled search space",
         )
         if method == "random":
@@ -254,11 +301,15 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None):
                 "trial differs from frozen random order",
             )
         receipt = dict(identity, remaining_method_episodes=remaining)
+        if adaptive:
+            receipt["card_path"] = str(binding[4].resolve())
+        if stage is not None and not stage_path.exists():
+            api.publish_config(stage_path, canonical(stage) + "\n")
         api.publish_config(registered, canonical(receipt) + "\n")
         return receipt
 
 
-def after_trial(ledger, study, card_hash, status, spent):
+def after_trial(ledger, study, card_hash, status, spent, *, history=()):
     root = enrollment_root(ledger)
     if status == "run" or not root.is_dir():
         return
@@ -277,6 +328,13 @@ def after_trial(ledger, study, card_hash, status, spent):
             )
             closed = folder / (study + ".closed.json")
             receipt = dict(start, status=status, spent_episodes=spent)
+            if "stage_sha256" in start and status == "advance":
+                cases = [a for a in history if a["valid"] and a["role"] == "candidate"]
+                check(cases, "advancing stage trial lacks paired candidate evidence")
+                receipt["rank"] = [
+                    sum(a["strict"] for a in cases),
+                    -sum(a["seconds"] for a in cases),
+                ]
             if closed.exists():
                 check(parse(closed.read_bytes()) == receipt, "closed trial changed")
             else:

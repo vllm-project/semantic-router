@@ -581,14 +581,15 @@ def preflight(ledger, args):
             "missing_instruction_sha256": sorted(missing),
             **active,
         }
-    if active["distinct_new_classes"] < 2:  # noqa: PLR2004
+    adaptive = protocol.get("stage_transitions") is True
+    if not adaptive and active["distinct_new_classes"] < 2:  # noqa: PLR2004
         blockers.insert(0, "insufficient_distinguishable_new_actions")
     remaining_classes = None
     selection_headroom = "unknown"
     if target_observed and trials is not None:
         remaining_classes = max(0, active["distinct_new_classes"] - trials)
         selection_headroom = "non_exhaustive" if remaining_classes else "exhaustive"
-        if not remaining_classes:
+        if not remaining_classes and not adaptive:
             blockers.append("candidate_trials_cover_all_distinguishable_new_actions")
     status = "target_actions_distinguished" if targets else "protocol_ready"
     return {

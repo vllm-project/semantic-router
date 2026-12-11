@@ -1026,6 +1026,8 @@ def schedule(ledger, args):
                 parent,
                 episode_cap=parse(args.card.read_bytes())["budget_episodes"],
             ),
+            binding=(sha(card["search_stage_sha256"]), card["tree_node"]["class_id"], card["mode"], card["allocator_receipt"], args.card)
+            if card["schema"] == "recipe-lab-schedule-v3" and "search_stage_sha256" in card else None,
         )
         search_token = registration["enrollment"] if registration else None
         card = scoped_budget(card, registration)
@@ -1058,7 +1060,7 @@ def schedule(ledger, args):
             finally:
                 staging.unlink(missing_ok=True)
         after_trial(
-            ledger, card["study"], card_hash, plan["status"], plan["spent_episodes"]
+            ledger, card["study"], card_hash, plan["status"], plan["spent_episodes"], history=replay
         )
         return {
             "study": card["study"],

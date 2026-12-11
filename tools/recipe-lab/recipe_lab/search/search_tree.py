@@ -1159,7 +1159,9 @@ def build(
                 continue
             measurement = (attempt.get("evidence") or {}).get("measurement")
             if isinstance(measurement, str) and measurement:
-                scoped_measurements.append(ledger.measure(measurement))
+                prefix = ledger.measure(measurement)
+                if prefix["config_sha256"] == parent["config_sha256"]:
+                    scoped_measurements.append(prefix)
     controls, control_sha = control_map.load()
     doc = loop.baseline_config(parent)
     public, strong = parent["public_model"], parent["strong_model"]

@@ -16,6 +16,7 @@ from recipe_lab.evidence import decision_summary, execution_usage
 from recipe_lab.evidence.schedule import canonical, episode_ids, parse
 from recipe_lab.planning.headroom import paired, read_matrix, summarize
 from recipe_lab.search import baselines, objectives, search_accounting, search_protocol
+from recipe_lab.search import stages as search_stages
 
 METHODS = search_protocol.METHODS
 CONTROLS = ["baseline", "direct_strong"]
@@ -71,6 +72,13 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
     trials, evidence = [], []
     spend, invalid, valid_seconds, invalid_seconds = 0, 0, 0.0, 0.0
     slots = enrollment["methods"][method]
+    stage_folder = search_accounting.enrollment_root(ledger) / enrollment["study"]
+    adaptive = "stage_transitions" in enrollment
+    stage_history = (
+        {e["stage_sha256"]: e for e in search_stages.history(stage_folder, enrollment)}
+        if adaptive
+        else {}
+    )
     budget = meta["shared_budget_per_method"]
     tokens, usage_by_trial = search_accounting.proposal_usage_by_trial(
         folder, spec["usage"], used, enrollment, method
@@ -83,10 +91,26 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         )
         path, card_bytes = pinned_path(folder, ref)
         outcome = decision_summary.summarize(ledger, path)
+        parent_sha = parent["config_sha256"]
+        if adaptive:
+            registered = parse(
+                (
+                    stage_folder / (component(outcome["study"]) + ".closed.json")
+                ).read_bytes()
+            )
+            stage = stage_history[registered["stage_sha256"]]
+            parent_sha = stage["parent"]["config_sha256"]
+            check(
+                registered["card_sha256"] == outcome["card_sha256"]
+                and outcome["parent"] == stage["parent"]["measurement"]
+                and stage["candidates"].get(outcome["tree_node"]["class_id"])
+                == outcome["candidate_sha256"],
+                "trial differs from its frozen stage",
+            )
         check(
             outcome["complete"]
             and outcome["card_sha256"] == digest(card_bytes)
-            and outcome["parent_config_sha256"] == parent["config_sha256"],
+            and outcome["parent_config_sha256"] == parent_sha,
             "unclosed or different-parent development trial",
         )
         for task, control_sha in outcome["task_controls_sha256"].items():
@@ -97,7 +121,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
             )
         candidate = outcome["candidate_sha256"]
         check(
-            candidate in configs and candidate not in trials,
+            adaptive or (candidate in configs and candidate not in trials),
             "trial outside shared representatives or repeated",
         )
         check(outcome["state_sha256"] not in used, "trial state reused across methods")
@@ -141,7 +165,8 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
                 "target": outcome["target_task"],
                 "repeats": card["repeats"],
                 "episode_ceiling": card["budget_episodes"],
-                "parent_config_sha256": parent["config_sha256"],
+                "parent_config_sha256": parent_sha,
+                **({"stage_sha256": registered["stage_sha256"]} if adaptive else {}),
                 "controls_sha256": {
                     task: outcome["task_controls_sha256"][task]
                     for task in (outcome["guard_task"], outcome["target_task"])
@@ -152,6 +177,12 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
     slots = search_accounting.check_trial_slots(
         ledger, enrollment, method, [t["study"] for t in evidence]
     )
+    stage_summary = (
+        search_stages.freeze_method(stage_folder, enrollment, policy)
+        if adaptive
+        else {}
+    )
+    spend += stage_summary.get("prefix_episodes", 0)
     check(
         spend <= budget["episodes"] and tokens <= budget["proposal_model_tokens"],
         "method exceeds its budget",
@@ -166,6 +197,7 @@ def read_method(ledger, folder, method, spec, preflight, parent, used, enrollmen
         "valid_agent_seconds": valid_seconds,
         "invalid_attempt_wall_seconds": invalid_seconds,
         "reported_proposal_tokens": tokens,
+        **({"stage_history": stage_summary} if adaptive else {}),
     }
 
 
@@ -243,7 +275,10 @@ def freeze(ledger, args):
     report = search_protocol.preflight(ledger, args)
     check(
         report["status"] == "target_actions_distinguished"
-        and report["comparison"]["target_selection_headroom"] == "non_exhaustive",
+        and (
+            report.get("stage_transitions")
+            or report["comparison"]["target_selection_headroom"] == "non_exhaustive"
+        ),
         "a ready, non-exhaustive target development preflight is required",
     )
     raw = args.selections.read_bytes()
@@ -320,7 +355,9 @@ def freeze(ledger, args):
             t["target"],
             t["repeats"],
             t["episode_ceiling"],
-            t["parent_config_sha256"],
+            t["parent_config_sha256"]
+            if "stage_transitions" not in enrollment
+            else None,
             tuple(sorted(t["controls_sha256"].items())),
         )
         for method in selected.values()
@@ -357,6 +394,16 @@ def freeze(ledger, args):
         )
         locks.enter_context(from_loop.writer_lock(ledger.path.with_suffix(".lock")))
         for method, result in selected.items():
+            if "stage_transitions" in enrollment:
+                check(
+                    result["stage_history"]
+                    == search_stages.freeze_method(
+                        search_accounting.enrollment_root(ledger) / enrollment["study"],
+                        enrollment,
+                        result["policy_sha256"],
+                    ),
+                    "stage changed while freezing selection",
+                )
             listed = [trial["study"] for trial in result["trial_evidence"]]
             check(
                 result["slots"]

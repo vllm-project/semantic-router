@@ -42,7 +42,7 @@ from recipe_lab.planning import planner
 from recipe_lab.planning.dev_screen import screen_dev
 from recipe_lab.planning.headroom import headroom
 from recipe_lab.report.report_delivery import snapshot
-from recipe_lab.search import search_accounting, search_protocol
+from recipe_lab.search import search_accounting, search_protocol, stages
 from recipe_lab.search.casebook import search_cases
 
 
@@ -696,6 +696,7 @@ def build_parser(*, prog=None):
     planner.add_arguments(subs)
     improver_eval.add_arguments(subs)
     search_accounting.add_arguments(subs)
+    stages.add_arguments(subs)
     skill_replay.add_arguments(
         subs.add_parser(
             "skill-replay",
@@ -922,6 +923,8 @@ def main(argv=None, *, prog=None):
             result = improver_eval.freeze(ledger, args)
         elif args.cmd == "search-enroll":
             result = search_accounting.enroll(ledger, args)
+        elif args.cmd == "search-stage":
+            result = stages.transition(ledger, args)
         elif args.cmd == "improver-eval":
             result = improver_eval.evaluate(ledger, args)
         elif args.cmd == "skill-replay":

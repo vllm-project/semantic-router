@@ -183,7 +183,9 @@ def _partition(
         adjacent_coords = [coord for coord in coords if coord["class_id"] in adjacent]
         eligible = coords
         reason = None
-        if node.get("parent"):
+        if node.get("stage_exclusion"):
+            reason = node["stage_exclusion"]
+        elif node.get("parent"):
             reason = "parent_class"
         elif node.get("n", 0) > 0:
             reason = "already_studied"

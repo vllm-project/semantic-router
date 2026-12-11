@@ -1108,6 +1108,49 @@ improvement, every declared guard pass, every cost constraint within its
 bound, and enough paired samples. `verify_promotion_evidence` replays a
 recorded PASS from its ledger record for audit.
 
+### Continue a search from a verified development improvement
+
+For a staged search, use a v3 protocol with `stage_transitions: true` and
+`methods: [tree_guided]`. Reserve the trial slots with `search-enroll`.
+The split, baseline objectives, trial slots and total episode budget stay
+bound to this enrollment. Initialize the stage from measured target-dev
+prefixes of the initial policy.
+
+```sh
+recipe-lab loop --workspace ledger search-stage --study tune --parent REC \
+  --fast FAST_MODEL --signal-evidence packet.json
+recipe-lab loop --workspace ledger search-stage --study tune --decide
+```
+
+Use the selected edit and the original allocator receipt in a v3 schedule
+card. Set its top-level `search_stage_sha256` to the stage returned by
+`--decide`. The scheduler verifies the decision before admitting a new
+slot. Re-polling an open slot resumes its existing assignment.
+
+After an `advance` decision, the next stage uses target-dev prefixes from
+the measured candidate. Supply the closed card and the previous stage ID.
+Use `--edit-space` to freeze an explicit legal edit space for the new parent.
+
+```sh
+recipe-lab loop --workspace ledger search-stage --study tune \
+  --from-stage PREVIOUS_STAGE --promote completed-card.json --parent NEW_REC \
+  --fast FAST_MODEL --signal-evidence new-packet.json
+```
+
+Each stage freezes its parent, prefix evidence and legal candidates in a
+content-addressed `stage.json`. Re-running the same transition returns its
+recorded stage. New prefix episodes count toward the same development budget.
+Prefix episodes already paid for in the enrolled trials count once.
+The paired guard, target, controls and repeats stay fixed. Among candidates
+that passed the development gate, the best on that cohort is selected by
+strict successes, then by summed candidate task seconds.
+
+`search-stage --study tune` shows the active parent, verified best, open
+slots and remaining budget. To resume from an ancestor, add
+`--from-stage CURRENT --rollback ANCESTOR`. Rollback preserves the verified
+best and all consumed slots and episodes. Freeze the best policy for the
+independent holdout with the same `search-freeze` entry point.
+
 ### Score one deployed candidate
 
 `score-candidate` scores an authored v0.5 source YAML that is already
