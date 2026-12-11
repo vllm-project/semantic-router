@@ -241,7 +241,9 @@ def measurement_attempts(row, tasks=None):
     ]
 
 
-def development_feedback(ledger, baselines, parent, candidate, fresh_parent):
+def development_feedback(
+    ledger, baselines, parent, candidate, fresh_parent, candidate_sha256
+):
     """Only comparable development cells contribute. A frozen single run has one repeat."""
     from recipe_lab.loop import verify  # noqa: PLC0415
 
@@ -258,12 +260,16 @@ def development_feedback(ledger, baselines, parent, candidate, fresh_parent):
             verify(control)
             ref = measurement_attempts(control, tasks)
         result[key] = objectives.assess(
-            item["objective"], ref, candidate, item["strong_model"]
+            item["objective"],
+            ref,
+            candidate,
+            item["strong_model"],
+            same_policy=candidate_sha256 == item["policy_sha256"],
         )
     return result
 
 
-def schedule_context(ledger, card, parent, history):
+def schedule_context(ledger, card, parent, history, candidate_sha256):
     from recipe_lab.search import search_accounting  # noqa: PLC0415
 
     match = search_accounting.lookup_trial(
@@ -289,5 +295,6 @@ def schedule_context(ledger, card, parent, history):
             parent,
             by_role["candidate"],
             by_role["baseline"],
+            candidate_sha256,
         ),
     }

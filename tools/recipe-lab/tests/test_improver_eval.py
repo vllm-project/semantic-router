@@ -639,6 +639,14 @@ class ImproverEvalTest(unittest.TestCase):
         self.assertEqual(
             set(report["acceptance"]["tree_guided"]["by_baseline"]), expected
         )
+        if variant in ("single", "three"):
+            repeated = report["acceptance"]["tree_guided"]["by_baseline"]["production"]
+            self.assertEqual(
+                (repeated["status"], repeated["reason"]), ("not_met", "same_policy")
+            )
+            self.assertEqual(
+                comparison["baseline_feedback"]["production"]["reason"], "same_policy"
+            )
         if variant in ("dual", "three"):
             self.assertEqual(
                 report["acceptance"]["tree_guided"]["by_baseline"]["all_strong"][

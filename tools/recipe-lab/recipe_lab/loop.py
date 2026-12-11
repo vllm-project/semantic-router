@@ -369,6 +369,7 @@ def compare(ledger, args):
                 base,
                 candidate_attempts,
                 baselines.measurement_attempts(base),
+                candidate["config_sha256"],
             ),
         )
     if getattr(args, "decision_receipt", None):

@@ -723,7 +723,11 @@ def score(ledger, study, fingerprint, manifest_path):
                 }
             else:
                 comparisons[name] = objectives.assess(
-                    ref["objective"], usage[name], usage[method], strong
+                    ref["objective"],
+                    usage[name],
+                    usage[method],
+                    strong,
+                    same_policy=policies[method] == ref["policy_sha256"],
                 )
         if comparisons:
             acceptance[method] = {"status": objectives.acceptance(comparisons), "by_baseline": comparisons}

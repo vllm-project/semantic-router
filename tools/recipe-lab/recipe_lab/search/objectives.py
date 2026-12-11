@@ -117,7 +117,7 @@ def _values(reference, candidate, left, right, metric, strong, currency):
     return value(reference), value(candidate)
 
 
-def assess(goal, reference, candidate, strong):
+def assess(goal, reference, candidate, strong, *, same_policy=False):
     """Compare identical task-repeat cells, including invalid attempts in resource metrics."""
 
     def cells(rows):
@@ -168,7 +168,9 @@ def assess(goal, reference, candidate, strong):
         result[kind] = outcomes
     guards = [r["passed"] for r in result["guards"]]
     gains = [r["passed"] for r in result["improve_any"]]
-    if False in guards or all(v is False for v in gains):
+    if same_policy:
+        result.update(status="not_met", reason="same_policy")
+    elif False in guards or all(v is False for v in gains):
         result["status"] = "not_met"
     elif None in guards or True not in gains:
         result["status"] = "insufficient_evidence"

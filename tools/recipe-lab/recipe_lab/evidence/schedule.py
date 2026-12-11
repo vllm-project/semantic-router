@@ -1073,6 +1073,6 @@ def schedule(ledger, args):
             "study": card["study"],
             "card_sha256": card_hash,
             "state": str(path.resolve()),
-            **schedule_context(ledger, card, parent, replay),
+            **schedule_context(ledger, card, parent, replay, report["candidate_sha256"]),
             **plan,
         }

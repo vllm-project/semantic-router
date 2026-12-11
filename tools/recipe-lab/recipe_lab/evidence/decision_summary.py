@@ -298,7 +298,11 @@ def summarize(ledger, card_path):
         history = replay_attempts(ledger, card, signature, parent, state)
         from recipe_lab.search.baselines import schedule_context  # noqa: PLC0415
 
-        result.update(schedule_context(ledger, card, parent, history))
+        result.update(
+            schedule_context(
+                ledger, card, parent, history, signature["candidate_sha256"]
+            )
+        )
         plan = decision(card, signature, history)
         status = plan["status"]
         result.update(decision=status, complete=status != "run")

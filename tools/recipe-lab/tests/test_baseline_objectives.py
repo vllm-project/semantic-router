@@ -36,6 +36,12 @@ def test_guards_and_relative_improvement_use_the_frozen_units():
     goal = objectives.objective("delivery", goals)
     base = [episode()]
     assert objectives.assess(goal, base, [episode(95)], "strong")["status"] == "met"
+    repeated = objectives.assess(goal, base, [episode(90)], "strong", same_policy=True)
+    assert repeated["status"] == "not_met" and repeated["reason"] == "same_policy"
+    assert (
+        repeated["improve_any"][1]["gain"] == 10
+        and repeated["improve_any"][1]["passed"]
+    )
     assert objectives.assess(goal, base, [episode(96)], "strong")["status"] == "not_met"
     assert (
         objectives.assess(goal, base, [episode(9, passed=False)], "strong")["status"]

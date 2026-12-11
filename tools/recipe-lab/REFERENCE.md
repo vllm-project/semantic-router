@@ -1084,6 +1084,8 @@ and the all-baselines result separately from comparisons between methods.
 For a single-method v3 study, the top-level `conclusion` gives that
 method's overall holdout acceptance (`conclusion_scope: declared_baselines`).
 For multiple methods, it describes the between-method comparison.
+Paired runs of the same policy bytes retain their measured deltas. An
+improvement objective reports `not_met` with reason `same_policy` for such a repeat.
 Existing v1/v2 fixed-protocol studies retain their frozen two-control contract.
 
 ## Live verdict against sr-bench runs
