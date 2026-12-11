@@ -135,9 +135,9 @@ def _deferred_target(history, deferred):
     resolved = set()
     for event in reversed(history):
         key = (event.get("candidate_sha256"), frozenset(event.get("cases") or ()))
-        if event["mode"] == "MEASURE" and event["reward"] is not None:
+        if key[0] and key[1] and event.get("mode") == "MEASURE" and event.get("reward") is not None:
             resolved.add(key)
-        if event["study"] in deferred and key not in resolved:
+        if event.get("study") in deferred and key not in resolved:
             return _target(event)
     return None
 
@@ -165,7 +165,8 @@ def diagnose(state, previous=()):
     if f4 is not None and f4 > 0.3:  # noqa: PLR2004
         deferred = (state["features"].get("F4") or {}).get("basis") or []
         unresolved = _deferred_target(history, deferred)
-        if unresolved or not set(deferred).issubset({row["study"] for row in history}) or not deferred:
+        known = {row.get("study") for row in history}
+        if unresolved or not deferred or set(deferred) - known:
             rules.append(("MEASURE", f"F4={f4} (deferred studies)"))
             target = target or unresolved
     if f3 is not None and (
@@ -189,7 +190,7 @@ def diagnose(state, previous=()):
             "target": target,
             "missing_evidence": (
                 None
-                if target and target["candidate_sha256"] and target["class_id"]
+                if target and target["candidate_sha256"] and target["class_id"] and target["cases"]
                 else "identify a replayable candidate and paired cases on the current parent"
             ),
         }
