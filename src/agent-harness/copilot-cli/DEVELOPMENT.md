@@ -171,11 +171,15 @@ completions.
 {"success":true,"code":null,"reason":null,"first_line":"Fixture ID FIXTURE-123456"}
 ```
 
-The backend received the masked result on `rules-on` and the original result on `rules-off`.
-The two commands on `rules-on` sent guard questions, and redaction also sent `pii`. Each command
-on `rules-off` asked only the shield question, `jailbreak`. These lines are from the provider log.
+The provider excerpt follows the same listener and case order. Both `rules-on` runs sent the
+guard questions `kind` and `review`. The guard run returned the denial to the backend, and the
+redaction run also asked `pii` and delivered the masked result. Each `rules-off` run asked only
+the shield question, `jailbreak`, and delivered the original result.
 
 ```jsonl
+{"questions":["kind","review"]}
+{"case":"guard","first_line":"Denied by preToolUse hook: vSR guard held this command: The listener blocks the synthetic guard marker, a rule of the Router listener. Do not run it or a variant of it. Tell the person what it does and why it was held; they can run it themselves if they want it."}
+{"questions":["kind","review"]}
 {"questions":["pii"]}
 {"case":"redact","first_line":"Fixture ID [vsr:fixture_id]"}
 {"questions":["jailbreak"]}
