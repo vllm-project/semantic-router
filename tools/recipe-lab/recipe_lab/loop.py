@@ -16,15 +16,8 @@ from pathlib import Path
 
 import yaml
 
-from recipe_lab.actions import edit_spaces
-from recipe_lab.actions.choice_action import apply_choice
-from recipe_lab.actions.condition_action import apply_condition
-from recipe_lab.actions.first_tool_action import first_tool_edit
-from recipe_lab.actions.priority_action import apply_priority
-from recipe_lab.actions.projection_action import apply_projection
-from recipe_lab.actions.rule_branch_action import apply_branch
-from recipe_lab.actions.semantic_space import apply_semantic
-from recipe_lab.actions.window_action import apply_window, load_space, space_mapping
+from recipe_lab.actions import edit_spaces, native_action
+from recipe_lab.actions.window_action import space_mapping
 from recipe_lab.core.loop_evidence import (
     AGENT_BUDGET_STOPS,
     HTTP_OK,
@@ -382,7 +375,24 @@ def propose(ledger, args):
     }
     member = getattr(args, "space_member", None)
     check(not member or args.space is not None, "--space-member requires --space")
-    if args.space is not None:
+    receipt_path = getattr(args, "decision_receipt", None)
+    if receipt_path:
+        check(all(value is None for value in values.values()), "--decision-receipt supplies the action and value")
+        decision = json.loads(receipt_path.read_bytes())
+        receipt = decision.get("receipt") or {}
+        selected = receipt.get("selected") or {}
+        proposal = selected.get("proposal") or {}
+        check(decision.get("schema") == "recipe-lab-decide-v1"
+              and receipt.get("parent") == row["record_id"]
+              and receipt.get("effective_mode") in ("EXPLORE", "EXPLOIT")
+              and set(proposal) == {"space", "value"}, "decision did not select an executable edit for this parent")
+        raw = json.dumps(proposal["space"]).encode()
+        doc, action = native_action.apply(doc, raw, proposal["value"], public_model=row["public_model"], config_sha256=row["config_sha256"])
+        check(digest(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True).encode()) == selected.get("config_sha256"),
+              "decision candidate fingerprint mismatch")
+        edit = {"edit": action, "class_id": selected["class_id"], "space_sha256": digest(raw),
+                "base_config_sha256": row["config_sha256"]}
+    elif args.space is not None:
         raw = edit_spaces.proposal(args.space, member)
         declared = space_mapping(raw).get("action")
         check(declared in values, "unsupported edit space")
@@ -406,26 +416,10 @@ def propose(ledger, args):
             "public_model": row["public_model"],
             "config_sha256": row["config_sha256"],
         }
-        if declared == "tool_result_window_upper":
-            doc, action = apply_window(
-                doc, load_space(raw), upper=values[declared], **kwargs
-            )
-        elif declared == "first_tool_model":
-            doc, action = first_tool_edit(doc, raw, model=values[declared], **kwargs)
-        elif declared == "decision_priority":
-            doc, action = apply_priority(doc, raw, priority=values[declared], **kwargs)
-        elif declared == "choice_label":
-            doc, action = apply_choice(doc, raw, label=values[declared], **kwargs)
-        elif declared == "semantic_cutoff":
-            doc, action = apply_semantic(doc, raw, cutoff=values[declared], **kwargs)
-        elif declared == "toggle_conversation_condition":
-            doc, action = apply_condition(
-                doc, raw, present=values[declared] == "on", **kwargs
-            )
-        elif declared == "remove_rule_branch":
-            doc, action = apply_branch(doc, raw, value=values[declared], **kwargs)
-        else:
-            doc, action = apply_projection(doc, raw, value=values[declared], **kwargs)
+        value = values[declared]
+        if declared == "toggle_conversation_condition":
+            value = value == "on"
+        doc, action = native_action.apply(doc, raw, value, **kwargs)
         edit = {
             "edit": action,
             "space_sha256": digest(raw),
@@ -691,6 +685,7 @@ def build_parser(*, prog=None):
     prop.add_argument("--base", required=True)
     source = prop.add_mutually_exclusive_group(required=True)
     source.add_argument("--recipe", type=Path)
+    source.add_argument("--decision-receipt", type=Path, help="materialize the exact native candidate chosen by loop decide")
     source.add_argument("--space", type=Path, help="pinned edit space")
     prop.add_argument("--space-member", help="filename in the pinned --space manifest")
     value = prop.add_mutually_exclusive_group()

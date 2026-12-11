@@ -9,6 +9,7 @@ import yaml
 
 from recipe_lab.actions import edit_spaces, semantic_space
 from recipe_lab.actions.semantic_depth import add_candidate
+from recipe_lab.actions.window_action import space_mapping
 from recipe_lab.core.loop_evidence import (
     check,
     digest,
@@ -269,32 +270,32 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
             base_sha=source_sha,
             scope=scope,
             edit_spaces=[raw for _, raw in files],
+            frozen=declared["pinned"],
         )
     cards = model_cards(doc)
     recipe = require_isolated(doc, public)
     candidates = list(space["candidates"])
     configs = {}
-    if args.edit_space:
-        from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
+    from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
+    from recipe_lab.search.exposure import automatic_spaces  # noqa: PLC0415
 
-        used = set()
-        for path, raw_space in files:
-            space_sha = digest(raw_space)
-            check(space_sha not in used, "duplicate edit space")
-            used.add(space_sha)
-            for item, draft in native_edits(
-                doc,
-                raw_space,
-                base_sha=source_sha,
-                public_model=public,
-                strong=strong,
-                fast=fast,
-            ):
+    automatic = [] if declared["pinned"] else automatic_spaces(space["inventory"], source_sha, public)
+    seen_configs = set()
+    for path, raw_space in [*files, *((None, raw) for raw in automatic)]:
+        for item, draft in native_edits(
+            doc, raw_space, base_sha=source_sha, public_model=public, strong=strong, fast=fast,
+        ):
+            payload = yaml.safe_dump(draft, sort_keys=False, allow_unicode=True).encode()
+            fingerprint = digest(payload)
+            if fingerprint in seen_configs:
+                continue
+            seen_configs.add(fingerprint)
+            if path is None:
+                item.update(source="discovered_edit_space", edit_space=space_mapping(raw_space))
+            else:
                 item["space_file"] = path.name
-                configs[item["id"]] = yaml.safe_dump(
-                    draft, sort_keys=False, allow_unicode=True
-                ).encode("utf-8")
-                candidates.append(item)
+            configs[item["id"]] = payload
+            candidates.append(item)
     refs = [(None, path) for path in args.reference]
     refs.extend((entry, Path(path)) for entry, path in args.reference_entry)
     if args.reference_library:
@@ -365,6 +366,9 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
             ):
                 configs[item["id"]] = raw
         candidates.append(item)
+    if declared["pinned"]:
+        candidates = [item for item in candidates if item.get("source") == "config" or item.get("space_file")]
+        configs = {item["id"]: configs[item["id"]] for item in candidates if item["id"] in configs}
     for item in candidates:
         key = item["id"]
         predicate = item.get("predicate") or {}

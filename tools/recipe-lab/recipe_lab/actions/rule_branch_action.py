@@ -118,6 +118,42 @@ def branch_state(recipe, space):
     return True
 
 
+def discover(recipe):
+    """Enumerate direct disjuncts and explain why a particular leaf cannot be removed."""
+
+    def leaves(node):
+        for child in node.get("conditions") or []:
+            if "conditions" in child:
+                yield from leaves(child)
+            elif node.get("operator") == "OR":
+                yield child
+
+    for lane in recipe.get("decisions") or []:
+        seen = set()
+        for leaf in leaves(lane.get("rules") or {}):
+            if not leaf.get("name"):
+                continue
+            ref = {k: leaf[k] for k in ("type", "name", "label") if k in leaf}
+            key = branch_key(ref)
+            if key in seen:
+                continue
+            seen.add(key)
+            site = {"decision": lane["name"], "branch": ref}
+            if leaf.get("type") != "systemone":
+                yield {
+                    **site,
+                    "editable": False,
+                    "reason": "only SystemOne OR branches support removal",
+                }
+                continue
+            try:
+                branch_state(recipe, site)
+            except ValueError as error:
+                yield {**site, "editable": False, "reason": str(error)}
+            else:
+                yield {**site, "editable": True}
+
+
 def apply_branch(doc, raw, *, public_model, config_sha256, value=None):
     """Return the candidate config with the declared branch removed."""
     space = load_space(raw)

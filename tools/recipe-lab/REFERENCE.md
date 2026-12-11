@@ -537,6 +537,8 @@ the repository's static `cases.json` automatically.
 from the same action-to-mode table used by `state`; the chosen action is
 unchanged.
 
+The development tree discovers native edits from the current recipe, including eligible SystemOne OR branches and adjacent tool-window upper bounds. A frozen edit-space manifest restricts discovery to its listed declarations. A selected native candidate includes its concrete parent-bound edit and config hash. Run `propose --base PARENT --decision-receipt receipt.json --out child.yaml` to materialize and verify it.
+
 `tree`, `state` and `decide` accept `--edit-space FILE` (repeatable) to add the
 untried classes a pinned window, condition or rule-branch space declares, and
 `--legacy-comparisons` to normalize older `kind=comparison` rows. Legacy rows

@@ -400,7 +400,7 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
 
 
 def _edit_space_classes(
-    doc, spaces, parent, strong, fast, controls, inventory, by_id, classes, families
+    doc, spaces, parent, strong, fast, controls, inventory, by_id, classes, families, *, automatic=()
 ):
     """Add the untried classes a pinned window edit space declares."""
     trigger = next(family for family in families if family["family"] == "trigger")
@@ -417,7 +417,9 @@ def _edit_space_classes(
     branch_control = next(
         row for row in controls["families"] if row["name"] == "branch"
     )
-    for raw_space in spaces:
+    proposals = {}
+    explicit = set()
+    for raw_space in dict.fromkeys([*spaces, *automatic]):
         payload = (
             raw_space if isinstance(raw_space, bytes) else Path(raw_space).read_bytes()
         )
@@ -440,9 +442,15 @@ def _edit_space_classes(
                 inventory["projection_boundaries"],
                 parameter_space.window_sites(inventory),
             )
+            if raw_space in spaces:
+                explicit.add(class_id)
+            if class_id in proposals:
+                check(proposals[class_id][0] == config_sha256, "ambiguous native class on this parent")
+                continue
+            proposals[class_id] = (config_sha256, {"space": space_mapping(payload), "value": candidate["value"]})
             if class_id in by_id:
                 by_id[class_id]["config_sha256"] = config_sha256
-                if family == "priority":
+                if family == "priority" and raw_space in spaces:
                     by_id[class_id]["declared"] = True
                 continue
             if family == "trigger":
@@ -506,6 +514,12 @@ def _edit_space_classes(
                 by_id[class_id] = node
                 branch_family["classes"].append(class_id)
                 branch_family["editable"] = True
+    for class_id, (_, proposal) in proposals.items():
+        if class_id in by_id:
+            by_id[class_id]["proposal"] = proposal
+            if by_id[class_id]["source"] == "declared_edit_space" and class_id not in explicit:
+                by_id[class_id]["source"] = "discovered_edit_space"
+    return proposals
 
 
 def _inventory_classes(inventory, strong, fast, controls):
@@ -1171,6 +1185,7 @@ def build(
             edit_spaces=edit_spaces,
             scope=scope,
             parent_scope=parent_scope,
+            frozen=declared["pinned"],
         )
     else:
         exposure.include_declared(
@@ -1277,7 +1292,7 @@ def build(
         node["trials"].append(study)
         studies.append(study)
 
-    _edit_space_classes(
+    proposals = _edit_space_classes(
         doc,
         edit_spaces,
         parent,
@@ -1288,7 +1303,15 @@ def build(
         by_id,
         classes,
         families,
+        automatic=() if declared["pinned"] else exposure.automatic_spaces(inventory, parent["config_sha256"], public),
     )
+    if declared["pinned"]:
+        for node in list(classes):
+            if node["class_id"] not in proposals and not node["parent"]:
+                node.update(editable=False, reason="outside frozen edit space")
+                classes.remove(node)
+                excluded.append(node)
+                by_id.pop(node["class_id"], None)
     legacy_report = None
     if legacy:
         legacy_studies, legacy_report = legacy_comparisons.normalize(
@@ -1469,6 +1492,7 @@ def build(
             "through": parent_id,
             "cards": [_evidence_card(path) for path in paths],
             "edit_spaces": declared,
+            "unsupported_branches": [site for site in inventory.get("rule_branches", []) if not site["editable"]],
             "signal_evidence_sha256": packet_sha,
             "control_map_sha256": control_sha,
             "headroom_sha256": (

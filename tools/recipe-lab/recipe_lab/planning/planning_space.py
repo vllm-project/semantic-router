@@ -614,6 +614,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
     priority = priority_targets(recipe)
     choices = choice_targets(recipe)
     bands = projection_targets(recipe)
+    branches = list(rule_branch_action.discover(recipe))
     editable_windows = [target for target in windows if target["editable"]]
     editable_priority = [target for target in priority if target["editable"]]
     editable_choices = [target for target in choices if target["editable"]]
@@ -689,6 +690,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
             or editable_priority
             or editable_choices
             or editable_bands
+            or any(site["editable"] for site in branches)
             or blocker is None
         ),
         "unsupported_reasons": unsupported,
@@ -696,6 +698,7 @@ def _inventory(doc, recipe, cards, public, semantic_scores=None):
         "conversation_signals": numbers,
         **({"semantic_thresholds": semantic} if semantic else {}),
         "choice_labels": choices,
+        "rule_branches": branches,
         "projection_boundaries": bands,
         "decision_priorities": priority,
         "decisions": decisions,
@@ -1094,6 +1097,7 @@ def native_edits(doc, raw_space, *, base_sha, public_model, strong, fast):
             source="declared_edit_space",
             space_sha256=source,
             edit=edit,
+            value=value,
         )
         if decision is not None:
             candidate["target_decision"] = decision["name"]

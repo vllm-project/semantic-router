@@ -18,15 +18,9 @@ import itertools
 import json
 from pathlib import Path
 
-from recipe_lab.actions import condition_action, rule_branch_action
-from recipe_lab.actions.choice_action import apply_choice
-from recipe_lab.actions.first_tool_action import first_tool_edit
-from recipe_lab.actions.priority_action import apply_priority
-from recipe_lab.actions.projection_action import apply_projection
+from recipe_lab.actions import condition_action, native_action, rule_branch_action
 from recipe_lab.actions.projection_action import targets as projection_targets
-from recipe_lab.actions.semantic_space import apply_semantic
 from recipe_lab.actions.window_action import (
-    apply_window,
     load_space,
     space_mapping,
     window_bounds,
@@ -222,25 +216,8 @@ def _space(action, schema, base_sha, public, recipe_name, **fields):
 
 
 def _materialize(doc, action, raw, value, *, base_sha, public):
-    kwargs = {"public_model": public, "config_sha256": base_sha}
-    if action == "decision_priority":
-        changed, _ = apply_priority(doc, raw, priority=value, **kwargs)
-    elif action == "choice_label":
-        changed, _ = apply_choice(doc, raw, label=value, **kwargs)
-    elif action == "projection_boundary":
-        changed, _ = apply_projection(doc, raw, value=value, **kwargs)
-    elif action == "semantic_cutoff":
-        changed, _ = apply_semantic(doc, raw, cutoff=value, **kwargs)
-    elif action == "tool_result_window_upper":
-        changed, _ = apply_window(doc, load_space(raw), upper=value, **kwargs)
-    elif action == "toggle_conversation_condition":
-        changed, _ = condition_action.apply_condition(doc, raw, present=value, **kwargs)
-    elif action == "remove_rule_branch":
-        changed, _ = rule_branch_action.apply_branch(doc, raw, value=value, **kwargs)
-    elif action == "first_tool_model":
-        changed, _ = first_tool_edit(doc, raw, model=value, **kwargs)
-    else:
-        raise ValueError(f"unsupported exposure edit action: {action}")
+    check(space_mapping(raw)["action"] == action, "edit action differs from its declaration")
+    changed, _ = native_action.apply(doc, raw, value, public_model=public, config_sha256=base_sha)
     return changed
 
 
@@ -587,6 +564,29 @@ def _entries(inventory, recipe_name, base_sha, public):
             )
 
 
+def structural_spaces(inventory, base_sha, public):
+    recipe = inventory["recipe"]
+    for site in inventory.get("rule_branches") or []:
+        if site["editable"]:
+            yield _space(rule_branch_action.ACTION, rule_branch_action.SCHEMA,
+                         base_sha, public, recipe, decision=site["decision"], branch=site["branch"])
+    targets = inventory.get("families", {}).get("trigger", {}).get("tool_result_window_upper", {}).get("targets", [])
+    for site in targets:
+        upper = site.get("current_upper")
+        if not site["editable"] or type(upper) is not int:
+            continue
+        values = [v for v in (upper - 1, upper + 1) if site["current_lower"] <= v < 2**53]
+        if values:
+            yield _space("tool_result_window_upper", "recipe-lab-window-space-v1",
+                         base_sha, public, recipe, decision=site["decision"], lower_signal=site["lower_signal"],
+                         upper_signal=site["upper_signal"], allowed_upper=values)
+
+
+def automatic_spaces(inventory, base_sha, public):
+    raws = [raw for _, action, raw, _ in _entries(inventory, inventory["recipe"], base_sha, public) if action]
+    return list(dict.fromkeys([*raws, *structural_spaces(inventory, base_sha, public)]))
+
+
 def _directions(changed, strong, fast):
     counts = {"toward_fast": 0, "toward_strong": 0, "other": 0}
     for _, before, after in changed:
@@ -655,6 +655,7 @@ def annotate(
     edit_spaces=(),
     scope=None,
     parent_scope=None,
+    frozen=False,
 ):
     """Refine projection targets in space and count changed routes for each class.
 
@@ -708,13 +709,20 @@ def annotate(
     )
     if has_boundaries:
         _projection_inventory(parent, space, base_sha, public)
+    if not frozen:
+        spaces = [*spaces, *structural_spaces(inventory, base_sha, public)]
     candidates = itertools.chain(
         _entries(inventory, inventory["recipe"], base_sha, public),
         _window_entries(doc, inventory["recipe"], base_sha, public, spaces),
         _condition_entries(doc, inventory["recipe"], base_sha, public, spaces),
         _branch_entries(doc, inventory["recipe"], base_sha, public, spaces),
     )
+    seen = set()
     for entry, action, raw, value in candidates:
+        identity = json.dumps(entry, sort_keys=True)
+        if identity in seen:
+            continue
+        seen.add(identity)
         if action is None:
             entries.append(entry)
             continue

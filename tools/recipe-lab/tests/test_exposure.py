@@ -571,7 +571,7 @@ def test_window_upper_replays_the_declared_edit_space(tmp_path):
     windows = {
         item["class"]: item for item in by_family(result, "tool_result_window_upper")
     }
-    assert set(windows) == {5, 8}
+    assert set(windows) == {2, 4, 5, 8}
     assert windows[5]["changed_requests"] == 1
     assert windows[5]["signature"] == ["w2"]
     assert windows[5]["exposure_seconds"] == 0.3

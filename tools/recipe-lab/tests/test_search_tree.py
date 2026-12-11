@@ -58,7 +58,7 @@ class SearchTreeTest(unittest.TestCase):
         self.assertEqual(first["evidence"]["cards"], [])
         trigger = first["root"]["families"][0]
         self.assertEqual(
-            [item["class_id"] for item in trigger["classes"]], ["window:1:3"]
+            [item["class_id"] for item in trigger["classes"]], ["window:1:2", "window:1:3", "window:1:4"]
         )
         self.assertEqual(trigger["classes"][0]["n"], 0)
         self.assertIsNone(trigger["classes"][0]["changed_requests"])
@@ -698,6 +698,7 @@ class SearchTreeTest(unittest.TestCase):
         )
         with (
             mock.patch.object(search_tree, "_loop", return_value=stub),
+            mock.patch.object(search_tree.exposure, "automatic_spaces", return_value=[]),
             mock.patch.object(
                 search_tree, "build_space", return_value={"inventory": inventory}
             ),
@@ -766,6 +767,7 @@ class SearchTreeTest(unittest.TestCase):
             ],
         }
         with (
+            mock.patch.object(search_tree.exposure, "automatic_spaces", return_value=[]),
             mock.patch.object(search_tree, "_loop", return_value=stub),
             mock.patch.object(
                 search_tree, "build_space", return_value={"inventory": inventory}

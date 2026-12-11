@@ -232,6 +232,7 @@ def _partition(
                 "parameter_key": chosen["parameter_key"],
                 "direction": chosen["direction"],
                 "config_sha256": chosen["config_sha256"],
+                "proposal": chosen.get("proposal"),
             }
         )
     return candidates, excluded
@@ -382,6 +383,7 @@ def select(tree, state, mode):
                 "class_id": node["class_id"],
                 "parameter_key": node["parameter_key"],
                 "config_sha256": node["config_sha256"],
+                "proposal": node.get("proposal"),
                 "behavior_class_id": node["behavior_class_id"],
                 "score": score,
                 "delivery": node.get("delivery"),
@@ -414,6 +416,7 @@ def select(tree, state, mode):
                 "score": selected["score"],
                 "parameter_key": selected["parameter_key"],
                 "config_sha256": selected["config_sha256"],
+                **({"proposal": selected["proposal"]} if selected.get("proposal") else {}),
                 "behavior_class_id": selected["behavior_class_id"],
             }
             if selected
