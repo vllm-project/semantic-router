@@ -255,7 +255,11 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
         for path, raw in files
         if space_mapping(raw).get("action") == "joint_edit"
     ]
-    single_files = [(path, raw) for path, raw in files if space_mapping(raw).get("action") != "joint_edit"]
+    single_files = [
+        (path, raw)
+        for path, raw in files
+        if space_mapping(raw).get("action") != "joint_edit"
+    ]
     packet = getattr(args, "signal_evidence", None)
     scores = semantic_space.read_scores(packet, scope=scope) if packet else None
     space = build_space(
@@ -285,14 +289,25 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
     from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
     from recipe_lab.search.exposure import automatic_spaces  # noqa: PLC0415
 
-    automatic = [] if declared["pinned"] else automatic_spaces(space["inventory"], source_sha, public)
+    automatic = (
+        []
+        if declared["pinned"]
+        else automatic_spaces(space["inventory"], source_sha, public)
+    )
     seen_configs = set()
     proposals = {}
     for path, raw_space in [*single_files, *((None, raw) for raw in automatic)]:
         for item, draft in native_edits(
-            doc, raw_space, base_sha=source_sha, public_model=public, strong=strong, fast=fast,
+            doc,
+            raw_space,
+            base_sha=source_sha,
+            public_model=public,
+            strong=strong,
+            fast=fast,
         ):
-            payload = yaml.safe_dump(draft, sort_keys=False, allow_unicode=True).encode()
+            payload = yaml.safe_dump(
+                draft, sort_keys=False, allow_unicode=True
+            ).encode()
             fingerprint = digest(payload)
             if fingerprint in seen_configs:
                 continue
@@ -305,9 +320,14 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
                 space["inventory"]["projection_boundaries"],
                 parameter_space.window_sites(space["inventory"]),
             )
-            proposals[class_id] = (fingerprint, {"space":space_mapping(raw_space), "value":item["value"]})
+            proposals[class_id] = (
+                fingerprint,
+                {"space": space_mapping(raw_space), "value": item["value"]},
+            )
             if path is None:
-                item.update(source="discovered_edit_space", edit_space=space_mapping(raw_space))
+                item.update(
+                    source="discovered_edit_space", edit_space=space_mapping(raw_space)
+                )
             else:
                 item["space_file"] = path.name
             configs[item["id"]] = payload
@@ -354,7 +374,10 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
             ).encode()
             candidates.append(item)
     elif joint_files:
-        space["interactions"] = {"status":"insufficient_evidence","reason":"no scoped development prefix packet"}
+        space["interactions"] = {
+            "status": "insufficient_evidence",
+            "reason": "no scoped development prefix packet",
+        }
     refs = [(None, path) for path in args.reference]
     refs.extend((entry, Path(path)) for entry, path in args.reference_entry)
     if args.reference_library:
@@ -426,8 +449,16 @@ def inventory_for(doc, source_sha, public, strong, args, scope=None):
                 configs[item["id"]] = raw
         candidates.append(item)
     if declared["pinned"]:
-        candidates = [item for item in candidates if item.get("source") == "config" or item.get("space_file")]
-        configs = {item["id"]: configs[item["id"]] for item in candidates if item["id"] in configs}
+        candidates = [
+            item
+            for item in candidates
+            if item.get("source") == "config" or item.get("space_file")
+        ]
+        configs = {
+            item["id"]: configs[item["id"]]
+            for item in candidates
+            if item["id"] in configs
+        }
     for item in candidates:
         key = item["id"]
         predicate = item.get("predicate") or {}
@@ -907,7 +938,9 @@ def next_probe(choices, evidence, space, feedback):
             for site in space["inventory"].get("semantic_thresholds", [])
             if site.get("shape") == "ordered_fallback"
         ]
-        if sites and (opaque is None or opaque.get("source") == "discovered_edit_space"):
+        if sites and (
+            opaque is None or opaque.get("source") == "discovered_edit_space"
+        ):
             return {
                 "action": "collect_depth_observations",
                 "signals": [site["signal"] for site in sites],

@@ -84,7 +84,8 @@ def split_checks(protocol, folder, methods=None):
     methods = list(methods or METHODS)
     expected_schema = (
         "recipe-lab-search-split-v2"
-        if protocol.get("schema") in ("recipe-lab-search-preflight-v2", "recipe-lab-search-preflight-v3")
+        if protocol.get("schema")
+        in ("recipe-lab-search-preflight-v2", "recipe-lab-search-preflight-v3")
         else "recipe-lab-search-split-v1"
     )
     check(
@@ -342,12 +343,21 @@ def preflight(ledger, args):
                 schema == "recipe-lab-search-preflight-v2"
                 and set(protocol) == V2_FIELDS
             )
-            or (configurable and set(protocol) - {"baselines", "objectives", "stage_transitions"} == V2_FIELDS)
+            or (
+                configurable
+                and set(protocol) - {"baselines", "objectives", "stage_transitions"}
+                == V2_FIELDS
+            )
         ),
         "invalid preflight protocol fields",
     )
     check(
-        schema in ("recipe-lab-search-preflight-v1", "recipe-lab-search-preflight-v2", "recipe-lab-search-preflight-v3"),
+        schema
+        in (
+            "recipe-lab-search-preflight-v1",
+            "recipe-lab-search-preflight-v2",
+            "recipe-lab-search-preflight-v3",
+        ),
         "unknown search protocol",
     )
     staged = protocol.get("stage_transitions", False)

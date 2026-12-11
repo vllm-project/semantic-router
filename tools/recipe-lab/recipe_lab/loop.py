@@ -376,7 +376,11 @@ def compare(ledger, args):
         from recipe_lab.search import legacy_comparisons  # noqa: PLC0415
 
         comparison["search_event"] = legacy_comparisons.bind_receipt(
-            args.decision_receipt, base, candidate, baseline_config(base), baseline_config(candidate)
+            args.decision_receipt,
+            base,
+            candidate,
+            baseline_config(base),
+            baseline_config(candidate),
         )
     if any(
         counts["budget_stops"] or counts.get("agent_stops")
@@ -415,31 +419,57 @@ def propose(ledger, args):
     check(not member or args.space is not None, "--space-member requires --space")
     receipt_path = getattr(args, "decision_receipt", None)
     if receipt_path:
-        check(all(value is None for value in values.values()), "--decision-receipt supplies the action and value")
+        check(
+            all(value is None for value in values.values()),
+            "--decision-receipt supplies the action and value",
+        )
         decision = json.loads(receipt_path.read_bytes())
         receipt = decision.get("receipt") or {}
-        check(decision.get("schema") == "recipe-lab-decide-v1"
-              and receipt.get("parent") == row["record_id"],
-              "decision did not select an executable edit for this parent")
+        check(
+            decision.get("schema") == "recipe-lab-decide-v1"
+            and receipt.get("parent") == row["record_id"],
+            "decision did not select an executable edit for this parent",
+        )
         if receipt.get("effective_mode") == "MEASURE":
             selected = (receipt.get("measurement") or {}).get("target") or {}
-            check(receipt.get("mode") == "MEASURE" and selected.get("parent") == row["record_id"]
-                  and selected.get("cases"), "repeat requires the requested parent and paired cases")
+            check(
+                receipt.get("mode") == "MEASURE"
+                and selected.get("parent") == row["record_id"]
+                and selected.get("cases"),
+                "repeat requires the requested parent and paired cases",
+            )
             candidate_sha = selected.get("candidate_sha256")
         else:
-            check(receipt.get("effective_mode") in ("EXPLORE", "EXPLOIT"),
-                  "decision did not select an executable edit for this parent")
+            check(
+                receipt.get("effective_mode") in ("EXPLORE", "EXPLOIT"),
+                "decision did not select an executable edit for this parent",
+            )
             selected = receipt.get("selected") or {}
             candidate_sha = selected.get("config_sha256")
         proposal = selected.get("proposal") or {}
-        check(set(proposal) == {"space", "value"},
-              "decision lacks an executable proposal; a historical repeat requires the verified candidate bytes")
+        check(
+            set(proposal) == {"space", "value"},
+            "decision lacks an executable proposal; a historical repeat requires the verified candidate bytes",
+        )
         raw = json.dumps(proposal["space"]).encode()
-        doc, action = native_action.apply(doc, raw, proposal["value"], public_model=row["public_model"], config_sha256=row["config_sha256"])
-        check(digest(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True).encode()) == candidate_sha,
-              "decision candidate fingerprint mismatch")
-        edit = {"edit": action, "class_id": selected["class_id"], "space_sha256": digest(raw),
-                "base_config_sha256": row["config_sha256"]}
+        doc, action = native_action.apply(
+            doc,
+            raw,
+            proposal["value"],
+            public_model=row["public_model"],
+            config_sha256=row["config_sha256"],
+        )
+        check(
+            digest(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True).encode())
+            == candidate_sha,
+            "decision candidate fingerprint mismatch",
+        )
+        edit = {
+            "edit": action,
+            "class_id": selected["class_id"],
+            "space_sha256": digest(raw),
+            "base_config_sha256": row["config_sha256"],
+        }
     elif args.space is not None:
         raw = edit_spaces.proposal(args.space, member)
         declared = space_mapping(raw).get("action")
@@ -603,7 +633,9 @@ def build_parser(*, prog=None):
     )
     for flag in ("run", "arm", "config", "public-model", "strong", "hypothesis"):
         record.add_argument("--" + flag, required=True)
-    record.add_argument("--fast", help="model alias to label as fast in execution usage")
+    record.add_argument(
+        "--fast", help="model alias to label as fast in execution usage"
+    )
     record.add_argument(
         "--based-on", help="development measurement that motivated this change"
     )
@@ -736,7 +768,11 @@ def build_parser(*, prog=None):
     prop.add_argument("--base", required=True)
     source = prop.add_mutually_exclusive_group(required=True)
     source.add_argument("--recipe", type=Path)
-    source.add_argument("--decision-receipt", type=Path, help="materialize the exact native candidate chosen by loop decide")
+    source.add_argument(
+        "--decision-receipt",
+        type=Path,
+        help="materialize the exact native candidate chosen by loop decide",
+    )
     source.add_argument("--space", type=Path, help="pinned edit space")
     prop.add_argument("--space-member", help="filename in the pinned --space manifest")
     value = prop.add_mutually_exclusive_group()
@@ -776,11 +812,18 @@ def build_parser(*, prog=None):
     prop.add_argument("--out", type=Path, required=True)
     comp = subs.add_parser("compare", help="record paired strict/task timing evidence")
     comp.add_argument("--baseline", required=True)
-    comp.add_argument("--search-study", help="also report development gaps to this enrollment's fixed baselines")
+    comp.add_argument(
+        "--search-study",
+        help="also report development gaps to this enrollment's fixed baselines",
+    )
     comp.add_argument("--candidate", required=True)
     comp.add_argument("--disposition", choices=("keep-baseline", "advance-to-holdout"))
     comp.add_argument("--reason")
-    comp.add_argument("--decision-receipt", type=Path, help="bind this comparison to the executed loop decide output")
+    comp.add_argument(
+        "--decision-receipt",
+        type=Path,
+        help="bind this comparison to the executed loop decide output",
+    )
     for command in (prop, comp, record):
         command.add_argument(
             "--schedule-card",

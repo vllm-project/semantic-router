@@ -197,7 +197,14 @@ def historical_card(ledger, card, card_hash):
 
 
 def before_trial(
-    ledger, study, card_hash, candidate_hash, *, stage=None, binding=None, signature=None
+    ledger,
+    study,
+    card_hash,
+    candidate_hash,
+    *,
+    stage=None,
+    binding=None,
+    signature=None,
 ):
     from recipe_lab.search import stages  # noqa: PLC0415
 

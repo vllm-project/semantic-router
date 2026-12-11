@@ -378,9 +378,11 @@ def build(recipe, rows, *, scope, strong, fast):
             observed if complete and stats["evaluated"] == len(scope) else None
         )
     return {
-        "status": "complete"
-        if complete and all(s["impact"] is not None for s in conditions)
-        else "insufficient_evidence",
+        "status": (
+            "complete"
+            if complete and all(s["impact"] is not None for s in conditions)
+            else "insufficient_evidence"
+        ),
         "requests": len(rows),
         "expected": len(scope),
         "missing_requests": len(missing),

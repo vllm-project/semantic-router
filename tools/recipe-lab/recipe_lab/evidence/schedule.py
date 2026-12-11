@@ -111,7 +111,10 @@ def _v3_checks(card):
         "schedule v3 allocator effective mode is incompatible with its diagnosis",
     )
     if "parent" in receipt:
-        check(receipt["parent"] == card.get("based_on"), "allocator receipt names a different parent")
+        check(
+            receipt["parent"] == card.get("based_on"),
+            "allocator receipt names a different parent",
+        )
     classes = _receipt_class_rows(receipt)
     check(
         node["class_id"] in classes,
@@ -169,7 +172,8 @@ def _v3_checks(card):
                 and target.get("class_id") == node["class_id"]
                 and node_sha is not None
                 and target.get("candidate_sha256") == node_sha
-                and set(target.get("cases") or ()) == set(measurement["cases"])
+                and set(target.get("cases") or ())
+                == set(measurement["cases"])
                 == {card.get("guard_task"), card.get("target_task")},
                 "MEASURE card must repeat the requested candidate and paired cases",
             )
@@ -1047,8 +1051,18 @@ def schedule(ledger, args):
                 parent,
                 episode_cap=parse(args.card.read_bytes())["budget_episodes"],
             ),
-            binding=(sha(card["search_stage_sha256"]), card["tree_node"]["class_id"], card["mode"], card["allocator_receipt"], args.card)
-            if card["schema"] == "recipe-lab-schedule-v3" and "search_stage_sha256" in card else None,
+            binding=(
+                (
+                    sha(card["search_stage_sha256"]),
+                    card["tree_node"]["class_id"],
+                    card["mode"],
+                    card["allocator_receipt"],
+                    args.card,
+                )
+                if card["schema"] == "recipe-lab-schedule-v3"
+                and "search_stage_sha256" in card
+                else None
+            ),
         )
         search_token = registration["enrollment"] if registration else None
         card = scoped_budget(card, registration)
@@ -1069,7 +1083,10 @@ def schedule(ledger, args):
             )
         replay = replay_attempts(ledger, card, report, parent, state, args.attempt)
         plan = assigned_plan(
-            card, report, replay, state["enrollment"],
+            card,
+            report,
+            replay,
+            state["enrollment"],
             legacy_prefix_reason="prefix_diagnostics_version" not in state,
         )
         if enroll or len(replay) != len(history):
@@ -1085,12 +1102,19 @@ def schedule(ledger, args):
             finally:
                 staging.unlink(missing_ok=True)
         after_trial(
-            ledger, card["study"], card_hash, plan["status"], plan["spent_episodes"], history=replay
+            ledger,
+            card["study"],
+            card_hash,
+            plan["status"],
+            plan["spent_episodes"],
+            history=replay,
         )
         return {
             "study": card["study"],
             "card_sha256": card_hash,
             "state": str(path.resolve()),
-            **schedule_context(ledger, card, parent, replay, report["candidate_sha256"]),
+            **schedule_context(
+                ledger, card, parent, replay, report["candidate_sha256"]
+            ),
             **plan,
         }

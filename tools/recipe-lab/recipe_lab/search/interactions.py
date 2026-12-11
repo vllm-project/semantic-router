@@ -167,9 +167,7 @@ def _four_way(rows, scope, vectors, strong, fast):
         direction = (
             "toward_fast"
             if ab[1] == fast and c[1] != fast
-            else "toward_strong"
-            if ab[1] == strong and c[1] != strong
-            else "other"
+            else "toward_strong" if ab[1] == strong and c[1] != strong else "other"
         )
         directions[direction] += 1
         changes.append(
@@ -258,7 +256,8 @@ def replay(
     steps = plan["steps"]
     recipe = target(doc, public)
     check(
-        len(steps) == 2 and _lanes(recipe, steps[0]) & _lanes(recipe, steps[1]),  # noqa: PLR2004
+        len(steps) == 2
+        and _lanes(recipe, steps[0]) & _lanes(recipe, steps[1]),  # noqa: PLR2004
         "no shared rule consumer or priority crossing",
     )
     rows = sorted((row for row in rows if request_key(row) in scope), key=request_key)

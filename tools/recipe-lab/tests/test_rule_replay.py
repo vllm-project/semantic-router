@@ -343,4 +343,4 @@ def test_recorded_noul_membership_survives_branch_removal_but_not_cutoff_changes
         read(recipe, {**observed, "signal_values": {"systemone:failure": 0.9}}, leaf)
         is True
     )
-    assert rule_replay.edited_leaf_reader({"other"})(recipe, observed,leaf) is False
+    assert rule_replay.edited_leaf_reader({"other"})(recipe, observed, leaf) is False

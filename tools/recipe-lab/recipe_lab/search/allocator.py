@@ -392,7 +392,11 @@ def select(tree, state, mode):
                 "parameter_key": node["parameter_key"],
                 "config_sha256": node["config_sha256"],
                 "proposal": node.get("proposal"),
-                **({"interaction": node["interaction"]} if node.get("interaction") else {}),
+                **(
+                    {"interaction": node["interaction"]}
+                    if node.get("interaction")
+                    else {}
+                ),
                 "behavior_class_id": node["behavior_class_id"],
                 "score": score,
                 "delivery": node.get("delivery"),
@@ -425,9 +429,17 @@ def select(tree, state, mode):
                 "score": selected["score"],
                 "parameter_key": selected["parameter_key"],
                 "config_sha256": selected["config_sha256"],
-                **({"proposal": selected["proposal"]} if selected.get("proposal") else {}),
+                **(
+                    {"proposal": selected["proposal"]}
+                    if selected.get("proposal")
+                    else {}
+                ),
                 "behavior_class_id": selected["behavior_class_id"],
-                **({"interaction": selected["interaction"]} if selected.get("interaction") else {}),
+                **(
+                    {"interaction": selected["interaction"]}
+                    if selected.get("interaction")
+                    else {}
+                ),
             }
             if selected
             else None

@@ -202,7 +202,9 @@ def _declared_value(space, raw):
 def _apply_structural(doc, action, raw, value, *, public_model, config_sha256):
     from recipe_lab.actions import native_action  # noqa: PLC0415
 
-    return native_action.apply(doc, raw, value, public_model=public_model, config_sha256=config_sha256)
+    return native_action.apply(
+        doc, raw, value, public_model=public_model, config_sha256=config_sha256
+    )
 
 
 def structural_signature(ledger, args, base, prefixes, declared, space_bytes):

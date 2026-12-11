@@ -47,7 +47,14 @@ class SearchStateTest(unittest.TestCase):
 
     def test_sparse_deferred_history_records_missing_repeat_evidence(self):
         state = {"features": {"F4": {"value": 1, "basis": ["prior"]}}}
-        history = [{"study": "prior", "decision": "defer", "class_id": "example", "candidate_sha256": "c" * 64}]
+        history = [
+            {
+                "study": "prior",
+                "decision": "defer",
+                "class_id": "example",
+                "candidate_sha256": "c" * 64,
+            }
+        ]
         result = mode_control.diagnose(state, history)
         self.assertEqual(result["mode"], "MEASURE")
         self.assertIn("paired cases", result["measurement"]["missing_evidence"])

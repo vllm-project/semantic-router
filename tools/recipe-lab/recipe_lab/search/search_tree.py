@@ -51,7 +51,8 @@ def local_studies(tree):
     ]
     # Replay can prune a class with only deferred or invalid (unscored) trials.
     rows.extend(
-        study for item in tree["root"].get("excluded_classes", [])
+        study
+        for item in tree["root"].get("excluded_classes", [])
         for study in item.get("trials", [])
     )
     rows.extend(
@@ -223,7 +224,9 @@ def _space_target(path, card, action, doc=None, boundaries=(), windows=()):
                 if doc is None:
                     return None, None
                 lower, _ = window_bounds(doc, space)
-            return "trigger", parameter_space.window_class(space, lower, int(value), windows)
+            return "trigger", parameter_space.window_class(
+                space, lower, int(value), windows
+            )
     except (KeyError, TypeError, ValueError):
         return None, None
     return None, None
@@ -406,7 +409,18 @@ def _merge_classes(classes, by_id, families, *, ranks=None, replay=True):
 
 
 def _edit_space_classes(
-    doc, spaces, parent, strong, fast, controls, inventory, by_id, classes, families, *, automatic=()
+    doc,
+    spaces,
+    parent,
+    strong,
+    fast,
+    controls,
+    inventory,
+    by_id,
+    classes,
+    families,
+    *,
+    automatic=(),
 ):
     """Add the untried classes a pinned window edit space declares."""
     trigger = next(family for family in families if family["family"] == "trigger")
@@ -451,9 +465,15 @@ def _edit_space_classes(
             if raw_space in spaces:
                 explicit.add(class_id)
             if class_id in proposals:
-                check(proposals[class_id][0] == config_sha256, "ambiguous native class on this parent")
+                check(
+                    proposals[class_id][0] == config_sha256,
+                    "ambiguous native class on this parent",
+                )
                 continue
-            proposals[class_id] = (config_sha256, {"space": space_mapping(payload), "value": candidate["value"]})
+            proposals[class_id] = (
+                config_sha256,
+                {"space": space_mapping(payload), "value": candidate["value"]},
+            )
             if class_id in by_id:
                 by_id[class_id]["config_sha256"] = config_sha256
                 if family == "priority" and raw_space in spaces:
@@ -523,7 +543,10 @@ def _edit_space_classes(
     for class_id, (_, proposal) in proposals.items():
         if class_id in by_id:
             by_id[class_id]["proposal"] = proposal
-            if by_id[class_id]["source"] == "declared_edit_space" and class_id not in explicit:
+            if (
+                by_id[class_id]["source"] == "declared_edit_space"
+                and class_id not in explicit
+            ):
                 by_id[class_id]["source"] = "discovered_edit_space"
     return proposals
 
@@ -584,7 +607,9 @@ def _inventory_classes(inventory, strong, fast, controls):
         trigger.append(
             make(
                 "trigger",
-                class_id=parameter_space.window_class(item, lower, upper, window["targets"]),
+                class_id=parameter_space.window_class(
+                    item, lower, upper, window["targets"]
+                ),
                 representative=upper,
                 direction="ambiguous",
                 editable=item["editable"],
@@ -693,9 +718,9 @@ def _inventory_classes(inventory, strong, fast, controls):
             class_id=f"semantic:{item['signal']}:{item['shape']}",
             # An ordered-fallback target needs prefix evidence to propose its
             # new cutoff. Its current value is not an executable neighbor.
-            representative=None
-            if item["shape"] == "ordered_fallback"
-            else item["before"],
+            representative=(
+                None if item["shape"] == "ordered_fallback" else item["before"]
+            ),
             direction=_semantic_direction(item, item["before"], strong, fast),
             editable=bool(item.get("editable")),
             source=source,
@@ -874,7 +899,14 @@ def _study(summary, card):
     return {
         "study": summary["study"],
         "parent": summary["parent"],
-        **({"search_study": summary["search_study"], "baseline_feedback": summary["baseline_feedback"]} if "baseline_feedback" in summary else {}),
+        **(
+            {
+                "search_study": summary["search_study"],
+                "baseline_feedback": summary["baseline_feedback"],
+            }
+            if "baseline_feedback" in summary
+            else {}
+        ),
         "execution_mode": (summary.get("allocator_receipt") or {}).get(
             "effective_mode", summary.get("mode")
         ),
@@ -1076,7 +1108,9 @@ def _exposure_class(entry, boundaries=(), windows=()):
     if name == "semantic_cutoff":
         return f"semantic:{entry['signal']}:direct_predicate:{_number(entry['class'])}"
     if name == "tool_result_window_upper":
-        return parameter_space.window_class(entry, entry["lower"], entry["class"], windows)
+        return parameter_space.window_class(
+            entry, entry["lower"], entry["class"], windows
+        )
     if name == "conversation_condition":
         return f"condition:{entry['decision']}:{entry['signal']}:negated"
     if name == "rule_branch":
@@ -1193,7 +1227,9 @@ def build(
         for raw in edit_spaces
         if space_mapping(raw).get("action") == "joint_edit"
     ]
-    edit_spaces = [raw for raw in edit_spaces if space_mapping(raw).get("action") != "joint_edit"]
+    edit_spaces = [
+        raw for raw in edit_spaces if space_mapping(raw).get("action") != "joint_edit"
+    ]
     space = build_space(
         doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
     )
@@ -1255,7 +1291,10 @@ def build(
         if (measurements or cursor) and not ledger_order:
             ledger_order = {row["record_id"]: i for i, row in enumerate(ledger.rows())}
         if cursor is not None:
-            check(cursor in ledger_order, "schedule completion record is absent from the ledger")
+            check(
+                cursor in ledger_order,
+                "schedule completion record is absent from the ledger",
+            )
             study["order"] = ledger_order[cursor]
             study["completed_at_ns"] = summary["completed_at_ns"]
             study["order_source"] = "schedule_completion"
@@ -1270,7 +1309,11 @@ def build(
         study["family"] = family
         study["class_id"] = class_id
         receipt = card.get("allocator_receipt") or {}
-        issued = receipt.get("selected") or (receipt.get("measurement") or {}).get("target") or {}
+        issued = (
+            receipt.get("selected")
+            or (receipt.get("measurement") or {}).get("target")
+            or {}
+        )
         issued_sha = issued.get("config_sha256") or issued.get("candidate_sha256")
         if (
             issued.get("class_id") == class_id
@@ -1336,7 +1379,11 @@ def build(
         by_id,
         classes,
         families,
-        automatic=() if declared["pinned"] else exposure.automatic_spaces(inventory, parent["config_sha256"], public),
+        automatic=(
+            ()
+            if declared["pinned"]
+            else exposure.automatic_spaces(inventory, parent["config_sha256"], public)
+        ),
     )
     joint_report = {
         "status": "insufficient_evidence",
@@ -1444,7 +1491,13 @@ def build(
 
     if signal_evidence is not None:
         for entry in result["entries"]:
-            node = by_id.get(_exposure_class(entry, inventory["projection_boundaries"], parameter_space.window_sites(inventory)))
+            node = by_id.get(
+                _exposure_class(
+                    entry,
+                    inventory["projection_boundaries"],
+                    parameter_space.window_sites(inventory),
+                )
+            )
             if node is None:
                 continue
             for key in (
@@ -1592,7 +1645,11 @@ def build(
             "cards": [_evidence_card(path) for path in paths],
             "edit_spaces": declared,
             "interactions": {**joint_report, "declared": len(joint_spaces)},
-            "unsupported_branches": [site for site in inventory.get("rule_branches", []) if not site["editable"]],
+            "unsupported_branches": [
+                site
+                for site in inventory.get("rule_branches", [])
+                if not site["editable"]
+            ],
             "signal_evidence_sha256": packet_sha,
             "control_map_sha256": control_sha,
             "headroom_sha256": (

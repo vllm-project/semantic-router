@@ -207,9 +207,9 @@ def _charge(row, version):
         "currency": currency,
         "source": kind,
         "pricing_source": source,
-        "price_version": version
-        if source == "configured"
-        else accounting.get("price_version"),
+        "price_version": (
+            version if source == "configured" else accounting.get("price_version")
+        ),
     }
 
 
@@ -463,8 +463,8 @@ def summarize(attempts):
         "priced_requests": len(charges),
         "currency": next(iter(currency)) if len(currency) == 1 else None,
         "amount": amount,
-        "amount_per_resolved": amount / solved
-        if amount is not None and solved
-        else None,
+        "amount_per_resolved": (
+            amount / solved if amount is not None and solved else None
+        ),
         "router_overhead": _router_totals(calls, complete),
     }

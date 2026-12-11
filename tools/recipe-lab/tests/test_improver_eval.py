@@ -301,7 +301,10 @@ class ImproverEvalTest(unittest.TestCase):
                         "request_id": f"request-{index}",
                         "input_tokens": 100,
                         "output_tokens": 10,
-                        "response_headers": {"x-vsr-selected-model": "A", "x-vsr-replay-id": f"rp-{index}"},
+                        "response_headers": {
+                            "x-vsr-selected-model": "A",
+                            "x-vsr-replay-id": f"rp-{index}",
+                        },
                     }
                 ),
                 encoding="utf-8",

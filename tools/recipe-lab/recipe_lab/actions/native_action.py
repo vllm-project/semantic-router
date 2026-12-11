@@ -28,7 +28,10 @@ def parameter(space):
     }
     action = space.get("action")
     check(action in members, "a joint edit requires two single native edits")
-    return (action, *(json.dumps(space.get(k), sort_keys=True) for k in members[action]))
+    return (
+        action,
+        *(json.dumps(space.get(k), sort_keys=True) for k in members[action]),
+    )
 
 
 def apply(doc, raw, value, *, public_model, config_sha256):

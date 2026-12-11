@@ -461,7 +461,9 @@ def _holdout(row):
                 )
             if "acceptance" in row:
                 outcome = row["acceptance"][method]["by_baseline"][control]
-                details.append(f"The declared objective for {_label(control)} was {_label(outcome['status'])}.")
+                details.append(
+                    f"The declared objective for {_label(control)} was {_label(outcome['status'])}."
+                )
     for method, result in sorted(
         _object(row.get("guided_versus_other_methods") or {}).items()
     ):

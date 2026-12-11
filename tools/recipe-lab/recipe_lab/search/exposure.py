@@ -216,8 +216,13 @@ def _space(action, schema, base_sha, public, recipe_name, **fields):
 
 
 def _materialize(doc, action, raw, value, *, base_sha, public):
-    check(space_mapping(raw)["action"] == action, "edit action differs from its declaration")
-    changed, _ = native_action.apply(doc, raw, value, public_model=public, config_sha256=base_sha)
+    check(
+        space_mapping(raw)["action"] == action,
+        "edit action differs from its declaration",
+    )
+    changed, _ = native_action.apply(
+        doc, raw, value, public_model=public, config_sha256=base_sha
+    )
     return changed
 
 
@@ -568,22 +573,50 @@ def structural_spaces(inventory, base_sha, public):
     recipe = inventory["recipe"]
     for site in inventory.get("rule_branches") or []:
         if site["editable"]:
-            yield _space(rule_branch_action.ACTION, rule_branch_action.SCHEMA,
-                         base_sha, public, recipe, decision=site["decision"], branch=site["branch"])
-    targets = inventory.get("families", {}).get("trigger", {}).get("tool_result_window_upper", {}).get("targets", [])
+            yield _space(
+                rule_branch_action.ACTION,
+                rule_branch_action.SCHEMA,
+                base_sha,
+                public,
+                recipe,
+                decision=site["decision"],
+                branch=site["branch"],
+            )
+    targets = (
+        inventory.get("families", {})
+        .get("trigger", {})
+        .get("tool_result_window_upper", {})
+        .get("targets", [])
+    )
     for site in targets:
         upper = site.get("current_upper")
         if not site["editable"] or type(upper) is not int:
             continue
-        values = [v for v in (upper - 1, upper + 1) if site["current_lower"] <= v < 2**53]
+        values = [
+            v for v in (upper - 1, upper + 1) if site["current_lower"] <= v < 2**53
+        ]
         if values:
-            yield _space("tool_result_window_upper", "recipe-lab-window-space-v1",
-                         base_sha, public, recipe, decision=site["decision"], lower_signal=site["lower_signal"],
-                         upper_signal=site["upper_signal"], allowed_upper=values)
+            yield _space(
+                "tool_result_window_upper",
+                "recipe-lab-window-space-v1",
+                base_sha,
+                public,
+                recipe,
+                decision=site["decision"],
+                lower_signal=site["lower_signal"],
+                upper_signal=site["upper_signal"],
+                allowed_upper=values,
+            )
 
 
 def automatic_spaces(inventory, base_sha, public):
-    raws = [raw for _, action, raw, _ in _entries(inventory, inventory["recipe"], base_sha, public) if action]
+    raws = [
+        raw
+        for _, action, raw, _ in _entries(
+            inventory, inventory["recipe"], base_sha, public
+        )
+        if action
+    ]
     return list(dict.fromkeys([*raws, *structural_spaces(inventory, base_sha, public)]))
 
 
@@ -735,7 +768,9 @@ def annotate(
             continue
         child = route_target(changed, public)
         child_unknown = {}
-        read = rule_replay.edited_leaf_reader({entry["signal"]} if action == "semantic_cutoff" else ())
+        read = rule_replay.edited_leaf_reader(
+            {entry["signal"]} if action == "semantic_cutoff" else ()
+        )
         changed_rows, scored, undecidable = [], 0, 0
         for row, before in parent_routes:
             probe = row
@@ -746,7 +781,11 @@ def annotate(
                 scored += 1
             try:
                 after = rule_replay.select(
-                    child, probe, child_unknown, require_decidable=True, evaluate_leaf=read
+                    child,
+                    probe,
+                    child_unknown,
+                    require_decidable=True,
+                    evaluate_leaf=read,
                 )
             except rule_replay.UndecidableRouteError:
                 undecidable += 1
@@ -924,7 +963,9 @@ def changed_requests(
         doc, action, raw_space, value, base_sha=base_sha, public=public
     )
     child = route_target(changed_doc, public)
-    read = rule_replay.edited_leaf_reader({space["signal"]} if action == "semantic_cutoff" else ())
+    read = rule_replay.edited_leaf_reader(
+        {space["signal"]} if action == "semantic_cutoff" else ()
+    )
     changed_rows = []
     observed = 0
     before_hits = after_hits = 0
@@ -936,7 +977,9 @@ def changed_requests(
             if probe is None:
                 raise rule_replay.UndecidableRouteError("missing projection score")
             after = rule_replay.route(
-                rule_replay.select(child, probe, require_decidable=True, evaluate_leaf=read)
+                rule_replay.select(
+                    child, probe, require_decidable=True, evaluate_leaf=read
+                )
             )
         except rule_replay.UndecidableRouteError:
             if task is not None:

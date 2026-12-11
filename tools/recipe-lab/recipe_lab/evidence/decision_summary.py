@@ -306,7 +306,9 @@ def summarize(ledger, card_path):
             )
         )
         plan = decision(
-            card, signature, history,
+            card,
+            signature,
+            history,
             legacy_prefix_reason="prefix_diagnostics_version" not in state,
         )
         if "target_prefix_coverage" in plan:

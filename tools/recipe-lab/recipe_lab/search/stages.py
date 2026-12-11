@@ -71,9 +71,9 @@ def decide(ledger, folder, enrollment, events):
     ):
         return {
             **summary,
-            "status": "resume_open_trial"
-            if summary["open_slots"]
-            else "budget_exhausted",
+            "status": (
+                "resume_open_trial" if summary["open_slots"] else "budget_exhausted"
+            ),
         }
     check(events, "initialize the first search stage")
     stage = events[-1]
@@ -326,9 +326,9 @@ def _args_identity(args, previous):
         "previous": previous,
         "parent_measurement": args.parent,
         "fast": args.fast,
-        "packet_sha256": digest(args.signal_evidence.read_bytes())
-        if args.signal_evidence
-        else None,
+        "packet_sha256": (
+            digest(args.signal_evidence.read_bytes()) if args.signal_evidence else None
+        ),
         "spaces": [digest(p.read_bytes()) for p in args.edit_space],
         "release_cards": [digest(p.read_bytes()) for p in args.schedule_card],
         "promotion_card": digest(args.promote.read_bytes()) if args.promote else None,

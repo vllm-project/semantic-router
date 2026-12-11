@@ -362,7 +362,11 @@ def _infer_edit(parent_doc, child_doc, public):
     edits = [
         edit
         for edit in (
-            _window_edit(parent_recipe, child_recipe, window_targets(parent_doc, parent_recipe, public)),
+            _window_edit(
+                parent_recipe,
+                child_recipe,
+                window_targets(parent_doc, parent_recipe, public),
+            ),
             _condition_edit(parent_recipe, child_recipe),
             _systemone_edit(parent_recipe, child_recipe),
             _priority_edit(parent_recipe, child_recipe),
@@ -442,7 +446,12 @@ def bind_receipt(path, base, candidate, base_doc, candidate_doc):
         and location == (target.get("family"), target.get("class_id")),
         "candidate edit differs from the decision receipt",
     )
-    return {"mode": mode, "cases": cases, "receipt_sha256": digest(raw), **({"joint_proposal": joint} if joint else {})}
+    return {
+        "mode": mode,
+        "cases": cases,
+        "receipt_sha256": digest(raw),
+        **({"joint_proposal": joint} if joint else {}),
+    }
 
 
 def _decision(base, candidate, comparison):
@@ -580,7 +589,9 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
             continue
         report["rows"] += 1
         if row.get("baseline") in scheduled_baselines.get(row.get("candidate"), ()):
-            report["unmatched"][row["record_id"]] = "measured pair already belongs to a schedule card"
+            report["unmatched"][
+                row["record_id"]
+            ] = "measured pair already belongs to a schedule card"
             continue
         base = measurements.get(row.get("baseline"))
         candidate = measurements.get(row.get("candidate"))
@@ -640,9 +651,15 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
         # without one must not erase the last explicit decision or add a trial.
         explicit = [item for item in comparisons if item[1].get("disposition")]
         _, row, location, decision, detail = (explicit or comparisons)[-1]
-        events = [item[1]["search_event"] for item in comparisons if item[1].get("search_event")]
+        events = [
+            item[1]["search_event"]
+            for item in comparisons
+            if item[1].get("search_event")
+        ]
         if events and any(item != events[0] for item in events):
-            report["conflicts"][row["record_id"]] = "conflicting decision receipts for one measured pair"
+            report["conflicts"][
+                row["record_id"]
+            ] = "conflicting decision receipts for one measured pair"
             continue
         event = events[0] if events else {}
         for _, other, *_rest in comparisons:
@@ -653,7 +670,14 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
         family, class_id = location
         study = {
             "study": f"legacy:{row['record_id']}",
-            **({"search_study": row["search_study"], "baseline_feedback": row["baseline_feedback"]} if "baseline_feedback" in row else {}),
+            **(
+                {
+                    "search_study": row["search_study"],
+                    "baseline_feedback": row["baseline_feedback"],
+                }
+                if "baseline_feedback" in row
+                else {}
+            ),
             "card_sha256": None,
             "complete": True,
             "decision": decision,
@@ -679,7 +703,11 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
             "parent": base["record_id"],
             "execution_mode": event.get("mode"),
             "measurement_cases": event.get("cases"),
-            **({"joint_proposal": event["joint_proposal"]} if event.get("joint_proposal") else {}),
+            **(
+                {"joint_proposal": event["joint_proposal"]}
+                if event.get("joint_proposal")
+                else {}
+            ),
             "source": f"legacy-comparison:{row['record_id']}",
             "inferred": True,
             "order": order,

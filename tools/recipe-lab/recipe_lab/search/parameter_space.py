@@ -124,9 +124,11 @@ def coordinate(node):
     class_id = node["class_id"]
     return {
         "class_id": class_id,
-        "parameter_key": node["parameter_key"]
-        if "parameter_key" in node
-        else parameter_key(class_id),
+        "parameter_key": (
+            node["parameter_key"]
+            if "parameter_key" in node
+            else parameter_key(class_id)
+        ),
         "value": node.get("representative"),
         "config_sha256": node.get("config_sha256"),
         **({"proposal": node["proposal"]} if node.get("proposal") else {}),

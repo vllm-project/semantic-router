@@ -355,9 +355,11 @@ def freeze(ledger, args):
             t["target"],
             t["repeats"],
             t["episode_ceiling"],
-            t["parent_config_sha256"]
-            if "stage_transitions" not in enrollment
-            else None,
+            (
+                t["parent_config_sha256"]
+                if "stage_transitions" not in enrollment
+                else None
+            ),
             tuple(sorted(t["controls_sha256"].items())),
         )
         for method in selected.values()
@@ -365,9 +367,11 @@ def freeze(ledger, args):
     }
     check(len(stages) <= 1, "methods must use the same paired development stage")
     identity = {
-        "schema": "recipe-lab-search-freeze-v2"
-        if configured
-        else "recipe-lab-search-freeze-v1",
+        "schema": (
+            "recipe-lab-search-freeze-v2"
+            if configured
+            else "recipe-lab-search-freeze-v1"
+        ),
         "study": report["study"],
         "protocol_sha256": report["protocol_sha256"],
         "selections_sha256": digest(raw),
@@ -492,7 +496,9 @@ def development_episodes(ledger):
     return seen
 
 
-def verify_holdout_sources(folder, row, fingerprint, valid, dev_episodes, roles, direct_policy=None):
+def verify_holdout_sources(
+    folder, row, fingerprint, valid, dev_episodes, roles, direct_policy=None
+):
     expected = assignment_id(
         fingerprint, row["arm"], row["instruction_sha256"], row["repeat"]
     )
@@ -558,7 +564,11 @@ def verify_holdout_sources(folder, row, fingerprint, valid, dev_episodes, roles,
     receipt = execution_usage.receipt(
         **sources, roles=roles, config=row["policy_sha256"]
     )
-    policy_error = baselines.direct_receipt(receipt, sources.get("replay"), direct_policy) if direct_policy else None
+    policy_error = (
+        baselines.direct_receipt(receipt, sources.get("replay"), direct_policy)
+        if direct_policy
+        else None
+    )
     return {
         "task": row["task"],
         "repeat": row["repeat"],
@@ -730,7 +740,10 @@ def score(ledger, study, fingerprint, manifest_path):
                     same_policy=policies[method] == ref["policy_sha256"],
                 )
         if comparisons:
-            acceptance[method] = {"status": objectives.acceptance(comparisons), "by_baseline": comparisons}
+            acceptance[method] = {
+                "status": objectives.acceptance(comparisons),
+                "by_baseline": comparisons,
+            }
     by_task = {
         task: {
             arm: [
@@ -771,7 +784,11 @@ def score(ledger, study, fingerprint, manifest_path):
             m: {c: method_comparison(fixed, policies, c, m) for c in study["controls"]}
             for m in methods
         },
-        **({"acceptance": acceptance, "baselines": fixed_baselines} if fixed_baselines else {}),
+        **(
+            {"acceptance": acceptance, "baselines": fixed_baselines}
+            if fixed_baselines
+            else {}
+        ),
         "guided_versus_other_methods": (
             {
                 m: method_comparison(fixed, policies, m, "guided")
