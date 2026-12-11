@@ -46,7 +46,7 @@ def test_the_reference_slot_keeps_each_norms_answers(kind, dtype):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("columns", [128, 256, 1024, 2048, 4096, 5120])
+@pytest.mark.parametrize("columns", [128, 256, 1024, 1025, 1500, 2048, 4096, 5120])
 @pytest.mark.parametrize("strided", [False, True])
 def test_the_invariant_variant_answers_each_row_the_same_in_any_batch(columns, strided):
     accelerator = CUDAAccelerator()
@@ -68,5 +68,6 @@ def test_the_invariant_variant_answers_each_row_the_same_in_any_batch(columns, s
         assert batch.dtype == torch.float32
         assert torch.equal(batch[: min(rows, 16)], alone[: min(rows, 16)])
         assert torch.equal(batch[rows - 1 :], normalize(x[rows - 1 : rows], EPS))
+    assert normalize(x[:0], EPS).shape == (0, columns)
     padded = normalize(x[: 4 * 64].view(4, 64, columns), EPS)
     assert torch.equal(padded[0, :16], alone)

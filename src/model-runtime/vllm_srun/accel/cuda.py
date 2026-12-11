@@ -71,6 +71,8 @@ class CUDAAccelerator(GPUAccelerator):
         from .rocm import FUSED, FUSED_GATED_DELTA
         from .triton_rms_norm import rms_norm
 
+        # A variant is the reference of the models that name it, so it counts as
+        # exact although it does not match rms_norm_ref bit for bit.
         kernels.register(
             Kernel("rms_norm", rms_norm, "triton", exact=True, variant=INVARIANT)
         )
