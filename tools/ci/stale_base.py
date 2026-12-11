@@ -15,11 +15,13 @@ PENDING rather than a guess.
 A Go file overlaps by package (its directory); any other file overlaps by path.
 A main commit also overlaps when it changes a Router package that the PR's
 packages import, read from go list on the trusted main checkout, or the go.mod
-or go.sum of a module the PR's Go files belong to. Imports the PR adds to
-Router Go files are read from its diff and join that graph; files Go ignores
-add none. When the graph is needed but cannot be loaded, or GitHub sent no
-diff for a changed Router Go file, an overlap found anyway is still STALE and
-no overlap is PENDING, never FRESH.
+or go.sum of a module the PR's Go files belong to. The imports of each Router
+Go file the PR changes are read from its copy at the PR head, through the API,
+and join that graph; files Go ignores add none. An import of a Router package
+main no longer has, as when main deleted or moved it after the Gate's base,
+joins at that package's directory, so main's change there still overlaps.
+When the graph is needed but cannot be loaded, an overlap found anyway is
+still STALE and no overlap is PENDING, never FRESH.
 
 When the API lists fewer files than a commit or the PR changed, the comparison
 is incomplete, so that commit counts as an overlap instead of being skipped.
@@ -28,6 +30,7 @@ is incomplete, so that commit counts as an overlap instead of being skipped.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -36,7 +39,8 @@ import sys
 import tempfile
 import time
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
@@ -61,10 +65,6 @@ NO_GATE = "no passing PR Gate on the head commit"
 NO_PLAN = "the passing Gate's plan is not available"
 NO_BASE = "the Gate's base is not an ancestor of the target branch"
 NO_GRAPH = "the Go package graph could not be loaded"
-NO_DIFF = (
-    "GitHub sent no diff for a changed Router Go file, so the imports it adds "
-    "are unknown"
-)
 RETRY_AFTER_GATE = (
     "Run Stale Base again once a passing PR Gate exists for the head commit."
 )
@@ -73,12 +73,6 @@ PENDING_STEPS = {
         "Run Stale Base again; if it stays PENDING, its run log names the error "
         "from loading the Go package graph."
     ),
-    # A rerun sees the same omitted diff; a Gate on current main has no base
-    # for main to move past.
-    NO_DIFF: (
-        "Update the branch so PR Gate reruns on current main, or post Local "
-        "evidence for the PR merged onto current main."
-    ),
 }
 # A change to either file changes how every package of its module builds.
 GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
@@ -86,10 +80,14 @@ GO_MODULE_FILES = frozenset({"go.mod", "go.sum"})
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # go list may download the module's dependencies on a cold cache: a few seconds
 # warm, about 7 minutes cold on a slow link. Both workflows stop after 10
-# minutes; this leaves about 2 for the API reads and the status. collect logs
-# each load time so this bound can be set from real runs.
+# minutes; this leaves about 2 for the API reads, the PR head's Router Go files
+# among them once the graph has loaded, and the status. collect logs each load
+# and read time so this bound can be set from real runs.
 GRAPH_TIMEOUT_SECONDS = 480
 GRAPH_ERRORS = (OSError, ValueError, KeyError, subprocess.SubprocessError)
+# Reads of the PR head's Go files in flight at once: quick for a large PR and
+# far below GitHub's limits on concurrent requests.
+HEAD_READ_WORKERS = 4
 
 
 @dataclass(frozen=True)
@@ -101,23 +99,11 @@ class MainCommit:
 
 
 @dataclass(frozen=True)
-class PrImports:
-    """What the PR's diff says about the Router imports it adds."""
-
-    # changed Router Go file -> import paths its diff adds
-    added: Mapping[str, frozenset[str]]
-    # changed Router Go files GitHub listed without a diff
-    unlisted: tuple[str, ...] = ()
-
-
-NO_IMPORTS = PrImports({})
-
-
-@dataclass(frozen=True)
 class PullFiles:
     paths: list[str]  # every path the PR touches, both sides of a rename
     truncated: bool  # the API listed fewer files than the PR changed
-    imports: PrImports
+    # changed Router Go file Go builds -> its blob sha at the PR head
+    go_files: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -184,94 +170,111 @@ def _go_ignores(path: str) -> bool:
     return "testdata" in parts[:-1] or any(p.startswith(("_", ".")) for p in parts)
 
 
-# One import spec in a line's code, comments removed and split at semicolons:
-# an optional `import` keyword, an optional ( that opens a group, an optional
-# name (an identifier, `_` or `.`), the path as an interpreted or raw string,
-# then an optional ) that closes a group. gofmt keeps a group's ( or ) on a
-# spec's line, as in `_ "p" /* why */)`, and Go lets the tokens touch, as in
-# import"fmt". A string list element keeps its trailing comma under gofmt, so
-# it does not match; the last argument of a call can end in ), and matching it
-# only adds an edge. Escapes inside an interpreted string are not decoded: that
-# is legal Go, but gofmt never writes an import path that way.
-_IMPORT_SPEC = re.compile(
-    r"""^\s*(?:import\s*)?(?:\(\s*)?(?:(?:[^\W\d]\w*|\.)\s*)?"""
-    r"""(?:"([^"\\]*)"|`([^`]*)`)\s*\)?\s*$"""
+# One token of a Go file's header. Whitespace and comments, including a block
+# comment over several lines, are matched first and skipped, so a quote or an
+# import inside a comment is no token. A string, an identifier (keywords
+# included) or ( ) . ; is a token. Anything else, such as an unclosed comment
+# or string, matches nothing and ends the header.
+_GO_TOKEN = re.compile(
+    r"""
+    (?P<skip>\s+|//[^\n]*|/\*.*?\*/)
+    | (?P<string>"(?:[^"\\\n]|\\[^\n])*"|`[^`]*`)
+    | (?P<name>[^\W\d]\w*)
+    | (?P<punct>[().;])
+    """,
+    re.DOTALL | re.VERBOSE,
 )
+_GO_ESCAPE = re.compile(
+    r"\\(?:([abfnrtv\\'\"])|([0-7]{3})|x([0-9A-Fa-f]{2})"
+    r"|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))"
+)
+_GO_SIMPLE_ESCAPES = dict(zip("abfnrtv\\'\"", "\a\b\f\n\r\t\v\\'\"", strict=True))
+_SEMICOLON, _OPEN, _CLOSE = ("punct", ";"), ("punct", "("), ("punct", ")")
 
 
-def _code_of(line: str) -> str:
-    """Return one line of Go, read as code from its start, with its comments
-    replaced by spaces.
+def _header_tokens(source: str) -> Iterator[tuple[str, str]]:
+    """Yield the (kind, text) tokens of Go source until one no header has."""
+    position = 0
+    while match := _GO_TOKEN.match(source, position):
+        position = match.end()
+        if match.lastgroup != "skip":
+            yield match.lastgroup, match.group()
 
-    Go treats a comment as whitespace wherever whitespace may appear, so
-    `import /* why */ _ "p"` is an import spec. String literals are kept as
-    they are, including a // or /* inside one. An unclosed /* runs to the end
-    of the line.
+
+def _go_string(literal: str) -> str:
+    """Return the value of a Go string literal, as the compiler reads it.
+
+    A raw string drops carriage returns. In an interpreted string, \\x and
+    octal escapes are bytes and \\u and \\U escapes are characters, and the
+    bytes are read as UTF-8. An escape Go rejects stays as written.
     """
-    out: list[str] = []
-    quote = ""
-    i = 0
-    while i < len(line):
-        char, pair = line[i], line[i : i + 2]
-        if quote:
-            if char == "\\" and quote == '"':
-                out.append(line[i : i + 2])
-                i += 2
-                continue
-            out.append(char)
-            quote = "" if char == quote else quote
-            i += 1
-        elif char in '"`':
-            quote = char
-            out.append(char)
-            i += 1
-        elif pair == "//":
-            break
-        elif pair == "/*":
-            end = line.find("*/", i + 2)
-            if end < 0:
-                break
-            out.append(" ")
-            i = end + 2
+    body = literal[1:-1]
+    if literal[0] == "`":
+        return body.replace("\r", "")
+    value, position = bytearray(), 0
+    for escape in _GO_ESCAPE.finditer(body):
+        value += body[position : escape.start()].encode()
+        simple, octal, byte, rune, long_rune = escape.groups()
+        if simple:
+            value += _GO_SIMPLE_ESCAPES[simple].encode()
+        elif octal or byte:
+            value.append(min(int(octal, 8) if octal else int(byte, 16), 0xFF))
         else:
-            out.append(char)
-            i += 1
-    return "".join(out)
+            code = int(rune or long_rune, 16)
+            value += chr(min(code, 0x10FFFF)).encode(errors="replace")
+        position = escape.end()
+    value += body[position:].encode()
+    return value.decode(errors="replace")
 
 
-def _code_readings(line: str) -> tuple[str, ...]:
-    """Return each way one line of Go can read as code, comments removed.
+def _spec_path(token: tuple[str, str] | None, tokens: Iterator) -> str | None:
+    """Return the path of the import spec that starts at token, or None.
 
-    Only this line is seen, so it may begin inside a block comment opened on
-    an earlier line. A quote in that comment's text starts no string, and its
-    first */ closes it, so a line holding */ also reads as the code after
-    that */. A line wholly inside a longer comment can still look like a
-    spec; that only adds an edge.
+    A spec is an optional name (an identifier, `_` or `.`) and a string.
     """
-    end = line.find("*/")
-    if end < 0:
-        return (_code_of(line),)
-    return (_code_of(line), _code_of(line[end + 2 :]))
+    if token is not None and (token[0] == "name" or token == ("punct", ".")):
+        token = next(tokens, None)
+    return _go_string(token[1]) if token and token[0] == "string" else None
 
 
-def added_import_paths(patch: str) -> frozenset[str]:
-    """Return the import paths on the lines a unified diff adds.
+def go_imports(source: str) -> frozenset[str]:
+    """Return the import paths a Go source file declares.
 
-    Each reading of a line is split at semicolons, so a one-line group such
-    as import ("a"; "b") gives both paths. The go toolchain rejects ; in an
-    import path, so the split never cuts one. Over-matching only adds an edge
-    to the graph, so it can make a result STALE but never FRESH;
-    GoGraph.with_imports keeps only paths that name a package on main.
+    Go allows imports only in the declarations right after the package
+    clause, so the file is read from its start, comments taken as whitespace
+    wherever they are, and the first token that is neither an import
+    declaration nor a semicolon ends it. A declaration is one spec or a
+    ( ) group of them, as in import ("a"; _ "b"). Build constraints are not
+    applied: a file one platform skips still adds its imports, which can make
+    a result STALE but never FRESH. Source without a package clause, which
+    Go cannot build, declares nothing.
     """
-    found = set()
-    for line in patch.splitlines():
-        if not line.startswith("+"):
+    tokens = _header_tokens(source.removeprefix("\ufeff"))
+    if next(tokens, None) != ("name", "package") or next(tokens, ("",))[0] != "name":
+        return frozenset()
+    found: set[str] = set()
+    token = next(tokens, None)
+    while token in (_SEMICOLON, ("name", "import")):
+        if token == _SEMICOLON:
+            token = next(tokens, None)
             continue
-        for code in _code_readings(line[1:].rstrip("\r")):
-            for spec in code.split(";"):
-                match = _IMPORT_SPEC.match(spec)
-                if match:
-                    found.add(match[1] if match[1] is not None else match[2])
+        token = next(tokens, None)
+        if token != _OPEN:
+            path = _spec_path(token, tokens)
+            if path is None:
+                break
+            found.add(path)
+            token = next(tokens, None)
+            continue
+        token = next(tokens, None)
+        while token not in (None, _CLOSE):
+            if token != _SEMICOLON:
+                path = _spec_path(token, tokens)
+                if path is None:
+                    return frozenset(found)
+                found.add(path)
+            token = next(tokens, None)
+        token = next(tokens, None)
     return frozenset(found)
 
 
@@ -287,6 +290,8 @@ class GoGraph:
     with a trailing slash. Imports from outside the module are left out.
     """
 
+    # go list's packages on main, plus, after with_imports, each Router
+    # directory the PR's files import that main has no package in
     packages: frozenset[str]
     # package -> packages whose non-test code imports it
     importers: Mapping[str, frozenset[str]]
@@ -296,19 +301,33 @@ class GoGraph:
     embedded: frozenset[str]
     # import path -> package, for every package in the module
     import_units: Mapping[str, str]
+    # the module's import path, and the unit of its root directory
+    module_path: str
+    module_unit: str
 
     @classmethod
     def from_records(cls, root: Path, records: Iterable[dict]) -> GoGraph:
         """Build the graph from go list -json records.
 
-        Raises KeyError for a record without ImportPath or Dir, and ValueError
-        for a package directory outside root.
+        Raises KeyError for a record without ImportPath, Dir or Module, and
+        ValueError for a directory outside root or records that do not all
+        name the same module.
         """
         records = list(records)
         units = {
             record["ImportPath"]: Path(record["Dir"]).relative_to(root).as_posix() + "/"
             for record in records
         }
+        modules = {
+            (
+                record["Module"]["Path"],
+                Path(record["Module"]["Dir"]).relative_to(root).as_posix() + "/",
+            )
+            for record in records
+        }
+        if len(modules) != 1:
+            raise ValueError(f"go list records name {len(modules)} modules, not 1")
+        ((module_path, module_unit),) = modules
         importers: dict[str, set[str]] = {}
         test_importers: dict[str, set[str]] = {}
         embedded: set[str] = set()
@@ -331,32 +350,57 @@ class GoGraph:
             test_importers=_frozen(test_importers),
             embedded=frozenset(embedded),
             import_units=units,
+            module_path=module_path,
+            module_unit=module_unit,
         )
 
-    def with_imports(self, added: Mapping[str, Iterable[str]]) -> GoGraph:
-        """Return this graph plus the import edges a PR's diff adds.
+    def unit_of_import(self, import_path: str) -> str | None:
+        """Return the unit an import path names, or None outside the module.
 
-        added maps a changed Go file to the import paths its diff adds. The
-        file's package is its directory, even one main does not have yet, so
-        a package the PR creates is covered. Import paths main has no package
-        for are dropped: they are external, or new in the PR, and main changed
-        neither. A *_test.go file adds a test edge, any other file an import
-        edge, as in from_records. Files Go ignores add nothing. This graph is
-        left unchanged.
+        A path in the module that main has no package for names the directory
+        the package would be in.
         """
+        if import_path in self.import_units:
+            return self.import_units[import_path]
+        if import_path == self.module_path:
+            return self.module_unit
+        prefix = f"{self.module_path}/"
+        if import_path.startswith(prefix):
+            return f"{self.module_unit}{import_path.removeprefix(prefix)}/"
+        return None
+
+    def with_imports(self, imports: Mapping[str, Iterable[str]]) -> GoGraph:
+        """Return this graph plus the import edges of a PR's changed Go files.
+
+        imports maps a changed Go file to the import paths its copy at the PR
+        head declares. The file's package is its directory, even one main
+        does not have yet, so a package the PR creates is covered. A path in
+        the module that main has no package for is new in the PR, or main
+        deleted or moved its package after the Gate's base. It names the
+        directory the package would be in, which joins packages, so a main
+        commit that changed Go files there, as by deleting them, reaches the
+        importer. Paths outside the module are dropped. A *_test.go file adds
+        a test edge, any other file an import edge, as in from_records. Files
+        Go ignores add nothing. This graph is left unchanged.
+        """
+        packages = set(self.packages)
         importers = {k: set(v) for k, v in self.importers.items()}
         test_importers = {k: set(v) for k, v in self.test_importers.items()}
-        for path in sorted(added):
+        for path in sorted(imports):
             if not path.endswith(".go") or _go_ignores(path):
                 continue
             importer = _directory_unit(path)
             edges = test_importers if path.endswith("_test.go") else importers
-            for import_path in added[path]:
-                target = self.import_units.get(import_path)
+            for import_path in imports[path]:
+                target = self.unit_of_import(import_path)
                 if target is not None and target != importer:
+                    packages.add(target)
                     edges.setdefault(target, set()).add(importer)
         return replace(
-            self, importers=_frozen(importers), test_importers=_frozen(test_importers)
+            self,
+            packages=frozenset(packages),
+            importers=_frozen(importers),
+            test_importers=_frozen(test_importers),
         )
 
     def package_of(self, path: str) -> str | None:
@@ -483,24 +527,23 @@ def evaluate(
     *,
     graph: GoGraph | None = None,
     graph_unavailable: bool = False,
-    pr_imports: PrImports | None = None,
+    pr_imports: Mapping[str, Iterable[str]] | None = None,
 ) -> Verdict:
     """Compare the PR's units with every main commit made after the Gate's base.
 
     A main commit overlaps the PR when it changes a unit the PR changes, a Go
     package the PR's packages import (given graph), or the go.mod or go.sum
-    of a module the PR's Go files belong to. The imports the PR's own diff
-    adds (pr_imports) join main's graph first.
+    of a module the PR's Go files belong to. The imports of the PR's changed
+    Go files at its head (pr_imports, file -> import paths) join main's graph
+    first.
 
-    Without an overlap the result is not FRESH when it cannot be ruled out:
-    graph_unavailable says the graph was needed but could not be loaded, and
-    a changed Router Go file without a diff may import any package a main
-    commit changed in a way that reaches importers. Both give PENDING.
+    Without an overlap the result is not FRESH when graph_unavailable says
+    the graph was needed but could not be loaded; that gives PENDING.
     """
     if not base_sha:
         return Verdict(PENDING, reason=NO_GATE)
-    if graph is not None and pr_imports is not None:
-        graph = graph.with_imports(pr_imports.added)
+    if graph is not None and pr_imports:
+        graph = graph.with_imports(pr_imports)
     pr_units = set().union(*(_units(path, graph) for path in pr_files))
     compared = [c for c in main_commits if not _is_own_commit(c, pr_number)]
     overlaps = []
@@ -515,15 +558,6 @@ def evaluate(
         return Verdict(STALE, tuple(overlaps), base_sha)
     if graph_unavailable:
         return Verdict(PENDING, base_sha=base_sha, reason=NO_GRAPH)
-    # spreads() is true only for Router files that reach importers, the only
-    # changes an import hidden in a Router Go file can pick up.
-    if (
-        graph is not None
-        and pr_imports is not None
-        and pr_imports.unlisted
-        and any(graph.spreads(path) for commit in compared for path in commit.files)
-    ):
-        return Verdict(PENDING, base_sha=base_sha, reason=NO_DIFF)
     return Verdict(FRESH, base_sha=base_sha)
 
 
@@ -676,35 +710,27 @@ def fetch_commit(repo: str, item: dict) -> MainCommit:
     )
 
 
-def pr_imports_of(listed: list[dict]) -> PrImports:
-    """Read the imports each changed Router Go file's diff adds.
+def router_go_files(listed: list[dict]) -> dict[str, str]:
+    """Map each changed Router Go file to its blob sha at the PR head.
 
     Only Go files under the Router module that Go builds count, and a removed
-    file adds nothing. GitHub omits the patch of a large diff: such a file is
-    unlisted unless it adds no line at all, like a pure rename, whose old
-    path's package already counts as a PR unit. A missing addition count is
-    taken as a change.
+    file has no copy at the head. The diff is not read: GitHub omits the
+    patch of a large one, and a change can make an import take effect without
+    touching its line, as by removing the comment around it. A missing sha is
+    kept as "" for read_blob to reject, so only a read that is needed fails.
     """
-    added: dict[str, frozenset[str]] = {}
-    unlisted: list[str] = []
-    for item in listed:
-        path = item["filename"]
-        if (
-            not path.startswith(f"{MODULE_PATH}/")
-            or not path.endswith(".go")
-            or _go_ignores(path)
-            or item.get("status") == "removed"
-        ):
-            continue
-        if item.get("patch") is not None:
-            added[path] = added_import_paths(item["patch"])
-        elif (item.get("additions") is None) or item["additions"] > 0:
-            unlisted.append(path)
-    return PrImports(added, tuple(sorted(unlisted)))
+    return {
+        item["filename"]: item.get("sha") or ""
+        for item in listed
+        if item["filename"].startswith(f"{MODULE_PATH}/")
+        and item["filename"].endswith(".go")
+        and not _go_ignores(item["filename"])
+        and item.get("status") != "removed"
+    }
 
 
 def fetch_pr_files(repo: str, pr_number: int, changed: int) -> PullFiles:
-    """Return the PR's files, whether the list is incomplete, and their imports.
+    """Return the PR's files, whether the list is incomplete, and its Go files.
 
     changed is the file count the pull request itself reports; fewer listed
     files than that, or a list at the API cap, means some files are missing.
@@ -713,8 +739,33 @@ def fetch_pr_files(repo: str, pr_number: int, changed: int) -> PullFiles:
     return PullFiles(
         paths_of(listed),
         len(listed) < changed or len(listed) >= API_FILE_CAP,
-        pr_imports_of(listed),
+        router_go_files(listed),
     )
+
+
+def read_blob(repo: str, sha: str) -> str:
+    """Return the text of a blob. Go source is UTF-8.
+
+    The blobs API serves files up to 100 MB, and a PR head's blobs from a
+    fork too. Raises ValueError for a sha that is not a full blob sha.
+    """
+    if not SHA.fullmatch(sha):
+        raise ValueError(f"not a blob sha: {sha!r}")
+    blob = gh_json(f"repos/{repo}/git/blobs/{sha}")
+    return base64.b64decode(blob["content"]).decode(errors="replace")
+
+
+def read_head_imports(
+    repo: str, go_files: Mapping[str, str]
+) -> dict[str, frozenset[str]]:
+    """Read the imports of each changed Router Go file from its copy at the
+    PR head. go_files maps the file to its blob sha (see router_go_files)."""
+    paths = sorted(go_files)
+    with ThreadPoolExecutor(max_workers=HEAD_READ_WORKERS) as pool:
+        sources = list(pool.map(lambda path: read_blob(repo, go_files[path]), paths))
+    return {
+        path: go_imports(source) for path, source in zip(paths, sources, strict=True)
+    }
 
 
 def needs_graph(
@@ -772,13 +823,7 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
     pull_files = fetch_pr_files(repo, pr_number, pull["changed_files"])
     pr_files, pr_truncated = pull_files.paths, pull_files.truncated
     commits = [fetch_commit(repo, item) for item in listed]
-    if pull_files.imports.unlisted:
-        print(
-            f"GitHub sent no diff for {len(pull_files.imports.unlisted)} changed "
-            "Router Go file(s): " + ", ".join(pull_files.imports.unlisted),
-            file=sys.stderr,
-        )
-    graph, unavailable = None, False
+    graph, unavailable, pr_imports = None, False, None
     if needs_graph(pr_number, pr_files, commits, pr_truncated):
         started = time.monotonic()
         try:
@@ -798,6 +843,14 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
                 f"of {GRAPH_TIMEOUT_SECONDS}s",
                 file=sys.stderr,
             )
+            # Only a loaded graph can use the imports, so they are read now.
+            started = time.monotonic()
+            pr_imports = read_head_imports(repo, pull_files.go_files)
+            print(
+                f"Read {len(pr_imports)} changed Router Go file(s) at the PR head "
+                f"in {time.monotonic() - started:.1f}s",
+                file=sys.stderr,
+            )
     return head, evaluate(
         pr_number,
         pr_files,
@@ -806,7 +859,7 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
         pr_truncated,
         graph=graph,
         graph_unavailable=unavailable,
-        pr_imports=pull_files.imports,
+        pr_imports=pr_imports,
     )
 
 

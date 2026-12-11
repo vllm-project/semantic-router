@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
@@ -68,6 +69,7 @@ def record(name: str, **fields) -> dict:
     return {
         "ImportPath": f"{MODULE}/{name}",
         "Dir": str(REPO / "src/semantic-router" / name),
+        "Module": {"Path": MODULE, "Dir": str(REPO / "src/semantic-router")},
         **fields,
     }
 
@@ -138,6 +140,20 @@ class GoGraphRecordTests(unittest.TestCase):
             stale_base.GoGraph.from_records(
                 REPO, [{"ImportPath": "x", "Dir": str(Path("/elsewhere/pkg"))}]
             )
+
+    def test_the_module_comes_from_the_records(self) -> None:
+        built = graph(record("pkg/a"), record("cmd"))
+        self.assertEqual(
+            (built.module_path, built.module_unit), (MODULE, "src/semantic-router/")
+        )
+
+    def test_records_that_do_not_name_one_module_raise(self) -> None:
+        bare = {k: v for k, v in record("pkg/a").items() if k != "Module"}
+        with self.assertRaises(KeyError):
+            graph(bare)
+        other = record("pkg/b", Module={"Path": "other/mod", "Dir": str(REPO)})
+        with self.assertRaises(ValueError):
+            graph(record("pkg/a"), other)
 
 
 class GoGraphOwnershipTests(unittest.TestCase):
@@ -352,7 +368,6 @@ class GoIgnoresTests(unittest.TestCase):
         )
 
     def test_nothing_outside_the_router_module_spreads(self) -> None:
-        # NO_DIFF relies on this: only a Router change can reach a hidden import.
         for path in (
             "dashboard/backend/handlers/a.go",
             "deploy/operator/api/v1/types.go",
@@ -368,23 +383,56 @@ def diff(*lines: str) -> str:
     return "\n".join(["@@ -1,4 +1,9 @@ package x", *lines])
 
 
-class AddedImportPathsTests(unittest.TestCase):
-    """Import paths are read only from the lines a diff adds."""
+def go_file(*header: str) -> str:
+    """Go source for package api whose header, after the package clause, is
+    these lines, followed by a body."""
+    return "\n".join(["package api", "", *header, "", "func f() {}", ""])
+
+
+BLOB = "b" * 40
+
+
+def listed_file(path: str, patch: str | None = None, **fields) -> dict:
+    """One entry of GitHub's file list for a pull request: a modified file
+    whose blob at the head is BLOB, without a patch unless one is given."""
+    item = {"filename": path, "status": "modified", "sha": BLOB, **fields}
+    if patch is not None:
+        item["patch"] = patch
+    return item
+
+
+def blob(source: str) -> dict:
+    """A blob as the API returns it, base64 split over lines."""
+    return {
+        "content": base64.encodebytes(source.encode()).decode(),
+        "encoding": "base64",
+    }
+
+
+class GoImportsTests(unittest.TestCase):
+    """Imports are read from a whole Go file, as the compiler reads them."""
+
+    CONFIG = "example/router/pkg/config"
+
+    def imports(self, *header: str) -> frozenset[str]:
+        return stale_base.go_imports(go_file(*header))
 
     def test_every_import_spec_form_is_read(self) -> None:
-        patch = diff(
-            '+import "example/router/pkg/single"',
-            '+import x "example/router/pkg/single_alias";',
-            '+\t"example/router/pkg/block"',
-            '+\tcfg "example/router/pkg/alias"',
-            '+\t_ "example/router/pkg/blank"',
-            '+\t. "example/router/pkg/dot"',
-            "+\t`example/router/pkg/raw`",
-            '+\t"example/router/pkg/commented" // why',
-            '+\tΔ "example/router/pkg/unicode"',
+        found = self.imports(
+            'import "example/router/pkg/single"',
+            'import x "example/router/pkg/single_alias";',
+            "import (",
+            '\t"example/router/pkg/block"',
+            '\tcfg "example/router/pkg/alias"',
+            '\t_ "example/router/pkg/blank"',
+            '\t. "example/router/pkg/dot"',
+            "\t`example/router/pkg/raw`",
+            '\t"example/router/pkg/commented" // why',
+            '\tΔ "example/router/pkg/unicode"',
+            ")",
         )
         self.assertEqual(
-            stale_base.added_import_paths(patch),
+            found,
             {
                 f"example/router/pkg/{name}"
                 for name in (
@@ -401,112 +449,146 @@ class AddedImportPathsTests(unittest.TestCase):
             },
         )
 
-    def test_lines_that_are_not_added_import_specs_are_skipped(self) -> None:
-        patch = diff(
-            " import (",
-            '-\t"example/router/pkg/removed"',
-            '\t"example/router/pkg/context"',
-            "+import (",
-            '+\t"example/router/pkg/element",',
-            '+\tname := "example/router/pkg/assigned"',
-            '+\tfmt.Println("example/router/pkg/argument")',
-            "\\ No newline at end of file",
-        )
-        self.assertEqual(stale_base.added_import_paths(patch), frozenset())
-
-    def test_crlf_and_a_whole_new_file(self) -> None:
-        new_file = "\n".join(
+    def test_only_the_declarations_after_the_package_clause_count(self) -> None:
+        source = "\n".join(
             [
-                "@@ -0,0 +1,7 @@",
-                "+package api\r",
-                "+\r",
-                "+import (\r",
-                '+\t"fmt"\r',
-                '+\t"example/router/pkg/config"\r',
-                "+)\r",
+                "package api",
+                'import "fmt"',
+                "var names = []string{",
+                '\t"example/router/pkg/element",',
+                "}",
+                "func f() {",
+                '\tname := "example/router/pkg/assigned"',
+                '\tfmt.Println("example/router/pkg/argument", name)',
+                "}",
             ]
         )
-        self.assertEqual(
-            stale_base.added_import_paths(new_file),
-            {"fmt", "example/router/pkg/config"},
+        self.assertEqual(stale_base.go_imports(source), {"fmt"})
+
+    def test_crlf_a_byte_order_mark_and_a_build_constraint(self) -> None:
+        source = (
+            "\ufeff//go:build ignore\r\n\r\npackage api\r\n\r\n"
+            'import (\r\n\t"fmt"\r\n\t"example/router/pkg/config"\r\n)\r\n'
         )
+        # A constraint excludes the file on some platforms, not on all.
+        self.assertEqual(stale_base.go_imports(source), {"fmt", self.CONFIG})
 
     def test_comments_anywhere_whitespace_may_appear(self) -> None:
         # Go treats a comment as whitespace, and gofmt keeps these as written.
-        for line in (
-            '+import /* comment */ _ "example/router/pkg/config"',
-            '+/* lead */ import "example/router/pkg/config"',
-            '+import /* a */ cfg /* b */ "example/router/pkg/config" /* c */',
-            '+\t_ /* why */ "example/router/pkg/config"',
-            '+\t/* x */ "example/router/pkg/config"',
-            '+\tcfg /* a */ /* b */ "example/router/pkg/config" /* c */ // d',
-            '+\t"example/router/pkg/config" /* opens a longer comment',
-            '+\t*/ "example/router/pkg/config"',  # closes one opened above
-            '+import"example/router/pkg/config"',  # tokens may touch
+        for header in (
+            ['import /* comment */ _ "example/router/pkg/config"'],
+            ['/* lead */ import "example/router/pkg/config"'],
+            ['import /* a */ cfg /* b */ "example/router/pkg/config" /* c */'],
+            ["import (", '\t_ /* why */ "example/router/pkg/config"', ")"],
+            ["import (", '\t/* x */ "example/router/pkg/config"', ")"],
+            [
+                "import (",
+                '\tcfg /* a */ /* b */ "example/router/pkg/config" /* c */ // d',
+                ")",
+            ],
+            [
+                "import (",
+                '\t"example/router/pkg/config" /* opens a longer comment',
+                "\t*/",
+                ")",
+            ],
+            ['import"example/router/pkg/config"'],  # tokens may touch
         ):
-            with self.subTest(line=line):
-                self.assertEqual(
-                    stale_base.added_import_paths(diff(line)),
-                    {"example/router/pkg/config"},
-                )
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), {self.CONFIG})
 
-    def test_a_quote_in_a_comment_this_line_closes(self) -> None:
-        # The line may close a block comment opened above it. A quote or
-        # backtick in that comment's text starts no string.
-        for line in (
-            '+\t   settings" */ "example/router/pkg/config"',
-            '+\t   see `go doc */ _ "example/router/pkg/config"',
-            '+\t   "a" and "b */ import "example/router/pkg/config"',
+    def test_a_quote_in_a_comment_over_several_lines(self) -> None:
+        # A quote or backtick in a comment's text starts no string.
+        for header in (
+            [
+                "import (",
+                '\t/* the old path was "example/router/pkg/',
+                '\t   settings" */ "example/router/pkg/config"',
+                ")",
+            ],
+            [
+                "import (",
+                "\t/* see `go doc",
+                '\t   */ _ "example/router/pkg/config"',
+                ")",
+            ],
+            ['/* "a" and', '   "b */ import "example/router/pkg/config"'],
         ):
-            with self.subTest(line=line):
-                self.assertEqual(
-                    stale_base.added_import_paths(diff(line)),
-                    {"example/router/pkg/config"},
-                )
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), {self.CONFIG})
 
-    def test_a_group_paren_on_the_spec_line(self) -> None:
+    def test_a_group_paren_on_a_spec_line(self) -> None:
         # gofmt and gofumpt keep a group's ( or ) on a spec's line.
-        for line in (
-            '+\t_ "example/router/pkg/config" /* why */)',
-            '+\t"example/router/pkg/config")',
-            '+import ("example/router/pkg/config")',
-            '+import ( cfg "example/router/pkg/config"',
-            '+import (\t"example/router/pkg/config" ) ;',
+        for header in (
+            ["import (", '\t_ "example/router/pkg/config" /* why */)'],
+            ["import (", '\t"example/router/pkg/config")'],
+            ['import ("example/router/pkg/config")'],
+            ['import ( cfg "example/router/pkg/config"', ")"],
+            ['import (\t"example/router/pkg/config" ) ;'],
         ):
-            with self.subTest(line=line):
-                self.assertEqual(
-                    stale_base.added_import_paths(diff(line)),
-                    {"example/router/pkg/config"},
-                )
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), {self.CONFIG})
 
     def test_specs_a_semicolon_separates(self) -> None:
-        for line in (
-            '+import ("fmt"; "example/router/pkg/config")',
-            '+import "fmt"; import "example/router/pkg/config"',
-            '+\t"fmt"; _ "example/router/pkg/config" /* ; */;',
+        for header in (
+            ['import ("fmt"; "example/router/pkg/config")'],
+            ['import "fmt"; import "example/router/pkg/config"'],
+            ["import (", '\t"fmt"; _ "example/router/pkg/config" /* ; */;', ")"],
         ):
-            with self.subTest(line=line):
-                self.assertEqual(
-                    stale_base.added_import_paths(diff(line)),
-                    {"fmt", "example/router/pkg/config"},
-                )
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), {"fmt", self.CONFIG})
 
     def test_comments_neither_create_nor_hide_an_import(self) -> None:
-        for line, expected in (
-            ('+// import "example/router/pkg/config"', set()),
-            ('+/* "example/router/pkg/config" */', set()),
-            ('+\tx := "example/router/pkg/config" // import', set()),
-            ('+\t"example/router/pkg/config", // list element', set()),
+        for header, expected in (
+            (['// import "example/router/pkg/config"'], set()),
+            (['/* import "example/router/pkg/config" */'], set()),
+            (
+                [
+                    "import (",
+                    '\t"fmt"',
+                    "\t/*",
+                    '\t"example/router/pkg/config"',
+                    "\t*/",
+                    ")",
+                ],
+                {"fmt"},
+            ),
             # Comment markers inside a string are part of the string.
-            ('+\t"example/router/pkg/a/*b*/c"', {"example/router/pkg/a/*b*/c"}),
-            ("+\t`example/router/pkg//raw`", {"example/router/pkg//raw"}),
+            (['import "example/router/pkg/a/*b*/c"'], {"example/router/pkg/a/*b*/c"}),
+            (["import `example/router/pkg//raw`"], {"example/router/pkg//raw"}),
         ):
-            with self.subTest(line=line):
-                self.assertEqual(stale_base.added_import_paths(diff(line)), expected)
+            with self.subTest(header=header):
+                self.assertEqual(self.imports(*header), expected)
+
+    def test_escapes_are_read_as_go_reads_them(self) -> None:
+        for literal in (
+            r'"example/router/pkg/con\x66ig"',
+            r'"example/router/pkg/con\146ig"',
+            r'"example/router/pkg/\u0063onfig"',
+            r'"example/router/pkg/\U00000063onfig"',
+            "`example/router/pkg/config\r`",  # a raw string drops \r
+        ):
+            with self.subTest(literal=literal):
+                self.assertEqual(self.imports(f"import {literal}"), {self.CONFIG})
+        # \x escapes are bytes, read together as UTF-8.
+        self.assertEqual(
+            self.imports(r'import "example/router/pkg/caf\xc3\xa9"'),
+            {"example/router/pkg/café"},
+        )
+
+    def test_source_without_a_package_clause_declares_nothing(self) -> None:
+        for source in (
+            'import "fmt"\n',
+            "",
+            "package\n",
+            '/* never closed\npackage api\nimport "fmt"\n',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(stale_base.go_imports(source), frozenset())
 
 
 class WithImportsTests(unittest.TestCase):
-    """Edges a PR's diff adds join main's graph without changing it."""
+    """Edges of a PR's files at its head join main's graph without changing it."""
 
     CONFIG = f"{MODULE}/pkg/config"
 
@@ -528,18 +610,34 @@ class WithImportsTests(unittest.TestCase):
         added = ROUTER.with_imports({router("pkg/brandnew/a.go"): [self.CONFIG]})
         self.assertIn(unit("pkg/brandnew"), added.dependents([unit("pkg/config")]))
 
-    def test_paths_main_has_no_package_for_are_dropped(self) -> None:
+    def test_paths_outside_the_module_are_dropped(self) -> None:
         added = ROUTER.with_imports(
             {
                 router("pkg/api/a.go"): [
                     "fmt",
                     "github.com/other/lib",
-                    f"{MODULE}/pkg/brandnew",
+                    "example/routerx/pkg/a",  # shares the module path's prefix
                 ]
             }
         )
+        self.assertEqual(added.packages, ROUTER.packages)
         self.assertEqual(added.importers, ROUTER.importers)
         self.assertEqual(added.test_importers, ROUTER.test_importers)
+
+    def test_a_module_path_main_has_no_package_for_joins_at_its_directory(
+        self,
+    ) -> None:
+        # main deleted or moved pkg/old after the Gate's base, or the PR
+        # creates it: either way go list on main has no package there.
+        added = ROUTER.with_imports({router("pkg/api/a.go"): [f"{MODULE}/pkg/old"]})
+        self.assertIn(unit("pkg/old"), added.packages)
+        self.assertEqual(added.importers[unit("pkg/old")], {unit("pkg/api")})
+        # Deleting the package's files changes what pkg/api builds against.
+        self.assertTrue(added.spreads(router("pkg/old/a.go")))
+        self.assertFalse(added.spreads(router("pkg/old/a_test.go")))
+        self.assertEqual(added.package_of(router("pkg/old/a.go")), unit("pkg/old"))
+        self.assertIn(unit("pkg/api"), added.dependents([unit("pkg/old")]))
+        self.assertNotIn(unit("pkg/old"), ROUTER.packages)
 
     def test_self_imports_and_files_go_ignores_add_nothing(self) -> None:
         added = ROUTER.with_imports(
@@ -570,10 +668,17 @@ class WithImportsTests(unittest.TestCase):
         self.assertEqual(ROUTER.import_units[self.CONFIG], unit("pkg/config"))
         self.assertEqual(len(ROUTER.import_units), len(ROUTER.packages))
 
+    def test_import_paths_map_to_units(self) -> None:
+        self.assertEqual(ROUTER.unit_of_import(self.CONFIG), unit("pkg/config"))
+        self.assertEqual(ROUTER.unit_of_import(f"{MODULE}/pkg/old"), unit("pkg/old"))
+        self.assertEqual(ROUTER.unit_of_import(MODULE), "src/semantic-router/")
+        for external in ("fmt", "example/routerx/pkg/a"):
+            self.assertIsNone(ROUTER.unit_of_import(external), external)
 
-def added(path: str, package: str) -> stale_base.PrImports:
-    """PrImports for one Router file whose diff adds an import of package."""
-    return stale_base.PrImports({router(path): frozenset({f"{MODULE}/{package}"})})
+
+def added(path: str, package: str) -> dict[str, frozenset[str]]:
+    """Imports for one Router file whose copy at the PR head imports package."""
+    return {router(path): frozenset({f"{MODULE}/{package}"})}
 
 
 class PrAddedImportTests(unittest.TestCase):
@@ -633,79 +738,44 @@ class PrAddedImportTests(unittest.TestCase):
         self.assertEqual(verdict.state, STALE)
 
     def test_an_external_import_changes_nothing(self) -> None:
-        imports = stale_base.PrImports({router("pkg/api/a.go"): frozenset({"fmt"})})
+        imports = {router("pkg/api/a.go"): frozenset({"fmt"})}
         verdict = self.verdict(
             [router("pkg/api/a.go")], router("pkg/config/a.go"), pr_imports=imports
         )
         self.assertEqual(verdict.state, FRESH)
 
-
-class MissingDiffTests(unittest.TestCase):
-    """A changed Router Go file without a diff may import anything main changed."""
-
-    PR_FILE = router("pkg/api/a.go")
-    UNLISTED = stale_base.PrImports({}, (router("pkg/api/a.go"),))
-
-    def verdict(self, *commits, pr_imports=UNLISTED, truncated=False, **kwargs):
-        options = {"graph": ROUTER, **kwargs}
-        return stale_base.evaluate(
-            PR,
-            [self.PR_FILE],
-            BASE,
-            list(commits),
-            truncated,
-            pr_imports=pr_imports,
-            **options,
-        )
-
-    def test_a_router_change_that_reaches_importers_is_pending(self) -> None:
-        verdict = self.verdict(commit("1", "config", router("pkg/config/a.go")))
-        self.assertEqual(
-            (verdict.state, verdict.reason, verdict.base_sha),
-            (PENDING, stale_base.NO_DIFF, BASE),
-        )
-
-    def test_changes_no_import_can_pick_up_stay_fresh(self) -> None:
-        for main_file in (
-            "website/docs/a.md",
-            router("pkg/config/loader_test.go"),
-            router("pkg/config/testdata/x.yaml"),
-            "dashboard/backend/handlers/a.go",
-            "deploy/operator/api/v1/types.go",
-        ):
-            with self.subTest(main_file=main_file):
-                self.assertEqual(self.verdict(commit("1", "c", main_file)).state, FRESH)
-
-    def test_an_overlap_found_anyway_is_stale(self) -> None:
-        verdict = self.verdict(commit("1", "same package", router("pkg/api/b.go")))
-        self.assertEqual(verdict.state, STALE)
-
-    def test_a_graph_that_could_not_load_is_reported_first(self) -> None:
+    def test_main_deleting_a_package_the_pr_imports_is_stale(self) -> None:
+        # Review on #8422: main deleted pkg/old after the Gate's base, so go
+        # list on main has no package there and the import was dropped.
         verdict = self.verdict(
-            commit("1", "config", router("pkg/config/a.go")),
-            graph=None,
-            graph_unavailable=True,
+            [router("pkg/api/a.go")],
+            router("pkg/old/a.go"),
+            router("pkg/old/a_test.go"),
+            pr_imports=added("pkg/api/a.go", "pkg/old"),
         )
-        self.assertEqual(verdict.reason, stale_base.NO_GRAPH)
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/api')} (depends on {unit('pkg/old')})",),
+        )
 
-    def test_the_prs_own_squash_commit_is_not_compared(self) -> None:
-        own = commit("1", f"this PR (#{PR})", router("pkg/config/a.go"))
-        self.assertEqual(self.verdict(own).state, FRESH)
-
-    def test_without_a_graph_nothing_was_needed(self) -> None:
-        # collect loads no graph when main changed nothing in the Router.
-        verdict = self.verdict(commit("1", "docs", "website/a.md"), graph=None)
+    def test_main_deleting_a_package_the_pr_does_not_import_is_fresh(self) -> None:
+        verdict = self.verdict(
+            [router("pkg/api/a.go")],
+            router("pkg/old/a.go"),
+            pr_imports=added("pkg/api/a.go", "pkg/unrelated"),
+        )
         self.assertEqual(verdict.state, FRESH)
 
-    def test_a_cut_off_file_list_is_stale_whenever_main_moved(self) -> None:
-        # Imports in files the API did not list are unknown too; every compared
-        # commit already counts as an overlap.
+    def test_a_package_the_pr_creates_and_imports_is_fresh_while_main_leaves_it(
+        self,
+    ) -> None:
         verdict = self.verdict(
-            commit("1", "config", router("pkg/config/a.go")), truncated=True
+            [router("pkg/api/a.go"), router("pkg/brandnew/b.go")],
+            router("pkg/config/a.go"),
+            pr_imports=added("pkg/api/a.go", "pkg/brandnew"),
         )
-        self.assertEqual(verdict.state, STALE)
-        self.assertEqual(verdict.overlaps[0].units, (stale_base.TOO_MANY_FILES,))
-        self.assertEqual(self.verdict(truncated=True).state, FRESH)
+        self.assertEqual(verdict.state, FRESH)
 
 
 class EvaluateWithGraphTests(unittest.TestCase):
@@ -1060,28 +1130,34 @@ class CollectTests(unittest.TestCase):
         pr_files=(["a/b.go"], False),
         compare_error=False,
         load_graph=None,
-        pr_imports=stale_base.NO_IMPORTS,
         pr_listing=None,
+        blobs=None,
     ):
         """Run collect against mocked GitHub reads.
 
-        pr_files is (paths, truncated) and pr_imports what the PR's diff adds.
-        pr_listing, when given, is GitHub's raw file list for the PR instead:
-        the real fetch_pr_files then reads its patches. load_graph replaces
-        load_router_graph; by default it fails the test, so every case that
-        does not pass one also proves the graph stayed unloaded.
+        pr_files is (paths, truncated) for a PR with no Router Go file to read.
+        pr_listing, when given, is GitHub's raw file list for the PR instead,
+        read by the real fetch_pr_files, and blobs maps a blob sha to the
+        source of that file at the PR head. load_graph replaces
+        load_router_graph. By default both a graph load and any blob read
+        fail the test, so every case that passes neither also proves nothing
+        was loaded or read.
         """
         if pr_listing is None:
-            pull_files = stale_base.PullFiles(
-                list(pr_files[0]), pr_files[1], pr_imports
-            )
+            pull_files = stale_base.PullFiles(list(pr_files[0]), pr_files[1], {})
             pr_read = mock.patch.object(
                 stale_base, "fetch_pr_files", return_value=pull_files
             )
         else:
             pr_read = mock.patch.object(stale_base, "gh_pages", return_value=pr_listing)
+        sources = blobs or {}
 
         def gh_json(endpoint, *args):
+            if "/git/blobs/" in endpoint:
+                sha = endpoint.rsplit("/", 1)[1]
+                if sha not in sources:
+                    raise AssertionError(f"blob {sha} read")
+                return blob(sources[sha])
             return PULL_REQUEST if "/pulls/" in endpoint else {"check_runs": checks}
 
         read_plan = mock.Mock(return_value=plan)
@@ -1112,13 +1188,7 @@ class CollectTests(unittest.TestCase):
             head, verdict = stale_base.collect("o/r", PR)
         return head, verdict, read_plan, compare
 
-    def collect_router(
-        self,
-        load_graph,
-        commit_files,
-        pr_file=None,
-        pr_imports=stale_base.NO_IMPORTS,
-    ):
+    def collect_router(self, load_graph, commit_files, pr_file=None):
         """collect for a one-file Router PR (pkg/extproc by default) with one
         main commit after it."""
         return self.collect(
@@ -1128,108 +1198,147 @@ class CollectTests(unittest.TestCase):
             commit_files=commit_files,
             pr_files=([pr_file or router("pkg/extproc/a.go")], False),
             load_graph=load_graph,
-            pr_imports=pr_imports,
         )[1]
 
-    def test_an_import_the_prs_diff_adds_reaches_the_verdict(self) -> None:
-        # pkg/api does not import pkg/config on main; the PR's diff adds it.
-        pr_file = router("pkg/api/a.go")
-        imports = stale_base.PrImports({pr_file: frozenset({f"{MODULE}/pkg/config"})})
-        with contextlib.redirect_stderr(io.StringIO()):
-            verdict = self.collect_router(
-                mock.Mock(return_value=ROUTER),
-                [router("pkg/config/a.go")],
-                pr_file=pr_file,
-                pr_imports=imports,
-            )
-        self.assertEqual(verdict.state, STALE)
-        self.assertEqual(
-            verdict.overlaps[0].units,
-            (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
-        )
+    DEPENDS_ON_CONFIG = (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",)
+    CONFIG_CHANGE = (router("pkg/config/a.go"),)
 
-    def collect_listing(self, *added_lines, close_group=True):
-        """collect for a PR whose only file, pkg/api/a.go, adds these lines
-        inside an import group, read from GitHub's raw file list; main changes
-        pkg/config after the Gate's base. pkg/api does not import pkg/config
-        on main. With close_group False, the hunk has no ) line after them:
-        the last added line closes the group."""
-        closing = [" )"] if close_group else []
-        listing = [
-            {
-                "filename": router("pkg/api/a.go"),
-                "status": "modified",
-                "additions": len(added_lines),
-                "patch": diff(" import (", *added_lines, *closing),
-            }
-        ]
-        with contextlib.redirect_stderr(io.StringIO()):
-            return self.collect(
+    def collect_head(self, head_source, patch=None, commit_files=CONFIG_CHANGE):
+        """collect for a PR whose only file is pkg/api/a.go, read from GitHub's
+        raw file list with this patch (none by default) and this copy at the
+        PR head. pkg/api does not import pkg/config on main, and main changes
+        pkg/config after the Gate's base unless commit_files says otherwise."""
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            verdict = self.collect(
                 [check()],
                 plan={"base_sha": BASE},
                 listed=[{"sha": "1" * 40}],
-                commit_files=[router("pkg/config/a.go")],
+                commit_files=commit_files,
                 load_graph=mock.Mock(return_value=ROUTER),
-                pr_listing=listing,
+                pr_listing=[listed_file(router("pkg/api/a.go"), patch)],
+                blobs={BLOB: head_source},
             )[1]
+        self.log = stderr.getvalue()
+        return verdict
 
-    def test_an_import_with_a_comment_inside_it_is_stale(self) -> None:
-        # Review on #8422: the comment between `import` and the name hid the
-        # import from the parser, and the result was FRESH.
-        verdict = self.collect_listing(f'+import /* comment */ _ "{MODULE}/pkg/config"')
-        self.assertEqual(verdict.state, STALE)
-        self.assertEqual(
-            verdict.overlaps[0].units,
-            (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
+    def test_an_import_whose_comment_markers_the_pr_removes_is_stale(self) -> None:
+        # Review on #8422: removing only the /* and */ around an import left
+        # its line unchanged in the diff, so a parser of the lines the diff
+        # adds missed it, and the result was FRESH. Removing a build
+        # constraint that kept the file out of main's graph did the same.
+        config = f"{MODULE}/pkg/config"
+        uncommented = (
+            diff(" import (", ' \t"fmt"', "-\t/*", f' \t"{config}"', "-\t*/", " )"),
+            go_file("import (", '\t"fmt"', f'\t"{config}"', ")"),
         )
+        unconstrained = (
+            "\n".join(
+                [
+                    "@@ -1,5 +1,3 @@",
+                    "-//go:build ignore",
+                    "-",
+                    " package api",
+                    " ",
+                    f' import "{config}"',
+                ]
+            ),
+            go_file(f'import "{config}"'),
+        )
+        for patch, head_source in (uncommented, unconstrained):
+            with self.subTest(patch=patch):
+                verdict = self.collect_head(head_source, patch)
+                self.assertEqual(verdict.state, STALE)
+                self.assertEqual(verdict.overlaps[0].units, self.DEPENDS_ON_CONFIG)
 
-    def test_an_import_after_a_comment_with_a_quote_is_stale(self) -> None:
-        # Review on #8422: a quote in the text of a block comment that closes
-        # on the import's line read as the start of a string, hid the import,
-        # and the result was FRESH.
-        verdict = self.collect_listing(
-            f'+\t/* the old path was "{MODULE}/pkg/',
-            f'+\t   settings" */ "{MODULE}/pkg/config"',
+    def test_an_import_still_commented_at_the_head_is_fresh(self) -> None:
+        # Control: the STALE above comes from the head's copy, not the setup.
+        head_source = go_file(
+            "import (", '\t"fmt"', "\t/*", f'\t"{MODULE}/pkg/config"', "\t*/", ")"
         )
-        self.assertEqual(verdict.state, STALE)
-        self.assertEqual(
-            verdict.overlaps[0].units,
-            (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
-        )
+        self.assertEqual(self.collect_head(head_source).state, FRESH)
 
-    def test_an_import_before_a_comment_and_the_closing_paren_is_stale(
-        self,
-    ) -> None:
-        # A ) closing the group after the spec, a form gofmt and gofumpt keep,
-        # hid the import, and the result was FRESH.
-        verdict = self.collect_listing(
-            f'+\t_ "{MODULE}/pkg/config" /* why */)', close_group=False
-        )
-        self.assertEqual(verdict.state, STALE)
-        self.assertEqual(
-            verdict.overlaps[0].units,
-            (f"{unit('pkg/api')} (depends on {unit('pkg/config')})",),
-        )
+    def test_imports_in_forms_a_line_parser_missed_are_stale(self) -> None:
+        # Review on #8422, earlier rounds: a comment between `import` and the
+        # name, a quote in a block comment closing on the import's line, and a
+        # ) closing the group after the spec each hid the import, and the
+        # result was FRESH.
+        config = f"{MODULE}/pkg/config"
+        for header in (
+            [f'import /* comment */ _ "{config}"'],
+            [
+                "import (",
+                f'\t/* the old path was "{MODULE}/pkg/',
+                f'\t   settings" */ "{config}"',
+                ")",
+            ],
+            ["import (", f'\t_ "{config}" /* why */)'],
+        ):
+            with self.subTest(header=header):
+                verdict = self.collect_head(go_file(*header))
+                self.assertEqual(verdict.state, STALE)
+                self.assertEqual(verdict.overlaps[0].units, self.DEPENDS_ON_CONFIG)
 
     def test_without_that_import_the_same_pr_is_fresh(self) -> None:
-        # Control: the STALE above comes from the import line, not the setup.
-        verdict = self.collect_listing(f'+// import _ "{MODULE}/pkg/config"')
+        verdict = self.collect_head(go_file(f'// import _ "{MODULE}/pkg/config"'))
         self.assertEqual(verdict.state, FRESH)
 
-    def test_a_file_without_a_diff_is_pending_and_named_in_the_log(self) -> None:
-        pr_file = router("pkg/api/a.go")
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            verdict = self.collect_router(
-                mock.Mock(return_value=ROUTER),
-                [router("pkg/config/a.go")],
-                pr_file=pr_file,
-                pr_imports=stale_base.PrImports({}, (pr_file,)),
-            )
-        self.assertEqual((verdict.state, verdict.reason), (PENDING, stale_base.NO_DIFF))
-        self.assertIn(
-            f"no diff for 1 changed Router Go file(s): {pr_file}", stderr.getvalue()
+    def test_a_file_github_sent_without_a_diff_is_still_read(self) -> None:
+        # GitHub omits the patch of a large diff; the blob at the head has it all.
+        verdict = self.collect_head(go_file(f'import "{MODULE}/pkg/config"'))
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(verdict.overlaps[0].units, self.DEPENDS_ON_CONFIG)
+        # The read time is logged, as the graph's load time is.
+        self.assertRegex(
+            self.log, r"Read 1 changed Router Go file\(s\) at the PR head in \d+\.\ds"
         )
+
+    def test_an_import_of_a_package_main_deleted_after_the_base_is_stale(
+        self,
+    ) -> None:
+        # Review on #8422: main deleted pkg/old after the Gate's base. go list
+        # on main has no package there, so the import was dropped, the deleted
+        # files reached no importer, and the result was FRESH.
+        deleted = (
+            router("pkg/old/a.go"),
+            router("pkg/old/doc.go"),
+            router("pkg/old/a_test.go"),
+        )
+        verdict = self.collect_head(
+            go_file(f'import "{MODULE}/pkg/old"'), commit_files=deleted
+        )
+        self.assertEqual(verdict.state, STALE)
+        self.assertEqual(
+            verdict.overlaps[0].units,
+            (f"{unit('pkg/api')} (depends on {unit('pkg/old')})",),
+        )
+        # Control: the same deletion is FRESH for a PR that does not import it.
+        verdict = self.collect_head(go_file('import "fmt"'), commit_files=deleted)
+        self.assertEqual(verdict.state, FRESH)
+
+    def test_head_files_are_read_only_once_the_graph_loads(self) -> None:
+        # No blobs are given, so any read fails the test.
+        listing = [listed_file(router("pkg/api/a.go"))]
+        for main_file, loader, state in (
+            # The graph is not needed, and the default loader fails if called.
+            ("website/docs/a.md", None, FRESH),
+            (
+                router("pkg/config/a.go"),
+                mock.Mock(side_effect=ValueError("x")),
+                PENDING,
+            ),
+        ):
+            with self.subTest(main_file=main_file):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    verdict = self.collect(
+                        [check()],
+                        plan={"base_sha": BASE},
+                        listed=[{"sha": "1" * 40}],
+                        commit_files=[main_file],
+                        load_graph=loader,
+                        pr_listing=listing,
+                    )[1]
+                self.assertEqual(verdict.state, state)
 
     def test_the_graph_finds_a_change_to_an_imported_package(self) -> None:
         loader = mock.Mock(return_value=ROUTER)
@@ -1400,10 +1509,12 @@ class NeedsGraphTests(unittest.TestCase):
 
 class LoadRouterGraphTests(unittest.TestCase):
     def test_go_list_reads_the_checkout_with_the_longer_timeout(self) -> None:
+        module = stale_base.REPO_ROOT / "src/semantic-router"
         records = [
             {
                 "ImportPath": "example/router/pkg/a",
-                "Dir": str(stale_base.REPO_ROOT / "src/semantic-router/pkg/a"),
+                "Dir": str(module / "pkg/a"),
+                "Module": {"Path": "example/router", "Dir": str(module)},
             }
         ]
         with mock.patch.object(stale_base, "load_graph", return_value=records) as load:
@@ -1507,62 +1618,86 @@ class FetchTests(unittest.TestCase):
         self.assertTrue(self.fetch_pr(listed, stale_base.API_FILE_CAP).truncated)
 
 
-class PrImportsOfTests(unittest.TestCase):
-    """Which changed files' diffs are read, and which count as unlisted."""
+class HeadFileTests(unittest.TestCase):
+    """Which changed files are read at the PR head, and how."""
 
-    CONFIG = f"{MODULE}/pkg/config"
-    ADDS_CONFIG = diff(f'+\t"{CONFIG}"')
+    SHA_A, SHA_C = "a" * 40, "c" * 40
 
-    def test_a_router_go_patch_is_read(self) -> None:
+    def test_changed_router_go_files_map_to_their_blob_at_the_head(self) -> None:
         listed = [
-            {
-                "filename": router("pkg/api/a.go"),
-                "status": "modified",
-                "additions": 1,
-                "patch": self.ADDS_CONFIG,
-            },
-        ]
-        imports = stale_base.pr_imports_of(listed)
-        self.assertEqual(imports.added, {router("pkg/api/a.go"): {self.CONFIG}})
-        self.assertEqual(imports.unlisted, ())
-
-    def test_files_outside_the_scope_are_not_read_or_unlisted(self) -> None:
-        listed = [
+            listed_file(router("pkg/api/a.go"), diff('+\t"fmt"'), sha=self.SHA_A),
+            # GitHub omits the patch of a large diff; the blob is read anyway.
+            listed_file(router("pkg/b/b.go"), status="added", sha=self.SHA_C),
             # another module, a non-Go file, a removed file, files Go ignores
-            {"filename": "dashboard/backend/a.go", "additions": 3},
-            {"filename": router("pkg/api/README.md"), "additions": 3},
-            {"filename": router("pkg/api/old.go"), "status": "removed", "additions": 0},
-            {"filename": router("pkg/api/testdata/x.go"), "additions": 3},
-            {"filename": router("pkg/api/_x.go"), "additions": 3},
-            {"filename": "dashboard/backend/b.go", "patch": self.ADDS_CONFIG},
-        ]
-        self.assertEqual(stale_base.pr_imports_of(listed), stale_base.PrImports({}))
-
-    def test_a_changed_file_without_a_patch_is_unlisted(self) -> None:
-        listed = [
-            {"filename": router("pkg/b/b.go"), "status": "modified", "additions": 4000},
-            {"filename": router("pkg/a/a.go"), "status": "added"},
+            listed_file("dashboard/backend/a.go"),
+            listed_file(router("pkg/api/README.md")),
+            listed_file(router("pkg/api/old.go"), status="removed"),
+            listed_file(router("pkg/api/testdata/x.go")),
+            listed_file(router("pkg/api/_x.go")),
         ]
         self.assertEqual(
-            stale_base.pr_imports_of(listed).unlisted,
-            (router("pkg/a/a.go"), router("pkg/b/b.go")),
+            stale_base.router_go_files(listed),
+            {router("pkg/api/a.go"): self.SHA_A, router("pkg/b/b.go"): self.SHA_C},
         )
 
-    def test_a_pure_rename_is_not_unlisted_and_overlaps_through_the_package_it_left(
+    def test_a_blob_is_read_by_its_sha(self) -> None:
+        source = go_file('import Δ "example/router/pkg/config"')
+        with mock.patch.object(
+            stale_base, "gh_json", return_value=blob(source)
+        ) as read:
+            self.assertEqual(stale_base.read_blob("o/r", self.SHA_A), source)
+        read.assert_called_once_with(f"repos/o/r/git/blobs/{self.SHA_A}")
+
+    def test_a_missing_or_malformed_sha_fails_only_when_read(self) -> None:
+        listed = [{"filename": router("pkg/a/a.go"), "status": "modified"}]
+        self.assertEqual(stale_base.router_go_files(listed), {router("pkg/a/a.go"): ""})
+        for sha in ("", "abc", "A" * 40, f"{self.SHA_A}/../x"):
+            with (
+                self.subTest(sha=sha),
+                mock.patch.object(stale_base, "gh_json") as read,
+            ):
+                with self.assertRaises(ValueError):
+                    stale_base.read_blob("o/r", sha)
+                read.assert_not_called()
+
+    def test_each_file_is_read_once_and_its_imports_parsed(self) -> None:
+        sources = {
+            self.SHA_A: go_file(f'import "{MODULE}/pkg/config"'),
+            self.SHA_C: go_file('import "fmt"'),
+        }
+        with mock.patch.object(
+            stale_base,
+            "gh_json",
+            side_effect=lambda endpoint: blob(sources[endpoint.rsplit("/", 1)[1]]),
+        ) as read:
+            imports = stale_base.read_head_imports(
+                "o/r",
+                {router("pkg/api/a.go"): self.SHA_A, router("pkg/b/b.go"): self.SHA_C},
+            )
+        self.assertEqual(
+            imports,
+            {
+                router("pkg/api/a.go"): {f"{MODULE}/pkg/config"},
+                router("pkg/b/b.go"): {"fmt"},
+            },
+        )
+        self.assertEqual(read.call_count, 2)
+
+    def test_a_pure_rename_is_read_and_overlaps_through_the_package_it_left(
         self,
     ) -> None:
         listed = [
-            {
-                "filename": router("pkg/api/moved.go"),
-                "previous_filename": router("pkg/extproc/moved.go"),
-                "status": "renamed",
-                "additions": 0,
-                "deletions": 0,
-            },
+            listed_file(
+                router("pkg/api/moved.go"),
+                previous_filename=router("pkg/extproc/moved.go"),
+                status="renamed",
+                additions=0,
+                deletions=0,
+            ),
         ]
         with mock.patch.object(stale_base, "gh_pages", return_value=listed):
             pull_files = stale_base.fetch_pr_files("o/r", PR, 1)
-        self.assertEqual(pull_files.imports, stale_base.PrImports({}))
+        self.assertEqual(pull_files.go_files, {router("pkg/api/moved.go"): BLOB})
         # pkg/extproc imports pkg/config on main, and the file came from there.
         verdict = stale_base.evaluate(
             PR,
@@ -1570,7 +1705,7 @@ class PrImportsOfTests(unittest.TestCase):
             BASE,
             [commit("1", "config", router("pkg/config/a.go"))],
             graph=ROUTER,
-            pr_imports=pull_files.imports,
+            pr_imports={router("pkg/api/moved.go"): frozenset({"fmt"})},
         )
         self.assertEqual(verdict.state, STALE)
         self.assertIn(
@@ -1642,18 +1777,6 @@ class ReportTests(unittest.TestCase):
                 stale_base.pending_step(reason), stale_base.RETRY_AFTER_GATE
             )
         self.assertIn("Go package graph", stale_base.pending_step(stale_base.NO_GRAPH))
-        self.assertIn("Update the branch", stale_base.pending_step(stale_base.NO_DIFF))
-
-    def test_a_missing_diff_points_to_an_updated_branch(self) -> None:
-        verdict = stale_base.Verdict(PENDING, reason=stale_base.NO_DIFF)
-        text = stale_base.summary_markdown(PR, "f" * 40, verdict)
-        self.assertIn(stale_base.NO_DIFF, text)
-        self.assertIn(stale_base.pending_step(stale_base.NO_DIFF), text)
-        self.assertNotIn("passing PR Gate", text)
-        self.assertIn(stale_base.NO_DIFF, verdict.description())
-        self.assertLessEqual(
-            len(verdict.description()), stale_base.STATUS_DESCRIPTION_LIMIT
-        )
 
     def test_descriptions_name_the_go_dependencies(self) -> None:
         self.assertIn("Go packages", stale_base.Verdict(FRESH).description())
