@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -71,20 +72,42 @@ func (builder *responseHeaderMutationBuilder) addConfigVersion(ctx *RequestConte
 	if ctx.ConfigVersion > 0 {
 		builder.addString(headers.VSRConfigVersion, strconv.FormatUint(ctx.ConfigVersion, 10))
 	}
+	builder.addString(headers.VSRConfigTag, ctx.ConfigTag)
 }
 
 // addPublicRoutingHeaders adds the routing facts of the public set: the
-// recipe, decision and model the Router selected, and the replay-id entry
-// point. Each is omitted when the request has none.
+// recipe, decision and model the Router selected, the effort it sent the
+// model, the move it made along the decision's ladder, and the replay-id
+// entry point. Each is omitted when the request has none.
 func (builder *responseHeaderMutationBuilder) addPublicRoutingHeaders(ctx *RequestContext) {
 	builder.addString(headers.VSRSelectedRecipe, string(ctx.Routing.RecipeName()))
 	builder.addString(headers.VSRSelectedDecision, ctx.VSRSelectedDecisionName)
 	builder.addString(headers.VSRSelectedModel, ctx.VSRSelectedModel)
+	builder.addString(headers.VSRSelectedReasoningEffort, ctx.dispatchReasoningEffort)
+	builder.addString(headers.VSRLadderMove, requestLadderMove(ctx))
 	builder.addString(headers.RouterReplayID, ctx.RouterReplayID)
 }
 
-// addWarnings encodes the response_guard codes and the protocol diagnostics
-// known so far into x-vsr-warnings.
+// requestLadderMove is what the request did along its decision's ladder
+// under Router Learning protection: the move or hold that routed it, else
+// keep where protection kept the held model and fresh where the decision
+// chose; empty for a request protection did not route to a model.
+func requestLadderMove(ctx *RequestContext) string {
+	if ctx.ladderMove != "" {
+		return ctx.ladderMove
+	}
+	policy, ok := ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+	switch {
+	case !ok || ctx.VSRSelectedDecision == nil || ctx.VSRSelectedModel == "":
+		return ""
+	case policy.Action == routerLearningActionHoldCurrent:
+		return headers.LadderMoveKeep
+	}
+	return headers.LadderMoveFresh
+}
+
+// addWarnings encodes the response_guard codes, the protocol diagnostics known
+// so far and any refused protection release into x-vsr-warnings.
 func (builder *responseHeaderMutationBuilder) addWarnings(ctx *RequestContext) {
 	builder.addString(headers.VSRWarnings, responseWarnings(ctx))
 }
@@ -95,16 +118,23 @@ func (builder *responseHeaderMutationBuilder) addTrace(ctx *RequestContext) {
 }
 
 // responseWarnings encodes x-vsr-warnings and counts and logs, once per
-// request, each diagnostic it carries.
+// request, each translation diagnostic it carries. Refused protection
+// releases follow the translation diagnostics and are not counted.
 func responseWarnings(ctx *RequestContext) string {
 	warnings := scanWarnings(ctx.VSRScanCoverage)
 	if ctx.guardOverloadAnswered {
 		warnings = append(warnings, headers.WarningGuardOverloaded)
 	}
-	value, included := formatWarnings(append(warnings, ctx.ResponseGuard.warnings()...), ctx.ProtocolDiagnostics)
-	if reported := min(ctx.protocolDiagnosticsReported, included); included > reported {
-		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:included])
-		ctx.protocolDiagnosticsReported = included
+	diagnostics := append(slices.Clip(ctx.ProtocolDiagnostics), ctx.protectionReleaseWarnings...)
+	// Reserve the truncated member for the translation diagnostics alone, so
+	// a refusal never changes which of them fit. At least len-1 keeps the
+	// bound with several refusals.
+	reserve := max(len(ctx.ProtocolDiagnostics), len(diagnostics)-1)
+	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...), fallbackWarnings(ctx), diagnostics, reserve)
+	translated := min(included, len(ctx.ProtocolDiagnostics))
+	if reported := min(ctx.protocolDiagnosticsReported, translated); translated > reported {
+		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:translated])
+		ctx.protocolDiagnosticsReported = translated
 	}
 	return value
 }
@@ -137,17 +167,28 @@ func bufferedWarnings(ctx *RequestContext) (string, bool) {
 }
 
 // formatWarnings encodes x-vsr-warnings as an RFC 8941 list: the guard codes,
-// then one protocol member per diagnostic while they fit warningsSizeLimit,
-// then a truncated member counting the diagnostics left out. It returns the
-// value and how many diagnostics it carries.
-func formatWarnings(codes []string, diagnostics llmprotocol.Diagnostics) (string, int) {
-	members := make([]string, 0, len(codes)+len(diagnostics))
+// the other warnings, then one protocol member per diagnostic while they fit
+// warningsSizeLimit, then a truncated member counting the diagnostics left
+// out. It returns the value and how many diagnostics it carries.
+func formatWarnings(codes []string, others []headers.Item, diagnostics llmprotocol.Diagnostics) (string, int) {
+	return formatWarningsReserving(codes, others, diagnostics, len(diagnostics))
+}
+
+// formatWarningsReserving is formatWarnings with room reserved for a
+// truncated member counting reserve diagnostics. Any reserve of at least
+// len(diagnostics)-1 keeps the bound: once a member is included, at most
+// that many are left out.
+func formatWarningsReserving(codes []string, others []headers.Item, diagnostics llmprotocol.Diagnostics, reserve int) (string, int) {
+	members := make([]string, 0, len(codes)+len(others)+len(diagnostics))
 	for _, code := range codes {
 		members = append(members, headers.Token(code).String())
 	}
-	// Reserve the largest possible truncation member before adding entries,
-	// so one diagnostic obeys the same bound as a long list.
-	trailer := headers.Token(headers.WarningTruncated).With("count", headers.Integer(int64(len(diagnostics)))).String()
+	for _, other := range others {
+		members = append(members, other.String())
+	}
+	// Reserve the truncation member before adding entries, so one diagnostic
+	// obeys the same bound as a long list.
+	trailer := headers.Token(headers.WarningTruncated).With("count", headers.Integer(int64(reserve))).String()
 	size := len(strings.Join(members, ", "))
 	included := 0
 	for _, diagnostic := range diagnostics {
@@ -202,6 +243,8 @@ func normalizeProtocol(value string) string {
 		return "responses"
 	case llmprotocol.OpenAIImagesV1:
 		return "images"
+	case llmprotocol.OpenAISpeechV1:
+		return "speech"
 	case llmprotocol.OpenAIChatV1, "":
 		return protocolDefault
 	default:
@@ -228,6 +271,7 @@ func buildResponseHeaderMutation(ctx *RequestContext) *ext_proc.HeaderMutation {
 	builder.addKeystone(ctx)
 	builder.addConfigVersion(ctx)
 	builder.addPublicRoutingHeaders(ctx)
+	builder.addBudget(ctx)
 	builder.addWarnings(ctx)
 	builder.addTrace(ctx)
 	return builder.mutation()

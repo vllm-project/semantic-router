@@ -31,6 +31,7 @@
       "default/systemone.content-risk": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
       "default/systemone.difficulty": "model_runtime vllm-sr/Decision-2.0-Kai-0.6B@cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764 auto replicas=0",
       "default/systemone.generic-safety-score": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
+      "default/systemone.instruction_follow_up": "systemone https://gateway.example.com/Unified/v1/systemone vllm-sr/d3-ultra",
       "default/systemone.needs_reasoning": "model_runtime vllm-sr/Decision-2.0-Kai-0.6B@cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764 auto replicas=0",
       "default/systemone.preference": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
       "default/systemone.request_kind": "model_runtime vllm-sr/Decision-2.0-Kai-0.6B@cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764 auto replicas=0",
@@ -41,6 +42,7 @@
       "default/systemone.tool-risk": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
       "default/systemone.tool_output_failure": "model_runtime vllm-sr/Decision-2.0-Kai-0.6B@cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764 auto replicas=0",
       "default/systemone.unsupported_claims": "model_runtime vllm-sr/Decision-2.0-Kai-0.6B@cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764 auto replicas=0",
+      "default/turn_relation.continues_instruction": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
       "default/turn_relation.likely_dissatisfied": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
       "default/turn_relation.persistently_dissatisfied": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
       "default/turn_relation.topic_boundary": "model_runtime vllm-sr/vela3-fast@ cpu replicas=0",
@@ -81,6 +83,7 @@
   "config/fragments/decision/single/domain-computer-science.yaml": {
     "error": "recipes[default]: removed_field: domain conditions no longer declare the domains they name; run `vllm-sr config migrate` (signals.domains with one rule per domain the conditions name)"
   },
+  "config/fragments/signal/agent/subagent-roles.yaml": {},
   "config/fragments/signal/authz/rbac.yaml": {},
   "config/fragments/signal/complexity/escalation.yaml": {
     "signals": {
@@ -185,6 +188,14 @@
       "model_runtime vllm-sr/Decision-2.0-Kai-0.6B@cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764 auto replicas=0"
     ]
   },
+  "config/fragments/signal/systemone/pace.yaml": {
+    "signals": {
+      "default/systemone.pace": "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
+    },
+    "started": [
+      "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
+    ]
+  },
   "config/fragments/signal/systemone/preference.yaml": {
     "signals": {
       "default/systemone.preference": "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
@@ -212,6 +223,17 @@
     },
     "started": [
       "model_runtime vllm-sr/vela3-fast@ cpu replicas=0"
+    ]
+  },
+  "config/fragments/signal/systemone/vela31-pico-labels-spans.yaml": {
+    "signals": {
+      "default/pii.personal_data": "model_runtime vllm-sr/vela3.1-pico-380m@ cpu replicas=0",
+      "default/systemone.instruction_attack": "model_runtime vllm-sr/vela3.1-pico-380m@ cpu replicas=0",
+      "default/systemone.needs_account_access": "model_runtime vllm-sr/vela3.1-pico-380m@ cpu replicas=0",
+      "default/systemone.order_numbers": "model_runtime vllm-sr/vela3.1-pico-380m@ cpu replicas=0"
+    },
+    "started": [
+      "model_runtime vllm-sr/vela3.1-pico-380m@ cpu replicas=0"
     ]
   },
   "config/fragments/signal/turn-relation/reask.yaml": {
@@ -301,6 +323,26 @@
   "config/recipes/built-in/v0.4/mom-v1/metadata.yaml": {
     "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
   },
+  "config/recipes/built-in/v0.5/catalog.yaml": {
+    "error": "reasoning_families: removed_section: top-level reasoning_families belongs to the layout before config v0.3; run `vllm-sr config migrate` (its place in the v0.5 layout)"
+  },
+  "config/recipes/built-in/v0.5/mom-v1/config.yaml": {
+    "signals": {
+      "balance/systemone.correction": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.difficulty": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.needs": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.precise_facts": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.task": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/systemone.tool_use": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
+      "balance/user_feedback.wrong_answer": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0"
+    },
+    "started": [
+      "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0"
+    ]
+  },
+  "config/recipes/built-in/v0.5/mom-v1/metadata.yaml": {
+    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+  },
   "config/recipes/feedback/config.yaml": {
     "signals": {
       "default/systemone.clarify": "model_runtime vllm-sr/Vela-2.0-0.8B@ auto replicas=0",
@@ -363,6 +405,9 @@
     ]
   },
   "config/recipes/privacy/metadata.yaml": {
+    "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
+  },
+  "config/recipes/standalone-greetings/metadata.yaml": {
     "error": "config file must use the canonical v0.5 hierarchy; unexpected top-level keys: authors, description, id, license, links, name, schema_version, tags"
   },
   "config/recipes/vela-amd/config.yaml": {
@@ -493,7 +538,7 @@
     "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"frontend\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"workers\" in top level; unknown field \"x-gpu-tolerations\" in top level"
   },
   "deploy/kubernetes/dynamo/helm-chart/values.yaml": {
-    "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"dynamoConfig\" in top level; unknown field \"frontend\" in top level; unknown field \"huggingface\" in top level; unknown field \"image\" in top level; unknown field \"imagePullSecrets\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"platform\" in top level; unknown field \"security\" in top level; unknown field \"service\" in top level; unknown field \"volumes\" in top level; unknown field \"workers\" in top level"
+    "error": "config contains unknown fields: unknown field \"backendFramework\" in global; unknown field \"dynamoConfig\" in top level; unknown field \"frontend\" in top level; unknown field \"huggingface\" in top level; unknown field \"image\" in top level; did you mean \"tag\"?; unknown field \"imagePullSecrets\" in top level; unknown field \"logLevel\" in global; unknown field \"namespace\" in global; unknown field \"platform\" in top level; unknown field \"security\" in top level; unknown field \"service\" in top level; unknown field \"volumes\" in top level; unknown field \"workers\" in top level"
   },
   "deploy/kubernetes/dynamo/semantic-router-values/values.yaml": {
     "signals": {
@@ -820,11 +865,13 @@
       "default/systemone.names": "model_runtime http://model-runtime-attached.vllm-semantic-router-system.svc.cluster.local:8100 vela2-a",
       "default/systemone.offline": "model_runtime http://model-runtime-offline.vllm-semantic-router-system.svc.cluster.local:8100 decision-offline",
       "default/systemone.request_kind": "model_runtime /tmp/vsr-fixtures/decision@ cpu replicas=0",
-      "default/systemone.topics": "model_runtime http://model-runtime-attached.vllm-semantic-router-system.svc.cluster.local:8100 vela2-a"
+      "default/systemone.topics": "model_runtime http://model-runtime-attached.vllm-semantic-router-system.svc.cluster.local:8100 vela2-a",
+      "default/systemone.vela31_described": "model_runtime /tmp/vsr-fixtures/vela31@ cpu replicas=0"
     },
     "started": [
       "model_runtime /tmp/vsr-fixtures/decision@ cpu replicas=0",
       "model_runtime /tmp/vsr-fixtures/embedding@ auto replicas=0",
+      "model_runtime /tmp/vsr-fixtures/vela31@ cpu replicas=0",
       "model_runtime http://model-runtime-attached.vllm-semantic-router-system.svc.cluster.local:8100 decision-a",
       "model_runtime http://model-runtime-attached.vllm-semantic-router-system.svc.cluster.local:8100 vela2-a",
       "model_runtime http://model-runtime-offline.vllm-semantic-router-system.svc.cluster.local:8100 decision-offline"
@@ -868,7 +915,11 @@
       "default/pii.pii_deny_all": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
     }
   },
-  "e2e/profiles/progress-gate/values.yaml": {},
+  "e2e/profiles/progress-gate/values.yaml": {
+    "signals": {
+      "agent-guard/jailbreak.injected": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
+    }
+  },
   "e2e/profiles/provider-protocols/values.yaml": {},
   "e2e/profiles/rag-hybrid-search/values.yaml": {},
   "e2e/profiles/remote-embedding/values.yaml": {
@@ -882,6 +933,7 @@
   "e2e/profiles/route-action/values.yaml": {
     "signals": {
       "default/jailbreak.prompt_attack": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "refusal/refusal.declined": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
       "response-guard/jailbreak.unsafe_completion": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
     }
   },
@@ -935,7 +987,14 @@
   "e2e/profiles/signal-routing/values.yaml": {
     "signals": {
       "complexity/complexity.task_difficulty": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
-      "preference/systemone.preference": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
+      "fact_check/fact_check.needs_fact_check": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "fact_check/fact_check.no_fact_check_needed": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "fact_check/fact_check.strict_fact_check": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "preference/systemone.preference": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "safety/safety.unsafe_request": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "text_state/systemone.follow_up": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone/text e2e/fake-systemone",
+      "user_feedback/user_feedback.need_clarification": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "user_feedback/user_feedback.wrong_answer": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
     }
   },
   "e2e/profiles/streaming/values.yaml": {

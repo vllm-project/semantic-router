@@ -387,13 +387,18 @@ The response is `{"model", "states": {"doc_1": {"model", "answers", "usage",
 them, and a `usage` that counts every entry. It has no `answers` of its own;
 with `return_meta`, its `meta` is the one every entry carries.
 
-A model whose card lists the `image` modality (Decision 3.0) also reads
-`images`: base64 PNG, JPEG or WebP data URLs, each of at most
-`limits.image_max_bytes` bytes and `limits.image_source_max_pixels` pixels.
+A model whose card lists the `image` modality (Decision 3.0 and
+vela3-fast-vision) also reads `images`: base64 PNG, JPEG or WebP data URLs,
+each of at most `limits.image_max_bytes` bytes and
+`limits.image_source_max_pixels` pixels. An animated PNG or WebP is refused
+with reason `image_format`, as an animated asset is.
 Every question of the state sees them, in front of its text and in this order;
-the model resizes each to at most `limits.image_max_pixels` pixels. A model
+a Decision 3.0 model resizes each to at most `limits.image_max_pixels` pixels. A
+model whose card has `limits.max_images` reads at most that many images a
+request, the state's assets included; more fail the request with 400
+`invalid_request`, reason `image_count` and the count as `limit`. A model
 whose card lists the `video` modality also reads `videos`: base64 MP4, WebM,
-QuickTime or Matroska data URLs, each of at most `limits.video_max_bytes`
+QuickTime, Matroska or MPEG-TS data URLs, each of at most `limits.video_max_bytes`
 bytes, `limits.video_max_seconds` seconds and `limits.video_source_max_pixels`
 pixels per frame, after the images. The model reads `limits.video_fps` frames
 per second, at least 4 and at most `limits.video_max_frames` spread over the
@@ -565,8 +570,9 @@ In summary:
 
 | Area | vLLM Semantic Router |
 | --- | --- |
-| Image formats | PNG, JPEG, WebP |
-| Image size | up to 16,000,000 pixels and an aspect ratio of 200, read at the model's `image_max_pixels` (resized) |
+| Image formats | PNG, JPEG, WebP; an animated image is refused |
+| Image size | up to 16,000,000 pixels; on Decision 3.0 an aspect ratio of up to 200, read at the model's `image_max_pixels` (resized) |
+| Images per request | at most the card's `limits.max_images` where it has one, the state's assets included; more fail with 400 `image_count` |
 | Images in questions and options | models whose `image_placements` list them; otherwise 422 `question_images_unsupported` |
 | Box and track | models whose `question_types` list them; otherwise 422 `box_unsupported` or `track_unsupported` |
 | A malformed question | 422 for the request on `/v1/systemone`; on `/v1/decisions` that question fails alone |

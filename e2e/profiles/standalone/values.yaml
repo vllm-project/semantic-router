@@ -50,6 +50,16 @@ configOverride:
           - name: provider-mocker
             endpoint: provider-mocker.default.svc.cluster.local:8000
             provider: vllm
+      # provider-mocker opens this model's stream with a role chunk and then
+      # stalls; the first-byte timeout lasts until the answer's first content.
+      - name: stalling-model
+        provider_model_id: mock-stall-after-role
+        reliability:
+          first_byte_timeout: 3s
+        backend_refs:
+          - name: provider-mocker
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            provider: vllm
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: default
@@ -64,6 +74,10 @@ configOverride:
             operator: OR
             keywords:
               - standalonefailover
+          - name: stall_marker
+            operator: OR
+            keywords:
+              - standalonestall
           # Bound to the agents listener's guard and redact; no decision
           # reads them.
           - name: prod_database
@@ -97,6 +111,21 @@ configOverride:
               use_reasoning: false
             - model: fallback-model
               use_reasoning: false
+        - name: standalone_first_content_failover
+          description: The first candidate's stream opens with its role and stalls; the second serves.
+          priority: 200
+          rules:
+            operator: AND
+            conditions:
+              - type: keyword
+                name: stall_marker
+          algorithm:
+            type: static
+          modelRefs:
+            - model: stalling-model
+              use_reasoning: false
+            - model: fallback-model
+              use_reasoning: false
         - name: standalone_default
           description: Every other request.
           priority: 100
@@ -109,6 +138,13 @@ configOverride:
     - name: no-route
       decisions: []
   global:
+    services:
+      management_api:
+        auth:
+          mode: bearer
+          tokens:
+            - env: VSR_E2E_STANDALONE_MANAGEMENT_TOKEN
+              role: viewer
     model_catalog:
       deployments:
         primary:
@@ -127,3 +163,6 @@ configOverride:
           - 502
           - 503
           - 504
+extraEnv:
+  - name: VSR_E2E_STANDALONE_MANAGEMENT_TOKEN
+    value: standalone-e2e-management-token

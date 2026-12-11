@@ -1,6 +1,10 @@
 package extproc
 
 import (
+	"bytes"
+	"fmt"
+	"net/http"
+
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
@@ -23,7 +27,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	ctx *RequestContext,
 ) *ext_proc.ProcessingResponse {
 	if r.shouldAttemptFallback(ctx) {
-		if fallbackResp := r.maybeExecuteFallback(body, ctx); fallbackResp != nil {
+		if fallbackResp := r.maybeExecuteFallback(body, true, ctx); fallbackResp != nil {
 			return fallbackResp
 		}
 	}
@@ -32,12 +36,12 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	recordSessionTurnOutcome(ctx, responseUsageMetrics{})
 	engine, err := r.protocolEngineForBackend(ctx)
 	if err != nil {
-		return r.createErrorResponse(503, "protocol runtime unavailable")
+		return r.answerInPlaceOfUpstream(ctx, http.StatusServiceUnavailable, "protocol runtime unavailable", "request_processing_failed")
 	}
 	source, target := responseWireFormats(ctx)
 	// An upstream may echo the caller's login in its error.
 	body = redactCallerCredential(ctx, body)
-	translated, err := engine.TranslateTransportError(source, target, body, normalizeUpstreamContextLength(ctx.UpstreamStatusCode))
+	translated, err := engine.TranslateTransportError(source, target, body, normalizeUpstreamClientError(ctx, ctx.UpstreamStatusCode))
 	if err != nil {
 		metrics.RecordRequestError(ctx.RequestModel, "invalid_upstream_error")
 		logging.ComponentErrorEvent("extproc", "neutral_transport_error_decode_failed", map[string]interface{}{
@@ -46,10 +50,10 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 			"status":     ctx.UpstreamStatusCode,
 			"error":      err.Error(),
 		})
-		protocolError := upstreamTransportFallback(ctx.UpstreamStatusCode, err)
+		protocolError := upstreamTransportFallback(ctx.UpstreamStatusCode, body, err)
 		encoded, encodeErr := engine.EncodeError(target, protocolError)
 		if encodeErr != nil {
-			return r.createErrorResponse(502, "The selected model returned an invalid error response")
+			return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid error response")
 		}
 		translated.Body = encoded
 	}
@@ -59,6 +63,13 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	setResponseContentType(response, "application/json")
 	if warnings, ok := bufferedWarnings(ctx); ok {
 		setResponseBodyHeaderOverwrite(response, headers.VSRWarnings, warnings)
+	}
+	if ctx != nil && ctx.LooperStreamingActive && !ctx.LooperUsageSettled {
+		settleErr := err
+		if settleErr == nil {
+			settleErr = fmt.Errorf("upstream_error_%d", ctx.UpstreamStatusCode)
+		}
+		r.settleAbortedLooperStreamingUsage(ctx, settleErr)
 	}
 	r.attachRouterReplayResponse(ctx, translated.Body, true)
 	return response
@@ -80,7 +91,10 @@ func responseWireFormats(ctx *RequestContext) (llmprotocol.WireFormat, llmprotoc
 	return source, target
 }
 
-func upstreamTransportFallback(status int, cause error) *llmprotocol.ProtocolError {
+// upstreamTransportFallback is the client's error for an upstream error body
+// its protocol cannot carry: the upstream status and what came back, never
+// the body's text, which may repeat the prompt.
+func upstreamTransportFallback(status int, body []byte, cause error) *llmprotocol.ProtocolError {
 	category, code := llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_error"
 	switch status {
 	case 429:
@@ -88,5 +102,9 @@ func upstreamTransportFallback(status int, cause error) *llmprotocol.ProtocolErr
 	case 408, 504:
 		category, code = llmprotocol.ErrorUpstreamTimeout, "upstream_timeout"
 	}
-	return llmprotocol.NewError(category, code, "model service returned an invalid error response", cause)
+	message := fmt.Sprintf("the model service answered HTTP %d with an empty body", status)
+	if len(bytes.TrimSpace(body)) > 0 {
+		message = fmt.Sprintf("the model service answered HTTP %d with a reply that is not a readable error (%d bytes)", status, len(body))
+	}
+	return llmprotocol.NewError(category, code, message, cause)
 }

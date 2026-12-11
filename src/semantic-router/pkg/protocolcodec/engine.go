@@ -13,6 +13,10 @@ type (
 	TransportErrorMutation func(*llmprotocol.TransportError) error
 )
 
+// ErrResponseUnchanged is what a ResponseMutation returns when it left the
+// response as decoded, so that a same-format reply keeps its bytes.
+var ErrResponseUnchanged = errors.New("response unchanged by its mutation")
+
 type RequestResult struct {
 	Request     llmprotocol.Request
 	Envelope    llmprotocol.Envelope
@@ -87,16 +91,42 @@ func (engine *Engine) decodeRequest(
 	if err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
-	request, envelope, diagnostics, err := pair.buffered.DecodeRequest(body, policy)
+	captured, decodeBody, captureErr := captureRequestExtensions(format, body, policy)
+	if captureErr != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, captureErr
+	}
+	request, envelope, diagnostics, err := pair.buffered.DecodeRequest(decodeBody, policy)
 	if err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, diagnostics, err
 	}
+	if len(captured) > 0 {
+		request.ExtensionFields = captured
+		request.ExtensionFieldsFormat = format
+		restoreSourceEnvelope(policy, body, &envelope)
+	}
 	applyRequestSemanticDefaults(&request)
 	llmprotocol.MarkDeferredToolLinks(&request)
+	diagnostics = appendDiagnostics(diagnostics, closeTruncatedHistoryCalls(format, &request, engine.policy.Limits), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateRequest(request, engine.policy.Limits); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, diagnostics, err
 	}
 	return request, envelope, diagnostics, nil
+}
+
+// closeTruncatedHistoryCalls accepts the calls an output limit cut at the end
+// of an assistant turn in the request's history, as a client keeps a cut call
+// the Router passed on. Every backend receives the members completed before
+// the cut.
+func closeTruncatedHistoryCalls(source llmprotocol.WireFormat, request *llmprotocol.Request, limits llmprotocol.Limits) llmprotocol.Diagnostics {
+	if llmprotocol.CloseTruncatedHistoryCalls(request, limits.JSONDepth) == 0 {
+		return nil
+	}
+	// The source bytes still carry the cut arguments.
+	request.Generation++
+	return llmprotocol.Diagnostics{{
+		Source: source, Field: "tool_call.arguments", Action: llmprotocol.DiagnosticApproximated,
+		Reason: "a tool call an output limit cut at the end of its assistant turn is sent with the members completed before the cut",
+	}}
 }
 
 // applyRequestSemanticDefaults makes provider-documented defaults explicit in
@@ -123,12 +153,22 @@ func (engine *Engine) EncodeRequest(format llmprotocol.WireFormat, request llmpr
 	projected, projectionDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(request, format)
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, format)
 	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, verbosityDiagnostics, engine.policy.Limits.Diagnostics)
+	projected, samplingDiagnostics := llmprotocol.ProjectSamplingForFormat(projected, pair.buffered.Capabilities(), format)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, samplingDiagnostics, engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(format, pair.buffered.Capabilities(), llmprotocol.RequiredCapabilities(projected)); err != nil {
 		return RequestResult{Request: projected, Envelope: envelope, Diagnostics: projectionDiagnostics}, err
 	}
 	body, encodeDiagnostics, encodeRequestErr := pair.buffered.EncodeRequest(projected, envelope, engine.policy)
 	diagnostics := appendDiagnostics(projectionDiagnostics, encodeDiagnostics, engine.policy.Limits.Diagnostics)
-	return RequestResult{Request: projected, Envelope: envelope, Body: body, Diagnostics: diagnostics}, encodeRequestErr
+	if encodeRequestErr != nil {
+		return RequestResult{Request: projected, Envelope: envelope, Body: body, Diagnostics: diagnostics}, encodeRequestErr
+	}
+	merged, extensionDiagnostics, mergeErr := mergeRequestExtensions(format, projected, envelope, body)
+	diagnostics = appendDiagnostics(diagnostics, extensionDiagnostics, engine.policy.Limits.Diagnostics)
+	if mergeErr != nil {
+		return RequestResult{Request: projected, Envelope: envelope, Body: body, Diagnostics: diagnostics}, mergeErr
+	}
+	return RequestResult{Request: projected, Envelope: envelope, Body: merged, Diagnostics: diagnostics}, nil
 }
 
 // EncodeResponse validates and encodes an already-neutral response. Settlement
@@ -158,12 +198,22 @@ func (engine *Engine) TranslateRequest(source, target llmprotocol.WireFormat, bo
 	if translateRequestErr != nil {
 		return RequestResult{}, translateRequestErr
 	}
-	request, envelope, diagnostics, translateRequestErr := sourcePair.buffered.DecodeRequest(body, decodePolicy)
+	captured, decodeBody, captureErr := captureRequestExtensions(source, body, engine.policy)
+	if captureErr != nil {
+		return RequestResult{}, captureErr
+	}
+	request, envelope, diagnostics, translateRequestErr := sourcePair.buffered.DecodeRequest(decodeBody, decodePolicy)
 	if translateRequestErr != nil {
 		return RequestResult{Diagnostics: diagnostics}, translateRequestErr
 	}
+	if len(captured) > 0 {
+		request.ExtensionFields = captured
+		request.ExtensionFieldsFormat = source
+		restoreSourceEnvelope(engine.policy, body, &envelope)
+	}
 	applyRequestSemanticDefaults(&request)
 	llmprotocol.MarkDeferredToolLinks(&request)
+	diagnostics = appendDiagnostics(diagnostics, closeTruncatedHistoryCalls(source, &request, engine.policy.Limits), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateRequest(request, engine.policy.Limits); err != nil {
 		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
@@ -184,12 +234,22 @@ func (engine *Engine) TranslateRequest(source, target llmprotocol.WireFormat, bo
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	request, projectionDiagnostics = llmprotocol.ProjectTextVerbosity(request, target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics = llmprotocol.ProjectSamplingForFormat(request, targetPair.buffered.Capabilities(), target)
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(target, targetPair.buffered.Capabilities(), llmprotocol.RequiredCapabilities(request)); err != nil {
 		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
 	encoded, encodeDiagnostics, translateRequestErr := targetPair.buffered.EncodeRequest(request, envelope, engine.policy)
 	diagnostics = appendDiagnostics(diagnostics, encodeDiagnostics, engine.policy.Limits.Diagnostics)
-	return RequestResult{Request: request, Envelope: envelope, Body: encoded, Diagnostics: diagnostics}, translateRequestErr
+	if translateRequestErr != nil {
+		return RequestResult{Request: request, Envelope: envelope, Body: encoded, Diagnostics: diagnostics}, translateRequestErr
+	}
+	merged, extensionDiagnostics, mergeErr := mergeRequestExtensions(target, request, envelope, encoded)
+	diagnostics = appendDiagnostics(diagnostics, extensionDiagnostics, engine.policy.Limits.Diagnostics)
+	if mergeErr != nil {
+		return RequestResult{Request: request, Envelope: envelope, Body: encoded, Diagnostics: diagnostics}, mergeErr
+	}
+	return RequestResult{Request: request, Envelope: envelope, Body: merged, Diagnostics: diagnostics}, nil
 }
 
 func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, body []byte, mutate ResponseMutation) (ResponseResult, error) {
@@ -203,6 +263,8 @@ func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, b
 	if translateResponseErr != nil {
 		return ResponseResult{Diagnostics: diagnostics}, translateResponseErr
 	}
+	diagnostics = appendDiagnostics(diagnostics, engine.stopAtRequestOutputLimit(source, &response, &envelope), engine.policy.Limits.Diagnostics)
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
@@ -211,10 +273,13 @@ func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, b
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, translateResponseErr
 	}
 	if mutate != nil {
-		if err := mutate(&response); err != nil {
+		switch err := mutate(&response); {
+		case errors.Is(err, ErrResponseUnchanged):
+		case err != nil:
 			return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
+		default:
+			response.Generation++
 		}
-		response.Generation++
 	}
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
@@ -423,9 +488,14 @@ func (engine *Engine) NewStreamWithMutation(
 	if err != nil {
 		return nil, err
 	}
-	if !sourcePair.buffered.Capabilities().Supports(llmprotocol.CapabilityStreaming) ||
-		!targetPair.buffered.Capabilities().Supports(llmprotocol.CapabilityStreaming) {
-		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "streaming_unsupported", "source or target wire format does not support streaming", nil)
+	for _, side := range []struct {
+		format llmprotocol.WireFormat
+		pair   codecPair
+	}{{source, sourcePair}, {target, targetPair}} {
+		if !side.pair.buffered.Capabilities().Supports(llmprotocol.CapabilityStreaming) {
+			return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "streaming_unsupported",
+				fmt.Sprintf("the %s API does not stream", side.format.APIName()), nil)
+		}
 	}
 	context.Source = source
 	context.Target = target
@@ -479,7 +549,7 @@ func (engine *Engine) NewEventStreamEncoder(
 		return nil, llmprotocol.NewError(
 			llmprotocol.ErrorUnsupportedFeature,
 			"streaming_unsupported",
-			"wire format does not support streaming",
+			fmt.Sprintf("the %s API does not stream", format.APIName()),
 			nil,
 		)
 	}
@@ -556,7 +626,7 @@ func (engine *Engine) codec(format llmprotocol.WireFormat) (codecPair, error) {
 	if !ok {
 		return codecPair{}, llmprotocol.NewError(
 			llmprotocol.ErrorUnsupportedFeature, "wire_format_unavailable",
-			fmt.Sprintf("wire format %q is unavailable", format), nil,
+			fmt.Sprintf("the Router does not serve the %s API", format.APIName()), nil,
 		)
 	}
 	return pair, nil
@@ -583,6 +653,9 @@ func validatePolicy(policy llmprotocol.Policy) error {
 	if !positiveProtocolLimits(policy.Limits) {
 		return fmt.Errorf("protocol limits must be positive")
 	}
+	if policy.RequestOutputLimit < 0 {
+		return fmt.Errorf("request output limit must not be negative")
+	}
 	return nil
 }
 
@@ -593,12 +666,13 @@ func positiveProtocolLimits(limits llmprotocol.Limits) bool {
 		limits.OutputItems, limits.ContentBlocks, limits.Citations,
 		limits.CitationURLBytes, limits.CitationTitleBytes, limits.JSONDepth,
 		limits.ToolResultDepth, limits.Tools, limits.ToolNameBytes,
-		limits.ToolDescriptionBytes, limits.IdentifierBytes, limits.SchemaBytes,
+		limits.ToolDescriptionBytes, limits.IdentifierBytes, limits.ToolCallIDBytes, limits.SchemaBytes,
 		limits.MetadataBytes, limits.MetadataEntries, limits.MetadataKeyBytes,
 		limits.MetadataValueBytes, limits.ToolArgumentsBytes, limits.ReasoningEffortBytes,
 		limits.StopSequences, limits.StopBytes, limits.LogitBiasEntries, limits.TextBytes,
 		limits.MediaReferenceBytes, limits.MediaDataBytes, limits.SSEFrameBytes,
 		limits.UnfinishedArguments, limits.Events, limits.Diagnostics,
+		limits.RequestExtensionBytes, limits.RequestExtensionMembers,
 	}
 	for _, value := range values {
 		if value <= 0 {
@@ -662,6 +736,14 @@ func (engine *StreamEngine) Push(frame []byte) ([][]byte, []llmprotocol.Event, l
 	return frames, acceptedEvents, diagnostics, nil
 }
 
+// HasPendingContent reports provider content that the decoder has accepted
+// but not emitted as events yet. It is available after a successful Push and
+// does not change event delivery or order.
+func (engine *StreamEngine) HasPendingContent() bool {
+	decoder, ok := engine.decoder.(interface{ hasPendingContent() bool })
+	return ok && decoder.hasPendingContent()
+}
+
 func (engine *StreamEngine) validatePushState() error {
 	if engine == nil || engine.decoder == nil || engine.encoder == nil {
 		return fmt.Errorf("stream codec engine is unavailable")
@@ -711,7 +793,7 @@ func (engine *StreamEngine) prepareEvent(event *llmprotocol.Event) (llmprotocol.
 	if !engine.targetCapabilities.Supports(llmprotocol.CapabilityMatchedStopSequence) {
 		diagnostics = projectMatchedStopSequenceEvent(engine.sourceFormat, engine.targetFormat, event)
 	}
-	if err := projectReasoningContinuityEvent(engine.targetCapabilities, *event); err != nil {
+	if err := projectReasoningContinuityEvent(engine.targetFormat, engine.targetCapabilities, *event); err != nil {
 		if !engine.continuityDropped {
 			engine.continuityDropped = true
 			diagnostics = append(diagnostics, reasoningContinuityDropped(engine.sourceFormat, engine.targetFormat)...)

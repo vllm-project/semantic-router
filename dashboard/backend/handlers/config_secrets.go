@@ -17,7 +17,10 @@ import (
 //nolint:gosec // G101: this is a fixed redaction marker, not a credential.
 const redactedConfigSecret = "__VLLM_SR_REDACTED__"
 
-var configEnvReference = regexp.MustCompile(`^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$`)
+// configEnvReference matches a value that is only an environment reference
+// the Router expands: an uppercase ${NAME} or $NAME. Any other value, such as
+// ${lowercase}, is a literal and is masked like one.
+var configEnvReference = regexp.MustCompile(`^\$(?:\{[A-Z_][A-Z0-9_]*\}|[A-Z_][A-Z0-9_]*)$`)
 
 func callerCanViewConfigSecrets(r *http.Request) bool {
 	if r == nil {
@@ -159,23 +162,8 @@ func redactConfigNodeAt(node *yaml.Node, sensitive bool, path string) bool {
 	return changed
 }
 
-func writeConfigViewJSON(w http.ResponseWriter, r *http.Request, value any) error {
-	data, err := marshalYAMLBytes(value)
-	if err != nil {
-		return err
-	}
-	return writeConfigViewPayloadJSON(w, r, data)
-}
-
 func writeConfigViewPayloadJSON(w http.ResponseWriter, r *http.Request, data []byte) error {
-	var err error
-	if !callerCanViewConfigSecrets(r) {
-		data, err = redactConfigYAML(data)
-		if err != nil {
-			return err
-		}
-	}
-	data, err = sigsyaml.YAMLToJSON(data)
+	data, err := configViewPayloadJSON(data, !callerCanViewConfigSecrets(r))
 	if err != nil {
 		return err
 	}
@@ -183,6 +171,18 @@ func writeConfigViewPayloadJSON(w http.ResponseWriter, r *http.Request, data []b
 	w.Header().Set("Cache-Control", "private, no-store")
 	_, err = w.Write(data)
 	return err
+}
+
+// configViewPayloadJSON is a YAML config view as JSON, its credentials
+// redacted when redact is set.
+func configViewPayloadJSON(data []byte, redact bool) ([]byte, error) {
+	if redact {
+		var err error
+		if data, err = redactConfigYAML(data); err != nil {
+			return nil, err
+		}
+	}
+	return sigsyaml.YAMLToJSON(data)
 }
 
 func sameConfigNode(a, b *yaml.Node) bool {

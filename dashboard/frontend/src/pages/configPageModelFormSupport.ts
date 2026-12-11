@@ -42,7 +42,8 @@ function backendRefAuth(value: unknown): BackendRefAuth | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const entry = value as Record<string, unknown>
   const auth: BackendRefAuth = {}
-  if (entry.credential === 'delegated') auth.credential = 'delegated'
+  if (entry.credential === 'delegated' || entry.credential === 'caller')
+    auth.credential = entry.credential
   if (typeof entry.header === 'string' && entry.header.trim()) auth.header = entry.header.trim()
   // Presence is semantic: an explicit empty prefix sends the bare key instead
   // of the provider's catalog default.
@@ -96,6 +97,8 @@ export function normalizeModelBackendRefs(value: unknown): BackendRefEntry[] {
         normalized.api_key = entry.api_key.trim()
       const tls = backendRefTLS(entry.tls)
       if (tls) normalized.tls = tls
+      if (typeof entry.reasoning_transport === 'string' && entry.reasoning_transport.trim())
+        normalized.reasoning_transport = entry.reasoning_transport.trim()
       return normalized
     })
 }
@@ -362,12 +365,14 @@ export function buildProviderModelPayload(
     typeof data.provider_model_id === 'string' && data.provider_model_id.trim()
       ? data.provider_model_id.trim()
       : undefined
+  // A deployment-bound native alias has no upstream model identity of its own.
+  const fallbackProviderModelID =
+    catalog || existingModel?.deployment ? undefined : existingModel?.provider_model_id || name
   return {
     name,
     catalog,
     reasoning: catalog ? undefined : normalizeReasoning(data),
-    provider_model_id:
-      explicitProviderModelID || (catalog ? undefined : existingModel?.provider_model_id || name),
+    provider_model_id: explicitProviderModelID || fallbackProviderModelID,
     api_format:
       typeof data.api_format === 'string' && data.api_format.trim()
         ? data.api_format.trim()

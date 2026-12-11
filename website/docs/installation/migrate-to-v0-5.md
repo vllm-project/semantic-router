@@ -458,8 +458,9 @@ providers:
 | `use_nli` and the NLI explainer fields | Removed: the rule's spans stay in the response |
 
 A backend's inline `api_key` still loads; it cannot be combined with
-`auth.api_key_env`. [Migrate model resources](./model-resource-migration)
-shows each form in full.
+`auth.api_key_env` or `auth.api_key_file`, and a Dashboard save moves it into
+a key file ([Move an existing literal key](./security-hardening#move-an-existing-literal-key)).
+[Migrate model resources](./model-resource-migration) shows each form in full.
 
 A Looper algorithm's `model_names` sent a request for one of those names
 through the default recipe's decisions of that algorithm alone (`workflows`
@@ -567,6 +568,17 @@ public set and every trace member.
 ```bash
 vllm-sr config validate --config config.migrated.yaml
 vllm-sr serve --config config.migrated.yaml
+```
+
+A local stack whose Dashboard edited the configuration keeps those edits in
+its active runtime configuration, `.vllm-sr/runtime-config.yaml`, and
+`vllm-sr serve` keeps serving that file, still at the old schema, with a
+warning. Migrate that file instead when the edits should stay, then replace
+the active configuration:
+
+```bash
+vllm-sr config migrate --config .vllm-sr/runtime-config.yaml --output config.migrated.yaml --force
+vllm-sr serve --config config.migrated.yaml --replace-active-config
 ```
 
 ## Behavior to expect

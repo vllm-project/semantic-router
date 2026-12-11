@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
@@ -14,7 +15,8 @@ func TestNeutralSessionRestoresPreviousModel(t *testing.T) {
 	t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
 	messages := []llmprotocol.Message{neutralTextMessage(llmprotocol.RoleUser, "remember me")}
 	sessionID := deriveSessionIDFromSemanticMessages(messages, "user-prev")
-	sessiontelemetry.RecordLastModel(sessionID, "model-a")
+	// An authenticated user's session is keyed under the user's namespace.
+	sessiontelemetry.RecordLastModel(sessiontelemetry.RoutingSessionKey("", sessionID, "principal", cache.UserScopeNamespace("user-prev")), "model-a")
 	ctx := &RequestContext{
 		Headers:         map[string]string{"x-authz-user-id": "user-prev"},
 		SemanticRequest: &llmprotocol.Request{Generation: 1, Messages: messages},

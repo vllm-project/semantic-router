@@ -27,16 +27,22 @@ func (d *decompiler) decompileKeywordSignals() {
 			d.write("  fuzzy_threshold: %d\n", kw.FuzzyThreshold)
 		}
 		if kw.BM25Threshold != 0 {
-			d.write("  bm25_threshold: %v\n", kw.BM25Threshold)
+			d.write("  bm25_threshold: %s\n", formatDSLFloat32(kw.BM25Threshold))
 		}
 		if kw.NgramThreshold != 0 {
-			d.write("  ngram_threshold: %v\n", kw.NgramThreshold)
+			d.write("  ngram_threshold: %s\n", formatDSLFloat32(kw.NgramThreshold))
 		}
 		if kw.NgramArity != 0 {
 			d.write("  ngram_arity: %d\n", kw.NgramArity)
 		}
 		if kw.IncludeHistory {
 			d.write("  include_history: true\n")
+		}
+		if input := keywordInputValue(kw.Input); len(input) > 0 {
+			d.write("  input: %s\n", formatPluginConfigValue(fieldsToMap(input)))
+		}
+		if kw.OnUnscanned != "" {
+			d.write("  on_unscanned: %q\n", kw.OnUnscanned)
 		}
 		if kw.Count != nil {
 			d.write("  count: %s\n", formatPluginConfigValue(numericPredicateToMap(kw.Count)))
@@ -55,7 +61,7 @@ func (d *decompiler) decompileLanguageSignals() {
 			d.write("  description: %q\n", lang.Description)
 		}
 		if lang.Threshold != 0 {
-			d.write("  threshold: %g\n", lang.Threshold)
+			d.write("  threshold: %s\n", formatDSLFloat32(lang.Threshold))
 		}
 		d.write("}\n\n")
 	}
@@ -126,6 +132,28 @@ func (d *decompiler) decompileInputModalitySignals() {
 	}
 }
 
+func (d *decompiler) decompileAgentSignals() {
+	for _, rule := range d.cfg.AgentRules {
+		d.write("SIGNAL agent %s {\n", quoteName(rule.Name))
+		if rule.Description != "" {
+			d.write("  description: %q\n", rule.Description)
+		}
+		if rule.Role != "" {
+			d.write("  role: %q\n", rule.Role)
+		}
+		if rule.Harness != "" {
+			d.write("  harness: %q\n", rule.Harness)
+		}
+		if len(rule.Types) > 0 {
+			d.write("  types: %s\n", formatStringArray(rule.Types))
+		}
+		if len(rule.RequestClasses) > 0 {
+			d.write("  request_classes: %s\n", formatStringArray(rule.RequestClasses))
+		}
+		d.write("}\n\n")
+	}
+}
+
 func (d *decompiler) decompileSystemOneSignals() {
 	for _, rule := range d.cfg.SystemOneRules {
 		d.write("SIGNAL systemone %s {\n", quoteName(rule.Name))
@@ -188,8 +216,17 @@ func systemOneInputValue(input config.SystemOneInput) map[string]interface{} {
 	if input.PreviousTurns > 0 {
 		value["previous_turns"] = input.PreviousTurns
 	}
+	if input.HistoryTurns > 0 {
+		value["history_turns"] = input.HistoryTurns
+	}
+	if input.MaxStateBytes > 0 {
+		value["max_state_bytes"] = input.MaxStateBytes
+	}
 	if !input.ReadsRequest() {
 		value["request"] = false
+	}
+	if input.Render != "" {
+		value["render"] = input.Render
 	}
 	return value
 }
@@ -284,7 +321,7 @@ func (d *decompiler) decompileProjectionPartition(partition config.ProjectionPar
 		d.write("  semantics: %q\n", partition.Semantics)
 	}
 	if partition.Temperature != 0 {
-		d.write("  temperature: %v\n", partition.Temperature)
+		d.write("  temperature: %s\n", formatDSLFloat(partition.Temperature))
 	}
 	if len(partition.Members) > 0 {
 		d.write("  members: %s\n", formatStringArray(partition.Members))

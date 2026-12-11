@@ -177,3 +177,6 @@ export const useAuth = (): AuthContextValue => {
   }
   return value
 }
+
+/** The signed-in user, or null outside an AuthProvider, for views that only adapt to who is looking. */
+export const useAuthUser = (): AuthContextValue['user'] | null => useContext(AuthContext)?.user ?? null

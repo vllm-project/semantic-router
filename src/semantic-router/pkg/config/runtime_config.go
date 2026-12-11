@@ -8,12 +8,24 @@ type LooperConfig struct {
 	EntrypointModels []string `yaml:"-"`
 	// Endpoint points a connector client built in code at a chat completions
 	// URL; the Router's Loopers make their model calls in process.
-	Endpoint           string            `yaml:"-"`
-	GRPCMaxMsgSizeMB   int               `yaml:"grpc_max_msg_size_mb,omitempty"`
-	MaxResponseBytesMB int               `yaml:"max_response_bytes_mb,omitempty"`
-	TimeoutSeconds     int               `yaml:"timeout_seconds,omitempty"`
-	Headers            map[string]string `yaml:"headers,omitempty"`
-	Flow               FlowRuntimeConfig `yaml:"flow,omitempty"`
+	Endpoint           string                `yaml:"-"`
+	GRPCMaxMsgSizeMB   int                   `yaml:"grpc_max_msg_size_mb,omitempty"`
+	MaxResponseBytesMB int                   `yaml:"max_response_bytes_mb,omitempty"`
+	TimeoutSeconds     int                   `yaml:"timeout_seconds,omitempty"`
+	Headers            map[string]string     `yaml:"headers,omitempty"`
+	Flow               FlowRuntimeConfig     `yaml:"flow,omitempty"`
+	Streaming          LooperStreamingConfig `yaml:"streaming,omitempty"`
+}
+
+type LooperStreamingConfig struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+}
+
+func (l *LooperConfig) IsStreamingEnabled() bool {
+	if l == nil || l.Streaming.Enabled == nil {
+		return false
+	}
+	return *l.Streaming.Enabled
 }
 
 func (l *LooperConfig) GetTimeout() int {
@@ -95,45 +107,8 @@ type RedisConfig struct {
 }
 
 // ValkeyConfig defines the complete configuration structure for Valkey cache backend.
-type ValkeyConfig struct {
-	Connection struct {
-		Host     string `json:"host" yaml:"host"`
-		Port     int    `json:"port" yaml:"port"`
-		Database int    `json:"database" yaml:"database"`
-		Password string `json:"password" yaml:"password"`
-		Timeout  int    `json:"timeout" yaml:"timeout"`
-		TLS      struct {
-			Enabled  bool   `json:"enabled" yaml:"enabled"`
-			CertFile string `json:"cert_file" yaml:"cert_file"`
-			KeyFile  string `json:"key_file" yaml:"key_file"`
-			CAFile   string `json:"ca_file" yaml:"ca_file"`
-		} `json:"tls" yaml:"tls"`
-	} `json:"connection" yaml:"connection"`
-	Index struct {
-		Name        string `json:"name" yaml:"name"`
-		Prefix      string `json:"prefix" yaml:"prefix"`
-		VectorField struct {
-			Name       string `json:"name" yaml:"name"`
-			Dimension  int    `json:"dimension" yaml:"dimension"`
-			MetricType string `json:"metric_type" yaml:"metric_type"`
-		} `json:"vector_field" yaml:"vector_field"`
-		IndexType string `json:"index_type" yaml:"index_type"`
-		Params    struct {
-			M              int `json:"M" yaml:"M"`
-			EfConstruction int `json:"efConstruction" yaml:"efConstruction"`
-		} `json:"params" yaml:"params"`
-	} `json:"index" yaml:"index"`
-	Search struct {
-		TopK int `json:"topk" yaml:"topk"`
-	} `json:"search" yaml:"search"`
-	Development struct {
-		DropIndexOnStartup bool `json:"drop_index_on_startup" yaml:"drop_index_on_startup"`
-		AutoCreateIndex    bool `json:"auto_create_index" yaml:"auto_create_index"`
-	} `json:"development" yaml:"development"`
-	Logging struct {
-		Level string `json:"level" yaml:"level"`
-	} `json:"logging" yaml:"logging"`
-}
+// It shares the exact field layout and tags of RedisConfig while remaining a distinct named Go type.
+type ValkeyConfig RedisConfig
 
 // MilvusConfig defines the complete configuration structure for Milvus cache backend.
 type MilvusConfig struct {
@@ -339,15 +314,29 @@ type MemoryQdrantConfig struct {
 }
 
 // ResponseAPIConfig controls response and conversation history storage.
-// StoreBackend defaults to "redis" for durable storage that survives router
-// restarts. Set to "memory" only for local development — all history is lost
-// when the router process exits.
+// An omitted StoreBackend is "redis" when the Redis block names a server, as a
+// configuration written when Redis was the default does, and "memory"
+// otherwise, which needs no service but loses all history when the router
+// process exits. vllm-sr serve selects the Redis it runs when the
+// configuration names no store.
 type ResponseAPIConfig struct {
 	Enabled      bool                   `yaml:"enabled"`
 	StoreBackend string                 `yaml:"store_backend,omitempty"`
 	TTLSeconds   int                    `yaml:"ttl_seconds"`
 	MaxResponses int                    `yaml:"max_responses"`
 	Redis        ResponseAPIRedisConfig `yaml:"redis,omitempty"`
+}
+
+// withDefaultStoreBackend resolves an omitted StoreBackend.
+func (c ResponseAPIConfig) withDefaultStoreBackend() ResponseAPIConfig {
+	if c.StoreBackend != "" {
+		return c
+	}
+	c.StoreBackend = "memory"
+	if c.Redis.Address != "" || len(c.Redis.ClusterAddresses) > 0 || c.Redis.ConfigPath != "" {
+		c.StoreBackend = "redis"
+	}
+	return c
 }
 
 type ResponseAPIRedisConfig struct {
@@ -372,9 +361,13 @@ type ResponseAPIRedisConfig struct {
 
 // RouterReplayConfig says where routing-decision replay records are stored.
 // A router_replay plugin turns recording on and says what a record captures.
-// Without a storage configuration records stay in memory. Supported
-// backends: "postgres", "redis", "milvus", "qdrant", "memory". Production
-// deployments should configure a durable backend.
+// Supported backends: "file", "postgres", "redis", "milvus", "qdrant",
+// "memory". The default, "file", writes each record that holds no prompt or
+// body text once its request ends to .vllm-sr/router-replay.jsonl in the
+// configuration's directory, at most 1,000 of them, and keeps them in memory
+// where a plugin captures text, that directory cannot be written or another
+// process holds the file. Shared or production deployments should configure
+// postgres or redis.
 type RouterReplayConfig struct {
 	StoreBackend string                      `json:"store_backend,omitempty" yaml:"store_backend,omitempty"`
 	TTLSeconds   int                         `json:"ttl_seconds" yaml:"ttl_seconds"`
@@ -383,6 +376,12 @@ type RouterReplayConfig struct {
 	Postgres     *RouterReplayPostgresConfig `json:"postgres,omitempty" yaml:"postgres,omitempty"`
 	Milvus       *RouterReplayMilvusConfig   `json:"milvus,omitempty" yaml:"milvus,omitempty"`
 	Qdrant       *RouterReplayQdrantConfig   `json:"qdrant,omitempty" yaml:"qdrant,omitempty"`
+}
+
+// RouterReplayStoreBackends are the store_backend values Router Replay can
+// create; an empty one picks the default.
+func RouterReplayStoreBackends() []string {
+	return []string{"file", "memory", "redis", "postgres", "milvus", "qdrant"}
 }
 
 type RouterReplayRedisConfig struct {

@@ -29,6 +29,8 @@ var (
 		validateContextWindowContracts,
 		validateRouterHeadersContracts,
 		validateDrainTimeoutContract,
+		validateBudgetsContract,
+		validateRateLimitContracts,
 		validateFlowContracts,
 		validateModelAdmissionContracts,
 		validateModelSignalTimeoutContracts,
@@ -39,8 +41,11 @@ var (
 		validateForwardedIdentityHeaders,
 		validateGlobalModelBindingContracts,
 		validateGlobalToolSessionsContracts,
+		validateGuardVerdictStore,
 		validateGlobalRouterReplayCaptureContracts,
+		validateGlobalRouterReplayStoreBackend,
 		validateGlobalPluginContracts,
+		validateMaskingIdentity,
 	}
 
 	// These contracts need the complete routing graph, including all recipes.

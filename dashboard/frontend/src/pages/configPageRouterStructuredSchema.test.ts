@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ROUTER_CONFIG_EXTENSION } from '../generated/routerConfigContract'
 import type { FieldSchema } from '../lib/dslSchemas'
 import { routerConfigFieldAtPath } from '../lib/routerConfigSchema'
+import { DEFAULT_SECTIONS } from './configPageRouterDefaultsCatalog'
 import { buildRouterSectionCards } from './configPageRouterDefaultsSupport'
 import { getRouterStructuredFieldDefinition } from './configPageRouterStructuredFields'
 import {
@@ -68,6 +69,24 @@ describe('router defaults structured schemas', () => {
     })
   })
 
+  it('offers the file store Replay keeps its records in by default', () => {
+    const card = buildRouterSectionCards({ config: null, routerConfig: {}, routerDefaults: null }).find(
+      (item) => item.key === 'router_replay',
+    )!
+    expect(card.editFields.find((field) => field.name === 'store_backend')?.options).toContain('file')
+    expect((DEFAULT_SECTIONS.router_replay as { store_backend?: string }).store_backend).toBe('file')
+  })
+
+  it('offers exactly the Replay stores the Router accepts', () => {
+    const card = buildRouterSectionCards({ config: null, routerConfig: {}, routerDefaults: null }).find(
+      (item) => item.key === 'router_replay',
+    )!
+    const offered = card.editFields.find((field) => field.name === 'store_backend')?.options
+    const accepted = routerConfigFieldAtPath(['global', 'services', 'router_replay', 'store_backend'])
+    expect(offered).toEqual(accepted?.options?.filter(Boolean))
+    expect(offered).toEqual(['file', 'memory', 'redis', 'postgres', 'milvus', 'qdrant'])
+  })
+
   it('normalizes typed lists and objects while preserving advanced keys', () => {
     const normalized = normalizeRouterStructuredFields('router_core', {
       list_backend_models: true,
@@ -90,17 +109,21 @@ describe('router defaults structured schemas', () => {
     expect(normalized.skip_processing).toEqual({ enabled: true })
   })
 
-  it('does not reintroduce removed automatic model fields', () => {
+  it('saves strict entrypoint mode without reintroducing removed automatic model fields', () => {
     const cards = buildRouterSectionCards({
       config: null,
       routerConfig: { router_core: { strategy: 'priority' } },
       routerDefaults: null,
     })
     const routerCore = cards.find((card) => card.key === 'router_core')
-    const patch = routerCore?.save(routerCore.editData) as {
+    expect(routerCore?.editFields.find((field) => field.name === 'entrypoints_only')?.type).toBe(
+      'boolean',
+    )
+    const patch = routerCore?.save({ ...routerCore.editData, entrypoints_only: true }) as {
       router?: Record<string, unknown>
     }
 
+    expect(patch.router).toHaveProperty('entrypoints_only', true)
     expect(patch.router).not.toHaveProperty('auto_model_names')
   })
 
@@ -230,6 +253,49 @@ describe('router defaults structured schemas', () => {
     expect(embeddingPatch.model_catalog?.embeddings).not.toHaveProperty('semantic')
   })
 
+  it('edits spend budgets as their own services card', () => {
+    const cards = buildRouterSectionCards({
+      config: null,
+      routerConfig: {
+        budgets: {
+          run: { limit: 2 },
+          users: [{ name: 'daily', match: { group: 'eng' }, limit: 10, window: 'day' }],
+        },
+      },
+      routerDefaults: null,
+    })
+    const budgets = cards.find((card) => card.key === 'budgets')
+    expect(budgets?.title).toBe('Spend Budgets')
+    expect(budgets?.layer).toBe('services')
+    expect(budgets?.summary).toEqual(
+      expect.arrayContaining([
+        { label: 'Run limit', value: '2 USD' },
+        { label: 'User budgets', value: '1' },
+        { label: 'Unpriced calls', value: 'refuse' },
+      ]),
+    )
+    expect(budgets?.editFields.map((field) => field.name)).toEqual(
+      expect.arrayContaining(['currency', 'unpriced', 'output_reserve_tokens', 'run', 'users']),
+    )
+    const window = ROUTER_STRUCTURED_FIELDS.budgets?.users.schema.item?.fields?.window
+    expect(window?.options).toEqual(['hour', 'day', 'week', 'month'])
+    expect(
+      budgets?.save({
+        unpriced: 'allow',
+        run: { limit: 5, idle_timeout_seconds: 3600 },
+        users: [{ name: 'daily', match: { user: '*' }, limit: 10, window: 'day' }],
+      }),
+    ).toEqual({
+      services: {
+        budgets: {
+          unpriced: 'allow',
+          run: { limit: 5, idle_timeout_seconds: 3600 },
+          users: [{ name: 'daily', match: { user: '*' }, limit: 10, window: 'day' }],
+        },
+      },
+    })
+  })
+
   it('surfaces canonical global capabilities while leaving KBs to the raw config', () => {
     const cards = buildRouterSectionCards({
       config: null,
@@ -265,6 +331,30 @@ describe('router defaults structured schemas', () => {
       if (['model_catalog.kbs', 'model_catalog.bindings'].includes(section.path.join('.'))) continue
       expect(renderedPaths).toContain(section.path.join('.'))
     }
+  })
+
+  it('edits the protection cache economics with their bounds', () => {
+    const economics =
+      ROUTER_STRUCTURED_FIELDS.learning?.protection.schema.fields?.tuning.fields?.cache_economics
+    expect(economics?.label).toBe('Cache Economics')
+    expect(Object.keys(economics?.fields ?? {})).toEqual([
+      'enabled',
+      'cache_ttl_seconds',
+      'default_remaining_turns',
+    ])
+    expect(
+      normalizeRouterStructuredValue(economics!, {
+        enabled: true,
+        cache_ttl_seconds: 3600,
+        default_remaining_turns: 5,
+      }),
+    ).toEqual({ enabled: true, cache_ttl_seconds: 3600, default_remaining_turns: 5 })
+    expect(() => normalizeRouterStructuredValue(economics!, { cache_ttl_seconds: 0 })).toThrow(
+      /at least 1/i,
+    )
+    expect(() => normalizeRouterStructuredValue(economics!, { default_remaining_turns: 0 })).toThrow(
+      /at least 1/i,
+    )
   })
 
   it('recursively augments specialized controls with every generated nested field', () => {

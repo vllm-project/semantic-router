@@ -67,7 +67,7 @@ recipes:
 | `predicate` | The least probability of a span; by default the model's calibrated threshold (0.18 on vela3-fast), else 0.5 |
 | `ignore_labels` | Labels the rule never counts |
 | `input.history` | Also read the earlier user turns |
-| `input.tool_results` | Also read the request's tool results |
+| `input.tool_results` | Also read the request's tool results. On a held tool turn a rule decisions read only by its match still runs; see [hold the decision on tool turns](../../learning/protection.md#hold-the-decision-on-tool-turns) |
 | `input.request` | `false` leaves the current user turn out, so the rule reads only the earlier user turns or tool results it names |
 | `on_unscanned` | What the rule reports when only some windows of a long input were read: `best_effort` (the default), `match`, `no_match` or `unknown` |
 | `min_coverage` | With `best_effort`, the share of the windows, 0 to 1, that must have been read to decide on them; below it the rule is unknown. Off by default |
@@ -82,8 +82,11 @@ its 0.18 accepts every span it returns.
 ### What it reads
 
 The question reads the current user turn, the earlier user turns with
-`input.history`, and the textual tool results with `input.tool_results`;
-tool calls and non-text content are not read. It also reads what
+`input.history`, and the textual tool results with `input.tool_results`,
+including what an Anthropic server tool such as `web_fetch` returned; tool
+calls and non-text content are not read. A fetched PDF or a search result's
+encrypted content reaches the model but not the detector, so it leaves the
+scan incomplete. It also reads what
 `global.router.routing_input` removes from the routing text, so personal data
 cannot hide in a fake memory block.
 

@@ -34,9 +34,18 @@ type CanonicalConfig struct {
 	Entrypoints []CanonicalEntrypoint `yaml:"entrypoints,omitempty"`
 	// Evaluation defines operator-owned benchmarks, indices, and model measurements.
 	Evaluation *CanonicalEvaluation `yaml:"evaluation,omitempty"`
+	// Tag is an operator-chosen tag of this config, e.g. a git tag or a
+	// counter kept by deploy tooling. It has no effect on routing, is unrelated to
+	// the schema Version and to the Router's release, and is part of the hashed
+	// document. The Router reports it next to the config hash.
+	Tag string `yaml:"tag,omitempty"`
 
 	globalOverrideRaw *StructuredPayload `yaml:"-"`
 }
+
+// MaxConfigTagLength bounds the tag: it is shown in UIs and echoed
+// in a response header, so it must stay short and printable.
+const MaxConfigTagLength = 128
 
 // CanonicalConfigDocument is the complete product configuration document. Its
 // canonical Router payload is embedded so every consumer shares the same Go
@@ -97,6 +106,7 @@ type CanonicalSignals struct {
 	Conversation  []ConversationRule  `yaml:"conversation,omitempty"`
 	Metadata      []MetadataRule      `yaml:"metadata,omitempty"`
 	InputModality []InputModalityRule `yaml:"input_modality,omitempty"`
+	Agent         []AgentRule         `yaml:"agent,omitempty"`
 	SystemOne     []SystemOneRule     `yaml:"systemone,omitempty"`
 }
 
@@ -144,7 +154,7 @@ func isCanonicalConfig(raw map[string]interface{}) bool {
 	return hasGlobal || hasRecipes || hasEntrypoints
 }
 
-func normalizeCanonicalConfig(canonical *CanonicalConfig) (*RouterConfig, error) {
+func normalizeCanonicalConfig(canonical *CanonicalConfig, skipExternalAssets bool) (*RouterConfig, error) {
 	if err := validateCanonicalContract(canonical); err != nil {
 		return nil, err
 	}
@@ -174,12 +184,16 @@ func normalizeCanonicalConfig(canonical *CanonicalConfig) (*RouterConfig, error)
 	}
 
 	cfg := DefaultGlobalConfig()
+	cfg.SkipExternalAssetValidation = skipExternalAssets
 	if applyErr := applyCanonicalGlobal(&cfg, &global); applyErr != nil {
 		return nil, applyErr
 	}
 
 	cfg.Listeners = append([]Listener(nil), canonical.Listeners...)
 	if err := normalizeListenerAPIs(cfg.Listeners); err != nil {
+		return nil, err
+	}
+	if err := readListenerKeyFiles(cfg.Listeners, skipExternalAssets); err != nil {
 		return nil, err
 	}
 	cfg.ModelConfig = make(map[string]ModelParams)
@@ -191,8 +205,11 @@ func normalizeCanonicalConfig(canonical *CanonicalConfig) (*RouterConfig, error)
 		return nil, err
 	}
 	cfg.DefaultBackendTLS = cloneProviderDefaultsTLS(canonical.Providers.Defaults.TLS)
+	cfg.ReasoningMinOutputTokens = canonical.Providers.Defaults.ReasoningMinOutputTokens
+	cfg.ReasoningEffortPolicy = canonical.Providers.Defaults.ReasoningEffortPolicy
 	cfg.EffectiveModelRegistry = effective
 	cfg.Evaluation = cloneCanonicalEvaluation(canonical.Evaluation)
+	cfg.Tag = canonical.Tag
 	if err := validateNativeRoutingConfig(&cfg); err != nil {
 		return nil, err
 	}
@@ -208,6 +225,9 @@ func validateCanonicalContract(canonical *CanonicalConfig) error {
 	if err := validateCanonicalVersion(canonical); err != nil {
 		return err
 	}
+	if err := validateCanonicalTag(canonical.Tag); err != nil {
+		return err
+	}
 	if err := validateCanonicalNativeResources(canonical); err != nil {
 		return err
 	}
@@ -217,6 +237,10 @@ func validateCanonicalContract(canonical *CanonicalConfig) error {
 	if err := validateCanonicalDelegatedBackends(canonical); err != nil {
 		return err
 	}
+	if global := canonical.Global; global != nil && global.Router.StreamedBody.Enabled && global.Router.StreamedBody.MaxBytes <= 0 {
+		// The handler accumulates without a bound until this names a ceiling.
+		return fmt.Errorf("global.router.streamed_body.max_bytes: an enabled streamed body needs a positive max_bytes")
+	}
 	cards, err := canonicalModelCardIndex(canonical.Providers.Models)
 	if err != nil {
 		return err
@@ -225,7 +249,22 @@ func validateCanonicalContract(canonical *CanonicalConfig) error {
 	if err != nil {
 		return err
 	}
+	if canonical.Providers.Defaults.ReasoningMinOutputTokens < 0 {
+		return fmt.Errorf("providers.defaults.reasoning_min_output_tokens must not be negative")
+	}
+	if err := validateReasoningEffortPolicy("providers.defaults.reasoning_effort_policy", canonical.Providers.Defaults.ReasoningEffortPolicy); err != nil {
+		return err
+	}
 	return validateCanonicalDefaultModel(canonical.Providers, aliases, cards)
+}
+
+func validateReasoningEffortPolicy(path, policy string) error {
+	switch policy {
+	case "", ReasoningEffortAlways, ReasoningEffortWhenClientUnset, ReasoningEffortNever:
+		return nil
+	default:
+		return fmt.Errorf("%s must be %s, %s or %s, got %q", path, ReasoningEffortAlways, ReasoningEffortWhenClientUnset, ReasoningEffortNever, policy)
+	}
 }
 
 // validateCanonicalDelegatedBackends checks every backend_ref whose auth is
@@ -450,7 +489,7 @@ func validateCanonicalReasoning(modelName string, reasoning *CanonicalReasoning)
 	return nil
 }
 
-func validateCanonicalDecisions(path string, decisions []Decision, aliases map[string]CanonicalProviderModel, cards map[string]RoutingModel) error {
+func validateCanonicalDecisions(path string, decisions []Decision, aliases map[string]CanonicalProviderModel, cards map[string]RoutingModel, defaultModel string, defaults []DecisionPlugin) error {
 	decisionNames := make(map[string]bool, len(decisions))
 	for _, decision := range decisions {
 		if decision.Name != "" {
@@ -463,9 +502,44 @@ func validateCanonicalDecisions(path string, decisions []Decision, aliases map[s
 		if err := validateCanonicalDecisionModelRefs(path, decision, aliases, cards); err != nil {
 			return err
 		}
+		effective, err := effectiveDecisionPlugins(defaults, decision)
+		if err != nil {
+			return fmt.Errorf("%s.decisions[%s].plugins: %w", path, decision.Name, err)
+		}
+		if !canonicalDecisionNamesAModel(decision, effective) && len(aliases) > 0 &&
+			(defaultModel == "" || !canonicalDefaultModelExists(defaultModel, aliases, cards)) {
+			// The routing runtime falls back to the default model when a
+			// decision names none, so a document that declares models has to
+			// declare the fallback too. A routing-only fragment declares none.
+			return fmt.Errorf(
+				"%s.decisions[%s]: names no model and providers.defaults.model %q is not declared",
+				path, decision.Name, defaultModel,
+			)
+		}
 	}
 
 	return nil
+}
+
+// canonicalDecisionNamesAModel reports whether a decision answers with a model
+// of its own or bypasses the default-model fallback. Fusion can execute its
+// own analysis models. A fast response, declared here or layered in from its
+// recipe, and an explicit route also bypass the fallback. Candidate iterations
+// still resolve their turns through it. plugins are the decision's effective
+// ones.
+func canonicalDecisionNamesAModel(decision Decision, plugins []DecisionPlugin) bool {
+	if len(decision.ModelRefs) > 0 {
+		return true
+	}
+	if FastResponsePluginOf(plugins) != nil {
+		return true
+	}
+	if decision.Action != nil && decision.Action.Type == DecisionActionRoute {
+		return true
+	}
+	algorithm := decision.Algorithm
+	return algorithm != nil && algorithm.Type == DecisionAlgorithmFusion &&
+		algorithm.Fusion != nil && len(algorithm.Fusion.AnalysisModels) > 0
 }
 
 // validateCanonicalDecisionModelRefs checks the models a decision names: its
@@ -488,10 +562,10 @@ func validateCanonicalModelRefs(path string, refs []ModelRef, aliases map[string
 		if modelRef.Model == "" {
 			continue
 		}
-		if len(aliases) > 0 {
-			if _, ok := aliases[modelRef.Model]; !ok && !aliasLoRAExists(modelRef.Model, aliases, cards) {
-				return fmt.Errorf("%s[%s] references unknown model %q", path, modelRef.Model, modelRef.Model)
-			}
+		if _, ok := aliases[modelRef.Model]; !ok && len(aliases) > 0 && !aliasLoRAExists(modelRef.Model, aliases, cards) {
+			// A document that declares models names them, but a routing-only
+			// fragment references models the document it lands in declares.
+			return fmt.Errorf("%s[%s] references unknown model %q", path, modelRef.Model, modelRef.Model)
 		}
 		if modelRef.LoRAName == "" {
 			continue
@@ -549,6 +623,7 @@ func normalizeSignals(signals CanonicalSignals) Signals {
 		ConversationRules:  append([]ConversationRule(nil), signals.Conversation...),
 		MetadataRules:      append([]MetadataRule(nil), signals.Metadata...),
 		InputModalityRules: append([]InputModalityRule(nil), signals.InputModality...),
+		AgentRules:         append([]AgentRule(nil), signals.Agent...),
 		SystemOneRules:     append([]SystemOneRule(nil), signals.SystemOne...),
 	}
 }
@@ -649,4 +724,19 @@ func routingModelHasLoRA(model RoutingModel, loraName string) bool {
 		}
 	}
 	return false
+}
+
+// validateCanonicalTag keeps the tag short and printable: the Router
+// echoes it in an HTTP header, where control characters would split the
+// header, and UIs show it as a label.
+func validateCanonicalTag(tag string) error {
+	if len(tag) > MaxConfigTagLength {
+		return fmt.Errorf("tag: at most %d characters, got %d", MaxConfigTagLength, len(tag))
+	}
+	for _, r := range tag {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("tag: control characters are not allowed")
+		}
+	}
+	return nil
 }

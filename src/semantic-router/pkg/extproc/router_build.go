@@ -2,15 +2,18 @@ package extproc
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/authz"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/maskingregistry"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/memory"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/binding"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/serving"
@@ -49,6 +52,7 @@ type routerComponents struct {
 	replayRecorder              *routerreplay.Recorder
 	replayStoreShared           bool
 	replayRecorders             map[string]*routerreplay.Recorder
+	toolEvents                  *store.ToolEventStore
 	shadowDispatcher            *shadowDispatcher
 	modelSelector               *selection.Registry
 	recipeModelSelectors        map[config.RecipeName]*selection.Registry
@@ -67,6 +71,7 @@ type routerComponents struct {
 	recipeFallbackOrchestrators map[config.RecipeName]*fallback.Orchestrator
 	fallbackCircuitBreaker      *fallback.BackendCircuitBreaker
 	resources                   *resourceScope
+	maskingIdentities           map[string]*maskingregistry.Identity
 }
 
 // NewOpenAIRouter creates a new OpenAI API router instance.
@@ -76,11 +81,17 @@ func NewOpenAIRouter(configPath string) (*OpenAIRouter, error) {
 		return nil, err
 	}
 
+	policy, problems := clientauth.Compile(cfg.Entrypoints, cfg.EntrypointsOnly, os.LookupEnv)
+	if len(problems) != 0 {
+		return nil, fmt.Errorf("%s: %s", problems[0].Path, problems[0].Message)
+	}
 	router, err := buildOpenAIRouterFromConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
 
+	router.fileClientAuth = policy
+	router.commitReplayFileRetention()
 	config.Replace(cfg)
 	publishRouterLearningStateStore(router)
 	logLoadedRouterConfig(configPath, cfg)
@@ -317,6 +328,7 @@ func assembleRouterComponents(cfg *config.RouterConfig, pool *binding.Pool, sign
 	components.resources.add(func() error {
 		return closeReplayRecorders(components.replayRecorder, components.replayRecorders, components.replayStoreShared)
 	})
+	components.useReplayToolEvents(cfg)
 	components.shadowDispatcher = newShadowDispatcher()
 	components.resources.add(components.shadowDispatcher.Close)
 	components.buildFallbackRuntime()
@@ -420,6 +432,10 @@ func (components *routerComponents) buildEarlyResources() error {
 	if err != nil {
 		return rollbackResources(components.resources, err)
 	}
+	components.maskingIdentities, err = openMaskingIdentities(components.cfg)
+	if err != nil {
+		return rollbackResources(components.resources, err)
+	}
 
 	// The service wraps the generation's configuration around the recipe
 	// classifiers, which the signal runtime owns.
@@ -505,6 +521,7 @@ func (components *routerComponents) buildRouter() *OpenAIRouter {
 	router := &OpenAIRouter{
 		signals:                     components.signals,
 		Config:                      components.cfg,
+		maskingIdentities:           components.maskingIdentities,
 		Embeddings:                  components.embeddings,
 		serviceEmbeddings:           components.serviceEmbeddings,
 		cacheEmbeddings:             components.cacheEmbeddings,
@@ -523,6 +540,7 @@ func (components *routerComponents) buildRouter() *OpenAIRouter {
 		RecipeModelSelectors:        components.recipeModelSelectors,
 		LookupTable:                 components.lookupTable,
 		ReplayRecorders:             components.replayRecorders,
+		toolEvents:                  components.toolEvents,
 		ShadowDispatcher:            components.shadowDispatcher,
 		MemoryStore:                 components.memoryStore,
 		MemoryStatus:                components.memoryStatus,

@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -11,7 +13,9 @@ import (
 	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
-// ConfigHandler reads and serves the config as JSON from the local config file.
+// ConfigHandler reads and serves the config as JSON from the local config
+// file, built once per revision of the file and credential view, and
+// revalidated by its entity tag.
 func ConfigHandler(configPath string, readonlyMode bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -19,23 +23,40 @@ func ConfigHandler(configPath string, readonlyMode bool) http.HandlerFunc {
 			return
 		}
 
-		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-
-		configData, err := readCanonicalConfigFile(configPath)
+		data, err := readPersistedDashboardConfig(configPath)
 		if err != nil {
 			log.Printf("Failed to read config: %v", err)
 			http.Error(w, "Failed to read config", http.StatusInternalServerError)
 			return
 		}
-		if err := writeConfigViewJSON(w, r, configData); err != nil {
-			log.Printf("Error encoding config to JSON: %v", err)
+		body, err := configAllView(data, callerCanViewConfigSecrets(r))
+		if err != nil {
+			log.Printf("Failed to read config: %v", err)
+			http.Error(w, "Failed to read config", http.StatusInternalServerError)
+			return
 		}
+		writeConditionalPayload(w, r, "application/json", body)
 	}
 }
 
-// ConfigYAMLHandler reads and serves the config as raw YAML text.
-// This is used by the DSL Builder to load the current router config
-// and decompile it into DSL via WASM.
+// configAllView is the config as ConfigHandler serves it, for one credential
+// view.
+func configAllView(data []byte, withCredentials bool) ([]byte, error) {
+	return configViews.get(fmt.Sprintf("all:%x:%t", sha256.Sum256(data), withCredentials), func() ([]byte, error) {
+		cfg, err := decodeConfigDocument[canonicalConfigTransport](data)
+		if err != nil {
+			return nil, err
+		}
+		view, err := marshalYAMLBytes(&cfg)
+		if err != nil {
+			return nil, err
+		}
+		return configViewPayloadJSON(view, !withCredentials)
+	})
+}
+
+// ConfigYAMLHandler reads and serves the config as raw YAML text, under the
+// same credential and revalidation rules as ConfigHandler.
 func ConfigYAMLHandler(configPath string, readonlyMode bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -43,26 +64,70 @@ func ConfigYAMLHandler(configPath string, readonlyMode bool) http.HandlerFunc {
 			return
 		}
 
-		w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		data, err := activeConfigYAML(r, configPath)
+		if err != nil {
+			log.Printf("Failed to read config: %v", err)
+			http.Error(w, "Failed to read config", http.StatusInternalServerError)
+			return
+		}
+		writeConditionalPayload(w, r, "text/yaml; charset=utf-8", data)
+	}
+}
 
+// CatalogPricesHandler serves the catalog list price of each model that sets
+// no pricing of its own. The Router's loader reads the config, so the page
+// shows the rates the Router prices requests with.
+func CatalogPricesHandler(configPath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		data, err := readPersistedDashboardConfig(configPath)
 		if err != nil {
 			log.Printf("Failed to read config: %v", err)
 			http.Error(w, "Failed to read config", http.StatusInternalServerError)
 			return
 		}
-		if !callerCanViewConfigSecrets(r) {
-			data, err = redactConfigYAML(data)
-			if err != nil {
-				log.Printf("Failed to redact configuration credentials: %v", err)
-				http.Error(w, "Failed to read config", http.StatusInternalServerError)
-				return
+		body, err := catalogPricesView(data)
+		var invalid *catalogPricesInvalidError
+		if errors.As(err, &invalid) {
+			http.Error(w, fmt.Sprintf("Config validation failed: %v", invalid.err), http.StatusUnprocessableEntity)
+			return
+		}
+		if err != nil {
+			log.Printf("Error encoding catalog prices: %v", err)
+			http.Error(w, "Failed to read catalog prices", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}
+}
+
+type catalogPricesInvalidError struct{ err error }
+
+func (e *catalogPricesInvalidError) Error() string { return e.err.Error() }
+
+// catalogPricesView is the catalog list prices of a revision's models, built
+// once per revision: it parses the whole configuration.
+func catalogPricesView(data []byte) ([]byte, error) {
+	return configViews.get(fmt.Sprintf("prices:%x", sha256.Sum256(data)), func() ([]byte, error) {
+		readable, _ := readableRouterConfig(data)
+		parsed, err := routerconfig.ParseYAMLBytes(readable)
+		if err != nil {
+			return nil, &catalogPricesInvalidError{err: err}
+		}
+		prices := map[string]routerconfig.ModelPricing{}
+		for name := range parsed.ModelConfig {
+			provenance, priced := parsed.ModelPricingProvenance(name)
+			if pricing, ok := parsed.GetFullModelPricing(name); ok && priced && provenance.CatalogListPrice {
+				prices[name] = pricing
 			}
 		}
-
-		_, _ = w.Write(data)
-	}
+		return marshalYAMLTaggedJSON(map[string]any{"catalog_list_prices": prices})
+	})
 }
 
 // UpdateConfigHandler replaces config.yaml with a validated full config payload.
@@ -125,12 +190,15 @@ func UpdateConfigHandler(configPath string, readonlyMode bool, configDir string)
 			http.Error(w, "Invalid redacted configuration credentials", http.StatusBadRequest)
 			return
 		}
+		if rejectKeyReferenceRedirect(w, r, existingData, yamlData) {
+			return
+		}
 		parsedConfig, err := routerconfig.ParseYAMLBytes(yamlData)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Config validation failed: %v", err), http.StatusBadRequest)
 			return
 		}
-		warnings := savedConfigWarnings(parsedConfig)
+		warnings := savedConfigWarnings(existingData, parsedConfig)
 
 		// Explicitly validate vLLM endpoints (Parse doesn't validate endpoints by default)
 		if len(parsedConfig.VLLMEndpoints) > 0 {
@@ -138,8 +206,8 @@ func UpdateConfigHandler(configPath string, readonlyMode bool, configDir string)
 				if endpoint.ProviderProfileName != "" && endpoint.Address == "" {
 					continue
 				}
-				if err := validateEndpointAddress(endpoint.Address); err != nil {
-					http.Error(w, fmt.Sprintf("Config validation failed: vLLM endpoint '%s' address validation failed: %v\n\nSupported formats:\n- IPv4: 192.168.1.1, 127.0.0.1\n- IPv6: ::1, 2001:db8::1\n- DNS names: localhost, example.com, api.example.com\n\nUnsupported formats:\n- Protocol prefixes: http://, https://\n- Paths: /api/v1, /health\n- Ports in address: use 'port' field instead", endpoint.Name, err), http.StatusBadRequest)
+				if addressErr := validateEndpointAddress(endpoint.Address); addressErr != nil {
+					http.Error(w, fmt.Sprintf("Config validation failed: vLLM endpoint '%s' address validation failed: %v\n\nSupported formats:\n- IPv4: 192.168.1.1, 127.0.0.1\n- IPv6: ::1, 2001:db8::1\n- DNS names: localhost, example.com, api.example.com\n\nUnsupported formats:\n- Protocol prefixes: http://, https://\n- Paths: /api/v1, /health\n- Ports in address: use 'port' field instead", endpoint.Name, addressErr), http.StatusBadRequest)
 					return
 				}
 			}
@@ -148,15 +216,17 @@ func UpdateConfigHandler(configPath string, readonlyMode bool, configDir string)
 		if auth.RejectRevokedMutation(w, r) {
 			return
 		}
-		if err := writeConfigAtomically(configPath, yamlData); err != nil {
+		yamlData, keptKeys, err := persistConfig(configPath, yamlData)
+		if err != nil {
 			writeConfigPersistenceError(w, err)
 			return
 		}
+		warnings = append(warnings, keptKeys...)
 		if rejectRevokedConfigAndRestore(w, r, configPath, configDir, existingData) {
 			return
 		}
 
-		restartMessage, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
+		pending, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
 		if applyErr != nil {
 			http.Error(w, formatRuntimeApplyError("Failed to apply config to runtime", applyErr), http.StatusInternalServerError)
 			return
@@ -176,8 +246,8 @@ func UpdateConfigHandler(configPath string, readonlyMode bool, configDir string)
 			DSLSnapshot: readArchivedDSL(configDir),
 		})
 
-		if restartMessage != "" {
-			writeRestartRequiredResponse(w, "", restartMessage, warnings)
+		if pending.status != "" {
+			writePendingResponse(w, "", pending, warnings)
 			return
 		}
 		writeConfigSavedResponse(w, warnings)
@@ -193,16 +263,35 @@ func RouterDefaultsHandler(configPath string) http.HandlerFunc {
 			return
 		}
 
-		defaults, err := currentGlobalDefaults(configPath)
+		data, err := readPersistedDashboardConfig(configPath)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("Failed to load defaults: %v", err), http.StatusInternalServerError)
+			data = nil
+		}
+		body, err := globalDefaultsView(data, callerCanViewConfigSecrets(r))
+		if err != nil {
+			log.Printf("Error encoding global defaults to JSON: %v", err)
+			http.Error(w, "Failed to load defaults", http.StatusInternalServerError)
 			return
 		}
-
-		if err := writeConfigViewJSON(w, r, defaults); err != nil {
-			log.Printf("Error encoding global defaults to JSON: %v", err)
-		}
+		writeConditionalPayload(w, r, "application/json", body)
 	}
+}
+
+// globalDefaultsView is the global block as RouterDefaultsHandler serves it,
+// for one credential view; nil data is the defaults alone.
+func globalDefaultsView(data []byte, withCredentials bool) ([]byte, error) {
+	return configViews.get(fmt.Sprintf("global:%x:%t", sha256.Sum256(data), withCredentials), func() ([]byte, error) {
+		defaults := globalDefaultsOf(data)
+		if data == nil {
+			fallback := routerconfig.DefaultCanonicalGlobal()
+			defaults = &fallback
+		}
+		view, err := marshalYAMLBytes(defaults)
+		if err != nil {
+			return nil, err
+		}
+		return configViewPayloadJSON(view, !withCredentials)
+	})
 }
 
 // UpdateRouterDefaultsHandler updates the canonical global override block in
@@ -258,25 +347,30 @@ func UpdateRouterDefaultsHandler(configPath string, readonlyMode bool, configDir
 			http.Error(w, "Invalid redacted configuration credentials", http.StatusBadRequest)
 			return
 		}
+		if rejectKeyReferenceRedirect(w, r, existingData, yamlData) {
+			return
+		}
 		parsedConfig, err := routerconfig.ParseYAMLBytes(yamlData)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Config validation failed: %v", err), http.StatusBadRequest)
 			return
 		}
-		warnings := savedConfigWarnings(parsedConfig)
+		warnings := savedConfigWarnings(existingData, parsedConfig)
 
 		if auth.RejectRevokedMutation(w, r) {
 			return
 		}
-		if err := writeConfigAtomically(configPath, yamlData); err != nil {
+		_, keptKeys, err := persistConfig(configPath, yamlData)
+		if err != nil {
 			writeConfigPersistenceError(w, err)
 			return
 		}
+		warnings = append(warnings, keptKeys...)
 		if rejectRevokedConfigAndRestore(w, r, configPath, configDir, existingData) {
 			return
 		}
 
-		restartMessage, applyErr := applyWrittenConfig(configPath, configDir, existingData, false)
+		pending, applyErr := applyWrittenConfig(configPath, configDir, existingData, true)
 		if applyErr != nil {
 			http.Error(w, formatRuntimeApplyError("Failed to apply config to runtime", applyErr), http.StatusInternalServerError)
 			return
@@ -289,8 +383,8 @@ func UpdateRouterDefaultsHandler(configPath string, readonlyMode bool, configDir
 			return
 		}
 
-		if restartMessage != "" {
-			writeRestartRequiredResponse(w, "", restartMessage, warnings)
+		if pending.status != "" {
+			writePendingResponse(w, "", pending, warnings)
 			return
 		}
 		writeConfigSavedResponse(w, warnings)

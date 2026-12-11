@@ -11,6 +11,23 @@ type postgresRoutingMetadata struct {
 	CacheSource          string   `json:"cache_source,omitempty"`
 	CacheEntryAgeSeconds float64  `json:"cache_entry_age_seconds,omitempty"`
 	CacheTTLSeconds      int      `json:"cache_ttl_seconds,omitempty"`
+	// The record's place in its agent run, the name it gave the run's
+	// session and the effort it was sent with.
+	Agent           *AgentIdentity `json:"agent,omitempty"`
+	ParentRequestID string         `json:"parent_request_id,omitempty"`
+	SessionName     string         `json:"session_name,omitempty"`
+	NameFromPrompt  bool           `json:"session_name_from_prompt,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	// Where the effort came from, and the move the request made along its
+	// decision's ladder.
+	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
+	LadderMove            string `json:"ladder_move,omitempty"`
+	// The images in the request's newest turn and in its history.
+	ImageCount        int `json:"image_count,omitempty"`
+	HistoryImageCount int `json:"history_image_count,omitempty"`
+	// The model the client named when its listener routed the request as
+	// another.
+	RequestedModel string `json:"requested_model,omitempty"`
 }
 
 func marshalPostgresRoutingMetadata(record Record) ([]byte, error) {
@@ -18,6 +35,11 @@ func marshalPostgresRoutingMetadata(record Record) ([]byte, error) {
 		SelectionMethod: record.SelectionMethod,
 		CacheHitKind:    record.CacheHitKind, CacheSource: record.CacheSource,
 		CacheEntryAgeSeconds: record.CacheEntryAgeSeconds, CacheTTLSeconds: record.CacheTTLSeconds,
+		Agent: record.Agent, ParentRequestID: record.ParentRequestID, SessionName: record.SessionName,
+		NameFromPrompt: record.SessionNameFromPrompt, ReasoningEffort: record.ReasoningEffort,
+		ReasoningEffortSource: record.ReasoningEffortSource, LadderMove: record.LadderMove,
+		RequestedModel: record.RequestedModel,
+		ImageCount:     record.ImageCount, HistoryImageCount: record.HistoryImageCount,
 	}
 	if record.ConfidenceScoreAvailable {
 		metadata.ConfidenceScore = &record.ConfidenceScore
@@ -42,5 +64,11 @@ func unmarshalPostgresRoutingMetadata(encoded []byte, record *Record) error {
 	record.CacheSource = metadata.CacheSource
 	record.CacheEntryAgeSeconds = metadata.CacheEntryAgeSeconds
 	record.CacheTTLSeconds = metadata.CacheTTLSeconds
+	record.Agent, record.ParentRequestID, record.SessionName = metadata.Agent, metadata.ParentRequestID, metadata.SessionName
+	record.SessionNameFromPrompt = metadata.NameFromPrompt
+	record.ReasoningEffort = metadata.ReasoningEffort
+	record.ReasoningEffortSource, record.LadderMove = metadata.ReasoningEffortSource, metadata.LadderMove
+	record.ImageCount, record.HistoryImageCount = metadata.ImageCount, metadata.HistoryImageCount
+	record.RequestedModel = metadata.RequestedModel
 	return nil
 }

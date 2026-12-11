@@ -40,6 +40,7 @@ func stageAgenticSessionDecision(
 		SelectedCandidate: (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
 		DecisionName:      selectionDecisionStateKey(selCtx),
 		TurnIndex:         ctx.TurnIndex,
+		DecisionTurn:      replayUserTurnIndex(ctx) + 1,
 		ActiveToolLoop:    activeToolLoop,
 		UserTurn:          !activeToolLoop,
 		Released:          released,
@@ -57,7 +58,7 @@ func commitAgenticSessionDecision(ctx *RequestContext) error {
 	if ctx != nil && ctx.pendingSessionDecision != nil {
 		ctx.pendingSessionDecision.Timestamp = time.Now()
 		sessiontelemetry.RecordSessionDecision(*ctx.pendingSessionDecision)
-		ctx.pendingSessionDecision = nil
+		ctx.committedSessionDecision, ctx.pendingSessionDecision = ctx.pendingSessionDecision, nil
 	}
 	return nil
 }

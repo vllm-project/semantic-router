@@ -142,6 +142,7 @@ func publicInvitationHandler(svc *Service) http.HandlerFunc {
 				Email: item.Email, Name: item.Name, Role: item.Role, Kind: item.Kind,
 				MaxUses: item.MaxUses, RemainingUses: item.RemainingUses, ExpiresAt: item.ExpiresAt,
 			})
+		case r.Method == http.MethodPost && svc.refusePasswordLogin(w):
 		case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "accept":
 			var request struct {
 				Password string `json:"password"`

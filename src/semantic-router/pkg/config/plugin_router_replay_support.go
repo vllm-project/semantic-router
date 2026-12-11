@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
@@ -60,30 +61,66 @@ func DefaultRouterReplayPluginConfig() RouterReplayPluginConfig {
 	}
 }
 
+// defaultRouterReplayPolicy is the policy of a request none of whose layers
+// has a router_replay plugin: a record of its routing data (the route,
+// decision, models, usage, cost, latency, status and ids) and no request or
+// response text, in the store's default bounds.
+func defaultRouterReplayPolicy() *RouterReplayPluginConfig {
+	policy := DefaultRouterReplayPluginConfig()
+	return &policy
+}
+
+// RecordsByDefault reports whether a request runs the default record: no
+// layer of its plugins, those of the decision or, for a request that matched
+// none, the default recipe's, has a router_replay plugin.
+func (c *RouterConfig) RecordsByDefault(decision *Decision) bool {
+	return pluginIndex(c.RequestPlugins(decision), DecisionPluginRouterReplay) < 0
+}
+
 // EffectiveRouterReplayConfig resolves the replay policy a request runs, from
 // an already scoped decision (nil for a request that matched none): its
 // router_replay plugin, layered as RequestPlugins says, over the capture
-// defaults. Recording is off without one, or where no layer enables it.
-// Request-time callers pass the decision because decision names are
-// recipe-local and therefore cannot identify a decision globally.
+// defaults. Without one on any layer the request records its routing data
+// only; with one, recording is off unless a layer enables it. A native
+// decision takes no Chat plugins and records nothing. Request-time callers
+// pass the decision because decision names are recipe-local and therefore
+// cannot identify a decision globally.
 func (c *RouterConfig) EffectiveRouterReplayConfig(decision *Decision) *RouterReplayPluginConfig {
+	if decision != nil && decision.Algorithm.IsNative() {
+		return nil
+	}
 	return RouterReplayPolicyOf(c.RequestPlugins(decision))
 }
 
-// UsesRouterReplay reports whether a reachable request records replay.
+// UsesRouterReplay reports whether a reachable request records replay: a
+// passthrough request, or one of a reachable recipe, with or without a
+// decision.
 func (c *RouterConfig) UsesRouterReplay() bool {
-	uses := false
-	c.visitReachablePlugins(func(plugins []DecisionPlugin) {
-		uses = uses || RouterReplayPolicyOf(plugins) != nil
-	})
-	return uses
+	if RouterReplayPolicyOf(c.GlobalPlugins) != nil {
+		return true
+	}
+	for _, recipe := range c.ReachableRoutingRecipes() {
+		if RouterReplayPolicyOf(recipe.Profile.DefaultPlugins) != nil {
+			return true
+		}
+		for i := range recipe.Profile.Decisions {
+			if c.EffectiveRouterReplayConfig(&recipe.Profile.Decisions[i]) != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // RouterReplayPolicyOf is the replay policy of a request's plugins, nil when
-// none records.
+// none records: the default record without a router_replay plugin, else the
+// plugin's.
 func RouterReplayPolicyOf(plugins []DecisionPlugin) *RouterReplayPluginConfig {
 	index := pluginIndex(plugins, DecisionPluginRouterReplay)
-	if index < 0 || plugins[index].Configuration == nil {
+	if index < 0 {
+		return defaultRouterReplayPolicy()
+	}
+	if plugins[index].Configuration == nil {
 		return nil
 	}
 	plugin := plugins[index]
@@ -97,6 +134,19 @@ func RouterReplayPolicyOf(plugins []DecisionPlugin) *RouterReplayPluginConfig {
 		return nil
 	}
 	return &base
+}
+
+// KeepsSessionName reports whether records keep the name a run reads by: on
+// unless a layer sets capture_session_name: false.
+func (p *RouterReplayPluginConfig) KeepsSessionName() bool {
+	return p != nil && (p.CaptureSessionName == nil || *p.CaptureSessionName)
+}
+
+// KeepsToolNames reports whether records keep a run's tool history, its tool
+// names, call ids, result statuses and subagent kinds: on unless a layer sets
+// capture_tool_names: false.
+func (p *RouterReplayPluginConfig) KeepsToolNames() bool {
+	return p != nil && (p.CaptureToolNames == nil || *p.CaptureToolNames)
 }
 
 // PromptCaptureMode is the policy's prompt capture mode: the prompt_capture
@@ -140,6 +190,26 @@ func (p *RouterReplayPluginConfig) ValidatePromptCapture() error {
 		return fmt.Errorf("max_tool_trace_total_bytes cannot be negative; 0 keeps every step")
 	}
 	return nil
+}
+
+// validateRouterReplayCostBaseline refuses a cost_baseline_model that names
+// no model with rates, against which no record's savings could be priced.
+// cost_baseline_model names a providers.models entry, so a document validated
+// without any models in scope, such as the global block the Dashboard checks
+// alone (ParseGlobalYAMLBytesWithoutEnvExpansion), defers the reference to the
+// whole-config load that resolves it.
+func validateRouterReplayCostBaseline(cfg *RouterConfig, path string, p *RouterReplayPluginConfig) error {
+	model := strings.TrimSpace(p.CostBaselineModel)
+	if model == "" || len(cfg.ModelConfig) == 0 {
+		return nil
+	}
+	if _, priced := cfg.GetFullModelPricing(model); priced {
+		return nil
+	}
+	if _, configured := cfg.resolveModelConfig(model); !configured {
+		return fmt.Errorf("%s.cost_baseline_model: %q is not a configured model", path, model)
+	}
+	return fmt.Errorf("%s.cost_baseline_model: model %q has no pricing to compare savings with; set its providers.models[].pricing", path, model)
 }
 
 // ToolTraceByteLimit is how many bytes each tool text field a record keeps
@@ -257,4 +327,97 @@ func (c *RouterConfig) replayNeedsPIIEvidenceForDecisions(decisions []Decision) 
 		}
 	}
 	return false
+}
+
+// StoreBackendName is the store store_backend names, else the one a
+// connection block implies, else memory.
+func (c RouterReplayConfig) StoreBackendName() string {
+	if backend := strings.ToLower(strings.TrimSpace(c.StoreBackend)); backend != "" {
+		return backend
+	}
+	switch {
+	case c.Postgres != nil:
+		return "postgres"
+	case c.Redis != nil:
+		return "redis"
+	case c.Milvus != nil:
+		return "milvus"
+	case c.Qdrant != nil:
+		return "qdrant"
+	}
+	return "memory"
+}
+
+// RouterReplayStoreBackend is the store that keeps the configuration's Replay
+// records. The file store holds routing data, run names and tool names only,
+// so where a router_replay plugin of some layer a request can run captures a
+// prompt, the records stay in memory instead.
+func (c *RouterConfig) RouterReplayStoreBackend() string {
+	backend := c.RouterReplay.StoreBackendName()
+	if backend != "file" {
+		return backend
+	}
+	keepsText := false
+	c.VisitEveryPlugins(func(plugins []DecisionPlugin) {
+		keepsText = keepsText || RouterReplayPolicyOf(plugins).PromptCaptureMode() != PromptCaptureNone
+	})
+	if keepsText {
+		return "memory"
+	}
+	return backend
+}
+
+// RouterReplayPreDecisionPolicy sizes the store for requests without a
+// decision. A recipe's defaults layer its own plugins over the global ones,
+// so a recipe can record before a decision when the global plugins do not.
+// Each request still captures under its own recipe's policy.
+func (c *RouterConfig) RouterReplayPreDecisionPolicy() *RouterReplayPluginConfig {
+	policy := c.EffectiveRouterReplayConfig(nil)
+	for i := 0; policy == nil && i < len(c.Recipes); i++ {
+		policy = RouterReplayPolicyOf(c.Recipes[i].Profile.DefaultPlugins)
+	}
+	return policy
+}
+
+// RouterReplayMemoryStore is one store a Router keeps Replay records in while
+// they stay in memory: its recorder's name, the policy that sizes it, and the
+// routing decision keys whose records it keeps.
+type RouterReplayMemoryStore struct {
+	Name      string
+	Global    bool
+	Policy    *RouterReplayPluginConfig
+	Decisions []string
+}
+
+// RouterReplayMemoryStores lists those stores in the order the Router opens
+// them: the global one for requests before a decision, when some layer
+// records then, and one per decision with its own policy. The decisions on
+// the default record share the global store when it records by default, else
+// the first of them names the store they share.
+func (c *RouterConfig) RouterReplayMemoryStores() []RouterReplayMemoryStore {
+	var stores []RouterReplayMemoryStore
+	shared := -1
+	if policy := c.RouterReplayPreDecisionPolicy(); policy != nil {
+		stores = append(stores, RouterReplayMemoryStore{Name: "global", Global: true, Policy: policy})
+		if c.RecordsByDefault(nil) {
+			shared = 0
+		}
+	}
+	for _, ref := range c.RoutingDecisionRefs() {
+		policy := c.EffectiveRouterReplayConfig(ref.Decision)
+		if policy == nil {
+			continue
+		}
+		key := RoutingDecisionKey(ref.Recipe, ref.Decision.Name)
+		byDefault := c.RecordsByDefault(ref.Decision)
+		if byDefault && shared >= 0 {
+			stores[shared].Decisions = append(stores[shared].Decisions, key)
+			continue
+		}
+		stores = append(stores, RouterReplayMemoryStore{Name: key, Policy: policy, Decisions: []string{key}})
+		if byDefault {
+			shared = len(stores) - 1
+		}
+	}
+	return stores
 }

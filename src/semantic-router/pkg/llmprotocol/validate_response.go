@@ -95,7 +95,7 @@ func validateResponseStopReason(response Response) error {
 }
 
 func validateResponseOutputCardinality(response Response, limits Limits) error {
-	if len(response.Output) == 0 && response.StopReason != StopContentFilter {
+	if len(response.Output) == 0 && !StopAllowsEmptyOutput(response.StopReason) {
 		return NewError(ErrorUpstreamUnavailable, "empty_response_output", "successful upstream response has no primary output", nil)
 	}
 	if limits.Alternatives > 0 && len(response.Alternatives) > limits.Alternatives {
@@ -109,10 +109,29 @@ func validateResponseOutputCardinality(response Response, limits Limits) error {
 	return nil
 }
 
+// StopAllowsEmptyOutput reports a stop that explains a reply with no output: a
+// model that ended its turn with nothing to say, which Anthropic documents for
+// end_turn, a content filter, or an output limit spent before any output, such
+// as on reasoning the client asked to omit.
+func StopAllowsEmptyOutput(reason StopReason) bool {
+	return reason == StopEndTurn || reason == StopContentFilter || StopsAtOutputLimit(reason)
+}
+
 // StopsAtOutputLimit reports a stop at the output token limit or the end of the
 // context window, either of which can cut a reply in the middle of a call.
 func StopsAtOutputLimit(reason StopReason) bool {
 	return reason == StopMaxTokens || reason == StopContextWindow
+}
+
+// ToolCallStopAtOutputLimit reports a tool-call stop that the output token
+// limit made: the reply's output tokens reached limit, the output limit of the
+// request it answers, 0 for none. A backend can report a call that limit cut
+// as a tool-call stop, as vLLM's buffered Chat reply does whenever its tool
+// parser found a call, with the cut arguments closed or empty. Usage counts the
+// tokens of every choice, so only a reply with one choice can be judged by it.
+func ToolCallStopAtOutputLimit(reason StopReason, usage Usage, limit int64) bool {
+	return reason == StopToolCall && limit > 0 && usage.State == UsageAvailable &&
+		usage.OutputTotal.Value != nil && *usage.OutputTotal.Value >= limit
 }
 
 // TruncatedToolCall returns the function call an output limit cut short in the
@@ -298,18 +317,25 @@ func validUsageProvenance(provenance UsageProvenance) bool {
 		provenance == UsageEstimated || provenance == UsageUnknown
 }
 
+// validateUsageTotals refuses input and cache accounting that does not add up,
+// and any total that overflows. An output or overall total that disagrees with
+// its parts never fails the reply: a provider may count its reasoning outside
+// its output, and ReconcileUsageTotals derives such totals from their parts.
 func validateUsageTotals(usage Usage) error {
-	checks := [][2]bool{
-		usageSumStatus(usage.InputTotal, usage.InputUncached, usage.InputCacheRead, usage.InputCacheWrite),
-		usageSumStatus(usage.InputCacheWrite, usage.InputCacheWrite5m, usage.InputCacheWrite1h),
-		usageSumStatus(usage.OutputTotal, usage.OutputReasoning, usage.OutputOther),
-		usageSumStatus(usage.Total, usage.InputTotal, usage.OutputTotal),
+	checks := []struct {
+		status  [2]bool
+		refused bool
+	}{
+		{usageSumStatus(usage.InputTotal, usage.InputUncached, usage.InputCacheRead, usage.InputCacheWrite), true},
+		{usageSumStatus(usage.InputCacheWrite, usage.InputCacheWrite5m, usage.InputCacheWrite1h), true},
+		{usageSumStatus(usage.OutputTotal, usage.OutputReasoning, usage.OutputOther), false},
+		{usageSumStatus(usage.Total, usage.InputTotal, usage.OutputTotal), false},
 	}
 	for _, check := range checks {
-		if check[1] {
+		if check.status[1] {
 			return NewError(ErrorUpstreamUnavailable, "usage_overflow", "upstream usage totals overflow", nil)
 		}
-		if !check[0] {
+		if !check.status[0] && check.refused {
 			return NewError(ErrorUpstreamUnavailable, "usage_total_mismatch", "upstream usage totals are inconsistent", nil)
 		}
 	}
@@ -373,7 +399,7 @@ func RequireCapabilities(format WireFormat, available, required CapabilitySet) e
 	}
 	return NewError(
 		ErrorUnsupportedFeature, "unsupported_capability",
-		fmt.Sprintf("wire format %q does not support: %s", format, strings.Join(missing, ", ")), nil,
+		fmt.Sprintf("the %s API does not support: %s", format.APIName(), strings.Join(missing, ", ")), nil,
 	)
 }
 

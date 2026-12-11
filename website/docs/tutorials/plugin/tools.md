@@ -66,6 +66,8 @@ plugins:
   type, such as `image_generation`. A `tool_choice` that names a removed
   tool, a hosted tool included, is removed with it, and the model chooses
   among the tools left.
+  When the policy removes every tool, it also removes prior assistant tool
+  calls and tool results, so the backend never sees calls to undeclared tools.
 - `none` removes every tool, a Responses hosted tool such as
   `image_generation` included, and the request's `tool_choice`. With
   `strip_tool_history: true` it also removes prior assistant tool calls and

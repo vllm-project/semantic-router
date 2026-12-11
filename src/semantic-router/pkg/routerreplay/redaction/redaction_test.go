@@ -66,7 +66,7 @@ func TestRedactResponseBodyRemovesRecordFreeTextAndPrivacySurfaces(t *testing.T)
 		"hallucination_span_details":[{"text":"private-canary","explanation":"private-canary","severity":2}],
 		"outcomes":[{"source":"user","target":"model","target_ref":"private-canary","verdict":"failed","reason":"private-canary","metadata":{"note":"private-canary"},"idempotency_key":"private-canary"}],
 		"session_policy":{"user_id":"private-canary"},
-		"route_diagnostics":{"selected_model":"model-a","selection_reasoning":"private-canary","annotations":{"note":"private-canary"},"signal_errors":{"signal":"private-canary"}},
+		"route_diagnostics":{"selected_model":"model-a","selection_reasoning":"private-canary","annotations":{"note":"private-canary"},"signal_errors":{"signal":"private-canary"},"signal_deployments":{"systemone:needs_tools":"private-canary"}},
 		"learning":{"adaptation":{"method":"routing_sampling","reason":"private-canary"}}
 	}`)
 
@@ -238,5 +238,52 @@ func TestRedactResponseBodyRemovesTrajectoryRouteReasonsAndAgent(t *testing.T) {
 	}
 	if bytes.Contains(redacted, []byte("private-canary")) || !bytes.Contains(redacted, []byte(`"selected_model":"model-a"`)) {
 		t.Fatalf("trajectory route kept private fields or lost routing metadata: %s", redacted)
+	}
+}
+
+// A viewer without replay detail access sees a review's status, verdict and
+// tool, in a single record and in a list, but none of its free text.
+func TestRedactResponseBodyKeepsReviewVerdictAndClearsItsText(t *testing.T) {
+	const private = "private-canary"
+	review := store.Review{
+		SchemaVersion: 1, IdentificationSource: "entrypoint", Status: "completed", ReviewedSessionID: "session-1",
+		Assessment: &store.ReviewAssessment{Outcome: "deny", RiskLevel: "high", UserAuthorization: "low", Rationale: private},
+		Action:     &store.ReviewAction{Tool: "exec_command", Summary: private, Cwd: private, Arguments: private},
+	}
+	record, err := json.Marshal(store.Record{ID: "replay-1", RequestKind: store.RequestKindCodexApprovalReview, Review: &review})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range [][]byte{record, append(append([]byte(`{"object":"router_replay.list","data":[`), record...), "]}"...)} {
+		redacted, changed, err := RedactResponseBody(body)
+		if err != nil || !changed || bytes.Contains(redacted, []byte(private)) {
+			t.Fatalf("redacted = %s changed=%v err=%v", redacted, changed, err)
+		}
+		for _, kept := range []string{`"outcome":"deny"`, `"risk_level":"high"`, `"tool":"exec_command"`, `"status":"completed"`, `"reviewed_session_id":"session-1"`, `"content_redacted":true`} {
+			if !bytes.Contains(redacted, []byte(kept)) {
+				t.Fatalf("redaction dropped %s: %s", kept, redacted)
+			}
+		}
+	}
+}
+
+// A viewer without replay detail access sees a run's tool calls by name and
+// result, and its subagents' places, but not what a tool or subagent was asked.
+func TestRedactResponseBodyKeepsRunToolNamesAndClearsArguments(t *testing.T) {
+	body := []byte(`{"object":"router_replay.run",
+		"run":{"agents":[{"label":"subagent 1","task":"Explore · private-canary","returned_to_record_id":"rec-3","return_status":"succeeded"}]},
+		"calls":[{"record_id":"rec-1","tool_calls":[{"name":"Bash","id":"call-1","summary":"private-canary","arguments":"{\"command\":\"private-canary\"}","status":"failed"}]}]}`)
+
+	redacted, changed, err := RedactResponseBody(body)
+	if err != nil || !changed {
+		t.Fatalf("RedactResponseBody() changed = %v, err = %v", changed, err)
+	}
+	if bytes.Contains(redacted, []byte("private-canary")) {
+		t.Fatalf("run kept tool or task text: %s", redacted)
+	}
+	for _, kept := range []string{`"name":"Bash"`, `"status":"failed"`, `"returned_to_record_id":"rec-3"`, `"return_status":"succeeded"`} {
+		if !bytes.Contains(redacted, []byte(kept)) {
+			t.Fatalf("run lost %s: %s", kept, redacted)
+		}
 	}
 }

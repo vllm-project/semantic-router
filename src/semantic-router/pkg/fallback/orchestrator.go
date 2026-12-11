@@ -85,6 +85,11 @@ func (o *Orchestrator) EvaluateAttempt(
 			Retryable: true, TriggerClass: TriggerClassContextLength, Reason: "context_length_exceeded",
 		}
 	}
+	if attempt.EscalationFailure && !classification.Retryable && classification.Reason != "client_canceled" {
+		classification = ClassificationResult{
+			Retryable: true, TriggerClass: TriggerClass5xx, Reason: "escalation_" + statusCodeReason(attempt.StatusCode),
+		}
+	}
 	attempt.TriggerClass = classification.TriggerClass
 	attempt.Retryable = classification.Retryable
 	if attempt.ErrorMessage == "" && attempt.Error != nil {

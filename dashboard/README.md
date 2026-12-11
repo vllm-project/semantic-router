@@ -11,9 +11,21 @@ Use it to:
 - inspect, edit, validate, deploy, and roll back Router configuration;
 - import and activate Recipe packages;
 - test routes in the Playground and inspect the selected path;
-- view topology, logs, evaluations, and monitoring tools;
+- view topology, requests, evaluations, status, logs, metrics, and traces;
 - manage security policies, ML selection workflows, and MCP tools when those
   features are enabled.
+
+The sidebar lists Home, Get started and Playground first, then groups pages
+under **Routing** (Recipes, Decisions, Signals, Projections, Topology, Config
+editor), **Models** (Backend models, Decision models, Model Hub) and
+**Observe** (Requests, Evaluations, Status, Logs, Metrics, Traces).
+**Settings** is one entry with its own navigation for Router settings,
+Integrations, Users & access, and Schema reference. The top bar shows the
+breadcrumb and router status, and ⌘K or Ctrl+K opens the command menu. Light
+and dark themes follow the operating system, with a toggle. `/` opens Home after
+sign-in. [`frontend/src/app/routeManifest.ts`](frontend/src/app/routeManifest.ts)
+lists every route and redirects each earlier path, such as `/insights` or
+`/config/:section`, to its new location.
 
 Playground starts with the default route advertised by the Router. Named recipe
 entrypoints and orchestration aliases remain selectable alongside it; adding a
@@ -36,12 +48,26 @@ make dashboard-dev-frontend
 ROUTER_CONFIG_PATH="$PWD/config/config.yaml" \
 TARGET_ROUTER_API_URL=http://127.0.0.1:8080 \
 TARGET_ENVOY_URL=http://127.0.0.1:8899 \
+DASHBOARD_ALLOWED_ORIGINS=http://127.0.0.1:3001 \
+DASHBOARD_ADMIN_EMAIL=admin@example.com \
+DASHBOARD_ADMIN_PASSWORD=choose-a-local-password \
+DASHBOARD_ADMIN_NAME="Local Admin" \
 make dashboard-dev-backend
 ```
 
 Open `http://127.0.0.1:3001`. Vite proxies backend requests to port `8700`.
 The Router and Envoy must be running for live config, status, and Playground
 operations.
+
+`DASHBOARD_ALLOWED_ORIGINS` must exactly match the origin in the address bar:
+`http://127.0.0.1:3001` and `http://localhost:3001` are different origins, so
+include each one you use. Without it, Playground writes fail with `403
+Forbidden: request origin is not permitted`. The `DASHBOARD_ADMIN_*` variables
+bootstrap the first administrator; without one, sign-in is unavailable until
+setup mode is enabled. `TARGET_ENVOY_URL` must point at a reachable inference
+endpoint: Playground chat is relayed through it, and a direct `go run main.go`
+without that variable fails with the misleading `Router management mutation is
+not exposed by the Dashboard` error.
 
 For the complete local stack, use the CLI instead:
 
@@ -106,13 +132,20 @@ variables. Defaults are defined in
 | Variable | Purpose |
 | --- | --- |
 | `DASHBOARD_PORT` | Backend listen port; default `8700`. |
+| `DASHBOARD_BIND_ADDRESS` | Address to listen on, such as `127.0.0.1` behind a reverse proxy on the same host; default empty (every interface). |
+| `DASHBOARD_BASE_PATH` | Path prefix the dashboard is served under behind a reverse proxy that passes it through, such as `/vllm-sr`; default empty (the root). Every page, asset, API call, redirect and cookie then stays under the prefix, and nothing is answered outside it. One frontend build serves at any prefix. |
 | `DASHBOARD_STATIC_DIR` | Built frontend assets. |
 | `ROUTER_CONFIG_PATH` | Canonical Router YAML read or updated by config APIs. |
 | `DASHBOARD_CONFIG_DIR` | Directory for config versions and related state. |
 | `VLLM_SR_CONFIG_BASE_DIR` | Absolute shared asset root for relative tools database paths; defaults to the process working directory. The development launcher sets the repository root and the CLI sets `/app`. |
 | `TARGET_ROUTER_API_URL` | Router management API; default `http://localhost:8080`. |
-| `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. |
+| `TARGET_ROUTER_METRICS_URL` | Router Prometheus endpoint. Without Prometheus, **Models › Decision models** reads the decision calls' latency from it when it answers; their volume, timeouts and answers come from Router Replay. |
+| `DASHBOARD_PACKAGED_DATA_DIR` | A directory holding `model-catalog.json` and `builtin-recipes.json`, which a build generates from the vllm-sr package, for an install that runs the Dashboard without that package: Model Hub and the built-in recipes read them when the package does not answer. Default: `data/` beside the binary's directory. |
+| `DASHBOARD_DECISION_FORWARD_URL` | A local forward for Playground tests of external decision APIs, for a Dashboard that reaches only the loopback: each test goes to this URL with the deployment's endpoint path and query. Unset, tests go to the endpoints themselves. |
+| `DASHBOARD_DECISION_FORWARD_TOKEN_FILE` | A file holding the forward's token, read at each test and sent in `DASHBOARD_DECISION_FORWARD_TOKEN_HEADER` (default `X-VSR-Forward-Token`). |
+| `DASHBOARD_DECISION_FORWARD_TOKEN_ENV` | The name of an environment variable holding the forward's token, read at each test, for a forward that shares a token the Dashboard already has. `DASHBOARD_DECISION_FORWARD_TOKEN_FILE` wins when both are set. |
 | `TARGET_ENVOY_URL` | Inference endpoint used by Playground and route probes. |
+| `TARGET_ROUTING_URL` | Where clients reach routing in a deployment without Envoy; **Status** checks routing access there, says which address it probed, and counts any HTTP answer below 500, a `401` included, as reachable. Unset, Status probes `TARGET_ENVOY_URL` when it is set, and otherwise the first listener the Router config declares: its address, or `127.0.0.1` for a listener on every interface, at its port, over HTTPS when it serves TLS. That last guess holds only when the Dashboard shares the Router's host; in Kubernetes, set `TARGET_ROUTING_URL` or `TARGET_ENVOY_URL` to the Router's Service. In the Dashboard container of a `vllm-sr serve` stack, Status checks `TARGET_ROUTING_URL` when it is set, Envoy's health when the stack runs Envoy, and otherwise `TARGET_ENVOY_URL`; it does not guess from the config's listener there. With no listener and no Envoy, routing access is listed as not configured, which counts toward no Degraded state. |
 | `TARGET_GRAFANA_URL` | Optional Grafana base URL. |
 | `TARGET_PROMETHEUS_URL` | Optional Prometheus base URL. |
 | `TARGET_JAEGER_URL` | Optional Jaeger base URL. |
@@ -121,17 +154,94 @@ Feature controls:
 
 | Variable | Purpose |
 | --- | --- |
-| `DASHBOARD_READONLY` | Hard-disable all config mutation. |
+| `DASHBOARD_READONLY` | Hard-disable all config mutation: every state-changing request to a route that needs `config.write` (Router configuration, Recipes and their packages, setup imports, model discovery) answers `403 read_only`, and the config editor opens as a read-only viewer. Dashboard accounts stay manageable. |
 | `DASHBOARD_RUNTIME_CONFIG_WRITABLE` | Allow mutation of the mounted runtime config surface. |
 | `DASHBOARD_RECIPE_STORE_WRITABLE` | Allow Recipe package import. |
 | `DASHBOARD_SETUP_MODE` | Deprecated; still read only to report disagreement on `/api/setup/state`. Setup mode is declared by `setup.mode` in the router config. |
+| `DASHBOARD_ALLOWED_ORIGINS` | Comma-separated browser origins permitted for cookie-authenticated writes; default empty (own request origin only). See [Authentication and write safety](#authentication-and-write-safety). |
+| `DASHBOARD_JWT_EXPIRY_HOURS` | Session JWT lifetime in hours; default `12`. |
+| `DASHBOARD_PLATFORM` | Platform branding, e.g. `rocm` for AMD GPU deployments; default empty. |
+| `DASHBOARD_STATUS_DB_PATH` | SQLite path for durable hourly service history. Empty selects `status.sqlite` beside `DASHBOARD_AUTH_DB_PATH`, which is `./data/status.sqlite` with the default auth path. |
 | `SR_BENCH_URL` | Server-owned sr-bench service origin; default `http://127.0.0.1:8090`. |
 | `SR_BENCH_TOKEN_ENV` | Environment variable containing the service token; default `SR_BENCH_TOKEN`. The browser never receives this token. |
 | `MCP_ENABLED` | Enable MCP server and tool management. |
 
+Deployment facts, which have no flags:
+
+| Variable | Purpose |
+| --- | --- |
+| `VLLM_SR_PUBLIC_BASE_URL` | The address clients use to reach the Router's gateway when it sits behind a proxy or edge, as an `http` or `https` URL without credentials, for example `https://gateway.example.com`. **Get started** shows it in place of the address it derives from the listener port and the host the Dashboard is open at, which is wrong behind a proxy. Empty means unset; an invalid value is ignored with a warning. |
+| `VLLM_SR_PUBLIC_REQUIRES_KEY` | `true` when clients of `VLLM_SR_PUBLIC_BASE_URL` must send an API key; **Get started** then puts the key in its snippets. It also does so whenever the listener itself checks client keys. |
+| `VLLM_SR_K8S_CONFIGMAP_NAME`, `VLLM_SR_K8S_CONFIGMAP_NAMESPACE` | The ConfigMap that backs the mounted Router config. With both set, the Dashboard saves and reads the config through the Kubernetes API; see [Config on Kubernetes](#config-on-kubernetes). |
+| `VLLM_SR_K8S_CONFIGMAP_KEY` | The key that holds the config in that ConfigMap; default `config.yaml`. |
+| `VLLM_SR_LOG_SPOOL_DIR` | A directory holding `router.log`, `envoy.log` and `dashboard.log`, such as the bounded log spool `vllm-sr serve` mounts. **Logs** reads it when it is set, and shows no request text, credential or email address: those fields and values are redacted before a line leaves the Dashboard. |
+| `VLLM_SR_K8S_ROUTER_LOG_SELECTOR` | Label selector of the Router pods **Logs** reads when no spool is mounted and the Dashboard runs in Kubernetes; default `app=router`. |
+| `VLLM_SR_K8S_DASHBOARD_LOG_SELECTOR` | Label selector of the Dashboard pods; default `app=dashboard`. |
+| `VLLM_SR_K8S_ENVOY_LOG_SELECTOR` | Label selector of the Envoy pods; unset, Envoy logs are not read from Kubernetes. |
+| `VLLM_SR_K8S_LOG_COMPONENTS` | More components **Logs** reads from pods, as comma-separated lowercase names such as `api,worker`; each needs its own `VLLM_SR_K8S_<NAME>_LOG_SELECTOR`, with `-` in the name written `_`. |
+| `VLLM_SR_K8S_<NAME>_LOG_CONTAINER` | The container a component's logs come from, for example `VLLM_SR_K8S_ROUTER_LOG_CONTAINER=semantic-router`; default the container named after the component. |
+| `VLLM_SR_K8S_KUBECONFIG` | A kubeconfig whose credentials read pod logs in place of the Dashboard's service account, for clusters where it cannot be granted a Role. Mount it from a Secret. |
+| `VLLM_SR_K8S_NAMESPACE` | The namespace of the pods **Logs** reads. |
+
+### External decision APIs
+
+A decision deployment the model catalog serves with `provider: systemone` is
+an external decision API: the model runtime never runs it, so **Models ›
+Decision models** shows its endpoint and what its recent decision calls show
+(the share answered, timeouts, and latency when `TARGET_ROUTER_METRICS_URL`
+answers) instead of replicas or an engine. Its Monitoring reads the calls
+from Router Replay. The Playground lists it under External decision APIs and
+sends an admin's test from the Dashboard process to the API itself, so the
+Dashboard's host must reach the API, or a local forward set with
+`DASHBOARD_DECISION_FORWARD_URL` that passes the test on. For a deployment with `auth.credential:
+delegated`, the admin gives the credential for each test; it is sent once and
+never stored or logged.
+
+### Config on Kubernetes
+
+On Kubernetes the Router config is a ConfigMap mounted with `subPath`, a file
+that never changes in a running pod. With the ConfigMap's name and namespace
+set, the Dashboard saves to it through the Kubernetes API and reads the saved
+document back from it: the configuration pages, model health and verification
+on **Models**, the topology preview and the tools catalog show a saved change
+within a few seconds, without a Dashboard restart. The Router and Envoy apply
+it when their deployments roll out. A key added to the provider-keys Secret
+reaches the Dashboard's environment when its pod restarts. The service
+account needs `get` and `update` on that ConfigMap, which the chart's
+`rbac.create` grants.
+
+### Logs on Kubernetes
+
+Without a log spool, a Dashboard running in Kubernetes reads recent log lines
+of the pods those selectors match through the Kubernetes API, with its own
+service account, or with the credentials of the kubeconfig in
+`VLLM_SR_K8S_KUBECONFIG` when that is set. It reads the namespace in
+`VLLM_SR_K8S_NAMESPACE`, else `VLLM_SR_K8S_CONFIGMAP_NAMESPACE`, else the
+kubeconfig context's, else its own. From each pod it reads the container a
+component's `_LOG_CONTAINER` variable names, else the container named after
+the component, else the pod's first container; a native sidecar (an init
+container with `restartPolicy: Always`) counts as a container. Replicas are
+merged by timestamp and each line names its pod. Lines pass the same
+redaction and size limits as the spool, and the Dashboard still runs no
+container runtime. The service account, or the kubeconfig's user, needs this
+Role in that namespace, bound to it with a RoleBinding:
+
+```yaml
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+```
+
+Without it, **Logs** names the missing permission.
+
 ## sr-bench evaluation
 
-The Evaluation page is sr-bench 1.0. It uses the same durable Python service as
+The Evaluations page (**Observe → Evaluations**) is sr-bench 1.0. It uses the
+same durable Python service as
 `vllm-sr benchmark`; the Go backend authenticates each request and forwards the
 user identity. Closing the browser or restarting the Dashboard does not cancel
 a run. The benchmark service owns execution, persisted results and cancellation.
@@ -167,11 +277,12 @@ Targets contain endpoint and model identities, four token prices, and credential
 environment references. The Dashboard selects registered targets; it cannot
 redirect their credentials to another endpoint.
 
-Start in **Evaluation → Create evaluation**: choose benchmarks, a smoke, quick,
-or standard size, targets and limits. **Review plan** reuses available datasets
-and automatically prepares missing data and its supported dependencies. Progress
-stays in the creation flow; the service completes accepted preparation jobs even
-if the page closes. Review the frozen plan before **Start evaluation**.
+Start with **New evaluation** on **Observe → Evaluations**: choose benchmarks, a
+smoke, quick, or standard size, targets and limits. **Review plan** reuses
+available datasets and automatically prepares missing data and its supported
+dependencies. Progress stays in the **New evaluation** sheet; the service
+completes accepted preparation jobs even if the page closes. Review the frozen
+plan before **Start evaluation**.
 
 **Datasets → Prepare dataset** remains a management entry point. It and
 `vllm-sr benchmark dataset prepare` use the same worker, progress and frozen
@@ -193,11 +304,17 @@ explicit `dataset prepare --local` on the worker host or shared store, not an
 implicit upload from a remote CLI.
 
 Existing frozen datasets can also be selected explicitly. Live runs record
-capability and usage; preview runs record routing
-diagnostics only. The page shows per-target and per-benchmark results, four
-token buckets, latency, wall time, failures, routing distributions and case
-evidence. Comparisons require completed live runs on the same frozen cases.
-Unknown costs remain unknown.
+capability and usage; dry runs (route previews) record routing diagnostics only.
+The **Runs** table filters by status, benchmark, size, type and experiment; an
+experiment lists its runs as a sequence: reference, starting recipe, numbered
+versions and validation. For finished live runs the table shows the best fully
+scored accuracy and recorded cost; the Go backend reads each such report once and
+caches a compact per-target summary keyed by the run's last update. Select runs
+and choose **Compare**, or open a run and choose **Compare with…**. The run sheet
+shows per-target and per-benchmark results, four token buckets, latency, wall
+time, failures, routing distributions, case and call evidence, live activity and
+the frozen protocol. Comparisons require completed live runs on the same frozen
+cases. Unknown costs remain unknown.
 
 Mount the sr-bench store as writable persistent storage. Its SQLite ledger and
 run artifacts survive service restarts. Interrupted requests are preserved for
@@ -212,6 +329,123 @@ Set a stable `DASHBOARD_JWT_SECRET` and provision the first administrator with
 `DASHBOARD_ADMIN_EMAIL`, `DASHBOARD_ADMIN_PASSWORD`, and optionally
 `DASHBOARD_ADMIN_NAME`. Public web-form bootstrap is disabled by default; only
 set `DASHBOARD_ALLOW_OPEN_BOOTSTRAP=true` in a controlled first-run environment.
+
+### Roles and request content
+
+Four roles ship by default: **Admin** (`admin`), **Builder** (`write`),
+**Read** (`read`) and **Viewer** (`viewer`). Only admins and builders hold
+`requests.content.read`, the right to see what requests carried: prompts,
+answers, tool arguments and results, and log or trace lines that may quote
+them. The server enforces it on every route that can answer with such text:
+Router Replay (records, lists, runs, trajectories) answers everyone else with
+that text removed and the record's structure intact; Logs, traces, and
+sr-bench cases, calls, results and comparisons refuse them. A viewer only
+looks: configuration, routing, topology and Replay's structure, with no
+chat, tools, tests, feedback or evaluation.
+
+Every role holds `routing.preview`: a dry-run route preview on Topology, in
+the Playground and on Get started shows the signals, decision and model a
+prompt would get, and calls no model. A Playground chat and Get started's
+test request make a model answer and need `inference.run` (a model probe
+needs `evaluation.run`), so a viewer's Playground previews routes only.
+Previews are limited to 30 a minute per account and, behind
+`DASHBOARD_TRUSTED_PROXIES`, 120 a minute per network.
+
+### Self-service sign-up
+
+`DASHBOARD_SIGNUP=open` lets people make their own accounts on the login page.
+Every such account is a viewer; only an admin can raise its role. Each sign-up
+solves a signed, single-use SHA-256 proof of work in the browser (a few
+seconds), and sign-ups are limited per network (a /24 of IPv4, a /64 of IPv6)
+and in total. No email is sent: the address is an unverified sign-in name, and
+a forgotten password is reset by an admin. Sign-in failures are throttled per
+email and per network; the per-network count applies only behind `DASHBOARD_TRUSTED_PROXIES`, since without it a Dashboard behind an ingress or gateway sees every client as that proxy. Admins see sign-ups under **Users & access › Sign-ups**,
+remove them, and open or close sign-up at runtime, which overrides
+`DASHBOARD_SIGNUP` until changed again.
+
+| Variable | Purpose |
+| --- | --- |
+| `DASHBOARD_SIGNUP` | `open` or `closed` (default). |
+| `DASHBOARD_SIGNUP_DOMAINS` | Comma-separated email domains that may sign up, subdomains included; empty allows any. |
+| `DASHBOARD_SIGNUP_POW_BITS` | Leading zero bits each sign-up's proof of work needs; default 20 (8 to 28). |
+| `DASHBOARD_SIGNUP_PER_NETWORK_HOUR`, `DASHBOARD_SIGNUP_PER_NETWORK_DAY` | Sign-ups from one network an hour and a day; defaults 5 and 20; 0 means no limit. |
+| `DASHBOARD_SIGNUP_DAILY_LIMIT` | Sign-ups from everyone in a day; default 500; 0 means no limit. |
+| `DASHBOARD_TRUSTED_PROXIES` | Peers whose `X-Forwarded-For` names the client, for the sign-up limits and the per-network sign-in throttle: CIDRs or addresses, `private` (loopback, private, shared and link-local ranges) or `all`. With a list, the client is the nearest entry that is not a trusted peer; with `all`, only the last entry, the one the peer added. Set it behind an ingress or gateway: unset, the client is the connection's peer, so every client behind that proxy shares one network's sign-up budget, and the per-network sign-in throttle is off. |
+
+The network of a sign-up is kept only as a keyed hash, so admins can see that
+accounts share a network without the address being stored.
+
+### Single sign-on (OpenID Connect)
+
+The Dashboard can sign people in through an OpenID Connect provider. It is off
+until both `DASHBOARD_OIDC_ISSUER` and `DASHBOARD_OIDC_CLIENT_ID` are set; then
+the sign-in page shows one **Sign in with _label_** button.
+
+How it works:
+
+- **The flow.** The button opens `/api/auth/oidc/start` under the base path.
+  That sends the browser to the provider with the authorization code flow and
+  PKCE (S256). The provider returns to `/api/auth/oidc/callback`.
+- **No server-side state.** State, nonce and the PKCE verifier travel in a
+  sealed, HttpOnly cookie scoped to the callback path, which lives 10 minutes.
+- **Verification.** The ID token is checked against the provider's discovery
+  document and signing keys; an unknown key ID fetches the keys again. The
+  checks are the signature (asymmetric algorithms only), `iss`, `aud` and
+  `azp`, `exp`, `iat` and `nbf` within the clock skew, the nonce,
+  `email_verified`, and the domain allowlist.
+- **Accounts.** The first sign-in creates the account, or links an existing
+  account with the same email. Every sign-in sets the role from the role claim,
+  so a demotion at the provider takes effect at the next sign-in. A turned-off
+  account stays turned off.
+- **After sign-in.** The person returns to the page they asked for. Only a path
+  inside the Dashboard is accepted; anything else lands on the home page.
+- **Audit.** Each outcome is audited as `auth.oidc.<outcome>`: `created`,
+  `linked`, `role_synced`, `state`, `denied`, `exchange`, `token`, `email`,
+  `domain`, `role`, `disabled`, `unavailable` or `error`. Tokens, codes,
+  secrets and email addresses are never logged or audited.
+
+With `DASHBOARD_PASSWORD_LOGIN=off`, the sign-in page has no password form and
+no sign-up. Every password endpoint answers 403 `password_login_disabled`: sign
+in, sign-up, first-admin registration and invitation acceptance. Password
+sign-in can be off only while OIDC is on, and `DASHBOARD_SIGNUP=open` needs it
+on.
+
+The settings come from the environment, from a YAML file named by
+`DASHBOARD_OIDC_CONFIG_FILE`, or both; a variable wins over the file. Each file
+key is the variable name without `DASHBOARD_OIDC_`, in lower case.
+
+| Variable (file key) | Purpose |
+| --- | --- |
+| `DASHBOARD_OIDC_ISSUER` (`issuer`) | The provider's issuer URL. It must be https, except a loopback host for development. |
+| `DASHBOARD_OIDC_CLIENT_ID` (`client_id`) | The client registered for the Dashboard. |
+| `DASHBOARD_OIDC_CLIENT_SECRET_FILE` (`client_secret_file`) | A file holding the client secret, sent with `client_secret_basic`. Without one, the client is public and relies on PKCE. |
+| `DASHBOARD_OIDC_SCOPES` (`scopes`) | Default `openid email profile`; `openid` is always added. |
+| `DASHBOARD_OIDC_REDIRECT_URL` (`redirect_url`) | The exact callback URL registered with the provider, such as `https://example.com/vllm-sr/api/auth/oidc/callback`. Unset, it is built from the request and the base path, using `X-Forwarded-Proto` and `X-Forwarded-Host` only from `DASHBOARD_TRUSTED_PROXIES`. Set it behind a proxy. |
+| `DASHBOARD_OIDC_LABEL` (`label`), `DASHBOARD_OIDC_LOGO_URL` (`logo_url`) | The button reads **Sign in with _label_**, with the logo when one is set. |
+| `DASHBOARD_OIDC_ROLE_CLAIM` (`role_claim`) | The claim whose value maps to a role. For a list, such as groups, the most privileged mapped role wins. |
+| `DASHBOARD_OIDC_ROLE_MAP` (`role_map`) | `value=role` pairs, such as `admin=admin,user=viewer`; roles are `admin`, `write`, `read` and `viewer`. |
+| `DASHBOARD_OIDC_DEFAULT_ROLE` (`default_role`) | The role when no mapping matches: default `viewer`, or `none` to refuse the sign-in. |
+| `DASHBOARD_OIDC_ALLOWED_DOMAINS` (`allowed_domains`) | Email domains allowed to sign in, subdomains included; empty allows any. |
+| `DASHBOARD_OIDC_CLOCK_SKEW` (`clock_skew`) | Tolerance for `exp`, `iat` and `nbf`; default `1m`, at most `10m`. |
+| `DASHBOARD_PASSWORD_LOGIN` (`password_login`) | `on` (default) or `off`. |
+| `DASHBOARD_SIGNUP` (`signup`) | Self-service password sign-up, as above. |
+
+For example, a Dashboard served under `/vllm-sr` that takes its roles from the
+provider and signs in with OIDC only:
+
+```yaml
+# DASHBOARD_OIDC_CONFIG_FILE
+issuer: https://idp.example.com/oidc
+client_id: vllm-sr-dashboard
+client_secret_file: /etc/vllm-sr/dashboard-oidc-secret
+redirect_url: https://idp.example.com/vllm-sr/api/auth/oidc/callback
+label: Example
+role_claim: example_role
+role_map: {admin: admin, user: viewer}
+default_role: none
+password_login: false
+signup: false
+```
 
 To keep local Docker or Podman sessions valid when recreating the stack:
 
@@ -231,8 +465,12 @@ Writes authenticated by the session cookie must carry an `X-CSRF-Token` header
 and a matching `Origin`. The frontend does this on its own. Set
 `DASHBOARD_ALLOWED_ORIGINS` to a comma-separated list when the browser's origin
 differs from the backend's `Host`, as behind a reverse proxy or the Vite dev
-proxy (`http://localhost:3001`). Unset, the origin check is advisory and the
-CSRF token is the guarantee. `Authorization: Bearer` requests are exempt.
+proxy (`http://localhost:3001`, or `http://127.0.0.1:3001` when browsing via
+the loopback IP). When unset, the origin check still runs but derives the
+allowed origin from the request's `Host` — with Vite rewriting `Host` to the
+backend address, the browser's origin no longer matches, so list the frontend
+origin explicitly for the local dev setup. The CSRF token is checked as well;
+`Authorization: Bearer` requests are exempt from both.
 
 sr-bench APIs are intentionally stricter: they accept browser
 requests only when `Origin` exactly matches the request scheme and `Host`.
@@ -256,10 +494,11 @@ is committed the same way and answered `202` with `status: restart_required`;
 the Dashboard reads the stack's storage from what `vllm-sr serve` passed it and
 never inspects containers.
 
-The status page reads the Router's and Envoy's HTTP probes. For a service that
+The Status page (**Observe → Status**) reads the Router's and Envoy's HTTP probes. For a service that
 does not answer, it reads the stack's files instead: the runtime config's setup
 block (standby), the heartbeat of a `vllm-sr serve` that is starting the stack
-(starting), and the pending activation. Logs come from the bounded log spool.
+(starting), and the pending activation. Logs come from the bounded log spool,
+or from the Kubernetes API (see [Logs on Kubernetes](#logs-on-kubernetes)).
 
 `vllm-sr serve` owns the Router management credential the Dashboard uses
 (`VLLM_SR_DASHBOARD_RECIPE_TOKEN`) and passes it in the environment; the
@@ -327,24 +566,24 @@ return identities, IP addresses, client keys, or query content.
 
 ## Router contract access
 
-**System → Platform & Access → Integrations** opens MCP Servers. MCP keeps its
+**Settings → Integrations** manages MCP servers and their tools. MCP keeps its
 existing read and management permissions.
 
 ### Decision models
 
-**Build → System One** contains three independent pages:
-**Decision Models**, **Decision Playground**, and **Decision Monitoring**.
-Decision Models at `/decision-model` selects and deploys the router's decision
-models. Search and filter the provider catalog by family or question capability.
-Vela controls built-in router intelligence; the default remains Vela-2.0-0.3B.
+**Models → Decision models** (`/models/decision`) has three tabs, selected by
+`?tab=`: **Deploy**, **Playground**, and **Monitoring**. **Deploy** selects and
+deploys the router's decision models. Search and filter the provider catalog by
+family or question capability.
+Vela controls built-in router intelligence; the default is vela3-fast.
 Decision 1.0 and 2.0 are separate custom runtimes for Choice, Score and Noul
 questions or decision selectors. Their deployment dialog saves a pinned
 declaration and an explicitly selected consumer binding in one canonical config
 update. It preserves the Vela default, other bindings and existing runtime tuning.
 Saving an unbound declaration does not start a model. Saved configuration,
 activation and observed readiness remain separate states. Configuration readers
-can inspect the catalog but cannot deploy. **System → Runtime → Models → Model
-Hub** contains the broader backend model catalog.
+can inspect the catalog but cannot deploy. **Models → Model Hub** contains the
+broader backend model catalog.
 
 The lightweight Decision catalog is generated from the canonical model-runtime
 registry and family capabilities without importing ML dependencies. Run
@@ -353,7 +592,7 @@ registry and family capabilities without importing ML dependencies. Run
 contract and pre-commit gates. Production frontend builds consume the checked-in
 projection without requiring Python or downloading models.
 
-Decision Monitoring at `/decision-model/monitoring` charts runtime traffic,
+**Monitoring** (`/models/decision?tab=monitoring`) charts runtime traffic,
 unsuccessful calls, latency and result-cache behavior using Prometheus samples for each deployment. Select a
 time range to inspect trends. Missing samples remain unknown; statistics require
 observability read access and aggregate matching deployments across the routers
@@ -361,13 +600,12 @@ scraped by Prometheus.
 
 Management reads configuration on entry, explicit refresh, deployment, or an
 observed configuration change. Routine polling reads operational state only;
-metrics and chart code load on the monitoring page. Router or Engine mode is
-identified on the Dashboard homepage.
+metrics and chart code load on the Monitoring tab. Home identifies Router or
+Engine mode.
 
-**Decision Playground** is a separate System One workspace at
-`/decision-model/playground`. Compose a state and named Choice, Score, Noul, Set
-or Span questions, then inspect structured answers or the native request and
-response. Available question types come from the running model's capabilities.
+**Playground** (`/models/decision?tab=playground`) is a System One workspace.
+Compose a state and named Choice, Score, Noul, Set or Span questions, then
+inspect structured answers or the native request and response. Available question types come from the running model's capabilities.
 Viewing the workspace requires `config.read`; running a test requires
 `evaluation.run`. Tests run against an already configured deployment and do not
 change routing configuration or select a new model.
@@ -381,8 +619,8 @@ targets come from the connected service rather than a caller-supplied URL.
 
 ### Router API reference
 
-The **System → Platform & Access → Router API Docs** entry opens the running
-Router's Swagger UI through the authenticated Dashboard origin. Its companion
+**Router API reference** in the top bar's help menu opens the running Router's
+Swagger UI (`/api/router/docs`) through the authenticated Dashboard origin. Its companion
 proxies are `/api/router/api/v1` and `/api/router/openapi.json`; they expose the
 Router's `/api/v1` and `/openapi.json` responses through the existing read-only
 management proxy and do not maintain another API definition. Agents should

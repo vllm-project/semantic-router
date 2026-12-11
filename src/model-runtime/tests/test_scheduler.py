@@ -1,8 +1,10 @@
 import dataclasses
 import threading
 import time
+import types
 
 import pytest
+import torch
 from vllm_srun.config import (
     DEFAULT_MAX_NUM_BATCHED_TOKENS,
     DEFAULT_MAX_NUM_SEQS,
@@ -13,12 +15,14 @@ from vllm_srun.plugins.base import Job
 from vllm_srun.plugins.decisions import DecisionModel, RenderedItem
 from vllm_srun.scheduler import scheduler as scheduler_module
 from vllm_srun.scheduler.batching import (
+    Batch,
     Batcher,
     SharedContext,
     SharePolicy,
     coalesced,
     merged,
     reference,
+    shared_batches,
 )
 from vllm_srun.scheduler.planner import cost, micro_batches
 from vllm_srun.scheduler.scheduler import (
@@ -44,13 +48,13 @@ def job(items, group=None, reference=False):
     return Job(items, None, 0.0, group=group, reference=reference)
 
 
-def item(name, length):
+def item(name, length, offset=0):
     return RenderedItem(
         name,
         "noul",
-        list(range(length)),
-        [length - 3, length - 2],
-        length - 1,
+        list(range(offset, offset + length)),
+        [offset + length - 3, offset + length - 2],
+        offset + length - 1,
         ["false", "true"],
         ["No", "Yes"],
     )
@@ -80,6 +84,9 @@ class FakeModel(DecisionModel):
     def forward_token_budget(self):
         return self.budget
 
+    def packing_key(self, item):
+        return tuple(item.ids)
+
 
 def test_micro_batches_split_longest_first_and_keep_request_order():
     assert micro_batches([10, 20, 30], None) == [[0, 1, 2]]
@@ -87,6 +94,160 @@ def test_micro_batches_split_longest_first_and_keep_request_order():
     assert micro_batches([10, 20, 30], 64) == [[1, 2], [0]]
     with pytest.raises(ValueError):
         micro_batches([100], 64)
+
+
+def test_micro_batches_batches_a_zero_cost_tail_instead_of_dividing_by_it():
+    """A zero-padded row sorts last (longest first); dividing the budget by its
+    padded length of zero must not raise, and every zero-cost row still gets a
+    batch of its own rather than being dropped."""
+    assert micro_batches([30, 30, 0, 0], 32) == [[0], [1], [2, 3]]
+
+
+def test_over_budget_rows_of_one_state_share_a_batch_when_the_family_splits():
+    """Equal-content over-budget rows pack: the family encodes their shared content once."""
+    jobs = [job([item(f"j{i}", 300)]) for i in range(3)]  # padded 304 > budget 256
+    model = FakeModel(256)
+    model.splits_forwards = True
+    batches = batcher(model, EngineArgs(max_num_batched_tokens=256)).plan(jobs, None)
+    assert [[(id(job), idx) for job, idx in b.parts] for b in batches] == [
+        [(id(jobs[0]), [0]), (id(jobs[1]), [0]), (id(jobs[2]), [0])],
+    ]
+
+
+def test_over_budget_rows_of_distinct_content_run_alone_when_the_family_splits():
+    """Distinct-content over-budget rows do not pack: each waits for its own run.
+
+    A burst of distinct large states then finishes like the runs-alone rule,
+    not like one forward holding every state.
+    """
+    jobs = [
+        job([item(f"j{i}", 300, offset=300 * i)]) for i in range(3)
+    ]  # padded 304 > budget 256, distinct content
+    model = FakeModel(256)
+    model.splits_forwards = True
+    batches = batcher(model, EngineArgs(max_num_batched_tokens=256)).plan(jobs, None)
+    assert [[(id(job), idx) for job, idx in b.parts] for b in batches] == [
+        [(id(jobs[0]), [0])],
+        [(id(jobs[1]), [0])],
+        [(id(jobs[2]), [0])],
+    ]
+
+
+def test_over_budget_rows_run_alone_when_the_family_does_not_split():
+    jobs = [job([item(f"j{i}", 300)]) for i in range(3)]  # padded 304 > budget 256
+    batches = batcher(FakeModel(256), EngineArgs(max_num_batched_tokens=256)).plan(
+        jobs, None
+    )
+    assert [[(id(job), idx) for job, idx in b.parts] for b in batches] == [
+        [(id(jobs[0]), [0])],
+        [(id(jobs[1]), [0])],
+        [(id(jobs[2]), [0])],
+    ]
+
+
+def test_sub_budget_packing_keeps_its_budget_when_the_family_splits():
+    jobs = [job([item(f"j{i}", 100)]) for i in range(4)]  # padded 104; 104*3 > 256
+    model = FakeModel(256)
+    model.splits_forwards = True
+    batches = batcher(model, EngineArgs(max_num_batched_tokens=256)).plan(jobs, None)
+    assert [[(id(job), idx) for job, idx in b.parts] for b in batches] == [
+        [(id(jobs[0]), [0]), (id(jobs[1]), [0])],
+        [(id(jobs[2]), [0]), (id(jobs[3]), [0])],
+    ]
+
+
+def test_sub_budget_packing_recovers_after_an_over_budget_row():
+    """The over-budget flag resets with the batch: sub-budget rows pack again after mixed traffic."""
+    over_jobs = [job([item(f"o{i}", 300)]) for i in range(2)]  # padded 304 > 256
+    small_jobs = [job([item(f"s{i}", 100)]) for i in range(4)]  # 104*3 > 256
+    model = FakeModel(256)
+    model.splits_forwards = True
+    batches = batcher(model, EngineArgs(max_num_batched_tokens=256)).plan(
+        over_jobs + small_jobs, None
+    )
+    assert [[(id(job), idx) for job, idx in b.parts] for b in batches] == [
+        [(id(over_jobs[0]), [0]), (id(over_jobs[1]), [0])],
+        [(id(small_jobs[0]), [0]), (id(small_jobs[1]), [0])],
+        [(id(small_jobs[2]), [0]), (id(small_jobs[3]), [0])],
+    ]
+
+
+def test_over_budget_shared_trees_pack_when_content_equal():
+    """One-question requests of one state are shared trees on the default config.
+
+    ``shared_context_default`` makes each a tree planned by ``shared_batches``,
+    so the over-budget split rule has to live there: equal-content trees pack
+    into one batch (the family encodes the state once), distinct-content trees
+    keep running alone.
+    """
+    same = [
+        job([item(f"j{i}", 150)]) for i in range(3)
+    ]  # ids = range(150): equal content
+    other = job(
+        [
+            RenderedItem(
+                "k",
+                "noul",
+                list(range(50, 200)),
+                [197, 198],
+                199,
+                ["false", "true"],
+                ["No", "Yes"],
+            )
+        ]
+    )
+    trees = [Batch(parts=[(j, [0])], shared_prefix=118) for j in same] + [
+        Batch(parts=[(other, [0])], shared_prefix=118)
+    ]
+    packed = shared_batches(
+        trees, 100, 8, splits=True, key=lambda item: tuple(item.ids)
+    )
+    assert (
+        len(packed) == 2
+    )  # the three equal trees share a batch; the distinct one runs alone
+    keys = sorted(len(batch.parts) for batch in packed)
+    assert keys == [1, 3]
+    assert all(batch.shared_prefix == 118 for batch in packed)
+    # without splits, the runs-alone rule holds as on main
+    assert len(shared_batches(trees, 100, 8)) == 4
+
+
+def test_one_question_requests_of_one_state_plan_as_one_batch():
+    """The end-to-end plan path on the default shared-context config.
+
+    Three one-question requests of one state, budget under the state length:
+    a shared tree each, packed into one batch when the family splits forwards
+    (three batches of one before the shared_batches rule) — the H100 fan-out
+    shape this change is for.
+    """
+    jobs = [job([item(f"j{i}", 150)]) for i in range(3)]
+    model = FakeModel(256)
+    model.merges_shared_batches = True
+    model.splits_forwards = True
+    model.shared_context = lambda items, token_budget: len(items[0].ids) - 32
+    # bind() reads the engine spec for the shared-token break-even; a model
+    # that answers shared_context() itself never needs it.
+    shared = SharedContext()
+    shared.threshold = 0
+    batches = batcher(model, EngineArgs(max_num_batched_tokens=100), shared).plan(
+        jobs, None
+    )
+    assert len(batches) == 1
+    assert len(batches[0].parts) == 3
+    assert batches[0].shared_prefix == 118
+    # the same plan without splits_forwards: each tree runs alone, as on main
+    model.splits_forwards = False
+    model2 = FakeModel(256)
+    model2.merges_shared_batches = True
+    model2.shared_context = model.shared_context
+    assert (
+        len(
+            batcher(model2, EngineArgs(max_num_batched_tokens=100), shared).plan(
+                jobs, None
+            )
+        )
+        == 3
+    )
 
 
 def test_one_seq_per_forward_runs_every_row_alone():
@@ -893,6 +1054,14 @@ def test_inputs_without_token_ids_count_by_their_cost():
     assert cost(Media("i1")) == 300 and cost(item("t", 8)) == 8
 
 
+def test_cost_keeps_an_explicitly_declared_zero():
+    """A state-once question whose share of its state and own block both come
+    out to zero still has real token IDs (the shared state's); only an unset
+    cost should fall back to len(ids)."""
+    assert cost(Media("q", ids=(1, 2, 3, 4, 5), cost=0)) == 0
+    assert cost(Media("q", ids=(1, 2, 3, 4, 5))) == 300
+
+
 class GatedModel(FakeModel):
     """Blocks a forward that holds a gated item until its gate opens."""
 
@@ -1106,6 +1275,182 @@ def test_a_job_past_its_deadline_skips_its_remaining_batches():
         gate.set()
         assert future.result(timeout=5) is DEADLINE
         assert model.calls == [["long0"]]
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+def test_a_job_whose_deadline_passes_during_its_last_forward_is_answered_deadline():
+    gate = threading.Event()
+    model = GatedModel(gates={"only": gate})
+    scheduler = started(model)
+    try:
+        future = scheduler.submit([item("only", 8)], deadline=time.monotonic() + 0.05)
+        assert model.entered.wait(5)
+        time.sleep(0.1)
+        gate.set()
+        assert future.result(timeout=5) is DEADLINE
+        assert model.calls == [["only"]]
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+class Layer(torch.nn.Module):
+    """A layer of ``LayeredModel``: records that it ran; the first waits for the model's gate."""
+
+    def __init__(self, model, index):
+        super().__init__()
+        self.owner, self.index = model, index
+
+    def forward(self, x):
+        if self.index == 0:
+            self.owner.entered.set()
+            self.owner.gate.wait(5)
+        self.owner.layers_run.append(self.index)
+        return x
+
+
+class LayeredModel(FakeModel):
+    """A forward of four torch layers, which its engine declares as stop points."""
+
+    def __init__(self):
+        super().__init__()
+        self.gate = threading.Event()
+        self.entered = threading.Event()
+        self.layers_run = []
+        self.layers = torch.nn.ModuleList(Layer(self, index) for index in range(4))
+        self.engine_model = types.SimpleNamespace(stop_points=lambda: self.layers)
+
+    def run(self, items):
+        hidden = torch.zeros(1)
+        for layer in self.layers:
+            hidden = layer(hidden)
+        return super().run(items)
+
+
+def leave(leaves, future, deadline):
+    """The job of ``future`` stops wanting its forward: its client leaves or its deadline passes."""
+    if leaves == "cancelled":
+        assert future.cancel()
+    else:
+        time.sleep(max(0.0, deadline - time.monotonic()) + 0.05)
+
+
+@pytest.mark.parametrize("leaves", ["cancelled", "past its deadline"])
+def test_a_forward_no_job_wants_stops_at_its_next_layer(leaves):
+    model = LayeredModel()
+    events = []
+    scheduler = Scheduler(
+        model, batcher(model), observe=lambda event, values: events.append(event)
+    )
+    scheduler.start()
+    try:
+        deadline = time.monotonic() + 0.2
+        gone = scheduler.submit(
+            [item("gone", 8)], deadline=None if leaves == "cancelled" else deadline
+        )
+        assert model.entered.wait(5)
+        leave(leaves, gone, deadline)
+        model.gate.set()
+        if leaves != "cancelled":
+            assert gone.result(timeout=5) is DEADLINE
+        wait_until(lambda: scheduler.forward is None)
+        assert model.layers_run == [0] and model.calls == []
+        # Not a device fault, and no forward measured.
+        assert scheduler.failure is None and scheduler._token_cost == {}
+        assert "forward" not in events
+        assert events.count("deadline") == (leaves != "cancelled")
+        after = scheduler.submit([item("after", 8)], deadline=None)
+        assert after.result(timeout=5) == [[0.0, 8.0]]
+        assert model.layers_run == [0, 0, 1, 2, 3] and model.calls == [["after"]]
+        wait_until(lambda: scheduler._pending_jobs == 0)
+    finally:
+        model.gate.set()
+        scheduler.stop()
+
+
+@pytest.mark.parametrize("leaves", ["cancelled", "past its deadline"])
+def test_a_forward_another_job_still_wants_runs_to_its_end(leaves):
+    model = LayeredModel()
+    scheduler = Scheduler(
+        model,
+        batcher(model, EngineArgs(max_num_batched_tokens=16)),
+        SchedulerLimits(batch_window_ms=20),
+    )
+    scheduler.start()
+    try:
+        deadline = time.monotonic() + 0.2
+        gone = scheduler.submit(
+            [item("gone", 8)], deadline=None if leaves == "cancelled" else deadline
+        )
+        kept = scheduler.submit([item("kept", 8)], deadline=None)
+        assert model.entered.wait(5)
+        leave(leaves, gone, deadline)
+        model.gate.set()
+        assert kept.result(timeout=5) == [[0.0, 8.0]]
+        assert model.calls == [["gone", "kept"]] and model.layers_run == [0, 1, 2, 3]
+        if leaves != "cancelled":
+            assert gone.result(timeout=5) is DEADLINE
+    finally:
+        model.gate.set()
+        scheduler.stop()
+
+
+def test_stop_points_stop_only_their_own_thread_and_never_a_graph_capture(
+    monkeypatch,
+):
+    model = LayeredModel()
+    scheduler = started(model)
+    try:
+        gone = scheduler.submit([item("gone", 8)], deadline=None)
+        assert model.entered.wait(5)
+        assert gone.cancel()
+        # Another thread runs the same layers (a family generating while it plans).
+        hidden = torch.zeros(1)
+        for layer in model.layers[1:]:
+            hidden = layer(hidden)
+        model.gate.set()
+        wait_until(lambda: scheduler.forward is None)
+        assert model.layers_run == [1, 2, 3, 0]
+        monkeypatch.setattr(scheduler_module, "_capturing", lambda: True)
+        model.gate.clear()
+        model.entered.clear()
+        model.layers_run.clear()
+        deadline = time.monotonic() + 0.2
+        late = scheduler.submit([item("late", 8)], deadline=deadline)
+        assert model.entered.wait(5)
+        leave("past its deadline", late, deadline)
+        model.gate.set()
+        assert late.result(timeout=5) is DEADLINE
+        assert model.layers_run == [0, 1, 2, 3] and scheduler.failure is None
+    finally:
+        model.gate.set()
+        scheduler.stop()
+
+
+def test_a_caller_that_left_runs_none_of_its_remaining_batches():
+    gate = threading.Event()
+    model = GatedCallerModel(budget=64, gates={"long0": gate})
+    scheduler = started(model)
+    left = threading.Event()
+    ran = {}
+
+    def caller():
+        ran["futures"] = scheduler.run_now(
+            [[item("long0", 64), item("long1", 64)]], deadlines=[None], left=left
+        )
+
+    thread = threading.Thread(target=caller, name="caller")
+    try:
+        thread.start()
+        assert model.entered.wait(5)
+        left.set()
+        gate.set()
+        thread.join(5)
+        assert ran["futures"][0].cancelled()
+        assert model.calls == [["long0"]]
+        wait_until(lambda: scheduler._pending_jobs == 0)
     finally:
         gate.set()
         scheduler.stop()

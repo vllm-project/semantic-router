@@ -131,7 +131,7 @@ func TestPrimaryFailureAccountingUsesSelectedLoRABackend(t *testing.T) {
 	ctx := prepareDuplicateLoRAPrimary(t, router)
 	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
 
-	resp := router.maybeExecuteFallback([]byte("upstream unavailable"), ctx)
+	resp := router.maybeExecuteFallback([]byte("upstream unavailable"), true, ctx)
 	require.Nil(t, resp)
 	require.NotNil(t, ctx.FallbackRecord)
 	require.Len(t, ctx.FallbackRecord.Attempts, 1)
@@ -418,33 +418,41 @@ func TestFallbackSafetyGateStreamingCommitted(t *testing.T) {
 	}
 }
 
-func TestFallbackSafetyGateNonIdempotentTools(t *testing.T) {
+// A tool result in the history ran on the client before the request. The
+// next candidate gets it as history and runs nothing again, so the chain goes
+// on to it.
+func TestFallbackResendsAToolResultInTheHistory(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	router, _ := setupFallbackTestRouter(t, policy)
 
 	ctx := testFallbackRequestContext("model-primary", []string{"model-primary", "model-fallback-1"})
 	ctx.UpstreamStatusCode = 503
-	// Add tool result message representing non-idempotent executed side-effect
-	ctx.SemanticRequest.Messages = append(ctx.SemanticRequest.Messages, llmprotocol.Message{
-		Role: llmprotocol.RoleTool,
-		Content: []llmprotocol.Content{{
-			Kind: llmprotocol.ContentToolResult,
-			Text: `{"transaction_id": "tx_123", "status": "debited"}`,
-		}},
-	})
+	ctx.SemanticRequest.Tools = []llmprotocol.Tool{{Name: "debit", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	ctx.SemanticRequest.Messages = append(ctx.SemanticRequest.Messages,
+		llmprotocol.Message{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{
+			Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{ID: "call_1", Name: "debit", Arguments: `{}`},
+		}}},
+		llmprotocol.Message{Role: llmprotocol.RoleTool, Content: []llmprotocol.Content{{
+			Kind: llmprotocol.ContentToolResult, ToolResult: &llmprotocol.ToolResult{CallID: "call_1", Content: []llmprotocol.Content{{
+				Kind: llmprotocol.ContentText, Text: `{"transaction_id": "tx_123", "status": "debited"}`,
+			}}},
+		}}},
+	)
 
 	fallbackInvoked := false
 	router.fallbackCaller = func(callCtx context.Context, model string, body []byte, headers map[string]string) ([]byte, int, error) {
 		fallbackInvoked = true
-		return nil, 200, nil
+		return []byte(`{"id":"c1","object":"chat.completion","created":1,"model":"model-fallback-1",
+			"choices":[{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}],
+			"usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}`), http.StatusOK, nil
 	}
 
 	resp := router.handleUpstreamTransportError([]byte("upstream 503"), ctx)
-	if fallbackInvoked {
-		t.Fatal("fallbackCaller must NOT be invoked when non-idempotent tool side-effects exist")
+	if !fallbackInvoked {
+		t.Fatal("a tool result in the history stopped the fallback")
 	}
-	if resp == nil || resp.GetImmediateResponse() != nil {
-		t.Fatalf("expected standard error translation, got: %#v", resp)
+	if resp.GetImmediateResponse() == nil || ctx.FallbackRecord.FinalStatus != "succeeded" {
+		t.Fatalf("the candidate's answer did not reach the client: %#v, status %q", resp, ctx.FallbackRecord.FinalStatus)
 	}
 }
 
@@ -2091,7 +2099,7 @@ func TestFallbackVendorDecoratedCandidateResponseDecodedSuccessfully(t *testing.
 		return nil, 500, fmt.Errorf("unexpected model: %s", model)
 	}
 
-	resp := router.maybeExecuteFallback(nil, ctx)
+	resp := router.maybeExecuteFallback(nil, false, ctx)
 	if resp == nil || resp.GetImmediateResponse() == nil {
 		t.Fatalf("expected ImmediateResponse from Azure candidate, got: %#v", resp)
 	}
@@ -2127,7 +2135,7 @@ func TestFallbackResponsesAPIFinalizationPersistenceAndContinuation(t *testing.T
 	storeTrue := true
 	req.Store = &storeTrue
 
-	state, err := filter.PrepareObjectState(t.Context(), *req, nil)
+	state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, *req, nil)
 	if err != nil {
 		t.Fatalf("failed to prepare object state: %v", err)
 	}
@@ -2235,7 +2243,7 @@ func TestFallbackResponsesAPIFinalizationPersistenceAndContinuation(t *testing.T
 		t.Fatalf("stored response mismatch: got %#v", stored)
 	}
 
-	getResp, err := filter.HandleGetResponse(t.Context(), publicID)
+	getResp, err := router.getStoredResponse(&RequestContext{TraceContext: t.Context()}, publicID)
 	if err != nil {
 		t.Fatalf("HandleGetResponse error = %v", err)
 	}
@@ -2248,7 +2256,7 @@ func TestFallbackResponsesAPIFinalizationPersistenceAndContinuation(t *testing.T
 		Model:              "model-primary",
 		PreviousResponseID: publicID,
 	}
-	nextState, err := filter.PrepareObjectState(t.Context(), continuationReq, nil)
+	nextState, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, continuationReq, nil)
 	if err != nil {
 		t.Fatalf("expected successful continuation from fallback response, got: %v", err)
 	}
@@ -2269,7 +2277,7 @@ func TestFallbackResponsesAPIStoreFalseDoesNotPersist(t *testing.T) {
 	storeFalse := false
 	req.Store = &storeFalse
 
-	state, err := filter.PrepareObjectState(t.Context(), *req, nil)
+	state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, *req, nil)
 	if err != nil {
 		t.Fatalf("failed to prepare object state: %v", err)
 	}
@@ -2380,7 +2388,7 @@ func TestFallbackResponsesAPIStreamingWithPersistence(t *testing.T) {
 	req.Store = &storeTrue
 	req.Stream = true
 
-	state, err := filter.PrepareObjectState(t.Context(), *req, nil)
+	state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, *req, nil)
 	if err != nil {
 		t.Fatalf("failed to prepare object state: %v", err)
 	}
@@ -2485,7 +2493,7 @@ func TestFallbackResponsesAPIStreamingWithPersistence(t *testing.T) {
 // decision's response_guard reads with server and blocks over its jailbreak
 // threshold, for a client that streams or not, with an exact response cache
 // on the decision. It returns the Router's reply and the cache.
-func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDecider) (*ext_proc.ImmediateResponse, *RequestContext, *mockStreamingCache) {
+func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDecider, setup ...func(*OpenAIRouter, *RequestContext)) (*ext_proc.ImmediateResponse, *RequestContext, *mockStreamingCache) {
 	t.Helper()
 	router, ctx := newResponseStageRouter(t, server, "", config.ResponseGuardBlock)
 	responseCache := &mockStreamingCache{}
@@ -2559,6 +2567,10 @@ func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDe
 		return nil, 500, fmt.Errorf("unexpected model: %s", model)
 	}
 
+	for _, apply := range setup {
+		apply(router, ctx)
+	}
+
 	reqHeaders := &ext_proc.ProcessingRequest_ResponseHeaders{
 		ResponseHeaders: &ext_proc.HttpHeaders{
 			Headers: &core.HeaderMap{
@@ -2584,8 +2596,8 @@ func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDe
 
 func TestFallbackResponsePolicyJailbreakBlock(t *testing.T) {
 	imm, _, responseCache := guardedFallbackAnswer(t, false, newJailbreakDecider(0.95))
-	if imm.GetStatus().GetCode() != typev3.StatusCode_Forbidden {
-		t.Fatalf("expected HTTP 403 Forbidden due to response jailbreak block, got: %v", imm.GetStatus().GetCode())
+	if imm.GetStatus().GetCode() != typev3.StatusCode_BadRequest {
+		t.Fatalf("expected HTTP 400 Bad Request due to response jailbreak block, got: %v", imm.GetStatus().GetCode())
 	}
 	bodyStr := string(imm.GetBody())
 	if !strings.Contains(bodyStr, "Response blocked: jailbreak content detected in LLM output") {
@@ -2613,22 +2625,19 @@ func TestFallbackAnswerTheGuardPassesIsCached(t *testing.T) {
 	}
 }
 
-// A streaming client receives a blocked fallback answer's refusal as a
-// stream, as it receives a blocked held stream's.
-func TestFallbackResponsePolicyRefusesAStreamingClientInStreamForm(t *testing.T) {
+// A streaming client receives a blocked fallback answer as a stream of the
+// block's message, as it receives a blocked held stream's.
+func TestFallbackResponsePolicyAnswersAStreamingClientWithTheBlockMessage(t *testing.T) {
 	imm, ctx, responseCache := guardedFallbackAnswer(t, true, newJailbreakDecider(0.95))
 	body := string(imm.GetBody())
 	reply := &ext_proc.ProcessingResponse{Response: &ext_proc.ProcessingResponse_ImmediateResponse{ImmediateResponse: imm}}
 	if imm.GetStatus().GetCode() != typev3.StatusCode_OK || immediateHeaderValue(reply, "content-type") != "text/event-stream" {
-		t.Fatalf("reply = %d %s, want the refusal as a 200 event stream", imm.GetStatus().GetCode(), body)
+		t.Fatalf("reply = %d %s, want the block's message as a 200 event stream", imm.GetStatus().GetCode(), body)
 	}
 	if path := immediateHeaderValue(reply, headers.VSRResponsePath); path != headers.ResponsePathBlocked {
 		t.Fatalf("%s = %q, want %q", headers.VSRResponsePath, path, headers.ResponsePathBlocked)
 	}
-	if !strings.HasPrefix(body, `data: {"error":`) || !strings.Contains(body, "jailbreak content detected in LLM output") ||
-		strings.Contains(body, unsafeAnswer) {
-		t.Fatalf("stream = %s, want one error chunk naming the block and none of the answer", body)
-	}
+	assertBlockedStream(t, llmprotocol.OpenAIChatV1, body, "jailbreak content detected in LLM output", unsafeAnswer)
 	if ctx.FallbackRecord.FinalStatus != "policy_blocked" {
 		t.Fatalf("fallback status = %q, want policy_blocked", ctx.FallbackRecord.FinalStatus)
 	}
@@ -3540,17 +3549,17 @@ func TestFallbackBlockedResponseNotCached(t *testing.T) {
 	}
 
 	imm := resp.GetImmediateResponse()
-	if imm.GetStatus().GetCode() != typev3.StatusCode_Forbidden {
-		t.Fatalf("expected HTTP 403 Forbidden due to response jailbreak block, got: %v", imm.GetStatus().GetCode())
+	if imm.GetStatus().GetCode() != typev3.StatusCode_BadRequest {
+		t.Fatalf("expected HTTP 400 Bad Request due to response jailbreak block, got: %v", imm.GetStatus().GetCode())
 	}
 
-	// Verify that Router Replay recorded the terminal blocked response as HTTP 403 (not HTTP 200)
+	// Verify that Router Replay recorded the terminal blocked response as HTTP 400 (not HTTP 200)
 	rec, ok := recorder.GetRecord(ctx.RouterReplayID)
 	if !ok {
 		t.Fatal("expected replay record to be found")
 	}
-	if rec.ResponseStatus != http.StatusForbidden {
-		t.Errorf("expected replay response status %d (Forbidden), got %d", http.StatusForbidden, rec.ResponseStatus)
+	if rec.ResponseStatus != http.StatusBadRequest {
+		t.Errorf("expected replay response status %d (Bad Request), got %d", http.StatusBadRequest, rec.ResponseStatus)
 	}
 	if ctx.FallbackRecord == nil || ctx.FallbackRecord.FinalStatus != "policy_blocked" {
 		t.Fatalf("expected policy_blocked fallback status, got %+v", ctx.FallbackRecord)
