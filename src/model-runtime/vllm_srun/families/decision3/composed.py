@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from itertools import pairwise
 from typing import Any
 
@@ -47,7 +47,6 @@ EDGES = ("top", "bottom", "left", "right")
 PRESENCE = "visible"
 IOU_HIT = 0.5
 CONFIDENCE_SAMPLES = 512
-_OPEN, _CLOSE, _WHOLE = "\ue000", "\ue001", "\ue002"
 
 Part = tuple[str, Any]
 
@@ -64,8 +63,6 @@ def check_references(references: Sequence[str]) -> list[str]:
             raise ValueError(
                 f"an asset reference has {size} bytes, over {MAX_REFERENCE_BYTES}"
             )
-        if any(mark in ref for mark in (_OPEN, _CLOSE, _WHOLE)):
-            raise ValueError("an asset reference contains a reserved character")
         total += size
     if total > MAX_REFERENCES_BYTES:
         raise ValueError(
@@ -94,69 +91,48 @@ def split_string(text: str, refs: Sequence[str]) -> list[Part]:
     return parts
 
 
-def _mark(value: Any, refs: Sequence[str], order: list[str]) -> Any:
+def _json_parts(value: Any, refs: Sequence[str]) -> Iterator[Part]:
+    """``json.dumps(value, ensure_ascii=False)`` piece by piece, each reference an image part.
+
+    The images are placed while the text is written, so no character of the
+    value can stand for one.
+    """
     if isinstance(value, str):
-        parts = split_string(value, refs)
-        if not any(kind == IMAGE for kind, _ in parts):
-            return value
-        if len(parts) == 1:
-            order.append(parts[0][1])
-            return f"{_WHOLE}{len(order) - 1}{_WHOLE}"
-        out = []
-        for kind, item in parts:
-            if kind == TEXT:
-                out.append(item)
-            else:
-                order.append(item)
-                out.append(f"{_OPEN}{len(order) - 1}{_CLOSE}")
-        return "".join(out)
-    if isinstance(value, Mapping):
-        return {key: _mark(item, refs, order) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_mark(item, refs, order) for item in value]
-    return value
-
-
-def _unmark(text: str, order: Sequence[str]) -> list[Part]:
-    parts: list[Part] = []
-    buffer: list[str] = []
-    at = 0
-    while at < len(text):
-        char = text[at]
-        if char in (_OPEN, _WHOLE):
-            close = _CLOSE if char == _OPEN else _WHOLE
-            end = text.index(close, at + 1)
-            index = int(text[at + 1 : end])
-            at = end + 1
-            if (
-                char == _WHOLE
-                and buffer
-                and buffer[-1].endswith('"')
-                and text.startswith('"', at)
-            ):
-                buffer[-1] = buffer[-1][:-1]
-                at += 1
-            if buffer:
-                parts.append((TEXT, "".join(buffer)))
-                buffer = []
-            parts.append((IMAGE, order[index]))
-            continue
-        buffer.append(char)
-        at += 1
-    if buffer:
-        parts.append((TEXT, "".join(buffer)))
-    return parts
+        if value in refs:
+            yield IMAGE, value
+            return
+        yield TEXT, '"'
+        for kind, item in split_string(value, refs):
+            # JSON escapes a string one character at a time, so each piece escapes alone.
+            yield kind, (
+                json.dumps(item, ensure_ascii=False)[1:-1] if kind == TEXT else item
+            )
+        yield TEXT, '"'
+    elif isinstance(value, Mapping):
+        yield TEXT, "{"
+        for count, (key, item) in enumerate(value.items()):
+            yield TEXT, f"{', ' if count else ''}{json.dumps(key, ensure_ascii=False)}: "
+            yield from _json_parts(item, refs)
+        yield TEXT, "}"
+    elif isinstance(value, (list, tuple)):
+        yield TEXT, "["
+        for count, item in enumerate(value):
+            if count:
+                yield TEXT, ", "
+            yield from _json_parts(item, refs)
+        yield TEXT, "]"
+    else:
+        yield TEXT, json.dumps(value, ensure_ascii=False)
 
 
 def describe_parts(value: Any, refs: Sequence[str]) -> list[Part]:
     """``prompt.describe(value)`` with references as image parts."""
     if isinstance(value, str):
         return split_string(value, refs)
-    order: list[str] = []
-    marked = _mark(value, refs, order)
-    if not order:
+    parts = list(_json_parts(value, refs))
+    if all(kind == TEXT for kind, _ in parts):
         return [(TEXT, prompt.describe(value))]
-    return _unmark(json.dumps(marked, ensure_ascii=False), order)
+    return parts
 
 
 def hoist_state(state: Any, refs: Sequence[str], front: int) -> tuple[Any, list[str]]:
