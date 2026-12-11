@@ -29,18 +29,19 @@ func encodeFeatureTestImage(t *testing.T, pixel func(uint8) uint8) string {
 
 func TestInlineImageFeatures(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		pixel func(uint8) uint8
-		want  imageFeatures
+		name       string
+		pixel      func(uint8) uint8
+		blur, edge float64
 	}{
-		{"sharp simple", func(x uint8) uint8 { return x / 128 * 255 }, imageFeatures{edgeDensity: 1.0 / 255 / 2 / 0.025}},
-		{"sharp dense", func(x uint8) uint8 { return x % 2 * 255 }, imageFeatures{edgeDensity: 1}},
-		{"smooth", func(x uint8) uint8 { return x }, imageFeatures{blur: 1, edgeDensity: 1.0 / 255 / 2 / 0.025}},
+		{"sharp simple", func(x uint8) uint8 { return x / 128 * 255 }, 0, 1.0 / 255 / 2 / 0.025},
+		{"sharp dense", func(x uint8) uint8 { return x % 2 * 255 }, 0, 1},
+		{"smooth", func(x uint8) uint8 { return x }, 1, 1.0 / 255 / 2 / 0.025},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := extractInlineImageFeatures(t.Context(), encodeFeatureTestImage(t, tc.pixel))
-			if !ok || got != tc.want {
-				t.Fatalf("got %+v, available=%v; want %+v", got, ok, tc.want)
+			if !ok || !got.known[featureBlur] || !got.known[featureEdgeDensity] ||
+				got.value[featureBlur] != tc.blur || got.value[featureEdgeDensity] != tc.edge {
+				t.Fatalf("got %+v, available=%v; want blur %v, edge density %v", got, ok, tc.blur, tc.edge)
 			}
 		})
 	}

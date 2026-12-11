@@ -20,27 +20,54 @@ const (
 	featureImageSide      = 384
 )
 
+// Indexes of imageFeatures, in config.ImageFeatureNames order.
+const (
+	featureBlur = iota
+	featureEdgeDensity
+	featureSkew
+	featureBlankness
+	featureSmallDimensions
+	featureLowContrast
+	featureSparsity
+	featureNoise
+	featureBlockArtifacts
+	featureGlare
+	featureUnevenLighting
+	featureMixedSharpness
+	featureGrayscaleEntropy
+	imageFeatureCount
+)
+
+// imageFeatures holds scores in [0, 1]. A score without evidence stays unknown
+// and never reads as zero.
 type imageFeatures struct {
-	blur, edgeDensity float64
+	value [imageFeatureCount]float64
+	known [imageFeatureCount]bool
 }
 
-func aggregateImageFeatures(ctx context.Context, images []string) (imageFeatures, bool) {
+func (f *imageFeatures) set(feature int, score float64) {
+	f.value[feature], f.known[feature] = min(1, max(0, score)), true
+}
+
+// aggregateImageFeatures takes each score's maximum over the images that have
+// it, so one unknown score does not hide the others.
+func aggregateImageFeatures(ctx context.Context, images []string) imageFeatures {
 	var maxima imageFeatures
-	available := false
 	for _, url := range images[:min(len(images), MaxImageFeatureCandidates)] {
 		if ctx.Err() != nil {
 			break
 		}
-		if features, ok := extractInlineImageFeatures(ctx, url); ok {
-			available = true
-			maxima.blur = max(maxima.blur, features.blur)
-			maxima.edgeDensity = max(maxima.edgeDensity, features.edgeDensity)
+		features, _ := extractInlineImageFeatures(ctx, url)
+		for feature, known := range features.known {
+			if known {
+				maxima.set(feature, max(maxima.value[feature], features.value[feature]))
+			}
 		}
 	}
 	if ctx.Err() != nil {
-		return imageFeatures{}, false
+		return imageFeatures{}
 	}
-	return maxima, available
+	return maxima
 }
 
 // extractInlineImageFeatures intentionally accepts only bounded PNG and JPEG
@@ -94,7 +121,8 @@ func measureImageFeatures(ctx context.Context, im image.Image) (imageFeatures, b
 	if !ok {
 		return imageFeatures{}, false
 	}
-	features := measureGrayFeatures(gray, w, h)
+	var features imageFeatures
+	measureGrayFeatures(&features, gray, w, h)
 	if ctx.Err() != nil {
 		return imageFeatures{}, false
 	}
@@ -154,7 +182,7 @@ func featureGrayOnWhite(r, g, b, a uint32) float64 {
 	return float64(gray + ((0xffff - a) >> 8))
 }
 
-func measureGrayFeatures(gray []float64, w, h int) imageFeatures {
+func measureGrayFeatures(features *imageFeatures, gray []float64, w, h int) {
 	var lapSum, lapSquares, dx, dy float64
 	for y := range h {
 		for x := range w {
@@ -176,5 +204,6 @@ func measureGrayFeatures(gray []float64, w, h int) imageFeatures {
 	mean := lapSum / n
 	variance := lapSquares/n - mean*mean
 	edge := (dx/float64(h*(w-1)) + dy/float64(w*(h-1))) / (2 * 255)
-	return imageFeatures{blur: min(1, max(0, 1-variance/180)), edgeDensity: min(1, edge/0.025)}
+	features.set(featureBlur, 1-variance/180)
+	features.set(featureEdgeDensity, edge/0.025)
 }
