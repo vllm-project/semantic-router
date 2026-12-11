@@ -66,6 +66,26 @@ func TestSentinelOptionsCarryEveryCredential(t *testing.T) {
 	require.Equal(t, 5, opts.MaxRetries)
 }
 
+// A store's own dial, read and write timeouts replace the shared one step by
+// step, on a Sentinel connection and on one server alike.
+func TestStepTimeoutsReplaceTheSharedOne(t *testing.T) {
+	opts := Options{Timeout: 5 * time.Second, DialTimeout: time.Second, ReadTimeout: 2 * time.Second}
+	sentinel := failoverOptions(&config.RedisConnectionConfig{
+		Sentinel: &config.RedisSentinelConfig{MasterName: "primary", Addresses: []string{"s1:26379"}},
+	}, "", "", nil, opts)
+	server := serverOptions(&config.RedisConnectionConfig{Address: "r:6379"}, "", nil, opts)
+	for _, got := range [][4]time.Duration{
+		{sentinel.DialTimeout, sentinel.ReadTimeout, sentinel.WriteTimeout, sentinel.PoolTimeout},
+		{server.DialTimeout, server.ReadTimeout, server.WriteTimeout, server.PoolTimeout},
+	} {
+		require.Equal(t, [4]time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 5 * time.Second}, got)
+	}
+	none := failoverOptions(&config.RedisConnectionConfig{
+		Sentinel: &config.RedisSentinelConfig{MasterName: "primary", Addresses: []string{"s1:26379"}},
+	}, "", "", nil, Options{})
+	require.Zero(t, none.DialTimeout, "unset timeouts keep go-redis's defaults")
+}
+
 // Through the Sentinels the client finds the primary, and when the Sentinels
 // announce a new primary it writes there.
 func TestTheClientFollowsThePrimaryTheSentinelsName(t *testing.T) {

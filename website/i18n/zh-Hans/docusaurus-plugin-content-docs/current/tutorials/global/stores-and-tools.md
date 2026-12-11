@@ -1,7 +1,7 @@
 ---
 is_mtpe: false
 translation:
-  source_commit: "1d0cf50836e65781e08bbb4c2c6c4d9ec5c83929"
+  source_commit: "20fb789a420baf64b21e46b9885f4d353c646ac0"
   source_file: "docs/tutorials/global/stores-and-tools.md"
   outdated: false
 ---
@@ -279,6 +279,7 @@ global:
 - **前缀隔离各存储。** 每个存储保留自己的 `key_prefix`，因此共用同一个 Redis 的多个环境的键互不干扰。
 - **存储自己的地址优先。** 设置了地址、集群或配置文件的存储继续使用它们，现有配置不受影响。
 - **故障转移。** 故障转移期间，存储的命令会失败，直到客户端连上新的主节点，通常是在 Sentinel 的下线超时之后几秒。学习状态存储会退回到 Router 自身的内存：请将它的 `timeout_ms` 设为几百毫秒，让重试跨过切换。
+- **各存储保留自己的超时。** 学习状态存储的 `timeout_ms`，以及 Response API 的 `redis.dial_timeout`、`read_timeout` 和 `write_timeout`（秒）及其 `pool_size` 和 `max_retries`，都作用于它在共享连接上的客户端。客户端每建立一个新连接都会向 Sentinel 询问主节点；随旧主节点一起宕掉的 Sentinel 会耗掉一次拨号超时，之后才会询问下一个。请把 Response API 的 `dial_timeout` 设为 1，让历史读取跨过切换。
 - **守卫判定**保留自己的连接（`guard_verdicts.redis`），这是一个带有独立凭据、仅供 Router 使用的存储。
 
 ### 工具 {#tools}

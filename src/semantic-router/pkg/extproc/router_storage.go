@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/redisconn"
@@ -59,9 +60,7 @@ func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore,
 		// A Redis store without an address or cluster of its own uses
 		// global.stores.redis.
 		if usesSharedRedis(cfg) {
-			client, err := redisconn.NewClient(cfg.SharedRedis, redisconn.Options{
-				PoolSize: cfg.ResponseAPI.Redis.PoolSize, MaxRetries: cfg.ResponseAPI.Redis.MaxRetries,
-			})
+			client, err := redisconn.NewClient(cfg.SharedRedis, responseStoreRedisOptions(cfg.ResponseAPI.Redis))
 			if err != nil {
 				return nil, err
 			}
@@ -77,6 +76,17 @@ func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore,
 		return store, nil
 	}
 	return responsestore.NewStore(storeConfig)
+}
+
+// responseStoreRedisOptions carries the Response API's Redis settings that
+// still apply on the shared connection: its pool, retries and timeouts
+// (seconds).
+func responseStoreRedisOptions(redis config.ResponseAPIRedisConfig) redisconn.Options {
+	seconds := func(n int) time.Duration { return time.Duration(n) * time.Second }
+	return redisconn.Options{
+		PoolSize: redis.PoolSize, MaxRetries: redis.MaxRetries,
+		DialTimeout: seconds(redis.DialTimeout), ReadTimeout: seconds(redis.ReadTimeout), WriteTimeout: seconds(redis.WriteTimeout),
+	}
 }
 
 // usesSharedRedis reports whether the Response API's Redis store names no
