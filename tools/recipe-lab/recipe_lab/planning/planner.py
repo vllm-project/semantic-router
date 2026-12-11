@@ -826,6 +826,18 @@ def next_probe(choices, evidence, space, feedback):
                 "action": "inspect_backend_limits",
                 "reason": "matched requests exceed a declared limit",
             }
+        sites = [
+            site
+            for site in space["inventory"].get("semantic_thresholds", [])
+            if site.get("shape") == "ordered_fallback"
+        ]
+        if sites and not space.get("depth_evidence"):
+            return {
+                "action": "collect_depth_observations",
+                "signals": [site["signal"] for site in sites],
+                "reason": "need complete development scores, competing decisions and fast eligibility for a passing task",
+                "input": "--depth-evidence",
+            }
         opaque = next(
             (
                 c
@@ -849,21 +861,6 @@ def next_probe(choices, evidence, space, feedback):
                     "send the same boundary requests through parent and candidate",
                     "compare winning decision, qualified backend and effective parameters",
                 ],
-            }
-        sites = [
-            site
-            for site in space["inventory"].get("semantic_thresholds", [])
-            if site.get("shape") == "ordered_fallback"
-        ]
-        if sites:
-            return {
-                "action": "collect_depth_observations",
-                "signals": [site["signal"] for site in sites],
-                "reason": space.get("depth_evidence", {}).get(
-                    "reason",
-                    "need complete development scores, competing decisions and fast eligibility for a passing task",
-                ),
-                "input": "--depth-evidence",
             }
         if any(c["kind"] == "requires_probe" for c in space["candidates"]):
             return {
