@@ -739,6 +739,7 @@ class SearchTreeTest(unittest.TestCase):
         )
         annotated = {
             "packet_sha256": "d" * 64,
+            "parent_diagnostics": {"status": "insufficient_evidence"},
             "rows": 2,
             "evaluated_requests": 2,
             "parent_mismatches": 0,
@@ -797,6 +798,9 @@ class SearchTreeTest(unittest.TestCase):
         self.assertEqual(kept["signature"], ["r1", "r2"])
         self.assertEqual(kept["exposure_seconds"], 1.5)
         self.assertEqual(enriched["evidence"]["signal_evidence_sha256"], "d" * 64)
+        self.assertEqual(
+            enriched["evidence"]["parent_diagnostics"], annotated["parent_diagnostics"]
+        )
 
     def test_insufficient_evidence_is_rejected(self):
         tree = {

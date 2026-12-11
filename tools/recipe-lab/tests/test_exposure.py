@@ -228,6 +228,8 @@ def test_exposure_scope_can_match_router_replay_ids(tmp_path):
         parent_scope={"rp-r1": "task-a"},
     )
     assert result["parent_rows"] == 1
+    assert result["parent_diagnostics"]["requests"] == 1
+    assert set(result["parent_diagnostics"]["signals"]["by_task"]) == {"task-a"}
     assert result["parent_choice_profile"] == exposure.signal_evidence.choice_profile(
         doc["recipes"][0], observed[:1]
     )

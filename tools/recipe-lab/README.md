@@ -326,6 +326,20 @@ measurements without a completed schedule card, and keep report delivery on
 stderr. The workflow and its receipts are documented in
 [SCENARIOS.md](SCENARIOS.md) and [REFERENCE.md](REFERENCE.md#optimize-a-deployed-v05-recipe).
 
+With a signal packet, `tree.evidence.parent_diagnostics` describes the current
+development parent. It groups SystemOne scores, label counts, explicit errors
+and timeouts by task and observed stage. Sample request and replay IDs locate
+the source record. Inspect its retained request body, the named question in the
+parent recipe and any scan-coverage receipt to investigate a concentrated
+label. Prompt capture truncation describes the archived text. The exact input
+seen by the classifier requires model-side evidence when absent from replay.
+
+Each condition has its own rule path. The report forces that occurrence false
+and replays priority selection, recording covering rules, branch transitions,
+model switches and same-model execution settings. `impact` is null when any
+scoped request lacks the evidence needed for that counterfactual.
+`observed_impact` and `evaluated` describe the decidable subset.
+
 ## Bring your own recipe and benchmark
 
 Recipe Lab does not run your benchmark. Three roles stay separate:

@@ -1475,6 +1475,14 @@ def build(
                 digest(Path(headroom).read_bytes()) if headroom is not None else None
             ),
             "exposure": exposure_summary,
+            "parent_diagnostics": (
+                result["parent_diagnostics"]
+                if signal_evidence is not None
+                else {
+                    "status": "insufficient_evidence",
+                    "reason": "no signal-evidence packet",
+                }
+            ),
             "correctness_headroom": _correctness_headroom(parent, studies),
             "legacy_comparisons": legacy_report,
         },

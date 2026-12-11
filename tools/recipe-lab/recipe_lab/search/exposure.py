@@ -36,7 +36,7 @@ from recipe_lab.core.loop_evidence import target as route_target
 from recipe_lab.evidence import signal_evidence
 from recipe_lab.evidence.signal_evidence import request_key as _row_key
 from recipe_lab.planning.planning_space import native_edits
-from recipe_lab.search import projection_candidates, rule_replay
+from recipe_lab.search import parent_diagnostics, projection_candidates, rule_replay
 from recipe_lab.search.projection_candidates import projection_row as _projection_row
 
 SCHEMA = "recipe-lab-exposure-v1"
@@ -605,11 +605,7 @@ def _delivery(parent, child, changes):
 
     def policies(recipe):
         return {
-            lane["name"]: {
-                key: value
-                for key, value in lane.items()
-                if key not in {"name", "description", "rules", "priority"}
-            }
+            lane["name"]: rule_replay.delivery_policy(lane)
             for lane in recipe["decisions"]
         }
 
@@ -825,6 +821,9 @@ def annotate(
         result["parent_rows"] = len(parent_rows)
         result["parent_choice_profile"] = signal_evidence.choice_profile(
             parent, parent_rows
+        )
+        result["parent_diagnostics"] = parent_diagnostics.build(
+            parent, parent_rows, scope=parent_scope, strong=strong, fast=fast
         )
     if scope is not None:
         result["scope"] = {

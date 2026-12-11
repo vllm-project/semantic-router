@@ -155,7 +155,7 @@ def leaf_state(recipe, row, condition):
     return value > 0
 
 
-def node_state(recipe, row, node, unknown):
+def node_state(recipe, row, node, unknown, *, evaluate_leaf=leaf_state):
     """Evaluate one rule node; None means an unknown leaf made it undecidable."""
     if not isinstance(node, dict):
         return None
@@ -164,7 +164,9 @@ def node_state(recipe, row, node, unknown):
         children = node.get("conditions") or []
         if len(children) != 1:
             return None
-        inner = node_state(recipe, row, children[0], unknown)
+        inner = node_state(
+            recipe, row, children[0], unknown, evaluate_leaf=evaluate_leaf
+        )
         return None if inner is None else not inner
     if operator in ("AND", "OR"):
         children = node.get("conditions") or []
@@ -172,7 +174,10 @@ def node_state(recipe, row, node, unknown):
             # The router reads an empty AND as a match-all fallback rule, so a
             # default decision must match here too; an empty OR matches nothing.
             return operator == "AND"
-        states = [node_state(recipe, row, child, unknown) for child in children]
+        states = [
+            node_state(recipe, row, child, unknown, evaluate_leaf=evaluate_leaf)
+            for child in children
+        ]
         if operator == "AND":
             if any(state is False for state in states):
                 return False
@@ -182,7 +187,7 @@ def node_state(recipe, row, node, unknown):
         return None if any(state is None for state in states) else False
     if operator is not None:
         return None
-    state = leaf_state(recipe, row, node)
+    state = evaluate_leaf(recipe, row, node)
     if state is None:
         unknown[f"{node.get('type')}:{node.get('name')}"] = (
             unknown.get(f"{node.get('type')}:{node.get('name')}", 0) + 1
@@ -194,7 +199,9 @@ class UndecidableRouteError(ValueError):
     """A higher-priority rule could match before the recorded fallback."""
 
 
-def select(recipe, row, unknown=None, *, require_decidable=False):
+def select(
+    recipe, row, unknown=None, *, require_decidable=False, evaluate_leaf=leaf_state
+):
     """Return the first matching decision in priority order, or None."""
     decisions = recipe.get("decisions") or []
     unknown = {} if unknown is None else unknown
@@ -205,7 +212,7 @@ def select(recipe, row, unknown=None, *, require_decidable=False):
         rules = decision.get("rules")
         if not rules:
             return decision
-        state = node_state(recipe, row, rules, unknown)
+        state = node_state(recipe, row, rules, unknown, evaluate_leaf=evaluate_leaf)
         if state is None and require_decidable:
             raise UndecidableRouteError(
                 f"cannot replay decision {decision.get('name')}"
@@ -224,6 +231,15 @@ def _model(decision):
 def route(decision):
     """The decision name and first bound model a row would take."""
     return ((decision or {}).get("name"), _model(decision))
+
+
+def delivery_policy(decision):
+    """Static backend and execution settings that survive rule selection."""
+    return {
+        key: value
+        for key, value in decision.items()
+        if key not in {"name", "description", "rules", "priority"}
+    }
 
 
 def replay(recipe, rows):

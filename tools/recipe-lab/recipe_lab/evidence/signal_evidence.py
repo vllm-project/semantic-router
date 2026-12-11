@@ -69,8 +69,8 @@ def _signal_lists(record):
     kept = {}
     for key in SIGNAL_LISTS:
         value = signals.get(key)
-        # An explicit empty match list proves that no decision label matched.
-        if isinstance(value, list) and (value or key == "decision"):
+        # An explicit empty match list is different from a missing capture.
+        if isinstance(value, list):
             kept[key] = [item for item in value if isinstance(item, str)]
     return {key: kept[key] for key in sorted(kept)}
 
@@ -102,6 +102,58 @@ def _exclusion(record):
     if type(duration) is not int or duration < 0:
         return "no_duration"
     return None
+
+
+def _diagnostic_fields(record):
+    """Keep trace references and observed input stage without copying prompt text."""
+    diagnostics = record.get("route_diagnostics") or {}
+    extra = {}
+    errors = diagnostics.get("signal_errors") or {}
+    if errors:
+        extra["signal_errors"] = {
+            name: (
+                "timeout"
+                if any(
+                    term in str(reason).lower()
+                    for term in ("timeout", "timed out", "deadline")
+                )
+                else "error"
+            )
+            for name, reason in errors.items()
+        }
+    phase = diagnostics.get("session_phase")
+    body = record.get("request_body")
+    if phase:
+        extra["stage"] = f"session:{phase}"
+    elif body and not record.get("request_body_truncated"):
+        try:
+            wire = json.loads(body) if isinstance(body, str) else body
+        except ValueError:
+            wire = None
+        messages = wire.get("messages") if isinstance(wire, dict) else None
+        if isinstance(messages, list) and messages and isinstance(messages[-1], dict):
+            role = messages[-1].get("role")
+            if role in ("system", "developer", "user", "assistant", "tool", "function"):
+                extra["stage"] = f"last_message:{role}"
+    for key in (
+        "request_body_truncated",
+        "prompt_truncated",
+        "prompt_original_bytes",
+        "prompt_tokens",
+        "completion_tokens",
+    ):
+        if key in record:
+            extra[key] = record[key]
+    if isinstance(record.get("projections"), list):
+        extra["projection_matches_recorded"] = True
+    if isinstance(record.get("scan_coverage"), dict):
+        extra["scan_coverage"] = dict(record["scan_coverage"])
+    ranking = diagnostics.get("decision_ranking") or {}
+    if ranking.get("strategy"):
+        extra["decision_strategy"] = ranking["strategy"]
+    if ranking.get("tiered"):
+        extra["tiered_ranking"] = True
+    return extra
 
 
 def normalize(records):
@@ -140,6 +192,7 @@ def normalize(records):
                     if isinstance(item, str)
                 ),
                 "projection_scores": _float_map(record, "projection_scores"),
+                **_diagnostic_fields(record),
             }
         )
     rows.sort(key=lambda row: row["request_id"])
