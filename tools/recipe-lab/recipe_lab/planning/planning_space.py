@@ -2,6 +2,8 @@
 
 import re
 
+import yaml
+
 from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.choice_action import targets as choice_targets
 from recipe_lab.actions.first_tool_action import first_tool_edit, verify_guards
@@ -799,8 +801,13 @@ def _inventory(doc, recipe, cards, public):
     }
 
 
-def build_space(doc, *, public_model, strong, fast):
-    """Enumerate the project's active configuration and applicable recorded handoffs."""
+def build_space(doc, *, public_model, strong, fast, rendered=None):
+    """Enumerate the project's active configuration and applicable recorded handoffs.
+
+    ``rendered`` optionally receives the exact candidate YAML for casebook
+    references that the current planner can materialize but not classify as a
+    count handoff.
+    """
     recipe = require_isolated(doc, public_model)
     cards = _model_cards(doc, strong, fast)
     args = {"public_model": public_model, "strong": strong, "fast": fast}
@@ -839,6 +846,12 @@ def build_space(doc, *, public_model, strong, fast):
             child = render_handoff(doc, **args, threshold=ref["lower"])
             candidate = extract_candidate(child, **args)
             candidate.update(id=ref["id"], source=case_id)
+            # Carry the rendered bytes so a non-count shape still has a
+            # materialized candidate for a paired gateway probe.
+            if rendered is not None:
+                rendered[ref["id"]] = yaml.safe_dump(
+                    child, sort_keys=False, allow_unicode=True
+                )
             candidates.append(candidate)
     inventory = _inventory(doc, recipe, cards, public_model)
     return {

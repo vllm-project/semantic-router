@@ -162,20 +162,29 @@ def node_state(recipe, row, node, unknown):
     return state
 
 
-def select(recipe, row, unknown=None):
-    """Return the first matching decision in priority order, or None."""
+def select_status(recipe, row, unknown=None):
+    """Return the chosen decision and whether a higher-priority rule was undecided."""
     decisions = recipe.get("decisions") or []
     unknown = {} if unknown is None else unknown
     ordered = sorted(
         enumerate(decisions), key=lambda item: (-item[1].get("priority", 0), item[0])
     )
+    undecided = False
     for _, decision in ordered:
         rules = decision.get("rules")
         if not rules:
-            return decision
-        if node_state(recipe, row, rules, unknown) is True:
-            return decision
-    return None
+            return decision, undecided
+        state = node_state(recipe, row, rules, unknown)
+        if state is True:
+            return decision, undecided
+        if state is None:
+            undecided = True
+    return None, undecided
+
+
+def select(recipe, row, unknown=None):
+    """Return the first matching decision in priority order, or None."""
+    return select_status(recipe, row, unknown)[0]
 
 
 def _model(decision):

@@ -214,15 +214,20 @@ def annotate(doc, space, path, *, public, strong, fast, base_sha):
             continue
         child = route_target(changed, public)
         child_unknown = {}
-        replayed = 0
+        replayed = unknown_routes = 0
         for row, before in parent_routes:
-            after = rule_replay.select(child, row, child_unknown)
-            if rule_replay.route(after) != before:
+            after, undecided = rule_replay.select_status(child, row, child_unknown)
+            if undecided:
+                # A missing higher-priority score can fall through to a lower
+                # lane; that is not a confirmed route change.
+                unknown_routes += 1
+            elif rule_replay.route(after) != before:
                 replayed += 1
         entries.append(
             {
                 **entry,
                 "changed_requests": replayed,
+                "unknown_routes": unknown_routes,
                 "unknown_conditions": dict(sorted(child_unknown.items())),
             }
         )

@@ -3,9 +3,13 @@
 import copy
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from recipe_lab.actions.window_action import apply_window
+from recipe_lab.core.loop_evidence import digest
+from recipe_lab.planning import planning_space
+from recipe_lab.planning.planner import inventory_for
 from recipe_lab.planning.planning_space import (
     build_space,
     extract_candidate,
@@ -369,6 +373,43 @@ class PlanningSpaceTest(unittest.TestCase):
         r["decisions"].append(other)
         (_, _), (overridden, _) = native_edits(doc, raw, base_sha="b" * 64, **ARGS)
         self.assertEqual(overridden["kind"], "requires_probe")
+
+
+def test_rendered_reference_requires_probe_keeps_a_configuration():
+    doc = balance_like()
+    reference = {
+        "id": "multi",
+        "feature": "tool_results",
+        "lower": 2,
+        "upper": None,
+        "strong_ids": ["planning-strong"],
+        "fast_ids": ["planning-fast"],
+        "required_overrides": [],
+    }
+    case = {"id": "case", "routing_references": [reference]}
+    with patch.object(planning_space, "load_cases", return_value=[case]):
+        rendered_configs = {}
+        space = planning_space.build_space(doc, rendered=rendered_configs, **ARGS)
+        candidate = next(item for item in space["candidates"] if item["id"] == "multi")
+        assert candidate["kind"] == "requires_probe"
+        assert "multi" in rendered_configs
+        args = SimpleNamespace(
+            fast="b",
+            edit_space=[],
+            reference=[],
+            reference_entry=[],
+            reference_library=None,
+            anchor=None,
+            anchor_entry=None,
+            anchor_models=None,
+        )
+        inventory, _ = inventory_for(doc, "a" * 64, "public", "a", args)
+    materialized = next(
+        item for item in inventory["candidates"] if item["id"] == "multi"
+    )
+    assert materialized["candidate_sha256"] == digest(
+        rendered_configs["multi"].encode("utf-8")
+    )
 
 
 def balance_like():

@@ -121,6 +121,59 @@ def test_exposure_counts_only_replayable_classes(tmp_path):
     assert "rescorable" in projection[0]["reason"]
 
 
+def test_missing_higher_priority_score_is_unknown_not_changed(tmp_path):
+    doc = fixture()
+    doc["recipes"][0]["decisions"].insert(
+        0,
+        {
+            "name": "task_router",
+            "priority": 900,
+            "algorithm": {"type": "static"},
+            "modelRefs": [{"model": "a"}],
+            "rules": {
+                "operator": "AND",
+                "on_unknown": "no_match",
+                "conditions": [
+                    {"type": "systemone", "name": "task", "label": "agentic"}
+                ],
+            },
+        },
+    )
+    row = {
+        "request_id": "r4",
+        "decision": "task_router",
+        "duration_ms": 15,
+        "signals": {"conversation": ["has_prior_answer"]},
+        "signal_values": {
+            "systemone:task:agentic": 0.9,
+            "systemone:correction": 0.9,
+        },
+        "projections": [],
+        "projection_scores": {},
+    }
+    path = tmp_path / "one.json"
+    path.write_text(
+        json.dumps({"schema": "recipe-lab-signal-evidence-v1", "requests": [row]}),
+        encoding="utf-8",
+    )
+    result = annotate(
+        doc,
+        build_space(doc, **ARGS),
+        path,
+        public="public",
+        strong="a",
+        fast="b",
+        base_sha=SHA,
+    )
+    entry = next(
+        item
+        for item in by_family(result, "choice_label")
+        if item["decision"] == "task_router" and item["class"] == "other"
+    )
+    assert entry["changed_requests"] == 0
+    assert entry["unknown_routes"] == 1
+
+
 def test_exposure_is_deterministic(tmp_path):
     doc = fixture()
     space = build_space(doc, **ARGS)
