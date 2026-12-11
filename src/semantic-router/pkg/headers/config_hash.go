@@ -17,6 +17,11 @@ const VSRConfigHash = "x-vsr-config-hash"
 // served.
 const VSRConfigVersion = "x-vsr-config-version"
 
+// VSRConfigTag is the operator-chosen tag of the document that
+// served (the config's top-level tag), sent only when the document sets one. Unlike
+// VSRConfigVersion it is the same on every replica and across restarts.
+const VSRConfigTag = "x-vsr-config-tag"
+
 func ValidConfigHash(value string) bool {
 	if len(value) != 64 {
 		return false

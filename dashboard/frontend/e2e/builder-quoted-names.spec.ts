@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 
-import { mockAuthenticatedAppShell, test } from './support/compiler'
+import { mockAuthenticatedAppShell, test, routeActiveConfig } from './support/compiler'
 
 // Uses the production Go compiler through its HTTP handler; only server data is a fixture.
 // A context signal saves without a model deployment; a domain signal needs one.
@@ -34,7 +34,7 @@ recipes:
 
 const openBuilder = async (page: Page) => {
   await mockAuthenticatedAppShell(page)
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: config }))
+  await routeActiveConfig(page, config)
   await page.goto('/builder')
 }
 

@@ -69,6 +69,8 @@ type responsesUsageWire struct {
 	ComputeUnits        json.RawMessage              `json:"compute_units,omitempty"`
 	InputTokensDetails  *responsesInputUsageDetails  `json:"input_tokens_details"`
 	OutputTokensDetails *responsesOutputUsageDetails `json:"output_tokens_details"`
+	// A gateway that bills per call reports its charge for the call.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type responsesInputUsageDetails struct {
@@ -92,19 +94,38 @@ type responsesErrorWire struct {
 	Message string `json:"message"`
 }
 
+// The error codes a Responses failure names.
+const (
+	responsesRateLimitExceeded = "rate_limit_exceeded"
+	responsesInvalidPrompt     = "invalid_prompt"
+	responsesServerError       = "server_error"
+)
+
 func responsesErrorCode(protocolError *llmprotocol.ProtocolError) string {
 	if protocolError.Code != "" {
 		return protocolError.Code
 	}
 	switch protocolError.Category {
 	case llmprotocol.ErrorRateLimited:
-		return "rate_limit_exceeded"
+		return responsesRateLimitExceeded
 	case llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorNotFound,
 		llmprotocol.ErrorConflict, llmprotocol.ErrorUnsupportedFeature:
-		return "invalid_prompt"
+		return responsesInvalidPrompt
 	default:
-		return "server_error"
+		return responsesServerError
 	}
+}
+
+// DocumentedProviderErrorCode reports whether code is an error code a
+// provider documents, an Anthropic error type or a Responses error code,
+// rather than text a provider chose.
+func DocumentedProviderErrorCode(code string) bool {
+	switch code {
+	case responsesRateLimitExceeded, responsesInvalidPrompt, responsesServerError:
+		return true
+	}
+	_, ok := anthropicErrorTypes[code]
+	return ok
 }
 
 func (OpenAIResponsesCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (llmprotocol.Response, llmprotocol.Envelope, llmprotocol.Diagnostics, error) {
@@ -183,7 +204,7 @@ func decodeResponsesResponseResource(
 		Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
 	}
 	if wire.Error != nil {
-		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Code), Code: wire.Error.Code, Message: wire.Error.Message}
+		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Code), Code: wire.Error.Code, Message: wire.Error.Message, ProviderFramed: true}
 		response.StopReason = llmprotocol.StopError
 	}
 	output, err := decodeResponsesOutput(wire.Output, policy, diagnostics)
@@ -267,6 +288,11 @@ func decodeResponsesOutput(
 		decoded, err := decodeResponsesOutputItem(item, index, policy, diagnostics)
 		if err != nil {
 			return nil, err
+		}
+		// A reasoning item with no summary, text or ciphertext carries nothing,
+		// so it is left out as the stream path does.
+		if item.Type == "reasoning" && len(decoded.Content) == 0 {
+			continue
 		}
 		output = append(output, decoded)
 	}
@@ -410,6 +436,7 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 			return llmprotocol.Usage{}, err
 		}
 	}
+	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
 }
 
@@ -576,6 +603,7 @@ func encodeResponsesUsage(usage llmprotocol.Usage) *responsesUsageWire {
 			CachedTokens: llmprotocol.Int64(tokenValue(usage.InputCacheRead)), CacheWriteTokens: usage.InputCacheWrite.Value,
 		},
 		OutputTokensDetails: &responsesOutputUsageDetails{ReasoningTokens: tokenValue(usage.OutputReasoning)},
+		TotalCost:           llmprotocol.ProviderBilledCost(usage.BilledCost),
 	}
 	if wire.TotalTokens == 0 {
 		wire.TotalTokens = wire.InputTokens + wire.OutputTokens

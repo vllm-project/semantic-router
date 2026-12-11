@@ -27,6 +27,15 @@ const (
 	PricingSourceCatalogList = "catalog_list_price"
 )
 
+// Where a record's ActualCost came from.
+const (
+	// CostSourceBilled is the provider's own charge for the call, as its usage
+	// reported it.
+	CostSourceBilled = "billed"
+	// CostSourcePriced is the call's usage at the selected model's rates.
+	CostSourcePriced = "priced"
+)
+
 // How a record's baseline model was chosen.
 const (
 	// BaselineSourceConfigured is router_replay's cost_baseline_model.
@@ -71,12 +80,22 @@ type CostAccounting struct {
 	// PricingSource is where the selected model's rates came from, empty
 	// when the model has none.
 	PricingSource string `json:"pricing_source,omitempty"`
+	// CostSource is where ActualCost came from, billed or priced; empty when
+	// the call has no cost of its own, as a response cache hit.
+	CostSource string `json:"cost_source,omitempty"`
 	// CallerLogin marks a model served on the client's own provider login
 	// (auth.credential: caller): its cost is what the same tokens cost at API
 	// prices, not what the client's plan charges.
 	CallerLogin bool `json:"caller_login,omitempty"`
 	// UnpricedReason says why ActualCost is missing.
 	UnpricedReason string `json:"unpriced_reason,omitempty"`
+	// PartialUsage marks usage a stream reported before it was cut short,
+	// such as by the client: its input in full, its output only as far as the
+	// stream had counted it. ActualCost prices that much.
+	PartialUsage bool `json:"partial_usage,omitempty"`
+	// ReasoningTokens are the completion tokens the provider's usage says
+	// went to reasoning; absent when it reports none.
+	ReasoningTokens *int `json:"reasoning_tokens,omitempty"`
 	// BaselineSource is how the baseline was chosen. BaselineUnavailable says
 	// why a priced record has no baseline.
 	BaselineSource      string `json:"baseline_source,omitempty"`
@@ -98,6 +117,9 @@ const (
 	BudgetSettledEstimate = "estimate"
 	// BudgetSettledReleased charged nothing: no provider answered the call.
 	BudgetSettledReleased = "released"
+	// BudgetSettledPartialUsage charged the priced usage a stream reported
+	// before it was cut short (CostAccounting.PartialUsage).
+	BudgetSettledPartialUsage = "partial_usage"
 )
 
 // BudgetAccounting is a request's view of the tightest spend budget it
@@ -142,6 +164,7 @@ func cloneCostAccounting(value *CostAccounting) *CostAccounting {
 		return nil
 	}
 	result := *value
+	result.ReasoningTokens = cloneIntPtr(value.ReasoningTokens)
 	if value.RouterCalls != nil {
 		result.RouterCalls = make([]RouterCallCost, len(value.RouterCalls))
 		for i, call := range value.RouterCalls {

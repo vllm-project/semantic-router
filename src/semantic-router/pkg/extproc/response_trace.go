@@ -57,8 +57,12 @@ func scanCoverageTrace(coverage map[string]string) []headers.Item {
 // addResponseGuardTrace adds what the selected decision's response_guard did
 // with the answer, and whether the Router held a streamed answer for it.
 func addResponseGuardTrace(trace *headers.Trace, ctx *RequestContext) {
+	hold := ctx.ResponseGuardHold
+	if hold != nil && !hold.guarded {
+		hold = nil
+	}
 	outcome := ""
-	if hold := ctx.ResponseGuardHold; hold != nil && hold.outcome != "" {
+	if hold != nil && hold.outcome != "" {
 		outcome = hold.outcome
 	} else if ctx.ResponseGuard != nil {
 		outcome = ctx.ResponseGuard.outcome()
@@ -67,7 +71,7 @@ func addResponseGuardTrace(trace *headers.Trace, ctx *RequestContext) {
 		return
 	}
 	item := headers.Token(outcome)
-	if ctx.ResponseGuardHold != nil {
+	if hold != nil {
 		item = item.With("buffered", headers.Boolean(true))
 	}
 	trace.Set(headers.TraceResponseGuard, item)
@@ -98,8 +102,13 @@ func addRoutingTrace(trace *headers.Trace, ctx *RequestContext) {
 	if ctx.RoutingLatency > 0 {
 		trace.Set(headers.TraceRoutingLatencyMs, headers.Decimal(float64(ctx.RoutingLatency)/float64(time.Millisecond)))
 	}
-	if record := ctx.FallbackRecord; record != nil && record.FinalStatus == "succeeded" && len(record.Attempts) > 1 {
-		trace.Set(headers.TraceFallbackAttempts, headers.Integer(int64(len(record.Attempts))))
+	if failed := fallbackFailures(ctx); len(failed) > 0 {
+		trace.Set(headers.TraceFallbackAttempts, headers.Integer(int64(len(failed)+1)))
+		from := make([]headers.Item, 0, len(failed))
+		for _, attempt := range failed {
+			from = append(from, fallbackFailureItem(headers.String(attempt.Model), attempt))
+		}
+		trace.Set(headers.TraceFallbackFrom, headers.List(from...))
 	}
 	if policies := ctx.VSRDecisionDiagnostics.AppliedUnknownPolicies; len(policies) > 0 {
 		decisions := make([]headers.Item, 0, len(policies))
@@ -179,6 +188,9 @@ func addDecisionDetailTrace(trace *headers.Trace, ctx *RequestContext) {
 		if ctx.VSRReasoningReason != "" {
 			item = item.With("reason", headers.Token(ctx.VSRReasoningReason))
 		}
+		if effort := ctx.dispatchReasoningEffort; effort != "" && ctx.VSRReasoningMode == "on" {
+			item = item.With("effort", headers.Token(effort)).With("source", headers.Token(reasoningEffortSource(ctx)))
+		}
 		trace.Set(headers.TraceReasoning, item)
 	}
 	if decision := ctx.VSRSelectedDecision; decision != nil && decision.Output != nil {
@@ -238,6 +250,9 @@ func retentionTrace(retention *config.DecisionRetention) *headers.Item {
 	}
 	if retention.PreferPrefixRetention != nil {
 		item, set = item.With("prefer_prefix", headers.Boolean(*retention.PreferPrefixRetention)), true
+	}
+	if retention.Move != "" {
+		item, set = item.With("move", headers.Token(retention.Move)), true
 	}
 	if !set {
 		return nil

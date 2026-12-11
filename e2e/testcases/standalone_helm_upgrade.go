@@ -39,18 +39,8 @@ func init() {
 // the development image, which the profile points at this run's Router.
 func testStandaloneHelmUpgrade(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions) (err error) {
 	deployer := helm.NewDeployer(opts.KubeConfig, opts.Verbose)
-	// The release owns cluster-scoped RBAC that deleting the namespace cannot
-	// remove, so a failed uninstall fails the case instead of leaking it.
 	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		if uninstallErr := deployer.Uninstall(cleanupCtx, upgradeRelease, upgradeNamespace); uninstallErr != nil {
-			err = errors.Join(err, fmt.Errorf("uninstall the upgrade release: %w", uninstallErr))
-		}
-		deleteErr := client.CoreV1().Namespaces().Delete(cleanupCtx, upgradeNamespace, metav1.DeleteOptions{})
-		if deleteErr != nil && !apierrors.IsNotFound(deleteErr) {
-			err = errors.Join(err, fmt.Errorf("delete the upgrade namespace: %w", deleteErr))
-		}
+		err = errors.Join(err, cleanupHelmUpgradeRelease(client, deployer, upgradeRelease, upgradeNamespace))
 	}()
 
 	release := helm.InstallOptions{
@@ -84,4 +74,17 @@ func testStandaloneHelmUpgrade(ctx context.Context, client *kubernetes.Clientset
 		return fmt.Errorf("after the upgrade: %w", err)
 	}
 	return reply.servedBy(standalonePrimaryModel, standaloneDefaultRoute)
+}
+
+func cleanupHelmUpgradeRelease(client *kubernetes.Clientset, deployer *helm.Deployer, release, namespace string) (err error) {
+	// Deleting the namespace does not remove the release's cluster-scoped RBAC.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if uninstallErr := deployer.Uninstall(ctx, release, namespace); uninstallErr != nil {
+		err = fmt.Errorf("uninstall the upgrade release: %w", uninstallErr)
+	}
+	if deleteErr := client.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{}); deleteErr != nil && !apierrors.IsNotFound(deleteErr) {
+		err = errors.Join(err, fmt.Errorf("delete the upgrade namespace: %w", deleteErr))
+	}
+	return err
 }

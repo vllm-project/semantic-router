@@ -120,7 +120,7 @@ export default function DecisionModelRuntimePanel({
             description={
               loading
                 ? 'Fetching the latest deployment observations.'
-                : 'Deploy a decision model, or start the Router, to inspect its runtime and collected observations.'
+                : 'The model runtime runs no decision model here. An external decision API runs outside it; its calls show under Decision calls.'
             }
           />
         </Card>

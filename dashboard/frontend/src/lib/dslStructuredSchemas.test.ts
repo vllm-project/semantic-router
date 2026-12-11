@@ -56,7 +56,15 @@ describe('DSL structured field schemas', () => {
       'max_ttft_ms',
       'max_cost_per_1m',
       'max_inflight',
+      'max_estimated_cost',
     ])
+    const objective = requireField(multiFactor, 'objective')
+    expect(requireField(objective.fields || [], 'strategy').options).toEqual([
+      'weighted',
+      'lexicographic',
+      'utility',
+    ])
+    expect(requireField(objective.fields || [], 'value_per_success').type).toBe('number')
     const quality = requireField(multiFactor, 'quality')
     expect(quality.type).toBe('object')
     expect(quality.fields?.map((field) => field.key)).toEqual([
@@ -69,6 +77,13 @@ describe('DSL structured field schemas', () => {
       'exclude',
       'disable_quality',
     ])
+    const estimates = requireField(multiFactor, 'estimates')
+    expect(estimates.fields?.map((field) => field.key)).toEqual([
+      'mode',
+      'deployment',
+      'timeout_ms',
+    ])
+    expect(requireField(estimates.fields || [], 'mode').options).toEqual(['observe', 'apply'])
 
     const systemOne = getAlgorithmFieldSchema('systemone')
     const systemOneConfig = requireField(systemOne, 'systemone')
@@ -111,6 +126,15 @@ describe('DSL structured field schemas', () => {
       expect(predicate.type).toBe('object')
       expect(predicate.fields?.map((field) => field.key)).toEqual(['gt', 'gte', 'lt', 'lte'])
     }
+    const keywordInput = requireField(getSignalFieldSchema('keyword'), 'input')
+    expect(keywordInput.type).toBe('object')
+    expect(keywordInput.fields?.map((field) => field.key)).toEqual(
+      expect.arrayContaining(['tool_results', 'request']),
+    )
+    expect(requireField(getSignalFieldSchema('keyword'), 'on_unscanned')).toMatchObject({
+      type: 'select',
+      options: ['best_effort', 'match', 'no_match'],
+    })
     expect(requireField(getSignalFieldSchema('authz'), 'subjects').type).toBe('object[]')
 
     const metadataPredicate = requireField(getSignalFieldSchema('metadata'), 'predicate')
@@ -154,6 +178,7 @@ describe('DSL structured field schemas', () => {
       'active_tool_loop',
       'flow_tool_state',
       'failed_tool_result',
+      'invalid_tool_call',
     ])
     expect(role.options).toContain('non_user')
   })

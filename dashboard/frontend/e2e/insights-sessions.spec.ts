@@ -8,6 +8,7 @@ import { mockAuthenticatedAppShell } from './support/auth'
 const CLAUDE = 'key_3fa9c2:49b948ac-48b9-4fd5-b4e8-ccb8f6fba483'
 const CURSOR = 'key_3fa9c2:cursor-start-e939a0c78d77f163'
 const OPENCLAW = 'key_3fa9c2:openclaw-3e87f001-0e05-4131-be78-0eb121f53ba4'
+const CURSOR_MODEL = 'qwen/qwen3.8-27b'
 
 const cost = {
   unpriced_records: 0,
@@ -51,7 +52,8 @@ const runs = [
     prompt: 'Read app/stats.py and tell me what median() returns',
     harness: 'cursor',
     calls: 2,
-    agents: [agent('main', { calls: 2 })],
+    agents: [agent('main', { calls: 2, models: [CURSOR_MODEL] })],
+    models: [{ name: CURSOR_MODEL, value: 2 }],
     events: { tool_loop: 1 },
     cost,
   },
@@ -138,7 +140,7 @@ const records = [
     original_model: 'vllm-sr/auto',
     requested_model: 'gpt-5.6-sol',
     decision: 'fast',
-    selected_model: 'qwen/qwen3.8-27b',
+    selected_model: CURSOR_MODEL,
     lifecycle_state: 'completed',
     response_status: 200,
     duration_ms: 610,
@@ -207,45 +209,111 @@ const aggregate = {
   },
   available_recipes: ['default'],
   available_decisions: ['agentic', 'fast', 'housekeeping', 'guard'],
-  available_models: ['deepseek/deepseek-v4.1-flash', 'qwen/qwen3.8-27b'],
+  available_models: ['deepseek/deepseek-v4.1-flash', CURSOR_MODEL],
 }
 
-async function setup(page: Page) {
+async function setup(page: Page, sessionRuns = runs, requestRecords = records) {
   await mockAuthenticatedAppShell(page)
   const replays = '**/api/router/api/v1/observability/replays'
-  await page.route(/\/api\/router\/api\/v1\/observability\/replays(\?|$)/, (route) =>
-    route.fulfill({
+  const recordsFor = (url: string) => {
+    const model = new URL(url).searchParams.get('model')
+    return model
+      ? requestRecords.filter((record) => record.selected_model === model)
+      : requestRecords
+  }
+  await page.route(/\/api\/router\/api\/v1\/observability\/replays(\?|$)/, (route) => {
+    const data = recordsFor(route.request().url())
+    return route.fulfill({
       json: {
         object: 'router_replay.list',
-        count: records.length,
-        total: records.length,
+        count: data.length,
+        total: data.length,
         has_more: false,
         harness_counts: { cursor: 1, openclaw: 1 },
-        data: records,
+        data,
       },
-    }),
-  )
-  await page.route(`${replays}/aggregate*`, (route) => route.fulfill({ json: aggregate }))
+    })
+  })
+  await page.route(`${replays}/aggregate*`, (route) => {
+    const url = route.request().url()
+    const count = recordsFor(url).length
+    return route.fulfill({
+      json: new URL(url).searchParams.has('model')
+        ? {
+            ...aggregate,
+            record_count: count,
+            lifecycle: { ...aggregate.lifecycle, completed: count },
+          }
+        : aggregate,
+    })
+  })
   await page.route(`${replays}/models`, (route) =>
     route.fulfill({ json: { object: 'list', data: [] } }),
   )
-  await page.route(`${replays}/runs*`, (route) =>
-    route.fulfill({
+  await page.route(`${replays}/runs*`, (route) => {
+    const query = new URL(route.request().url()).searchParams
+    const model = query.get('model')
+    const limit = Number(query.get('limit') ?? 100)
+    const offset = Number(query.get('offset') ?? 0)
+    const matches = model
+      ? sessionRuns.filter((run) => run.models.some(({ name }) => name === model))
+      : sessionRuns
+    const data = matches.slice(offset, offset + limit)
+    return route.fulfill({
       json: {
         object: 'list',
-        count: runs.length,
-        total: runs.length,
-        limit: 100,
-        offset: 0,
-        has_more: false,
-        data: runs,
+        count: data.length,
+        total: matches.length,
+        limit,
+        offset,
+        has_more: offset + limit < matches.length,
+        data,
       },
-    }),
-  )
+    })
+  })
   await page.route(`${replays}/run?*`, (route) =>
     route.fulfill({ json: { object: 'router_replay.run', run: claudeRun, calls: claudeCalls } }),
   )
 }
+
+test('filters the session list, pager and harness signals by model', async ({ page }) => {
+  const extraRuns = Array.from({ length: 23 }, (_, index) => ({
+    ...claudeRun,
+    session_id: `extra-session-${index}`,
+  }))
+  const extraRecords = [claudeRun, ...extraRuns].map(({ session_id }) => ({
+    ...records[1],
+    id: `replay-${session_id}`,
+    session_id,
+  }))
+  await setup(page, [...runs, ...extraRuns], [...records, ...extraRecords])
+  await page.goto('/observe/requests?view=sessions&range=all')
+
+  const sessions = page.getByRole('region', { name: 'Sessions' })
+  const signals = sessions.getByRole('table', { name: 'Signals by harness' })
+  await sessions.getByRole('button', { name: 'Next page' }).click()
+  await expect(sessions.getByText('26–26 of 26 sessions')).toBeVisible()
+  await expect(signals.locator('tbody tr')).toHaveCount(3)
+
+  await page.getByRole('button', { name: 'Model', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: CURSOR_MODEL, exact: true }).click()
+  await page.keyboard.press('Escape')
+
+  await expect(page.getByRole('region', { name: 'Requests summary' })).toContainText('1 completed')
+  await expect(sessions.locator('[data-session]')).toHaveCount(1)
+  await expect(sessions.locator(`[data-session="${CURSOR}"]`)).toBeVisible()
+  await expect(sessions.getByText('1–1 of 1 session')).toBeVisible()
+  await expect(sessions.getByRole('button', { name: 'Next page' })).toHaveCount(0)
+  await expect(signals.locator('tbody tr')).toHaveCount(1)
+  await expect(signals.locator('tbody tr')).toContainText('Cursor')
+
+  await page.getByRole('button', { name: /^Model / }).click()
+  await page.getByRole('button', { name: 'Clear filter', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(sessions.getByText('1–25 of 26 sessions')).toBeVisible()
+  await expect(sessions.getByRole('button', { name: 'Next page' })).toBeEnabled()
+  await expect(signals.locator('tbody tr')).toHaveCount(3)
+})
 
 test('shows sessions as a tree of agents and turns with the shared agent events', async ({
   page,
@@ -294,14 +362,18 @@ test('shows a dash with its reason instead of N/A in the totals and the breakdow
 }, info) => {
   await setup(page)
   await page.goto('/observe/requests')
-  await expect(page.getByText('Cost vs reference')).toBeVisible()
+  await expect(page.getByText('Saved vs priciest model')).toBeVisible()
   await expect(page.getByText('Saved by routing')).toHaveCount(0)
+  const summary = page.getByRole('region', { name: 'Requests summary' })
+  await expect(summary).toContainText(/cost only/i)
   await page.getByRole('button', { name: 'Breakdown' }).click()
   const breakdown = page.locator('#requests-breakdown')
-  const table = breakdown.getByRole('table', { name: 'USD cost estimate' })
-  await expect(table).toContainText('Reference cost')
-  await expect(table.locator('[title^="No request in range"]').first()).toBeVisible()
-  await expect(breakdown).toContainText('not a quality comparison')
+  // the Breakdown holds the three cards only; the summary row above keeps the figures
+  await expect(breakdown.getByRole('group', { name: 'Breakdown figures' })).toHaveCount(0)
+  await expect(breakdown).not.toContainText('Cost-only estimate')
+  const agents = breakdown.getByRole('list', { name: 'Requests by agent harness' })
+  await expect(agents.getByRole('img', { name: 'Cursor' })).toBeVisible()
+  await expect(agents.getByRole('img', { name: 'OpenClaw' })).toBeVisible()
   await expect(page.locator('main')).not.toContainText('N/A')
   await breakdown.screenshot({ path: info.outputPath('breakdown.png') })
 })

@@ -15,6 +15,7 @@ import {
   runTitles,
   runTitlesSince,
   serializeHomeSnapshot,
+  spendSummary,
   trafficFromWindow,
   untitledSessions,
   type HomeAggregate,
@@ -37,6 +38,8 @@ export interface HomeTrafficState {
   aggregate: HomeAggregate | null
   /** The newest records of the range, newest first. */
   rows: InsightsRecord[]
+  /** The range's requests by agent harness, as the records list counts them. */
+  harnessCounts: Record<string, number> | null
   /** The newest records' traffic, for a router whose aggregate has no series. */
   window: TrafficView | null
   /** Agent session titles by session id, for listed records that carry none. */
@@ -121,6 +124,7 @@ export function createHomeTraffic({
     const state: HomeTrafficState = {
       aggregate: saved?.aggregate ?? null,
       rows: saved?.rows ?? [],
+      harnessCounts: saved?.harnessCounts ?? null,
       window: saved?.window ?? null,
       titles: saved?.titles ?? {},
       ...flags(range),
@@ -145,6 +149,7 @@ export function createHomeTraffic({
             rows: state.rows,
             window: state.window,
             titles: state.titles,
+            ...(state.harnessCounts ? { harnessCounts: state.harnessCounts } : {}),
           }),
         )
     } catch {
@@ -226,7 +231,11 @@ export function createHomeTraffic({
     })
     read<InsightsListResponse>(range, 'rows', `${REPLAYS}${query}`, 'recent requests', {
       done: (list) => {
-        publish(range, { rows: list.data ?? [], rowsError: null }, true)
+        publish(
+          range,
+          { rows: list.data ?? [], harnessCounts: list.harness_counts ?? null, rowsError: null },
+          true,
+        )
         readTitles(range)
       },
       failed: (error) => {
@@ -255,9 +264,14 @@ export function createHomeTraffic({
         done: (list) => {
           const records = list.data ?? []
           const total = typeof list.total === 'number' ? list.total : records.length
+          const aggregate = get(range).aggregate
+          const lead = aggregate ? spendSummary(aggregate).currency : undefined
           publish(
             range,
-            { window: trafficFromWindow(records, range, total, now()), windowError: null },
+            {
+              window: trafficFromWindow(records, range, total, now(), lead),
+              windowError: null,
+            },
             true,
           )
         },

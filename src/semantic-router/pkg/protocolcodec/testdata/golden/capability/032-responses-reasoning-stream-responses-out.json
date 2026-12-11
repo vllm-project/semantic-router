@@ -53,7 +53,7 @@
       {
         "data": {
           "item": {
-            "id": "reasoning_1",
+            "id": "rs_3bff0ee5e6ef907f9e3a9456",
             "status": "in_progress",
             "summary": [],
             "type": "reasoning"
@@ -67,10 +67,24 @@
       {
         "data": {
           "content_index": 0,
-          "delta": "inspect the evidence",
-          "item_id": "reasoning_1",
+          "item_id": "rs_3bff0ee5e6ef907f9e3a9456",
           "output_index": 0,
+          "part": {
+            "text": "",
+            "type": "reasoning_text"
+          },
           "sequence_number": 3,
+          "type": "response.content_part.added"
+        },
+        "event": "response.content_part.added"
+      },
+      {
+        "data": {
+          "content_index": 0,
+          "delta": "inspect the evidence",
+          "item_id": "rs_3bff0ee5e6ef907f9e3a9456",
+          "output_index": 0,
+          "sequence_number": 4,
           "type": "response.reasoning_text.delta"
         },
         "event": "response.reasoning_text.delta"
@@ -78,13 +92,27 @@
       {
         "data": {
           "content_index": 0,
-          "item_id": "reasoning_1",
+          "item_id": "rs_3bff0ee5e6ef907f9e3a9456",
           "output_index": 0,
-          "sequence_number": 4,
+          "sequence_number": 5,
           "text": "inspect the evidence",
           "type": "response.reasoning_text.done"
         },
         "event": "response.reasoning_text.done"
+      },
+      {
+        "data": {
+          "content_index": 0,
+          "item_id": "rs_3bff0ee5e6ef907f9e3a9456",
+          "output_index": 0,
+          "part": {
+            "text": "inspect the evidence",
+            "type": "reasoning_text"
+          },
+          "sequence_number": 6,
+          "type": "response.content_part.done"
+        },
+        "event": "response.content_part.done"
       },
       {
         "data": {
@@ -95,13 +123,13 @@
                 "type": "reasoning_text"
               }
             ],
-            "id": "reasoning_1",
+            "id": "rs_3bff0ee5e6ef907f9e3a9456",
             "status": "completed",
             "summary": [],
             "type": "reasoning"
           },
           "output_index": 0,
-          "sequence_number": 5,
+          "sequence_number": 7,
           "type": "response.output_item.done"
         },
         "event": "response.output_item.done"
@@ -125,7 +153,7 @@
                     "type": "reasoning_text"
                   }
                 ],
-                "id": "reasoning_1",
+                "id": "rs_3bff0ee5e6ef907f9e3a9456",
                 "status": "completed",
                 "summary": [],
                 "type": "reasoning"
@@ -150,7 +178,7 @@
               "total_tokens": 6
             }
           },
-          "sequence_number": 6,
+          "sequence_number": 8,
           "type": "response.completed"
         },
         "event": "response.completed"

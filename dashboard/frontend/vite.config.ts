@@ -5,6 +5,9 @@ import path from 'node:path'
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Relative asset URLs resolve against the <base href> the dashboard backend
+  // writes into index.html, so one build serves at the root or under a prefix.
+  base: './',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
@@ -42,6 +45,11 @@ export default defineConfig({
     assetsDir: 'assets',
     sourcemap: false,
     rollupOptions: {
+      // The design system is pure components imported through one barrel; without this every page, the first
+      // one included, would ship every pattern it re-exports. Its CSS comes in through index.css.
+      treeshake: {
+        moduleSideEffects: (id: string) => (/\/src\/ui\/.+\.tsx?$/.test(id) ? false : undefined),
+      },
       output: {
         manualChunks(id) {
           if (

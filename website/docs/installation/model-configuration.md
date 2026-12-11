@@ -44,6 +44,10 @@ shows the supported combinations and invalid mixtures.
 
 ```yaml
 version: v0.5
+listeners:
+  - name: http
+    address: 0.0.0.0
+    port: 8899
 providers:
   defaults:
     model: local-chat
@@ -204,7 +208,7 @@ providers:
 | `total_timeout` | the listener's `timeout` | Time for the whole call: every attempt and the streamed response. `0s` turns it off. |
 | `idle_timeout` | the listener's `timeout` | Longest wait for more of a streamed response. `0s` turns it off. |
 | `per_try_timeout` | none | Time for each attempt until its response starts. |
-| `first_byte_timeout` | none | Time for the first response byte, so a stream that stalls before it starts can still be retried. Standalone mode only. |
+| `first_byte_timeout` | none | Time until the response starts, so a stream that stalls before it starts can still be retried or fall back. A stream the Router reads starts with its first text, reasoning or tool call, not with a role or an empty chunk; any other response starts with its first byte. Standalone mode only. |
 | `retry_count` | `2` when `retry_on` is unset too, else `0` | Retries after the first attempt, up to 5. `0` turns retries off. |
 | `retry_on` | `connect-failure,refused-stream` | When to retry, with Envoy's condition names. Both gateways act on `5xx`, `gateway-error`, `reset`, `connect-failure`, `refused-stream`, `retriable-status-codes`, `retriable-4xx`, `reset-before-request`, and `envoy-ratelimited`. Envoy's other names (`retriable-headers`, `http3-post-connect-failure`, and the gRPC `cancelled`, `deadline-exceeded`, `internal`, `resource-exhausted`, `unavailable`) load, and the standalone gateway ignores them. A name Envoy does not know fails the configuration load. |
 | `retriable_status_codes` | none | Statuses retried under `retriable-status-codes`, such as `429`. |
@@ -540,7 +544,10 @@ layer first:
   its retries, ejection and health checks instead.
 - **Reasoning.** A candidate is sent with its own `modelRefs` reasoning
   settings (`use_reasoning`, `reasoning_effort`, `reasoning_mode`), written for
-  its backend the way the first attempt's are. A candidate the Router cannot
+  its backend the way the first attempt's are. A candidate whose model has no
+  reasoning family keeps the request's reasoning fields as they are, such as
+  Claude Code's `thinking` block, as a first attempt to that model does. A
+  candidate the Router cannot
   prepare, such as one its rate limit refuses, is passed over for the next one
   and logged as `fallback_candidate_skipped` with the reason.
 - **Streaming.** A streamed request falls back too, whatever `stream_options`
@@ -556,6 +563,16 @@ layer first:
   answered the last attempt, the client gets `503` with
   `upstream_unavailable`, or `504` with `upstream_timeout`, and none of the
   transport's detail.
+- **Tool history.** A tool result in the conversation does not stop a
+  fallback. The client ran that tool before the request, and a candidate
+  gets it as history and runs nothing again. Nothing falls back once any part
+  of the answer, such as a streamed tool call, has reached the client.
+- **Records.** When a candidate answers, Router Replay's record names it in
+  `selected_model`, with the reasoning it was sent with, and its `fallback`
+  outcome keeps every attempt, the first model's included. Protection then
+  holds the session on the candidate. Replay omits the `fallback` outcome
+  when the first model serves the request or returns a non-retryable HTTP
+  status before any candidate is tried.
 - **Long prompts.** A candidate whose window the Router's
   [count](#check-prompts-against-the-context-window) exceeds beyond its band
   is never tried. After a backend refuses the prompt for its length, the chain

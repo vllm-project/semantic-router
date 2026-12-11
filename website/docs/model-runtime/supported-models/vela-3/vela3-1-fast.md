@@ -1,7 +1,7 @@
 ---
 title: "vela3.1-fast"
 sidebar_label: "vela3.1-fast"
-sidebar_position: 3
+sidebar_position: 4
 description: "The Vela 3.1 release of vela3-fast: the same router questions and spans with new weights, and described yes/no questions such as \"can wait\" or \"needs immediate action\"."
 custom_edit_url: null
 ---
