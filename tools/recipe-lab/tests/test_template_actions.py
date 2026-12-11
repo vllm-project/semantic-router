@@ -149,6 +149,57 @@ def test_choice_moves_one_label_and_leaves_other_labels_alone():
     assert edit["before_label"] == "agentic" and edit["after_label"] == "code"
 
 
+def test_choice_preserves_a_condition_predicate_on_an_advertised_leaf():
+    doc = balance_like()
+    recipe = doc["recipes"][0]
+    lane = next(item for item in recipe["decisions"] if item["name"] == "agentic")
+
+    def walk(tree):
+        if isinstance(tree, list):
+            for item in tree:
+                yield from walk(item)
+        elif isinstance(tree, dict):
+            if "type" in tree and "name" in tree:
+                yield tree
+            for value in tree.values():
+                yield from walk(value)
+
+    leaf = next(
+        item
+        for item in walk(lane["rules"])
+        if item.get("type") == "systemone" and item.get("name") == "task"
+    )
+    leaf["predicate"] = {"gte": 0.8}
+    target = next(
+        item
+        for item in choice_targets(recipe)
+        if item["decision"] == "agentic" and item["current_label"] == "agentic"
+    )
+    assert target["editable"]
+    changed, _ = apply_choice(
+        doc,
+        choice_space(
+            decision="agentic",
+            signal="task",
+            before_label="agentic",
+            allowed_labels=["code"],
+        ),
+        label="code",
+        **ARGS,
+    )
+    changed_lane = next(
+        item for item in changed["recipes"][0]["decisions"] if item["name"] == "agentic"
+    )
+    changed_leaf = next(
+        item
+        for item in walk(changed_lane["rules"])
+        if item.get("type") == "systemone"
+        and item.get("name") == "task"
+        and item.get("label") == "code"
+    )
+    assert changed_leaf["predicate"] == {"gte": 0.8}
+
+
 def test_choice_refuses_unknown_labels_score_questions_and_repeated_sites():
     doc = balance_like()
     base = {
