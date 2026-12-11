@@ -3323,6 +3323,13 @@ global:
         auth:
           credential: delegated
         timeout_ms: 3000
+        # A slow call is hedged near the deployment's p95; at most 16 calls
+        # are in flight from this Router (beyond them a request falls back as
+        # overloaded); after 3 failed calls in a row the breaker refuses calls
+        # for 5 s, then one probe tries again.
+        hedge_after_ms: 1200
+        max_in_flight: 16
+        breaker: {failures: 3, open_ms: 5000}
       # The same API behind a gateway with its own header and path prefix;
       # prefix "" sends the bare key. capabilities declares the question types,
       # presets and input modalities the model answers and reads, used only

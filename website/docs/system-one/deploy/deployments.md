@@ -147,6 +147,58 @@ The d3 family answers no spans, so this example keeps `pii` and
 a `pii` rule would fail to load with `span_required`.
 :::
 
+### When the API is slow or failing
+
+A remote API behind a shared gateway often has a long latency tail: most calls
+answer in well under a second, a few take several. Three settings keep that
+tail out of a request's latency and keep one Router from overloading the API.
+Each Router process applies them per deployment:
+
+```yaml title="config.yaml"
+global:
+  model_catalog:
+    signal_timeout_ms: 3000
+    deployments:
+      d3-remote:
+        provider: systemone
+        endpoint: https://systemone.example.com/v1/systemone
+        model: vllm-sr/d3-ultra
+        schema: vllm-sr/5.0
+        auth: {api_key_env: SYSTEMONE_API_KEY}
+        timeout_ms: 2500
+        hedge_after_ms: 1200
+        max_in_flight: 16
+        breaker: {failures: 3, open_ms: 5000}
+    system:
+      decision_model: {deployment: d3-remote}
+    bindings:
+      pii: primary
+      hallucination: primary
+```
+
+- `hedge_after_ms` sends a second attempt of a call that hasn't answered after
+  it, and takes whichever answers first. Set it near the API's p95 latency; it
+  must be below `timeout_ms`. A hedge is sent only while `max_in_flight` has
+  room.
+- `max_in_flight` caps the calls in flight to the deployment from one Router,
+  hedges included. A call beyond it isn't sent: its questions are unknown with
+  reason `overloaded`, and the request falls back. Use it to keep a test
+  environment that shares the API with production from crowding production
+  out.
+- `breaker` stops calling an API that keeps failing. After `failures`
+  consecutive failed calls (timeouts, transport errors, 5xx or 429 answers; a
+  4xx is not the API failing), calls fail at once with reason `breaker_open`
+  for `open_ms` (default 5000). Then one probe call goes out: its success closes
+  the breaker, its failure opens it again.
+- Bound the whole request with `global.model_catalog.signal_timeout_ms`: the
+  question stages of one request run in sequence, each up to its `timeout_ms`,
+  so set the request's budget near the API's p99 to cap a request's wait.
+
+Each fallback is recorded: Router Replay's `signal_errors` names the rule and
+its reason (`systemone_timeout`, `systemone_overloaded`,
+`systemone_breaker_open`), and `llm_remote_connector_hedges_total` counts the
+hedges.
+
 ### Authentication
 
 - The key comes from `auth.api_key_env` or `auth.api_key_file`, never from the
