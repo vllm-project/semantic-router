@@ -177,6 +177,13 @@ when no tool result holds text (strict for an `OR` or `AND` rule), and
 decides on the text it read and takes the unread tool result for clean). A
 `NOR` rule with no text to read does not match under `best_effort`.
 
+On a recipe with
+[`hold_decision_on_tool_turns`](../../learning/protection.md#hold-the-decision-on-tool-turns),
+a rule with `input.tool_results` that decisions read only by whether it
+matches runs on each held tool turn, and a turn it flags is evaluated in full,
+as any request is. A rule a projection reads routes by the tool results, and
+the recipe evaluates every tool turn.
+
 The `x-vsr-trace` debug header and Router Replay name a matched rule
 (`keyword:credential_cloud_keys`), and the matched keywords in logs are the
 configured patterns, never the matched text, so a pattern written for a

@@ -256,9 +256,9 @@ MCP tools it declares in a namespace, and `apply_patch`. The reasoning items
 Codex sends before its calls do not end a tool loop, and the instruction is
 the last user message item.
 
-- **No decision-model call.** The turn's request-stage signals and the
-  decision's algorithm do not run. The decision's plugins and its
-  response-stage guards run as on any request.
+- **No routing question.** The turn's routing signals and the decision's
+  algorithm do not run. The decision's plugins and its response-stage guards
+  run as on any request.
 - **Fallback on the held model's rung.** On a
   [`retention.move`](../decision/retention#move-along-a-ladder) ladder a held
   turn fails over to the other models of the held model's rung, as a `keep`
@@ -267,6 +267,20 @@ the last user message item.
   instruction, so a loop whose model fails meets one failure, not one per tool
   turn, and the next instruction starts again from the model the instruction
   was held on.
+- **Tool results still meet the guard.** A `keyword`, `jailbreak` or `pii`
+  rule with `input.tool_results` that decisions read only by whether it
+  matches runs on the held turn. A `jailbreak` rule reads the tool results
+  of the step the turn adds; `keyword` and `pii` rules read every tool result
+  in the request, as on any request. A tool result a rule cannot read follows
+  its `on_unscanned`, so with `best_effort` the turn keeps the hold. When the
+  rules come back clean the turn keeps the hold. When one matches or fails,
+  the turn is evaluated in full, as any request is: a guard decision with
+  `fast_response` refuses it without calling a model, and `on_unknown`
+  applies as on a user turn.
+  A rule read under `NOT`, or read by value, by label or by a projection,
+  routes by the tool results, so the turn is evaluated in full. Keyword rules
+  over tool results are the one change on held turns: a held turn used to
+  skip them.
 - **A new instruction is a new decision.** A request whose user message is new
   is evaluated as usual, and its decision can differ from the last one.
 - **Traced.** Replay and `x-vsr-trace` record `action=hold_decision` with the
@@ -281,18 +295,20 @@ before:
 | The key holds a decision from the same user turn, made for the same authenticated user | a turn reuses its own instruction's decision, never another key's, turn's or user's |
 | The decision is still in the recipe, lists the held model, and selects a model in `apply` or `bypass` mode | a configuration change, a route action or an executor algorithm is evaluated again |
 | The held model can serve the request: its context window, its capabilities and the recipe's candidate requirements | a loop that outgrows its model is evaluated again, and can move to a decision that fits it |
-| No request-stage rule the recipe's decisions use reads tool results (`input.tool_results`) | a guard over tool output keeps checking every tool turn |
+| No request-stage rule the recipe's decisions use routes by tool results: a `systemone` rule with `input.tool_results`, or a guard rule with it that a condition reads by `predicate` or `label`, or a projection reads | a route that depends on tool output is decided again on every tool turn |
 
-A held turn's signals do not run, so its matched-signal headers and Replay's
-signal fields are empty, and its answer is not written to the response cache,
-whose PII check did not run. The recipe's `authz` bindings still run.
+A held turn runs only its tool-result guards. Its matched-signal headers and
+Replay's signal fields show what that pass read: the guards' answers, and
+every keyword rule's match when a keyword guard runs. They stay empty on a
+recipe without guards. Its answer is not written to the response cache, whose
+PII check did not run. The recipe's `authz` bindings still run.
 
 ### Agent-session routing
 
 For an agent harness, three options make one routing decision per user
 instruction:
 
-- `hold_decision_on_tool_turns: true` asks the decision model once per
+- `hold_decision_on_tool_turns: true` asks the routing question once per
   instruction and keeps the model through the instruction's tool loop.
 - [`retention.move`](../decision/retention#move-along-a-ladder) on the
   decisions a follow-up matches routes from the step, a model at a reasoning
@@ -496,7 +512,8 @@ present:
   lock releases and the new decision routes from its own candidates, traced as
   `decision_drift`. With
   [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns), a tool
-  turn is not classified again, so its decision does not move.
+  turn is not classified again, so its decision does not move unless a
+  tool-result guard flags the turn.
 - **Opaque provider state** stays bound to the model that created it.
 
 ## Cache Economics

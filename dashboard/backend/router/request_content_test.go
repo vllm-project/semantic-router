@@ -87,19 +87,23 @@ var requestContentRoutes = []contentRoute{
 // Routes of those owners that answer only with aggregates, names from the
 // configuration or the caller's own input.
 var contentFreeRoutes = map[string]string{
-	playgroundModelsPath:                        "protected model catalog entries contain configuration metadata only",
-	"/api/router/api/v1/observability/audit":    "the Router's management audit: config changes, no request text",
-	"/api/router/api/v1/observability/outcomes": "a feedback submission; answers with the Router's acknowledgement",
-	"/api/decision-model/observations":          "counts per model, question and answer label",
-	"/api/router/v1/chat/completions":           "the caller's own Playground request and its answer",
-	"/api/topology/test-query":                  "the caller's own test query",
-	"/embedded/grafana/":                        "metrics dashboards",
-	"/embedded/grafana/api/ds/query":            "metrics queries",
-	"/api/ds/query":                             "metrics queries",
-	"/embedded/prometheus":                      "metrics",
-	"/embedded/prometheus/":                     "metrics",
-	"/metrics/router":                           "metrics",
-	"/api/models/verify":                        "the caller's own probe of a model",
+	playgroundModelsPath:                                             "protected model catalog entries contain configuration metadata only",
+	"/api/router/api/v1/observability/audit":                         "the Router's management audit: config changes, no request text",
+	"/api/router/api/v1/observability/outcomes":                      "a feedback submission; answers with the Router's acknowledgement",
+	"/api/decision-model/observations":                               "counts per model, question and answer label",
+	"/api/router/v1/chat/completions":                                "the caller's own Playground request and its answer",
+	"/api/topology/test-query":                                       "the caller's own test query",
+	"/embedded/grafana/":                                             "metrics dashboards",
+	"/embedded/grafana/api/ds/query":                                 "metrics queries",
+	"/api/ds/query":                                                  "metrics queries",
+	"/embedded/prometheus":                                           "metrics",
+	"/embedded/prometheus/":                                          "metrics",
+	"/metrics/router":                                                "metrics",
+	"/api/models/verify":                                             "the caller's own probe of a model",
+	"/api/router/api/v1/observability/routing-memory/sessions":       "session routing-memory summaries: labels and numbers, no request text",
+	"/api/router/api/v1/observability/routing-memory/sessions/{ref}": "one session's routing decisions: labels and numbers, no request text",
+	"/api/router/api/v1/observability/routing-memory/fleet":          "aggregates over sessions' routing decisions",
+	"/api/router/api/v1/observability/routing-memory/mock":           "a synthetic session",
 }
 
 type contentPrincipal struct {

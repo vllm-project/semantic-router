@@ -51,6 +51,20 @@ func TestGuardBindingsDoNotRequireDashboardToHoldRouterSecrets(t *testing.T) {
 	}
 }
 
+func TestSharedRedisBindingsDoNotRequireDashboardToHoldRouterSecrets(t *testing.T) {
+	data := []byte("global:\n  stores:\n    redis:\n      password_env: STORE_PASSWORD\n      sentinel:\n        master_name: primary\n        addresses: [sentinel.example:26379]\n        password_env: SENTINEL_PASSWORD\n")
+	t.Setenv("STORE_PASSWORD", "")
+	t.Setenv("SENTINEL_PASSWORD", "")
+	t.Setenv(recipeEnvironmentAllowlist, "STORE_PASSWORD")
+	if err := ValidateEnvironmentBindings(data); err == nil {
+		t.Fatal("Router-only Sentinel password still requires authorization")
+	}
+	t.Setenv(recipeEnvironmentAllowlist, "STORE_PASSWORD,SENTINEL_PASSWORD")
+	if err := ValidateEnvironmentBindings(data); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNamedSecretBindingsCannotHideInYAMLAliases(t *testing.T) {
 	t.Setenv(recipeEnvironmentAllowlist, "")
 	for _, field := range []string{"api_key_env", "key_env", "password_env", "hmac_key_env"} {
