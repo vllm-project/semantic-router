@@ -169,6 +169,16 @@ def diagnose(state, previous=()):
     elif brake == "MEASURE":
         overrides.append("two consecutive non-positive exploration/exploitation rounds")
         rules.append((brake, overrides[-1]))
+    if (
+        len(history) >= 3  # noqa: PLR2004
+        and all(
+            event.get("mode") in ("EXPLORE", "EXPLOIT", "SEARCH")
+            and (event.get("reward") or 0) <= 0
+            for event in history[-3:]
+        )
+    ):
+        overrides.append("three consecutive non-positive rounds")
+        rules.append(("STOP", overrides[-1]))
     if f4 is not None and f4 > 0.3:  # noqa: PLR2004
         deferred = (state["features"].get("F4") or {}).get("basis") or []
         unresolved = _deferred_target(history, deferred)
@@ -190,16 +200,6 @@ def diagnose(state, previous=()):
         and (f5 is None or f5 <= 0.34)  # noqa: PLR2004
     ):
         rules.append(("EXPLOIT", f"F3={f3['mean_reward']} (recent reward)"))
-    if (
-        len(history) >= 3  # noqa: PLR2004
-        and all(
-            event.get("mode") in ("EXPLORE", "EXPLOIT", "SEARCH")
-            and (event.get("reward") or 0) <= 0
-            for event in history[-3:]
-        )
-    ):
-        overrides.append("three consecutive non-positive rounds")
-        rules.append(("STOP", overrides[-1]))
     if not rules:
         rules.append(
             ("EXPLORE", "insufficient evidence for a trend; start with exploration")

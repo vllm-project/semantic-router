@@ -176,6 +176,15 @@ def _partition(
 ):
     """Split classes into mode-eligible candidates and explained exclusions."""
     families = {item["family"]: item for item in tree["root"]["families"]}
+    evidence = tree.get("evidence") or {}
+    exposure = evidence.get("exposure") or {}
+    complete = (
+        evidence.get("signal_evidence_sha256") is not None
+        and exposure.get("evaluated_requests", 0) > 0
+        and exposure.get("evaluated_requests", 0) >= exposure.get("rows", 0)
+        and not exposure.get("parent_mismatches")
+        and not exposure.get("unknown_conditions")
+    )
     candidates, excluded = [], []
     for node in classes:
         family = families[node["family"]]
@@ -205,7 +214,13 @@ def _partition(
             reason = "adjacent"
         elif not family.get("ordered") and not node.get("untried"):
             reason = "unordered_tried"
-        if reason is None and node.get("changed_requests") == 0:
+        if (
+            reason is None
+            and (complete or zero_reason == "insufficient_evidence")
+            and node.get("changed_requests") == 0
+            and not node.get("unknown_routes")
+            and not node.get("unknown_conditions")
+        ):
             reason = zero_reason
         if (
             reason is None

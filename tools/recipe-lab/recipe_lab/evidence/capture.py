@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from recipe_lab.adapters.router_replay import fetch_config_hash, fetch_replays
-from recipe_lab.core.loop_evidence import check
+from recipe_lab.core.loop_evidence import check, digest
 from recipe_lab.evidence import signal_evidence
 
 
@@ -39,7 +39,12 @@ def run(args):
     )
     model = None
     if args.config is not None:
-        model = decision_model(yaml.safe_load(Path(args.config).read_bytes()))
+        raw = Path(args.config).read_bytes()
+        check(
+            digest(raw) == source,
+            "local config bytes differ from the management source config hash",
+        )
+        model = decision_model(yaml.safe_load(raw))
     if args.expect_decision_model is not None:
         check(
             model is not None and model == args.expect_decision_model,
