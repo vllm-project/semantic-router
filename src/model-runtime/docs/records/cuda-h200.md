@@ -34,6 +34,7 @@ RunPod image, not the published CUDA image.
 | Decision 1.0 parity | [`cuda-decision1-parity.md`](cuda-decision1-parity.md) | 7/7, 400/400 identical on saved MMLU-Pro |
 | Decision 2.0 parity | [`cuda-decision2-parity.md`](cuda-decision2-parity.md) | 6/6, 400/400 identical including Vega |
 | Vela 2.0 parity | [`cuda-vela2-parity.md`](cuda-vela2-parity.md) | 300 comparison cases passed; 13 oversized 0.3B rows compared after excluding rejected questions |
+| Vela 3.0 d3-size parity | [`cuda-vela3-d3-parity.md`](cuda-vela3-d3-parity.md) | 4/4 sizes pass their `cuda:sm_90` goldens; no Choice or Noul changes; span sets differ where the runtime reads the user part by default ([#6956](https://github.com/vllm-project/semantic-router/pull/6956)), identical with `over` |
 | Vela 1.0 legacy path | [`cuda-vela1-parity.md`](cuda-vela1-parity.md) | 11/11 jobs pass, agreement 1.0 |
 | Fused slots + FLA pins | [`cuda-fused-kernels.md`](cuda-fused-kernels.md) | slots stay off exact; D1/D2/Vela2 `cuda:sm_90` FLA pins recorded; D3 CUDA pins not merged |
 | Decision 1.0 performance | [`cuda-decision1-performance.md`](cuda-decision1-performance.md) | all end-to-end `call` intervals Level or Better |

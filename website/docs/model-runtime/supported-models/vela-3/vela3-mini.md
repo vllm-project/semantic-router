@@ -58,6 +58,7 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - NVIDIA Ada (sm_89) (`cuda:sm_89`)
+- NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 - Ascend NPU (`npu`)
 - AMD GPU (ROCm) (`rocm`)
 
@@ -134,4 +135,5 @@ Then set `endpoint: http://<host>:8100` and
 
 - [Model card](https://huggingface.co/vllm-sr/vela3-mini) on Hugging Face
 - [vela3-d3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3-d3-parity.md) record
+- [cuda-vela3-d3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela3-d3-parity.md) record
 - [Vela 3.0](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ

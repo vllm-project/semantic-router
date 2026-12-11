@@ -196,26 +196,26 @@ models:
     summary: >-
       Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans,
       and image input, with lower latency on a small GPU.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cuda-vela3-d3-parity.md]
   vllm-sr/vela3-mini:
     page: vela3-mini
     summary: >-
       Vela 3.0 on d3-mini: more accuracy than vela3-lite, with the built-in
       questions still on trained adapters and spans.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cuda-vela3-d3-parity.md]
   vllm-sr/vela3-flash:
     page: vela3-flash
     summary: >-
       Vela 3.0 on d3-flash: a 9B decision model with trained adapters for the
       built-in questions and spans.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cuda-vela3-d3-parity.md]
   vllm-sr/vela3-turbo:
     page: vela3-turbo
     summary: >-
       Vela 3.0 on d3-turbo, the largest Vela: it answers each request on
       d3-turbo's state-once path, then asks the router questions again with
       their adapters on.
-    records: [vela3-d3-parity.md, state-once.md]
+    records: [vela3-d3-parity.md, cuda-vela3-d3-parity.md, state-once.md]
   vllm-sr/vela3.1-pico-380m:
     page: vela3-1-pico-380m
     summary: >-
