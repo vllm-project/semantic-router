@@ -187,7 +187,9 @@ func semanticRouterImage(sr *vllmv1alpha1.SemanticRouter) string {
 	image := DefaultImage
 	if sr.Spec.Image.Repository != "" {
 		image = sr.Spec.Image.Repository
-		if sr.Spec.Image.Tag != "" {
+		// A digest (including tag@digest) already identifies the image;
+		// appending the CRD's default tag would make the reference invalid.
+		if sr.Spec.Image.Tag != "" && !strings.Contains(image, "@") {
 			image = image + ":" + sr.Spec.Image.Tag
 		}
 	}

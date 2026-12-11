@@ -91,6 +91,11 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 	result.Images, result.CurrentUserImages = requestImages(request)
 	result.UserVideos = requestVideos(request)
 	result.ToolDefinitionCount = len(request.Tools)
+	// The Responses codec decodes a hosted image_generation tool into
+	// ImageGeneration, not Tools, but the client still declared a tool.
+	if request.ImageGeneration != nil {
+		result.ToolDefinitionCount++
+	}
 	result.InvalidToolCalls = classification.InvalidRecentToolCalls(request)
 	estimate := llmprotocol.EstimateInput(request)
 	result.ContextTokenFloor = estimate.Tokens
@@ -115,6 +120,7 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		result.LastMessageFlowToolResult = false
 		result.LastAssistantToolCall = false
 		result.LastUserAfterToolResult = false
+		result.StartsInstruction = message.Role == llmprotocol.RoleUser && !message.WithToolResults && classification.IsInstruction(text)
 	}
 	switch message.Role {
 	case llmprotocol.RoleUser:
@@ -123,17 +129,20 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		result.LastUserAfterToolResult = previousWasTool
 		if !message.WithToolResults {
 			result.ToolFailures = classification.ToolFailureCount{}
+			result.TurnToolResults, result.TurnToolFailures = 0, 0
 		}
+		result.TurnOutcomes.User(text, message.WithToolResults)
 		recordUserInputModalities(result, message.Content, text)
 		if text != "" {
 			if result.UserContent != "" {
 				result.PriorUserMessages = append(result.PriorUserMessages, result.UserContent)
 			}
 			result.UserContent = text
-			result.Turns = append(result.Turns, classification.ConversationTurn{Role: role, Text: text})
+			result.Turns = append(result.Turns, classification.ConversationTurn{Role: role, Text: text, WithToolResults: message.WithToolResults})
 		}
 	case llmprotocol.RoleAssistant:
 		result.AssistantMessageCount++
+		result.TurnOutcomes.Assistant()
 		result.HasAssistantReply = result.HasAssistantReply || text != ""
 		recordNonUserSignalMessage(result, role, text)
 		if text != "" {
@@ -173,8 +182,15 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 			if content.ToolResult == nil {
 				continue
 			}
-			result.ToolFailures.Observe(classification.ToolResultStatusOf(result.sourceFormat,
-				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, semanticText(content.ToolResult.Content)))
+			resultText := semanticText(content.ToolResult.Content)
+			status := classification.ToolResultStatusOf(result.sourceFormat,
+				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, resultText)
+			result.ToolFailures.Observe(status)
+			result.TurnOutcomes.ToolResult(resultText)
+			result.TurnToolResults++
+			if status == classification.ToolResultFailed {
+				result.TurnToolFailures++
+			}
 			if looper.IsWorkflowToolCallID(content.ToolResult.CallID) {
 				result.LastMessageFlowToolResult = true
 			}
@@ -220,6 +236,8 @@ func recordUserInputModalities(result *requestSignalSnapshot, contents []llmprot
 			facts.AudioContentCount++
 		case llmprotocol.ContentVideo:
 			facts.VideoContentCount++
+		case llmprotocol.ContentFile:
+			facts.FileContentCount++
 		}
 	}
 }

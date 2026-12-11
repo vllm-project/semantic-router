@@ -23,6 +23,8 @@ jobs:
   quality:
     name: Checks
     runs-on: ${{ inputs.verifications != '[]' && fromJSON(inputs.verifications)[0].runner || 'ubuntu-24.04' }}
+    env:
+      SOURCE_BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD^' }}
     steps:
       - name: Record Runner Environment
         working-directory: ${{ github.workspace }}
@@ -55,12 +57,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y make build-essential pkg-config shellcheck
-      - name: Resolve Go Linter Version
+      - name: Check Whether Go Lint Tooling Is Needed
         if: ${{ !inputs.docs_only }}
+        id: go_linter_scope
+        run: |
+          # Use the same merge base as make check. Keep the tool when the
+          # checkout is dirty or Git cannot establish the change scope.
+          needed=true
+          if merge_base=$(git merge-base HEAD "$SOURCE_BASE_REF") &&
+             status=$(git status --porcelain) && [ -z "$status" ] &&
+             git diff --quiet --no-renames "$merge_base" HEAD -- \
+               '*.go' .pre-commit-config.yaml Makefile tools/agent/scripts/ \
+               tools/linter/go/ tools/make/agent.mk tools/make/common.mk \
+               tools/make/go-tools.mk; then
+            needed=false
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+      - name: Resolve Go Linter Version
+        if: ${{ steps.go_linter_scope.outputs.needed == 'true' }}
         id: golangci_lint
         run: echo "version=v$(cat tools/linter/go/golangci-lint.version)" >> "$GITHUB_OUTPUT"
       - name: Set Up Go Linter
-        if: ${{ !inputs.docs_only }}
+        if: ${{ steps.go_linter_scope.outputs.needed == 'true' }}
         uses: golangci/golangci-lint-action@v7
         with:
           version: ${{ steps.golangci_lint.outputs.version }}
@@ -86,13 +104,7 @@ jobs:
       - name: Check Generated References
         run: make docs-generated-check docs-cli-test docs-community-test docs-i18n-shell-test docs-check-translation-coverage
       - name: Check Changed Source
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            export BASE_REF="origin/${{ github.base_ref }}"
-          else
-            export BASE_REF="HEAD^"
-          fi
-          make check CI_STATIC_ONLY=true
+        run: BASE_REF="$SOURCE_BASE_REF" make check CI_STATIC_ONLY=true
       - name: Build Website
         if: inputs.website
         working-directory: website
@@ -130,9 +142,11 @@ jobs:
         run: |
           git status --short
           git diff --stat
-          echo ""
-          echo "=== golangci-lint fmt diff per Go module ==="
-          for module in $(git ls-files "*/go.mod" | xargs -n1 dirname); do
-            (cd "$module" && golangci-lint fmt --diff --config "$GITHUB_WORKSPACE/tools/linter/go/.golangci.yml" ./...) || true
-          done
-          echo "Reproduce with make check BASE_REF=origin/${{ github.base_ref }}"
+          if command -v golangci-lint >/dev/null; then
+            echo ""
+            echo "=== golangci-lint fmt diff per Go module ==="
+            for module in $(git ls-files "*/go.mod" | xargs -n1 dirname); do
+              (cd "$module" && golangci-lint fmt --diff --config "$GITHUB_WORKSPACE/tools/linter/go/.golangci.yml" ./...) || true
+            done
+          fi
+          echo "Reproduce with make check BASE_REF=$SOURCE_BASE_REF"

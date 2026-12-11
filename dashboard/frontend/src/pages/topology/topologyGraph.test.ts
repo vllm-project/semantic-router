@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
+import { withRoutingView } from '../configPageCanonicalLayout'
+import { buildLargeRouterConfig } from '../../testing/largeRouterConfig'
+import {
+  listRoutingScopes,
+  projectConfigForRoutingScope,
+  type RoutingScopedConfigLike,
+} from '../../utils/routingScopes'
 import type { TestQueryResult } from './types'
 import { parseConfigToTopology } from './utils/topologyParser'
 import {
@@ -169,5 +176,64 @@ describe('topology graph', () => {
     expect(
       getDecisionReachability(topology.decisions[0], new Set(['projection:hard'])).isUnreachable,
     ).toBe(false)
+  })
+})
+
+describe('a recipe from a fleet-scale config', () => {
+  const config = withRoutingView(buildLargeRouterConfig()) as unknown as RoutingScopedConfigLike
+  const scopes = listRoutingScopes(config)
+  const scope = scopes[121]
+  const parsed = parseConfigToTopology(
+    projectConfigForRoutingScope(config, scope.id) as unknown as Parameters<
+      typeof parseConfigToTopology
+    >[0],
+  )
+  const all: Record<Layer, boolean> = {
+    signals: true,
+    projections: true,
+    decisions: true,
+    models: true,
+  }
+  const graph = buildTopology(
+    topologyModel(parsed, scope.entrypointModelNames, {
+      density: 'compact',
+      showAllDecisions: false,
+    }),
+    { density: 'compact', layers: all, result: null, focus: null },
+  )
+
+  it('draws every layer: public model, signals, projections, decisions and models', () => {
+    expect(graph.nodes.filter((node) => node.type === 'lane').map((node) => node.id)).toEqual([
+      'lane-entry',
+      'lane-signal',
+      'lane-projection',
+      'lane-decision',
+      'lane-model',
+    ])
+    expect(graph.nodes.filter((node) => node.type === 'decision')).toHaveLength(7)
+    const ids = new Set(graph.nodes.map((node) => node.id))
+    expect(graph.edges.every((edge) => ids.has(edge.source) && ids.has(edge.target))).toBe(true)
+  })
+
+  it('gives React Flow every node size up front, so a recipe switch never leaves nodes hidden', () => {
+    for (const node of graph.nodes) {
+      expect(node.width).toBeGreaterThan(0)
+      expect(node.height).toBeGreaterThan(0)
+      if (node.type !== 'lane')
+        expect([node.width, node.height]).toEqual([node.data.width, node.data.height])
+    }
+  })
+
+  it('bounds every node, so fit-to-view shows the whole recipe', () => {
+    for (const node of graph.nodes) {
+      expect(node.position.x).toBeGreaterThanOrEqual(graph.bounds.x)
+      expect(node.position.x + (node.width ?? 0)).toBeLessThanOrEqual(
+        graph.bounds.x + graph.bounds.width,
+      )
+      expect(node.position.y).toBeGreaterThanOrEqual(graph.bounds.y)
+      expect(node.position.y + (node.height ?? 0)).toBeLessThanOrEqual(
+        graph.bounds.y + graph.bounds.height,
+      )
+    }
   })
 })

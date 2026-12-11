@@ -2,6 +2,7 @@ package routinginput
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -261,5 +262,24 @@ func TestStrip(t *testing.T) {
 				t.Fatalf("Strip(%q) = %q, %q; want %q, %q", test.text, got, removed, test.want, test.removed)
 			}
 		})
+	}
+}
+
+// Strip patterns cut their matches after the blocks: a client's timestamp
+// before every user message leaves the question.
+func TestStripPatternsCutTheirMatchesAfterTheBlocks(t *testing.T) {
+	selector, err := Compile(config.RoutingInputConfig{
+		StripBlocks:   []config.RoutingInputStripBlock{{Start: "<relevant-memories>", End: "</relevant-memories>"}},
+		StripMatching: []string{`^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routed, removed := selector.Strip("[Mon 2026-11-30 09:15 GMT+1] <relevant-memories>prefers short answers</relevant-memories> That is wrong, the dates are off.")
+	if routed != "That is wrong, the dates are off." || len(removed) != 2 || strings.TrimSpace(removed[1]) != "[Mon 2026-11-30 09:15 GMT+1]" {
+		t.Fatalf("Strip() = %q, %q", routed, removed)
+	}
+	if routed, removed := selector.Strip("Keep [WIP] and [1] as they are."); routed != "Keep [WIP] and [1] as they are." || removed != nil {
+		t.Fatalf("an unanchored bracket was cut: %q, %q", routed, removed)
 	}
 }

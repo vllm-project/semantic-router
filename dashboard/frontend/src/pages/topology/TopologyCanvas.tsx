@@ -44,7 +44,10 @@ import {
   toneFill,
 } from '../../ui'
 import { useTopologyData } from './hooks/useTopologyData'
+import { lastExistingRecipe, readRecentRecipes, rememberRecipe } from '../../utils/recentRecipes'
 import { useTestQuery } from './hooks/useTestQuery'
+import { useAuth } from '../../contexts/AuthContext'
+import { canPreviewRouting } from '../../utils/accessControl'
 import { previewRecipeName } from './previewRequest'
 import {
   buildTopology,
@@ -109,6 +112,8 @@ function CanvasSkeleton() {
 }
 
 function TopologyCanvas() {
+  const { user } = useAuth()
+  const canTest = canPreviewRouting(user)
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const { setViewport } = useReactFlow()
@@ -160,19 +165,22 @@ function TopologyCanvas() {
   const [size, setSize] = React.useState({ width: 0, height: 0 })
   const [flowReady, setFlowReady] = React.useState(false)
 
-  // `?scope=` deep links select a recipe once the scopes are known.
+  // `?scope=` deep links select a recipe once the scopes are known; without one the page opens on the recipe
+  // chosen last in this browser, when it still exists.
   const requestedScope = params.get('scope')
+  const [recent, setRecent] = React.useState(readRecentRecipes)
+  const openedRemembered = React.useRef(false)
   React.useEffect(() => {
-    if (
-      requestedScope &&
-      requestedScope !== selectedScopeId &&
-      routingScopes.some((scope) => scope.id === requestedScope)
-    ) {
-      setSelectedScopeId(requestedScope)
-    }
-  }, [requestedScope, routingScopes, selectedScopeId, setSelectedScopeId])
+    if (!routingScopes.length) return
+    const exists = (id: string) => routingScopes.some((scope) => scope.id === id)
+    const wanted =
+      requestedScope || (openedRemembered.current ? '' : lastExistingRecipe(recent, exists))
+    openedRemembered.current = true
+    if (wanted && wanted !== selectedScopeId && exists(wanted)) setSelectedScopeId(wanted)
+  }, [recent, requestedScope, routingScopes, selectedScopeId, setSelectedScopeId])
 
   const changeScope = (scopeId: string) => {
+    setRecent((current) => rememberRecipe(scopeId, current))
     setSelectedScopeId(scopeId)
     setFocus(null)
     setShowAll(false)
@@ -476,6 +484,7 @@ function TopologyCanvas() {
               scopes={routingScopes}
               scopeId={selectedScope?.id ?? ''}
               onScope={changeScope}
+              recent={recent}
               layers={layers}
               onLayer={(layer, on) => setLayers((current) => ({ ...current, [layer]: on }))}
               counts={counts}
@@ -609,15 +618,29 @@ function TopologyCanvas() {
                   </Button>
                 </Tooltip>
               ) : null}
-              <Button
-                size="sm"
-                type="submit"
-                loading={isLoading}
-                disabled={!hasInput || Boolean(disabledReason)}
-              >
-                {isLoading ? null : <Play />}
-                Run
-              </Button>
+              {canTest ? (
+                <Button
+                  size="sm"
+                  type="submit"
+                  loading={isLoading}
+                  disabled={!hasInput || Boolean(disabledReason)}
+                >
+                  {isLoading ? null : <Play />}
+                  Run
+                </Button>
+              ) : (
+                <Tooltip content="View only">
+                  <span
+                    tabIndex={0}
+                    className="rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40"
+                  >
+                    <Button size="sm" type="button" disabled aria-label="Run (view only)">
+                      <Play />
+                      Run
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
             </form>
           </div>
         ) : null}

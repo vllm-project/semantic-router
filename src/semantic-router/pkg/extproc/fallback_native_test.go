@@ -48,8 +48,19 @@ func TestNativeFallbackTakesTheResponsePhaseFallbackOff(t *testing.T) {
 	session.Fallback()
 	require.False(t, session.router.shouldAttemptFallback(ctx))
 	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
-	require.Nil(t, session.router.maybeExecuteFallback([]byte("unavailable"), ctx))
+	require.Nil(t, session.router.maybeExecuteFallback([]byte("unavailable"), true, ctx))
 	require.Nil(t, ctx.FallbackRecord, "the response phase must not start a second chain")
+}
+
+func TestNativeFallbackCanUsePrimaryStatus(t *testing.T) {
+	policy := fallback.DefaultEnabledPolicy()
+	policy.RetryableStatusCodes = []int{400, 413, 429}
+	session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
+	f := session.Fallback().(routing.PrimaryStatusFallback)
+	require.True(t, f.CanUsePrimaryStatus(http.StatusTooManyRequests))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusServiceUnavailable))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusBadRequest))
+	require.False(t, f.CanUsePrimaryStatus(http.StatusRequestEntityTooLarge))
 }
 
 func TestNativeFallbackPreparesTheNextCandidate(t *testing.T) {

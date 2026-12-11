@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +26,10 @@ var routeQuestion = Question{ID: "route", Type: "choice", Instructions: "Which t
 
 // systemOneConfig parses one systemone deployment, remote-d3, from YAML.
 func systemOneConfig(t *testing.T, deployment string) *config.RouterConfig {
+	return systemOneConfigSchema(t, "vllm-sr/4.0", deployment)
+}
+
+func systemOneConfigSchema(t *testing.T, schema, deployment string) *config.RouterConfig {
 	t.Helper()
 	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
 providers:
@@ -39,7 +44,7 @@ global:
     deployments:
       remote-d3:
         provider: systemone
-        schema: vllm-sr/4.0
+        schema: ` + schema + `
 ` + deployment))
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +158,35 @@ func TestSystemOneDeploymentUsesBearerAndItsModelsListing(t *testing.T) {
 	if response, err := remote.Decide(ctx, "remote-d3", Request{State: "x", Questions: []Question{routeQuestion}}); err != nil || response.Answers["route"].Choice != "engineering" {
 		t.Fatalf("bearer call: %+v %v", response, err)
 	}
+}
+
+func TestSystemOneCloseClosesModelsLister(t *testing.T) {
+	states := make(chan http.ConnState, 8)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models":[{"name":"vllm-sr/d3-ultra","card":{"question_types":["choice"]}}]}`))
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		select {
+		case states <- state:
+		default:
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	deployment := "        endpoint: " + server.URL + "/v1/systemone\n        model: vllm-sr/d3-ultra\n"
+	remote := newSystemOne(t, systemOneConfigSchema(t, "vllm-sr/5.0", deployment))
+	remote.Card("remote-d3")
+	waitConnState(t, states, http.StateIdle)
+	if err := remote.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitConnState(t, states, http.StateClosed)
 }
 
 func TestSystemOneDeploymentFailuresStayUnknownWithoutTheKey(t *testing.T) {

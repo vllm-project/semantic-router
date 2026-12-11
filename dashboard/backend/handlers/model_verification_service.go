@@ -34,7 +34,7 @@ type modelVerificationOptions struct {
 	loadConfig  func(string) (*routerconfig.RouterConfig, error)
 	timeout     time.Duration
 	now         func() time.Time
-	rateLimiter *modelVerificationRateLimiter
+	rateLimiter *windowRateLimiter
 	auditor     ModelVerificationAuditor
 }
 

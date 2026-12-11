@@ -128,7 +128,9 @@ func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, mode
 
 // maybeExecuteFallback evaluates the upstream failure and, if eligible, coordinates
 // bounded fallback across candidate models from the decision's hard-eligible list.
-func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *ext_proc.ProcessingResponse {
+// bodyRead reports that body is the failed reply's whole body: false at the
+// response-header phase while the body is still to come.
+func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *RequestContext) *ext_proc.ProcessingResponse {
 	orch := r.fallbackOrchestratorForContext(ctx)
 	if !r.shouldAttemptFallback(ctx) || orch == nil {
 		return nil
@@ -174,6 +176,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, ctx *RequestContext) *e
 
 	source, _ := responseWireFormats(ctx)
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
+	noteEscalationFailure(ctx, &primaryOutcome, body, bodyRead)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
 	if !evalResult.CanFallback {
 		logging.ComponentDebugEvent("extproc", "fallback_not_allowed", map[string]interface{}{
@@ -366,6 +369,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		attemptOutcome.ErrorMessage = string(resBody)
 		if callErr == nil {
 			r.noteLengthRefusal(ctx, &attemptOutcome, dispatch.targetFormat, resBody)
+			noteEscalationFailure(ctx, &attemptOutcome, resBody, true)
 		}
 		ctx.fallbackLastFailure = failedCandidateAttempt(dispatch, statusCode, resBody, callErr)
 		evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, attemptOutcome, commit)
@@ -417,7 +421,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return nil, evalResult, engineErr
 	}
 
-	mutation := clientResponseMutation(ctx, dispatch.targetFormat)
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return candidateModel }))
 	translated, translateErr := responseEngine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, resBody, mutation)
 	if translateErr != nil {
 		attemptOutcome.Error = translateErr
@@ -514,6 +518,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	ctx.TargetFormat = dispatch.targetFormat
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	ctx.SemanticResponse = &candidateResponse
+	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
 	// The call was buffered, but the client still reads its own stream, which
 	// is rendered with its own stream options.
 	reqCopy.Stream, reqCopy.StreamOptions = origSemanticRequest.Stream, origSemanticRequest.StreamOptions
@@ -725,7 +730,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	r.applyCandidateReasoning(ctx, reqCopy, candidateRef, dispatch, useReasoning)
 
 	if requestAlreadyPrepared {
-		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 {
+		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !r.keepsClientEffort(ctx) && !r.passesReasoningThrough(ctx) {
 			r.applySemanticReasoningMode(
 				reqCopy, dispatch.logicalModel, dispatch.targetFormat, dispatch.useReasoning,
 				ctx.decisionForCandidate(dispatch.logicalModel),
@@ -1078,6 +1083,14 @@ func (r *OpenAIRouter) buildFallbackImmediateResponse(
 					},
 				})
 			}
+			if ctx.RequestCostSource != "" {
+				setHeaders = append(setHeaders, &core.HeaderValueOption{
+					Header: &core.HeaderValue{
+						Key:      headers.VSRCostSource,
+						RawValue: []byte(ctx.RequestCostSource),
+					},
+				})
+			}
 		}
 	}
 
@@ -1228,6 +1241,7 @@ func (r *OpenAIRouter) rollbackFallbackContext(
 	ctx.RequestCostPriced = false
 	ctx.RequestCost = 0
 	ctx.RequestCostCurrency = ""
+	ctx.RequestCostSource = ""
 	ctx.ResponseGuard = nil
 	ctx.PrimaryOutputDigest = ""
 	ctx.PrimaryOutputChars = 0

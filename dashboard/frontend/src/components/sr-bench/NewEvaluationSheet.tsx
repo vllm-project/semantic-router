@@ -395,7 +395,9 @@ function Composer({
   const [sampling, setSampling] = useState<SamplingSettings>(
     rerun?.sampling ?? { temperature: 0, top_p: 1 },
   )
-  const [previewContext, setPreviewContext] = useState<NonNullable<Manifest['preview_context']>>({})
+  const [previewContext, setPreviewContext] = useState<NonNullable<Manifest['preview_context']>>(
+    () => ({ ...rerun?.previewContext }),
+  )
   const [plan, setPlan] = useState<{
     manifest: Manifest
     evidence: Plan

@@ -161,11 +161,15 @@ func (s *Set) do(ctx context.Context, req *Request, fallbackCandidate bool) (*Re
 	if err := req.validate(); err != nil {
 		return nil, err
 	}
-	if !s.enter() {
+	c, defaultRoute := s.route(req.RouteKey)
+	if req.ExactRoute && defaultRoute {
+		c = nil
+	}
+	// A closed Set answers before a missing route does.
+	if !s.enter(c) {
 		return nil, &Error{Kind: KindClosed, Err: errSetClosed}
 	}
-	c, defaultRoute := s.route(req.RouteKey)
-	if c == nil || (req.ExactRoute && defaultRoute) {
+	if c == nil {
 		s.exit()
 		return nil, &Error{Kind: KindNoRoute, Err: fmt.Errorf("no cluster serves route key %q", req.RouteKey)}
 	}
@@ -173,9 +177,13 @@ func (s *Set) do(ctx context.Context, req *Request, fallbackCandidate bool) (*Re
 	callCtx, endCall := s.callContext(ctx, policy.Timeouts.Total)
 	startCtx, stopStartDeadline, endStart := responseStartContext(callCtx, req.ResponseStartDeadline)
 	cl := &call{req: req, cluster: c, defaultRoute: defaultRoute, policy: policy, rnd: s.rnd, clock: s.clock}
+	// done ends the call and lets go of its hold on the cluster's names, so
+	// it runs after the call's last metric write. The hold goes before exit,
+	// so a Close that drained in time has dropped the names when it returns.
 	done := func() {
 		endStart()
 		endCall()
+		c.drop()
 		s.exit()
 	}
 	resp, failure := cl.run(startCtx)
@@ -198,20 +206,21 @@ func (s *Set) do(ctx context.Context, req *Request, fallbackCandidate bool) (*Re
 		failure = ended
 	}
 	if failure == nil {
+		resp.Deadline, _ = callCtx.Deadline()
+		metrics.RecordUpstreamRequest(c.spec.Name, statusClass(resp.StatusCode))
 		if buffered {
 			done()
 		} else {
 			cl.served.onEnd = done
 		}
-		resp.Deadline, _ = callCtx.Deadline()
-		metrics.RecordUpstreamRequest(c.spec.Name, statusClass(resp.StatusCode))
 		return resp, nil
 	}
-	done()
 	if !failure.answered() {
+		done()
 		return nil, failure
 	}
 	metrics.RecordUpstreamRequest(c.spec.Name, string(failure.Kind))
+	done()
 	logging.ComponentWarnEvent("upstream", "upstream_call_failed", map[string]interface{}{
 		"request_id": req.Header.Get(headers.RequestID),
 		"cluster":    c.spec.Name,
@@ -283,11 +292,18 @@ func responseStartContext(parent context.Context, deadline time.Time) (context.C
 	return ctx, stop, func() { cancel(nil) }
 }
 
-func (s *Set) enter() bool {
+// enter admits a call unless the Set is closed, and holds the names of c,
+// the call's cluster, until the call ends. The hold is taken under s.mu
+// after the closed check, so it can never revive a cluster whose last hold
+// a Close already let go.
+func (s *Set) enter(c *cluster) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return false
+	}
+	if c != nil {
+		c.hold()
 	}
 	s.inflight++
 	return true
@@ -305,7 +321,8 @@ func (s *Set) exit() {
 // Close stops the Set from accepting calls and waits until its in-flight
 // calls end, streamed bodies included. If ctx ends first, the remaining
 // calls are aborted. Either way the Set then releases its clusters; those a
-// newer Set adopted stay open.
+// newer Set adopted stay open. A call that outlives the Set keeps its
+// cluster's metric series until it ends.
 func (s *Set) Close(ctx context.Context) error {
 	s.mu.Lock()
 	if s.closed {

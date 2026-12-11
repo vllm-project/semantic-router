@@ -101,6 +101,7 @@ COPY src/semantic-router/pkg/observability/ /app/src/semantic-router/pkg/observa
 COPY src/semantic-router/pkg/openapischema/ /app/src/semantic-router/pkg/openapischema/
 COPY src/semantic-router/pkg/presets/ /app/src/semantic-router/pkg/presets/
 COPY src/semantic-router/pkg/principal/ /app/src/semantic-router/pkg/principal/
+COPY src/semantic-router/pkg/publicmodels/ /app/src/semantic-router/pkg/publicmodels/
 COPY src/semantic-router/pkg/routerreplay/redaction/ /app/src/semantic-router/pkg/routerreplay/redaction/
 COPY src/semantic-router/pkg/routing/ /app/src/semantic-router/pkg/routing/
 COPY src/semantic-router/pkg/spendbudget/ /app/src/semantic-router/pkg/spendbudget/
@@ -212,4 +213,6 @@ RUN gosu nonroot find /app/config -type f -exec head -c 0 {} + >/dev/null
 EXPOSE 8700
 # Note: We run as root initially so entrypoint can fix ownership/permissions, then switch to nonroot
 ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["/app/dashboard-backend", "-port=8700", "-static=/app/frontend", "-config=/app/config/config.yaml"]
+# The listen port comes from DASHBOARD_PORT (default 8700), so a deployment can
+# move it without replacing this command; -port still overrides it.
+CMD ["/app/dashboard-backend", "-static=/app/frontend", "-config=/app/config/config.yaml"]

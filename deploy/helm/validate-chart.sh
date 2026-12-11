@@ -79,6 +79,10 @@ log_info "Testing the Router's writable data directory..."
 python3 -m unittest discover -s deploy/helm -p test_data_volume.py -v
 echo ""
 
+log_info "Testing the Router's model PVC rollout strategy..."
+python3 -m unittest discover -s deploy/helm -p test_model_claim_rollout.py -v
+echo ""
+
 log_info "Testing the Router pod's grace period and lifecycle hooks..."
 python3 -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
 echo ""
@@ -238,6 +242,14 @@ log_info "Testing Router Service port conflicts..."
 python3 -m unittest discover -s deploy/helm -p test_service_ports.py -v
 echo ""
 
+log_info "Testing Service names stay within 63 characters..."
+python3 -m unittest discover -s deploy/helm -p test_service_names.py -v
+echo ""
+
+log_info "Testing the Dashboard listens on its target port..."
+python3 -m unittest discover -s deploy/helm -p test_dashboard_port.py -v
+echo ""
+
 log_info "Testing custom workspace models mount rendering..."
 cat > "$TEMP_DIR/workspace-models-values.yaml" <<'YAML'
 extraVolumes:
@@ -287,6 +299,10 @@ assert "persistentVolumeClaim" in default_models, default_models
 assert all(volume["name"] != "models-volume" for volume in workspace_pod["volumes"])
 PY
 log_success "Custom /app/models mount replaces the default model volume"
+echo ""
+
+log_info "Testing the Router HPA selector..."
+python3 -m unittest discover -s deploy/helm -p test_router_hpa_selector.py -v
 echo ""
 
 log_info "Testing where Router replicas keep their configuration history..."

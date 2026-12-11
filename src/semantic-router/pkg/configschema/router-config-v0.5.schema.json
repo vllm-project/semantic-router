@@ -547,6 +547,21 @@
         "chat_path": {
           "type": "string"
         },
+        "reasoning_transport": {
+          "type": "string",
+          "enum": [
+            "chat_template_kwargs",
+            "top_level_effort",
+            "top_level_boolean",
+            "top_level_effort_template_switch",
+            "top_level_effort_boolean_switch",
+            "reasoning_object",
+            "thinking_object",
+            "thinking_object_effort",
+            "output_config_effort",
+            "deepseek_thinking"
+          ]
+        },
         "api_key": {
           "type": "string"
         },
@@ -616,6 +631,14 @@
             ]
           },
           "type": "array"
+        },
+        "reasoning_effort_policy": {
+          "type": "string",
+          "enum": [
+            "always",
+            "when_client_unset",
+            "never"
+          ]
         }
       },
       "additionalProperties": false,
@@ -737,56 +760,6 @@
                   "deployment": {
                     "type": "string",
                     "description": "The deployment that answers the signal: a name in global.model_catalog.deployments."
-                  },
-                  "head": {
-                    "type": "string",
-                    "description": "The classify head of a multi-head model_runtime deployment."
-                  },
-                  "operating_point": {
-                    "properties": {
-                      "path": {
-                        "type": "string",
-                        "description": "The operating point file in the deployment's package."
-                      },
-                      "sha256": {
-                        "type": "string",
-                        "description": "The digest of the operating point file the runtime must serve."
-                      }
-                    },
-                    "additionalProperties": false,
-                    "type": "object",
-                    "required": [
-                      "path",
-                      "sha256"
-                    ]
-                  },
-                  "contract": {
-                    "type": "string",
-                    "description": "Deprecated: the signal decides the result contract.",
-                    "deprecated": true
-                  },
-                  "adapter": {
-                    "type": "string",
-                    "description": "Deprecated: the deployment's provider decides the adapter.",
-                    "deprecated": true
-                  },
-                  "mapping_path": {
-                    "type": "string",
-                    "description": "Deprecated: the module's own mapping path names the labels.",
-                    "deprecated": true
-                  },
-                  "pair_scorer": {
-                    "properties": {
-                      "layer": {
-                        "type": "integer"
-                      },
-                      "dimension": {
-                        "type": "integer"
-                      }
-                    },
-                    "type": "object",
-                    "description": "Deprecated: write layer and dimension in the rag plugin's rerank block.",
-                    "deprecated": true
                   }
                 },
                 "additionalProperties": false,
@@ -796,7 +769,7 @@
                 ]
               }
             ],
-            "description": "The deployment that answers a signal, by name, or an object that also selects a head or pins an operating point."
+            "description": "The deployment that answers a signal, by name, or an object naming it."
           },
           "type": "object"
         },
@@ -882,6 +855,14 @@
           "type": "integer",
           "minimum": 0
         },
+        "reasoning_effort_policy": {
+          "type": "string",
+          "enum": [
+            "always",
+            "when_client_unset",
+            "never"
+          ]
+        },
         "tls": {
           "$ref": "#/$defs/ProviderDefaultsTLS"
         }
@@ -951,6 +932,10 @@
           "items": {
             "type": "string",
             "enum": [
+              "sampling_seed",
+              "sampling_top_k",
+              "sampling_penalties",
+              "repetition_penalty",
               "sampling_min_p",
               "sampling_logit_bias",
               "developer_role"
@@ -1105,56 +1090,6 @@
                   "deployment": {
                     "type": "string",
                     "description": "The deployment that answers the signal: a name in global.model_catalog.deployments."
-                  },
-                  "head": {
-                    "type": "string",
-                    "description": "The classify head of a multi-head model_runtime deployment."
-                  },
-                  "operating_point": {
-                    "properties": {
-                      "path": {
-                        "type": "string",
-                        "description": "The operating point file in the deployment's package."
-                      },
-                      "sha256": {
-                        "type": "string",
-                        "description": "The digest of the operating point file the runtime must serve."
-                      }
-                    },
-                    "additionalProperties": false,
-                    "type": "object",
-                    "required": [
-                      "path",
-                      "sha256"
-                    ]
-                  },
-                  "contract": {
-                    "type": "string",
-                    "description": "Deprecated: the signal decides the result contract.",
-                    "deprecated": true
-                  },
-                  "adapter": {
-                    "type": "string",
-                    "description": "Deprecated: the deployment's provider decides the adapter.",
-                    "deprecated": true
-                  },
-                  "mapping_path": {
-                    "type": "string",
-                    "description": "Deprecated: the module's own mapping path names the labels.",
-                    "deprecated": true
-                  },
-                  "pair_scorer": {
-                    "properties": {
-                      "layer": {
-                        "type": "integer"
-                      },
-                      "dimension": {
-                        "type": "integer"
-                      }
-                    },
-                    "type": "object",
-                    "description": "Deprecated: write layer and dimension in the rag plugin's rerank block.",
-                    "deprecated": true
                   }
                 },
                 "additionalProperties": false,
@@ -1164,7 +1099,7 @@
                 ]
               }
             ],
-            "description": "The deployment that answers a signal, by name, or an object that also selects a head or pins an operating point."
+            "description": "The deployment that answers a signal, by name, or an object naming it."
           },
           "type": "object"
         },
@@ -1459,6 +1394,9 @@
         },
         "guard_verdicts": {
           "$ref": "#/$defs/GuardVerdictStoreConfig"
+        },
+        "redis": {
+          "$ref": "#/$defs/RedisConnectionConfig"
         }
       },
       "additionalProperties": false,
@@ -2435,6 +2373,15 @@
         },
         "prefer_prefix_retention": {
           "type": "boolean"
+        },
+        "move": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "keep",
+            "next_model"
+          ]
         }
       },
       "additionalProperties": false,
@@ -3274,7 +3221,8 @@
             "text",
             "image",
             "audio",
-            "video"
+            "video",
+            "file"
           ]
         }
       },
@@ -4620,6 +4568,10 @@
         "weight": {
           "type": "number"
         },
+        "rung": {
+          "type": "integer",
+          "minimum": 0
+        },
         "use_reasoning": {
           "type": "boolean"
         },
@@ -4680,7 +4632,8 @@
         "mode": {
           "type": "string",
           "enum": [
-            "observe"
+            "observe",
+            "apply"
           ]
         },
         "deployment": {
@@ -4706,6 +4659,9 @@
             "$ref": "#/$defs/MultiFactorPriorityConfig"
           },
           "type": "array"
+        },
+        "value_per_success": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -4736,6 +4692,9 @@
         },
         "max_inflight": {
           "type": "integer"
+        },
+        "max_estimated_cost": {
+          "type": "number"
         }
       },
       "additionalProperties": false,
@@ -4743,6 +4702,16 @@
     },
     "MultiFactorSelectionConfig": {
       "properties": {
+        "runtime_metrics": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RuntimeMetricsConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "objective": {
           "$ref": "#/$defs/MultiFactorObjectiveConfig"
         },
@@ -4791,6 +4760,18 @@
           "type": "number"
         },
         "load": {
+          "type": "number"
+        },
+        "kv_pressure": {
+          "type": "number"
+        },
+        "headroom": {
+          "type": "number"
+        },
+        "queue": {
+          "type": "number"
+        },
+        "cache_affinity": {
           "type": "number"
         }
       },
@@ -5791,6 +5772,66 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "RedisConnectionConfig": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "sentinel": {
+          "$ref": "#/$defs/RedisSentinelConfig"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password_env": {
+          "type": "string",
+          "pattern": "^([A-Z_][A-Z0-9_]*)?$"
+        },
+        "database": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tls": {
+          "$ref": "#/$defs/RedisTLSConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "RedisSentinelConfig": {
+      "properties": {
+        "master_name": {
+          "type": "string"
+        },
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password_env": {
+          "type": "string",
+          "pattern": "^([A-Z_][A-Z0-9_]*)?$"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "RedisTLSConfig": {
+      "properties": {
+        "ca_file": {
+          "type": "string"
+        },
+        "server_name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "RefusalRule": {
       "properties": {
         "name": {
@@ -5858,6 +5899,21 @@
         },
         "redis": {
           "$ref": "#/$defs/ResponseAPIRedisConfig"
+        },
+        "encryption": {
+          "$ref": "#/$defs/ResponseAPIEncryptionConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ResponseAPIEncryptionConfig": {
+      "properties": {
+        "key_env": {
+          "type": "string"
+        },
+        "previous_key_env": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -6228,6 +6284,16 @@
       "properties": {
         "headers": {
           "$ref": "#/$defs/RouterLearningIdentityHeadersConfig"
+        },
+        "body": {
+          "type": "string"
+        },
+        "synthesize": {
+          "type": "string",
+          "enum": [
+            "none",
+            "conversation_start"
+          ]
         }
       },
       "additionalProperties": false,
@@ -6272,6 +6338,12 @@
         },
         "release": {
           "$ref": "#/$defs/RouterLearningProtectionReleaseConfig"
+        },
+        "hold_decision_on_tool_turns": {
+          "type": "boolean"
+        },
+        "session_policy": {
+          "$ref": "#/$defs/SessionPolicyConfig"
         }
       },
       "additionalProperties": false,
@@ -6659,6 +6731,13 @@
           },
           "type": "array",
           "maxItems": 32
+        },
+        "strip_matching": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "maxItems": 32
         }
       },
       "additionalProperties": false,
@@ -6777,6 +6856,53 @@
         "limit"
       ]
     },
+    "RuntimeMetricsConfig": {
+      "properties": {
+        "scheduling_endpoints": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "model_ids": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "vllm_router"
+          ]
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "bearer_token_env": {
+          "type": "string"
+        },
+        "timeout_millis": {
+          "type": "integer",
+          "maximum": 60000,
+          "minimum": 1
+        },
+        "refresh_millis": {
+          "type": "integer",
+          "maximum": 60000,
+          "minimum": 1
+        },
+        "on_error": {
+          "type": "string",
+          "enum": [
+            "fail",
+            "local"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "SafetyRule": {
       "properties": {
         "name": {
@@ -6811,6 +6937,151 @@
           "type": "number",
           "maximum": 1,
           "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionMemoryConfig": {
+      "properties": {
+        "ttl_seconds": {
+          "type": "integer",
+          "maximum": 86400,
+          "minimum": 60
+        },
+        "max_bytes": {
+          "type": "integer",
+          "maximum": 16384,
+          "minimum": 1024
+        },
+        "opener_excerpt_bytes": {
+          "type": "integer",
+          "maximum": 400,
+          "minimum": 16
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPolicyConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "observe"
+          ]
+        },
+        "memory": {
+          "$ref": "#/$defs/SessionMemoryConfig"
+        },
+        "questions": {
+          "$ref": "#/$defs/SessionPolicyQuestions"
+        },
+        "cues": {
+          "$ref": "#/$defs/SessionPolicyCues"
+        },
+        "calibration_id": {
+          "type": "string"
+        },
+        "priors_file": {
+          "type": "string"
+        },
+        "priors": {
+          "$ref": "#/$defs/SessionPriorsConfig"
+        },
+        "value_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "margin_usd": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPolicyCues": {
+      "properties": {
+        "another_approach": {
+          "type": "string"
+        },
+        "satisfied": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string"
+        },
+        "back": {
+          "type": "string"
+        },
+        "wrong": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPolicyQuestions": {
+      "properties": {
+        "continuity": {
+          "type": "string"
+        },
+        "feedback": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "pace": {
+          "type": "string"
+        },
+        "complexity": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SessionPriorRates": {
+      "properties": {
+        "easy": {
+          "type": "number",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0
+        },
+        "medium": {
+          "type": "number",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0
+        },
+        "hard": {
+          "type": "number",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "easy",
+        "medium",
+        "hard"
+      ]
+    },
+    "SessionPriorsConfig": {
+      "properties": {
+        "bottom": {
+          "$ref": "#/$defs/SessionPriorRates"
+        },
+        "middle": {
+          "$ref": "#/$defs/SessionPriorRates"
+        },
+        "top": {
+          "$ref": "#/$defs/SessionPriorRates"
         }
       },
       "additionalProperties": false,
@@ -7020,6 +7291,9 @@
         "history": {
           "type": "boolean"
         },
+        "history_turns": {
+          "type": "integer"
+        },
         "previous_turns": {
           "type": "integer"
         },
@@ -7046,6 +7320,19 @@
         },
         "video": {
           "type": "boolean"
+        },
+        "render": {
+          "type": "string",
+          "enum": [
+            "parts",
+            "text"
+          ]
+        },
+        "session_memory": {
+          "type": "string",
+          "enum": [
+            "segment"
+          ]
         }
       },
       "additionalProperties": false,
@@ -7466,6 +7753,19 @@
       "properties": {
         "previous_turns": {
           "type": "integer"
+        },
+        "history_turns": {
+          "type": "integer"
+        },
+        "render": {
+          "type": "string",
+          "enum": [
+            "parts",
+            "text"
+          ]
+        },
+        "max_state_bytes": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -7534,10 +7834,32 @@
         "predicate": {
           "$ref": "#/$defs/NumericPredicate"
         },
+        "input": {
+          "$ref": "#/$defs/UserFeedbackRuleInput"
+        },
         "deployment": {
           "type": "string"
         },
         "timeout_ms": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "UserFeedbackRuleInput": {
+      "properties": {
+        "history_turns": {
+          "type": "integer"
+        },
+        "render": {
+          "type": "string",
+          "enum": [
+            "parts",
+            "text"
+          ]
+        },
+        "max_state_bytes": {
           "type": "integer"
         }
       },
@@ -8630,6 +8952,15 @@
         "path": [
           "stores",
           "guard_verdicts"
+        ]
+      },
+      {
+        "key": "redis",
+        "layer": "stores",
+        "display_name": "Redis",
+        "path": [
+          "stores",
+          "redis"
         ]
       },
       {

@@ -651,6 +651,9 @@ func validateDecisionMultiFactorAlgorithm(decisionName string, cfg *MultiFactorS
 		return fmt.Errorf("decision '%s': algorithm.type=multi_factor requires algorithm.multi_factor configuration", decisionName)
 	}
 	path := fmt.Sprintf("decision '%s', algorithm.multi_factor", decisionName)
+	if err := validateRuntimeMetrics(cfg.RuntimeMetrics, path+".runtime_metrics"); err != nil {
+		return err
+	}
 	if cfg.ExpectedOutputTokens != nil && *cfg.ExpectedOutputTokens <= 0 {
 		return fmt.Errorf("%s.expected_output_tokens must be positive", path)
 	}
@@ -674,6 +677,9 @@ func validateDecisionMultiFactorAlgorithm(decisionName string, cfg *MultiFactorS
 		return fmt.Errorf("%s.on_no_candidates must be %q, %q, or %q", path, "cheapest", "first", "fail")
 	}
 	if err := validateMultiFactorEstimates(cfg.Estimates, path+".estimates"); err != nil {
+		return err
+	}
+	if err := validateMultiFactorEstimateReaders(cfg, path); err != nil {
 		return err
 	}
 	if cfg.Quality == nil {
@@ -711,10 +717,12 @@ func validateMultiFactorEstimates(estimates *MultiFactorEstimatesConfig, path st
 	}
 	switch estimates.Mode {
 	case MultiFactorEstimatesModeObserve:
+	case MultiFactorEstimatesModeApply:
+		logging.Warnf("%s.mode=%q is experimental: the decision model's uncalibrated estimates choose the candidate", path, MultiFactorEstimatesModeApply)
 	case "":
-		return fmt.Errorf("%s.mode is required; %q is the only mode", path, MultiFactorEstimatesModeObserve)
+		return fmt.Errorf("%s.mode is required: %q or %q", path, MultiFactorEstimatesModeObserve, MultiFactorEstimatesModeApply)
 	default:
-		return fmt.Errorf("%s.mode must be %q: estimates are only recorded, they do not change the selection yet", path, MultiFactorEstimatesModeObserve)
+		return fmt.Errorf("%s.mode must be %q or %q", path, MultiFactorEstimatesModeObserve, MultiFactorEstimatesModeApply)
 	}
 	if strings.TrimSpace(estimates.Deployment) != estimates.Deployment {
 		return fmt.Errorf("%s: deployment must name a model_runtime or systemone deployment; omit it to ask the decision model", path)
@@ -725,15 +733,47 @@ func validateMultiFactorEstimates(estimates *MultiFactorEstimatesConfig, path st
 	return nil
 }
 
+// validateMultiFactorEstimateReaders refuses the settings that read the
+// candidate estimates, the utility objective and the estimated cost ceiling,
+// unless the decision turns the estimates on.
+func validateMultiFactorEstimateReaders(cfg *MultiFactorSelectionConfig, path string) error {
+	if cfg.Estimates != nil {
+		return nil
+	}
+	if cfg.Objective != nil && cfg.Objective.Strategy == MultiFactorObjectiveUtility {
+		return fmt.Errorf("%s.objective.strategy=%q reads the candidate estimates; set %s.estimates", path, MultiFactorObjectiveUtility, path)
+	}
+	if cfg.SLO != nil && cfg.SLO.MaxEstimatedCost > 0 {
+		return fmt.Errorf("%s.slo.max_estimated_cost reads the candidate estimates; set %s.estimates", path, path)
+	}
+	return nil
+}
+
 func validateMultiFactorObjective(cfg *MultiFactorSelectionConfig, path string) error {
+	if cfg.SLO != nil && (cfg.SLO.MaxEstimatedCost < 0 || math.IsNaN(cfg.SLO.MaxEstimatedCost) || math.IsInf(cfg.SLO.MaxEstimatedCost, 0)) {
+		return fmt.Errorf("%s.slo.max_estimated_cost must be a finite, non-negative cost", path)
+	}
+	if cfg.Objective != nil && cfg.Objective.Strategy != MultiFactorObjectiveUtility && cfg.Objective.ValuePerSuccess != 0 {
+		return fmt.Errorf("%s.objective.value_per_success requires strategy=%q", path, MultiFactorObjectiveUtility)
+	}
 	if cfg.Objective == nil || cfg.Objective.Strategy == "" || cfg.Objective.Strategy == MultiFactorObjectiveWeighted {
 		if cfg.Objective != nil && len(cfg.Objective.Priorities) > 0 {
 			return fmt.Errorf("%s.objective.priorities require strategy=%q", path, MultiFactorObjectiveLexicographic)
 		}
 		return nil
 	}
+	if cfg.Objective.Strategy == MultiFactorObjectiveUtility {
+		if len(cfg.Objective.Priorities) > 0 {
+			return fmt.Errorf("%s.objective.priorities require strategy=%q", path, MultiFactorObjectiveLexicographic)
+		}
+		value := cfg.Objective.ValuePerSuccess
+		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			return fmt.Errorf("%s.objective.value_per_success must be a positive value of one correct answer for strategy=%q", path, MultiFactorObjectiveUtility)
+		}
+		return nil
+	}
 	if cfg.Objective.Strategy != MultiFactorObjectiveLexicographic {
-		return fmt.Errorf("%s.objective.strategy must be %q or %q", path, MultiFactorObjectiveWeighted, MultiFactorObjectiveLexicographic)
+		return fmt.Errorf("%s.objective.strategy must be %q, %q, or %q", path, MultiFactorObjectiveWeighted, MultiFactorObjectiveLexicographic, MultiFactorObjectiveUtility)
 	}
 	if cfg.Weights != nil {
 		return fmt.Errorf("%s.weights cannot be combined with a lexicographic objective", path)
@@ -764,10 +804,14 @@ func validateMultiFactorWeights(weights *MultiFactorWeightsConfig, path string) 
 		return nil
 	}
 	for name, value := range map[string]float64{
-		"quality": weights.Quality,
-		"latency": weights.Latency,
-		"cost":    weights.Cost,
-		"load":    weights.Load,
+		"quality":        weights.Quality,
+		"latency":        weights.Latency,
+		"cost":           weights.Cost,
+		"load":           weights.Load,
+		"kv_pressure":    weights.KVPressure,
+		"headroom":       weights.Headroom,
+		"queue":          weights.Queue,
+		"cache_affinity": weights.CacheAffinity,
 	} {
 		if value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
 			return fmt.Errorf("%s.%s must be finite and non-negative", path, name)

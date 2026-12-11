@@ -7,7 +7,7 @@ export async function renderCanonicalYaml(
   base: Pick<DSLState, 'baseConfigYaml' | 'baseConfigFromRouter'>,
   signal?: AbortSignal,
 ): Promise<string> {
-  if (!base.baseConfigYaml.trim()) return yaml
+  if (!base.baseConfigFromRouter && !base.baseConfigYaml.trim()) return yaml
   const baseYaml = deployBaseYaml(base)
 
   const response = await fetch('/api/router/config/deploy/preview', {

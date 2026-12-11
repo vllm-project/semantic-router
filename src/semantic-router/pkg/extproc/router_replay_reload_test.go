@@ -244,6 +244,88 @@ func TestReplayRetentionFollowsActivatedReload(t *testing.T) {
 	}
 }
 
+// The file store expires records by the TTL of the configuration that serves:
+// a reload that raises it keeps the records the old TTL would have dropped at
+// shutdown, and a later candidate that is superseded changes nothing.
+func TestReplayTTLFollowsActivatedReload(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		supersededTTL int
+	}{
+		{"raised-ttl-activated", 0},
+		{"lower-ttl-superseded", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer stubReloadSeams(t)()
+			dir := t.TempDir()
+			configPath := filepath.Join(dir, "router.yaml")
+			replayPath := filepath.Join(replayStateDir(dir), "router-replay.jsonl")
+			makeConfig := func(ttl int) *config.RouterConfig {
+				return withGlobalPlugins(t, &config.RouterConfig{
+					ConfigBaseDir: dir,
+					RouterReplay:  config.RouterReplayConfig{StoreBackend: "file", TTLSeconds: ttl},
+				}, replayTestPlugin(map[string]interface{}{
+					"enabled": true, "prompt_capture": "none", "max_records": 5,
+				}))
+			}
+			makeRouter := func(cfg *config.RouterConfig) *OpenAIRouter {
+				recorders, fallback, shared, runtimeErr := createReplayRuntime(cfg)
+				require.NoError(t, runtimeErr)
+				require.True(t, shared)
+				resources := newResourceScope()
+				resources.add(func() error { return closeReplayRecorders(fallback, recorders, shared) })
+				return &OpenAIRouter{Config: cfg, ReplayRecorders: recorders, ReplayRecorder: fallback, ReplayStoreShared: shared, resources: resources}
+			}
+			initial := makeConfig(4)
+			writeReloadTestDocument(t, configPath, "initial", initial)
+			server := &Server{runtime: routerruntime.NewRegistry(initial), service: NewRouterService(makeRouter(initial))}
+			t.Cleanup(func() { _ = server.service.Close() })
+			add := func(id string, age time.Duration) {
+				_, addErr := server.service.GetRouter().ReplayRecorder.AddRecord(routerreplay.RoutingRecord{
+					ID: id, Timestamp: time.Now().Add(-age), LifecycleState: store.LifecycleCompleted,
+				})
+				require.NoError(t, addErr)
+			}
+			ensureReloadConfigModels = func(*config.RouterConfig) error { return nil }
+
+			add("past-both", 2*time.Minute)
+			add("before-reload", 10*time.Second)
+			active := makeConfig(60)
+			writeReloadTestDocument(t, configPath, "active", active)
+			parseReloadConfig = func(string) (*config.RouterConfig, error) { return active, nil }
+			buildReloadRouter = func(cfg *config.RouterConfig, _ ...*binding.Pool) (*OpenAIRouter, error) {
+				return makeRouter(cfg), nil
+			}
+			require.NoError(t, server.reloadRouterFromFile(configPath))
+			require.Same(t, active, server.service.GetRouter().Config)
+			add("after-reload", 10*time.Second)
+
+			if tc.supersededTTL > 0 {
+				serving := server.service.GetRouter()
+				candidate := makeConfig(tc.supersededTTL)
+				writeReloadTestDocument(t, configPath, "candidate", candidate)
+				parseReloadConfig = func(string) (*config.RouterConfig, error) { return candidate, nil }
+				buildReloadRouter = func(cfg *config.RouterConfig, _ ...*binding.Pool) (*OpenAIRouter, error) {
+					router := makeRouter(cfg)
+					writeReloadTestDocument(t, configPath, "active", active)
+					return router, nil
+				}
+				require.ErrorIs(t, server.reloadRouterFromFile(configPath), errConfigReloadSuperseded)
+				require.Same(t, serving, server.service.GetRouter())
+			}
+			require.NoError(t, server.service.Close())
+
+			// A reopen without a TTL shows what the shutdown left in the file.
+			reopened, err := store.OpenFileStore(replayPath, 5, 0)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = reopened.Close() })
+			records, err := reopened.List(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, []string{"after-reload", "before-reload"}, replayHistoryIDs(records))
+		})
+	}
+}
+
 func replayHistoryIDs(records []store.Record) []string {
 	ids := make([]string, len(records))
 	for i, record := range records {

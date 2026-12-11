@@ -368,6 +368,9 @@ type EntrypointDecl struct {
 	// AllowLossyTranslation is nil when the entrypoint takes the global
 	// accepted losses.
 	AllowLossyTranslation *[]string
+	// ReasoningEffortPolicy is empty when the entrypoint takes the global
+	// policy.
+	ReasoningEffortPolicy string
 }
 
 // RecipeDecl is an isolated routing scope. Program contains only recipe-local
@@ -503,6 +506,7 @@ type RetentionDecl struct {
 	TTLTurns              *int
 	KeepCurrentModel      *bool
 	PreferPrefixRetention *bool
+	Move                  string
 	// RawFields preserves the parsed payload for validation. The typed fields
 	// drop unknown or wrong-typed entries; the validator and compiler still
 	// need the raw entries so authoring mistakes are reported instead of being
@@ -612,7 +616,9 @@ type ModelRef struct {
 	LoRA      string
 	ParamSize string
 	Weight    float64
-	Pos       Position
+	// Rung is the model's place on the route's ladder (RETENTION move).
+	Rung int
+	Pos  Position
 }
 
 // ---------- Algorithm Specification ----------

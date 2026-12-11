@@ -22,6 +22,8 @@ var dashboardAuthRouteSpecs = []authRouteSpec{
 	{path: "/api/auth/bootstrap/can-register", method: http.MethodGet},
 	{path: "/api/auth/bootstrap/register", method: http.MethodPost},
 	{path: "/api/auth/invitations", method: "*"},
+	{path: "/api/auth/signup", method: "*"},
+	{path: "/api/auth/oidc", method: "*"},
 }
 
 const authUnavailableResponse = `{"error":"Service not available","message":"Authentication service is not configured"}`
@@ -47,6 +49,26 @@ func setupAuthRoutes(mux routeRegistrar, cfg *config.Config, setupResolver *setu
 	authSvc := auth.NewService(store, cfg.JWTSecret, cfg.JWTExpiryHours)
 	authSvc.SetAllowOpenBootstrap(cfg.AllowOpenBootstrap)
 	authSvc.SetAllowedOrigins(cfg.AllowedOrigins)
+	proxies, err := auth.ParseTrustedProxies(cfg.Signup.TrustedProxies)
+	if err != nil {
+		log.Printf("ignoring DASHBOARD_TRUSTED_PROXIES: %v", err)
+	}
+	authSvc.ConfigureSignup(auth.SignupConfig{
+		Open: cfg.Signup.Open, Domains: cfg.Signup.Domains, PowBits: cfg.Signup.PowBits,
+		PerNetworkHour: cfg.Signup.PerNetworkHour, PerNetworkDay: cfg.Signup.PerNetworkDay, DailyLimit: cfg.Signup.DailyLimit,
+	}, proxies)
+	if cfg.Signup.Open {
+		log.Printf("Self-service sign-up is open: new accounts are viewers")
+	}
+	authSvc.ConfigureOIDC(auth.OIDCConfig{
+		Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, ClientSecret: cfg.OIDC.ClientSecret,
+		Scopes: cfg.OIDC.Scopes, RedirectURL: cfg.OIDC.RedirectURL, Label: cfg.OIDC.Label, LogoURL: cfg.OIDC.LogoURL,
+		RoleClaim: cfg.OIDC.RoleClaim, RoleMap: cfg.OIDC.RoleMap, Domains: cfg.OIDC.Domains,
+		DefaultRole: cfg.OIDC.DefaultRole, ClockSkew: cfg.OIDC.ClockSkew,
+	}, !cfg.PasswordLoginDisabled)
+	if cfg.OIDC.Enabled() {
+		log.Printf("OIDC sign-in is on: issuer %s, client %s, password sign-in %v", cfg.OIDC.Issuer, cfg.OIDC.ClientID, !cfg.PasswordLoginDisabled)
+	}
 	// The bootstrap gate reads the resolver on every unauthenticated
 	// can-register / register call, so setup mode tracks the config file.
 	if setupResolver != nil {

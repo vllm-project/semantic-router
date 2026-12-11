@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchTopologyConfig, testQueryDryRun } from './api'
+import {
+  ROUTE_PREVIEW_FORBIDDEN,
+  RoutePreviewRefused,
+  fetchTopologyConfig,
+  testQueryDryRun,
+} from './api'
+import { runTestQueryPreview } from '../hooks/useTestQuery'
 import { previewRecipeName } from '../previewRequest'
 import { listRoutingScopes } from '../../../utils/routingScopes'
 
@@ -185,6 +191,34 @@ describe('live topology preview', () => {
       vi.fn().mockResolvedValue(new Response('gateway timeout', { status: 504 })),
     )
     await expect(testQueryDryRun('hello')).rejects.toThrow('Router preview failed (HTTP 504)')
+  })
+
+  it('says plainly when the account may not preview, instead of an HTTP status', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockImplementation(() => Promise.resolve(new Response('Forbidden\n', { status: 403 }))),
+    )
+    await expect(testQueryDryRun('hello')).rejects.toThrow(RoutePreviewRefused)
+    const result = await runTestQueryPreview('hello')
+    expect(result.warning).toBe(ROUTE_PREVIEW_FORBIDDEN)
+    expect(result.warning).not.toMatch(/HTTP|403|Router preview failed|Preview unavailable/)
+    expect(result.refused).toBe(true)
+    expect(result.isAccurate).toBe(false)
+  })
+
+  it('passes on the wait when previews are limited', async () => {
+    mockResponse(
+      {
+        error: 'preview_rate_limited',
+        message: 'Too many route previews. Wait a minute, then try again.',
+      },
+      429,
+    )
+    const result = await runTestQueryPreview('hello')
+    expect(result.warning).toBe('Too many route previews. Wait a minute, then try again.')
+    expect(result.refused).toBe(true)
   })
 
   it('rejects unrelated JSON error payloads instead of treating them as preview results', async () => {

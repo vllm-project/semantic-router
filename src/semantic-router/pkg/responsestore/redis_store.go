@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -26,6 +28,11 @@ type RedisStore struct {
 	keyPrefix string
 	ttl       time.Duration
 	enabled   bool
+	sealer    *RecordSealer // nil: records are stored as JSON
+
+	connected atomic.Bool // Latched after the first successful ping.
+	probeMu   sync.Mutex
+	nextProbe time.Time
 }
 
 const (
@@ -38,8 +45,24 @@ const (
 	ConversationKeyPrefix = "conversation:"
 )
 
-// The function validates configuration, establishes connection, and tests connectivity.
+// NewRedisStore creates a store and requires Redis to be reachable immediately.
 func NewRedisStore(config StoreConfig) (*RedisStore, error) {
+	store, err := OpenRedisStore(config)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := store.CheckConnection(ctx); err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
+	}
+	return store, nil
+}
+
+// OpenRedisStore validates the configuration and creates a reusable client.
+// A Router that can start before Redis calls StartupReady at Responses ingress.
+func OpenRedisStore(config StoreConfig) (*RedisStore, error) {
 	logging.ComponentEvent("responsestore", "redis_store_init_started", map[string]interface{}{
 		"cluster_mode":    config.Redis.ClusterMode,
 		"external_config": config.Redis.ConfigPath != "",
@@ -51,26 +74,14 @@ func NewRedisStore(config StoreConfig) (*RedisStore, error) {
 		ttl = time.Duration(config.TTLSeconds) * time.Second
 	}
 
-	finalCfg, err := loadRedisStoreConfig(config.Redis)
+	finalCfg, client, err := openRedisClient(config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load Redis config: %w", err)
+		return nil, err
 	}
-
-	if validateErr := validateRedisConfig(finalCfg); validateErr != nil {
-		return nil, fmt.Errorf("invalid Redis config: %w", validateErr)
-	}
-
-	applyRedisConfigDefaults(&finalCfg)
 
 	keyPrefix := finalCfg.KeyPrefix
 	if !strings.HasSuffix(keyPrefix, ":") {
 		keyPrefix += ":"
-	}
-
-	// Create Redis client (standalone or cluster)
-	client, err := createRedisClient(finalCfg)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create Redis client: %w", err)
 	}
 
 	store := &RedisStore{
@@ -79,14 +90,7 @@ func NewRedisStore(config StoreConfig) (*RedisStore, error) {
 		keyPrefix: keyPrefix,
 		ttl:       ttl,
 		enabled:   true,
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if err := store.CheckConnection(ctx); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
+		sealer:    config.Sealer,
 	}
 
 	mode := "standalone"
@@ -99,6 +103,7 @@ func NewRedisStore(config StoreConfig) (*RedisStore, error) {
 		"key_prefix":   keyPrefix,
 		"ttl_seconds":  ttl.Seconds(),
 		"pool_size":    finalCfg.PoolSize,
+		"sealed":       config.Sealer != nil,
 	})
 
 	return store, nil
@@ -201,6 +206,30 @@ func applyRedisConfigDefaults(cfg *RedisStoreConfig) {
 	}
 }
 
+// openRedisClient is the store's settings and client: config's Client with
+// Redis's defaults when the caller supplies one, else a client of Redis's own
+// address or cluster.
+func openRedisClient(config StoreConfig) (RedisStoreConfig, redis.UniversalClient, error) {
+	if config.Client != nil {
+		finalCfg := config.Redis
+		applyRedisConfigDefaults(&finalCfg)
+		return finalCfg, config.Client, nil
+	}
+	finalCfg, err := loadRedisStoreConfig(config.Redis)
+	if err != nil {
+		return RedisStoreConfig{}, nil, fmt.Errorf("failed to load Redis config: %w", err)
+	}
+	if validateErr := validateRedisConfig(finalCfg); validateErr != nil {
+		return RedisStoreConfig{}, nil, fmt.Errorf("invalid Redis config: %w", validateErr)
+	}
+	applyRedisConfigDefaults(&finalCfg)
+	client, err := createRedisClient(finalCfg)
+	if err != nil {
+		return RedisStoreConfig{}, nil, fmt.Errorf("failed to create Redis client: %w", err)
+	}
+	return finalCfg, client, nil
+}
+
 // createRedisClient creates a Redis client (standalone or cluster) based on configuration.
 func createRedisClient(cfg RedisStoreConfig) (redis.UniversalClient, error) {
 	// Build TLS config if enabled
@@ -242,15 +271,16 @@ func createRedisClient(cfg RedisStoreConfig) (redis.UniversalClient, error) {
 		})
 
 		return redis.NewClusterClient(&redis.ClusterOptions{
-			Addrs:        cfg.ClusterAddresses,
-			Password:     cfg.Password,
-			PoolSize:     cfg.PoolSize,
-			MinIdleConns: cfg.MinIdleConns,
-			MaxRetries:   cfg.MaxRetries,
-			DialTimeout:  time.Duration(cfg.DialTimeout) * time.Second,
-			ReadTimeout:  time.Duration(cfg.ReadTimeout) * time.Second,
-			WriteTimeout: time.Duration(cfg.WriteTimeout) * time.Second,
-			TLSConfig:    tlsConfig,
+			ContextTimeoutEnabled: true,
+			Addrs:                 cfg.ClusterAddresses,
+			Password:              cfg.Password,
+			PoolSize:              cfg.PoolSize,
+			MinIdleConns:          cfg.MinIdleConns,
+			MaxRetries:            cfg.MaxRetries,
+			DialTimeout:           time.Duration(cfg.DialTimeout) * time.Second,
+			ReadTimeout:           time.Duration(cfg.ReadTimeout) * time.Second,
+			WriteTimeout:          time.Duration(cfg.WriteTimeout) * time.Second,
+			TLSConfig:             tlsConfig,
 		}), nil
 	}
 
@@ -263,16 +293,17 @@ func createRedisClient(cfg RedisStoreConfig) (redis.UniversalClient, error) {
 	})
 
 	return redis.NewClient(&redis.Options{
-		Addr:         cfg.Address,
-		Password:     cfg.Password,
-		DB:           cfg.DB,
-		PoolSize:     cfg.PoolSize,
-		MinIdleConns: cfg.MinIdleConns,
-		MaxRetries:   cfg.MaxRetries,
-		DialTimeout:  time.Duration(cfg.DialTimeout) * time.Second,
-		ReadTimeout:  time.Duration(cfg.ReadTimeout) * time.Second,
-		WriteTimeout: time.Duration(cfg.WriteTimeout) * time.Second,
-		TLSConfig:    tlsConfig,
+		ContextTimeoutEnabled: true,
+		Addr:                  cfg.Address,
+		Password:              cfg.Password,
+		DB:                    cfg.DB,
+		PoolSize:              cfg.PoolSize,
+		MinIdleConns:          cfg.MinIdleConns,
+		MaxRetries:            cfg.MaxRetries,
+		DialTimeout:           time.Duration(cfg.DialTimeout) * time.Second,
+		ReadTimeout:           time.Duration(cfg.ReadTimeout) * time.Second,
+		WriteTimeout:          time.Duration(cfg.WriteTimeout) * time.Second,
+		TLSConfig:             tlsConfig,
 	}), nil
 }
 
@@ -292,7 +323,41 @@ func (s *RedisStore) CheckConnection(ctx context.Context) error {
 	}
 
 	logging.Debugf("RedisStore: connection check passed")
+	s.connected.Store(true)
 	return nil
+}
+
+// StartupReady checks Redis on demand until the first successful connection.
+// While Redis is unavailable, concurrent arrivals do not queue behind a dial.
+func (s *RedisStore) StartupReady(ctx context.Context) bool {
+	if s.connected.Load() {
+		return true
+	}
+	if !s.probeMu.TryLock() {
+		return s.connected.Load()
+	}
+	defer s.probeMu.Unlock()
+	if s.connected.Load() {
+		return true
+	}
+	if ctx.Err() != nil || time.Now().Before(s.nextProbe) {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := s.CheckConnection(probeCtx); err != nil {
+		if ctx.Err() == nil {
+			if s.nextProbe.IsZero() {
+				logging.ComponentWarnEvent("responsestore", "redis_store_startup_unavailable", map[string]interface{}{"error": err.Error()})
+			}
+			s.nextProbe = time.Now().Add(time.Second)
+		}
+		return false
+	}
+	if !s.nextProbe.IsZero() {
+		logging.ComponentEvent("responsestore", "redis_store_startup_recovered", nil)
+	}
+	return true
 }
 
 func (s *RedisStore) Close() error {
@@ -319,7 +384,7 @@ func (s *RedisStore) StoreResponse(ctx context.Context, response *responseapi.St
 
 	key := s.buildKey(ResponseKeyPrefix + response.ID)
 
-	data, err := json.Marshal(response)
+	data, err := s.encode(key, response)
 	if err != nil {
 		return fmt.Errorf("failed to serialize response: %w", err)
 	}
@@ -342,10 +407,10 @@ func (s *RedisStore) GetResponse(ctx context.Context, responseID string) (*respo
 		return nil, ErrInvalidInput
 	}
 
-	return readRedisResponse(ctx, s.client, s.buildKey(ResponseKeyPrefix+responseID))
+	return s.readResponse(ctx, s.client, s.buildKey(ResponseKeyPrefix+responseID))
 }
 
-func readRedisResponse(ctx context.Context, reader redis.Cmdable, key string) (*responseapi.StoredResponse, error) {
+func (s *RedisStore) readResponse(ctx context.Context, reader redis.Cmdable, key string) (*responseapi.StoredResponse, error) {
 	data, err := reader.Get(ctx, key).Bytes()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
@@ -355,7 +420,7 @@ func readRedisResponse(ctx context.Context, reader redis.Cmdable, key string) (*
 	}
 
 	var response responseapi.StoredResponse
-	if err := json.Unmarshal(data, &response); err != nil {
+	if err := s.decode(key, data, &response); err != nil {
 		return nil, fmt.Errorf("failed to deserialize response: %w", err)
 	}
 
@@ -376,7 +441,7 @@ func (s *RedisStore) UpdateResponse(ctx context.Context, response *responseapi.S
 		updated := *response
 		updated.Origin = current.Origin
 		updated.TTL = current.TTL
-		data, err := json.Marshal(&updated)
+		data, err := s.encode(key, &updated)
 		if err != nil {
 			return fmt.Errorf("failed to serialize response: %w", err)
 		}
@@ -391,7 +456,7 @@ func (s *RedisStore) UpdateResponse(ctx context.Context, response *responseapi.S
 func (s *RedisStore) changeResponse(ctx context.Context, key string, change func(*responseapi.StoredResponse, redis.Pipeliner) error) error {
 	for range 3 {
 		err := s.client.Watch(ctx, func(tx *redis.Tx) error {
-			current, err := readRedisResponse(ctx, tx, key)
+			current, err := s.readResponse(ctx, tx, key)
 			if err != nil {
 				return err
 			}
@@ -491,7 +556,7 @@ func (s *RedisStore) ListResponsesByConversation(ctx context.Context, conversati
 		}
 
 		var response responseapi.StoredResponse
-		if err := json.Unmarshal(data, &response); err != nil {
+		if err := s.decode(key, data, &response); err != nil {
 			continue
 		}
 
@@ -529,7 +594,7 @@ func (s *RedisStore) CreateConversation(ctx context.Context, conversation *respo
 		return ErrAlreadyExists
 	}
 
-	data, err := json.Marshal(conversation)
+	data, err := s.encode(key, conversation)
 	if err != nil {
 		return fmt.Errorf("failed to serialize conversation: %w", err)
 	}
@@ -560,7 +625,7 @@ func (s *RedisStore) GetConversation(ctx context.Context, conversationID string)
 	}
 
 	var conversation responseapi.StoredConversation
-	if err := json.Unmarshal(data, &conversation); err != nil {
+	if err := s.decode(key, data, &conversation); err != nil {
 		return nil, fmt.Errorf("failed to deserialize conversation: %w", err)
 	}
 
@@ -585,7 +650,7 @@ func (s *RedisStore) UpdateConversation(ctx context.Context, conversation *respo
 		return ErrNotFound
 	}
 
-	data, err := json.Marshal(conversation)
+	data, err := s.encode(key, conversation)
 	if err != nil {
 		return fmt.Errorf("failed to serialize conversation: %w", err)
 	}
@@ -649,7 +714,7 @@ func (s *RedisStore) ListConversations(ctx context.Context, opts ListOptions) ([
 		}
 
 		var conversation responseapi.StoredConversation
-		if err := json.Unmarshal(data, &conversation); err != nil {
+		if err := s.decode(key, data, &conversation); err != nil {
 			continue
 		}
 
@@ -681,6 +746,25 @@ func (s *RedisStore) AddResponseToConversation(ctx context.Context, conversation
 }
 
 // Helper methods
+
+// encode serializes a record as it is stored under key: sealed when the store
+// has a key.
+func (s *RedisStore) encode(key string, record any) ([]byte, error) {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return nil, err
+	}
+	return s.sealer.seal(key, data)
+}
+
+// decode reads a record stored under key, sealed or written before sealing.
+func (s *RedisStore) decode(key string, stored []byte, record any) error {
+	data, err := s.sealer.open(key, stored)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, record)
+}
 
 // collectChainResponses follows the previous_response_id links backwards and
 // returns the responses in chronological order.

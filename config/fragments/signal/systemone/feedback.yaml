@@ -1,0 +1,27 @@
+recipes:
+  - name: default
+    signals:
+      systemone:
+        # What an agent session's instruction says about the assistant's last
+        # answer, on the text state every instruction rule reads, so the
+        # decision model answers it in the same call as pace. Decisions name a
+        # label: a negative answer for a move to a stronger model, positive or
+        # neutral to keep the session's. The miss it is worded against: a task
+        # that mentions failures, such as "fix anything that fails", says
+        # nothing about the last answer. The options quote their cues and
+        # counter-examples.
+        - name: feedback
+          description: What the instruction says about the assistant's previous answer, explicitly (negative-explicit) or by its actions (negative-implicit), or that it approves it (positive) or says nothing about it (neutral).
+          question:
+            type: choice
+            instructions: What does the current instruction say about the assistant's previous answer? It says the answer is wrong (negative-explicit), shows that the answer fell short without saying so (negative-implicit), approves it (positive), or says nothing about it (neutral). Judge the previous answer only, not the task; words such as "fails", "bug" or "broken" that describe the work to do say nothing about the answer. With no previous answer, the answer is neutral. Read the previous instruction and answer only to understand the current instruction.
+            choices:
+              - key: negative-explicit
+                description: 'says the previous answer is wrong, broken or not what was asked, such as "that is wrong", "this doesn''t work", "not what I asked", "you broke the build" or "try again"'
+              - key: negative-implicit
+                description: 'shows that the previous answer fell short without saying it is wrong: asks the same thing again, corrects a detail of it, asks to revert or undo it, or reports that it "still fails" or gives the same error; for example "No, I meant the other file" and "Still fails with the same error" are negative-implicit'
+              - key: neutral
+                description: 'says nothing about the previous answer: a new task, a next step, a question, or a limit on length or format; for example "Fix anything that fails and make sure it prints PASS", "Now add the docs" and "Make it shorter" are neutral'
+              - key: positive
+                description: 'approves the previous answer, such as "great", "perfect", "thanks, that works" or "Good. Continue with the tests"'
+          input: {history_turns: 1, render: text, max_state_bytes: 8000}

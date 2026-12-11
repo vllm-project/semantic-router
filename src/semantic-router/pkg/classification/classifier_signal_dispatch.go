@@ -80,7 +80,7 @@ func (c *Classifier) buildApplicationSignalDispatchers(input SignalEvaluationInp
 	reading := systemOneReading{
 		request: textForSignal(systemOneQuestionText), history: input.PriorUserMessages, turns: facts.Turns,
 		toolResults: input.ToolResultTexts, toolResultsIncomplete: input.ToolResultScanIncomplete,
-		images: facts.Images, videos: facts.Videos,
+		images: facts.Images, videos: facts.Videos, sessionMemory: facts.SessionMemory,
 	}
 	guard := reading
 	guard.request = safetyText(reading.request, facts.RoutingInput)

@@ -29,11 +29,13 @@ const (
 	OutsideTolerance   EliminationReason = "outside_tolerance"
 )
 
-// MultiFactorObjective describes the base lexicographic objective after hard
-// eligibility filters. Its size is bounded by configured priorities and their
-// surviving candidates. Weighted objectives omit the stages and survivors, and
-// record a trace only for candidate estimates. Stages not reached after a
-// singleton survives are omitted, rather than reported as evaluated.
+// MultiFactorObjective describes the lexicographic objective that made the
+// selection, after hard eligibility filters; when the candidate estimates are
+// applied, its quality and cost values are the estimated ones. Its size is
+// bounded by configured priorities and their surviving candidates. Weighted
+// and utility objectives omit the stages and survivors, and record a trace
+// only for candidate estimates. Stages not reached after a singleton survives
+// are omitted, rather than reported as evaluated.
 type MultiFactorObjective struct {
 	Stages []ObjectiveStage `json:"stages,omitempty"`
 	// FinalSurvivors are objective-eligible candidates, not a claim about the
@@ -45,13 +47,44 @@ type MultiFactorObjective struct {
 }
 
 // CandidateEstimates are the per-request estimates of the candidates within
-// the SLO ceilings, one per candidate in candidate order. In observe
-// mode they are recorded only: the objective above and the selected model
-// are what they would be without them.
+// the SLO ceilings, one per candidate in candidate order, and the choices
+// made without and with them. In observe mode they are recorded only: the
+// objective above and the selected model are what they would be without
+// them. In apply mode they choose, unless the selection falls back.
 type CandidateEstimates struct {
-	Mode       string              `json:"mode"`
-	Candidates []CandidateEstimate `json:"candidates"`
+	Mode string `json:"mode"`
+	// Applied is true when the estimates chose the selection.
+	Applied bool `json:"applied"`
+	// FallbackReason is why the objective could not choose with the
+	// estimates: a candidate lacks an estimate, or an estimated cost the
+	// objective or the estimated cost ceiling reads. In apply mode the
+	// selection is then the one made without estimates.
+	FallbackReason EstimateFallbackReason `json:"fallback_reason,omitempty"`
+	// BaseChoice is the candidate chosen without estimates. EstimateChoice is
+	// the candidate chosen with them: the selection in apply mode, the
+	// candidate the objective would have chosen in observe mode. Either is
+	// absent when its selection excludes every candidate under
+	// on_no_candidates: fail; EstimateChoice is also absent with a
+	// FallbackReason. Neither accounts for Router Learning or session policy,
+	// which may still choose among the eligible candidates.
+	BaseChoice     *config.ModelRef    `json:"base_choice,omitempty"`
+	EstimateChoice *config.ModelRef    `json:"estimate_choice,omitempty"`
+	Candidates     []CandidateEstimate `json:"candidates"`
 }
+
+// EstimateFallbackReason is why the objective could not choose with the
+// candidate estimates.
+type EstimateFallbackReason string
+
+const (
+	// FallbackEstimateUnavailable: a candidate's estimate is unavailable or
+	// past its deadline.
+	FallbackEstimateUnavailable EstimateFallbackReason = "estimate_unavailable"
+	// FallbackEstimatedCostUnavailable: a candidate has no estimated cost,
+	// which the utility objective or the estimated cost ceiling reads; its
+	// model has no rates.
+	FallbackEstimatedCostUnavailable EstimateFallbackReason = "estimated_cost_unavailable"
+)
 
 type EstimateStatus string
 
@@ -115,7 +148,9 @@ type CandidateValue struct {
 	Candidate config.ModelRef `json:"candidate"`
 	// Value is nil for unavailable evidence, preserving genuine numeric zero.
 	// Latency uses seconds; cost is the configured request-cost forecast in
-	// USD, not an output-token limit or a provider invoice.
+	// USD, not an output-token limit or a provider invoice. With the
+	// candidate estimates applied, quality is the estimated success
+	// probability and cost the estimated request cost.
 	Value             *float64          `json:"value,omitempty"`
 	Metric            string            `json:"metric,omitempty"`
 	EliminationReason EliminationReason `json:"elimination_reason,omitempty"`
@@ -161,6 +196,8 @@ func (estimates *CandidateEstimates) clone() *CandidateEstimates {
 		return nil
 	}
 	cloned := *estimates
+	cloned.BaseChoice = cloneChoice(estimates.BaseChoice)
+	cloned.EstimateChoice = cloneChoice(estimates.EstimateChoice)
 	if estimates.Candidates != nil {
 		cloned.Candidates = make([]CandidateEstimate, len(estimates.Candidates))
 		for i, estimate := range estimates.Candidates {
@@ -174,6 +211,14 @@ func (estimates *CandidateEstimates) clone() *CandidateEstimates {
 			cloned.Candidates[i] = row
 		}
 	}
+	return &cloned
+}
+
+func cloneChoice(ref *config.ModelRef) *config.ModelRef {
+	if ref == nil {
+		return nil
+	}
+	cloned := cloneCandidate(*ref)
 	return &cloned
 }
 

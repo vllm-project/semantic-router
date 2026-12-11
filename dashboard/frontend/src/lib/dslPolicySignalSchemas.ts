@@ -60,7 +60,7 @@ export function getPolicySignalFieldSchema(signalType: string): FieldSchema[] | 
           key: 'modality',
           label: 'Modality',
           type: 'select',
-          options: ['text', 'image', 'audio', 'video'],
+          options: ['text', 'image', 'audio', 'video', 'file'],
           required: true,
           description: 'Input modality whose structural presence this signal matches.',
         },

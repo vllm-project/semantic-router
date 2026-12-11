@@ -113,6 +113,12 @@ API on its own listeners and no longer serves ext_proc on port 50051.
   KServe, llm-d or another gateway calls the Router over ext_proc, add
   `--set gateway.mode=extproc` (or `gateway: {mode: extproc}` in your values
   file) to the upgrade.
+- **Configuration from chart 0.4.0.** The `0.5.0` Router cannot load a live
+  `version: v0.3` configuration. Save the live ConfigMap's `config.yaml`, run
+  `vllm-sr config migrate` in the intended gateway mode, then supply the
+  migrated document under `configOverride` with a new
+  `configMap.applyValuesRevision`. The upgrade refuses the legacy schema
+  version before changing Kubernetes resources.
 - **The old default listeners.** An upgrade whose live config still has the
   old default listeners `grpc-50051` and `http-8080` fails to render in
   standalone mode, before anything changes.

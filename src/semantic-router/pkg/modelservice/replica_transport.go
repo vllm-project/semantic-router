@@ -32,7 +32,8 @@ func (p *replicaPool) Do(request *http.Request) (*http.Response, error) {
 	}
 	outcome := replicaRejected
 	defer func() { release(outcome) }()
-	rewritten, err := rewriteExchangeModel(body, worker.member.served.name, request.URL.Path == "/v1/bundle")
+	bundle := request.URL.Path == "/v1/bundle"
+	rewritten, err := rewriteExchangeModel(body, worker.member.served.name, bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +81,9 @@ func (p *replicaPool) Do(request *http.Request) (*http.Response, error) {
 	response.Header.Del("Content-Length")
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		outcome = replicaOK
+		if bundle && bundleRefused(data) {
+			outcome = replicaFailed
+		}
 	} else if response.StatusCode < 500 {
 		outcome = replicaRejected
 	}
@@ -103,6 +107,35 @@ func replicaTransportError(ctx context.Context, err error) replicaOutcome {
 	default:
 		return replicaFailed
 	}
+}
+
+// bundleRefused reports whether a /v1/bundle answer refused every one of its
+// tasks as not ready. The runtime answers the bundle itself 200 and gives each
+// task a status of its own, so a replica whose model stopped serving shows
+// only there. A bundle through a pool asks one served model, so such an answer
+// means what a 503 to a direct call does.
+func bundleRefused(data []byte) bool {
+	// An answer that never names the code needs no decoding.
+	if !bytes.Contains(data, []byte(`"`+api.NotReady+`"`)) {
+		return false
+	}
+	var answer struct {
+		Results []struct {
+			Status int `json:"status"`
+			Error  *struct {
+				Code api.ErrorBodyCode `json:"code"`
+			} `json:"error"`
+		} `json:"results"`
+	}
+	if json.Unmarshal(data, &answer) != nil || len(answer.Results) == 0 {
+		return false
+	}
+	for _, result := range answer.Results {
+		if result.Status != http.StatusServiceUnavailable || result.Error == nil || result.Error.Code != api.NotReady {
+			return false
+		}
+	}
+	return true
 }
 
 func rewriteResponseModel(data []byte, model string) ([]byte, error) {

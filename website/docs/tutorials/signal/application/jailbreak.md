@@ -61,8 +61,15 @@ recipes:
 ```
 
 With `block: true` the client gets HTTP 400 with the message as an error in
-its own protocol, and Router Replay records the request as refused; see
-[Block a Request](../../plugin/fast-response.md#block-a-request).
+its own protocol, or the message as the answer to a streaming request, and
+Router Replay records the request as refused; see
+[Block a Request](../../plugin/fast-response.md#block-a-request). The answer
+ends the turn, and an agent harness sends the blocked prompt again as history
+with its later prompts. `prompt_injection` above sets `input.history: true`,
+so it reads that history and refuses those requests as well. A rule without
+it reads only the user and tool messages after the last assistant message,
+which the answer leaves out, so the later prompts pass it; see
+[Later Requests Carry the Blocked Prompt](../../plugin/fast-response.md#later-requests-carry-the-blocked-prompt).
 
 | Field | Meaning |
 | --- | --- |
@@ -101,6 +108,14 @@ input reads only the user text in it, not those results. System and developer
 instructions and assistant replies are not read as attack evidence. It also
 reads what `global.router.routing_input` removes from the routing text, so a
 fake memory block or runtime-context turn cannot hide an attack.
+
+On a recipe with
+[`hold_decision_on_tool_turns`](../../learning/protection.md#hold-the-decision-on-tool-turns),
+a rule with `input.tool_results` that decisions read only by whether it
+matches does not end the hold: it runs on each held tool turn, on that step's
+results, and a turn it flags is evaluated in full, as any request is. A rule
+a condition reads by `predicate` or `label`, or a projection reads, routes by
+the tool results, and the recipe evaluates every tool turn.
 
 The question reads its whole input. An input longer than one of the
 deployment's `scan_window`s, a long pasted document or a long tool output, is

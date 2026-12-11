@@ -175,6 +175,7 @@ const sidebars: SidebarsConfig = {
             'tutorials/learning/overview',
             'tutorials/learning/adaptations',
             'tutorials/learning/protection',
+            'tutorials/learning/session-memory',
             'tutorials/learning/memory-and-replay',
             'tutorials/learning/decision-adaptations',
             'tutorials/learning/experience',

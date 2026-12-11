@@ -86,7 +86,7 @@ describe('InsightsRecordTrace', () => {
     expect(markup).toContain('get_weather result')
     expect(markup).toContain('Sunny, 21C')
     expect(markup).toContain('Result truncated at the configured tool trace byte limit')
-    expect(markup).not.toContain('Result hidden')
+    expect(markup).not.toContain('Content hidden')
   })
 
   it('marks user and answer text cut at the tool trace byte limit', () => {
@@ -147,11 +147,10 @@ describe('InsightsRecordTrace', () => {
     for (const markup of [notCaptured, fromTrajectory]) {
       expect(markup.split('No content captured')).toHaveLength(3)
       expect(markup).toContain('No arguments captured')
-      expect(markup).not.toContain('for this role')
+      expect(markup).not.toContain('Content hidden')
     }
     const hidden = render(true, null)
-    expect(hidden.split('Content hidden for this role')).toHaveLength(3)
-    expect(hidden).toContain('Arguments hidden for this role')
+    expect(hidden.split('Content hidden<')).toHaveLength(4)
   })
 
   it("pages a long session's turns from the page that holds the record's own turn", () => {
@@ -199,7 +198,7 @@ describe('InsightsRecordTrace', () => {
         trajectory={null}
       />,
     )
-    expect(markup).toContain('Result hidden · failed')
+    expect(markup).toContain('Content hidden · failed')
     expect(markup).not.toContain('truncated')
   })
 })

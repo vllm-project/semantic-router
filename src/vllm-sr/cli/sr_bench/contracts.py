@@ -109,6 +109,13 @@ def planned_cells(manifest):
     ]
 
 
+def compact_manifest(manifest):
+    """Omit inline cases that the service re-resolves from a hash-bound dataset."""
+    if not isinstance(manifest, dict) or "dataset" not in manifest:
+        return manifest
+    return {key: value for key, value in manifest.items() if key != "cases"}
+
+
 def catalog():
     return {
         "version": VERSION,

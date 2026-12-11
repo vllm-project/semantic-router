@@ -26,9 +26,12 @@ import (
 )
 
 func normalizeMultiFactorObjective(objective *MultiFactorObjective) {
-	if objective.Strategy == "" {
-		objective.Strategy = config.MultiFactorObjectiveWeighted
+	if objective.Strategy == config.MultiFactorObjectiveUtility &&
+		objective.ValuePerSuccess > 0 && !math.IsInf(objective.ValuePerSuccess, 0) {
+		objective.Priorities = nil
+		return
 	}
+	objective.ValuePerSuccess = 0
 	if objective.Strategy != config.MultiFactorObjectiveLexicographic {
 		objective.Strategy = config.MultiFactorObjectiveWeighted
 		objective.Priorities = nil
@@ -47,19 +50,34 @@ func normalizeMultiFactorObjective(objective *MultiFactorObjective) {
 	}
 }
 
+// objectiveStrategy is the strategy that compares the candidates: the
+// configured one, except that utility compares with the weights when the
+// estimates are not applied.
+func (s *MultiFactorSelector) objectiveStrategy(estimated bool) string {
+	if s.config.Objective.Strategy == config.MultiFactorObjectiveUtility && !estimated {
+		return config.MultiFactorObjectiveWeighted
+	}
+	return s.config.Objective.Strategy
+}
+
 func (s *MultiFactorSelector) chooseCandidate(
 	signals []signalSet,
 	mins, maxs extrema,
 	affinity *CacheAffinityContext,
+	estimated bool,
 ) (int, CandidateScores, float64, float64, []int, *selectiontrace.MultiFactorObjective) {
 	var bestIndex int
 	var candidateScores []float64
 	var bestScore, secondBest float64
 	var survivors []int
 	var trace *selectiontrace.MultiFactorObjective
-	if s.config.Objective.Strategy == config.MultiFactorObjectiveLexicographic {
+	strategy := s.objectiveStrategy(estimated)
+	switch strategy {
+	case config.MultiFactorObjectiveLexicographic:
 		bestIndex, candidateScores, bestScore, secondBest, survivors, trace = s.chooseLexicographic(signals)
-	} else {
+	case config.MultiFactorObjectiveUtility:
+		bestIndex, candidateScores, bestScore, secondBest = s.chooseUtility(signals)
+	default:
 		bestIndex, candidateScores, bestScore, secondBest = s.chooseWeighted(signals, mins, maxs)
 	}
 	scores := make(CandidateScores, len(signals))
@@ -69,9 +87,10 @@ func (s *MultiFactorSelector) chooseCandidate(
 			scores[i].Evidence = signal.evidence
 		}
 	}
-	if s.config.Objective.Strategy != config.MultiFactorObjectiveLexicographic && affinity != nil {
+	if strategy == config.MultiFactorObjectiveWeighted && affinity != nil {
 		// A weighted objective leans toward the model whose prompt cache the
-		// request continues; lexicographic bands keep their order.
+		// request continues; lexicographic bands keep their order, and
+		// utilities, in the pricing currency, are not on the bonus's scale.
 		applyCacheAffinity(scores, affinity)
 		bestScore, secondBest = topTwoScores(scores)
 	}
@@ -110,6 +129,28 @@ func (s *MultiFactorSelector) chooseWeighted(
 			secondBest = bestScore
 			bestScore = score
 			bestIndex = index
+		} else if score > secondBest {
+			secondBest = score
+		}
+	}
+	return bestIndex, candidateScores, bestScore, secondBest
+}
+
+// chooseUtility scores each candidate by value_per_success *
+// success_probability - estimated_cost, CONCUR's unconstrained rule over raw
+// values. Unlike the weighted objective, which normalizes each factor over the
+// pool, a candidate's utility does not depend on the other candidates. The
+// estimates give every candidate both values.
+func (s *MultiFactorSelector) chooseUtility(signals []signalSet) (int, []float64, float64, float64) {
+	value := s.config.Objective.ValuePerSuccess
+	candidateScores := make([]float64, len(signals))
+	bestIndex := 0
+	bestScore, secondBest := math.Inf(-1), math.Inf(-1)
+	for index, signal := range signals {
+		score := value*signal.quality - signal.cost
+		candidateScores[index] = score
+		if score > bestScore {
+			bestScore, secondBest, bestIndex = score, bestScore, index
 		} else if score > secondBest {
 			secondBest = score
 		}
@@ -206,6 +247,20 @@ func withinRelativeTolerance(value, best float64, higherIsBetter bool, tolerance
 		return value >= best-margin
 	}
 	return value <= best+margin
+}
+
+// objectiveDescription names the objective that compared the candidates.
+func (s *MultiFactorSelector) objectiveDescription(estimated bool) string {
+	objective := s.config.Objective
+	switch s.objectiveStrategy(estimated) {
+	case config.MultiFactorObjectiveUtility:
+		return config.MultiFactorObjectiveUtility + "[value_per_success=" + strconv.FormatFloat(objective.ValuePerSuccess, 'g', -1, 64) + "]"
+	case config.MultiFactorObjectiveWeighted:
+		if objective.Strategy == config.MultiFactorObjectiveUtility {
+			return config.MultiFactorObjectiveWeighted + "(utility without estimates)"
+		}
+	}
+	return multiFactorObjectiveDescription(objective)
 }
 
 func multiFactorObjectiveDescription(objective MultiFactorObjective) string {

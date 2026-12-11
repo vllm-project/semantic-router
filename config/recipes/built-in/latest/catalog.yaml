@@ -5,10 +5,10 @@ release: unreleased
 compatibility:
   cli:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   router:
     min: 0.3.0
-    max_exclusive: 0.6.0
+    max_exclusive: 0.7.0
   config_schema: v0.5
   required_features:
   - entrypoints
@@ -1482,7 +1482,8 @@ providers:
     monochrome: true
     featured: true
   conformance:
-    status: unverified
+    status: live_verified
+    verified_at: '2026-12-02'
 - id: longcat
   display_name: LongCat
   description: LongCat models from Meituan through the LongCat API Platform.
