@@ -7,6 +7,7 @@ import {
   money,
   number,
   percent,
+  qualityApplies,
   reportDistribution,
   seconds,
   tokenTotal,
@@ -55,13 +56,16 @@ export function MetricsTable({
               <td>
                 {preview
                   ? 'Preview only'
-                  : hasScoredOutcomes(target)
-                    ? percent(summary ? target.macro_accuracy : target.accuracy)
-                    : running
-                      ? 'Pending'
-                      : 'Incomplete'}
+                  : !qualityApplies(target)
+                    ? 'Not applicable'
+                    : hasScoredOutcomes(target)
+                      ? percent(summary ? target.macro_accuracy : target.accuracy)
+                      : running
+                        ? 'Pending'
+                        : 'Incomplete'}
                 {!preview &&
                   !summary &&
+                  qualityApplies(target) &&
                   hasScoredOutcomes(target) &&
                   Array.isArray(target.accuracy_ci95) && (
                     <small>
@@ -106,7 +110,7 @@ function BenchmarkMatrix({
       Math.max(
         ...targetIDs.map((target) => {
           const row = cell(target, benchmark)
-          return row && hasScoredOutcomes(row) && typeof row.accuracy === 'number'
+          return row && qualityApplies(row) && hasScoredOutcomes(row) && typeof row.accuracy === 'number'
             ? row.accuracy
             : -1
         }),
@@ -145,11 +149,13 @@ function BenchmarkMatrix({
                   >
                     {!row
                       ? '—'
-                      : scored
-                        ? percent(row.accuracy)
-                        : running
-                          ? 'Pending'
-                          : 'Incomplete'}
+                      : !qualityApplies(row)
+                        ? 'Not applicable'
+                        : scored
+                          ? percent(row.accuracy)
+                          : running
+                            ? 'Pending'
+                            : 'Incomplete'}
                   </td>
                 )
               })}
@@ -271,8 +277,10 @@ export default function RunResults({
         </p>
       )}
       <p className={benchText.muted}>
-        Scores wait for every planned outcome; failures count as incorrect. Unknown usage and cost
-        remain “—”; incomplete evidence cannot establish a cost saving.
+        {metrics.some((target) => !qualityApplies(target))
+          ? 'Accuracy is not applicable to observation-only or mixed cohorts.'
+          : 'Scores wait for every planned outcome; failures count as incorrect.'}{' '}
+        Unknown usage and cost remain “—”; incomplete evidence cannot establish a cost saving.
       </p>
       {report && benchmarkIDs.length > 0 && run.manifest.mode !== 'preview' && (
         <>

@@ -22,6 +22,13 @@ Every report shows:
 Missing metrics stay null. Failed and partial runs stay visible, and don't
 qualify as completed evaluations.
 
+An explicitly incomplete `model_usage` receipt with no call entries in
+`x-vsr-trace` means that accounting is unknown, not that no inference occurred.
+Usage, cost and inference count remain null, even if the trace also declares
+`inference_calls=1`. Capability-only runs can still grade a complete answer;
+priced calls and explicit inference bounds fail when the required evidence is
+unknown.
+
 ### Reconcile usage after a live run
 
 For a terminal live run, `vllm-sr benchmark reconcile-usage RUN_ID` verifies
@@ -73,10 +80,12 @@ task's subject requests in stored order, without judge or simulator calls:
 Each continuity block reports the target's `session_mode`:
 
 - **`stateless`** is the default.
-- **`session_aware`** sends an opaque `x-session-id` on every subject call in a
+- **`session_aware`** sends an opaque `x-vsr-session-id` and the same value as
+  `x-conversation-id` on every subject call in a
   live run. The value stays the same across calls in one case, and differs
   across runs, cases and targets. Judge and simulator calls never carry the
-  header, and subject call receipts keep the value as `session_id`.
+  headers, and subject call receipts keep both identities as `session_id` and
+  `conversation_id`.
 - **The Router's session policy** must be enabled in its own configuration.
   Preview and replay reports stay `stateless`.
 
@@ -84,6 +93,12 @@ To compare both modes on the same tasks, include a target of each mode against
 the same Router.
 
 ### Phases
+
+A selected-model response header takes precedence over the model named in the
+stream. Successful receipts record `provider_model_observed` separately from
+the requested model used for request and pricing identity. If neither the header
+nor the stream names a model, the selection stays unknown. Reports keep the
+legacy fallback only for older receipts without this observation field.
 
 Subject call receipts include `phase` and `phase_source`. For MoM targets,
 sr-bench requests the Router's `x-vsr-trace` to read its session policy phase:
@@ -171,6 +186,178 @@ Before reserving a Standard holdout, exclude previously generated, inspected
 or tuned-on cases by stable ID and input fingerprint. A different seed or a
 `holdout` split label doesn't establish independence. Retests are still
 useful, but report their exposure separately from unseen validation.
+
+## Cache-observation diagnostics
+
+`cache-token-probe-v1` declares `cache-observation-v1`. A completed result means the
+repeat sequence finished through the bounded transport. It has null answer,
+correctness and score fields; it is counted as `observed`, not `scored`.
+Threshold failure is separate from execution failure.
+
+The `cache_observation` block contains the frozen `native_probes`, configured
+target identity and every planned repeat. Each repeat links its call ID, session,
+HTTP `response_status`, transport status, output completion, observed model and
+config acknowledgement. Undispatched repeats have no invented response or token
+values. Requested models and session IDs sent are distinct from Router response
+evidence.
+
+Call receipts retain a `provider-cache-observation-v1` observation with the
+selected source, present fields, qualification and usage-event index. Full call
+detail and bounded SSE files retain the raw evidence. The diagnostic recognizes
+the two nested cached-token paths and the verified DeepSeek hit alias.
+[DeepSeek's schema](https://api-docs.deepseek.com/api/create-chat-completion/)
+defines that alias as the nested cached count and requires hit plus miss tokens
+to equal prompt tokens. Duplicate fields must agree, and each count is used once.
+The root `usage.cached_tokens` field remains unqualified legacy evidence.
+
+Malformed, conflicting, incomplete and unqualified observations carry distinct
+reasons. Earlier malformed/conflicting/unqualified events remain in `event_issues`
+even if a later event supplies valid values. Repeated SSE usage snapshots are not
+added together. A later event without cache fields does not erase the last
+cache-bearing snapshot.
+
+The full-cohort `cached_prompt_ratio` is available only when every planned repeat
+completed and has qualified, complete usage. Its denominator includes fresh input,
+cached input and cache-write tokens. Missing observations make that ratio null;
+the report does not substitute the successful or reported-field subset. Generic
+`cache_read_ratio` and billing retain their existing contracts and are separate
+from this probe's response-facing observations. Final-response cache fields do
+not establish cache reporting for hidden MoM child calls.
+
+The frozen native thresholds produce pass/fail/incomplete predicates under
+`validation`. Rates use the native four-decimal rounding and the cache ratio uses
+six decimals. Zero-valued numeric thresholds are disabled, with
+`enabled: false`; that does not turn an unknown measurement into zero. The default
+minimum reporting state is `missing`, so the default gate only requires request
+success. A success-only predicate can pass without any qualified cache evidence.
+Cache-dependent predicates remain incomplete when they need malformed,
+conflicting, unqualified or incomplete usage.
+
+`success_rate` counts HTTP successes over all planned repeats. While outcomes are
+missing it is an observed lower bound. Strict sequence completion also requires
+complete output. The normal run command can therefore finish successfully even
+when a configured observation threshold fails. Gate the report explicitly:
+
+```bash
+vllm-sr benchmark report RUN_ID > report.json
+jq -e '.status == "completed" and
+  ([.benchmarks[] | select(.result_kind == "cache-observation-v1")] |
+   length > 0 and all(.[]; .cache_observation.validation.status == "pass"))' report.json
+```
+
+Cache and mixed cohorts have no combined quality, Wilson interval or published
+sr-bench score. Dashboard labels their accuracy as **Not applicable**, independently
+of execution status; observed cases do not become scored cases. Binary-only
+comparison, replay, regrade and training export reject
+them. Latency, URL differences and a stable session ID do not prove cache reuse,
+model equivalence or savings. Local HTTP fixtures establish observation behavior;
+real runtime/model qualification, downstream compatibility and owner review still
+gate removal of the retained probe.
+
+### Native cache report compatibility
+
+The top-level `cache_probe_compatibility` projection uses
+`cache-probe-compatibility-v1`. Its `router` and optional `baseline` summaries
+provide the field names consumed by the retained branch-image and GA tools,
+including repeat count, prompt identity, endpoint/model settings, status counts
+and cache thresholds. The native `stable_prefix_sha256` is the original 16-character
+digest; `stable_prefix_full_sha256` preserves the full digest alongside it.
+Each arm's `turns` uses the native row field names and retains the call ID,
+transport status and existing provider observation.
+
+For complete, qualified observations, the two nested cached-token paths and the
+DeepSeek hit field reproduce the native token totals, reporting states,
+source counts and threshold decisions. Repeated aliases and SSE snapshots still
+count once. Raw input/output counts are projected independently, so a missing
+completion count does not erase a reported prompt count. A missing count remains
+null, and contradictory count aliases cannot supply a total. A cache-bearing
+snapshot and final usage with different prompt totals cannot supply a ratio.
+
+Every planned repeat stays present, including an unstarted baseline. Unknown
+HTTP status, usage, latency and model names remain null rather than adopting the
+native runner's zero or empty-string defaults. `response_model` requires an actual
+provider model field; a requested model or selected-model header does not fill it.
+The configured `model`, observed `response_model`, and `selected_model` remain
+separate. Latency and requests-per-second describe this streaming execution,
+not the buffered native run or a cache-performance comparison.
+
+The projection carries `validation_failures` for incomplete execution, unknown
+or unqualified cache usage, missing model/config/session evidence and failed
+frozen thresholds. Both legacy readers consume those failures before their
+numeric fallbacks, so null values cannot become a passing zero-cache result.
+The projection status is `complete`, `incomplete` or `unsupported`; `complete`
+does not certify full release readiness. The readers still apply their own
+thresholds and require the remaining release artifacts.
+
+The optional ref/image fields are explicitly caller-declared through
+`evidence_identity_source: declared`. The per-call config hash and session
+evidence remain distinct; these declarations do not prove which image served a
+request. Root `usage.cached_tokens` remains unqualified compatibility evidence.
+Null nested cache fields, unsupported response formats and transport/accounting/
+budget failures retain their existing strict handling. This projection does not
+retire either the original probe or its release-report consumers.
+
+## Scripted agent-task diagnostics
+
+`agent-task-chat-v1` declares `token-coverage-v1`. A task's credit is the native
+case-insensitive substring match fraction, rounded to four decimals. For example,
+three matched terms out of seven earn `0.4286`. These terms are required answer
+strings, not tokenizer usage. Each completed result retains expected, matched and
+missing terms plus an independent `full_credit` flag. Binary `correct` stays null.
+
+The `token_coverage` report block names planned, graded, failed, cancelled and
+pending task instances. `mean_credit` is the native four-decimal mean and appears
+only when the entire planned cohort is graded. A failed or unattempted grade is
+missing, not zero. `full_completion_rate` counts full-credit task completions over
+all planned instances; for an incomplete run it is an observed lower bound, not
+a success-only quality estimate.
+
+Scripted phases stay in `scripted_phase_counts` and each turn's `scripted_phase`.
+`observed_router_phase_counts` includes only Router response evidence;
+`derived_request_phase_counts` identifies the request-based fallback. Each turn
+links its call receipt, session ID, observed model, finish reason and error.
+Unattempted turns remain visible. `scripted_tool_loop_switches` counts observed
+model changes at scripted tool-loop turns, without claiming that tools ran.
+The separate `continuity` block retains request-level model and decision changes.
+
+These cohorts have no binary accuracy, Wilson interval, macro accuracy or
+published sr-bench score. Mixed runs expose each benchmark separately and have no
+combined quality score. Binary-only compare, replay, regrade and training export
+reject this result kind until those protocols are defined for it. Read the report
+JSON for these metrics; this slice does not add Dashboard charts.
+
+Healthy, fully graded cohorts preserve the native metrics. Streaming,
+visible-final-only grading, strict output limits and stopping after unexpected
+transport failures can change incomplete legacy results. Controlled HTTP fixtures
+establish transport and reporting behavior, not model quality or permission to
+retire the retained runner.
+
+## Weighted rubric diagnostics
+
+DRACO uses the versioned `weighted-rubric-v1` result kind. Its
+`weighted_rubric` report block retains planned, graded, failed, cancelled and
+pending counts, with separate domain summaries. Per-case results retain signed
+totals, positive ceilings, positive rewards, negative penalties and criterion
+verdicts. A valid normalized grade remains clamped to [0, 1]; a negative total
+can therefore produce a valid zero.
+
+A missing or failed grade is not zero. Invalid rubric denominators, malformed
+judge output and incomplete generations fail explicitly, and the weighted mean
+remains null unless every case in that cohort is graded. The legacy comparison's
+intersection of successful cases is a different denominator and is not used here.
+
+Weighted cohorts have no binary correctness, accuracy, Wilson interval or
+published sr-bench score. Mixed runs retain each binary benchmark's existing
+metrics and each weighted benchmark's separate report; they have no combined
+macro accuracy. Call counts, costs and completion counts still cover all tasks.
+Read the report JSON for weighted metrics; this slice does not add Dashboard
+charts for them.
+
+Binary-only compare, replay, regrade and training export reject weighted or mixed
+runs. The first DRACO slice covers final-answer execution and reporting, not
+paired policy efficacy. Controlled fixture results do not establish population
+quality or authorize legacy retirement; those require real-corpus, pinned-judge
+qualification and the area's owner review.
 
 ## Use the Dashboard
 
