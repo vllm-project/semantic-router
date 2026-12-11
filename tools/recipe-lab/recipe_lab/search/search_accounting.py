@@ -285,7 +285,11 @@ def before_trial(ledger, study, card_hash, candidate_hash, *, stage=None, bindin
             remaining -= past["spent_episodes"]
         check(remaining >= 0, "previous trials exceeded the enrolled episode budget")
         if adaptive:
-            check(remaining > 0, "staged search episode budget exhausted")
+            required = stages.minimum_trial_episodes(stage["repeats"])
+            check(
+                min(remaining, stage["episode_cap"]) >= required,
+                f"staged trial needs at least {required} episodes for its paired repeats",
+            )
             decision = stages.decide(ledger, folder, enrollment, events)
             check(
                 decision.get("receipt") == binding[3],

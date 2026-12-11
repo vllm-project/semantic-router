@@ -123,7 +123,7 @@ def observed_prefixes(trial, arm):
     return packet
 
 
-def enroll(trial):
+def enroll(trial, episodes=12, slots=("stage-one", "stage-two")):
     root = trial.root
     splits = {}
     for split, ids in (("dev", ["a" * 64, "f" * 64]), ("holdout", ["9" * 64])):
@@ -152,7 +152,7 @@ def enroll(trial):
             "stage_transitions": True,
             "tree": None,
             "action_spaces": [],
-            "budget": {"episodes": 12, "proposal_model_tokens": 0},
+            "budget": {"episodes": episodes, "proposal_model_tokens": 0},
             "split_plans": splits,
         },
     )
@@ -163,14 +163,14 @@ def enroll(trial):
             "schema": "recipe-lab-search-allocation-v1",
             "study": STUDY,
             "protocol_sha256": evaluation.pin(protocol)["sha256"],
-            "methods": {METHOD: ["stage-one", "stage-two"]},
+            "methods": {METHOD: slots},
         },
     )
     common = [
         "--protocol",
         protocol,
         "--candidate-trials-per-method",
-        2,
+        len(slots),
         "--target-prefixes",
         trial.base,
     ]
@@ -178,12 +178,13 @@ def enroll(trial):
     return protocol, common, enrollment
 
 
-def paired_stage(root, trial, current, evidence, name):
+def build_card(root, trial, current, evidence, name):
     cli = trial.run.cli
     stage = ["search-stage", "--study", STUDY]
     decision = cli(*stage, "--decide")
     receipt = decision["receipt"]
-    selected = receipt["selected"]
+    selected = receipt["selected"] or receipt["measurement"]["target"]
+    candidate_sha = selected.get("config_sha256") or selected["candidate_sha256"]
     assert selected["proposal"]["space"]["action"] == "remove_rule_branch"
     saved = root / f"{name}-decision.json"
     put(saved, decision)
@@ -193,7 +194,7 @@ def paired_stage(root, trial, current, evidence, name):
     )
     assert (
         proposed["config_sha256"]
-        == selected["config_sha256"]
+        == candidate_sha
         == evaluation.pin(candidate)["sha256"]
     )
     shutil.copyfile(candidate, trial.candidate)
@@ -243,11 +244,16 @@ def paired_stage(root, trial, current, evidence, name):
             "search_stage_sha256": current["stage_sha256"],
             "mode": receipt["mode"],
             "allocator_receipt": receipt,
+            **(
+                {"measurement": {"cases": selected["cases"]}}
+                if receipt["mode"] == "MEASURE"
+                else {}
+            ),
             "tree_node": {
                 "family": selected["family"],
                 "class_id": selected["class_id"],
                 "tree_sha256": receipt["tree_sha256"],
-                "config_sha256": selected["config_sha256"],
+                "config_sha256": candidate_sha,
             },
             "prediction_detail": {
                 "expected_change": "fewer strong calls",
@@ -261,16 +267,32 @@ def paired_stage(root, trial, current, evidence, name):
             "candidate": candidate.name,
         },
     )
+    return card, candidate, next_packet
+
+
+def run_card(trial, card, grade=lambda slot: True):
+    cli = trial.run.cli
+    stage = ["search-stage", "--study", STUDY]
     schedule = ["schedule", "--card", card]
     step = cli(*schedule)
     assert cli(*stage, "--decide")["status"] == "resume_open_trial"
     while step["status"] == "run":
         slot = step["next"]
-        attempt = trial.fresh_run(slot, seconds=12 if slot["role"] == "baseline" else 8)
+        attempt = trial.fresh_run(
+            slot, strict=grade(slot), seconds=12 if slot["role"] == "baseline" else 8
+        )
         put(trial.attempt, attempt)
         step = cli(*schedule, "--attempt", trial.attempt)
-    assert step["status"] == "advance" and step["spent_episodes"] == 4
     assert set(step["baseline_feedback"]) == {"parent"}
+    return step
+
+
+def paired_stage(root, trial, current, evidence, name):
+    cli = trial.run.cli
+    stage = ["search-stage", "--study", STUDY]
+    card, candidate, next_packet = build_card(root, trial, current, evidence, name)
+    step = run_card(trial, card)
+    assert step["status"] == "advance" and step["spent_episodes"] == 4
     measured = trial.run.record("draft")
     promote = [
         *stage,
@@ -338,6 +360,31 @@ def test_register_promote_resume_and_freeze(trial):
     )
     assert rolled["parent"] == first["parent"] and rolled["best"] == third["best"]
     assert rolled["remaining_episodes"] == third["remaining_episodes"] == 0
+    frozen = freeze(
+        root,
+        cli,
+        enrollment,
+        protocol,
+        common,
+        third["best"]["config_sha256"],
+        [first_card, second_card],
+    )
+    assert frozen["methods"][METHOD]["dev_episodes"] == 12
+    assert frozen["methods"][METHOD]["stage_history"]["stage_count"] == 4
+    manifest = evaluation.ImproverEvalTest.write_holdout_matrix(root, frozen)
+    report = cli("improver-eval", "--study", STUDY, "--manifest", manifest)
+    acceptance = report["acceptance"][METHOD]
+    assert (
+        acceptance["status"] == acceptance["by_baseline"]["parent"]["status"] == "met"
+    )
+    assert (
+        report["conclusion"] == "met"
+        and report["conclusion_scope"] == "declared_baselines"
+    )
+    assert report["tried_candidates_per_method"][METHOD] == 2
+
+
+def freeze(root, cli, enrollment, protocol, common, policy, cards):
     usage = root / "tree-usage.json"
     put(
         usage,
@@ -357,27 +404,96 @@ def test_register_promote_resume_and_freeze(trial):
             "holdout_repeats": 1,
             "methods": {
                 METHOD: {
-                    "policy_sha256": third["best"]["config_sha256"],
-                    "trial_cards": [
-                        evaluation.pin(first_card),
-                        evaluation.pin(second_card),
-                    ],
+                    "policy_sha256": policy,
+                    "trial_cards": [evaluation.pin(card) for card in cards],
                     "usage": evaluation.pin(usage),
                 }
             },
         },
     )
-    frozen = cli("search-freeze", *common, "--selections", choices)
-    assert frozen["methods"][METHOD]["dev_episodes"] == 12
-    assert frozen["methods"][METHOD]["stage_history"]["stage_count"] == 4
+    return cli("search-freeze", *common, "--selections", choices)
+
+
+@pytest.mark.parametrize("initialized", [False, True])
+def test_frozen_parent_without_a_trial(trial, initialized):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    config = root / "fixed/config.yaml"
+    recipe = get(config)
+    # No supported disjunct removal remains when OR already has two leaves.
+    recipe["recipes"][0]["decisions"][0]["rules"]["conditions"] = recipe["recipes"][0][
+        "decisions"
+    ][0]["rules"]["conditions"][:2]
+    put(config, recipe)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    protocol, common, enrollment = enroll(trial, episodes=4 if initialized else 3)
+    stage = ["search-stage", "--study", STUDY]
+    if initialized:
+        cli(
+            *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+        )
+        assert cli(*stage, "--decide")["status"] == "no_eligible_candidate"
+    else:
+        idle = cli(*stage, "--decide")
+        assert (
+            idle["status"] == "budget_exhausted" and idle["minimum_trial_episodes"] == 4
+        )
+    parent = evaluation.pin(config)["sha256"]
+    frozen = freeze(root, cli, enrollment, protocol, common, parent, [])
+    result = frozen["methods"][METHOD]
+    assert result["policy_sha256"] == parent and result["dev_episodes"] == 0
+    assert result["stage_history"]["stage_count"] == int(initialized)
     manifest = evaluation.ImproverEvalTest.write_holdout_matrix(root, frozen)
-    report = cli("improver-eval", "--study", STUDY, "--manifest", manifest)
-    acceptance = report["acceptance"][METHOD]
-    assert (
-        acceptance["status"] == acceptance["by_baseline"]["parent"]["status"] == "met"
+    scored = cli("improver-eval", "--study", STUDY, "--manifest", manifest)
+    assert "parent" in scored["acceptance"][METHOD]["by_baseline"]
+
+
+@pytest.mark.parametrize("scored", [False, True])
+def test_requested_measurement_runs_against_the_exact_candidate_and_cases(
+    trial, scored, capsys
+):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    slots = ["first", "second", "repeat", "next"]
+    enroll(trial, episodes=24, slots=slots)
+    stage = ["search-stage", "--study", STUDY]
+    current = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
     )
-    assert (
-        report["conclusion"] == "met"
-        and report["conclusion_scope"] == "declared_baselines"
+    count = 2 if scored else 1
+
+    def initial_grade(slot):
+        return slot["role"] == "baseline" if scored else slot["task"] != "guard"
+
+    for name in slots[:count]:
+        card, candidate, _ = build_card(root, trial, current, evidence, name)
+        if name == "first":
+            too_small = root / "undersized-card.json"
+            put(too_small, {**get(card), "repeats": 2})
+            with pytest.raises(SystemExit):
+                cli("schedule", "--card", too_small)
+            assert "at least 8 episodes" in capsys.readouterr().err
+        result = run_card(trial, card, initial_grade)
+        assert result["status"] == ("drop" if scored else "defer")
+    decision = cli(*stage, "--decide")["receipt"]
+    assert decision["mode"] == "MEASURE" and decision["selected"] is None
+    target = decision["measurement"]["target"]
+    assert target["candidate_sha256"] == evaluation.pin(candidate)["sha256"]
+    assert set(target["cases"]) == {"guard", "task"}
+    repeat, same, _ = build_card(root, trial, current, evidence, slots[count])
+    assert same.read_bytes() == candidate.read_bytes()
+    changed_cohort = root / "changed-cohort.json"
+    put(changed_cohort, {**get(repeat), "guard_task": "task", "target_task": "guard"})
+    with pytest.raises(SystemExit):
+        cli("schedule", "--card", changed_cohort)
+    assert "trial stage differs" in capsys.readouterr().err
+    result = (
+        run_card(trial, repeat, initial_grade) if scored else run_card(trial, repeat)
     )
-    assert report["tried_candidates_per_method"][METHOD] == 2
+    assert result["status"] == ("drop" if scored else "advance")
+    following = cli(*stage, "--decide")["receipt"]
+    expected_modes = {"STOP"} if scored else {"EXPLORE", "EXPLOIT"}
+    assert following["mode"] in expected_modes

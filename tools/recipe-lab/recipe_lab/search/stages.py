@@ -64,11 +64,10 @@ def _read_pin(ref):
 
 def decide(ledger, folder, enrollment, events):
     summary = status(folder, enrollment, events)
-    check(events, "initialize the first search stage")
-    stage = events[-1]
     if (
         summary["open_slots"]
-        or min(summary["remaining_episodes"], summary["remaining_trials"]) <= 0
+        or summary["remaining_trials"] <= 0
+        or summary["remaining_episodes"] < summary["minimum_trial_episodes"]
     ):
         return {
             **summary,
@@ -76,6 +75,8 @@ def decide(ledger, folder, enrollment, events):
             if summary["open_slots"]
             else "budget_exhausted",
         }
+    check(events, "initialize the first search stage")
+    stage = events[-1]
     inputs = stage["inputs"]
     cards = [_read_pin(ref) for ref in inputs["release_cards"]]
     closed, _ = trial_receipts(folder, enrollment)
@@ -111,11 +112,17 @@ def decide(ledger, folder, enrollment, events):
                 node["stage_exclusion"] = "outside_active_stage_or_previously_accepted"
     state = search_state.build(tree, headroom=None)
     mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
+    receipt = allocator.select(tree, state, mode)
     return {
         "schema": "recipe-lab-decide-v1",
         "search_stage_sha256": stage["stage_sha256"],
         "mode": mode,
-        "receipt": allocator.select(tree, state, mode),
+        "receipt": receipt,
+        **(
+            {"status": "no_eligible_candidate"}
+            if mode["mode"] in ("EXPLORE", "EXPLOIT") and not receipt["selected"]
+            else {}
+        ),
     }
 
 
@@ -182,7 +189,12 @@ def status(folder, enrollment, events):
         if state.is_file():
             spent += len(parse(state.read_bytes())["attempts"])
     stage = events[-1] if events else {}
-    best = stage.get("best")
+    plan = enrollment["stage_transitions"]
+    initial = {
+        "measurement": plan["initial_parent"],
+        "config_sha256": plan["initial_config_sha256"],
+    }
+    best = stage.get("best") or {**initial, "rank": None}
     for slot, record in closed.items():
         rank = record.get("rank")
         if rank is not None and (
@@ -193,6 +205,8 @@ def status(folder, enrollment, events):
                 "study": slot,
                 "rank": rank,
             }
+    cohort = folder / "stage.json"
+    repeats = parse(cohort.read_bytes())["repeats"] if cohort.is_file() else 1
     return {
         "study": enrollment["study"],
         "stage_sha256": stage.get("stage_sha256"),
@@ -204,6 +218,7 @@ def status(folder, enrollment, events):
         "remaining_trials": len(enrollment["methods"]["tree_guided"])
         - len(closed)
         - len(open_slots),
+        "minimum_trial_episodes": minimum_trial_episodes(repeats),
         "trial_episodes": spent,
         "prefix_episodes": prefix_cost(events),
         "remaining_episodes": enrollment["budget"]["episodes"]
@@ -538,16 +553,21 @@ def trial_cohort(stage):
     }
 
 
+def minimum_trial_episodes(repeats):
+    """Each repeat measures both policies on the guard and target."""
+    return 4 * repeats
+
+
 def freeze_method(folder, enrollment, policy):
     events = history(folder, enrollment)
     best = status(folder, enrollment, events)["best"]
     check(
-        events and best["config_sha256"] == policy,
+        best["config_sha256"] == policy,
         "freeze the best verified staged policy",
     )
     attempts = [a for e in events for a in e.get("new_prefix_attempts", [])]
     return {
-        "stage_sha256": events[-1]["stage_sha256"],
+        "stage_sha256": events[-1]["stage_sha256"] if events else None,
         "stage_count": len(events),
         "best": best,
         "prefix_episodes": len(attempts),

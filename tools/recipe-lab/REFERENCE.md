@@ -1166,6 +1166,18 @@ slots and remaining budget. To resume from an ancestor, add
 best and all consumed slots and episodes. Freeze the best policy for the
 independent holdout with the same `search-freeze` entry point.
 
+A new staged trial needs four episodes per repeat (both policies on the
+guard and target). If the balance falls below that minimum, `--decide`
+returns `budget_exhausted` with the unused balance. With no eligible edit
+or completed improvement, freeze the initial policy for holdout. A study
+with no started trials can do this before opening a stage.
+
+For a `MEASURE` receipt, use `measurement.target` for the candidate and
+the paired cases. `propose --decision-receipt` reproduces the target's
+bytes when its native edit is available. A graded repeat satisfies the
+corresponding deferred request. A confirmed repeat following two scored
+losses stops that stage.
+
 ### Score one deployed candidate
 
 `score-candidate` scores an authored v0.5 source YAML that is already

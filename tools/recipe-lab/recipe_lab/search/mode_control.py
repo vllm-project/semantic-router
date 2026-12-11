@@ -40,10 +40,9 @@ def previous_from_tree(tree):
         search_tree.local_studies(tree),
         key=lambda item: (item["order"], item.get("completed_at_ns", 0)),
     )
-    joint_proposals = {
-        coord["class_id"]: coord["proposal"]
+    proposals = {
+        (coord["class_id"], coord.get("config_sha256")): coord["proposal"]
         for family in tree["root"].get("families", [])
-        if family.get("family") == "joint"
         for node in family["classes"]
         for coord in (node.get("coordinates") or [node])
         if coord.get("proposal")
@@ -53,7 +52,9 @@ def previous_from_tree(tree):
         if study.get("parent") != parent:
             continue
         mode = study.get("execution_mode")
-        joint = study.get("joint_proposal") or joint_proposals.get(study.get("class_id"))
+        proposal = study.get("proposal") or study.get("joint_proposal") or proposals.get(
+            (study.get("class_id"), study.get("candidate_sha256"))
+        )
         history.append(
             {
                 "study": study["study"],
@@ -68,7 +69,7 @@ def previous_from_tree(tree):
                 "family": study.get("family"),
                 "class_id": study.get("class_id"),
                 "candidate_sha256": study.get("candidate_sha256"),
-                **({"proposal": joint} if joint else {}),
+                **({"proposal": proposal} if proposal else {}),
                 "cases": study.get("measurement_cases")
                 or [
                     task
@@ -129,6 +130,18 @@ def _repeat(history):
     return ("MEASURE", pending) if pending else (None, None)
 
 
+def _deferred_target(history, deferred):
+    """Find the newest deferral still lacking a graded repeat on the same cases."""
+    resolved = set()
+    for event in reversed(history):
+        key = (event.get("candidate_sha256"), frozenset(event.get("cases") or ()))
+        if event["mode"] == "MEASURE" and event["reward"] is not None:
+            resolved.add(key)
+        if event["study"] in deferred and key not in resolved:
+            return _target(event)
+    return None
+
+
 def diagnose(state, previous=()):
     """Keep every triggered rule and select one action in priority order."""
     parent = state.get("parent")
@@ -150,7 +163,11 @@ def diagnose(state, previous=()):
         overrides.append("two consecutive non-positive exploration/exploitation rounds")
         rules.append((brake, overrides[-1]))
     if f4 is not None and f4 > 0.3:  # noqa: PLR2004
-        rules.append(("MEASURE", f"F4={f4} (deferred studies)"))
+        deferred = (state["features"].get("F4") or {}).get("basis") or []
+        unresolved = _deferred_target(history, deferred)
+        if unresolved or not set(deferred).issubset({row["study"] for row in history}) or not deferred:
+            rules.append(("MEASURE", f"F4={f4} (deferred studies)"))
+            target = target or unresolved
     if f3 is not None and (
         f3["mean_reward"] <= 0 or f3["studies_since_positive"] >= 2  # noqa: PLR2004
     ):
@@ -168,12 +185,6 @@ def diagnose(state, previous=()):
     mode, reason = rules[0]
     measurement = None
     if mode == "MEASURE":
-        if target is None:
-            deferred = (state["features"].get("F4") or {}).get("basis") or []
-            event = next(
-                (row for row in reversed(history) if row["study"] in deferred), None
-            )
-            target = _target(event) if event else None
         measurement = {
             "target": target,
             "missing_evidence": (

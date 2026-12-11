@@ -418,15 +418,25 @@ def propose(ledger, args):
         check(all(value is None for value in values.values()), "--decision-receipt supplies the action and value")
         decision = json.loads(receipt_path.read_bytes())
         receipt = decision.get("receipt") or {}
-        selected = receipt.get("selected") or {}
-        proposal = selected.get("proposal") or {}
         check(decision.get("schema") == "recipe-lab-decide-v1"
-              and receipt.get("parent") == row["record_id"]
-              and receipt.get("effective_mode") in ("EXPLORE", "EXPLOIT")
-              and set(proposal) == {"space", "value"}, "decision did not select an executable edit for this parent")
+              and receipt.get("parent") == row["record_id"],
+              "decision did not select an executable edit for this parent")
+        if receipt.get("effective_mode") == "MEASURE":
+            selected = (receipt.get("measurement") or {}).get("target") or {}
+            check(receipt.get("mode") == "MEASURE" and selected.get("parent") == row["record_id"]
+                  and selected.get("cases"), "repeat requires the requested parent and paired cases")
+            candidate_sha = selected.get("candidate_sha256")
+        else:
+            check(receipt.get("effective_mode") in ("EXPLORE", "EXPLOIT"),
+                  "decision did not select an executable edit for this parent")
+            selected = receipt.get("selected") or {}
+            candidate_sha = selected.get("config_sha256")
+        proposal = selected.get("proposal") or {}
+        check(set(proposal) == {"space", "value"},
+              "decision lacks an executable proposal; a historical repeat requires the verified candidate bytes")
         raw = json.dumps(proposal["space"]).encode()
         doc, action = native_action.apply(doc, raw, proposal["value"], public_model=row["public_model"], config_sha256=row["config_sha256"])
-        check(digest(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True).encode()) == selected.get("config_sha256"),
+        check(digest(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True).encode()) == candidate_sha,
               "decision candidate fingerprint mismatch")
         edit = {"edit": action, "class_id": selected["class_id"], "space_sha256": digest(raw),
                 "base_config_sha256": row["config_sha256"]}

@@ -1267,6 +1267,15 @@ def build(
         family, class_id = _study_location(path, card, action, doc, inventory)
         study["family"] = family
         study["class_id"] = class_id
+        receipt = card.get("allocator_receipt") or {}
+        issued = receipt.get("selected") or (receipt.get("measurement") or {}).get("target") or {}
+        issued_sha = issued.get("config_sha256") or issued.get("candidate_sha256")
+        if (
+            issued.get("class_id") == class_id
+            and issued_sha == summary["candidate_sha256"]
+            and issued.get("proposal")
+        ):
+            study["proposal"] = issued["proposal"]
         if summary["parent"] in ancestry_by_id:
             study["reward"] = _reward(summary, ledger.measure(summary["parent"]))
             ancestry_by_id[summary["parent"]]["studies"].append(study)
