@@ -71,6 +71,19 @@ func recordManagedAnnotations(annotations map[string]string, recordKey string, d
 	return recorded
 }
 
+// recordStandaloneRequested sets or clears the marker that a current image was
+// switched to standalone on purpose. annotations is not modified.
+func recordStandaloneRequested(annotations map[string]string, requested bool) map[string]string {
+	recorded := make(map[string]string, len(annotations)+1)
+	maps.Copy(recorded, annotations)
+	if requested {
+		recorded[standaloneRequestedAnnotation] = "true"
+	} else {
+		delete(recorded, standaloneRequestedAnnotation)
+	}
+	return recorded
+}
+
 // managedObjectAnnotations returns the annotations of an object that carries
 // its own record: current with the Operator's keys brought to desired, and the
 // record of those keys.

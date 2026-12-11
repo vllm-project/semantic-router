@@ -205,7 +205,7 @@ func TestExistingRefModeSwitchAppliesStandaloneTemplate(t *testing.T) {
 			ReadinessProbe: probe,
 		},
 	}
-	labels := map[string]string{"app.kubernetes.io/instance": sr.Name}
+	labels := semanticRouterLabels(sr)
 	existing := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace, UID: types.UID("deploy-uid")},
 		Spec: appsv1.DeploymentSpec{
@@ -264,6 +264,27 @@ func TestExistingRefModeSwitchAppliesStandaloneTemplate(t *testing.T) {
 	if container.ReadinessProbe == nil || container.ReadinessProbe.HTTPGet == nil ||
 		container.ReadinessProbe.HTTPGet.Port.StrVal != DefaultListenerName {
 		t.Fatalf("mode switch did not apply the standalone HTTP readiness probe: %+v", container.ReadinessProbe)
+	}
+	if got.Annotations[standaloneRequestedAnnotation] != "true" {
+		t.Fatalf("mode switch was not recorded on the Deployment: %v", got.Annotations)
+	}
+
+	// The next reconcile sees the standalone template and the same ready legacy
+	// ReplicaSet. The deliberate switch must stick instead of being mistaken for
+	// a failed upgrade and reverted.
+	if err := r.reconcileDeployment(context.Background(), sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("second reconcileDeployment: %v", err)
+	}
+	got = &appsv1.Deployment{}
+	if err := r.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
+		t.Fatal(err)
+	}
+	container = got.Spec.Template.Spec.Containers[0]
+	if len(container.Args) == 0 || container.Args[0] != "-gateway=standalone" {
+		t.Fatalf("second reconcile reverted the mode switch: %v", container.Args)
+	}
+	if container.ReadinessProbe == nil || container.ReadinessProbe.HTTPGet == nil {
+		t.Fatalf("second reconcile reverted the standalone readiness probe: %+v", container.ReadinessProbe)
 	}
 }
 

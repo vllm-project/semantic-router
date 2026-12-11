@@ -166,6 +166,23 @@ func podTemplateUsesGateway(template *corev1.PodTemplateSpec, mode string) bool 
 	return false
 }
 
+// podTemplateUsesOtherGateway reports whether the Router container runs with a
+// -gateway=<other> flag. Only a current image understands -gateway at all, so
+// such a template records a deliberate mode switch rather than an old Operator.
+func podTemplateUsesOtherGateway(template *corev1.PodTemplateSpec, mode string) bool {
+	if template == nil || len(template.Spec.Containers) == 0 {
+		return false
+	}
+	for _, arg := range template.Spec.Containers[0].Args {
+		for _, prefix := range []string{"-gateway=", "--gateway="} {
+			if strings.HasPrefix(arg, prefix) && strings.TrimPrefix(arg, prefix) != mode {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // readyLegacyReplicaSets lists the Deployment's owned ReplicaSets that still
 // have ready Pods running the pre-standalone Router args.
 func (r *SemanticRouterReconciler) readyLegacyReplicaSets(ctx context.Context, deployment *appsv1.Deployment) ([]appsv1.ReplicaSet, error) {
@@ -205,8 +222,14 @@ func (r *SemanticRouterReconciler) readyLegacyReplicaSets(ctx context.Context, d
 // previous ReplicaSet. Its template is the one those Pods are running, so keep
 // it until the image is updated instead of replacing the Pods with a template
 // that cannot start.
-func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter, gatewayMode string) (*corev1.PodTemplateSpec, error) {
+func (r *SemanticRouterReconciler) legacyPodTemplate(ctx context.Context, found *appsv1.Deployment, sr *vllmv1alpha1.SemanticRouter, gatewayMode string, standaloneRequested bool) (*corev1.PodTemplateSpec, error) {
 	if gatewayMode != GatewayModeStandalone || sr.Spec.Image.Repository == "" {
+		return nil, nil
+	}
+	// A current image that switched to standalone on purpose has no failed
+	// upgrade to recover from. Keep the standalone template even while the
+	// previous ReplicaSet's Pods are still ready.
+	if standaloneRequested {
 		return nil, nil
 	}
 	image := semanticRouterImage(sr)
@@ -276,11 +299,21 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 		return err
 	}
 
+	// Removing gateway.existingRef from a current image switches the Deployment
+	// to standalone on purpose. Record it before the template changes, so the
+	// next reconcile does not restore the ready legacy ReplicaSet.
+	standaloneRequested := gatewayMode == GatewayModeStandalone &&
+		found.Annotations[standaloneRequestedAnnotation] == "true"
+	if gatewayMode == GatewayModeStandalone &&
+		podTemplateUsesOtherGateway(&found.Spec.Template, GatewayModeStandalone) {
+		standaloneRequested = true
+	}
+
 	// A pinned image that predates -gateway=standalone cannot run the new Pod
 	// template. Keep the running Pod spec — args, the Envoy sidecar, and the
 	// gRPC/TCP probes — so the Pod stays ready and the Service keeps its
 	// inference endpoint until spec.image is updated.
-	legacyTemplate, err := r.legacyPodTemplate(ctx, found, sr, gatewayMode)
+	legacyTemplate, err := r.legacyPodTemplate(ctx, found, sr, gatewayMode, standaloneRequested)
 	if err != nil {
 		return err
 	}
@@ -310,6 +343,7 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	// ordinary reconciles do not undo the restart.
 	keepOtherPodAnnotations(deployment, found, podAnnotations)
 	annotations := recordManagedAnnotations(found.Annotations, managedPodAnnotationsAnnotation, podAnnotations)
+	annotations = recordStandaloneRequested(annotations, standaloneRequested)
 
 	if !reflect.DeepEqual(found.Spec, deployment.Spec) || !maps.Equal(found.Annotations, annotations) {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -323,7 +357,10 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 			// Likewise for a pod annotation another actor wrote between attempts.
 			keepOtherPodAnnotations(deployment, found, podAnnotations)
 			found.Spec = deployment.Spec
-			found.Annotations = recordManagedAnnotations(found.Annotations, managedPodAnnotationsAnnotation, podAnnotations)
+			found.Annotations = recordStandaloneRequested(
+				recordManagedAnnotations(found.Annotations, managedPodAnnotationsAnnotation, podAnnotations),
+				standaloneRequested,
+			)
 			return r.Update(ctx, found)
 		})
 	}
