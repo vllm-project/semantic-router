@@ -56,6 +56,7 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"memory.ttl_seconds", session.Memory.TTLSeconds, 60, 86400},
 			{"memory.max_bytes", session.Memory.MaxBytes, 1024, 16384},
 			{"memory.opener_excerpt_bytes", session.Memory.OpenerExcerptBytes, 16, 400},
+			{"failover.cooldown_seconds", session.Failover.CooldownSeconds, 0, 86400},
 		} {
 			if bound.value != nil && (*bound.value < bound.min || *bound.value > bound.max) {
 				return fmt.Errorf("%s.%s must be within [%d, %d], got %d", sessionPolicyField, bound.field, bound.min, bound.max, *bound.value)

@@ -86,12 +86,12 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	}
 	record := ensureFallbackRecord(orch, ctx, f.model())
 	evaluation := orch.EvaluateAttempt(callCtx, record, f.failedAttempt(outcome), fallbackCommitState(ctx))
+	r.noteFailedVendor(ctx, record)
 	if !evaluation.CanFallback || totalTimeoutSpent(orch, ctx, record) {
 		return f.endAfter(failed, outcome), nil
 	}
 	for {
-		index, err := orch.SelectNextCandidateIndex(record, len(ctx.VSREligibleModelRefs),
-			func(i int) string { return candidateModelIdentity(ctx.VSREligibleModelRefs[i]) },
+		index, err := r.nextFallbackCandidate(orch, ctx, record,
 			func(model string) (string, error) { return r.fallbackBackendName(ctx, model), nil })
 		if err != nil {
 			return f.endAfter(failed, outcome), nil

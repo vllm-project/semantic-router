@@ -97,6 +97,7 @@ and
 | `value_usd` | `1` | What an instruction solved first time is worth, the weight that trades quality against spend. |
 | `decisions[].session_policy.value_usd` | `value_usd` | The same worth for the instructions one decision matches, such as more for code than for chat. |
 | `margin_usd` | `0.02` | How much better than keep another action must score. |
+| `failover.enabled`, `failover.cooldown_seconds` | `false`, `600` | Fail a session over to other vendors after a server error, and keep it off the vendor this long; see [Failover After a Server Error](#failover-after-a-server-error). |
 
 The policy asks its questions on every instruction the recipe routes, whether
 or not a decision reads them. A question that reads the same input as the
@@ -175,6 +176,7 @@ harness compacted it, gets a line with its labels only.
 | --- | --- |
 | A user instruction, after its decision | The new record: the matched decision and the answers. The previous record is closed with this instruction's feedback answer, an interrupt and a repeat. The instruction goes on a task: `continues` and `related` keep the open task, `returns:1` to `returns:3` reopen the earlier task of that number in the summary's list, a bare `returns` the most recent one, `new` opens one, and no answer keeps the open task. |
 | A turn of its tool loop | The turn's tool results and failures so far, and its last test run (see [Read how the turn is going](../signal/heuristic/conversation#read-how-the-turn-is-going)). It asks nothing. |
+| A server error from a vendor's upstream, with `failover` on | The vendor, kept off until its cool-down ends. |
 | Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share read from cache. |
 
 - **Bounds.** At most 16 records, 8 tasks and 8 warm models. When the encoding
@@ -342,6 +344,34 @@ recorded it, with the `replay.read` permission, labels and numbers only:
 - A turn's tool and test results are the ones the next instruction's decision
   read, so the session's last turn shows none. `always_best` repeats the
   actual cost until a policy acts.
+
+## Failover After a Server Error
+
+An empty 500 from one model behind a gateway route tends to come back from
+that route's other models for the same request. With
+`session_policy.failover.enabled`, the Router acts on it for the sessions it
+remembers:
+
+- **The request's fallback** tries the candidates on another vendor first,
+  nearest in rung to the step that failed, then the rest in the decision's
+  order. A model's vendor is its primary backend, the one its circuit breaker
+  counts, so every model behind one gateway route shares it.
+- **The session keeps off the vendor** for `cooldown_seconds`: a selection
+  that lands on it moves to the nearest-rung candidate on another vendor of
+  the decision's ladder, and an instruction held on one of its models is not
+  put back on it. A hard-locked selection does not move.
+- The memory's current step says `how: failover` while a fallback's answer
+  holds it.
+- Replay records what the failover did under `session_policy.failover`: the
+  vendors it started keeping off (`avoided`), whether it reordered the chain
+  (`reordered`), and the selection it moved (`moved`, with its `vendor`,
+  `from` and `to`).
+
+Unlike the policy's observe mode, failover routes, so it is off by default.
+Which statuses start a fallback stays with the fallback policy's
+`retryable_status_codes`: failover orders the candidates a fallback tries,
+and only a server error that starts one starts a cool-down. List `500` there
+for an empty 500 to fail over.
 
 ## Limitations
 

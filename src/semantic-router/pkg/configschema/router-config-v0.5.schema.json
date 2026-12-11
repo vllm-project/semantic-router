@@ -6955,6 +6955,20 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "SessionFailoverConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "cooldown_seconds": {
+          "type": "integer",
+          "maximum": 86400,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "SessionMemoryConfig": {
       "properties": {
         "ttl_seconds": {
@@ -7012,6 +7026,9 @@
         "margin_usd": {
           "type": "number",
           "minimum": 0
+        },
+        "failover": {
+          "$ref": "#/$defs/SessionFailoverConfig"
         }
       },
       "additionalProperties": false,
