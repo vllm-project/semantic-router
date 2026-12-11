@@ -334,10 +334,10 @@ func (m *Memory) choose(trace Trace, s Situation, p Params, e Evidence) (string,
 	// that satisfy it, and keep only when none does.
 	explicit := ""
 	switch {
-	case s.Pace == "faster":
+	case s.Pace == PaceFaster:
 		explicit = "explicit_faster"
 		only(explicit, ActionDown, ActionFresh)
-	case s.Pace == "deeper":
+	case s.Pace == PaceDeeper:
 		explicit = "explicit_deeper"
 		only(explicit, ActionEffortUp, ActionModelUp)
 	case s.AnotherApproach:
@@ -345,7 +345,7 @@ func (m *Memory) choose(trace Trace, s Situation, p Params, e Evidence) (string,
 		only(explicit, ActionNextModel)
 	}
 	newTask := s.Continuity[ContinuityNew] > e.Continuing
-	if !newTask && s.Pace != "faster" {
+	if !newTask && s.Pace != PaceFaster {
 		allowed[ActionDown] = firstRule(allowed[ActionDown], "down_needs_a_reason")
 	}
 	newNegative := e.Negative >= p.MinConfidence || e.ToolFailures > 0 || e.Test == TestFail

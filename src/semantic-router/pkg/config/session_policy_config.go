@@ -99,6 +99,11 @@ type SessionPolicyCues struct {
 	Side      *string `yaml:"side,omitempty"`
 	Back      *string `yaml:"back,omitempty"`
 	Wrong     *string `yaml:"wrong,omitempty"`
+	// Faster and Deeper stand in for a pace answer the decision model did
+	// not give: an ask for speed or for more careful reasoning (defaults
+	// faster_cue and deeper_cue).
+	Faster *string `yaml:"faster,omitempty"`
+	Deeper *string `yaml:"deeper,omitempty"`
 }
 
 // The session policy's modes.
@@ -121,6 +126,8 @@ type SessionPolicy struct {
 	SideCue         string
 	BackCue         string
 	WrongCue        string
+	FasterCue       string
+	DeeperCue       string
 	CalibrationID   string
 	PriorsFile      string
 	// Priors are the inline rates by place and complexity, nil without them.
@@ -136,6 +143,7 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
 		Continuity: "continuity", Feedback: "feedback", Pace: "pace",
 		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
+		FasterCue: "faster_cue", DeeperCue: "deeper_cue",
 		ValueUSD: 1, MarginUSD: 0.02,
 	}
 	cfg := c.SessionPolicy
@@ -179,6 +187,8 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 		{cfg.Cues.Side, &policy.SideCue},
 		{cfg.Cues.Back, &policy.BackCue},
 		{cfg.Cues.Wrong, &policy.WrongCue},
+		{cfg.Cues.Faster, &policy.FasterCue},
+		{cfg.Cues.Deeper, &policy.DeeperCue},
 	} {
 		if question.name != nil {
 			*question.field = strings.TrimSpace(*question.name)

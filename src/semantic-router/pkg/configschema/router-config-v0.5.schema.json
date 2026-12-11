@@ -7020,6 +7020,12 @@
         },
         "wrong": {
           "type": "string"
+        },
+        "faster": {
+          "type": "string"
+        },
+        "deeper": {
+          "type": "string"
         }
       },
       "additionalProperties": false,

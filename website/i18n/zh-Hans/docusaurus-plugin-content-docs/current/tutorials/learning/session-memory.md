@@ -77,7 +77,7 @@ global:
 | `questions.role` | 无 | 另外记录的角色问题。 |
 | `questions.complexity` | 无 | 策略用来打分的 `easy`、`medium` 或 `hard` 选择题；没有它时每条指令都按 `medium` 处理。 |
 | `cues.another_approach` | `approach_cue` | 其匹配表示明确要求换一种方法的关键词规则。 |
-| `cues.satisfied`、`side`、`back`、`wrong` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue` | 在决策模型漏掉连续性或反馈答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
+| `cues.satisfied`、`side`、`back`、`wrong`、`faster`、`deeper` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue`、`faster_cue`、`deeper_cue` | 在决策模型漏掉连续性、反馈或节奏答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
 | `calibration_id`、`priors_file` | 占位比率 | 策略为每个步骤打分所用的基础成功率，以及文件必须声明的校准。 |
 | `priors` | 无 | 不用文件、直接写在配置里的同一组比率，由 `calibration_id` 命名。 |
 | `value_usd` | `1` | 一条指令一次解决的价值，用来权衡质量与花费。 |
@@ -170,16 +170,18 @@ Back to the cache module: add eviction.
 
 ### 决策模型没有给出答案时 {#when-the-decision-model-gives-no-answer}
 
-策略在每条指令上读取 [`config/fragments/signal/keyword/session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中的会话提示语。当决策模型漏掉连续性或反馈答案时，匹配到的提示语以 0.8 的概率代替该答案，策略和记忆都这样读取：
+策略在每条指令上读取 [`config/fragments/signal/keyword/session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml) 中的会话提示语。当决策模型漏掉连续性、反馈或节奏（`pace`）答案时，匹配到的提示语代替该答案，策略和记忆都这样读取：连续性和反馈以 0.8 的概率代替，节奏则直接作为节奏本身：
 
-| 提示语 | 连续性 | 反馈 |
-| --- | --- | --- |
-| `back` | `returns` | |
-| `side` | `related` | |
-| `satisfied` | `continues` | `positive` |
-| `wrong` | | `negative-explicit` |
+| 提示语 | 连续性 | 反馈 | 节奏 |
+| --- | --- | --- | --- |
+| `back` | `returns` | | |
+| `side` | `related` | | |
+| `satisfied` | `continues` | `positive` | |
+| `wrong` | | `negative-explicit` | |
+| `faster` | | | `faster` |
+| `deeper` | | | `deeper` |
 
-back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示语，所以 "OK, back to the cache module" 读作 returns。没有提示语时答案保持为空：指令延续当前任务，只有工具和测试结果、打断和重复算作证据。无论哪种情况，记忆中该指令的记录都写 `source: fallback`，trace 写 `fallback: true`。策略不读取的问题没有可漏掉的答案。
+back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示语，所以 "OK, back to the cache module" 读作 returns。节奏提示语就是用户的明确要求，所以选择只限于满足它的动作；同时匹配 faster 和 deeper 提示语的指令两者都不算。没有提示语时答案保持为空：指令延续当前任务，只有工具和测试结果、打断和重复算作证据。无论哪种情况，记忆中该指令的记录都写 `source: fallback`，trace 写 `fallback: true`。策略不读取的问题没有可漏掉的答案。
 
 Replay 在 `session_policy.utility` 下记录这个决定，只有标签和数字。有记忆的会话的每条指令都有一条：策略无可打分的指令（例如会话的第一条）只记录其答案和证据，没有动作。对于一个持有阶梯最便宜步骤、第一个回答没有从缓存读取任何内容的会话中的 "That's wrong: the entry never expires."，它记录：
 

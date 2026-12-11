@@ -628,7 +628,7 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 			return err
 		}
 		if err := rejectUnknownMapFields(prefix+".session_policy.cues", nestedStringMap(sessionMap["cues"]),
-			[]string{"another_approach", "satisfied", "side", "back", "wrong"}); err != nil {
+			[]string{"another_approach", "satisfied", "side", "back", "wrong", "faster", "deeper"}); err != nil {
 			return err
 		}
 		priors := nestedStringMap(sessionMap["priors"])

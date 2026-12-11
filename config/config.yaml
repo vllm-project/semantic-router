@@ -2628,13 +2628,16 @@ global:
             complexity: ""
           # The keyword rules the policy reads: another_approach asks for
           # another approach; satisfied, side, back and wrong stand in for a
-          # continuity or feedback answer the decision model left out.
+          # continuity or feedback answer the decision model left out, and
+          # faster and deeper for a pace answer.
           cues:
             another_approach: ""
             satisfied: ""
             side: ""
             back: ""
             wrong: ""
+            faster: ""
+            deeper: ""
           # In observe mode the policy scores each instruction's actions from the
           # step the session holds and records its choice in Replay. The base
           # success rates come from a bench, in priors_file or inline in

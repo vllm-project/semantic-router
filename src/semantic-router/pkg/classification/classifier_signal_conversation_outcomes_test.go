@@ -200,6 +200,20 @@ func TestSessionCuesAreAnchored(t *testing.T) {
 		{"实现一个处理不对称数据的函数。", nil},
 		{"顺便问一下，429 是什么意思？", []string{"side_cue"}},
 		{"回到缓存模块，加上淘汰策略。", []string{"back_cue"}},
+		{"Just the answer, please.", []string{"faster_cue"}},
+		{"Quickly: which port does Redis use?", []string{"faster_cue"}},
+		{"Skip the explanation and give me the command.", []string{"faster_cue"}},
+		{"Make the build faster.", nil},
+		{"Make it shorter, as bullet points.", nil},
+		{"There's no hurry, take your time.", []string{"deeper_cue"}},
+		{"Think harder about the empty list case.", []string{"deeper_cue"}},
+		{"Explain it in more detail.", nil},
+		{"Double-check the config file for typos.", nil},
+		{"快点，直接给我答案。", []string{"faster_cue"}},
+		{"只要结果正确就行。", nil},
+		{"把这个函数写得更快一点。", nil},
+		{"仔细想想，空列表的情况怎么办？", []string{"deeper_cue"}},
+		{"慢慢来，一步一步推理。", []string{"deeper_cue"}},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			var matched []string
