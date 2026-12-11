@@ -220,22 +220,6 @@ func (r *OpenAIRouter) handleProcessReceiveError(ctx *RequestContext, err error)
 	// If upstream returned an error status (e.g. 503) whose metric was deferred waiting
 	// for the response body, but the stream terminated before the body arrived, record it now.
 	if ctx != nil && !ctx.UpstreamErrorMetricRecorded && ctx.UpstreamStatusCode >= 400 {
-		if ctx.UpstreamStatusCode == 503 && errors.Is(err, io.EOF) {
-			totalTimeoutStr, _, connectTimeoutStr := r.getEffectiveTimeouts(ctx)
-			if connDur, ok := parseDurationSafe(connectTimeoutStr); ok {
-				elapsed := time.Since(ctx.StartTime)
-				if !ctx.ProcessingStartTime.IsZero() {
-					elapsed = time.Since(ctx.ProcessingStartTime)
-				}
-				_, hasReq := parseDurationSafe(totalTimeoutStr)
-				if elapsed >= timeoutThreshold(connDur, 250*time.Millisecond) &&
-					(!hasReq || elapsed <= connDur+500*time.Millisecond) {
-					recordProcessTimeout(ctx)
-					ctx.UpstreamErrorMetricRecorded = true
-					return nil
-				}
-			}
-		}
 		if ctx.UpstreamStatusCode >= 500 {
 			metrics.RecordRequestError(ctx.RequestModel, "upstream_5xx")
 		} else {
@@ -289,14 +273,13 @@ func (r *OpenAIRouter) getModelReliability(model string) config.ProviderReliabil
 	return config.ProviderReliability{}
 }
 
-func (r *OpenAIRouter) getEffectiveTimeouts(ctx *RequestContext) (totalTimeout, idleTimeout, connectTimeout string) {
+func (r *OpenAIRouter) getEffectiveTimeouts(ctx *RequestContext) (totalTimeout, idleTimeout string) {
 	if ctx == nil {
-		return "", "", ""
+		return "", ""
 	}
 	rel := r.getModelReliability(ctx.RequestModel)
 	totalTimeout = rel.TotalTimeout
 	idleTimeout = rel.IdleTimeout
-	connectTimeout = rel.ConnectTimeout
 	if ctx.VSRSelectedDecision != nil && ctx.VSRSelectedDecision.Reliability != nil {
 		if dTotal := ctx.VSRSelectedDecision.Reliability.TotalTimeout; dTotal != "" {
 			totalTimeout = dTotal
@@ -305,7 +288,7 @@ func (r *OpenAIRouter) getEffectiveTimeouts(ctx *RequestContext) (totalTimeout, 
 			idleTimeout = dIdle
 		}
 	}
-	return totalTimeout, idleTimeout, connectTimeout
+	return totalTimeout, idleTimeout
 }
 
 func (r *OpenAIRouter) isVerifiedTimeoutTermination(ctx *RequestContext, err error) bool {
@@ -331,7 +314,7 @@ func (r *OpenAIRouter) isVerifiedTimeoutTermination(ctx *RequestContext, err err
 
 	// Mid-stream stall termination (stream idle timeout after response headers arrived)
 	if ctx.IsStreamingResponse && !ctx.StreamingComplete {
-		totalTimeoutStr, idleTimeoutStr, _ := r.getEffectiveTimeouts(ctx)
+		totalTimeoutStr, idleTimeoutStr := r.getEffectiveTimeouts(ctx)
 
 		var start time.Time
 		if !ctx.ProcessingStartTime.IsZero() {

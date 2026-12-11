@@ -2418,17 +2418,23 @@ func TestHandleProcessReceiveErrorVerifiedTimeouts(t *testing.T) {
 		t.Fatalf("expected upstream_5xx to increase on subsecond early 503 disconnect: before=%v after=%v", before13_5xx, after13_5xx)
 	}
 
-	// Case 14: Subsecond 503 verified connect timeout (elapsed 105ms >= 100ms connect deadline) -> records timeout
+	// Case 14: Subsecond header-only 503 followed by EOF (elapsed 105ms >= 100ms connect deadline)
+	// without an explicit timeout signal -> records upstream_5xx, NOT timeout
 	ctx14 := &RequestContext{
 		RequestModel:       "subsecond-model",
 		UpstreamStatusCode: 503,
 		StartTime:          time.Now().Add(-105 * time.Millisecond),
 	}
 	before14Timeout := getCounterValue("llm_request_errors_total", map[string]string{"reason": "timeout", "model": "subsecond-model"})
+	before14_5xx := getCounterValue("llm_request_errors_total", map[string]string{"reason": "upstream_5xx", "model": "subsecond-model"})
 	_ = r.handleProcessReceiveError(ctx14, io.EOF)
 	after14Timeout := getCounterValue("llm_request_errors_total", map[string]string{"reason": "timeout", "model": "subsecond-model"})
-	if after14Timeout != before14Timeout+1 {
-		t.Fatalf("expected timeout to increase on subsecond 503 connect timeout: before=%v after=%v", before14Timeout, after14Timeout)
+	after14_5xx := getCounterValue("llm_request_errors_total", map[string]string{"reason": "upstream_5xx", "model": "subsecond-model"})
+	if after14Timeout != before14Timeout {
+		t.Fatalf("expected timeout NOT to increase on header-only 503 EOF without explicit timeout signal: before=%v after=%v", before14Timeout, after14Timeout)
+	}
+	if after14_5xx != before14_5xx+1 {
+		t.Fatalf("expected upstream_5xx to increase on header-only 503 EOF: before=%v after=%v", before14_5xx, after14_5xx)
 	}
 
 	// Case 15: 503 after connect interval on model with longer total timeout (elapsed 2s > connect_timeout 1s, total_timeout 15s)
@@ -2528,6 +2534,67 @@ func TestTimeoutThreshold(t *testing.T) {
 				t.Fatalf("timeoutThreshold(%v, %v) = %v, want %v", tt.dur, tt.maxAllowance, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHeaderOnly503EOFRecordsUpstream5xxMetric(t *testing.T) {
+	r := &OpenAIRouter{
+		Config: &config.RouterConfig{
+			BackendModels: config.BackendModels{
+				ModelConfig: map[string]config.ModelParams{
+					"empty-503-model": {
+						Reliability: config.ProviderReliability{
+							ConnectTimeout: "1s",
+						},
+					},
+				},
+			},
+		},
+	}
+	ctx := &RequestContext{
+		RequestModel:        "empty-503-model",
+		RequestID:           "req-header-only-503-eof",
+		StartTime:           time.Now().Add(-2 * time.Second),
+		ProcessingStartTime: time.Now().Add(-2 * time.Second),
+	}
+
+	beforeTimeout := getCounterValue("llm_request_errors_total", map[string]string{"reason": "timeout", "model": "empty-503-model"})
+	before5xx := getCounterValue("llm_request_errors_total", map[string]string{"reason": "upstream_5xx", "model": "empty-503-model"})
+
+	resp, err := r.handleResponseHeaders(&ext_proc.ProcessingRequest_ResponseHeaders{
+		ResponseHeaders: &ext_proc.HttpHeaders{
+			Headers: &core.HeaderMap{
+				Headers: []*core.HeaderValue{
+					{Key: ":status", RawValue: []byte("503")},
+				},
+			},
+			EndOfStream: true,
+		},
+	}, ctx)
+	if err != nil {
+		t.Fatalf("handleResponseHeaders returned unexpected error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("expected non-nil response from handleResponseHeaders")
+	}
+	if ctx.UpstreamStatusCode != 503 {
+		t.Fatalf("expected UpstreamStatusCode=503, got %d", ctx.UpstreamStatusCode)
+	}
+	if ctx.UpstreamErrorMetricRecorded {
+		t.Fatal("expected 503 header handler to defer metric recording until body or stream end")
+	}
+
+	if err := r.handleProcessReceiveError(ctx, io.EOF); err != nil {
+		t.Fatalf("expected nil return on normal EOF after empty 503, got %v", err)
+	}
+
+	afterTimeout := getCounterValue("llm_request_errors_total", map[string]string{"reason": "timeout", "model": "empty-503-model"})
+	after5xx := getCounterValue("llm_request_errors_total", map[string]string{"reason": "upstream_5xx", "model": "empty-503-model"})
+	if afterTimeout != beforeTimeout {
+		t.Fatalf("expected timeout metric NOT to increment on header-only 503 EOF: before=%v after=%v", beforeTimeout, afterTimeout)
+	}
+	if after5xx != before5xx+1 {
+		t.Fatalf("expected upstream_5xx metric to increment on header-only 503 EOF: before=%v after=%v", before5xx, after5xx)
 	}
 }
 
