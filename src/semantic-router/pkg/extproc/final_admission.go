@@ -80,7 +80,18 @@ func (r *OpenAIRouter) admitProviderBody(body []byte, request *llmprotocol.Reque
 	if err != nil {
 		return body, result, nil
 	}
-	reserve, reserveSource := requestOutputReserve(&projected)
+	if result, err = r.admitFinalRequest(result, &projected, ctx); err != nil {
+		return nil, result, err
+	}
+	return body, result, nil
+}
+
+// admitFinalRequest checks a request in its target format against
+// result.Model's window: its input must fit beside its output reserve.
+// Preview runs it on the decoded request (evalFinalAdmission).
+func (r *OpenAIRouter) admitFinalRequest(result dispatchAdmission, projected *llmprotocol.Request, ctx *RequestContext) (dispatchAdmission, error) {
+	model, window := result.Model, result.ContextWindow
+	reserve, reserveSource := requestOutputReserve(projected)
 	available := window - reserve
 	cfg := contextOverflowConfig(r.Config, ctx)
 	if cfg != nil {
@@ -89,7 +100,7 @@ func (r *OpenAIRouter) admitProviderBody(body []byte, request *llmprotocol.Reque
 			if isDispatchBudgetError(budgetErr) {
 				result.Source, result.Verdict = "output_reserve", "exceeds"
 			}
-			return nil, result, budgetErr
+			return result, budgetErr
 		}
 		available, reserve = budget, window-budget
 	}
@@ -97,40 +108,40 @@ func (r *OpenAIRouter) admitProviderBody(body []byte, request *llmprotocol.Reque
 		result.ReservedOutputTokens = &reserve
 	}
 	if contextErr := selectionRequestContext(ctx).Err(); contextErr != nil {
-		return nil, result, contextErr
+		return result, contextErr
 	}
-	carriesMedia := requestCarriesMedia(&projected)
+	carriesMedia := requestCarriesMedia(projected)
 	if available < 0 || available == 0 && carriesMedia {
 		result.Source, result.Verdict = "output_reserve", "exceeds"
-		return nil, result, overflowBudgetError(fmt.Sprintf("The final request's %d-token output reserve leaves no input capacity in the %d-token context window", reserve, window))
+		return result, overflowBudgetError(fmt.Sprintf("The final request's %d-token output reserve leaves no input capacity in the %d-token context window", reserve, window))
 	}
 	if carriesMedia || projected.Truncation != "" && projected.Truncation != "disabled" {
-		return body, result, nil
+		return result, nil
 	}
-	if bound := contextByteBound(&projected, nil); bound < available {
+	if bound := contextByteBound(projected, nil); bound < available {
 		result.Source, result.PromptTokenBound = "byte_bound", bound
 		if result.ReservedOutputTokens != nil {
 			result.Verdict = "fits"
 		}
-		return body, result, nil
+		return result, nil
 	}
 	tokenizer := r.requestTokenizer(ctx, model)
 	if tokenizer.encoding == nil {
-		return body, result, nil
+		return result, nil
 	}
-	count, err := countPromptTokensContext(selectionRequestContext(ctx), tokenizer.encoding, &projected)
+	count, err := countPromptTokensContext(selectionRequestContext(ctx), tokenizer.encoding, projected)
 	if err != nil {
-		return nil, result, err
+		return result, err
 	}
 	verdict := r.bandVerdict(available, count, tokenizer.kind)
 	result.Source, result.Verdict, result.PromptTokens = string(tokenizer.kind), verdict.String(), count
 	if verdict == contextExceeds {
-		return nil, result, overflowBudgetError(fmt.Sprintf("The final request counts about %d input tokens with %d reserved for output in a %d-token context window", count, reserve, window))
+		return result, overflowBudgetError(fmt.Sprintf("The final request counts about %d input tokens with %d reserved for output in a %d-token context window", count, reserve, window))
 	}
 	if result.ReservedOutputTokens == nil {
 		result.Verdict = "unknown"
 	}
-	return body, result, nil
+	return result, nil
 }
 
 func (r *OpenAIRouter) materializeAdmittedCandidate(dispatch *providerDispatch, ctx *RequestContext) (*preparedProviderRequest, dispatchAdmission, error) {

@@ -119,6 +119,20 @@ export {
   type UptimeSample,
 } from './patterns/data-display'
 export { EmptyState, TableSkeleton } from './patterns/feedback'
+export { Pager, type PagerProps } from './patterns/pager'
+export {
+  GRID_PAGE_SIZE_OPTIONS,
+  PAGE_SIZE_OPTIONS,
+  pageOf,
+  usePagination,
+} from './patterns/pagination'
+export {
+  rowOffsets,
+  scrollToRow,
+  virtualWindow,
+  type VirtualWindow,
+} from './patterns/virtual-window'
+export { SortSelect } from './patterns/sort-select'
 export {
   DetailSheet,
   DetailSheetBody,

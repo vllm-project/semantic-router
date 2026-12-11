@@ -121,6 +121,13 @@ func (s *ClassificationService) populateEvalModelSelection(
 		return
 	}
 	demand, _ := modelselection.EffectiveCandidateDemand(input.semanticRequest, decisionResult.Decision)
+	contextTokens, reserveTokens := input.requestFacts.ContextTokenFloor, input.requestFacts.ContextReserveTokens
+	if input.semanticRequest != nil {
+		// Live routing estimates the decoded request's input, without the
+		// output limit.
+		estimate := llmprotocol.EstimateInput(input.semanticRequest)
+		contextTokens, reserveTokens = estimate.Tokens, estimate.ReserveTokens
+	}
 	selection := selector.SelectModelForEval(EvalModelSelectionInput{
 		Context:           input.requestFacts.Context,
 		PreviewContext:    previewContext,
@@ -131,9 +138,9 @@ func (s *ClassificationService) populateEvalModelSelection(
 		Decision:          decisionResult.Decision,
 		Query:             input.currentUserText,
 		Category:          evalDecisionCategory(decisionResult.MatchedRules),
-		ContextTokenCount: input.requestFacts.ContextTokenFloor,
+		ContextTokenCount: contextTokens,
 		// A refusal does not count the estimate's reserves.
-		ContextReserveTokens: input.requestFacts.ContextReserveTokens,
+		ContextReserveTokens: reserveTokens,
 	})
 	response.SelectedModel = selection.SelectedModel
 	response.SelectionStatus = selection.Status

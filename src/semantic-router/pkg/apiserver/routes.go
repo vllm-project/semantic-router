@@ -141,6 +141,7 @@ func apiRoutes() []apiRoute {
 		applyRouteContract(apiOpenAIDataRoutes(), routeContract("inventory", APIPlaneData, APIVisibilityPrimary, APIAudienceAgent, APIAudienceClient)),
 		applyRouteContract(apiObservabilityRoutes(), routeContract("observability", APIPlaneManagement, APIVisibilityPrimary, APIAudienceAgent, APIAudienceOperator)),
 		applyRouteContract(apiRouterReplayRoutes(), routeContract("observability", APIPlaneManagement, APIVisibilityPrimary, APIAudienceAgent, APIAudienceOperator)),
+		applyRouteContract(apiRouterRoutingMemoryRoutes(), routeContract("observability", APIPlaneManagement, APIVisibilityPrimary, APIAudienceAgent, APIAudienceOperator)),
 		applyRouteContract(apiResponseCacheRoutes(), routeContract("storage", APIPlaneManagement, APIVisibilityAdvanced, APIAudienceAgent, APIAudienceOperator)),
 		applyRouteContract(apiContextCompressionRoutes(), routeContract("plugins", APIPlaneManagement, APIVisibilityAdvanced, APIAudienceAgent, APIAudienceOperator)),
 		applyRouteContract(apiSystemOneRoutes(), routeContract("diagnostics", APIPlaneDiagnostic, APIVisibilityAdvanced, APIAudienceAgent, APIAudienceOperator)),

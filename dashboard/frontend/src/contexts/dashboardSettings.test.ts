@@ -11,11 +11,22 @@ const readySettings = {
   envoyUrl: 'http://envoy',
   routerEvalEndpoint: 'http://router/api/v1/routing/preview',
   hostMemoryBytes: 8_268_021_760,
+  gateway: 'envoy',
 }
 
 describe('decodeDashboardSettings', () => {
   it('accepts the exact current settings contract', () => {
     expect(decodeDashboardSettings(readySettings)).toEqual(readySettings)
+  })
+
+  it('reads a standalone gateway, and Envoy from a response without the field', () => {
+    expect(decodeDashboardSettings({ ...readySettings, gateway: 'standalone' }).gateway).toBe(
+      'standalone',
+    )
+    const legacy: Partial<typeof readySettings> = { ...readySettings }
+    delete legacy.gateway
+    expect(decodeDashboardSettings(legacy).gateway).toBe('envoy')
+    expect(decodeDashboardSettings({ ...readySettings, gateway: 'other' }).gateway).toBe('envoy')
   })
 
   it('keeps explicit capabilities when an older response omits memory metadata', () => {

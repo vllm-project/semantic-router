@@ -70,7 +70,7 @@ func TestValidateDecisionLadders(t *testing.T) {
 		{name: "keep on one rung", cfg: with(func(d *Decision) {
 			d.ModelRefs, d.Retention.Move = []ModelRef{{Model: "small"}, {Model: "other"}}, RetentionMoveKeep
 		})},
-		{name: "an unknown move", cfg: with(func(d *Decision) { d.Retention.Move = "sideways" }), wantErr: `move must be up, down or keep, got "sideways"`},
+		{name: "an unknown move", cfg: with(func(d *Decision) { d.Retention.Move = "sideways" }), wantErr: `move must be up, down, keep or next_model, got "sideways"`},
 		{name: "a rung without a move", cfg: with(func(d *Decision) { d.Retention = nil }), wantErr: `modelRefs[1].rung places "mid-a" on the ladder retention.move moves along`},
 		{name: "a negative rung", cfg: with(func(d *Decision) { d.ModelRefs[0].Rung = -1 }), wantErr: "modelRefs[0].rung must be >= 0"},
 		{name: "move with keep_current_model", cfg: with(func(d *Decision) { d.Retention.KeepCurrentModel = retentionTestBool(true) }), wantErr: "use move: keep"},
@@ -88,6 +88,14 @@ func TestValidateDecisionLadders(t *testing.T) {
 				d.ModelRefs[index].Rung = 0
 			}
 		}), wantErr: "move: up needs a ladder of two rungs or more"},
+		{name: "next_model along a ladder", cfg: with(func(d *Decision) { d.Retention.Move = RetentionMoveNextModel })},
+		{name: "next_model along one model's efforts loads, and never moves", cfg: with(func(d *Decision) {
+			d.Retention.Move = RetentionMoveNextModel
+			d.ModelRefs = []ModelRef{
+				{Model: "mid-a", ModelReasoningControl: ModelReasoningControl{ReasoningEffort: "medium"}},
+				{Model: "mid-a", Rung: 1, ModelReasoningControl: ModelReasoningControl{ReasoningEffort: "high"}},
+			}
+		})},
 		{name: "a rung in a candidate iteration", cfg: with(func(d *Decision) {
 			d.CandidateIterations = []CandidateIterationConfig{{Variable: "m", Models: []ModelRef{{Model: "small", Rung: 1}}}}
 		}), wantErr: `candidateIterations: rung places a model on the decision's modelRefs ladder; drop it from "small"`},

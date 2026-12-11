@@ -232,6 +232,9 @@ export const X_VSR_KV_MAPPER_ID = 'x-vsr-kv-mapper-id'
 /** Address of the pod that holds the source model's KV cache. Surface: internal. */
 export const X_VSR_KV_SOURCE_POD = 'x-vsr-kv-source-pod'
 
+/** What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn held on its instruction's step) or `fresh` (a fresh choice of the decision that matched). Surface: public. */
+export const X_VSR_LADDER_MOVE = 'x-vsr-ladder-move'
+
 /** Listener an Envoy gateway received the request on; the generated Envoy listener sets it ahead of ext_proc, replacing a client's value, and the Router applies that listener's `apis`. The standalone gateway ignores it. Surface: internal. */
 export const X_VSR_LISTENER = 'x-vsr-listener'
 
@@ -250,6 +253,9 @@ export const X_VSR_PROBE = 'x-vsr-probe'
 /** `true` or `1` (case-insensitive) asks router-learning protection for a fresh decision on the request's protection key; other values are ignored, and the Router removes the header whatever its value. `global.router.learning.protection.release.header` can rename it. Surface: control. */
 export const X_VSR_PROTECTION_RELEASE = 'x-vsr-protection-release'
 
+/** How many of the output tokens went to reasoning, as the provider's usage reported them (`completion_tokens_details.reasoning_tokens`, `output_tokens_details.reasoning_tokens` or `thinking_tokens`); buffered responses only, omitted when the usage reports none. Surface: public. */
+export const X_VSR_REASONING_TOKENS = 'x-vsr-reasoning-tokens'
+
 /** Router Replay record id, when the record was persisted. Surface: public. */
 export const X_VSR_REPLAY_ID = 'x-vsr-replay-id'
 
@@ -267,6 +273,9 @@ export const X_VSR_SELECTED_DECISION = 'x-vsr-selected-decision'
 
 /** Model alias the Router selected. Surface: public. */
 export const X_VSR_SELECTED_MODEL = 'x-vsr-selected-model'
+
+/** Reasoning effort the request was sent to the selected model with, such as `high`: the decision's after `reasoning_effort_policy` and the model's accepted levels, or the client's where it passes through; omitted when the request carries none, as with reasoning off. Surface: public. */
+export const X_VSR_SELECTED_REASONING_EFFORT = 'x-vsr-selected-reasoning-effort'
 
 /** Recipe the effective entrypoint selected; omitted for concrete backend models. Surface: public. */
 export const X_VSR_SELECTED_RECIPE = 'x-vsr-selected-recipe'
@@ -345,7 +354,7 @@ export const TRACE_CONTEXT_TOKENS = 'context_tokens'
 /** Domain category the classifier chose, such as `math`. */
 export const TRACE_CATEGORY = 'category'
 
-/** Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. */
+/** Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. With reasoning on, `effort` is the effort the request was sent with and `source` where it came from: `route` for the decision's, `client` for the client's own (see `reasoning_effort_policy`). */
 export const TRACE_REASONING = 'reasoning'
 
 /** Output kinds of the selected decision's output contract, such as `(image)` or `(text image)`; omitted for a decision that declares none. */
