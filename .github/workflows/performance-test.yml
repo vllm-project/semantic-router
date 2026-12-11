@@ -38,15 +38,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.25"
-
-      - name: Cache Go dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/go/pkg/mod
-          key: ${{ runner.os }}-perf-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-perf-go-
+          cache-dependency-path: '**/go.sum'
 
       - name: Set up Python
         uses: actions/setup-python@v5

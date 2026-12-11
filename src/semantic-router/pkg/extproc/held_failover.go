@@ -17,7 +17,7 @@ import (
 
 // routerHeldFailovers keeps, per protection owner, the model an instruction
 // was held on before a fallback answered one of its requests.
-var routerHeldFailovers = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+var routerHeldFailovers = newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
 
 const heldFailoverID = "held_failover"
 
@@ -32,7 +32,7 @@ type heldFailover struct {
 }
 
 func resetHeldFailoversForTesting() {
-	routerHeldFailovers = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+	routerHeldFailovers = newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
 }
 
 // heldFailoverKey is the note's key: the namespaced protection key that owns

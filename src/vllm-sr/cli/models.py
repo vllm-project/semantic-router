@@ -1727,6 +1727,12 @@ class RouterLearningIdentityConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     headers: Optional[RouterLearningIdentityHeadersConfig] = None
+    # trust (default) or ignore the session, thread and turn ids a request
+    # carries in its body and in Codex's turn metadata header.
+    body: Optional[Literal["trust", "ignore"]] = None
+    # Key a request that names no session on its conversation, marked
+    # synthesized.
+    synthesize: Optional[Literal["none", "conversation_start"]] = None
 
 
 class RouterLearningProtectionTuningConfig(BaseModel):
@@ -1750,6 +1756,80 @@ class RouterLearningProtectionReleaseConfig(BaseModel):
     min_user_turns_between: Optional[int] = Field(default=None, ge=0)
 
 
+class RouterLearningSessionMemoryConfig(BaseModel):
+    """Bounds of a session's routing memory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ttl_seconds: Optional[int] = Field(default=None, ge=60, le=86400)
+    max_bytes: Optional[int] = Field(default=None, ge=1024, le=16384)
+    opener_excerpt_bytes: Optional[int] = Field(default=None, ge=16, le=400)
+
+
+class RouterLearningSessionPolicyQuestions(BaseModel):
+    """The systemone rules whose answers the routing memory records."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    continuity: Optional[StrictStr] = None
+    feedback: Optional[StrictStr] = None
+    role: Optional[StrictStr] = None
+    pace: Optional[StrictStr] = None
+    complexity: Optional[StrictStr] = None
+
+
+class RouterLearningSessionPolicyCues(BaseModel):
+    """The keyword rules the session policy reads: an explicit ask for another
+    approach, and the cues that stand in for a missing continuity or feedback
+    answer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    another_approach: Optional[StrictStr] = None
+    satisfied: Optional[StrictStr] = None
+    side: Optional[StrictStr] = None
+    back: Optional[StrictStr] = None
+    wrong: Optional[StrictStr] = None
+
+
+class RouterLearningSessionPriorRates(BaseModel):
+    """One ladder place's first-time success rates by complexity."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    easy: float = Field(gt=0, lt=1)
+    medium: float = Field(gt=0, lt=1)
+    hard: float = Field(gt=0, lt=1)
+
+
+class RouterLearningSessionPriors(BaseModel):
+    """The session policy's base success rates inline, by ladder place."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bottom: RouterLearningSessionPriorRates
+    middle: RouterLearningSessionPriorRates
+    top: RouterLearningSessionPriorRates
+
+
+class RouterLearningSessionPolicyConfig(BaseModel):
+    """Protection's session policy: a routing memory of each agent session."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Optional[StrictBool] = None
+    mode: Optional[Literal["observe"]] = None
+    memory: Optional[RouterLearningSessionMemoryConfig] = None
+    questions: Optional[RouterLearningSessionPolicyQuestions] = None
+    cues: Optional[RouterLearningSessionPolicyCues] = None
+    # The base success rates the policy scores each step with.
+    calibration_id: Optional[StrictStr] = None
+    priors_file: Optional[StrictStr] = None
+    priors: Optional[RouterLearningSessionPriors] = None
+    value_usd: Optional[float] = Field(default=None, ge=0)
+    margin_usd: Optional[float] = Field(default=None, ge=0)
+
+
 class RouterLearningProtectionConfig(BaseModel):
     """Global Router Learning protection controls."""
 
@@ -1761,8 +1841,10 @@ class RouterLearningProtectionConfig(BaseModel):
     tuning: Optional[RouterLearningProtectionTuningConfig] = None
     release: Optional[RouterLearningProtectionReleaseConfig] = None
     # A tool-loop continuation reuses its instruction's decision and model
-    # without evaluating signals.
+    # without evaluating routing signals; tool-result guards still run.
     hold_decision_on_tool_turns: Optional[StrictBool] = None
+    # A routing memory of each agent session, under its protection key.
+    session_policy: Optional[RouterLearningSessionPolicyConfig] = None
 
 
 class RouterLearningRedisStateStoreConfig(BaseModel):
@@ -1906,8 +1988,9 @@ class DecisionRetention(BaseModel):
     ttl_turns: Optional[int] = Field(default=None, ge=0)
     keep_current_model: Optional[StrictBool] = None
     prefer_prefix_retention: Optional[StrictBool] = None
-    # Routes from the model protection holds along the decision's modelRefs rungs.
-    move: Optional[Literal["up", "down", "keep"]] = None
+    # Routes from the step protection holds along the decision's modelRefs
+    # rungs: a step up or down, the held step, or the next model.
+    move: Optional[Literal["up", "down", "keep", "next_model"]] = None
 
     @model_validator(mode="after")
     def reject_drop_with_ttl(self):

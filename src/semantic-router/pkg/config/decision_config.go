@@ -83,11 +83,12 @@ type Decision struct {
 //
 // Runtime consumes Drop (response-cache, memory, and Responses-object write
 // suppression), TTLTurns (per-entry cache TTL bound), KeepCurrentModel
-// (protection keeps the model its key holds, under either scope, when that
-// model is a candidate), and Move (the decision routes to the rung of its
-// modelRefs ladder above, below or at the model protection holds). Drop does
-// not delete existing objects or disable explicit history reads, telemetry,
-// or backend-side persistence. PreferPrefixRetention is only reported; its
+// (protection keeps the model its key holds, at the reasoning setting it
+// holds, under either scope, when that model is a candidate), and Move (the
+// decision routes to the step of its modelRefs ladder above, below or at the
+// step protection holds, or to the next model). Drop does not delete
+// existing objects or disable explicit history reads, telemetry, or
+// backend-side persistence. PreferPrefixRetention is only reported; its
 // session-aware scoring bias and KV-cache eviction integration are follow-up
 // work. All set fields are also observed via log + trace attributes and
 // reported in the retention member of x-vsr-trace (issues #1747, #2009).
@@ -96,14 +97,19 @@ type DecisionRetention struct {
 	TTLTurns              *int   `yaml:"ttl_turns,omitempty" json:"ttl_turns,omitempty"`
 	KeepCurrentModel      *bool  `yaml:"keep_current_model,omitempty" json:"keep_current_model,omitempty"`
 	PreferPrefixRetention *bool  `yaml:"prefer_prefix_retention,omitempty" json:"prefer_prefix_retention,omitempty"`
-	Move                  string `yaml:"move,omitempty" json:"move,omitempty" jsonschema:"enum=up,enum=down,enum=keep"`
+	Move                  string `yaml:"move,omitempty" json:"move,omitempty" jsonschema:"enum=up,enum=down,enum=keep,enum=next_model"`
 }
 
-// The moves of retention.move along a decision's ladder (ModelRef.Rung).
+// The moves of retention.move along a decision's ladder (ModelRef.Rung),
+// whose steps are a model at a reasoning setting: up and down to the next
+// step, which raises or lowers the effort on the same model before it
+// changes model, keep to stay on the held step, and next_model to the
+// nearest rung above with another model, or, at the top, below.
 const (
-	RetentionMoveUp   = "up"
-	RetentionMoveDown = "down"
-	RetentionMoveKeep = "keep"
+	RetentionMoveUp        = "up"
+	RetentionMoveDown      = "down"
+	RetentionMoveKeep      = "keep"
+	RetentionMoveNextModel = "next_model"
 )
 
 // Moves reports whether the decision moves along its ladder.

@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 const (
@@ -192,7 +192,8 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 	}
 	// A release asks for a fresh decision, so neither the session scope's
 	// held-model shortcut nor rescue evidence applies to it. A decision that
-	// keeps the current model is that fresh decision, and keeps it.
+	// keeps the current model is that fresh decision, and keeps it; a
+	// retention move to another step is not held back by the shortcut.
 	var rescue routerLearningDecision
 	if !release.honored {
 		var rescued bool
@@ -201,9 +202,10 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 			return rescue, nil
 		}
 	}
-	if input.ctx.movesRung() {
-		// A move to a lone rung lists the nearest rungs as its failover, which
-		// can include the held model; the move still routes to its own rung.
+	if input.ctx.movesStep() {
+		// A move to another step is protection's own action: it routes to its
+		// step, whose failover can list the held model, and neither the held
+		// model's shortcut nor the switch guard keeps the session from it.
 		return r.protectionDecisionFromResult(input, learningCtx, baseResult, preflight, proposal), nil
 	}
 	if protected, ok := heldModelProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity, release.honored, retentionKeepsCurrentModel(input.ctx)); ok {
@@ -597,8 +599,66 @@ func protectionConversationID(
 	if thread, threadHeader := codexConversationThread(ctx); thread != "" {
 		return thread, threadHeader, false
 	}
+	if root := ctx.responseChainRoot(); root != "" {
+		return root, header, true
+	}
 	conversationID := ctx.conversationStart()
 	return conversationID, header, conversationID != ""
+}
+
+// protectionSessionOrSynthesized is the session protection keys on and the
+// header it reads it from. A request that names none, under
+// identity.synthesize: conversation_start, is keyed on its conversation: a
+// Responses chain's root, else the fingerprint of how it starts, and the
+// session is marked synthesized.
+func protectionSessionOrSynthesized(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (string, string, bool) {
+	sessionID, header := protectionSessionID(ctx, cfg)
+	if sessionID != "" || cfg.Identity.Synthesize != config.RouterLearningIdentitySynthesizeConversationStart {
+		return sessionID, header, false
+	}
+	if root := ctx.responseChainRoot(); root != "" {
+		return root, header, true
+	}
+	if start := ctx.conversationStart(); start != "" {
+		return start, header, true
+	}
+	return "", header, false
+}
+
+// derivedConversationSource is where a derived conversation id came from: a
+// Responses chain's root, or the conversation's start.
+func derivedConversationSource(ctx *RequestContext, conversationID string, derived bool) SessionProvenance {
+	switch {
+	case !derived:
+		return ""
+	case conversationID != "" && conversationID == ctx.responseChainRoot():
+		return SessionProvenanceResponseChain
+	}
+	return SessionProvenanceMessageHash
+}
+
+// responseChainRoot is the conversation of a Responses request whose turns
+// are tied by retained lineage, which carries no conversation start of its
+// own: the root of its previous_response_id chain, or, for the request that
+// starts a stored chain, the response it creates. It is derived, keyed with
+// the deployment's secret as a conversation start is, and never the client's
+// own id.
+func (ctx *RequestContext) responseChainRoot() string {
+	state := ctx.ResponseObjectState
+	if state == nil || state.CarriesWholeConversation() {
+		return ""
+	}
+	root := state.GeneratedResponseID
+	if state.PreviousResponseID != "" {
+		root = ""
+		if len(state.ConversationHistory) > 0 && state.ConversationHistory[0] != nil {
+			root = state.ConversationHistory[0].ID
+		}
+	}
+	if root == "" {
+		return ""
+	}
+	return "resp-root-" + hex.EncodeToString(conversationStartDigest("response-root\n" + root))[:16]
 }
 
 func (r *OpenAIRouter) protectionIdentity(
@@ -606,7 +666,7 @@ func (r *OpenAIRouter) protectionIdentity(
 	cfg config.RouterLearningProtectionConfig,
 ) (routerLearningIdentity, bool) {
 	scope := cfg.EffectiveScope()
-	sessionID, sessionHeader := protectionSessionID(ctx, cfg)
+	sessionID, sessionHeader, synthesized := protectionSessionOrSynthesized(ctx, cfg)
 	agentID, agentHeader := protectionAgentID(ctx, cfg)
 	conversationID, conversationHeader, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
 	if sessionID == "" && scope == config.RouterLearningScopeConversation && conversationID != "" && !conversationDerived {
@@ -637,7 +697,9 @@ func (r *OpenAIRouter) protectionIdentity(
 		sessionID:           sessionID,
 		conversationID:      conversationID,
 		conversationDerived: conversationDerived,
-		memoryKey:           sessiontelemetry.RoutingSessionKey(config.DefaultRecipeName, components...),
+		conversationSource:  derivedConversationSource(ctx, conversationID, conversationDerived),
+		sessionSynthesized:  synthesized,
+		memoryKey:           sessionKey(ctx, config.DefaultRecipeName, components...),
 		scope:               scope,
 		sessionHeader:       sessionHeader,
 		conversationHeader:  conversationHeader,
