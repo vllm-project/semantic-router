@@ -169,13 +169,10 @@ def diagnose(state, previous=()):
     elif brake == "MEASURE":
         overrides.append("two consecutive non-positive exploration/exploitation rounds")
         rules.append((brake, overrides[-1]))
-    if (
-        len(history) >= 3  # noqa: PLR2004
-        and all(
-            event.get("mode") in ("EXPLORE", "EXPLOIT", "SEARCH")
-            and (event.get("reward") or 0) <= 0
-            for event in history[-3:]
-        )
+    if len(history) >= 3 and all(  # noqa: PLR2004
+        event.get("mode") in ("EXPLORE", "EXPLOIT", "SEARCH")
+        and (event.get("reward") or 0) <= 0
+        for event in history[-3:]
     ):
         overrides.append("three consecutive non-positive rounds")
         rules.append(("STOP", overrides[-1]))
