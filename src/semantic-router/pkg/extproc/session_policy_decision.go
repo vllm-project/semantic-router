@@ -184,6 +184,12 @@ func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals 
 	}
 	answers.continuity, answers.feedback = sessionpolicy.WithCues(continuity, feedback, cues)
 	answers.pace = sessionpolicy.PaceWithCues(pace, cues)
+	// A cue that stands in for an answer is a fallback even where the recipe
+	// asks no question, as on a recipe a gateway routes to while the decision
+	// model is down.
+	stoodIn := (len(continuity) == 0 && len(answers.continuity) > 0) || (len(feedback) == 0 && len(answers.feedback) > 0) ||
+		(pace == "" && answers.pace != "")
+	answers.fallback = answers.fallback || stoodIn
 	return answers
 }
 

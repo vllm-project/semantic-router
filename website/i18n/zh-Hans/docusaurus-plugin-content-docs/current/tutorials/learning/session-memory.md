@@ -184,6 +184,8 @@ Back to the cache module: add eviction.
 
 back 或 side 提示语优先于常常一起出现在开头的 satisfied 提示语，所以 "OK, back to the cache module" 读作 returns。节奏提示语就是用户的明确要求，所以选择只限于满足它的动作；同时匹配 faster 和 deeper 提示语的指令两者都不算。没有提示语时答案保持为空：指令延续当前任务，只有工具和测试结果、打断和重复算作证据。无论哪种情况，记忆中该指令的记录都写 `source: fallback`，trace 写 `fallback: true`。策略不读取的问题没有可漏掉的答案。
 
+当每次决策调用都失败或超时时也是如此；在一个不提出策略任何问题的 recipe 上（例如决策模型宕机时网关转发到的 recipe）同样如此：recipe 声明的提示语仍会代替答案，代替了答案的提示语算作回退，工具循环的结果和测试运行仍会结束每条指令并算作证据。
+
 Replay 在 `session_policy.utility` 下记录这个决定，只有标签和数字。有记忆的会话的每条指令都有一条：策略无可打分的指令（例如会话的第一条）只记录其答案和证据，没有动作。对于一个持有阶梯最便宜步骤、第一个回答没有从缓存读取任何内容的会话中的 "That's wrong: the entry never expires."，它记录：
 
 ```json

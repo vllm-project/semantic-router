@@ -269,6 +269,12 @@ interrupt and a repeat count as evidence. Either way the memory's record of
 the instruction says `source: fallback` and the trace `fallback: true`. A
 question the policy does not read has no answer to leave out.
 
+The same holds when every decision call fails or times out, and on a recipe
+that asks none of the policy's questions, such as one a gateway routes to
+while its decision model is down: the cues the recipe declares still stand
+in, a cue that does is a fallback, and the tool loop's results and test runs
+still close each instruction and count as evidence.
+
 Replay records the decision under `session_policy.utility`, in labels and
 numbers only. Every instruction of a session with a memory gets one: an
 instruction the policy has nothing to score, such as the session's first,
