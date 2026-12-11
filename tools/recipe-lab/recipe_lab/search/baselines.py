@@ -8,13 +8,29 @@ from recipe_lab.evidence.schedule import canonical
 from recipe_lab.search import objectives
 
 
+def _unconditional(rules):
+    """Match RuleNode.IsCatchAll at the deployed decision root."""
+    if rules is None:
+        return True
+    if (
+        not isinstance(rules, dict)
+        or rules.get("type")
+        or rules.get("conditions") not in (None, [])
+    ):
+        return False
+    operator = rules.get("operator", "")
+    return isinstance(operator, str) and (
+        operator.lower() == "and" or (operator == "" and not rules.get("name"))
+    )
+
+
 def direct_settings(doc, public, source):
     recipe = require_isolated(doc, public)
     lanes = recipe.get("decisions") or []
     check(
         recipe.get("strategy") in (None, "priority")
         and len(lanes) == 1
-        and not lanes[0].get("rules")
+        and _unconditional(lanes[0].get("rules"))
         and lanes[0].get("algorithm") == {"type": "static"},
         "direct_model needs one unconditional static route",
     )

@@ -130,6 +130,30 @@ def test_direct_policy_validates_route_and_per_request_reasoning():
         "recipes": [recipe],
     }
     implicit = baselines.direct_settings(doc, "public", source)
+    lane = recipe["decisions"][0]
+    for rules in ({}, {"operator": "AND", "conditions": []}, {"operator": "aNd"}):
+        lane["rules"] = rules
+        assert baselines.direct_settings(doc, "public", source) == implicit
+    for rules in (
+        {"operator": "OR", "conditions": []},
+        {"operator": "NOT", "conditions": []},
+        {"type": "systemone", "name": "difficulty"},
+        {
+            "type": "systemone",
+            "name": "difficulty",
+            "operator": "AND",
+            "conditions": [],
+        },
+        {
+            "operator": "AND",
+            "conditions": [{"type": "systemone", "name": "difficulty"}],
+        },
+        {"name": "difficulty"},
+    ):
+        lane["rules"] = rules
+        with pytest.raises(ValueError, match="unconditional"):
+            baselines.direct_settings(doc, "public", source)
+    del lane["rules"]
     ref = recipe["decisions"][0]["modelRefs"][0]
     ref["use_reasoning"] = False
     assert baselines.direct_settings(doc, "public", source) == implicit

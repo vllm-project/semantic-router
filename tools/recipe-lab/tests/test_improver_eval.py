@@ -492,6 +492,18 @@ class ImproverEvalTest(unittest.TestCase):
         }
         direct = root / "direct"
         if variant in ("dual", "three"):
+            config = direct / "config.yaml"
+            doc = fixtures.get(config)
+            target_recipe(doc, "public")["decisions"][0]["rules"] = {
+                "operator": "AND",
+                "conditions": [],
+            }
+            fixtures.put(config, doc)
+            for binding in (direct / "dsh/bindings").glob("*/fixed.json"):
+                fixtures.put(
+                    binding,
+                    dict(fixtures.get(binding), source_sha256=pin(config)["sha256"]),
+                )
             # Re-import native evidence from each actual direct task. The bridge
             # copied its measured latency into the synthetic DSH transport log.
             for case in ("task", "guard"):
