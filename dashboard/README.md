@@ -174,6 +174,8 @@ Deployment facts, which have no flags:
 | `VLLM_SR_PUBLIC_REQUIRES_KEY` | `true` when clients of `VLLM_SR_PUBLIC_BASE_URL` must send an API key; **Get started** then puts the key in its snippets. It also does so whenever the listener itself checks client keys. |
 | `VLLM_SR_K8S_CONFIGMAP_NAME`, `VLLM_SR_K8S_CONFIGMAP_NAMESPACE` | The ConfigMap that backs the mounted Router config. With both set, the Dashboard saves and reads the config through the Kubernetes API; see [Config on Kubernetes](#config-on-kubernetes). |
 | `VLLM_SR_K8S_CONFIGMAP_KEY` | The key that holds the config in that ConfigMap; default `config.yaml`. |
+| `KUBERNETES_SERVICE_HOST` | Set in every Kubernetes pod. With it, or the service account's namespace file, Status reports the deployment as Kubernetes rather than Docker. |
+| `VLLM_SR_GATEWAY` | `standalone` when the Router serves the listeners itself, with no Envoy in front. Status then lists no Envoy service, `/api/settings` reports `gateway: "standalone"`, and no page or message names Envoy. Unset, the Dashboard assumes Envoy. |
 | `VLLM_SR_LOG_SPOOL_DIR` | A directory holding `router.log`, `envoy.log` and `dashboard.log`, such as the bounded log spool `vllm-sr serve` mounts. **Logs** reads it when it is set, and shows no request text, credential or email address: those fields and values are redacted before a line leaves the Dashboard. |
 | `VLLM_SR_K8S_ROUTER_LOG_SELECTOR` | Label selector of the Router pods **Logs** reads when no spool is mounted and the Dashboard runs in Kubernetes; default `app=router`. |
 | `VLLM_SR_K8S_DASHBOARD_LOG_SELECTOR` | Label selector of the Dashboard pods; default `app=dashboard`. |
