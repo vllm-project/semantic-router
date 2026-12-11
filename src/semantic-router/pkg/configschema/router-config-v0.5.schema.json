@@ -2433,6 +2433,20 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "DeploymentBreaker": {
+      "properties": {
+        "failures": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "open_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "DeploymentCapabilities": {
       "properties": {
         "question_types": {
@@ -4493,6 +4507,17 @@
         "max_concurrency": {
           "type": "integer",
           "minimum": 1
+        },
+        "hedge_after_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_in_flight": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "breaker": {
+          "$ref": "#/$defs/DeploymentBreaker"
         },
         "generation": {
           "$ref": "#/$defs/DeploymentGeneration"
