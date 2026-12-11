@@ -134,6 +134,42 @@ def test_unmasking_one_joint_from_two_paths(tmp_path):
         legacy_comparisons.bind_receipt(path, base, candidate, doc, doc)
 
 
+def test_automatic_cut_can_restore_part_of_a_structural_edit():
+    doc, proposals, example, _, args = masked_fixture()
+    # The parent OR catches every prefix. Only after removing that branch
+    # does changing the cutoff distinguish the four low scores.
+    scores = (0.1, 0.2, 0.3, 0.4)
+    rows = [
+        {
+            **example[0],
+            "request_id": f"r{i}",
+            "projections": ["easy"],
+            "projection_scores": {"difficulty": score},
+        }
+        for i, score in enumerate(scores)
+    ]
+    scope = {
+        r["request_id"]: "target" if i % 2 else "guard" for i, r in enumerate(rows)
+    }
+    structural = {"A": proposals["A"]}
+    found, _ = interactions.discover(doc, structural, rows, scope, **args)
+    (joint,) = [j for j in found.values() if j["changed_requests"] == 2]
+    assert joint["witness_count"] == 2 and joint["exposure_seconds"] == 10
+    assert (
+        joint["by_task"]["guard"]["changed"]
+        == joint["by_task"]["target"]["changed"]
+        == 1
+    )
+    assert set(joint["signature"]) == {"r0", "r1"}
+    assert {r["request"] for r in joint["witnesses"]} == {"r2", "r3"}
+    assert len(joint["paths"]) == 2
+    for witness in joint["witnesses"]:
+        assert witness["C"]["model"] == witness["AB"]["model"] == "B"
+        assert {witness["A"]["model"], witness["B"]["model"]} == {"A", "B"}
+    pinned, _ = interactions.discover(doc, structural, rows, scope, pinned=True, **args)
+    assert not pinned
+
+
 def test_short_or_incomplete_evidence_and_frozen_domain():
     doc, proposals, rows, scope, args = masked_fixture()
     found, report = interactions.discover(

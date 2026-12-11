@@ -4,7 +4,7 @@ import json
 from collections import Counter, defaultdict
 from itertools import combinations
 
-from recipe_lab.actions import native_action
+from recipe_lab.actions import native_action, projection_action
 from recipe_lab.core.loop_evidence import check, digest, target
 from recipe_lab.evidence.signal_evidence import request_key
 from recipe_lab.search import parent_diagnostics, projection_candidates, rule_replay
@@ -157,6 +157,23 @@ def _four_way(rows, scope, vectors, strong, fast):
         stats = by_task[task]
         stats["dispatches"] += 1
         stats["observed"] += 1
+        # A second edit can restore the parent on some prefixes while leaving
+        # others rerouted. A restored prefix proves interaction but saves no time.
+        if (c[2] == a[2] and b[2] != ab[2]) or (c[2] == b[2] and a[2] != ab[2]):
+            evidence.append(
+                {
+                    "request": key,
+                    "task": task,
+                    **{
+                        arm: {
+                            "decision": result[0],
+                            "model": result[1],
+                            "delivery_sha256": digest(result[2].encode()),
+                        }
+                        for arm, result in (("C", c), ("A", a), ("B", b), ("AB", ab))
+                    },
+                }
+            )
         if c[2] == ab[2]:
             continue
         behavior.append((key, ab[2]))
@@ -181,21 +198,6 @@ def _four_way(rows, scope, vectors, strong, fast):
                 "duration_ms": duration,
             }
         )
-        if (c[2] == a[2] and b[2] != ab[2]) or (c[2] == b[2] and a[2] != ab[2]):
-            evidence.append(
-                {
-                    "request": key,
-                    "task": task,
-                    **{
-                        arm: {
-                            "decision": result[0],
-                            "model": result[1],
-                            "delivery_sha256": digest(result[2].encode()),
-                        }
-                        for arm, result in (("C", c), ("A", a), ("B", b), ("AB", ab))
-                    },
-                }
-            )
     model_changes = sum(
         change["before_model"] != change["after_model"] for change in changes
     )
@@ -287,6 +289,46 @@ def replay(
     return action["config_sha256"], signature, stats
 
 
+def _conditional_boundaries(recipe, step, rows, vector, base_sha, public):
+    """Sample cuts on traffic exposed by this rule edit in its own consumer."""
+    if step["space"]["action"] not in (
+        "remove_rule_branch",
+        "choice_label",
+        "toggle_conversation_condition",
+    ) or not all(vector):
+        return
+    boundaries = projection_action.targets(recipe)
+    relevant = [
+        boundary
+        for boundary in boundaries
+        if step["space"]["decision"]
+        in _lanes(
+            recipe,
+            {
+                "space": {
+                    "action": "projection_boundary",
+                    "mapping": boundary["mapping"],
+                }
+            },
+        )
+    ]
+    projection_candidates.refine(
+        recipe,
+        relevant,
+        [(row, route[:2]) for row, route in zip(rows, vector, strict=True)],
+    )
+    for boundary in relevant:
+        if boundary.get("candidate_source") == "observed_routes":
+            space = projection_action.edit_space(
+                boundary, recipe["name"], base_sha, public
+            )
+            for value in boundary["classes"]:
+                yield projection_action.class_id(boundary, value, boundaries), {
+                    "space": space,
+                    "value": value,
+                }
+
+
 def discover(
     doc,
     proposals,
@@ -328,12 +370,23 @@ def discover(
                 public_model=public,
                 config_sha256=base_sha,
             )
-            singles[key] = routes(target(changed, public), rows, [step])
+            child = target(changed, public)
+            singles[key] = routes(child, rows, [step])
             lanes[key] = _lanes(recipe, step)
             parameter[key] = native_action.parameter(step["space"])
+            return child
+        return None
 
+    conditional = {}
     for key, step in steps.items():
-        register(key, step)
+        child = register(key, step)
+        if not pinned:
+            conditional[key] = dict(
+                _conditional_boundaries(
+                    child, step, rows, singles[key], base_sha, public
+                )
+            )
+    single_behaviors = {_signature(vector) for vector in singles.values()}
     plans = []
     if not pinned:
         by_lane = defaultdict(list)
@@ -343,6 +396,12 @@ def discover(
         linked = {
             pair for keys in by_lane.values() for pair in combinations(sorted(keys), 2)
         }
+        for key, boundaries in conditional.items():
+            for cut, proposal in boundaries.items():
+                if cut not in steps:
+                    steps[cut] = proposal
+                    register(cut, proposal)
+                linked.add(tuple(sorted((key, cut))))
         for a, b in sorted(linked):
             if parameter[a] != parameter[b] and lanes[a] & lanes[b]:
                 for first, second in ((a, b), (b, a)):
@@ -377,9 +436,9 @@ def discover(
                     + digest(json.dumps(step, sort_keys=True).encode())
                 )
                 register(key, step)
+            single_behaviors.add(_signature(singles[key]))
             keys.append(key)
         plans.append((keys, plan))
-    single_behaviors = {_signature(vector) for vector in singles.values()}
     found = {}
     for path, plan in plans:
         a, b = path

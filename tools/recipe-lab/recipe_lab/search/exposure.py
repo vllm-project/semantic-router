@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 
 from recipe_lab.actions import condition_action, native_action, rule_branch_action
+from recipe_lab.actions.projection_action import edit_space as projection_space
 from recipe_lab.actions.projection_action import targets as projection_targets
 from recipe_lab.actions.window_action import (
     load_space,
@@ -330,21 +331,6 @@ def _branch_entries(doc, recipe_name, base_sha, public, spaces):
         )
 
 
-def _projection_space(target, recipe_name, base_sha, public):
-    return {
-        "schema": "recipe-lab-projection-space-v1",
-        "action": "projection_boundary",
-        "base_config_sha256": base_sha,
-        "public_model": public,
-        "recipe": recipe_name,
-        "mapping": target["mapping"],
-        "upper_band": target["upper_band"],
-        "lower_band": target["lower_band"],
-        "before": target["current"],
-        "allowed_values": target["classes"],
-    }
-
-
 def include_declared(doc, inventory, spaces, *, base_sha, public, strong, fast):
     """Add validated numeric edits outside the automatically sampled classes."""
     for raw in spaces:
@@ -415,7 +401,7 @@ def _projection_inventory(parent, space, base_sha, public):
     targets = inventory["projection_boundaries"]
     for target in targets:
         if target.get("candidate_source") == "observed_routes":
-            target["edit_space"] = _projection_space(
+            target["edit_space"] = projection_space(
                 target, parent["name"], base_sha, public
             )
     inventory["projection_boundaries"] = targets
@@ -490,7 +476,7 @@ def _entries(inventory, recipe_name, base_sha, public):
         if not target.get("editable"):
             continue
         raw = json.dumps(
-            _projection_space(target, recipe_name, base_sha, public)
+            projection_space(target, recipe_name, base_sha, public)
         ).encode()
         for value in target.get("classes") or []:
             yield (

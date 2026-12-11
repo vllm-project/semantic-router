@@ -47,6 +47,13 @@ and `decision_only`. The allocator weights the historical duration of requests
 in the first two groups. This estimates affected traffic. Measure actual savings
 in paired runs.
 
+During automatic joint discovery the tree can remove or change a masking rule
+and resample a projection boundary on the newly exposed development traffic.
+It replays the parent, both single edits and the pair on the same prefixes.
+Prefixes where the second edit restores the original route can prove an
+interaction. Only prefixes whose final delivery differs from the parent count
+toward affected traffic. A frozen manifest limits the search to its declared edits.
+
 ## Freeze a development objective
 
 Before opening development scores, save a `recipe-lab-objective-v1` JSON and its digest. Add `"objective": {"file": "objective.json", "sha256": "…"}` to the development matrix manifest passed to `headroom`. The declaration fixes the study, arm order and policy hashes, per-task controls, target and guard tasks, hashes of held-out task IDs, repeats, baseline, threshold values and any external checks. The report distinguishes thresholds measurable from the matrix and checks that require other evidence. Older matrices remain readable. The [objective fixture](tests/test_headroom.py) gives a complete example.
