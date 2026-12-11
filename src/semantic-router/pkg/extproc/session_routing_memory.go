@@ -27,6 +27,11 @@ type routingMemoryRequest struct {
 	// instruction is the instruction the request starts, empty on a turn of
 	// an instruction's tool loop.
 	instruction string
+	// harness is the agent harness the request comes from, and trace the
+	// session policy's decision for the instruction, which observe mode
+	// records.
+	harness string
+	trace   *sessionpolicy.Trace
 }
 
 // openRoutingMemory reads the routing memory of the request's session, when
@@ -68,26 +73,41 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	// count from the last of them.
 	request.instruction = history.currentUserMessage
 	if facts != nil {
+		request.harness = facts.Agent.Harness
 		earlier := classification.InstructionTexts(history.turns)
 		facts.SessionMemory = request.memory.Summary(request.memory.Resolve(earlier, request.hasher), policy.ExcerptBytes)
 	}
 }
 
 // recordRoutingMemoryInstruction records the instruction the request starts,
-// with the decision it matched and the decision model's answers, and writes
-// the memory back.
-func recordRoutingMemoryInstruction(ctx *RequestContext, decision string, signals *classification.SignalResults, facts classification.ConversationFacts) {
+// with the decision it matched, the decision model's answers and the session
+// policy's decision, and writes the memory back.
+func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decision, selected string,
+	signals *classification.SignalResults, facts classification.ConversationFacts,
+) {
 	if ctx == nil || ctx.routingMemory == nil || ctx.routingMemory.instruction == "" {
 		return
 	}
 	request := ctx.routingMemory
+	answers := sessionAnswersOf(ctx, request.policy, signals)
+	request.trace = r.decideSessionPolicy(ctx, request, ctx.VSRSelectedDecision, selected, signals, facts, answers)
+	if request.trace == nil {
+		trace := request.memory.Unscored(sessionpolicy.Situation{
+			At: time.Now(), Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
+			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
+		})
+		request.trace = &trace
+	}
 	answer := func(rule string) sessionpolicy.Answer { return systemOneChoice(ctx, signals, rule) }
 	request.memory.Begin(sessionpolicy.Instruction{
 		At: time.Now(), Hash: request.hasher.Hash(request.instruction), Decision: decision,
 		Role: answer(request.policy.Role).Label, Pace: answer(request.policy.Pace).Label,
-		Continuity: answer(request.policy.Continuity), Feedback: answer(request.policy.Feedback),
-		Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction,
+		Continuity: sessionpolicy.Best(answers.continuity), Feedback: sessionpolicy.Best(answers.feedback),
+		Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction, Fallback: answers.fallback,
 	})
+	if request.trace.Chosen != "" {
+		request.memory.Chose(request.trace.Chosen)
+	}
 	request.instruction = ""
 	request.store()
 }

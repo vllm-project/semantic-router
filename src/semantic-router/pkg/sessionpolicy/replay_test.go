@@ -103,6 +103,7 @@ func replay(t *testing.T, rows []replayRow) replayReport {
 			memory.Begin(Instruction{
 				At: at, Hash: hasher.Hash(fmt.Sprintf("%s/%d", session, turn.seq)), Decision: "replayed",
 				Continuity: Answer{Label: turn.continuity, Probability: 0.8}, Feedback: Answer{Label: turn.feedback, Probability: 0.8},
+				Fallback: turn.continuity == "" || turn.feedback == "",
 			})
 			report.updates++
 			for result := 1; result <= turn.toolResults; result++ {

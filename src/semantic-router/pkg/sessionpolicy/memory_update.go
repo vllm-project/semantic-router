@@ -47,6 +47,9 @@ type Instruction struct {
 	// Repeated whether this instruction repeats the previous one.
 	Interrupted bool
 	Repeated    bool
+	// Fallback is whether the decision model left out a continuity or
+	// feedback answer it was asked for, which cues may then stand in for.
+	Fallback bool
 }
 
 // Begin records a new instruction. It closes the previous record with what
@@ -67,7 +70,7 @@ func (m *Memory) Begin(in Instruction) {
 			switch {
 			case negativeFeedback(in.Feedback.Label) || in.Interrupted || in.Repeated:
 				segment.Negatives++
-			case in.Feedback.Label == "positive":
+			case in.Feedback.Label == FeedbackPositive:
 				segment.Positives++
 			}
 		}
@@ -77,7 +80,7 @@ func (m *Memory) Begin(in Instruction) {
 		m.Segments[index].Opener.FromEnd++
 	}
 	source := SourceSystemOne
-	if in.Continuity.Label == "" || in.Feedback.Label == "" {
+	if in.Fallback {
 		source = SourceFallback
 		m.Fallbacks++
 	}
@@ -125,6 +128,32 @@ func (m *Memory) assign(in Instruction) *Segment {
 	for len(m.Segments) > MaxSegments && m.dropClosedSegment() {
 	}
 	return &m.Segments[len(m.Segments)-1]
+}
+
+// ReturnStep is the step that last served the most recent task before the
+// open one: where an instruction that returns to it would go back to.
+func (m *Memory) ReturnStep() (Step, bool) {
+	earlier := m.mostRecentClosed()
+	if earlier == nil {
+		return Step{}, false
+	}
+	for index := len(m.Records) - 1; index >= 0; index-- {
+		if record := m.Records[index]; record.Segment == earlier.ID && record.Model != "" {
+			return Step{Model: record.Model, Effort: record.Effort}, true
+		}
+	}
+	if earlier.LastModel != "" {
+		return Step{Model: earlier.LastModel}, true
+	}
+	return Step{}, false
+}
+
+// Chose records the action the session policy chose for the instruction
+// just recorded.
+func (m *Memory) Chose(action string) {
+	if record := m.last(); record != nil {
+		record.Chosen = action
+	}
 }
 
 func (m *Memory) mostRecentClosed() *Segment {
