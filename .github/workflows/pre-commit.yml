@@ -83,7 +83,7 @@ jobs:
             echo "go=$(go env GOVERSION)"
           } >> "$GITHUB_OUTPUT"
       - name: Cache Go Linter
-        if: ${{ !inputs.docs_only }}
+        if: ${{ steps.go_linter_scope.outputs.needed == 'true' }}
         id: golangci_lint_cache
         uses: actions/cache@v4
         with:
