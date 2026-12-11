@@ -5899,6 +5899,21 @@
         },
         "redis": {
           "$ref": "#/$defs/ResponseAPIRedisConfig"
+        },
+        "encryption": {
+          "$ref": "#/$defs/ResponseAPIEncryptionConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ResponseAPIEncryptionConfig": {
+      "properties": {
+        "key_env": {
+          "type": "string"
+        },
+        "previous_key_env": {
+          "type": "string"
         }
       },
       "additionalProperties": false,

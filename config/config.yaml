@@ -2687,6 +2687,11 @@ global:
         tls_key_path: certs/redis.key
         tls_ca_path: certs/ca.crt
         config_path: config/backends/response-api-redis.yaml
+      # Seal every stored response and conversation (AES-256-GCM) before it reaches Redis. Each field names an
+      # environment variable holding a 32-byte key, base64 or hex; previous_key_env still opens records after a rotation.
+      encryption:
+        key_env: RESPONSES_ENCRYPTION_KEY
+        previous_key_env: RESPONSES_ENCRYPTION_KEY_PREVIOUS
     observability:
       tracing:
         enabled: true

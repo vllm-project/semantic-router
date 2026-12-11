@@ -2,6 +2,8 @@ package extproc
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -57,6 +59,11 @@ func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore,
 	}
 
 	if storeConfig.BackendType == responsestore.RedisStoreType {
+		sealer, err := responseRecordSealer(cfg.ResponseAPI.Encryption)
+		if err != nil {
+			return nil, err
+		}
+		storeConfig.Sealer = sealer
 		// A Redis store without an address or cluster of its own uses
 		// global.stores.redis.
 		if usesSharedRedis(cfg) {
@@ -87,6 +94,38 @@ func responseStoreRedisOptions(redis config.ResponseAPIRedisConfig) redisconn.Op
 		PoolSize: redis.PoolSize, MaxRetries: redis.MaxRetries,
 		DialTimeout: seconds(redis.DialTimeout), ReadTimeout: seconds(redis.ReadTimeout), WriteTimeout: seconds(redis.WriteTimeout),
 	}
+}
+
+// responseRecordSealer reads response_api.encryption's keys from the
+// environment; nil when encryption is off. A named key that is unset or not 32
+// bytes fails the store, so Responses never fall back to plain records.
+func responseRecordSealer(e *config.ResponseAPIEncryptionConfig) (*responsestore.RecordSealer, error) {
+	if !e.Configured() {
+		return nil, nil
+	}
+	key, err := responseRecordKey(e.KeyEnv)
+	if err != nil {
+		return nil, err
+	}
+	var previous []byte
+	if e.PreviousKeyEnv != "" {
+		if previous, err = responseRecordKey(e.PreviousKeyEnv); err != nil {
+			return nil, err
+		}
+	}
+	return responsestore.NewRecordSealer(key, previous)
+}
+
+func responseRecordKey(name string) ([]byte, error) {
+	value, ok := os.LookupEnv(name)
+	if !ok || value == "" {
+		return nil, fmt.Errorf("response_api.encryption: environment variable %s is not set", name)
+	}
+	key, err := responsestore.ParseRecordKey(value)
+	if err != nil {
+		return nil, fmt.Errorf("response_api.encryption: %s: %w", name, err)
+	}
+	return key, nil
 }
 
 // usesSharedRedis reports whether the Response API's Redis store names no
