@@ -162,16 +162,27 @@ answer's `score`, the `threshold` it was compared with and whether it was
 from the traffic it will judge:
 
 1. Serve a representative sample of requests with `gte: 0`. Every first answer
-   is accepted, so nothing escalates, and Replay records the first candidate's
-   scores.
-2. Read those scores from the management API (`limit` is capped at 100; page
-   with `offset`):
+   that is scored is accepted, so it does not escalate, and Replay records its
+   score. A first answer that cannot be scored, such as one returned without
+   the log probabilities the method needs, still escalates, and its attempt has
+   no `score`.
+2. Read the first attempts from the management API (`limit` is capped at 100;
+   page with `offset`). Keep only numeric scores, and report separately the
+   share of first attempts that were not scored:
 
    ```bash
    curl -sS 'http://localhost:8080/api/v1/observability/replays?decision=verified-answers&limit=100' \
      -H "Authorization: Bearer ${VSR_MGMT_TOKEN}" |
-     jq '[.data[].route_diagnostics.looper.attempts[]? | select(.ordinal == 1) | .score] | sort'
+     jq '[.data[].route_diagnostics.looper.attempts[]? | select(.ordinal == 1)]
+       | {first_attempts: length,
+          unscored_pct: (if length == 0 then 0
+            else 100 * (map(select(.score | type != "number")) | length) / length end),
+          scores: (map(.score | select(type == "number")) | sort)}'
    ```
+
+   Unscored first answers escalate whatever `gte` is, so fix the backend's
+   log probabilities before relying on a threshold if that share is not near
+   zero.
 
 3. Set `gte` to the percentile of those scores that matches the share of
    requests you are willing to escalate: the 20th percentile escalates about
