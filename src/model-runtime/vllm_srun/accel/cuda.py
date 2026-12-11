@@ -73,12 +73,16 @@ class CUDAAccelerator(GPUAccelerator):
         from . import triton_gfx942 as fused
         from . import triton_invariant_attention as invariant
         from .rocm import FUSED, FUSED_GATED_DELTA
+        from .triton_invariant import InvariantLinear
         from .triton_rms_norm import rms_norm
 
         # A variant is the reference of the models that name it, so it counts as
         # exact although it does not match rms_norm_ref bit for bit.
         kernels.register(
             Kernel("rms_norm", rms_norm, "triton", exact=True, variant=INVARIANT)
+        )
+        kernels.register(
+            Kernel("linear", InvariantLinear, "triton", exact=True, variant=INVARIANT)
         )
 
         for name in ("sdpa", "varlen_attention"):
