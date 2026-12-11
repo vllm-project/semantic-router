@@ -2565,6 +2565,11 @@ global:
           # request carries in its body (Codex's client_metadata) and in
           # Codex's turn metadata header; ignore leaves the headers above.
           body: trust
+          # conversation_start keys a request that names no session on its
+          # conversation, a Responses chain's root or the keyed fingerprint
+          # of how it starts, marked synthesized; two conversations that
+          # start alike under one user share the key. none keeps no key.
+          synthesize: none
         tuning:
           idle_timeout_seconds: 300
           min_turns_before_switch: 1

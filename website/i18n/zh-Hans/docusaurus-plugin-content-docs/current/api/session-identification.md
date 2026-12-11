@@ -25,7 +25,7 @@ x-conversation-id: conversation-3
 
 在 `scope: conversation` 下，带有 session 请求头但没有 conversation 请求头的请求仍按 conversation 保持模型。Router 按对话的开头为其命名，使用的是[Chat 与 Messages API 优先级](#chat-and-messages-api-priority)中描述的指纹。agent 的主线程与其旁路调用（例如生成标题的请求）会保持各自的模型。如果 harness 自己跟踪对话，请发送 `x-conversation-id`：它会取代指纹，并且在对话开头发生变化（例如压缩上下文）后仍保持不变。Replay 会把通过指纹识别的对话的身份来源记录为 `message_hash`。Codex 会为它的对话命名：它的 `thread-id` 以同样的方式取代指纹。在 `/v1/responses` 上，携带完整对话的请求（没有 `previous_response_id`，并且带有 `store: false`，Codex 就是这样发送的，或未设置 `store`）以同样的方式命名。轮次由已存储响应串起来的请求，则改为按该谱系的根命名：带有 `store: true` 的请求按它创建的响应命名，`previous_response_id` 的延续请求按 Router 为它读取的已存储链路的第一个响应命名。于是同一链路的每个请求共享该链路的键，其密钥与指纹一样由 `USER_SCOPE_NAMESPACE_SECRET` 派生，且绝不会代替 session ID。Replay 把它的身份来源记录为 `response_chain`。
 
-没有 session 请求头时，请求仍会正常路由，但保护不会保持模型。
+没有 session 请求头时，请求仍会正常路由，但保护不会保持模型，除非 `identity.synthesize: conversation_start` 按其对话为它取键（见[防护](../tutorials/learning/protection#keep-a-sessionless-conversation)）。
 
 把工作委派给子代理的 agent harness 还可以为每个 agent 命名。保护随后会在会话内把每个具名 agent 保持在它自己的模型上，没有 agent 的请求保留会话或对话的键。agent 从来不是必需的。Router 支持的 harness 无需配置任何身份请求头，因为保护会读取它们发送的内容：
 

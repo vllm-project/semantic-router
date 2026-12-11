@@ -42,7 +42,9 @@ is, and never stands in for a session id. Replay reports it with the identity
 source `response_chain`.
 
 Without the session header the request still routes, but protection does not
-retain a model.
+retain a model, unless `identity.synthesize: conversation_start` keys it on
+its conversation (see
+[Protection](../tutorials/learning/protection#keep-a-sessionless-conversation)).
 
 An agent harness that delegates work to subagents can also name each agent.
 Protection then holds each named agent on its own model inside the session,
