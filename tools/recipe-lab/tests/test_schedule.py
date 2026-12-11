@@ -381,7 +381,7 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(summary["decision"], "not_enrolled")
 
     def test_staged_window_signature_checks_both_probe_routes(self):
-        from test_pr14_contracts import v3_card  # noqa: PLC0415
+        from test_pr14_contracts import v3_card
 
         card = {**self.protocol, **v3_card(), "search_stage_sha256": "c" * 64}
         node = card["tree_node"]

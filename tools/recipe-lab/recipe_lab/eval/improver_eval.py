@@ -742,6 +742,12 @@ def score(ledger, study, fingerprint, manifest_path):
         }
         for task in tasks
     }
+    unique_candidates = len({study["methods"][m]["policy_sha256"] for m in methods})
+    conclusion = "comparison_available" if unique_candidates > 1 else "INCONCLUSIVE"
+    conclusion_scope = {"conclusion_scope": "between_methods"} if acceptance else {}
+    if len(methods) == 1 and acceptance:
+        conclusion = acceptance[methods[0]]["status"]
+        conclusion_scope = {"conclusion_scope": "declared_baselines"}
     return {
         "schema": "recipe-lab-improver-eval-v1",
         "study": study["study"],
@@ -775,14 +781,9 @@ def score(ledger, study, fingerprint, manifest_path):
         "tried_candidates_per_method": {
             m: len(set(study["methods"][m]["tried"])) for m in methods
         },
-        "unique_final_candidates": len(
-            {study["methods"][m]["policy_sha256"] for m in methods}
-        ),
-        "conclusion": (
-            "INCONCLUSIVE"
-            if len({study["methods"][m]["policy_sha256"] for m in methods}) == 1
-            else "comparison_available"
-        ),
+        "unique_final_candidates": unique_candidates,
+        "conclusion": conclusion,
+        **conclusion_scope,
         "scope": "Descriptive paired outcomes for one study. Adapter-audited costs and strict grades. Generalization requires a new project.",
     }
 

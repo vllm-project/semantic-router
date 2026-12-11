@@ -1081,6 +1081,9 @@ feedback. For v3 use `recipe-lab-search-selections-v2` without a separate
 direct-strong hash. `search-freeze` emits one assignment per declared arm,
 task and repeat. `improver-eval` reports `acceptance[METHOD].by_baseline`
 and the all-baselines result separately from comparisons between methods.
+For a single-method v3 study, the top-level `conclusion` gives that
+method's overall holdout acceptance (`conclusion_scope: declared_baselines`).
+For multiple methods, it describes the between-method comparison.
 Existing v1/v2 fixed-protocol studies retain their frozen two-control contract.
 
 ## Live verdict against sr-bench runs

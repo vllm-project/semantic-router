@@ -245,7 +245,10 @@ class ImproverEvalTest(unittest.TestCase):
         )
 
     def matrix(self, freeze):
-        root = self.trial.root
+        return self.write_holdout_matrix(self.trial.root, freeze)
+
+    @staticmethod
+    def write_holdout_matrix(root, freeze):
         policies = {
             m: metadata["policy_sha256"] for m, metadata in freeze["methods"].items()
         }
