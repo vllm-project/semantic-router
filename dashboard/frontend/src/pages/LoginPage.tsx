@@ -15,6 +15,15 @@ import { useAuth } from '../contexts/AuthContext'
 import { useSetup } from '../contexts/SetupContext'
 import { Button, Field, InputGroup, Label, Skeleton } from '../ui'
 import SignupCard from './SignupCard'
+import SsoSignIn from './SsoSignIn'
+import {
+  NO_SSO,
+  shouldStartSso,
+  signInOptions,
+  ssoErrorMessage,
+  ssoStartUrl,
+  type SsoInfo,
+} from './ssoSupport'
 import type { SignupInfo } from './signupSupport'
 import {
   MIN_PASSWORD_LENGTH,
@@ -27,6 +36,7 @@ import {
 
 interface LocationState {
   from?: string
+  signedOut?: boolean
 }
 
 type BootstrapStatus = 'checking' | 'enabled' | 'disabled'
@@ -146,11 +156,16 @@ const LoginPage: React.FC = () => {
 
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus>('checking')
   const [bootstrapStepIndex, setBootstrapStepIndex] = useState(0)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(() =>
+    ssoErrorMessage(new URLSearchParams(location.search).get('sso_error')),
+  )
   const [invalidField, setInvalidField] = useState<'email' | 'password' | null>(null)
   const [pending, setPending] = useState(false)
   const [signupInfo, setSignupInfo] = useState<SignupInfo | null>(null)
   const [signingUp, setSigningUp] = useState(false)
+  const [sso, setSso] = useState<SsoInfo | null>(null)
+  const refusedSso = new URLSearchParams(location.search).has('sso_error')
+  const signedOut = Boolean((location.state as LocationState | null)?.signedOut)
 
   const isFirstServe = Boolean(setupState?.setupMode)
   const targetAfterLogin = resolvePostAuthTarget(isFirstServe, from)
@@ -190,6 +205,21 @@ const LoginPage: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false
+    fetch('/api/auth/oidc/config', { method: 'GET' })
+      .then((response) => (response.ok ? (response.json() as Promise<SsoInfo>) : NO_SSO))
+      .then((info) => {
+        if (!cancelled) setSso(info ?? NO_SSO)
+      })
+      .catch(() => {
+        if (!cancelled) setSso(NO_SSO)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
     fetch('/api/auth/signup/', { method: 'GET' })
       .then((response) => (response.ok ? (response.json() as Promise<SignupInfo>) : null))
       .then((info) => {
@@ -202,6 +232,12 @@ const LoginPage: React.FC = () => {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    if (bootstrapStatus === 'disabled' && shouldStartSso(sso, { refused: refusedSso, signedOut })) {
+      window.location.assign(ssoStartUrl(returnTo))
+    }
+  }, [bootstrapStatus, sso, refusedSso, signedOut, returnTo])
 
   const showError = (message: string, field: 'email' | 'password' | null = null) => {
     setError(message)
@@ -301,11 +337,14 @@ const LoginPage: React.FC = () => {
     return <Navigate to={targetAfterLogin} replace />
   }
 
+  const options = signInOptions(sso ?? NO_SSO, Boolean(signupInfo))
+  const startingSso = !isBootstrapMode && shouldStartSso(sso, { refused: refusedSso, signedOut })
+
   return (
     <AuthBackdrop>
-      {bootstrapStatus === 'checking' ? (
+      {bootstrapStatus === 'checking' || sso === null || startingSso ? (
         <CheckingCard />
-      ) : signingUp && signupInfo && !isBootstrapMode ? (
+      ) : signingUp && options.signup && signupInfo && !isBootstrapMode ? (
         <SignupCard
           info={signupInfo}
           onSignIn={(email) => {
@@ -467,59 +506,78 @@ const LoginPage: React.FC = () => {
             </p>
           ) : null}
 
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={onSubmitLogin}
-            autoComplete="on"
-            noValidate
-            aria-busy={pending || undefined}
-          >
-            <Field label="Email" htmlFor="login-email">
-              <InputGroup
-                id="login-email"
-                type="email"
-                name="email"
-                autoComplete="username"
-                value={loginEmail}
-                onChange={(event) => setLoginEmail(event.target.value)}
-                placeholder="you@example.com"
-                leading={<Mail />}
-                className="h-10"
-                aria-invalid={invalidField === 'email' || undefined}
-                autoFocus
-                required
-              />
-            </Field>
-
-            <div className="grid gap-1.5">
-              <Label htmlFor="login-password">Password</Label>
-              <PasswordInput
-                id="login-password"
-                name="password"
-                autoComplete="current-password"
-                value={loginPassword}
-                onChange={(event) => setLoginPassword(event.target.value)}
-                placeholder="••••••••"
-                aria-invalid={invalidField === 'password' || undefined}
-                required
-              />
+          {options.sso && sso ? (
+            <div className="flex flex-col gap-4">
+              <SsoSignIn info={sso} next={returnTo} primary={!options.password} />
+              {!options.password ? (
+                <AnimatePresence initial={false}>
+                  {error ? <AuthError key="error">{error}</AuthError> : null}
+                </AnimatePresence>
+              ) : (
+                <div className="flex items-center gap-3 text-xs text-subtle-foreground">
+                  <span className="h-px flex-1 bg-border" />
+                  or with your email
+                  <span className="h-px flex-1 bg-border" />
+                </div>
+              )}
             </div>
+          ) : null}
 
-            <AnimatePresence initial={false}>
-              {error ? <AuthError key="error">{error}</AuthError> : null}
-            </AnimatePresence>
-
-            <Button
-              type="submit"
-              size="lg"
-              className="mt-1 w-full"
-              loading={pending}
-              disabled={pending || isLoading}
+          {options.password ? (
+            <form
+              className={options.sso ? 'mt-4 flex flex-col gap-4' : 'flex flex-col gap-4'}
+              onSubmit={onSubmitLogin}
+              autoComplete="on"
+              noValidate
+              aria-busy={pending || undefined}
             >
-              {pending ? 'Signing in…' : 'Sign in'}
-            </Button>
-          </form>
-          {signupInfo ? (
+              <Field label="Email" htmlFor="login-email">
+                <InputGroup
+                  id="login-email"
+                  type="email"
+                  name="email"
+                  autoComplete="username"
+                  value={loginEmail}
+                  onChange={(event) => setLoginEmail(event.target.value)}
+                  placeholder="you@example.com"
+                  leading={<Mail />}
+                  className="h-10"
+                  aria-invalid={invalidField === 'email' || undefined}
+                  autoFocus={!options.sso}
+                  required
+                />
+              </Field>
+
+              <div className="grid gap-1.5">
+                <Label htmlFor="login-password">Password</Label>
+                <PasswordInput
+                  id="login-password"
+                  name="password"
+                  autoComplete="current-password"
+                  value={loginPassword}
+                  onChange={(event) => setLoginPassword(event.target.value)}
+                  placeholder="••••••••"
+                  aria-invalid={invalidField === 'password' || undefined}
+                  required
+                />
+              </div>
+
+              <AnimatePresence initial={false}>
+                {error ? <AuthError key="error">{error}</AuthError> : null}
+              </AnimatePresence>
+
+              <Button
+                type="submit"
+                size="lg"
+                className="mt-1 w-full"
+                loading={pending}
+                disabled={pending || isLoading}
+              >
+                {pending ? 'Signing in…' : 'Sign in'}
+              </Button>
+            </form>
+          ) : null}
+          {options.signup ? (
             <AuthSwitch
               prompt="New here?"
               action="Create an account"

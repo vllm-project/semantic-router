@@ -31,7 +31,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	ctx *RequestContext,
 ) *ext_proc.ProcessingResponse {
 	if r.shouldAttemptFallback(ctx) {
-		if fallbackResp := r.maybeExecuteFallback(body, ctx); fallbackResp != nil {
+		if fallbackResp := r.maybeExecuteFallback(body, true, ctx); fallbackResp != nil {
 			return fallbackResp
 		}
 	}
@@ -108,6 +108,9 @@ func responseWireFormats(ctx *RequestContext) (llmprotocol.WireFormat, llmprotoc
 	return source, target
 }
 
+// upstreamTransportFallback is the client's error for an upstream error body
+// its protocol cannot carry: the upstream status and what came back, never
+// the body's text, which may repeat the prompt.
 func upstreamTransportFallback(status int, body []byte, cause error) *llmprotocol.ProtocolError {
 	category, code := llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_error"
 	switch status {
@@ -120,5 +123,9 @@ func upstreamTransportFallback(status int, body []byte, cause error) *llmprotoco
 			category, code = llmprotocol.ErrorUpstreamTimeout, "upstream_timeout"
 		}
 	}
-	return llmprotocol.NewError(category, code, "model service returned an invalid error response", cause)
+	message := fmt.Sprintf("the model service answered HTTP %d with an empty body", status)
+	if len(bytes.TrimSpace(body)) > 0 {
+		message = fmt.Sprintf("the model service answered HTTP %d with a reply that is not a readable error (%d bytes)", status, len(body))
+	}
+	return llmprotocol.NewError(category, code, message, cause)
 }

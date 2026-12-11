@@ -17,10 +17,9 @@ func TestRestrictedListenerListsOnlyItsModels(t *testing.T) {
 		},
 		Recipes: []config.RoutingRecipe{{Name: "speed-first"}},
 	}}
-	response, err := router.handleModelsRequest("/v1/models", routing.ListenerModels{"router/flash", "not-in-the-catalog"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	response := router.handleModelsRequest("/v1/models", &RequestContext{
+		ListenerModels: routing.ListenerModels{"router/flash", "not-in-the-catalog"},
+	})
 	var list OpenAIModelList
 	if err := json.Unmarshal(response.GetImmediateResponse().Body, &list); err != nil {
 		t.Fatal(err)

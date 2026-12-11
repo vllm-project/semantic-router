@@ -14,6 +14,15 @@ export interface SystemOneDeployment {
   presets?: string[]
   max_input_tokens?: number
   max_scan_tokens?: number
+  /** An external decision API the config's model catalog declares; the Dashboard calls it itself. */
+  external?: boolean
+  endpoint?: string
+  /** delegated: the API answers with the requesting user's credential. */
+  auth?: 'delegated' | 'key' | 'none'
+  schema?: string
+  call_timeout_ms?: number
+  /** The Dashboard reaches the external API through its local decision forward. */
+  forwarded?: boolean
 }
 export interface SystemOneRoute {
   model: string
@@ -96,15 +105,27 @@ export function systemOneTargetOptions(targets: SystemOneTarget[]) {
       : {
           ...systemOneDeploymentOption(target),
           value: target.key,
-          group: 'Direct models',
+          group: target.external ? 'External decision APIs' : 'Direct models',
         },
   )
 }
 
-export function systemOneTargetRequest(target: SystemOneTarget, request: unknown) {
-  return target.kind === 'route'
-    ? { path: '/api/decision-model/routes', body: { model: target.id, request } }
-    : { path: '/api/decision-model/test', body: { deployment: target.id, request } }
+/** Whether a test of target needs a credential the user gives for it. */
+export function systemOneTargetNeedsCredential(target: SystemOneTarget | undefined): boolean {
+  return target?.kind === 'deployment' && !!target.external && target.auth === 'delegated'
+}
+
+export function systemOneTargetRequest(target: SystemOneTarget, request: unknown, credential = '') {
+  if (target.kind === 'route')
+    return { path: '/api/decision-model/routes', body: { model: target.id, request } }
+  const given = credential.trim()
+  return {
+    path: '/api/decision-model/test',
+    body:
+      target.external && given
+        ? { deployment: target.id, request, credential: given }
+        : { deployment: target.id, request },
+  }
 }
 
 export function systemOneTargetClientTimeout(target: SystemOneTarget): number | undefined {

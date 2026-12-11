@@ -35,6 +35,7 @@ from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
 from .errors import (
     PackageError,
     RuntimeServiceError,
+    UnsupportedArgumentError,
     UnsupportedDeviceError,
     VerificationError,
     with_reason,
@@ -349,6 +350,7 @@ class ServedModel:
         # The scheduler failure the model was degraded for (``report_failure``).
         self._reported: BaseException | None = None
         self._reporting = threading.Lock()
+        self._stop_lock = threading.Lock()
 
     # -- names ---------------------------------------------------------------
 
@@ -456,7 +458,7 @@ class ServedModel:
         package = family.verify(ref)
         if limit is not None:
             if limit > package.max_input_tokens:
-                raise RuntimeError(
+                raise UnsupportedArgumentError(
                     f"max_model_len {limit} is above {package.model_name}'s "
                     f"limit of {package.max_input_tokens} tokens"
                 )
@@ -744,21 +746,26 @@ class ServedModel:
 
         What still runs after ``timeout`` seconds, if anything; the model then stays open.
         """
-        stopped = self.scheduler.stop(timeout) if self.scheduler is not None else True
-        if self.model is None:
-            return None
-        if stopped:
-            self.model.close()
-            return None
-        forward = self.scheduler.forward if self.scheduler is not None else None
-        running = (
-            f"a forward of {forward.describe()} has run for "
-            f"{time.monotonic() - forward.started:.0f} s"
-            if forward is not None
-            else "its worker has not stopped"
-        )
-        log.warning("%s: %s; the model stays open", self.label, running)
-        return f"{self.label}: {running}"
+        with self._stop_lock:
+            stopped = (
+                self.scheduler.stop(timeout) if self.scheduler is not None else True
+            )
+            if self.model is None:
+                return None
+            if stopped:
+                model = self.model
+                self.model = None
+                model.close()
+                return None
+            forward = self.scheduler.forward if self.scheduler is not None else None
+            running = (
+                f"a forward of {forward.describe()} has run for "
+                f"{time.monotonic() - forward.started:.0f} s"
+                if forward is not None
+                else "its worker has not stopped"
+            )
+            log.warning("%s: %s; the model stays open", self.label, running)
+            return f"{self.label}: {running}"
 
     @property
     def stalled(self) -> str | None:
@@ -869,11 +876,14 @@ class ServedModel:
         item_lists: list[list[Any]],
         deadlines: list[float | None],
         timing: RunTiming | None = None,
+        left: threading.Event | None = None,
     ) -> list[Future[Results[Any]]] | None:
         """Run the group on this thread if the model's scheduler is idle (never on the event loop)."""
         if self.scheduler is None:
             return None
-        return self.scheduler.run_now(item_lists, deadlines=deadlines, timing=timing)
+        return self.scheduler.run_now(
+            item_lists, deadlines=deadlines, timing=timing, left=left
+        )
 
     def meta(self, queue_ms: float, compute_ms: float) -> dict[str, Any]:
         assert self.model is not None and self.placement is not None
@@ -1166,7 +1176,8 @@ class Runtime:
     def _load_all(self) -> None:
         """Load every model in order, then reload the ones that failed with back-off.
 
-        A model whose package or golden answers are wrong, or that no
+        A model whose package or golden answers are wrong, whose package
+        cannot honour its arguments (``UnsupportedArgumentError``), or that no
         device it may use can serve (``UnsupportedDeviceError``), stays failed
         at once. Any other failure (no device with enough free memory, a
         download, a busy device) is retried ``load_attempts`` times in all,
@@ -1208,7 +1219,12 @@ class Runtime:
                         return
                 except _RuntimeStoppingError:
                     return
-                except (PackageError, UnsupportedDeviceError, VerificationError) as exc:
+                except (
+                    PackageError,
+                    UnsupportedArgumentError,
+                    UnsupportedDeviceError,
+                    VerificationError,
+                ) as exc:
                     log.error("loading %s failed: %s", served.label, exc)
                     served.health.set("failed", f"{type(exc).__name__}: {exc}")
                 except Exception as exc:
@@ -1461,8 +1477,9 @@ class Runtime:
         part: bool,
         received: float,
         timing: ServerTiming,
+        left: threading.Event,
     ) -> tuple[Prepared | tuple[int, dict[str, Any]], _Lookup | None]:
-        """Plan one request off the event loop and run it here if its model is idle."""
+        """Plan one request off the event loop and run it here if its model is idle, until its caller ``left``."""
         prepared = self._prepare_outcome(surface, body, received, part)
         timing.tokenize = time.monotonic() - received
         if not isinstance(prepared, Prepared):
@@ -1471,7 +1488,7 @@ class Runtime:
         lookup.submitted = time.monotonic()
         try:
             lookup.futures = prepared.served.run_items_now(
-                lookup.misses, [prepared.request.deadline], lookup.run
+                lookup.misses, [prepared.request.deadline], lookup.run, left
             )
         except Exception as exc:
             lookup.futures = exc
@@ -1591,9 +1608,15 @@ class Runtime:
         elif len(requests) == 1:
             from starlette.concurrency import run_in_threadpool
 
-            prepared, lookups[0] = await run_in_threadpool(
-                self._prepare_and_run, *requests[0], received, timing
-            )
+            # The thread runs on when this task is cancelled (the client left); it stops between batches.
+            left = threading.Event()
+            try:
+                prepared, lookups[0] = await run_in_threadpool(
+                    self._prepare_and_run, *requests[0], received, timing, left
+                )
+            except asyncio.CancelledError:
+                left.set()
+                raise
             planned = [prepared]
         else:
             from starlette.concurrency import run_in_threadpool

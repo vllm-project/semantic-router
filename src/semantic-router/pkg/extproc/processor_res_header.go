@@ -39,7 +39,8 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 	if outcome.isSuccessful {
 		r.recordPrimarySuccess(ctx)
 	} else if r.shouldAttemptFallback(ctx) {
-		if fallbackResp := r.maybeExecuteFallback(nil, ctx); fallbackResp != nil {
+		// Headers that end the stream carry the whole reply: an empty body.
+		if fallbackResp := r.maybeExecuteFallback(nil, v != nil && v.ResponseHeaders.GetEndOfStream(), ctx); fallbackResp != nil {
 			return fallbackResp, nil
 		}
 	}

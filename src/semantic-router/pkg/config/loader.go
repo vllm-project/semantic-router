@@ -205,14 +205,21 @@ func parseYAMLBytesWithOptions(
 	env *envExpander,
 ) (*RouterConfig, error) {
 	var expand func(map[string]interface{})
+	var deferredTypes map[int]bool
 	if env != nil {
-		expand = env.expandMap
+		expand = func(raw map[string]interface{}) {
+			if env.keepUnset {
+				deferredTypes = env.deferredRateLimitTypes(raw)
+			}
+			env.expandMap(raw)
+		}
 	}
 	cfg, err := decodeYAMLBytes(data, expand)
 	if err != nil {
 		return nil, err
 	}
 	cfg.ConfigBaseDir = baseDir
+	cfg.deferredRateLimitTypes = deferredTypes
 	if err := finalizeParsedConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -594,7 +601,7 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 	}
 	if identity, ok := raw["identity"]; ok {
 		identityMap := nestedStringMap(identity)
-		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers"}); err != nil {
+		if err := rejectUnknownMapFields(prefix+".identity", identityMap, []string{"headers", "body"}); err != nil {
 			return err
 		}
 		if err := rejectUnknownMapFields(

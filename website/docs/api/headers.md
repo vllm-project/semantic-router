@@ -32,10 +32,13 @@ Every response of the routing pipeline carries the headers that apply to it: ans
 | `x-vsr-config-version` | v0.5 | Version of the configuration snapshot that served the request. |
 | `x-vsr-config-tag` | v0.5 | Operator-chosen tag of the document that served (the config's top-level `tag`); omitted when the document sets none. |
 | `x-vsr-config-hash` | v0.4 | SHA-256 of the active runtime document, on routing previews and `GET /api/v1/config`. |
-| `x-vsr-warnings` | v0.5 | Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. |
+| `x-vsr-warnings` | v0.5 | Warnings about the response, as an RFC 8941 list: `scan_partial` when a request-stage guard rule read only part of a long input, `guard_overloaded` on the retryable error answered instead of a refusal or a forward that rules unread on an overloaded decision runtime decide, the codes of the `response_guard` rules that annotated the answer, a `fallback` member for each model that failed before the fallback candidate that answered, with its `model` and HTTP `status`, then each `protocol` translation loss with its `action`, `reason` and `field`, and last a `protocol` member for a refused protection release, which `llm_translation_lossy_total` does not count. |
 | `x-vsr-selected-recipe` | v0.4 | Recipe the effective entrypoint selected; omitted for concrete backend models. |
 | `x-vsr-selected-decision` | v0.1 | Decision the decision engine selected; omitted when no decision matched. |
 | `x-vsr-selected-model` | v0.1 | Model alias the Router selected. |
+| `x-vsr-selected-reasoning-effort` | v0.5 | Reasoning effort the request was sent to the selected model with, such as `high`: the decision's after `reasoning_effort_policy` and the model's accepted levels, or the client's where it passes through; omitted when the request carries none, as with reasoning off. |
+| `x-vsr-ladder-move` | v0.5 | What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn held on its instruction's step) or `fresh` (a fresh choice of the decision that matched). |
+| `x-vsr-reasoning-tokens` | v0.5 | How many of the output tokens went to reasoning, as the provider's usage reported them (`completion_tokens_details.reasoning_tokens`, `output_tokens_details.reasoning_tokens` or `thinking_tokens`); buffered responses only, omitted when the usage reports none. |
 | `x-vsr-replay-id` | v0.2 | Router Replay record id, when the record was persisted. |
 | `x-vsr-cost` | v0.4 | The provider's own charge for the call when its usage reports one (`total_cost`), else the usage priced with the served model's configured pricing; buffered responses and Looper answers only. A Looper answer's cost is the sum of its calls, when every one has a price. |
 | `x-vsr-cost-currency` | v0.4 | Currency of `x-vsr-cost`, from `pricing.currency` (USD when unset); a billed cost is read in that currency. |
@@ -118,6 +121,7 @@ Highest priority first:
 | `algorithm` | routing | Selector or executor that chose the model after the decision matched, such as `static`. |
 | `routing_latency_ms` | routing | Time spent choosing the model, in milliseconds. |
 | `fallback_attempts` | fallback | Attempts cross-model fallback made, the primary included, when a fallback candidate served the response. |
+| `fallback_from` | fallback | The models that failed before the fallback candidate that served the response, in order, each with its HTTP `status`. |
 | `on_unknown` | routing | Decisions whose unknown result `rules.on_unknown` resolved, each with its `policy`. |
 | `client_protocol` | protocol | Client wire protocol, such as `anthropic`. |
 | `upstream_protocol` | protocol | Provider wire protocol, such as `openai`. |
@@ -128,7 +132,7 @@ Highest priority first:
 | `scan_coverage` | signals | Guard rules that read their input in windows, as `type:name` with `coverage` (`full`, `partial` or `none`) and, for `partial`, the `read` and `windows` counts. |
 | `context_tokens` | signals | Token count the `context` signal measured. |
 | `category` | classification | Domain category the classifier chose, such as `math`. |
-| `reasoning` | classification | Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. |
+| `reasoning` | classification | Reasoning mode chosen for the request: `on` or `off`, with `reason=output_budget` when an output limit below `providers.defaults.reasoning_min_output_tokens` turned the decision's reasoning off, and `reason=stop_sequences` when the request's stop sequences did. With reasoning on, `effort` is the effort the request was sent with and `source` where it came from: `route` for the decision's, `client` for the client's own (see `reasoning_effort_policy`). |
 | `modality` | routing | Output kinds of the selected decision's output contract, such as `(image)` or `(text image)`; omitted for a decision that declares none. |
 | `system_prompt` | system_prompt | Present when a `system_prompt` plugin injected text into the request. |
 | `cache_similarity` | response_cache | Similarity score of the response-cache lookup. |
@@ -164,6 +168,7 @@ Projection scores and full projection traces stay in the Router Replay record ra
 | `unverified_factual` | The answer was factual, but a `hallucination` rule had no context to check it against. |
 | `response_jailbreak` | A `response_guard` rule over a response-stage `jailbreak` signal flagged the answer. |
 | `response_guard` | A `response_guard` rule over any other signal flagged the answer. |
+| `fallback` | A model failed before the fallback candidate that answered, with its `model` and HTTP `status`. |
 | `protocol` | Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`. |
 | `truncated` | Protocol warnings left out to keep the header within 4 KB, with their `count`. |
 

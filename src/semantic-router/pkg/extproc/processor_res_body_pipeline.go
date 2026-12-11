@@ -285,13 +285,17 @@ func addResponseStageTrace(ctx *RequestContext, response *ext_proc.ProcessingRes
 }
 
 // addResponseCostHeaders reports the cost of a buffered response, billed or
-// priced. A streamed response has already sent its headers by the time usage
-// arrives; its client reads a billed cost in the stream's usage.
+// priced, and its reasoning tokens. A streamed response has already sent its
+// headers by the time usage arrives; its client reads a billed cost and the
+// reasoning tokens in the stream's usage.
 func addResponseCostHeaders(ctx *RequestContext, response *ext_proc.ProcessingResponse) {
 	if ctx == nil {
 		return
 	}
 	addResponseBudgetHeaders(ctx, response)
+	if ctx.reasoningTokens > 0 {
+		setResponseBodyHeader(response, headers.VSRReasoningTokens, strconv.Itoa(ctx.reasoningTokens))
+	}
 	if !ctx.RequestCostPriced {
 		return
 	}

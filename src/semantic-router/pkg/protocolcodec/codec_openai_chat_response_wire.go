@@ -40,6 +40,9 @@ type chatResponseWire struct {
 	RemoteEngineID      *string         `json:"remote_engine_id,omitempty"`
 	RemoteHost          *string         `json:"remote_host,omitempty"`
 	RemotePort          *int64          `json:"remote_port,omitempty"`
+	// LM Studio reports generation statistics here, and an empty object on its
+	// OpenAI-compatible API. They are serving metadata, like vLLM's metrics.
+	Stats json.RawMessage `json:"stats,omitempty"`
 	// Groq attaches its request id here; it is provider metadata, not output.
 	XGroq json.RawMessage `json:"x_groq,omitempty"`
 	// Groq reports per-model usage for compound requests and null otherwise.
@@ -91,6 +94,8 @@ func (wire chatResponseWire) hasSearchResults() bool {
 }
 
 const vllmServingMetadataReason = "vLLM serving metadata is not model output; no client receives it"
+
+const lmStudioStatsReason = "LM Studio generation statistics are not model output; no client receives them"
 
 // vllmMetadataPresent reports a serving metadata member that carries a value.
 // Absent, null and empty members are the defaults vLLM and vLLM-Omni send.

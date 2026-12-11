@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -24,7 +25,7 @@ func TestUpstreamTransportErrorMalformedBodyUsesNativeClientFallback(t *testing.
 			}
 			protocolError := translated.TransportError.Error
 			if protocolError == nil || protocolError.Category != llmprotocol.ErrorUpstreamUnavailable ||
-				protocolError.Message != "model service returned an invalid error response" {
+				protocolError.Message != "the model service answered HTTP 503 with a reply that is not a readable error (20 bytes)" {
 				t.Fatalf("fallback semantics = %+v", protocolError)
 			}
 		})
@@ -105,11 +106,30 @@ func TestUpstreamTransportFallbackPreservesOnlySafeStatusSemantics(t *testing.T)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			protocolError := upstreamTransportFallback(test.status, test.body, nil)
+			wantMessage := fmt.Sprintf("the model service answered HTTP %d with an empty body", test.status)
+			if len(test.body) > 0 {
+				wantMessage = fmt.Sprintf("the model service answered HTTP %d with a reply that is not a readable error (%d bytes)", test.status, len(test.body))
+			}
 			if protocolError.Category != test.category || protocolError.Code != test.code ||
-				protocolError.Message != "model service returned an invalid error response" {
-				t.Fatalf("status %d fallback = %+v, want category=%q code=%q", test.status, protocolError, test.category, test.code)
+				protocolError.Message != wantMessage {
+				t.Fatalf("status %d fallback = %+v, want category=%q code=%q message=%q", test.status, protocolError, test.category, test.code, wantMessage)
 			}
 		})
+	}
+}
+
+// An error body the client's protocol cannot carry reaches the client as the
+// upstream status and what came back, without the body's text.
+func TestAnUndecodableUpstreamErrorPassesItsStatus(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{"", "the model service answered HTTP 500 with an empty body"},
+		{"  \n", "the model service answered HTTP 500 with an empty body"},
+		{"<html>oops</html>", "the model service answered HTTP 500 with a reply that is not a readable error (17 bytes)"},
+		{`{"detail":"prompt"}`, "the model service answered HTTP 500 with a reply that is not a readable error (19 bytes)"},
+	} {
+		if got := upstreamTransportFallback(500, []byte(tc.body), nil).Message; got != tc.want {
+			t.Errorf("body %q: message = %q, want %q", tc.body, got, tc.want)
+		}
 	}
 }
 

@@ -145,6 +145,48 @@ function underBasePath(input: RequestInfo | URL): RequestInfo | URL {
   return input instanceof Request ? new Request(target, input) : target
 }
 
+// Reads several components make on arrival, which can be megabytes at fleet scale. Concurrent GETs share one
+// download; each caller gets its own Response, and aborting one stops only that caller's wait.
+const SHARED_READS = new Set(['/api/router/config/all', '/api/router/config/global'])
+const inflightReads = new Map<string, Promise<{ body: ArrayBuffer; init: ResponseInit }>>()
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+
+function abortError(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
+}
+
+export function sharedRead(
+  key: string,
+  start: () => Promise<Response>,
+  signal?: AbortSignal | null,
+): Promise<Response> {
+  if (signal?.aborted) return Promise.reject(abortError(signal))
+  let shared = inflightReads.get(key)
+  if (!shared) {
+    shared = start()
+      .then(async (response) => ({
+        body: await response.arrayBuffer(),
+        init: {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        },
+      }))
+      .finally(() => inflightReads.delete(key))
+    inflightReads.set(key, shared)
+  }
+  const own = shared.then(
+    ({ body, init }) =>
+      new Response(NULL_BODY_STATUSES.has(init.status ?? 200) ? null : body.slice(0), init),
+  )
+  if (!signal) return own
+  return new Promise<Response>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+    own.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+  })
+}
+
 export function installAuthenticatedFetch(): void {
   if (typeof window === 'undefined' || typeof window.fetch !== 'function') {
     return
@@ -176,7 +218,19 @@ export function installAuthenticatedFetch(): void {
       }
     }
 
-    const response = await originalFetch(underBasePath(input), { ...init, headers })
+    const shareable =
+      protectedPath &&
+      url !== null &&
+      !(input instanceof Request) &&
+      requestMethod(input, init) === 'GET' &&
+      SHARED_READS.has(url.pathname)
+    const response = shareable
+      ? await sharedRead(
+          `${url.pathname}${url.search}`,
+          () => originalFetch(underBasePath(input), { ...init, headers, signal: undefined }),
+          init?.signal,
+        )
+      : await originalFetch(underBasePath(input), { ...init, headers })
     if (protectedPath && response.status === 401) {
       notifyUnauthorized()
     }

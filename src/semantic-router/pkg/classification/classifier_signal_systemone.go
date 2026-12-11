@@ -25,7 +25,8 @@ const unreadToolResult = "unreadable_tool_result"
 const unreadUserContent = "unreadable_user_content"
 
 // unreadImage is why a rule that reads the images read only part of them: an
-// image no decision model decodes, such as a remote URL or a GIF.
+// image no decision model decodes, such as a remote URL or a GIF, or one older
+// than the newest images its deployment reads (limits.max_images).
 const unreadImage = "unreadable_image"
 
 // unreadVideo is why a rule that reads the videos read only part of them: a
@@ -439,6 +440,9 @@ type systemOneCall struct {
 type systemOneCallResult struct {
 	response   modelservice.Response
 	answeredBy string // Configured deployment that returned a failover-enabled response.
+
+	// imagesLeftOut is whether answeredBy read fewer images than the call carried.
+	imagesLeftOut bool
 }
 
 // systemOneCalls groups rules by the deployment that answers them and the
@@ -461,6 +465,12 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 			chain = c.Config.DecisionDeploymentChain(deployment)
 		}
 		state := reading.state(asked.rule)
+		if images, dropped := c.newestImages(deployment, state.Images); dropped && len(chain) == 0 {
+			state.Images = images
+			if asked.unread == "" && asked.rule.FullCoverage() {
+				asked.unread = unreadImage
+			}
+		}
 		switch {
 		case guardScanned(asked):
 			if scan := c.guardScanOf(&scans, deployment, state, reading); scan != nil {
@@ -634,6 +644,16 @@ func decodedImages(images []string) ([]string, bool) {
 	return kept, len(kept) < len(images)
 }
 
+// newestImages keeps the last limits.max_images images of a deployment's card
+// and reports whether it left one out.
+func (c *Classifier) newestImages(deployment string, images []string) ([]string, bool) {
+	card, ok := c.deploymentCard(deployment)
+	if !ok || card.MaxImages <= 0 || len(images) <= card.MaxImages {
+		return images, false
+	}
+	return slices.Clone(images[len(images)-card.MaxImages:]), true
+}
+
 // decodedVideos keeps the videos a decision model decodes and reports
 // whether an input video is one no decision model decodes.
 func decodedVideos(videos []string) ([]string, bool) {
@@ -743,6 +763,9 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resu
 	}
 	recordPrivacyEvidence(results, call, result.response, err)
 	for _, asked := range call.rules {
+		if result.imagesLeftOut && asked.unread == "" && asked.rule.FullCoverage() {
+			asked.unread = unreadImage
+		}
 		rule := asked.rule
 		key := signalConfidenceKey(asked.signalType, rule.Name)
 		c.recordSignalExtraction(asked.signalType, rule.Name, latency)

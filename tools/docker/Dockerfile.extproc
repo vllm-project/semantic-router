@@ -97,10 +97,14 @@ RUN --mount=type=bind,from=torch-rocm-wheel,source=/wheels,target=/tmp/torch-whe
 # compiles a source's GPU targets one after another unless -parallel-jobs says
 # otherwise, so the slowest source took most of the stage on one core; the
 # targets now compile at once, with the same GPU code.
+FROM scratch AS causal-wheel-cache
+
 FROM torch-rocm-base AS causal-conv1d-rocm
 ARG ROCM_SDK=7.2.3
+ARG ROCM_TORCH_IMAGE
 ARG CAUSAL_CONV1D=causal-conv1d==1.7.0
 ARG CAUSAL_CONV1D_ARCHS=gfx90a,gfx942,gfx950,gfx1151
+ARG CAUSAL_WHEEL_PILOT=0
 RUN mkdir -p /etc/apt/keyrings && \
     python -c "import urllib.request; urllib.request.urlretrieve('https://repo.radeon.com/rocm/rocm.gpg.key', '/etc/apt/keyrings/rocm.asc')" && \
     echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/rocm.asc] https://repo.radeon.com/rocm/apt/$ROCM_SDK jammy main" \
@@ -109,10 +113,45 @@ RUN mkdir -p /etc/apt/keyrings && \
     apt-get update && \
     apt-get install -y --no-install-recommends g++ libxml2 hipcc hip-dev rocm-llvm rocm-device-libs hipcub-dev rocprim-dev && \
     rm -rf /var/lib/apt/lists/*
-RUN pip install setuptools==79.0.1 wheel==0.48.0 ninja==1.13.2 && \
-    CAUSAL_CONV1D_FORCE_BUILD=TRUE HIP_ARCHITECTURES="$CAUSAL_CONV1D_ARCHS" ROCM_PATH=/opt/rocm \
-      HIPCC_COMPILE_FLAGS_APPEND="-parallel-jobs=$(nproc)" \
-      pip wheel --no-build-isolation --no-deps --no-binary causal-conv1d --wheel-dir /wheels "$CAUSAL_CONV1D"
+RUN --mount=type=bind,from=causal-wheel-cache,target=/tmp/causal-cache \
+    --mount=type=bind,from=torch-rocm-wheel,source=/wheels,target=/tmp/torch-wheels \
+    --mount=type=bind,source=tools/ci/causal_wheel.py,target=/tmp/causal_wheel.py \
+    --mount=type=bind,source=tools/docker/Dockerfile.extproc,target=/tmp/Dockerfile.extproc \
+    pip install setuptools==79.0.1 wheel==0.48.0 ninja==1.13.2 && \
+    export CAUSAL_CONV1D_FORCE_BUILD=TRUE HIP_ARCHITECTURES="$CAUSAL_CONV1D_ARCHS" ROCM_PATH=/opt/rocm \
+      HIPCC_COMPILE_FLAGS_APPEND="-parallel-jobs=$(nproc)" && \
+    if [ "$CAUSAL_WHEEL_PILOT" = 1 ]; then \
+      python /tmp/causal_wheel.py build /tmp/causal-cache /wheels \
+        /tmp/torch-wheels/torch-*.whl /tmp/Dockerfile.extproc "$CAUSAL_CONV1D"; \
+    else \
+      pip wheel --no-build-isolation --no-deps --no-binary causal-conv1d --wheel-dir /wheels "$CAUSAL_CONV1D"; \
+    fi
+
+# The full image writes the small artifact to a mount scoped to this Main run.
+# The exporter reads only that mount, so a missing mount cannot rebuild the wheel.
+FROM causal-conv1d-rocm AS causal-wheel-output
+ARG CAUSAL_WHEEL_EXPORT_ID
+RUN --mount=type=cache,id=causal-wheel-${CAUSAL_WHEEL_EXPORT_ID},target=/tmp/causal-export,sharing=locked \
+    if [ -n "$CAUSAL_WHEEL_EXPORT_ID" ] && [ -s /wheels/manifest.json ]; then \
+      if ! (rm -f /tmp/causal-export/manifest.json && \
+          cp /wheels/causal_conv1d-*.whl /tmp/causal-export/ && \
+          cp /wheels/manifest.json /tmp/causal-export/); then \
+        echo "Could not stage the causal-conv1d wheel for export"; \
+      fi; \
+    fi
+
+FROM python-base AS causal-wheel-export-source
+ARG CAUSAL_WHEEL_EXPORT_ID
+RUN --mount=type=cache,id=causal-wheel-${CAUSAL_WHEEL_EXPORT_ID},target=/tmp/causal-export,sharing=locked,ro \
+    mkdir /wheel-artifact && \
+    if [ -n "$CAUSAL_WHEEL_EXPORT_ID" ] && [ -s /tmp/causal-export/manifest.json ]; then \
+      cp /tmp/causal-export/causal_conv1d-*.whl /tmp/causal-export/manifest.json /wheel-artifact/; \
+    else \
+      echo "No staged causal-conv1d wheel to export"; \
+    fi
+
+FROM scratch AS causal-wheel-artifact
+COPY --from=causal-wheel-export-source /wheel-artifact/ /
 
 # The ROCm image serves with the PyTorch of vLLM's ROCm image, not the official
 # wheel: its AOTriton (0.13.50) and ROCm 7.2.3 libraries give the released
@@ -165,7 +204,7 @@ COPY --from=rocm-torch-release ${RELEASE_SITE}/${ROCM_TORCH_DIST} ${SITE}/${ROCM
 COPY --from=rocm-torch-release ${RELEASE_SITE}/torchgen ${SITE}/torchgen
 COPY --from=rocm-torch-release ${RELEASE_SITE}/functorch ${SITE}/functorch
 ENV ROCM_PATH=/opt/rocm
-RUN --mount=type=bind,from=causal-conv1d-rocm,source=/wheels,target=/tmp/wheels \
+RUN --mount=type=bind,from=causal-wheel-output,source=/wheels,target=/tmp/wheels \
     ln -s /opt/rocm-7.2.3 /opt/rocm && \
     ln -sf libstdc++.so.6.0.35 /usr/lib/x86_64-linux-gnu/libstdc++.so.6 && \
     apt-mark hold libstdc++6 libgcc-s1 libgomp1 >/dev/null && \

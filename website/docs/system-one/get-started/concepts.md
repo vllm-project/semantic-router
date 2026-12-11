@@ -161,7 +161,8 @@ recipes[default].signals.pii[personal_data]: span_required: resolves to deployme
 ## Media inputs
 
 A rule reads every image the request carries with `input.image` and the
-current turn's videos with `input.video`. The answering deployment must declare that it reads the medium,
+current turn's videos with `input.video`. A deployment whose card limits the
+images of a request (`limits.max_images`) gets the newest that many. The answering deployment must declare that it reads the medium,
 or the configuration fails to load with `input_modality_unsupported`.
 
 - The d3 family and the Vela 3.0 d3 sizes read images.

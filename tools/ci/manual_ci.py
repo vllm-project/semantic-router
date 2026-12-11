@@ -631,6 +631,18 @@ def bootstrap_authorizations(
     return approved
 
 
+def receipt_handoff_source(record: dict) -> dict:
+    return {
+        key: record[key]
+        for key in (
+            "controller_run_id",
+            "controller_run_attempt",
+            "comment_id",
+            "plan_sha256",
+        )
+    }
+
+
 def resolve(client, event: dict, *, source: str, base: str) -> dict:
     if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
         return dict(NO_AUTHORIZATION)
@@ -657,6 +669,8 @@ def resolve(client, event: dict, *, source: str, base: str) -> dict:
     if trusted_queue_pull(client.request(f"repos/{repo}/pulls/{number}"), repo):
         return {"authorized": True, "scopes": ["affected"], "full": False}
     approved = bootstrap_authorizations(client, repo, number, run, identity)
+    receipt_sources = []
+    is_rerun = int(os.environ.get("GITHUB_RUN_ATTEMPT", "1")) > 1
     name = f"ci-manual-authorization-{run_id}"
     artifacts = client.request(
         f"repos/{repo}/actions/artifacts?name={name}&per_page={PAGE_SIZE}"
@@ -675,12 +689,16 @@ def resolve(client, event: dict, *, source: str, base: str) -> dict:
                 and trusted_controller(client, repo, record, artifact)
             ):
                 approved.append(record)
+                # Bootstrap approvals do not have a verified controller artifact.
+                if is_rerun and "plan_sha256" in record:
+                    receipt_sources.append(receipt_handoff_source(record))
         except (ManualCIError, KeyError, TypeError, ValueError):
             continue  # Malformed or obsolete authorization never permits execution.
     return {
         "authorized": bool(approved),
         "scopes": sorted({scope for record in approved for scope in record["scopes"]}),
         "full": any(record["full"] for record in approved),
+        **({"receipt_sources": receipt_sources} if receipt_sources else {}),
     }
 
 
