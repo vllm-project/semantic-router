@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+import shutil
 from pathlib import Path
 
 import pytest
@@ -13,12 +15,22 @@ from tuning.confidence_calibration import (
     build_artifact,
     evaluate_threshold,
     load_confidence_inputs,
+    runtime_normalization,
     write_artifact,
+)
+from tuning.scenarios.confidence import (
+    hybrid_confidence,
+    normalize_logprob,
+    normalize_margin,
 )
 
 FIXTURE_MANIFEST = (
     Path(__file__).parent / "fixtures" / "confidence_calibration_v1" / "manifest.json"
 )
+HYBRID_FIXTURE_DIR = (
+    Path(__file__).parent / "fixtures" / "confidence_calibration_hybrid_v1"
+)
+HYBRID_FIXTURE_MANIFEST = HYBRID_FIXTURE_DIR / "manifest.json"
 
 
 def _avg_logprob(confidence: float) -> float:
@@ -340,3 +352,154 @@ def test_manifest_cli_builds_artifact_from_outside_repository(tmp_path):
     artifact = json.loads(output.read_text())
     assert artifact == build_artifact(FIXTURE_MANIFEST)
     assert artifact["artifact_id"] in result.stdout
+
+
+def _copy_hybrid_fixture(tmp_path: Path, **changes) -> Path:
+    """Copy the hybrid fixture and apply top-level manifest changes (None removes a key)."""
+    root = tmp_path / "hybrid"
+    shutil.copytree(HYBRID_FIXTURE_DIR, root)
+    manifest_path = root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for key, value in changes.items():
+        if value is None:
+            manifest.pop(key, None)
+        else:
+            manifest[key] = value
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    return manifest_path
+
+
+@pytest.mark.parametrize(
+    ("margin", "expected"),
+    [
+        (-1.0, 0.0),
+        (0.0, 0.0),
+        (3.0, 1.0 - math.exp(-1.0)),
+        (30.0, 1.0 - math.exp(-10.0)),
+    ],
+)
+def test_normalize_margin_matches_runtime(margin, expected):
+    # pkg/looper/escalate.go normalizeMargin: 0 for margin <= 0, else 1 - exp(-margin/3).
+    assert normalize_margin(margin) == pytest.approx(expected)
+
+
+def test_hybrid_confidence_matches_runtime_weighted_sum():
+    expected = 0.65 * 0.5 + 0.35 * (1.0 - math.exp(-1.0))
+    assert hybrid_confidence(-1.5, 3.0, 0.65, 0.35) == pytest.approx(expected)
+    assert hybrid_confidence(-1.5, 3.0) == pytest.approx(
+        0.5 * normalize_logprob(-1.5) + 0.5 * normalize_margin(3.0)
+    )
+
+
+def test_hybrid_fixture_scores_with_declared_weights():
+    _, splits, _ = load_confidence_inputs(HYBRID_FIXTURE_MANIFEST)
+    small = json.loads(
+        (HYBRID_FIXTURE_DIR / "small-calibration.json").read_text(encoding="utf-8")
+    )
+    expected = {
+        item["question_id"]: hybrid_confidence(
+            item["avg_logprob"], item["avg_margin"], 0.65, 0.35
+        )
+        for item in small
+    }
+    assert {r.question_id: r.confidence for r in splits["calibration"]} == (
+        pytest.approx(expected)
+    )
+
+
+def test_hybrid_fixture_separates_answers_that_avg_logprob_cannot():
+    artifact = build_artifact(HYBRID_FIXTURE_MANIFEST)
+
+    assert artifact == build_artifact(HYBRID_FIXTURE_MANIFEST)
+    assert artifact["method"] == "hybrid"
+    assert artifact["normalization"] == runtime_normalization("hybrid")
+    assert artifact["hybrid_weights"] == {"logprob_weight": 0.65, "margin_weight": 0.35}
+    assert artifact["unsupported_regions"] == ["confidence methods other than hybrid"]
+    assert artifact["status"] == "candidate"
+    # c1 and c2 are the only wrong small answers; the threshold falls between
+    # c2's and c3's hybrid scores and escalates exactly those two.
+    low = hybrid_confidence(-0.2, 0.8, 0.65, 0.35)
+    high = hybrid_confidence(-0.1, 6.0, 0.65, 0.35)
+    assert low < artifact["selection"]["threshold"] < high
+    assert artifact["metrics"]["calibration"]["escalated"] == 2
+    assert artifact["metrics"]["calibration"]["accuracy"] == 1.0
+
+    # Every answer has avg_logprob confidence >= 0.9, so avg_logprob with the
+    # same data and the 0.72 policy escalates nothing.
+    small = json.loads(
+        (HYBRID_FIXTURE_DIR / "small-calibration.json").read_text(encoding="utf-8")
+    )
+    assert min(normalize_logprob(item["avg_logprob"]) for item in small) >= 0.9
+
+
+def test_margin_method_reads_avg_margin(tmp_path: Path):
+    manifest_path = _copy_hybrid_fixture(
+        tmp_path,
+        method="margin",
+        normalization=runtime_normalization("margin"),
+        hybrid_weights=None,
+    )
+
+    artifact = build_artifact(manifest_path)
+    _, splits, _ = load_confidence_inputs(manifest_path)
+
+    assert artifact["method"] == "margin"
+    assert "hybrid_weights" not in artifact
+    assert [r.confidence for r in splits["held_out"]] == pytest.approx(
+        [normalize_margin(m) for m in (0.4, 0.8, 6.0, 9.0)]
+    )
+
+
+def test_hybrid_without_weights_uses_runtime_defaults(tmp_path: Path):
+    manifest_path = _copy_hybrid_fixture(tmp_path, hybrid_weights=None)
+
+    artifact = build_artifact(manifest_path)
+    _, splits, _ = load_confidence_inputs(manifest_path)
+
+    assert artifact["hybrid_weights"] == {"logprob_weight": 0.5, "margin_weight": 0.5}
+    assert splits["calibration"][0].confidence == pytest.approx(
+        hybrid_confidence(-0.3, 0.4)
+    )
+
+
+def test_margin_method_requires_avg_margin(tmp_path: Path):
+    manifest_path = _copy_hybrid_fixture(tmp_path)
+    small_path = manifest_path.parent / "small-calibration.json"
+    small = json.loads(small_path.read_text(encoding="utf-8"))
+    del small[0]["avg_margin"]
+    small_path.write_text(json.dumps(small), encoding="utf-8")
+
+    with pytest.raises(
+        ConfidenceCalibrationError, match="c1.avg_margin must be numeric"
+    ):
+        load_confidence_inputs(manifest_path)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"method": "self_verify"}, "method must be one of"),
+        (
+            {"normalization": runtime_normalization("avg_logprob")},
+            "runtime hybrid transform",
+        ),
+        (
+            {"method": "margin", "normalization": runtime_normalization("margin")},
+            "hybrid_weights applies only to method 'hybrid'",
+        ),
+        (
+            {"hybrid_weights": {"logprob_weight": 0.0, "margin_weight": 1.0}},
+            "treats 0 as the 0.5 default",
+        ),
+        (
+            {"hybrid_weights": {"logprob_weight": 0.6, "margin_weight": 0.6}},
+            "must sum to 1",
+        ),
+        ({"hybrid_weights": {"logprob_weight": 1.0}}, "exactly logprob_weight"),
+    ],
+)
+def test_manifest_rejects_inconsistent_method_settings(tmp_path, changes, message):
+    manifest_path = _copy_hybrid_fixture(tmp_path, **changes)
+
+    with pytest.raises(ConfidenceCalibrationError, match=message):
+        load_confidence_inputs(manifest_path)
