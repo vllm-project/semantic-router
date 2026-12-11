@@ -1117,6 +1117,9 @@ recorded PASS from its ledger record for audit.
 
 For a staged search, use a v3 protocol with `stage_transitions: true` and
 `methods: [tree_guided]`. Reserve the trial slots with `search-enroll`.
+Set `budget.proposal_model_tokens` to `0` when the allocator and edit
+materializer run without a proposer model. Submit an empty usage `calls`
+list when freezing such a search.
 The split, baseline objectives, trial slots and total episode budget stay
 bound to this enrollment. Initialize the stage from measured target-dev
 prefixes of the initial policy.

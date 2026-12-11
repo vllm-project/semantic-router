@@ -398,8 +398,12 @@ def preflight(ledger, args):
     check(
         isinstance(budget, dict)
         and set(budget) == {"episodes", "proposal_model_tokens"}
-        and all(type(n) is int and n > 0 for n in budget.values()),
-        "declare a shared positive whole-episode and proposer-token budget",
+        and type(budget["episodes"]) is int
+        and budget["episodes"] > 0
+        and type(budget["proposal_model_tokens"]) is int
+        and budget["proposal_model_tokens"] >= (0 if configurable else 1),
+        "declare a positive integer episode budget and an integer proposer-token budget "
+        "(v3 allows zero for a search without model proposals)",
     )
     checks = (
         ledger.measure(protocol["based_on"]),

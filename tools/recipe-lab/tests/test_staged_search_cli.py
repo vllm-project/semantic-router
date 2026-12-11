@@ -152,7 +152,7 @@ def enroll(trial):
             "stage_transitions": True,
             "tree": None,
             "action_spaces": [],
-            "budget": {"episodes": 12, "proposal_model_tokens": 16},
+            "budget": {"episodes": 12, "proposal_model_tokens": 0},
             "split_plans": splits,
         },
     )
