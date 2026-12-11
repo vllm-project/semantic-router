@@ -66,42 +66,78 @@ func (c *InMemoryCache) AddExact(
 		return err
 	}
 	key := exactCacheStorageKey(partition, fingerprint)
-	now := time.Now()
-	c.exactWrites++
-	if c.exactWrites%exactSweepInterval == 0 {
-		c.sweepExpiredExactLocked(now)
-	}
 	if _, replacing := c.exactEntries[key]; !replacing &&
 		c.maxEntries > 0 && len(c.exactEntries) >= c.maxEntries {
-		c.evictExactLocked(now)
+		c.evictExactLocked(time.Now())
 	}
 	c.exactEntries[key] = entry
+	c.scheduleExactSweepLocked(entry.expiresAt)
 	return nil
 }
 
-// exactSweepInterval is how many exact writes pass between sweeps of expired
-// exact entries, so an entry nobody looks up again cannot stay resident when
-// max_entries is unlimited or the TTL cleanup ticker is off.
-const exactSweepInterval = 256
+// scheduleExactSweepLocked makes sure a sweep runs once an entry expiring at
+// expiresAt has expired, so expired entries are reclaimed without a lookup or
+// further writes. c.exactNextExpiry is the earliest expiry a sweep has not yet
+// handled. Caller must hold the write lock.
+func (c *InMemoryCache) scheduleExactSweepLocked(expiresAt time.Time) {
+	if expiresAt.IsZero() || c.exactClosed {
+		return
+	}
+	if !c.exactNextExpiry.IsZero() && !expiresAt.Before(c.exactNextExpiry) {
+		return
+	}
+	c.exactNextExpiry = expiresAt
+	// A sweep deletes an entry once now is after its expiry; the extra
+	// millisecond keeps the timer from firing at the boundary.
+	delay := time.Until(expiresAt) + time.Millisecond
+	if c.exactSweepTimer == nil {
+		c.exactSweepTimer = time.AfterFunc(delay, c.runExactSweep)
+		return
+	}
+	c.exactSweepTimer.Reset(delay)
+}
 
-// sweepExpiredExactLocked deletes every expired exact entry. Caller must hold
-// the write lock.
+// runExactSweep is the expiry timer's callback.
+func (c *InMemoryCache) runExactSweep() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.exactClosed {
+		return
+	}
+	c.sweepExpiredExactLocked(time.Now())
+}
+
+// sweepExpiredExactLocked deletes every expired exact entry and schedules the
+// next sweep at the earliest remaining expiry. Caller must hold the write
+// lock.
 func (c *InMemoryCache) sweepExpiredExactLocked(now time.Time) int {
 	removed := 0
+	var next time.Time
 	for key, entry := range c.exactEntries {
-		if !entry.expiresAt.IsZero() && now.After(entry.expiresAt) {
+		if entry.expiresAt.IsZero() {
+			continue
+		}
+		if now.After(entry.expiresAt) {
 			delete(c.exactEntries, key)
 			removed++
+			continue
+		}
+		if next.IsZero() || entry.expiresAt.Before(next) {
+			next = entry.expiresAt
 		}
 	}
+	c.exactNextExpiry = time.Time{}
+	c.scheduleExactSweepLocked(next)
 	return removed
 }
 
 // evictExactLocked makes room for one exact entry. Expired entries go first;
-// only when none has expired does a live entry make way. Caller must hold the
-// write lock.
+// only when none has expired does a live entry make way. The full sweep runs
+// only once the earliest tracked expiry has passed, so inserts into a full
+// tier of live entries do not scan it. Caller must hold the write lock.
 func (c *InMemoryCache) evictExactLocked(now time.Time) {
-	if c.sweepExpiredExactLocked(now) > 0 {
+	if !c.exactNextExpiry.IsZero() && now.After(c.exactNextExpiry) &&
+		c.sweepExpiredExactLocked(now) > 0 {
 		return
 	}
 	for key := range c.exactEntries {

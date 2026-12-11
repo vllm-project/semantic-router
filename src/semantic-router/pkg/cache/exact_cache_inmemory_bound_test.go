@@ -137,3 +137,49 @@ func TestInMemoryExactTierOverwriteEvictsNothing(t *testing.T) {
 		t.Fatalf("overwriting an existing key of a full tier evicted %d unrelated answer(s)", 1000-resident)
 	}
 }
+
+// With the store TTL off (no cleanup ticker), an exact entry with its own TTL
+// must be reclaimed at its expiry, without a lookup or further writes.
+func TestInMemoryExactTierReclaimsExpiredEntriesWithoutTraffic(t *testing.T) {
+	store := NewInMemoryCache(InMemoryCacheOptions{Enabled: true})
+	t.Cleanup(func() { _ = store.Close() })
+	for i := 0; i < 10; i++ {
+		if err := store.AddExact(context.Background(), "p", fmt.Sprintf("fp-%d", i), []byte("answer"), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for exactResident(store) > 0 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if resident := exactResident(store); resident != 0 {
+		t.Fatalf("%d expired exact entries are still resident 2 s after their TTL with no traffic", resident)
+	}
+}
+
+// BenchmarkInMemoryExactInsertFullLiveCache measures new-key inserts into a
+// full exact tier whose entries are all live.
+func BenchmarkInMemoryExactInsertFullLiveCache(b *testing.B) {
+	const capacity = 10000
+	store := NewInMemoryCache(InMemoryCacheOptions{Enabled: true, MaxEntries: capacity})
+	b.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	body := []byte(`{"answer":"cached"}`)
+	for i := 0; i < capacity; i++ {
+		if err := store.AddExact(ctx, "p", fmt.Sprintf("seed-%d", i), body, 3600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	keys := make([]string, b.N)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("new-%d", i)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := store.AddExact(ctx, "p", keys[i], body, 3600); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

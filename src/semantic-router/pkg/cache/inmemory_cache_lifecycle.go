@@ -27,6 +27,11 @@ func (c *InMemoryCache) Close() error {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 
+		c.exactClosed = true
+		if c.exactSweepTimer != nil {
+			c.exactSweepTimer.Stop()
+		}
+
 		// Clear all entries to free memory
 		c.entries = nil
 
