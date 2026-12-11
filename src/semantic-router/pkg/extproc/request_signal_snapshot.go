@@ -60,6 +60,9 @@ type requestSignalSnapshot struct {
 	// assistant message whose arguments miss a required property of the tool
 	// they name (or are not a JSON object at all).
 	InvalidToolCalls int
+	// TurnOutcomes reads the failed_test_result, interrupted_turn and
+	// repeated_instruction facts.
+	TurnOutcomes classification.TurnOutcomeScan
 	// sourceFormat is the request's wire format and toolCalls its tool calls
 	// by ID, from which ToolFailures reads what each result answers.
 	sourceFormat llmprotocol.WireFormat

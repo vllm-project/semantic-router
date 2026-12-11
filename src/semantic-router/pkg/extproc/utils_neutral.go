@@ -129,6 +129,7 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		if !message.WithToolResults {
 			result.ToolFailures = classification.ToolFailureCount{}
 		}
+		result.TurnOutcomes.User(text, message.WithToolResults)
 		recordUserInputModalities(result, message.Content, text)
 		if text != "" {
 			if result.UserContent != "" {
@@ -139,6 +140,7 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		}
 	case llmprotocol.RoleAssistant:
 		result.AssistantMessageCount++
+		result.TurnOutcomes.Assistant()
 		result.HasAssistantReply = result.HasAssistantReply || text != ""
 		recordNonUserSignalMessage(result, role, text)
 		if text != "" {
@@ -178,8 +180,10 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 			if content.ToolResult == nil {
 				continue
 			}
+			resultText := semanticText(content.ToolResult.Content)
 			result.ToolFailures.Observe(classification.ToolResultStatusOf(result.sourceFormat,
-				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, semanticText(content.ToolResult.Content)))
+				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, resultText))
+			result.TurnOutcomes.ToolResult(resultText)
 			if looper.IsWorkflowToolCallID(content.ToolResult.CallID) {
 				result.LastMessageFlowToolResult = true
 			}
