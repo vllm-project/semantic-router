@@ -386,3 +386,25 @@ export function modelColorsOf(view: SessionView): Map<string, string> {
   })
   return categoryColors(models, MODEL_PALETTE)
 }
+
+/** A fleet group's name; requests without a harness or recipe come back as an empty one. */
+export function groupLabel(group: string): string {
+  return group || 'none'
+}
+
+/** A session's harness; a client the Router recognised as none (a plain API caller) has an empty one. */
+export function harnessLabel(harness: string): string {
+  return harness || 'no harness'
+}
+
+/** The actual cost against the best counterfactual, signed, and plain 0% when they are the same. */
+export function deltaLabel(
+  actual: number,
+  best: number,
+): { text: string; tone: 'better' | 'worse' | 'same' } {
+  const delta = best ? actual / best - 1 : 0
+  if (Math.abs(delta) < 0.005) return { text: '0%', tone: 'same' }
+  return delta < 0
+    ? { text: `−${formatPercent(-delta)}`, tone: 'better' }
+    : { text: `+${formatPercent(delta)}`, tone: 'worse' }
+}
