@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from typing_extensions import TypeIs
 
     from ....accel.kernels import KernelSet
+    from .branch_cache import PackedAttention
     from .qwen3_5 import GatedDeltaNet
 
 CAUSAL = "causal"
@@ -573,6 +574,7 @@ class StaticBranches:
         self.leads = views["leads"].view(-1, shape.window - 1)
         self.host = host
         self.readout: torch.Tensor | None = None
+        self.packed_attention: PackedAttention | None = None
         self.cu_states_host = host["cu_states"] if host else None
         self.cu_blocks_host = host["cu_blocks"] if host else None
         self.cu_keys_host = host["cu_keys"] if host else None
@@ -714,6 +716,7 @@ def branch_attention(
     q, k, v = (x[0].transpose(0, 1).to(dtype).contiguous() for x in (query, key, value))
     b = branches
     split = b.attention_split
+    cached = b.packed_attention if is_static(b) else None
     outputs = []
     if split:
         states = (b.cu_states, b.cu_states_host, b.max_state)
@@ -721,12 +724,20 @@ def branch_attention(
             q[:split], k[:split], v[:split], states, states,
             causal=not b.state_bidirectional, scale=scaling, groups=groups,
         ))  # fmt: skip
-    outputs.append(_attend(
+    blocks = (b.cu_blocks, b.cu_blocks_host, b.max_block)
+    if cached is not None and cached.cu_q is not None:
+        # A merged layout starts with its state segments. On a hit they
+        # have zero queries, with the original K/V and max lengths intact.
+        assert not split
+        q = q[cached.rows :]
+        blocks = (cached.cu_q, None, b.max_block)
+    out = _attend(
         q[split:], k[b.block_keys], v[b.block_keys],
-        (b.cu_blocks, b.cu_blocks_host, b.max_block),
+        blocks,
         (b.cu_keys, b.cu_keys_host, b.max_keys),
         causal=not b.block_bidirectional, scale=scaling, groups=groups,
-    ))  # fmt: skip
+    )  # fmt: skip
+    outputs.append(cached.combine(out) if cached is not None else out)
     return (torch.cat(outputs) if len(outputs) > 1 else outputs[0])[None]
 
 

@@ -41,6 +41,7 @@ import torch
 
 from ... import dtypes, quantization
 from ... import media as workers
+from ...cache import LRUCache
 from ...errors import (
     INVALID_MODEL_OUTPUT,
     INVALID_QUESTION,
@@ -263,6 +264,11 @@ class Decision3Family(ModelFamily):
             "attention_mode": details.decision_config.get("attention_mode", "causal"),
         }
         quantized = quantization.parse(details.config)
+        state_cache_bytes = self.options.model_options.get("state_cache_bytes", 0)
+        if type(state_cache_bytes) is not int or state_cache_bytes < 0:
+            raise ValueError("state_cache_bytes must be a non-negative integer")
+        if state_cache_bytes and not pkg.is_state_once(details.decision_config):
+            raise ValueError("state_cache_bytes requires a state-once model")
         backbone = BackboneSpec(
             model_type="qwen3_5_text",
             config=text,
@@ -317,6 +323,7 @@ class Decision3Family(ModelFamily):
             kernel_variants=CONV_VARIANT,
             requires=backbone.requires,
             towers=towers,
+            state_cache_bytes=state_cache_bytes,
         )
 
     def load(
@@ -599,10 +606,8 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         self.limit = info.limits["max_input_tokens"]
         # The length the model was validated at caps each question unless the request asks for long context.
         self.validated: int | None = info.limits.get("validated_input_tokens")
-        self.media_cache: mc.LRUCache[Any] = mc.LRUCache(mc.MEDIA_CACHE_BYTES)
-        self.feature_cache: mc.LRUCache[torch.Tensor] = mc.LRUCache(
-            mc.FEATURE_CACHE_BYTES
-        )
+        self.media_cache: LRUCache[Any] = LRUCache(mc.MEDIA_CACHE_BYTES)
+        self.feature_cache: LRUCache[torch.Tensor] = LRUCache(mc.FEATURE_CACHE_BYTES)
         # The package's isotonic Box-confidence map (decision_config ``systemone.box_calibration``:
         # [[raw, calibrated], ...]), fitted on BoxSet-dev for a size that passed its Box bar.
         self.box_calibration = (decision.get("systemone") or {}).get("box_calibration")
