@@ -199,14 +199,21 @@ func sharedTextStateClassifierFor(t *testing.T, gateway http.Handler, document, 
 // question an agent session's instruction rules ask beside their others.
 func paceFragment(t *testing.T) string {
 	t.Helper()
+	return systemOneFragment(t, "pace.yaml", "pace")
+}
+
+// systemOneFragment is the systemone rule name of a file in
+// config/fragments/signal/systemone, as a rule list entry.
+func systemOneFragment(t *testing.T, fragment, name string) string {
+	t.Helper()
 	_, file, _, _ := runtime.Caller(0)
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../config/fragments/signal/systemone/pace.yaml"))
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../config/fragments/signal/systemone", fragment))
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := strings.Index(string(data), "        - name: pace")
+	at := strings.Index(string(data), "        - name: "+name+"\n")
 	if at < 0 {
-		t.Fatal("the fragment asks no pace question")
+		t.Fatalf("%s asks no %s question", fragment, name)
 	}
 	return string(data)[at:]
 }

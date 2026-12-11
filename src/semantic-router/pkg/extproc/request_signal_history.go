@@ -46,6 +46,7 @@ type signalConversationHistory struct {
 	lastUserAfterToolResult   bool
 	failedToolResults         int
 	invalidToolCalls          int
+	turnOutcome               classification.TurnOutcome
 }
 
 func signalConversationHistoryFromSnapshot(result *requestSignalSnapshot) signalConversationHistory {
@@ -88,6 +89,7 @@ func signalConversationHistoryFromSnapshot(result *requestSignalSnapshot) signal
 		lastUserAfterToolResult:   result.LastUserAfterToolResult,
 		failedToolResults:         result.ToolFailures.Failed,
 		invalidToolCalls:          result.InvalidToolCalls,
+		turnOutcome:               result.TurnOutcomes.Outcome(),
 	}
 }
 

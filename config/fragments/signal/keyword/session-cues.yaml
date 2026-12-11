@@ -1,0 +1,55 @@
+recipes:
+  - name: default
+    signals:
+      keywords:
+        # Cues for how an agent session's instruction relates to the last
+        # answer, in English and Chinese: the deterministic reading a
+        # session's rules fall back on when the decision model's continuity
+        # and feedback answers are missing. Each is anchored. The satisfied,
+        # side and back cues open the instruction, and the wrong cue refers to
+        # the last answer, so a task that mentions failures, such as "fix
+        # anything that fails", is not a complaint.
+        - name: satisfied_cue
+          description: The instruction opens by approving the last answer or by asking to go on.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\A[\s"“*]*(?:looks good|looks great|lgtm|good|great|nice|perfect|excellent|awesome|thanks|thank you|ok|okay|cool|that works|it works|continue|keep going|go on|go ahead|carry on|next)\b'
+            - '\A[\s"“*]*(?:好的|很好|不错|没错|可以了|谢谢|继续|接着|好[，,。.!！ ])'
+          case_sensitive: false
+        - name: side_cue
+          description: The instruction says it asks about another topic.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\b(?:unrelated|different topic|separate question|side question|off[- ]topic|by the way|btw)\b'
+            - '(?i)\A[\s"“*]*(?:quick question|random question)\b'
+            - '(?:顺便问|另外问|题外话|无关的问题|插一句)'
+          case_sensitive: false
+        - name: back_cue
+          description: The instruction opens by going back to an earlier task.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\A[\s"“*]*(?:back to|returning to|going back to|now back to|ok,? back to)\b'
+            - '\A[\s"“*]*(?:回到|再回到|回头看)'
+          case_sensitive: false
+        - name: wrong_cue
+          description: The instruction says the last answer is wrong or still fails.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\b(?:that|this|it|your (?:answer|fix|change|code|patch))(?:''s| is| was)? (?:wrong|incorrect|not right|broken)\b'
+            - '(?i)\b(?:that|this|it)(?: still)? (?:doesn.?t|does not|didn.?t|did not) work\b'
+            - '(?i)\bstill (?:fails|failing|broken|crashes|crashing|wrong|doesn.?t work|does not work|the same error)\b'
+            - '(?i)\b(?:you broke|not what i asked|try again|redo it)\b'
+            - '(?:不对(?:[^称]|$)|(?:^|[^没])错了|还是不行|还是报错|还是失败|不是我要的|重新来)'
+          case_sensitive: false
+        - name: approach_cue
+          description: The instruction asks for another approach.
+          operator: OR
+          method: regex
+          keywords:
+            - '(?i)\b(?:another|a different|other) (?:approach|way|method|solution)\b'
+            - '(?:换个思路|换个方法|换一种方法|换种方式)'
+          case_sensitive: false
