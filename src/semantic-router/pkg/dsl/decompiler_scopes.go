@@ -65,6 +65,9 @@ func writeEntrypoints(sb *strings.Builder, entrypoints []config.EntrypointMappin
 		}
 		fmt.Fprintf(sb, "  model_names: %s\n", formatStringArray(entrypoint.ModelNames))
 		fmt.Fprintf(sb, "  recipe: %q\n", entrypoint.Recipe)
+		if auth := entrypoint.ClientAuth; auth != nil {
+			fmt.Fprintf(sb, "  client_auth: { type: %q, api_key_envs: %s }\n", auth.Type, formatStringArray(auth.APIKeyEnvs))
+		}
 		if entrypoint.ReviewModel != "" {
 			fmt.Fprintf(sb, "  review_model: %q\n", entrypoint.ReviewModel)
 		}
@@ -145,6 +148,7 @@ func appendConfigScopesToAST(prog *Program, cfg *config.RouterConfig) {
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
 			Recipe:      string(entrypoint.Recipe),
 			Default:     entrypoint.Default,
+			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,
 
