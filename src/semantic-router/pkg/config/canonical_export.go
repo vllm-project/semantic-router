@@ -25,6 +25,7 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 				DefaultModel:             cfg.DefaultModel,
 				DefaultReasoningEffort:   cfg.DefaultReasoningEffort,
 				ReasoningMinOutputTokens: cfg.ReasoningMinOutputTokens,
+				ReasoningEffortPolicy:    cfg.ReasoningEffortPolicy,
 				TLS:                      cloneProviderDefaultsTLS(cfg.DefaultBackendTLS),
 			},
 			Models: canonicalProviderModelsFromRouterConfig(cfg),

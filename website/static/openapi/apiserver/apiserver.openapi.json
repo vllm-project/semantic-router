@@ -19954,6 +19954,10 @@
                               "pricing_source": {
                                 "type": "string"
                               },
+                              "reasoning_tokens": {
+                                "nullable": true,
+                                "type": "integer"
+                              },
                               "router_calls": {
                                 "nullable": true,
                                 "type": "array",
@@ -20185,6 +20189,9 @@
                             "type": "boolean"
                           },
                           "jailbreak_type": {
+                            "type": "string"
+                          },
+                          "ladder_move": {
                             "type": "string"
                           },
                           "learning": {
@@ -21357,6 +21364,9 @@
                             "type": "number"
                           },
                           "reasoning_effort": {
+                            "type": "string"
+                          },
+                          "reasoning_effort_source": {
                             "type": "string"
                           },
                           "reasoning_mode": {
@@ -28081,6 +28091,10 @@
                         "pricing_source": {
                           "type": "string"
                         },
+                        "reasoning_tokens": {
+                          "nullable": true,
+                          "type": "integer"
+                        },
                         "router_calls": {
                           "nullable": true,
                           "type": "array",
@@ -28312,6 +28326,9 @@
                       "type": "boolean"
                     },
                     "jailbreak_type": {
+                      "type": "string"
+                    },
+                    "ladder_move": {
                       "type": "string"
                     },
                     "learning": {
@@ -29484,6 +29501,9 @@
                       "type": "number"
                     },
                     "reasoning_effort": {
+                      "type": "string"
+                    },
+                    "reasoning_effort_source": {
                       "type": "string"
                     },
                     "reasoning_mode": {

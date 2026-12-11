@@ -188,6 +188,14 @@
       "model_runtime vllm-sr/Decision-2.0-Kai-0.6B@cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764 auto replicas=0"
     ]
   },
+  "config/fragments/signal/systemone/pace.yaml": {
+    "signals": {
+      "default/systemone.pace": "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
+    },
+    "started": [
+      "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
+    ]
+  },
   "config/fragments/signal/systemone/preference.yaml": {
     "signals": {
       "default/systemone.preference": "model_runtime vllm-sr/vela3-fast@7cbefd4b92b57234bd0ffb9872451e81abcdac79 cpu replicas=0"
@@ -907,7 +915,11 @@
       "default/pii.pii_deny_all": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
     }
   },
-  "e2e/profiles/progress-gate/values.yaml": {},
+  "e2e/profiles/progress-gate/values.yaml": {
+    "signals": {
+      "agent-guard/jailbreak.injected": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
+    }
+  },
   "e2e/profiles/provider-protocols/values.yaml": {},
   "e2e/profiles/rag-hybrid-search/values.yaml": {},
   "e2e/profiles/remote-embedding/values.yaml": {
@@ -921,6 +933,7 @@
   "e2e/profiles/route-action/values.yaml": {
     "signals": {
       "default/jailbreak.prompt_attack": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
+      "refusal/refusal.declined": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone",
       "response-guard/jailbreak.unsafe_completion": "systemone http://provider-mocker.default.svc.cluster.local:8000/v1/systemone e2e/fake-systemone"
     }
   },

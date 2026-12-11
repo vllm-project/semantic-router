@@ -351,7 +351,7 @@ const DECISION_DECLARATIVE_OVERRIDES: FieldSchema[] = [
         label: 'Prefer Prefix Retention',
         type: 'boolean',
       },
-      { key: 'move', label: 'Move', type: 'select', options: ['', 'up', 'down', 'keep'] },
+      { key: 'move', label: 'Move', type: 'select', options: ['', 'up', 'down', 'keep', 'next_model'] },
     ],
   },
   {

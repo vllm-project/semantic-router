@@ -35,6 +35,7 @@ from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
 from .errors import (
     PackageError,
     RuntimeServiceError,
+    UnsupportedArgumentError,
     UnsupportedDeviceError,
     VerificationError,
     with_reason,
@@ -457,7 +458,7 @@ class ServedModel:
         package = family.verify(ref)
         if limit is not None:
             if limit > package.max_input_tokens:
-                raise RuntimeError(
+                raise UnsupportedArgumentError(
                     f"max_model_len {limit} is above {package.model_name}'s "
                     f"limit of {package.max_input_tokens} tokens"
                 )
@@ -1175,7 +1176,8 @@ class Runtime:
     def _load_all(self) -> None:
         """Load every model in order, then reload the ones that failed with back-off.
 
-        A model whose package or golden answers are wrong, or that no
+        A model whose package or golden answers are wrong, whose package
+        cannot honour its arguments (``UnsupportedArgumentError``), or that no
         device it may use can serve (``UnsupportedDeviceError``), stays failed
         at once. Any other failure (no device with enough free memory, a
         download, a busy device) is retried ``load_attempts`` times in all,
@@ -1217,7 +1219,12 @@ class Runtime:
                         return
                 except _RuntimeStoppingError:
                     return
-                except (PackageError, UnsupportedDeviceError, VerificationError) as exc:
+                except (
+                    PackageError,
+                    UnsupportedArgumentError,
+                    UnsupportedDeviceError,
+                    VerificationError,
+                ) as exc:
                     log.error("loading %s failed: %s", served.label, exc)
                     served.health.set("failed", f"{type(exc).__name__}: {exc}")
                 except Exception as exc:

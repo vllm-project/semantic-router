@@ -28,6 +28,8 @@ config:
       default: true
     - model_names: [vllm-sr/response-guard]
       recipe: response-guard
+    - model_names: [vllm-sr/refusal]
+      recipe: refusal
   recipes:
     - name: default
       decisions:
@@ -146,6 +148,73 @@ config:
             predicate:
               gte: 0.5
             stage: response
+    # Refusal reads the model's answer, so only a response_guard acts on it.
+    # Keyword probes pick the decision, as in the response-guard recipe.
+    - name: refusal
+      decisions:
+        - name: refusal_block
+          description: Blocks an answer the refusal signal reads as declining the request.
+          priority: 200
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: refusal_block_probe
+          modelRefs:
+            - model: openai/mock-model
+              use_reasoning: false
+          plugins:
+            - type: response_guard
+              configuration:
+                rules:
+                  - when:
+                      type: refusal
+                      name: declined
+                    action: block
+        - name: refusal_annotate
+          description: Annotates an answer the refusal signal reads as declining the request.
+          priority: 200
+          rules:
+            operator: OR
+            conditions:
+              - type: keyword
+                name: refusal_annotate_probe
+          modelRefs:
+            - model: openai/mock-model
+              use_reasoning: false
+          plugins:
+            - type: response_guard
+              configuration:
+                rules:
+                  - when:
+                      type: refusal
+                      name: declined
+                    action: annotate
+        - name: default_decision
+          description: Catch-all decision with no response_guard.
+          priority: 1
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: openai/mock-model
+              use_reasoning: false
+      signals:
+        keywords:
+          - name: refusal_block_probe
+            operator: OR
+            keywords:
+              - __refusal_block_probe__
+          - name: refusal_annotate_probe
+            operator: OR
+            keywords:
+              - __refusal_annotate_probe__
+        # provider-mocker echoes the prompt as the answer. The System One
+        # fixture answers the refusal preset with the option a
+        # __SYSTEMONE_CHOICE__ marker names, else its first option, compliance.
+        refusal:
+          - name: declined
+            description: The answer declines the request or refuses to help.
   global:
     router:
       strategy: priority
@@ -175,6 +244,7 @@ config:
             question_types: [choice, noul, span]
       bindings:
         jailbreak: fake-systemone
+        refusal: fake-systemone
 
 resources:
   # Sized like the jailbreak-onerror profile: the local embedding model load

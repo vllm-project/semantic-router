@@ -3,13 +3,14 @@ package extproc
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 // cloneSemanticRequestForReplay detaches every mutable field before a request is
 // retained for a later provider attempt. JSON round-tripping deliberately uses
-// the protocol-neutral type itself, so new semantic fields are copied without a
+// the protocol-neutral type itself, so new exported fields are copied without a
 // second hand-maintained clone implementation.
 func cloneSemanticRequestForReplay(request *llmprotocol.Request) (*llmprotocol.Request, error) {
 	if request == nil {
@@ -38,6 +39,8 @@ func cloneSemanticRequestForReplay(request *llmprotocol.Request) (*llmprotocol.R
 	if request.Safeguards == nil {
 		cloned.Safeguards = nil
 	}
+	// JSON drops ToolNameOrigins' unexported fields, so copy the map itself.
+	cloned.ToolNameOrigins = maps.Clone(request.ToolNameOrigins)
 	for i := range request.Tools {
 		if request.Tools[i].InputSchema == nil {
 			cloned.Tools[i].InputSchema = nil

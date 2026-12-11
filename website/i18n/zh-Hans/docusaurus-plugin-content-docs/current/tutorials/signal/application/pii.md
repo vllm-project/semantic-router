@@ -66,7 +66,7 @@ recipes:
 | `predicate` | span 的最低概率；默认为模型的校准阈值（vela3-fast 上为 0.18），否则为 0.5 |
 | `ignore_labels` | 规则永不计入的标签 |
 | `input.history` | 同时读取之前的用户轮次 |
-| `input.tool_results` | 同时读取请求中的工具结果 |
+| `input.tool_results` | 同时读取请求中的工具结果。在被保持的工具轮次上，决策只读取其是否匹配的规则仍会运行；参见[在工具轮次上保持决策](../../learning/protection.md#hold-the-decision-on-tool-turns) |
 | `input.request` | 设为 `false` 时不读取当前用户轮次，规则只读取它指定的之前用户轮次或工具结果 |
 | `on_unscanned` | 长输入只读了部分窗口时规则报告什么：`best_effort`（默认）、`match`、`no_match` 或 `unknown` |
 | `min_coverage` | 使用 `best_effort` 时，至少要读完的窗口比例（0 到 1），达到后才根据已读窗口判断；低于该比例时规则为未知。默认关闭 |
