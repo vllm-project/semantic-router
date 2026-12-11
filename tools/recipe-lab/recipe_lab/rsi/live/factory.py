@@ -65,6 +65,10 @@ class LiveSettings:
     evidence: str = "replay_file"
     actuator: str = "file"
     d3_model: str = "vllm-sr/d3-flash"
+    d3_local_url: str | None = None  # the real d3 served on this machine (no hosted key needed)
+    d3_retrain: bool = False  # learn from replay truth and retrain the local d3 when the data says so
+    d3_dir: str = "/mnt/scratch/ben"  # weights, checkpoints and training items
+    d3_container: str = "d3-local"
     budget: int = 64
     seed: int = 0
     prune: bool = True  # let the configuration earn its size: remove what is shown to be unneeded
@@ -233,9 +237,31 @@ class ReplayInventory:
 
 
 def _d3_client(s: LiveSettings, workdir: Path):
+    if s.d3_local_url:
+        from recipe_lab.rsi.d3.local import LocalD3Client
+
+        return LocalD3Client("base", url=s.d3_local_url, cache_dir=workdir / "d3cache"), True
     if os.environ.get("VLLM_SR_API_KEY"):
         return D3Client(s.d3_model, cache_dir=workdir / "d3cache"), True
     return NullClient(), False  # no key: BO and evolution still run, d3 is skipped
+
+
+def _attach_d3_lifecycle(orch: Any, proposer: Any, client: Any, workdir: Path, s: LiveSettings) -> None:
+    from recipe_lab.rsi.d3.dataset import ItemStore
+    from recipe_lab.rsi.d3.docker_d3 import DockerD3
+    from recipe_lab.rsi.d3.lifecycle import D3Lifecycle
+    from recipe_lab.rsi.d3.retrain import Registry, RetrainController
+
+    root = Path(s.d3_dir)
+    store = ItemStore(root / "d3data" / "live_items.jsonl")
+    reg = Registry(workdir / "d3_registry.json")
+    ctl = RetrainController(
+        store, reg, DockerD3(s.d3_container, host_root=str(root)),
+        base_pkg=str(root / "d3-flash"), ckpt_dir=str(root / "d3ckpt" / "live"),
+    )
+    life = D3Lifecycle(ctl, store, proposer, client)
+    orch.round_hooks = [*getattr(orch, "round_hooks", []), life]
+    orch.telemetry["d3_lifecycle"] = life  # type: ignore[attr-defined]
 
 
 def _proposer_names(intent: IntentSpec) -> list[str]:
@@ -322,6 +348,7 @@ def build_orchestrator(
             budget=s.budget, refine=True, policy=policy,
             ledger=FileLedger(workdir / "ledger.jsonl"), trust=trust,
             rng=random.Random(rng.random()),
+            oracle=s.d3_retrain,
         ),
     }
     orch = RSIOrchestrator(
@@ -338,6 +365,8 @@ def build_orchestrator(
         validator=CandidateValidator((real_schema_errors,)),
     )
     orch.telemetry = {"backend": counted, "d3": extra["d3_items"], "d3_enabled": d3_on}  # type: ignore[attr-defined]
+    if s.d3_retrain and d3_on:
+        _attach_d3_lifecycle(orch, extra["d3_items"], d3_client, workdir, s)
     _adopt_existing_config(orch, s.domains, s)
     _attach_plugins(orch, extra, counted, space, workdir, s)
     if s.live_canary:

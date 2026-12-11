@@ -327,7 +327,7 @@ def _build(
             local = LocalClient(LocalJudge.load(opts["judge_path"]))
             if arm.d3 == "local":
                 return local
-            hosted = D3Client(opts.get("d3_model", "vllm-sr/d3-flash"), cache_dir=opts.get("d3_cache"))
+            hosted = _d3_client(opts)
             return TeacherStudentClient(local, hosted, tau=float(opts.get("tau", 0.8)))
 
         client = (
@@ -337,10 +337,7 @@ def _build(
             if arm.d3 == "random"
             else NullClient()
             if arm.d3 == "null"
-            else D3Client(
-                opts.get("d3_model", "vllm-sr/d3-flash"),
-                cache_dir=opts.get("d3_cache"),
-            )
+            else _d3_client(opts)
         )
         extra["d3_items"] = D3ItemProposer(
             cb,
@@ -443,6 +440,15 @@ def domain_document(backend: RouterBenchBackend, slack: float = 0.1) -> dict[str
             }
         ]
     }
+
+
+def _d3_client(opts: dict[str, Any]):
+    """Hosted d3 by default; the real d3 served here when ``d3_url`` is given."""
+    if opts.get("d3_url"):
+        from recipe_lab.rsi.d3.local import LocalD3Client
+
+        return LocalD3Client(opts.get("d3_version", "base"), url=opts["d3_url"], cache_dir=opts.get("d3_cache"))
+    return D3Client(opts.get("d3_model", "vllm-sr/d3-flash"), cache_dir=opts.get("d3_cache"))
 
 
 def run_trial(args: tuple) -> dict[str, Any]:

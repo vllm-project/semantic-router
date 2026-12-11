@@ -300,7 +300,7 @@ class D3ItemProposer:
             self.errors.append(str(e)[:200])
             return None
         if self.recorder is not None and meta is not None:
-            self.recorder.append({"state": state, "meta": meta, "answers": ans})
+            self.recorder.append({"state": state, "questions": qs, "meta": meta, "answers": ans})
         return ans
 
     def _label_oracle(self, P0, ans, rows_by, version, objective) -> None:

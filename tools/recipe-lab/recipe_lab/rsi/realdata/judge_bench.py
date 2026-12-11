@@ -31,7 +31,7 @@ def collect(a) -> None:
         for sc in SCENARIOS:
             for seed in range(a.seed0, a.seed0 + a.seeds):
                 jobs.append((sc, "X10_collect", seed, a.rounds, ds,
-                             {"budget": a.budget, "d3_cache": a.d3_cache, "record_dir": a.dir}))
+                             {"budget": a.budget, "d3_cache": a.d3_cache, "record_dir": a.dir, "d3_url": a.d3_url, "d3_version": a.d3_version}))
     with ProcessPoolExecutor(a.workers) as ex:
         for i, _ in enumerate(ex.map(_collect, jobs)):
             print("collected", i + 1, "/", len(jobs), file=sys.stderr, flush=True)
@@ -81,6 +81,8 @@ def main() -> None:
     ap.add_argument("--budget", type=int, default=64)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--d3-cache", default=None)
+    ap.add_argument("--d3-url", default=None)
+    ap.add_argument("--d3-version", default="base")
     ap.add_argument("--judge", default="judge.json")
     ap.add_argument("--teacher", type=float, default=0.0)
     ap.add_argument("--l2", type=float, default=1.0)
