@@ -40,9 +40,21 @@ func (r *OpenAIRouter) sessionTurnPricing(model string) sessiontelemetry.TurnPri
 	}
 }
 
+// routerPromptCacheModels keeps the model that last served each
+// prompt_cache_key, so cache affinity holds on whichever Router serves the
+// key's next request.
+var routerPromptCacheModels = newSessionMemo("prompt-cache-models", sessionMemoLimit, sessionMemoBytes)
+
+// promptCacheModelTTL outlives the longest provider prompt cache.
+const promptCacheModelTTL = time.Hour
+
 func recordSessionLastModel(ctx *RequestContext) {
 	sessiontelemetry.RecordLastModel(routingSessionStateKey(ctx), ctx.RequestModel)
-	sessiontelemetry.RecordLastModel(promptCacheKeyStateKey(ctx), ctx.RequestModel)
+	key := promptCacheKeyStateKey(ctx)
+	sessiontelemetry.RecordLastModel(key, ctx.RequestModel)
+	if key != "" && ctx.RequestModel != "" {
+		routerPromptCacheModels.put(sessionMemoKey{id: key}, ctx.RequestModel, "", promptCacheModelTTL, time.Now())
+	}
 }
 
 func recordSessionTurn(ctx *RequestContext, usage responseUsageMetrics, pricing sessiontelemetry.TurnPricing) {
@@ -132,8 +144,11 @@ func promptCacheKeyModel(ctx *RequestContext) string {
 	if ctx.learningPreview != nil {
 		return ctx.learningPreview.lastModel(key).Model
 	}
-	model, _ := sessiontelemetry.GetLastModel(key)
-	return model
+	if model, _ := sessiontelemetry.GetLastModel(key); model != "" {
+		return model
+	}
+	entry, _ := routerPromptCacheModels.get(sessionMemoKey{id: key}, promptCacheModelTTL, time.Now())
+	return entry.value
 }
 
 func recordRouterSessionUsageFromContext(
