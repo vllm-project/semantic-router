@@ -1737,11 +1737,14 @@ class HeadFileTests(unittest.TestCase):
                     stale_base.read_blob("o/r", sha)
                 read.assert_not_called()
 
-    GO_FILES = {router("pkg/api/a.go"): "a" * 40, router("pkg/b/b.go"): "c" * 40}
-
     def read_head(self, reply, seconds=stale_base.HEAD_READ_SECONDS):
-        """read_head_imports of GO_FILES with this time limit. reply is what
-        gh_json returns or raises for a blob, given its sha and timeout."""
+        """read_head_imports of two files, blobs SHA_A and SHA_C, with this
+        time limit. reply is what gh_json returns or raises for a blob, given
+        its sha and timeout."""
+        go_files = {
+            router("pkg/api/a.go"): self.SHA_A,
+            router("pkg/b/b.go"): self.SHA_C,
+        }
         with (
             mock.patch.object(stale_base, "HEAD_READ_SECONDS", seconds),
             mock.patch.object(
@@ -1752,7 +1755,7 @@ class HeadFileTests(unittest.TestCase):
                 ),
             ) as read,
         ):
-            return stale_base.read_head_imports("o/r", self.GO_FILES), read
+            return stale_base.read_head_imports("o/r", go_files), read
 
     def test_each_file_is_read_once_and_its_imports_parsed(self) -> None:
         sources = {
@@ -1776,9 +1779,9 @@ class HeadFileTests(unittest.TestCase):
             (600, stale_base.GH_TIMEOUT_SECONDS),
         ):
             with self.subTest(seconds=seconds):
-                timeouts = []
+                timeouts: list[float] = []
                 self.read_head(
-                    lambda sha, timeout: timeouts.append(timeout) or source,
+                    lambda sha, timeout, seen=timeouts: seen.append(timeout) or source,
                     seconds,
                 )
                 self.assertEqual(len(timeouts), 2)
