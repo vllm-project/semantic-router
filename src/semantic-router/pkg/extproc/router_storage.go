@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/redisconn"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
 )
 
@@ -55,6 +56,17 @@ func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore,
 	}
 
 	if storeConfig.BackendType == responsestore.RedisStoreType {
+		// A Redis store without an address or cluster of its own uses
+		// global.stores.redis.
+		if usesSharedRedis(cfg) {
+			client, err := redisconn.NewClient(cfg.SharedRedis, redisconn.Options{
+				PoolSize: cfg.ResponseAPI.Redis.PoolSize, MaxRetries: cfg.ResponseAPI.Redis.MaxRetries,
+			})
+			if err != nil {
+				return nil, err
+			}
+			storeConfig.Client = client
+		}
 		store, err := responsestore.OpenRedisStore(storeConfig)
 		if err != nil {
 			return nil, err
@@ -65,4 +77,12 @@ func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore,
 		return store, nil
 	}
 	return responsestore.NewStore(storeConfig)
+}
+
+// usesSharedRedis reports whether the Response API's Redis store names no
+// connection of its own (address, cluster or external config file) and
+// global.stores.redis is configured.
+func usesSharedRedis(cfg *config.RouterConfig) bool {
+	redis := cfg.ResponseAPI.Redis
+	return cfg.SharedRedis.Configured() && redis.Address == "" && !redis.ClusterMode && redis.ConfigPath == ""
 }

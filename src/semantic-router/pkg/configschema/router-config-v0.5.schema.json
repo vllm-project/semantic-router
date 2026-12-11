@@ -1394,6 +1394,9 @@
         },
         "guard_verdicts": {
           "$ref": "#/$defs/GuardVerdictStoreConfig"
+        },
+        "redis": {
+          "$ref": "#/$defs/RedisConnectionConfig"
         }
       },
       "additionalProperties": false,
@@ -5769,6 +5772,66 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "RedisConnectionConfig": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "sentinel": {
+          "$ref": "#/$defs/RedisSentinelConfig"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password_env": {
+          "type": "string",
+          "pattern": "^([A-Z_][A-Z0-9_]*)?$"
+        },
+        "database": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tls": {
+          "$ref": "#/$defs/RedisTLSConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "RedisSentinelConfig": {
+      "properties": {
+        "master_name": {
+          "type": "string"
+        },
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password_env": {
+          "type": "string",
+          "pattern": "^([A-Z_][A-Z0-9_]*)?$"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "RedisTLSConfig": {
+      "properties": {
+        "ca_file": {
+          "type": "string"
+        },
+        "server_name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "RefusalRule": {
       "properties": {
         "name": {
@@ -8713,6 +8776,15 @@
         "path": [
           "stores",
           "guard_verdicts"
+        ]
+      },
+      {
+        "key": "redis",
+        "layer": "stores",
+        "display_name": "Redis",
+        "path": [
+          "stores",
+          "redis"
         ]
       },
       {

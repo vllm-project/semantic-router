@@ -42,6 +42,7 @@ var (
 		validateGlobalModelBindingContracts,
 		validateGlobalToolSessionsContracts,
 		validateGuardVerdictStore,
+		validateSharedRedis,
 		validateGlobalRouterReplayCaptureContracts,
 		validateGlobalRouterReplayStoreBackend,
 		validateGlobalPluginContracts,

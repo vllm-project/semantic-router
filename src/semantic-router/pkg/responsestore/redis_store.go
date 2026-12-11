@@ -73,26 +73,14 @@ func OpenRedisStore(config StoreConfig) (*RedisStore, error) {
 		ttl = time.Duration(config.TTLSeconds) * time.Second
 	}
 
-	finalCfg, err := loadRedisStoreConfig(config.Redis)
+	finalCfg, client, err := openRedisClient(config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load Redis config: %w", err)
+		return nil, err
 	}
-
-	if validateErr := validateRedisConfig(finalCfg); validateErr != nil {
-		return nil, fmt.Errorf("invalid Redis config: %w", validateErr)
-	}
-
-	applyRedisConfigDefaults(&finalCfg)
 
 	keyPrefix := finalCfg.KeyPrefix
 	if !strings.HasSuffix(keyPrefix, ":") {
 		keyPrefix += ":"
-	}
-
-	// Create Redis client (standalone or cluster)
-	client, err := createRedisClient(finalCfg)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create Redis client: %w", err)
 	}
 
 	store := &RedisStore{
@@ -213,6 +201,30 @@ func applyRedisConfigDefaults(cfg *RedisStoreConfig) {
 	if cfg.WriteTimeout == 0 {
 		cfg.WriteTimeout = 3
 	}
+}
+
+// openRedisClient is the store's settings and client: config's Client with
+// Redis's defaults when the caller supplies one, else a client of Redis's own
+// address or cluster.
+func openRedisClient(config StoreConfig) (RedisStoreConfig, redis.UniversalClient, error) {
+	if config.Client != nil {
+		finalCfg := config.Redis
+		applyRedisConfigDefaults(&finalCfg)
+		return finalCfg, config.Client, nil
+	}
+	finalCfg, err := loadRedisStoreConfig(config.Redis)
+	if err != nil {
+		return RedisStoreConfig{}, nil, fmt.Errorf("failed to load Redis config: %w", err)
+	}
+	if validateErr := validateRedisConfig(finalCfg); validateErr != nil {
+		return RedisStoreConfig{}, nil, fmt.Errorf("invalid Redis config: %w", validateErr)
+	}
+	applyRedisConfigDefaults(&finalCfg)
+	client, err := createRedisClient(finalCfg)
+	if err != nil {
+		return RedisStoreConfig{}, nil, fmt.Errorf("failed to create Redis client: %w", err)
+	}
+	return finalCfg, client, nil
 }
 
 // createRedisClient creates a Redis client (standalone or cluster) based on configuration.
