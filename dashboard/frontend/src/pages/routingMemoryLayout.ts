@@ -368,7 +368,8 @@ export function dominantStep(turns: TurnTrace[], segmentId: number): ModelStep |
 /** The turn a session opens on: its last decision that was not a plain keep, else its last turn. */
 export function initialTurn(view: SessionView): number {
   for (let index = view.turns.length - 1; index >= 0; index -= 1) {
-    if (view.turns[index].chosen !== 'keep') return index
+    const chosen = view.turns[index].chosen
+    if (chosen && chosen !== 'keep') return index
   }
   return Math.max(view.turns.length - 1, 0)
 }

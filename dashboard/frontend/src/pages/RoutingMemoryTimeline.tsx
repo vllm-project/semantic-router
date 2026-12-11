@@ -64,6 +64,8 @@ function layoutTracks(roleRows: number): Track[] {
   })
 }
 
+const testLabel = (test: string | null) => (test && test !== 'none' ? test : '—')
+
 const pathOf = (points: [number, number][]) =>
   points
     .map(([x, y], index) => `${index === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`)
@@ -81,10 +83,10 @@ export function TurnTip({ turn, segmentLabel }: { turn: TurnTrace; segmentLabel:
         </span>
       </div>
       <TipRow label="Segment" value={segmentLabel} />
-      <TipRow label="Continuity" value={`${continuity} ${formatPercent(pc)}`} />
+      <TipRow label="Continuity" value={continuity ? `${continuity} ${formatPercent(pc)}` : '—'} />
       <TipRow
         label="Feedback"
-        value={`${feedback} ${formatPercent(pf)}`}
+        value={feedback ? `${feedback} ${formatPercent(pf)}` : '—'}
         color={FEEDBACK_COLORS[feedback as keyof typeof FEEDBACK_COLORS]}
       />
       <TipRow label="Negative mass" value={formatPercent(negativeMass(turn.feedback))} />
@@ -94,15 +96,17 @@ export function TurnTip({ turn, segmentLabel }: { turn: TurnTrace; segmentLabel:
       />
       <TipRow
         label="Tools · test"
-        value={`${turn.deterministic.tool_failures}/${turn.deterministic.tool_results} failed · ${turn.deterministic.test ?? '—'}`}
+        value={`${turn.deterministic.tool_failures}/${turn.deterministic.tool_results} failed · ${testLabel(turn.deterministic.test)}`}
       />
       <TipRow label="Cache prefix" value={`${formatTokens(turn.cache.prefix_tokens)} tok`} />
       <TipRow label="Warm at turn" value={formatPercent(turn.cache.p_warm_at_turn)} />
-      <TipRow
-        label="Chosen"
-        value={`${actionLabel(turn.chosen)} (+${turn.margin.toFixed(3)})`}
-        color={actionColor(turn.chosen)}
-      />
+      {turn.chosen ? (
+        <TipRow
+          label="Chosen"
+          value={`${actionLabel(turn.chosen)} (+${turn.margin.toFixed(3)})`}
+          color={actionColor(turn.chosen)}
+        />
+      ) : null}
       {turn.rule_fired ? <TipRow label="Rule" value={turn.rule_fired} /> : null}
       <TipRow label="Step" value={stepLabel(turn.step)} />
       <TipRow label="Cost" value={formatUsd(turn.cost.total)} />
@@ -141,7 +145,7 @@ export default function RoutingMemoryTimeline({
       SEGMENT_PALETTE,
     )
     const segmentNames = new Map(
-      view.segments.map((segment) => [segment.id, `S${segment.id} · ${segment.type}`]),
+      view.segments.map((segment) => [segment.id, `S${segment.id} · ${segment.type || 'unknown'}`]),
     )
     return {
       roles,
@@ -191,8 +195,10 @@ export default function RoutingMemoryTimeline({
     ...Object.values(turn.utilities).map((terms) => terms.u),
     ...(turn.hysteresis_band ?? []),
   ])
-  const uMin = Math.min(...utilValues)
-  const uMax = Math.max(...utilValues)
+  // Before the session policy runs, turns carry no utilities.
+  const scored = utilValues.length > 0
+  const uMin = scored ? Math.min(...utilValues) : 0
+  const uMax = scored ? Math.max(...utilValues) : 1
   const pad = (uMax - uMin) * 0.08 || 0.1
   const utilY = linear([uMin - pad, uMax + pad], [util.y + util.height - 4, util.y + 4])
   const actions = [...new Set(turns.flatMap((turn) => Object.keys(turn.utilities)))]
@@ -368,7 +374,7 @@ export default function RoutingMemoryTimeline({
             return (
               <g key={`lane-${lane}`}>
                 <text x={LEFT - 10} y={y + 9} textAnchor="end" {...TICK}>
-                  {lane}
+                  {lane || 'unknown'}
                 </text>
                 {turns.map((turn, index) =>
                   (row < model.roles.length ? turn.role : turn.type) === lane ? (
@@ -431,7 +437,7 @@ export default function RoutingMemoryTimeline({
                     {'×'.repeat(Math.min(turn.deterministic.tool_failures, 3))}
                   </text>
                 ) : null}
-                {turn.deterministic.test ? (
+                {turn.deterministic.test === 'pass' || turn.deterministic.test === 'fail' ? (
                   <circle
                     cx={xs[index]}
                     cy={feedback.y + 4}
@@ -553,14 +559,16 @@ export default function RoutingMemoryTimeline({
           ))}
           {turns.map((turn, index) => (
             <g key={`ch-${index}`}>
-              <circle
-                cx={xs[index]}
-                cy={utilY(turn.utilities[turn.chosen]?.u ?? 0)}
-                r={3.8}
-                fill={actionColor(turn.chosen)}
-                stroke="var(--card)"
-                strokeWidth={1.5}
-              />
+              {turn.utilities[turn.chosen] ? (
+                <circle
+                  cx={xs[index]}
+                  cy={utilY(turn.utilities[turn.chosen].u)}
+                  r={3.8}
+                  fill={actionColor(turn.chosen)}
+                  stroke="var(--card)"
+                  strokeWidth={1.5}
+                />
+              ) : null}
               {turn.rule_fired ? (
                 <path
                   d={`M${xs[index]},${util.y + 1}l4,4l-4,4l-4,-4z`}
@@ -572,9 +580,15 @@ export default function RoutingMemoryTimeline({
               ) : null}
             </g>
           ))}
-          <text x={LEFT - 10} y={util.y + 26} textAnchor="end" {...TICK}>
-            u {(uMin - pad).toFixed(2)} – {(uMax + pad).toFixed(2)}
-          </text>
+          {scored ? (
+            <text x={LEFT - 10} y={util.y + 26} textAnchor="end" {...TICK}>
+              u {(uMin - pad).toFixed(2)} – {(uMax + pad).toFixed(2)}
+            </text>
+          ) : (
+            <text x={LEFT + 8} y={util.y + util.height / 2 + 4} {...LABEL}>
+              No utilities recorded: the session policy has not scored these turns.
+            </text>
+          )}
 
           {/* 7. Model as a colour band; effort as a step plot. */}
           {turns.map((turn, index) => (

@@ -34,6 +34,11 @@ function ProbabilityBars({
   return (
     <div className="flex flex-col gap-1">
       <div className="text-xs font-medium text-muted-foreground">{title}</div>
+      {entries.length === 0 ? (
+        <div className="text-xs text-subtle-foreground">
+          No answer: the deterministic fallback decided.
+        </div>
+      ) : null}
       {entries.map(([key, value]) => (
         <div key={key} className="grid grid-cols-[7.5rem_1fr_3rem] items-center gap-2 text-xs">
           <span className="truncate text-foreground">{key}</span>
@@ -65,7 +70,11 @@ function Fact({ label, value }: { label: string; value: React.ReactNode }) {
 function UtilityWaterfall({ turn, scope }: { turn: TurnTrace; scope: string }) {
   const ranked = rankedActions(turn)
   const [action, setAction] = useState(turn.chosen)
-  const shown = turn.utilities[action] ? action : turn.chosen
+  const shown = turn.utilities[action]
+    ? action
+    : turn.utilities[turn.chosen]
+      ? turn.chosen
+      : ranked[0][0]
   const terms = turn.utilities[shown]
   const runnerUp = ranked.find(([name]) => name !== shown)
   const steps = utilityWaterfall(terms)
@@ -310,9 +319,13 @@ export default function RoutingMemoryAnatomy({ turn, scope }: { turn: TurnTrace;
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">
             Turn {turn.turn}
-            <Badge style={{ background: actionColor(turn.chosen), color: '#fff' }}>
-              {actionLabel(turn.chosen)}
-            </Badge>
+            {turn.chosen ? (
+              <Badge style={{ background: actionColor(turn.chosen), color: '#fff' }}>
+                {actionLabel(turn.chosen)}
+              </Badge>
+            ) : (
+              <Badge tone="outline">not scored</Badge>
+            )}
             {turn.rule_fired ? <Badge tone="outline">rule: {turn.rule_fired}</Badge> : null}
             {turn.source === 'fallback' ? <Badge tone="outline">fallback answers</Badge> : null}
           </CardTitle>
@@ -327,7 +340,14 @@ export default function RoutingMemoryAnatomy({ turn, scope }: { turn: TurnTrace;
               label="Tool results (failed)"
               value={`${turn.deterministic.tool_results} (${turn.deterministic.tool_failures})`}
             />
-            <Fact label="Test" value={turn.deterministic.test ?? '—'} />
+            <Fact
+              label="Test"
+              value={
+                turn.deterministic.test && turn.deterministic.test !== 'none'
+                  ? turn.deterministic.test
+                  : '—'
+              }
+            />
             <Fact
               label="Retry · interrupt"
               value={`${turn.deterministic.retry ? 'yes' : 'no'} · ${turn.deterministic.interrupt ? 'yes' : 'no'}`}
@@ -341,7 +361,19 @@ export default function RoutingMemoryAnatomy({ turn, scope }: { turn: TurnTrace;
           </div>
         </CardContent>
       </Card>
-      <UtilityWaterfall key={turn.turn} turn={turn} scope={scope} />
+      {Object.keys(turn.utilities).length > 0 ? (
+        <UtilityWaterfall key={turn.turn} turn={turn} scope={scope} />
+      ) : (
+        <Card className="gap-3">
+          <CardHeader>
+            <CardTitle>Decision anatomy</CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground">
+            The session policy has not scored this turn, so there are no utilities to break down.
+            Its inputs and costs are still recorded.
+          </CardContent>
+        </Card>
+      )}
       <Card className="gap-3">
         <CardHeader>
           <CardTitle>Counterfactual</CardTitle>

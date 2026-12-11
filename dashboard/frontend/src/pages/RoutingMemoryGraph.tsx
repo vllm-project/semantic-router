@@ -117,9 +117,9 @@ export function SegmentGraph({
                 onMouseMove={(event) =>
                   setTip({
                     ...pointer(event),
-                    title: `S${segment.id} · ${segment.type}`,
+                    title: `S${segment.id} · ${segment.type || 'unknown'}`,
                     rows: [
-                      ['Opened by', segment.role0],
+                      ['Opened by', segment.role0 || 'unknown'],
                       ['Turns', `${segment.turns} (${segment.opened_turn}–${segment.last_turn})`],
                       ['Status', segment.status],
                       ['Models', segment.model_steps.map(stepLabel).join(', ')],
@@ -160,7 +160,7 @@ export function SegmentGraph({
                   fontSize={11}
                   fill="var(--foreground)"
                 >
-                  {segment.type}
+                  {segment.type || 'unknown'}
                 </text>
                 <text
                   x={cx}
