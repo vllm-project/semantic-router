@@ -151,6 +151,26 @@ class SearchTreeTest(unittest.TestCase):
         )
         self.assertEqual(len(classes), 1)
         self.assertEqual(excluded, [])
+        # One of two requests replayed cannot prove the class inert.
+        search_tree._prune_zero_behavior(
+            classes, excluded, by_id, evaluated=1, mismatches=0, rows=2
+        )
+        self.assertEqual(len(classes), 1)
+        # An undecided or differently routed candidate also survives.
+        for key in ("unknown_routes", "unknown_conditions"):
+            uncertain = node("priority:a:1")
+            uncertain[key] = 1
+            items = [uncertain]
+            search_tree._prune_zero_behavior(
+                items,
+                [],
+                {uncertain["class_id"]: uncertain},
+                evaluated=1,
+                mismatches=0,
+                rows=1,
+            )
+            self.assertEqual(items, [uncertain])
+            self.assertNotIn("pruned", uncertain)
 
     def test_native_edit_card_recovers_its_class_from_the_pinned_space(self):
         spaces = [

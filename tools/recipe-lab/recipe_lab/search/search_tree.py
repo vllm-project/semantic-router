@@ -1025,16 +1025,23 @@ def require_sufficient_evidence(tree):
         )
 
 
-def _prune_zero_behavior(classes, excluded, by_id, *, evaluated, mismatches):
+def _prune_zero_behavior(classes, excluded, by_id, *, evaluated, mismatches, rows=None):
     """Drop untried classes this evidence packet never re-routes.
 
-    A packet that replayed no request, or one that disagrees with the parent
-    routing, cannot prove a class is inert, so it never prunes.
+    A packet that replayed no request, only part of the packet, or one that
+    disagrees with the parent routing cannot prove a class is inert. A class
+    with an undecided route is also left in place.
     """
-    if evaluated <= 0 or mismatches > 0:
+    total = evaluated if rows is None else rows
+    if evaluated <= 0 or evaluated < total or mismatches > 0:
         return
     for node in list(classes):
-        if node["changed_requests"] != 0 or node.get("partial"):
+        if (
+            node["changed_requests"] != 0
+            or node.get("partial")
+            or node.get("unknown_routes")
+            or node.get("unknown_conditions")
+        ):
             continue
         if node["n"] == 0:
             node["pruned"] = True
@@ -1577,6 +1584,7 @@ def build(
             by_id,
             evaluated=exposure_summary["evaluated_requests"],
             mismatches=exposure_summary["parent_mismatches"],
+            rows=exposure_summary.get("rows") or 0,
         )
 
     for family in families:

@@ -283,6 +283,23 @@ class SearchStateTest(unittest.TestCase):
         )
         self.assertEqual(braked["mode"], "MEASURE")
         self.assertTrue(braked["overrides"])
+        stop_with_f7 = mode_control.diagnose(
+            state(F7=0.25),
+            previous=[
+                {"mode": "EXPLORE", "reward": 0},
+                {"mode": "EXPLORE", "reward": 0},
+            ],
+        )
+        self.assertEqual(stop_with_f7["mode"], "STOP")
+        three_losses = mode_control.diagnose(
+            state(F3={"mean_reward": 0.5, "studies_since_positive": 0}, F5=0.0),
+            previous=[
+                {"mode": "EXPLORE", "reward": 0},
+                {"mode": "EXPLORE", "reward": 0},
+                {"mode": "EXPLORE", "reward": 0},
+            ],
+        )
+        self.assertEqual(three_losses["mode"], "STOP")
 
     def test_state_cli_prints_features_and_mode(self):
         self.complete()
