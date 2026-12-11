@@ -287,6 +287,8 @@ def select(tree, state, mode):
             "mode": current,
             "effective_mode": current,
             "parent": tree["root"]["record_id"],
+            "reason": mode.get("reason"),
+            "measurement": mode.get("measurement"),
             "tree_sha256": digest(
                 json.dumps(tree, sort_keys=True, ensure_ascii=False).encode()
             ),

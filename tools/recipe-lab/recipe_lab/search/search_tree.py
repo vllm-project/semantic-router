@@ -43,6 +43,11 @@ def local_studies(tree):
         for item in family["classes"]
         for study in item["trials"]
     ]
+    # Replay can prune a class with only deferred or invalid (unscored) trials.
+    rows.extend(
+        study for item in tree["root"].get("excluded_classes", [])
+        for study in item.get("trials", [])
+    )
     rows.extend(
         study
         for study in tree["root"].get("unmatched_studies") or []
@@ -831,6 +836,10 @@ def _study(summary, card):
     mechanism = card.get("mechanism")
     return {
         "study": summary["study"],
+        "parent": summary["parent"],
+        "execution_mode": (summary.get("allocator_receipt") or {}).get(
+            "effective_mode", summary.get("mode")
+        ),
         "card_sha256": summary["card_sha256"],
         "decision": status,
         "complete": bool(summary["complete"]),
@@ -1039,7 +1048,7 @@ def _exposure_class(entry, boundaries=()):
 
 def _attach_legacy(
     legacy,
-    base_order,
+    studies,
     parent_id,
     ancestry_by_id,
     by_id,
@@ -1052,8 +1061,7 @@ def _attach_legacy(
     unmatched,
 ):
     """Attach read-only legacy studies to the tree's classes."""
-    for index, study in enumerate(legacy):
-        study["order"] = base_order + index
+    for study in legacy:
         family, class_id = study["family"], study["class_id"]
         if study["parent"] in ancestry_by_id:
             ancestry_by_id[study["parent"]]["studies"].append(study)
@@ -1086,6 +1094,7 @@ def _attach_legacy(
                 "classes"
             ].append(class_id)
         node["trials"].append(study)
+        studies.append(study)
 
 
 def build(
@@ -1169,15 +1178,41 @@ def build(
     ancestry = _ancestry(ledger, parent, fast)
     ancestry_by_id = {entry["record_id"]: entry for entry in ancestry}
     studies, unmatched = [], []
-    order = 0
+    seen_cards = set()
+    ledger_order = {}
+    scheduled_baselines = {}
 
-    for path in paths:
+    for index, path in enumerate(paths):
         summary = decision_summary.summarize(ledger, path)
         check(summary["complete"], f"incomplete schedule card: {path}")
         card = json.loads(path.read_bytes())
         study = _study(summary, card)
-        study["order"] = order
-        order += 1
+        check(study["study"] not in seen_cards, "duplicate development schedule")
+        seen_cards.add(study["study"])
+        by_role = {"baseline": set(), "candidate": set()}
+        for task in (summary.get("by_task") or {}).values():
+            for attempt in task.get("attempts") or []:
+                if attempt.get("measurement"):
+                    by_role[attempt["role"]].add(attempt["measurement"])
+        measurements = by_role["baseline"] | by_role["candidate"]
+        for candidate in by_role["candidate"]:
+            scheduled_baselines.setdefault(candidate, set()).update(
+                by_role["baseline"] | {study["parent"]}
+            )
+        cursor = summary.get("completed_after_record")
+        if (measurements or cursor) and not ledger_order:
+            ledger_order = {row["record_id"]: i for i, row in enumerate(ledger.rows())}
+        if cursor is not None:
+            check(cursor in ledger_order, "schedule completion record is absent from the ledger")
+            study["order"] = ledger_order[cursor]
+            study["completed_at_ns"] = summary["completed_at_ns"]
+            study["order_source"] = "schedule_completion"
+        elif measurements:
+            study["order"] = max(ledger_order[ref] for ref in measurements)
+            study["order_source"] = "ledger_measurement"
+        else:
+            study["order"] = index
+            study["order_source"] = "inferred_card_order"
         family, class_id = _locate(_study_predicate(summary.get("action") or {}))
         if family is None:
             family, class_id = _space_target(
@@ -1250,10 +1285,12 @@ def build(
     )
     legacy_report = None
     if legacy:
-        legacy_studies, legacy_report = legacy_comparisons.normalize(ledger, parent_id)
+        legacy_studies, legacy_report = legacy_comparisons.normalize(
+            ledger, parent_id, scheduled_baselines=scheduled_baselines
+        )
         _attach_legacy(
             legacy_studies,
-            len(paths),
+            studies,
             parent_id,
             ancestry_by_id,
             by_id,

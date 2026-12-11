@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import tempfile
+import time
 from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,6 +49,9 @@ V3_MODES = ("EXPLORE", "EXPLOIT", "MEASURE")
 def _receipt_class_rows(receipt):
     """Every class the allocator receipt names, with its declared family."""
     rows = {}
+    target = (receipt.get("measurement") or {}).get("target")
+    if isinstance(target, dict) and meaningful(target.get("class_id")):
+        rows[target["class_id"]] = target.get("family")
     selected = receipt.get("selected")
     if isinstance(selected, dict) and meaningful(selected.get("class_id")):
         rows[selected["class_id"]] = selected.get("family")
@@ -100,6 +104,13 @@ def _v3_checks(card):
         card["mode"] == receipt.get("mode"),
         "schedule v3 mode differs from the allocator receipt",
     )
+    allowed = ("MEASURE",) if card["mode"] == "MEASURE" else ("EXPLORE", "EXPLOIT")
+    check(
+        receipt.get("effective_mode", card["mode"]) in allowed,
+        "schedule v3 allocator effective mode is incompatible with its diagnosis",
+    )
+    if "parent" in receipt:
+        check(receipt["parent"] == card.get("based_on"), "allocator receipt names a different parent")
     classes = _receipt_class_rows(receipt)
     check(
         node["class_id"] in classes,
@@ -149,6 +160,18 @@ def _v3_checks(card):
             and all(map(meaningful, measurement["cases"])),
             "schedule v3 MEASURE card needs measurement.cases",
         )
+        if "measurement" in receipt:
+            target = (receipt.get("measurement") or {}).get("target")
+            check(
+                isinstance(target, dict)
+                and target.get("parent") == card.get("based_on")
+                and target.get("class_id") == node["class_id"]
+                and node_sha is not None
+                and target.get("candidate_sha256") == node_sha
+                and set(target.get("cases") or ()) == set(measurement["cases"])
+                == {card.get("guard_task"), card.get("target_task")},
+                "MEASURE card must repeat the requested candidate and paired cases",
+            )
     fallback = card.get("fallback")
     if fallback is not None:
         check(
@@ -293,6 +316,9 @@ def _protocol(ledger, path):
         digest(report_raw) == sha(card["signature_sha256"]), "signature receipt changed"
     )
     report = parse(report_raw)
+    if card["schema"] == "recipe-lab-schedule-v3":
+        _v3_checks(card)
+        check_candidate_matches_node(card, path.parent / card["candidate"])
     if report.get("schema") == "recipe-lab-edit-signature-v1":
         check(meaningful(card.get("space")), "structural card needs space")
         check(
@@ -340,8 +366,6 @@ def _protocol(ledger, path):
         "recipe-lab-schedule-v2",
         "recipe-lab-schedule-v3",
     ):
-        if card["schema"] == "recipe-lab-schedule-v3":
-            _v3_checks(card)
         report, parent = validated_plan(
             ledger, card, report, path.parent / card["candidate"]
         )
@@ -989,8 +1013,12 @@ def schedule(ledger, args):
                 "search enrollment differs from scheduled study",
             )
         replay = replay_attempts(ledger, card, report, parent, state, args.attempt)
+        plan = assigned_plan(card, report, replay, state["enrollment"])
         if enroll or len(replay) != len(history):
             state["attempts"] = replay
+            if plan["status"] != "run":
+                state["completed_after_record"] = ledger.rows()[-1]["record_id"]
+                state["completed_at_ns"] = time.time_ns()
             with tempfile.NamedTemporaryFile(dir=workspace, delete=False) as f:
                 staging = Path(f.name)
             try:
@@ -998,7 +1026,6 @@ def schedule(ledger, args):
                 os.replace(staging, path)
             finally:
                 staging.unlink(missing_ok=True)
-        plan = assigned_plan(card, report, replay, state["enrollment"])
         after_trial(
             ledger, card["study"], card_hash, plan["status"], plan["spent_episodes"]
         )

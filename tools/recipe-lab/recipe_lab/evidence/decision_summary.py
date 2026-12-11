@@ -298,6 +298,9 @@ def summarize(ledger, card_path):
         plan = decision(card, signature, history)
         status = plan["status"]
         result.update(decision=status, complete=status != "run")
+        if status != "run" and "completed_after_record" in state:
+            result["completed_after_record"] = state["completed_after_record"]
+            result["completed_at_ns"] = state["completed_at_ns"]
         result["cost"] = {
             k: plan[k]
             for k in (

@@ -8,13 +8,14 @@ record fingerprint. Conflicts are reported and excluded, never guessed.
 
 from __future__ import annotations
 
+import json
 from itertools import pairwise
 from pathlib import Path
 
 import yaml
 
 from recipe_lab.actions import projection_action, rule_branch_action
-from recipe_lab.core.loop_evidence import digest, is_number, target
+from recipe_lab.core.loop_evidence import check, digest, is_number, target
 
 
 def _strict(case):
@@ -368,6 +369,48 @@ def _infer_edit(parent_doc, child_doc, public):
     return edits[0][:2], None
 
 
+def bind_receipt(path, base, candidate, base_doc, candidate_doc):
+    """Bind the decide output to the development comparison it actually ran."""
+    raw = path.read_bytes()
+    report = json.loads(raw)
+    receipt = report.get("receipt") or {}
+    check(
+        base["split"] == "dev"
+        and report.get("schema") == "recipe-lab-decide-v1"
+        and receipt.get("schema") == "recipe-lab-allocator-receipt-v1"
+        and receipt.get("parent") == base["record_id"]
+        and receipt.get("mode") == (report.get("mode") or {}).get("mode"),
+        "decision receipt does not describe this development parent",
+    )
+    diagnosed = receipt["mode"]
+    mode = receipt.get("effective_mode", diagnosed)
+    target = receipt.get("selected")
+    cases = None
+    if diagnosed == "MEASURE" and mode == "MEASURE":
+        target = (receipt.get("measurement") or {}).get("target")
+        check(
+            isinstance(target, dict)
+            and target.get("parent") == base["record_id"]
+            and target.get("candidate_sha256") == candidate["config_sha256"]
+            and target.get("cases")
+            and set(target["cases"]) <= candidate["cases"].keys(),
+            "MEASURE requires the requested candidate and cases",
+        )
+        cases = target["cases"]
+    else:
+        check(
+            diagnosed in ("EXPLORE", "EXPLOIT") and mode in ("EXPLORE", "EXPLOIT"),
+            "the decision receipt does not dispatch a candidate",
+        )
+    location, _ = _infer_edit(base_doc, candidate_doc, base["public_model"])
+    check(
+        isinstance(target, dict)
+        and location == (target.get("family"), target.get("class_id")),
+        "candidate edit differs from the decision receipt",
+    )
+    return {"mode": mode, "cases": cases, "receipt_sha256": digest(raw)}
+
+
 def _decision(base, candidate, comparison):
     if base["cases"].keys() != candidate["cases"].keys():
         return None, "task set differs", {}
@@ -482,10 +525,11 @@ def _advance_reward(detail, base):
     return 0.0
 
 
-def normalize(ledger, parent_id):
+def normalize(ledger, parent_id, *, scheduled_baselines=None):
     """Return (studies, report) for the comparisons in one ledger."""
     public = ledger.measure(parent_id)["public_model"]
     rows = ledger.rows()
+    scheduled_baselines = scheduled_baselines or {}
     measurements = {
         row["record_id"]: row for row in rows if row["kind"] == "measurement"
     }
@@ -501,6 +545,9 @@ def normalize(ledger, parent_id):
         if row["kind"] != "comparison":
             continue
         report["rows"] += 1
+        if row.get("baseline") in scheduled_baselines.get(row.get("candidate"), ()):
+            report["unmatched"][row["record_id"]] = "measured pair already belongs to a schedule card"
+            continue
         base = measurements.get(row.get("baseline"))
         candidate = measurements.get(row.get("candidate"))
         if base is None or candidate is None:
@@ -550,6 +597,11 @@ def normalize(ledger, parent_id):
         # without one must not erase the last explicit decision or add a trial.
         explicit = [item for item in comparisons if item[1].get("disposition")]
         _, row, location, decision, detail = (explicit or comparisons)[-1]
+        events = [item[1]["search_event"] for item in comparisons if item[1].get("search_event")]
+        if events and any(item != events[0] for item in events):
+            report["conflicts"][row["record_id"]] = "conflicting decision receipts for one measured pair"
+            continue
+        event = events[0] if events else {}
         for _, other, *_rest in comparisons:
             if other["record_id"] != row["record_id"]:
                 report["superseded"][other["record_id"]] = row["record_id"]
@@ -573,7 +625,7 @@ def normalize(ledger, parent_id):
             "reflection": {
                 "predicted_change": "legacy comparison",
                 "observed_change": {"spent_episodes": 0, "invalid_attempts": 0},
-                "outcome": decision,
+                "outcome": {"decision": decision, "reason": row.get("reason")},
                 "explanation_class": "other",
                 "rules_out": [],
                 "reopen_if": [],
@@ -581,9 +633,12 @@ def normalize(ledger, parent_id):
             "family": family,
             "class_id": class_id,
             "parent": base["record_id"],
+            "execution_mode": event.get("mode"),
+            "measurement_cases": event.get("cases"),
             "source": f"legacy-comparison:{row['record_id']}",
             "inferred": True,
             "order": order,
+            "order_source": "ledger_comparison",
             "counted": decision in ("advance", "revise", "drop"),
         }
         study["reward"] = (

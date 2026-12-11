@@ -1,7 +1,10 @@
 """Exercise the read-only normalization of historical comparison rows."""
 
+import io
+import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import yaml
@@ -269,6 +272,135 @@ class LegacyComparisonTest(unittest.TestCase):
         self.assertTrue(all(item["decision"] == "revise" for item in studies))
         self.assertEqual([item["reward"] for item in studies], [0.0, 0.0])
 
+    def test_compatibility_history_preserves_executed_receipt_and_counts_once(self):
+        before, after = doc(), doc(upper=8)
+        base = self.measurement("base", self.write("base.yaml", before), 10)
+        child = self.measurement("window", self.write("window.yaml", after), 8)
+        self.comparison(base, child)
+        receipt = {
+            "schema": "recipe-lab-allocator-receipt-v1",
+            "parent": base["record_id"],
+            "mode": "EXPLOIT",
+            "effective_mode": "EXPLORE",
+            "selected": {"family": "trigger", "class_id": "window:1:8"},
+        }
+        path = self.root / "decision.json"
+
+        def bind():
+            path.write_text(
+                json.dumps(
+                    {
+                        "schema": "recipe-lab-decide-v1",
+                        "mode": {"mode": receipt["mode"]},
+                        "receipt": receipt,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return legacy_comparisons.bind_receipt(path, base, child, before, after)
+
+        event = bind()
+        row = self.comparison(base, child, disposition="advance-to-holdout")
+        self.ledger.append({**row, "search_event": event})
+        studies, report = legacy_comparisons.normalize(self.ledger, base["record_id"])
+        self.assertEqual(report["included"], 1)
+        self.assertEqual(studies[0]["execution_mode"], "EXPLORE")
+        self.assertEqual(studies[0]["order_source"], "ledger_comparison")
+        # Promoting a scheduled candidate makes it a legal baseline for new edits.
+        next_candidate = self.measurement(
+            "new", self.write("new.yaml", doc(upper=7)), 6
+        )
+        next_comparison = self.comparison(
+            child, next_candidate, disposition="advance-to-holdout"
+        )
+        studies, report = legacy_comparisons.normalize(
+            self.ledger,
+            child["record_id"],
+            scheduled_baselines={child["record_id"]: {base["record_id"]}},
+        )
+        self.assertEqual(
+            [row["study"] for row in studies],
+            [f"legacy:{next_comparison['record_id']}"],
+        )
+        self.assertEqual(studies[0]["parent"], child["record_id"])
+        self.assertTrue(report["unmatched"])
+        receipt["selected"]["class_id"] = "window:1:7"
+        with self.assertRaisesRegex(ValueError, "candidate edit differs"):
+            bind()
+        receipt.update(mode="STOP", effective_mode="STOP", selected=None)
+        with self.assertRaisesRegex(ValueError, "does not dispatch"):
+            bind()
+        target = {
+            "parent": base["record_id"],
+            "candidate_sha256": child["config_sha256"],
+            "family": "trigger",
+            "class_id": "window:1:8",
+            "cases": ["guard", "task"],
+        }
+        receipt.update(
+            mode="MEASURE", effective_mode="MEASURE", measurement={"target": target}
+        )
+        self.assertEqual(bind()["cases"], ["guard", "task"])
+        target["candidate_sha256"] = "f" * 64
+        with self.assertRaisesRegex(ValueError, "requested candidate"):
+            bind()
+
+    def test_decide_confirms_two_legacy_losses_on_the_current_parent(self):
+        base = self.measurement("base", self.write("base.yaml", doc()), 10)
+
+        def dropped(name, upper):
+            path = self.write(name, doc(upper=upper))
+            child = self.measurement(name, path, 12)
+            changed = {**child["cases"]["task"], "correct": False, "passed": 0}
+            child = self.ledger.append(
+                {**child, "cases": {**child["cases"], "task": changed}}
+            )
+            return child, self.comparison(base, child, losses=["task"])
+
+        def diagnose(command, parent):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                loop.main(
+                    [
+                        "--workspace",
+                        str(self.ledger.path.parent),
+                        command,
+                        "--fast",
+                        "A",
+                        "--parent",
+                        parent,
+                        "--legacy-comparisons",
+                    ]
+                )
+            return json.loads(output.getvalue())
+
+        dropped("first", 7)
+        candidate, _ = dropped("second", 8)
+        first = diagnose("decide", base["record_id"])
+        self.assertEqual(first["mode"], diagnose("state", base["record_id"])["mode"])
+        self.assertEqual(first["mode"]["mode"], "MEASURE")
+        self.assertEqual(
+            first["receipt"]["measurement"]["target"]["candidate_sha256"],
+            candidate["config_sha256"],
+        )
+        self.assertIsNone(first["receipt"]["selected"])
+        path = self.root / "repeat-decision.json"
+        path.write_text(json.dumps(first), encoding="utf-8")
+        new, row = dropped("repeat", 8)
+        event = legacy_comparisons.bind_receipt(path, base, new, doc(), doc(upper=8))
+        self.ledger.append({**row, "search_event": event})
+        result = diagnose("decide", base["record_id"])
+        self.assertEqual(result["mode"], diagnose("state", base["record_id"])["mode"])
+        self.assertEqual(result["mode"]["mode"], "STOP")
+        self.assertIsNone(result["receipt"]["selected"])
+        self.assertEqual(
+            [r["mode"] for r in result["mode"]["history"]],
+            ["SEARCH", "SEARCH", "MEASURE"],
+        )
+        self.assertEqual(
+            diagnose("decide", candidate["record_id"])["mode"]["history"], []
+        )
+
     def test_removed_condition_is_inferred_from_the_parent(self):
         base = self.write("base.yaml", doc(with_condition=True, upper=8))
         window = self.write("window.yaml", doc(upper=8))
@@ -404,6 +536,7 @@ class LegacyComparisonTest(unittest.TestCase):
             if node["class_id"] == "projection:effort:effort_medium:effort_high:0.5375"
         ]
         (node,) = nodes
+        self.assertEqual(tree["root"]["stats"]["n"], 1)
         self.assertEqual(node["n"], 1)
         self.assertEqual(node["reward_mean"], 0.3)
         self.assertFalse(node["untried"])

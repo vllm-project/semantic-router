@@ -106,6 +106,52 @@ class CardV3Test(unittest.TestCase):
             _v3_checks(v3_card(mode="MEASURE"))
         _v3_checks(v3_card(mode="MEASURE", measurement={"cases": ["guard-task"]}))
 
+    def test_gate_receipt_enrolls_only_the_requested_repeat(self):
+        tree = AllocatorParentTest().tree()
+        sha = "f" * 64
+        target = {
+            "study": "s2",
+            "parent": "rec",
+            "family": "trigger",
+            "class_id": "window:1:8",
+            "candidate_sha256": sha,
+            "cases": ["g", "t"],
+        }
+        mode = {
+            "mode": "MEASURE",
+            "reason": "repeat",
+            "measurement": {"target": target},
+        }
+        receipt = allocator.select(tree, {}, mode)
+        self.assertIsNone(receipt["selected"])
+        card = v3_card(
+            "MEASURE",
+            based_on="rec",
+            guard_task="g",
+            target_task="t",
+            tree_node={
+                "class_id": "window:1:8",
+                "family": "trigger",
+                "config_sha256": sha,
+                "tree_sha256": receipt["tree_sha256"],
+            },
+            allocator_receipt=receipt,
+            measurement={"cases": ["g", "t"]},
+        )
+        _v3_checks(card)
+        for mutation in (
+            {"based_on": "wrong"},
+            {"measurement": {"cases": ["g", "x"]}},
+            {"tree_node": {**card["tree_node"], "config_sha256": "e" * 64}},
+        ):
+            with self.assertRaises(ValueError):
+                _v3_checks({**card, **mutation})
+        stopped = allocator.select(tree, {}, {"mode": "STOP", "reason": "F7"})
+        self.assertIsNone(stopped["selected"])
+        self.assertIsNone(stopped["measurement"])
+        with self.assertRaises(ValueError):
+            _v3_checks({**card, "allocator_receipt": stopped})
+
     def test_fallback_and_mde_are_validated(self):
         with self.assertRaises(ValueError):
             _v3_checks(v3_card(fallback={"action": "drop"}))
@@ -646,6 +692,7 @@ class ModeHistoryTest(unittest.TestCase):
     def test_revise_is_not_a_full_rejection(self):
         tree = {
             "root": {
+                "record_id": "parent",
                 "families": [
                     {
                         "classes": [
@@ -653,6 +700,8 @@ class ModeHistoryTest(unittest.TestCase):
                                 "trials": [
                                     {
                                         "study": "revise",
+                                        "parent": "parent",
+                                        "order_source": "ledger_comparison",
                                         "decision": "revise",
                                         "counted": True,
                                         "reward": 0,
@@ -660,6 +709,8 @@ class ModeHistoryTest(unittest.TestCase):
                                     },
                                     {
                                         "study": "drop",
+                                        "parent": "parent",
+                                        "order_source": "ledger_comparison",
                                         "decision": "drop",
                                         "counted": True,
                                         "reward": -1,
@@ -674,10 +725,13 @@ class ModeHistoryTest(unittest.TestCase):
                 "ancestry": [],
             }
         }
+        history = mode_control.previous_from_tree(tree)
+        self.assertEqual([row["decision"] for row in history], ["revise", "drop"])
         self.assertEqual(
-            mode_control.previous_from_tree(tree),
-            [{"mode": "EXPLORE", "reward": -1}],
+            mode_control.diagnose({"features": {}}, history)["mode"], "EXPLORE"
         )
+        tree["root"]["record_id"] = "next-parent"
+        self.assertEqual(mode_control.previous_from_tree(tree), [])
 
 
 class CaseCardTest(unittest.TestCase):

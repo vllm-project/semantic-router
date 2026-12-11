@@ -49,7 +49,9 @@ def _classes(tree):
 
 def _studies(tree):
     rows = search_tree.local_studies(tree)
-    return sorted(rows, key=lambda item: item["order"])
+    return sorted(
+        rows, key=lambda item: (item["order"], item.get("completed_at_ns", 0))
+    )
 
 
 def _feature(value, direction, basis, null_reason=None):
@@ -206,6 +208,7 @@ def build(tree, *, window=WINDOW, headroom=None):
     )
     return {
         "schema": SCHEMA,
+        "parent": tree["root"]["record_id"],
         "window": window,
         "studies": len(rows),
         "tree_sha256": _sha(tree),

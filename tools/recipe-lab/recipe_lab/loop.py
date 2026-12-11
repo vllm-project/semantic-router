@@ -341,6 +341,12 @@ def compare(ledger, args):
         "disposition": args.disposition,
         "reason": args.reason,
     }
+    if getattr(args, "decision_receipt", None):
+        from recipe_lab.search import legacy_comparisons  # noqa: PLC0415
+
+        comparison["search_event"] = legacy_comparisons.bind_receipt(
+            args.decision_receipt, base, candidate, baseline_config(base), baseline_config(candidate)
+        )
     if any(
         counts["budget_stops"] or counts.get("agent_stops")
         for counts in delivery.values()
@@ -726,6 +732,7 @@ def build_parser(*, prog=None):
     comp.add_argument("--candidate", required=True)
     comp.add_argument("--disposition", choices=("keep-baseline", "advance-to-holdout"))
     comp.add_argument("--reason")
+    comp.add_argument("--decision-receipt", type=Path, help="bind this comparison to the executed loop decide output")
     for command in (prop, comp, record):
         command.add_argument(
             "--schedule-card",
@@ -839,32 +846,7 @@ def main(argv=None, *, prog=None):
             )
             if args.signal_evidence is not None:
                 tree_module.require_sufficient_evidence(result)
-        elif args.cmd == "state":
-            from recipe_lab.search import (  # noqa: PLC0415
-                mode_control,
-                search_state,
-            )
-            from recipe_lab.search import (  # noqa: PLC0415
-                search_tree as tree_module,
-            )
-
-            tree = tree_module.build(
-                ledger,
-                args.parent,
-                fast=args.fast,
-                cards=args.schedule_card,
-                signal_evidence=args.signal_evidence,
-                headroom=args.headroom,
-                edit_spaces=args.edit_space,
-                legacy=args.legacy_comparisons,
-            )
-            if args.signal_evidence is not None:
-                tree_module.require_sufficient_evidence(tree)
-            result = search_state.build(tree, headroom=args.headroom)
-            result["mode"] = mode_control.diagnose(
-                result, mode_control.previous_from_tree(tree)
-            )
-        elif args.cmd == "decide":
+        elif args.cmd in ("state", "decide"):
             from recipe_lab.search import (  # noqa: PLC0415
                 allocator,
                 mode_control,
@@ -888,11 +870,14 @@ def main(argv=None, *, prog=None):
                 tree_module.require_sufficient_evidence(tree)
             state = search_state.build(tree, headroom=args.headroom)
             mode = mode_control.diagnose(state, mode_control.previous_from_tree(tree))
-            result = {
-                "schema": "recipe-lab-decide-v1",
-                "mode": mode,
-                "receipt": allocator.select(tree, state, mode),
-            }
+            if args.cmd == "state":
+                result = {**state, "mode": mode}
+            else:
+                result = {
+                    "schema": "recipe-lab-decide-v1",
+                    "mode": mode,
+                    "receipt": allocator.select(tree, state, mode),
+                }
         elif args.cmd == "capture":
             from recipe_lab.evidence import capture as capture_module  # noqa: PLC0415
 
