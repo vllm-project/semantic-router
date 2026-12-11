@@ -256,8 +256,8 @@ def replay(
     steps = plan["steps"]
     recipe = target(doc, public)
     check(
-        len(steps) == 2
-        and _lanes(recipe, steps[0]) & _lanes(recipe, steps[1]),  # noqa: PLR2004
+        len(steps) == 2  # noqa: PLR2004
+        and _lanes(recipe, steps[0]) & _lanes(recipe, steps[1]),
         "no shared rule consumer or priority crossing",
     )
     rows = sorted((row for row in rows if request_key(row) in scope), key=request_key)

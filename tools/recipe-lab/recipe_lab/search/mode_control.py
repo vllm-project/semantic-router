@@ -185,8 +185,10 @@ def diagnose(state, previous=()):
     if f2 is not None and f2 > 0.5:  # noqa: PLR2004
         rules.append(("EXPLORE", f"F2={f2} (untried classes)"))
     if (
-        f3 is not None and f3["mean_reward"] > 0 and (f5 is None or f5 <= 0.34)
-    ):  # noqa: PLR2004
+        f3 is not None
+        and f3["mean_reward"] > 0
+        and (f5 is None or f5 <= 0.34)  # noqa: PLR2004
+    ):
         rules.append(("EXPLOIT", f"F3={f3['mean_reward']} (recent reward)"))
     if not rules:
         rules.append(
