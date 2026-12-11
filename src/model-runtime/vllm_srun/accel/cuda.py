@@ -6,6 +6,9 @@ so exact-only/non-consenting models use the torch reference even when it is
 installed. This can differ from their released package runtime; see the
 convolution record below. Packed rows run PyTorch's variable-length flash
 attention: ``varlen_attn`` from 2.10, the ATen op it calls before that.
+With Triton on Ampere or newer, ``sdpa`` and ``varlen_attention`` also have
+an ``invariant`` variant (``triton_invariant_attention``) that a model runs
+only when it names it.
 
 Evidence under ``docs/records/``: ``cuda-fused-approximate.md``,
 ``cuda-causal-conv1d-exactness.md`` and ``cuda-gdn-prep-without-causal-conv1d.md``.
@@ -68,6 +71,7 @@ class CUDAAccelerator(GPUAccelerator):
         if not ampere or _optional("triton", "__version__") is None:
             return kernels
         from . import triton_gfx942 as fused
+        from . import triton_invariant_attention as invariant
         from .rocm import FUSED, FUSED_GATED_DELTA
         from .triton_rms_norm import rms_norm
 
@@ -77,6 +81,16 @@ class CUDAAccelerator(GPUAccelerator):
             Kernel("rms_norm", rms_norm, "triton", exact=True, variant=INVARIANT)
         )
 
+        for name in ("sdpa", "varlen_attention"):
+            kernels.register(
+                Kernel(
+                    name,
+                    getattr(invariant, name),
+                    "triton-invariant",
+                    exact=True,
+                    variant=INVARIANT,
+                )
+            )
         names = list(FUSED)
         if kernels.select("chunk_gated_delta_rule").source == "fla":
             names += FUSED_GATED_DELTA
