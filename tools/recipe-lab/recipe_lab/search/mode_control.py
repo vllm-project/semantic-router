@@ -107,19 +107,16 @@ def diagnose(state, previous=()):
         mode = "EXPLORE"
         basis.append("insufficient evidence for a trend; start with exploration")
     tail = list(previous)[-3:]
-    if len(tail) >= 2 and all(  # noqa: PLR2004
+    losses = [
         item.get("mode") in ("EXPLORE", "EXPLOIT") and (item.get("reward") or 0) <= 0
-        for item in tail[-2:]
-    ):
-        mode = "MEASURE"
-        overrides.append("two consecutive non-positive exploration/exploitation rounds")
-    elif len(tail) == 3 and all(  # noqa: PLR2004
-        item.get("mode") in ("EXPLORE", "EXPLOIT", "MEASURE")
-        and (item.get("reward") or 0) <= 0
         for item in tail
-    ):
+    ]
+    if mode != "STOP" and len(tail) == 3 and all(losses):  # noqa: PLR2004
         mode = "STOP"
         overrides.append("three consecutive non-positive rounds")
+    elif mode != "STOP" and len(tail) >= 2 and all(losses[-2:]):  # noqa: PLR2004
+        mode = "MEASURE"
+        overrides.append("two consecutive non-positive exploration/exploitation rounds")
     return {
         "schema": SCHEMA,
         "mode": mode,
