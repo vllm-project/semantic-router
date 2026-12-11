@@ -49,6 +49,7 @@ from .placement import (
     lands_on_cpu,
     lm_head_parameters,
     place,
+    stages,
 )
 from .plugins import registry
 from .plugins.base import (
@@ -568,6 +569,13 @@ class ServedModel:
         self.engine, engine = choose_engine(
             config.engine, spec, placement.device, preferred, self.dtype
         )
+        if (
+            placement.split is not None
+            and not registry.plugin("engines", self.engine).load().splits
+        ):
+            raise UnsupportedArgumentError(
+                f"the {self.engine} engine cannot run a model across a --device list"
+            )
         neighbors = frozenset(
             planned_engine(served)
             for served in process.served_models()
@@ -594,12 +602,13 @@ class ServedModel:
             threads=process.threads,
             cpu_neighbors=neighbors,
             batch_invariant=invariant,
+            split=placement.split,
         )
         needed = f"needs about {placement.estimated_bytes / (1 << 30):.1f} GiB"
-        free = device.free_memory
+        free = device.free_memory if placement.split is None else None
         self.health.set(
             "loading",
-            f"loading weights on {device.label} ("
+            f"loading weights on {placement.label} ("
             + (needed if free is None else f"{needed}, {free / (1 << 30):.1f} GiB free")
             + ")",
         )
@@ -608,6 +617,8 @@ class ServedModel:
         def execute(work: Any) -> Any:
             if pinned is not None:
                 work = partial(pinned.run, work)
+            if placement.split is not None:
+                return placement.accelerator.execute_all(placement.devices, work)
             return placement.accelerator.execute(placement.device, work)
 
         engine_model = execute(
@@ -640,7 +651,7 @@ class ServedModel:
                     family=family.name,
                     engine=self.engine,
                     accelerator=placement.accelerator.name,
-                    device=placement.device.label,
+                    device=placement.label,
                     dtype=self.precision,
                     numerics=self.numerics,
                 ).set(1)
@@ -657,7 +668,7 @@ class ServedModel:
             "serving %s on %s (max_num_seqs %d, max_num_batched_tokens %d from %s, "
             "batch_window_ms %g, dtype %s, shared context %s, %s numerics)",
             self.label,
-            placement.device.label,
+            placement.label,
             self.args.max_num_seqs,
             self.args.max_num_batched_tokens,
             self.limits_source,
@@ -979,7 +990,7 @@ class ServedModel:
             "numerics": self.numerics,
             "engine": self.engine,
             "accelerator": self.placement.accelerator.name,
-            "device": self.placement.device.label,
+            "device": self.placement.label,
             "queue_ms": round(queue_ms, 3),
             "compute_ms": round(compute_ms, 3),
         }
@@ -1034,7 +1045,7 @@ class ServedModel:
             "engine": self.engine,
             "accelerator": self.placement.accelerator.name,
             "accelerator_validated": bool(self.placement.accelerator.validated),
-            "device": self.placement.device.label,
+            "device": self.placement.label,
             "dtype": info.dtype if self.dtype == "auto" else self.dtype,
             "parameters": info.parameters,
             "ready": self.health.ready,
@@ -1043,6 +1054,8 @@ class ServedModel:
             "golden": self.health.golden.describe(),
             "plugins": plugins,
         }
+        if self.placement.split is not None:
+            card["stages"] = stages(self.placement.split)
         if info.heads:
             card["heads"] = [
                 {
