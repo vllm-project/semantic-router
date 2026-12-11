@@ -1,19 +1,29 @@
 """The fla-npu Ascend C chunk kernel as an NPU kernel-slot candidate.
 
-Approximate slot: the Ascend C chunk rounds 1-2 bf16 ulp away from the
-reference per call -- both implementations sit at max 1 ulp from the FP64
-reference, so this is two equally-correct rounding paths, not a wrong kernel.
+Approximate slot: a bounded rounding path of the reference. On Ascend 950DT
+the per-call divergence sits at 1-2 bf16 ulp and both implementations sit at
+max 1 ulp from the FP64 reference; on Ascend 910B1 the per-call divergence is
+sparse and bounded (mean 8.4e-7, max at the 2^-8 BF16 GDN rounding floor, no
+compounding across the 24 GDN layers) but the 950DT round's max-1-ulp-from-FP64
+result does not reproduce there (61.8% of elements beyond half an ulp), so the
+registration rests on the reference-relative bounds and the serve-level label
+diff within the readiness gate, not on a correctly-rounded verdict.
 Measured on Ascend 950DT
-(``docs/records/npu-fla-chunk-ascend950dt.md``): the 60-answer label-diff
-flips 4 of 60 requests (row agreement 93.3%), every flip on a borderline leaf
+(``docs/records/npu-fla-chunk-ascend950dt.md``) and Ascend 910B1
+(``docs/records/npu-fla-chunk-ascend910b1.md``, the fla-npu a2 wheel): the
+60-answer label-diff flips 4 of 60 requests on the 950DT (row agreement
+93.3%), every flip on a borderline leaf
 (two-option probability gap <= 0.02), the two flip directions opposite; the
-divergence does not compound across the 24 GDN layers (measured growth 0.96x)
-and does not grow with sequence length. The slot registers approximate, and
+divergence does not compound across the 24 GDN layers (measured growth 0.96x
+on the 950DT, 0.50x on the 910B1) and does not grow with sequence length. The
+slot registers approximate, and
 stays off by default everywhere: the released BF16 decision packages keep
 exact kernels, and the quantized d3 accuracy record for this combination is
 pending (the quantized package is validated as its own model) -- registering
 the slot requires the explicit ``FLA_NPU_APPROXIMATE`` opt-in on top of the
-family's ``DtypePolicy.approximate_kernels`` consent.
+family's ``DtypePolicy.approximate_kernels`` consent, scoped to the npu
+(``approximate_accelerators``) so other accelerators' approximate kernels keep
+their own consent.
 
 fla-npu (https://github.com/flashserve/flash-linear-attention-npu) ships the
 Ascend C GDN ops vllm-ascend binds for Qwen3.5. Its README documents the
@@ -36,8 +46,13 @@ import torch
 from .kernels import chunk_gated_delta_rule_ref
 
 # SoCs the slot was measured on: registered (approximate) only there -- the
-# rocm.py precedent of exact/approximate only where measured.
-MEASURED = frozenset({"Ascend950DT"})
+# rocm.py precedent of exact/approximate only where measured. Keyed by the
+# CANN soc_version (``accel/npu_soc.py``), the identifier CANN compiles and
+# loads kernels for. 950DT: docs/records/npu-fla-chunk-ascend950dt.md;
+# 910B1 (the fla-npu a2 wheel): docs/records/npu-fla-chunk-ascend910b1.md;
+# 910B3-class (ascend910_93):
+# docs/records/npu-fla-chunk-ascend910_93.md.
+MEASURED = frozenset({"ascend950dt", "ascend910b", "ascend910_93"})
 
 # The default-off gate: approximate kernels change answers (the record's
 # 93.3% row agreement), so the slot registers only on an explicit opt-in --
@@ -47,7 +62,17 @@ MEASURED = frozenset({"Ascend950DT"})
 _OPT_IN = "FLA_NPU_APPROXIMATE"
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
-_CACHE: dict[str, Callable[..., Any] | None] = {}
+_CACHE: dict[str, Any] = {}
+
+# The self-test's shape: the served GDN dims (v_heads 32, k_heads 16, head
+# 128) at one chunk, bf16, B=1 -- the shape the records' kernels were
+# measured at (B, T, v_heads, k_heads, head_dim).
+_PROBE = (1, 64, 32, 16, 128)
+
+
+def measured(soc: str) -> bool:
+    """Whether the slot was measured on ``soc`` (the gate's whitelist)."""
+    return soc in MEASURED
 
 
 def opted_in() -> bool:
@@ -92,6 +117,57 @@ def available_wrapper() -> Callable[..., Any] | None:
         except Exception:
             _CACHE["wrapper"] = None
     return _CACHE["wrapper"]
+
+
+def self_test(device: int | None) -> str | None:
+    """Why the slot cannot run on ``device``, or None when it runs (cached per device).
+
+    Registration must mean "it runs here": a wheel without this SoC's compiled
+    kernels, or a driver/package mismatch, otherwise fails the first request
+    that reaches the slot. One small call checks it runs and returns finite
+    output of the reference's shape; a failure keeps the reference kernel.
+    """
+    key = f"self_test:{device}"
+    if key not in _CACHE:
+        _CACHE[key] = _probe(device)
+    return _CACHE[key]
+
+
+def _probe(device: int | None) -> str | None:
+    if available_wrapper() is None:
+        return "no fla-npu wrapper"
+    npu = getattr(torch, "npu", None)
+    available = getattr(npu, "is_available", None)
+    if available is None or not available():
+        # No device to test on (unit tests, or a host without torch_npu).
+        return None
+    batch, time, heads, key_heads, dim = _PROBE
+    target = torch.device("npu", device or 0)
+    generator = torch.Generator().manual_seed(0)
+
+    def randn(*shape: int) -> torch.Tensor:
+        return torch.randn(*shape, generator=generator).to(target, torch.bfloat16)
+
+    def rand(*shape: int) -> torch.Tensor:
+        return torch.rand(*shape, generator=generator).to(target, torch.bfloat16)
+
+    try:
+        query = randn(batch, time, heads, dim)
+        key = randn(batch, time, key_heads, dim).repeat_interleave(
+            heads // key_heads, dim=2
+        )
+        value = randn(batch, time, heads, dim)
+        g = -rand(batch, time, heads)
+        beta = rand(batch, time, heads)
+        output, _ = chunk_gated_delta_rule(query, key, value, g, beta)
+        npu.synchronize(device or 0)
+        if tuple(output.shape) != (batch, time, heads, dim):
+            return f"output shape {tuple(output.shape)}"
+        if not bool(torch.isfinite(output.float()).all()):
+            return "non-finite output"
+        return None
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"
 
 
 def chunk_gated_delta_rule(

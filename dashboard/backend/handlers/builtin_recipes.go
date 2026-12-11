@@ -92,7 +92,9 @@ func NewPackagedBuiltinRecipeRunner(pythonPath string) BuiltinRecipeRunner {
 }
 
 func (runner *packagedBuiltinRecipeRunner) List(ctx context.Context) ([]byte, error) {
-	return runner.cli.run(ctx, builtinRecipeTimeout, nil, builtinRecipeModule, "list")
+	return withPackagedDataFallback(packagedBuiltinRecipesFile, func() ([]byte, error) {
+		return runner.cli.run(ctx, builtinRecipeTimeout, nil, builtinRecipeModule, "list")
+	})
 }
 
 func (runner *packagedBuiltinRecipeRunner) Compose(ctx context.Context, configPath string, request BuiltinRecipeComposeRequest) ([]byte, error) {
@@ -220,10 +222,9 @@ func BuiltinRecipeComposeHandler(runner BuiltinRecipeRunner, configPath string, 
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(config)
+		if err := writeConfigViewPayloadJSON(w, r, config); err != nil {
+			writeBuiltinRecipeError(w, http.StatusServiceUnavailable, "builtin_recipes_unavailable", "The composed recipe configuration could not be prepared.")
+		}
 	}
 }
 

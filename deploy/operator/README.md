@@ -55,7 +55,7 @@ model paths before applying one.
 | `vllm.ai_v1alpha1_semanticrouter_route.yaml` | OpenShift Route creation. |
 | `vllm.ai_v1alpha1_semanticrouter_{redis,valkey,milvus,qdrant}_cache.yaml` | External response-cache backend configuration. |
 | `vllm.ai_v1alpha1_semanticrouter_hybrid_cache.yaml` | In-memory HNSW with persistent cache storage. |
-| `vllm.ai_v1alpha1_semanticrouter_mmbert.yaml` | mmBERT embedding configuration. |
+| `vllm.ai_v1alpha1_semanticrouter_embedding.yaml` | Response cache embedding view. |
 | `vllm.ai_v1alpha1_semanticrouter_complexity.yaml` | Complexity signals and conditional routing. |
 
 For example:
@@ -152,6 +152,7 @@ spec:
         provider: systemone
         endpoint: https://systemone.example.com/v1/systemone
         model: vllm-sr/d3-ultra
+        schema: vllm-sr/5.0
         auth: {api_key_env: SYSTEMONE_KEY}
         timeout_ms: 1500
       local-vela: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu}
@@ -212,6 +213,14 @@ kubectl logs --all-containers \
 Read status conditions before inspecting generated pods. They distinguish an
 invalid CR, unresolved backend or Gateway, storage failure, and rollout
 failure more clearly than pod readiness alone.
+
+For a Router using a `ReadWriteOncePod` model claim, the Operator selects the
+Deployment's `Recreate` strategy. The old Pod exits before the replacement can
+use the claim, so a single-replica Router is unavailable during the switch.
+Limit the Router to one replica with this access mode. The
+`ModelStorageConflict` status condition identifies a replica count or HPA
+maximum above one. Shared model claims use Kubernetes' default rolling update
+strategy.
 
 ## Remove a development install
 

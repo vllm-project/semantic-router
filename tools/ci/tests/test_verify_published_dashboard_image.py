@@ -137,13 +137,14 @@ class PublishedDashboardImageTests(unittest.TestCase):
         run.assert_called_once_with(
             ["docker", "buildx", "imagetools", "inspect", "--raw", index_ref]
         )
-        runtime.assert_has_calls(
+        self.assertEqual(
+            runtime.call_args_list,
             [
                 mock.call(amd64_ref, "linux/amd64"),
+                mock.call(amd64_ref, "linux/amd64", port=9700),
                 mock.call(arm64_ref, "linux/arm64"),
-            ]
+            ],
         )
-        self.assertEqual(runtime.call_count, 2)
 
     def test_health_response_requires_dashboard_identity(self) -> None:
         with self.assertRaisesRegex(verifier.VerificationError, "service"):
@@ -217,6 +218,40 @@ class PublishedDashboardImageTests(unittest.TestCase):
         run = next(command for command in calls if command[1] == "run")
         self.assertIn("linux/arm64", run)
         self.assertIn("127.0.0.1::8700", run)
+        self.assertNotIn("DASHBOARD_PORT=8700", run)
+        self.assertEqual(calls[-1][1:3], ["rm", "--force"])
+
+    def test_runtime_on_another_port_sets_dashboard_port(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(command: list[str], *, check: bool = True):  # type: ignore[no-untyped-def]
+            del check
+            calls.append(command)
+            if command[1] == "port":
+                return completed(command, "127.0.0.1:49152\n")
+            if command[1] == "inspect":
+                return completed(command, "true\n")
+            return completed(command)
+
+        with (
+            mock.patch.object(verifier, "run_command", side_effect=fake_run),
+            mock.patch.object(
+                verifier.urllib.request, "urlopen", return_value=Response()
+            ),
+        ):
+            verifier.verify_runtime(
+                "example.invalid/dashboard@sha256:" + "a" * 64,
+                "linux/amd64",
+                port=9700,
+            )
+
+        run = next(command for command in calls if command[1] == "run")
+        self.assertIn("127.0.0.1::9700", run)
+        self.assertNotIn("127.0.0.1::8700", run)
+        env = run.index("DASHBOARD_PORT=9700")
+        self.assertEqual(run[env - 1], "--env")
+        port = next(command for command in calls if command[1] == "port")
+        self.assertEqual(port[-1], "9700/tcp")
         self.assertEqual(calls[-1][1:3], ["rm", "--force"])
 
     def test_publish_workflow_verifies_each_dashboard_publication_by_digest(

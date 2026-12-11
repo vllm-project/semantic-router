@@ -4,12 +4,6 @@
 
 ##@ Models
 
-test-model-selection-parity: ## Compare Python-trained selectors with the router's selectors
-	@python3 -m pytest -q src/training/model_selection/ml_model_selection/tests/test_selector_parity.py
-	@python3 -m pytest -q src/training/model_selection/ml_model_selection/tests/test_service_boundary.py
-
-.PHONY: test-model-selection-parity
-
 ONNX_ARTIFACT_PYTHON_DEPS ?= onnx==1.22.0 onnxruntime==1.24.2
 
 .PHONY: onnx-artifact-deps onnx-artifact-test
@@ -74,27 +68,18 @@ MMBERT_32K_LORA_ADAPTERS := \
 download-eval-models: ## Download Vela native eval models, including attack-only Guard (legacy is explicit)
 	@python3 -m src.training.model_eval.download_models --output $(MODELS_DIR)
 
-# The published-model contract and image calibration serve the runtime's pinned
-# releases; the pinned Omni Nano snapshot is downloaded once into the models directory.
+# The published-model contract serves the runtime's pinned releases; the pinned
+# Omni Nano snapshot is downloaded once into the models directory.
 MODEL_TEST_MODELS_DIR ?= $(CURDIR)/$(MODELS_DIR)
-MODEL_TEST_REPORT_DIR ?= $(CURDIR)/.agent-harness/model-tests/image-calibration
-MODEL_TEST_MANIFEST ?= $(MODEL_TEST_REPORT_DIR)/models.json
+MODEL_TEST_REPORT_DIR ?= $(CURDIR)/.agent-harness/model-tests
 
-download-models-image-calibration: ## Download the pinned Omni Nano release and attest its files
+download-models-omni: ## Download the pinned Omni Nano release and attest its files
 	@"$(AGENT_PYTHON)" tools/ci/prepare_model_test_assets.py \
 		--variants nano --output "$(MODEL_TEST_MODELS_DIR)/vela-omni-artifacts"
-	@"$(AGENT_PYTHON)" tools/ci/image_calibration.py --prepare-manifest \
-		--artifact "$(MODEL_TEST_MODELS_DIR)/vela-omni-artifacts/vela-1.0-omni-nano" \
-		--manifest "$(MODEL_TEST_MANIFEST)"
 
-verify-image-routing-calibration: download-models-image-calibration ## Verify shipped image thresholds and the multimodal profile against source-bound fixtures
-	@VLLM_SRUN_COMMAND="$${VLLM_SRUN_COMMAND:-$(AGENT_VENV)/bin/vllm-srun}" \
-		"$(AGENT_PYTHON)" tools/ci/image_calibration.py \
-		--manifest "$(MODEL_TEST_MANIFEST)" --output "$(MODEL_TEST_REPORT_DIR)"
+.PHONY: download-models-omni
 
-.PHONY: download-models-image-calibration verify-image-routing-calibration
-
-test-models: download-models-image-calibration ## Run the published-model contract through the model runtime
+test-models: download-models-omni ## Run the published-model contract through the model runtime
 	@VLLM_SRUN_COMMAND="$${VLLM_SRUN_COMMAND:-$(AGENT_VENV)/bin/vllm-srun}" \
 		"$(AGENT_PYTHON)" tools/ci/run_model_tests.py \
 		--models-dir "$(MODEL_TEST_MODELS_DIR)" \
@@ -212,6 +197,12 @@ FEEDBACK_EPOCHS ?= 10
 FEEDBACK_LR ?= 2e-5
 FEEDBACK_LORA_RANK ?= 64
 FEEDBACK_LORA_ALPHA ?= 128
+# Remote inputs require immutable revisions; local paths need no revision.
+FEEDBACK_MODEL_NAME ?= vllm-sr/mmbert-32k-yarn
+FEEDBACK_MODEL_REVISION ?=
+FEEDBACK_DATA_SOURCE ?= vllm-sr/feedback-detector-dataset
+FEEDBACK_DATASET_REVISION ?=
+FEEDBACK_MAX_SAMPLES ?=
 
 # PII-specific training parameters (AI4Privacy + Presidio combined for best accuracy)
 # AI4Privacy provides 400K diverse multilingual PII samples
@@ -233,6 +224,13 @@ LORA_DIR := $(TRAINING_DIR)/model_classifier
 # Output directories for 32K models
 MMBERT32K_MODELS_DIR := models/mmbert32k
 
+.PHONY: training-uv-check
+training-uv-check:
+	@command -v uv >/dev/null 2>&1 || { \
+		echo "Error: uv is required. Install it: https://docs.astral.sh/uv/getting-started/installation/" >&2; \
+		exit 1; \
+	}
+
 train-mmbert32k-all: ## Train remaining legacy mmBERT-32K tasks (Guard retired)
 	@echo "🚀 Training all mmBERT-32K models..."
 	@echo "   Base model: vllm-sr/mmbert-32k-yarn"
@@ -247,14 +245,26 @@ train-mmbert32k-all: ## Train remaining legacy mmBERT-32K tasks (Guard retired)
 	@echo ""
 	@$(MAKE) list-mmbert32k-models
 
-train-mmbert32k-feedback: ## Train Feedback Detector (4-class satisfaction)
+train-mmbert32k-feedback: training-uv-check ## Train Feedback Detector (4-class satisfaction)
 	@echo "📊 Training Feedback Detector with mmBERT-32K..."
 	@echo "   LoRA rank: $(FEEDBACK_LORA_RANK), alpha: $(FEEDBACK_LORA_ALPHA)"
 	@echo "   Epochs: $(FEEDBACK_EPOCHS), LR: $(FEEDBACK_LR)"
 	@echo "   (Higher rank needed for 4-class classification)"
+	@if [ ! -e "$(FEEDBACK_MODEL_NAME)" ] && [ -z "$(FEEDBACK_MODEL_REVISION)" ]; then \
+		echo "Error: set FEEDBACK_MODEL_REVISION for a remote model, or FEEDBACK_MODEL_NAME to a local model path." >&2; \
+		exit 1; \
+	fi
+	@if [ ! -e "$(FEEDBACK_DATA_SOURCE)" ] && [ -z "$(FEEDBACK_DATASET_REVISION)" ]; then \
+		echo "Error: set FEEDBACK_DATASET_REVISION for a remote dataset, or FEEDBACK_DATA_SOURCE to a local data directory." >&2; \
+		exit 1; \
+	fi
 	@mkdir -p models
-	python $(TRAINING_DIR)/model_classifier/user_feedback_classifier/train_feedback_detector.py \
-		--model_name vllm-sr/mmbert-32k-yarn \
+	uv run --locked --project "$(LORA_DIR)/user_feedback_classifier" python "$(LORA_DIR)/user_feedback_classifier/train_feedback_detector.py" \
+		--model_name "$(FEEDBACK_MODEL_NAME)" \
+		$(if $(FEEDBACK_MODEL_REVISION),--model_revision "$(FEEDBACK_MODEL_REVISION)") \
+		--data_source "$(FEEDBACK_DATA_SOURCE)" \
+		$(if $(FEEDBACK_DATASET_REVISION),--dataset_revision "$(FEEDBACK_DATASET_REVISION)") \
+		$(if $(FEEDBACK_MAX_SAMPLES),--max_samples "$(FEEDBACK_MAX_SAMPLES)") \
 		--output_dir models/mmbert32k-feedback-detector \
 		--epochs $(FEEDBACK_EPOCHS) \
 		--batch_size $(TRAIN_BATCH_SIZE) \
@@ -263,16 +273,16 @@ train-mmbert32k-feedback: ## Train Feedback Detector (4-class satisfaction)
 		--lora_rank $(FEEDBACK_LORA_RANK) \
 		--lora_alpha $(FEEDBACK_LORA_ALPHA) \
 		--merge_lora
-	@echo "Feedback Detector training complete (98.8% accuracy expected)"
-	@echo "   LoRA: models/mmbert32k-feedback-detector-lora"
+	@echo "Feedback Detector training complete"
+	@echo "   LoRA: models/mmbert32k-feedback-detector_lora"
 	@echo "   Merged: models/mmbert32k-feedback-detector-merged"
 
-train-mmbert32k-intent: ## Train Intent Classifier (MMLU-Pro categories + supplement data)
+train-mmbert32k-intent: training-uv-check ## Train Intent Classifier (MMLU-Pro categories + supplement data)
 	@echo "🎯 Training Intent Classifier with mmBERT-32K..."
 	@echo "   LoRA rank: $(LORA_RANK), alpha: $(LORA_ALPHA)"
 	@echo "   Includes supplement data for better 'other' category detection"
 	@mkdir -p $(MMBERT32K_MODELS_DIR)
-	python $(LORA_DIR)/classifier_model_fine_tuning_lora/ft_linear_lora.py \
+	uv run --locked --project "$(LORA_DIR)/classifier_model_fine_tuning_lora" python "$(LORA_DIR)/classifier_model_fine_tuning_lora/ft_linear_lora.py" \
 		--mode train \
 		--model mmbert-32k \
 		--lora-rank $(LORA_RANK) \
@@ -289,12 +299,12 @@ train-mmbert32k-intent: ## Train Intent Classifier (MMLU-Pro categories + supple
 		mv lora_intent_classifier_mmbert-32k_r$(LORA_RANK)_model $(MMBERT32K_MODELS_DIR)/intent-classifier-lora; \
 	fi
 
-train-mmbert32k-pii: ## Train PII Detector (AI4Privacy + Presidio combined dataset)
+train-mmbert32k-pii: training-uv-check ## Train PII Detector (AI4Privacy + Presidio combined dataset)
 	@echo "Training PII Detector with mmBERT-32K (AI4Privacy + Presidio combined)..."
 	@echo "   Dataset: AI4Privacy (70%) + Presidio (30%) for maximum coverage"
 	@echo "   Epochs: $(PII_EPOCHS), Samples: $(PII_MAX_SAMPLES), LoRA rank: $(PII_LORA_RANK)"
 	@mkdir -p $(MMBERT32K_MODELS_DIR)
-	python $(LORA_DIR)/pii_model_fine_tuning_lora/pii_bert_finetuning_lora.py \
+	uv run --locked --project "$(LORA_DIR)/pii_model_fine_tuning_lora" python "$(LORA_DIR)/pii_model_fine_tuning_lora/pii_bert_finetuning_lora.py" \
 		--mode train \
 		--model mmbert-32k \
 		--lora-rank $(PII_LORA_RANK) \
@@ -312,9 +322,9 @@ train-mmbert32k-pii: ## Train PII Detector (AI4Privacy + Presidio combined datas
 		mv lora_pii_classifier_mmbert-32k_r$(PII_LORA_RANK)_model $(MMBERT32K_MODELS_DIR)/pii-detector-lora; \
 	fi
 
-train-mmbert32k-pii-quick: ## Quick PII training (3 epochs, 3000 samples)
+train-mmbert32k-pii-quick: training-uv-check ## Quick PII training (3 epochs, 3000 samples)
 	@echo "Quick PII Detector training (AI4Privacy + Presidio)..."
-	python $(LORA_DIR)/pii_model_fine_tuning_lora/pii_bert_finetuning_lora.py \
+	uv run --locked --project "$(LORA_DIR)/pii_model_fine_tuning_lora" python "$(LORA_DIR)/pii_model_fine_tuning_lora/pii_bert_finetuning_lora.py" \
 		--mode train \
 		--model mmbert-32k \
 		--lora-rank 32 \
@@ -326,9 +336,9 @@ train-mmbert32k-pii-quick: ## Quick PII training (3 epochs, 3000 samples)
 		--use-ai4privacy
 	@echo "Quick PII training complete"
 
-train-mmbert32k-pii-presidio-only: ## Train PII Detector with Presidio only (legacy)
+train-mmbert32k-pii-presidio-only: training-uv-check ## Train PII Detector with Presidio only (legacy)
 	@echo "Training PII Detector with Presidio only (legacy mode)..."
-	python $(LORA_DIR)/pii_model_fine_tuning_lora/pii_bert_finetuning_lora.py \
+	uv run --locked --project "$(LORA_DIR)/pii_model_fine_tuning_lora" python "$(LORA_DIR)/pii_model_fine_tuning_lora/pii_bert_finetuning_lora.py" \
 		--mode train \
 		--model mmbert-32k \
 		--lora-rank $(LORA_RANK) \
@@ -347,10 +357,10 @@ train-mmbert32k-jailbreak: ## Retired: use the explicit Vela Guard sequence trai
 	@echo "See src/training/model_classifier/prompt_guard_fine_tuning_lora/README.md."
 	@exit 2
 
-train-mmbert32k-factcheck: ## Train Fact Check Classifier
+train-mmbert32k-factcheck: training-uv-check ## Train Fact Check Classifier
 	@echo "Training Fact Check Classifier with mmBERT-32K..."
 	@mkdir -p $(MMBERT32K_MODELS_DIR)
-	python $(LORA_DIR)/fact_check_fine_tuning_lora/fact_check_bert_finetuning_lora.py \
+	uv run --locked --project "$(LORA_DIR)/fact_check_fine_tuning_lora" python "$(LORA_DIR)/fact_check_fine_tuning_lora/fact_check_bert_finetuning_lora.py" \
 		--mode train \
 		--model mmbert-32k \
 		--lora-rank $(LORA_RANK) \

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"flag"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -49,5 +51,29 @@ func TestParseAllowedOrigins(t *testing.T) {
 				t.Fatalf("parseAllowedOrigins(%q) = %v, want %v", tc.raw, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLoadConfigReadsTheBasePathAndBindAddress(t *testing.T) {
+	savedFlags, savedArgs := flag.CommandLine, os.Args
+	t.Cleanup(func() { flag.CommandLine, os.Args = savedFlags, savedArgs })
+	load := func() (*Config, error) {
+		flag.CommandLine = flag.NewFlagSet("dashboard", flag.ContinueOnError)
+		os.Args = []string{"dashboard"}
+		return LoadConfig()
+	}
+	t.Setenv("ROUTER_CONFIG_PATH", filepath.Join(t.TempDir(), "config.yaml"))
+	t.Setenv("DASHBOARD_BASE_PATH", "/vllm-sr/")
+	t.Setenv("DASHBOARD_BIND_ADDRESS", " 127.0.0.1 ")
+	cfg, err := load()
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if cfg.BasePath != "/vllm-sr" || cfg.BindAddress != "127.0.0.1" {
+		t.Fatalf("base path %q, bind address %q", cfg.BasePath, cfg.BindAddress)
+	}
+	t.Setenv("DASHBOARD_BASE_PATH", "vllm-sr")
+	if _, err := load(); err == nil {
+		t.Fatal("LoadConfig() accepted a base path that is not absolute")
 	}
 }

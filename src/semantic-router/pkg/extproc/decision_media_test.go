@@ -35,8 +35,8 @@ func TestDecisionMediaReachesSelectorFromChat(t *testing.T) {
 		decision := cfg.GetDecisionByName("choose")
 		result, _, err := router.selectWithSelector(
 			&selection.SelectionContext{Query: snapshot.UserContent, CandidateModels: decision.ModelRefs},
-			selection.MethodDecision,
-			router.newDecisionModelSelector(*decision.Algorithm.Decision),
+			selection.MethodSystemOne,
+			router.newDecisionModelSelector(*decision.Algorithm.SystemOne),
 			&decision.ModelRefs[0], ctx,
 		)
 		if err != nil {

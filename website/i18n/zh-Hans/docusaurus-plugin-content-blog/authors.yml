@@ -102,3 +102,26 @@ LeON-Nie-code:
   name: Leon Nie
   url: https://github.com/LeON-Nie-code
   image_url: https://avatars.githubusercontent.com/u/118652405?v=4
+
+theohsiung:
+  name: Theo Hsiung
+  title: Associate Research Scientist @ Delta Electronics
+  url: https://github.com/theohsiung
+  image_url: https://github.com/theohsiung.png
+
+subin9:
+  name: Park Soobin
+  title: Router Models & Inference Runtime Lead @ vLLM Semantic Router
+  url: https://github.com/subin9
+  image_url: https://github.com/subin9.png
+
+FAUST-BENCHOU:
+  name: Jinyu Zhou
+  title: Core maintainer of vLLM Semantic Router
+  url: https://github.com/FAUST-BENCHOU
+  image_url: https://github.com/FAUST-BENCHOU.png
+
+ZJLi2013:
+  name: Zhengjia Li
+  title: Robotics & AI @ AMD
+  url: https://github.com/ZJLi2013

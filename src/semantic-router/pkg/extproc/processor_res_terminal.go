@@ -9,7 +9,16 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 	if r == nil || ctx == nil || ctx.SemanticResponse == nil {
 		return invalidResponseTerminalUsage("authoritative_usage_missing")
 	}
-	return responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
+	usage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
+	if ctx.LooperStreamingActive && !usage.invalid {
+		usage.promptTokens += int(ctx.LooperIntermediateUsage.PromptTokens)
+		usage.completionTokens += int(ctx.LooperIntermediateUsage.CompletionTokens)
+		usage.totalTokens += int(ctx.LooperIntermediateUsage.TotalTokens)
+		// The usage now spans the Looper's calls; the last call's charge is
+		// not their cost, nor its reasoning theirs.
+		usage.billedCost, usage.reasoningTokens = nil, 0
+	}
+	return usage
 }
 
 func invalidResponseTerminalUsage(reason string) responseUsageMetrics {
@@ -32,6 +41,10 @@ func responseUsageFromSemanticUsage(usage llmprotocol.Usage) responseUsageMetric
 		!inputReported || !outputReported {
 		return invalidResponseTerminalUsage("response_terminal_invalid")
 	}
+	reasoning, _, reasoningOK := authoritativeTerminalTokenCount(usage.OutputReasoning)
+	if !reasoningOK || reasoning > output {
+		reasoning = 0
+	}
 	return normalizeResponseUsage(responseUsageMetrics{
 		promptTokens: input, promptTokensReported: inputReported,
 		completionTokens: output, completionTokensReported: outputReported,
@@ -40,6 +53,8 @@ func responseUsageFromSemanticUsage(usage llmprotocol.Usage) responseUsageMetric
 		cacheWriteTokens: cacheWrite, cacheWriteTokensReported: cacheWriteReported,
 		cacheWrite5mTokens: cacheWrite5m, cacheWrite5mTokensReported: cacheWrite5mReported,
 		cacheWrite1hTokens: cacheWrite1h, cacheWrite1hTokensReported: cacheWrite1hReported,
+		billedCost:      llmprotocol.ProviderBilledCost(usage.BilledCost),
+		reasoningTokens: reasoning,
 	})
 }
 

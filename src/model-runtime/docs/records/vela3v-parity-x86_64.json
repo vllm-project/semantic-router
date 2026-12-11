@@ -1,0 +1,431 @@
+{
+  "about": "vllm-sr/vela3-fast-vision decision answers, the runtime against a stock-Transformers reference, recorded by tools/vela3v_parity.py.",
+  "package": "vllm-sr/vela3-fast-vision@1e13154c1c2137654c79c4a08b912f0085bf9fe8",
+  "versions": {
+    "python": "3.13.18",
+    "torch": "2.14.1+cpu",
+    "transformers": "5.20.2",
+    "torchvision": "0.29.2+cpu",
+    "pillow": "13.0.0",
+    "tokenizers": "0.23.2",
+    "numpy": "2.5.4"
+  },
+  "machine": {
+    "machine": "x86_64",
+    "system": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "device": "cpu",
+    "threads": 8,
+    "dtype": "float32"
+  },
+  "parameters": {
+    "reference": 254681857,
+    "runtime": 254681857,
+    "pin": 254681857
+  },
+  "summary": {
+    "questions": 21,
+    "requests": 15,
+    "input_ids_identical": 21,
+    "logits_identical": 21,
+    "answers_identical": 21,
+    "usage_identical": 15,
+    "max_logit_abs": 0.0,
+    "max_probability_abs": 0.0,
+    "staged_questions": 5,
+    "frames_identical": 5,
+    "features_identical": 5,
+    "hidden_identical": 5,
+    "reference_masks_hidden_identical": 5,
+    "longest_row": 8581,
+    "failures": 0
+  },
+  "failures": [],
+  "requests": [
+    {
+      "case": "text, short",
+      "images": 0,
+      "usage_identical": true,
+      "input_tokens": 45
+    },
+    {
+      "case": "text, 600-token state",
+      "images": 0,
+      "usage_identical": true,
+      "input_tokens": 629
+    },
+    {
+      "case": "1 square image (2 x 2)",
+      "images": 1,
+      "usage_identical": true,
+      "input_tokens": 719
+    },
+    {
+      "case": "1 wide image (1 x 2), undescribed choice",
+      "images": 1,
+      "usage_identical": true,
+      "input_tokens": 214
+    },
+    {
+      "case": "3 images",
+      "images": 3,
+      "usage_identical": true,
+      "input_tokens": 1533
+    },
+    {
+      "case": "1 image, 2,500-token state",
+      "images": 1,
+      "usage_identical": true,
+      "input_tokens": 2737
+    },
+    {
+      "case": "2 images, 8,000-token state",
+      "images": 2,
+      "usage_identical": true,
+      "input_tokens": 8581
+    },
+    {
+      "case": "landscape 1280 x 720",
+      "images": 1,
+      "usage_identical": true,
+      "input_tokens": 717
+    },
+    {
+      "case": "portrait 600 x 900",
+      "images": 1,
+      "usage_identical": true,
+      "input_tokens": 347
+    },
+    {
+      "case": "extreme aspect ratios",
+      "images": 2,
+      "usage_identical": true,
+      "input_tokens": 425
+    },
+    {
+      "case": "tiny 7 x 5, upscaled",
+      "images": 1,
+      "usage_identical": true,
+      "input_tokens": 357
+    },
+    {
+      "case": "RGBA and palette, blank state",
+      "images": 2,
+      "usage_identical": true,
+      "input_tokens": 680
+    },
+    {
+      "case": "2 images, 4 questions in order, JSON state and instructions",
+      "images": 2,
+      "usage_identical": true,
+      "input_tokens": 2818
+    },
+    {
+      "case": "markers typed in the state",
+      "images": 1,
+      "usage_identical": true,
+      "input_tokens": 369
+    },
+    {
+      "case": "no image, blank state",
+      "images": 0,
+      "usage_identical": true,
+      "input_tokens": 19
+    }
+  ],
+  "questions": [
+    {
+      "case": "text, short",
+      "question": "q0",
+      "type": "choice",
+      "tokens": 45,
+      "frames": 0,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "text, 600-token state",
+      "question": "q0",
+      "type": "noul",
+      "tokens": 629,
+      "frames": 0,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "1 square image (2 x 2)",
+      "question": "q0",
+      "type": "choice",
+      "tokens": 361,
+      "frames": 5,
+      "staged": true,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true,
+      "frames_identical": true,
+      "features_identical": true,
+      "hidden_identical": true,
+      "reference_masks_hidden_identical": true
+    },
+    {
+      "case": "1 square image (2 x 2)",
+      "question": "q1",
+      "type": "noul",
+      "tokens": 358,
+      "frames": 5,
+      "staged": true,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true,
+      "frames_identical": true,
+      "features_identical": true,
+      "hidden_identical": true,
+      "reference_masks_hidden_identical": true
+    },
+    {
+      "case": "1 wide image (1 x 2), undescribed choice",
+      "question": "q0",
+      "type": "choice",
+      "tokens": 214,
+      "frames": 3,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "3 images",
+      "question": "q0",
+      "type": "choice",
+      "tokens": 768,
+      "frames": 11,
+      "staged": true,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true,
+      "frames_identical": true,
+      "features_identical": true,
+      "hidden_identical": true,
+      "reference_masks_hidden_identical": true
+    },
+    {
+      "case": "3 images",
+      "question": "q1",
+      "type": "noul",
+      "tokens": 765,
+      "frames": 11,
+      "staged": true,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true,
+      "frames_identical": true,
+      "features_identical": true,
+      "hidden_identical": true,
+      "reference_masks_hidden_identical": true
+    },
+    {
+      "case": "1 image, 2,500-token state",
+      "question": "q0",
+      "type": "choice",
+      "tokens": 2737,
+      "frames": 3,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "2 images, 8,000-token state",
+      "question": "q0",
+      "type": "noul",
+      "tokens": 8581,
+      "frames": 8,
+      "staged": true,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true,
+      "frames_identical": true,
+      "features_identical": true,
+      "hidden_identical": true,
+      "reference_masks_hidden_identical": true
+    },
+    {
+      "case": "landscape 1280 x 720",
+      "question": "q0",
+      "type": "noul",
+      "tokens": 357,
+      "frames": 5,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "landscape 1280 x 720",
+      "question": "q1",
+      "type": "choice",
+      "tokens": 360,
+      "frames": 5,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "portrait 600 x 900",
+      "question": "q0",
+      "type": "choice",
+      "tokens": 347,
+      "frames": 5,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "extreme aspect ratios",
+      "question": "q0",
+      "type": "noul",
+      "tokens": 425,
+      "frames": 6,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "tiny 7 x 5, upscaled",
+      "question": "q0",
+      "type": "noul",
+      "tokens": 357,
+      "frames": 5,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "RGBA and palette, blank state",
+      "question": "q0",
+      "type": "choice",
+      "tokens": 680,
+      "frames": 10,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "2 images, 4 questions in order, JSON state and instructions",
+      "question": "q0",
+      "type": "choice",
+      "tokens": 706,
+      "frames": 10,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "2 images, 4 questions in order, JSON state and instructions",
+      "question": "q1",
+      "type": "noul",
+      "tokens": 703,
+      "frames": 10,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "2 images, 4 questions in order, JSON state and instructions",
+      "question": "q2",
+      "type": "choice",
+      "tokens": 698,
+      "frames": 10,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "2 images, 4 questions in order, JSON state and instructions",
+      "question": "q3",
+      "type": "choice",
+      "tokens": 711,
+      "frames": 10,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "markers typed in the state",
+      "question": "q0",
+      "type": "choice",
+      "tokens": 369,
+      "frames": 5,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    },
+    {
+      "case": "no image, blank state",
+      "question": "q0",
+      "type": "noul",
+      "tokens": 19,
+      "frames": 0,
+      "staged": false,
+      "input_ids_identical": true,
+      "logits_identical": true,
+      "logits_max_abs": 0.0,
+      "probabilities_max_abs": 0.0,
+      "answer_identical": true
+    }
+  ]
+}

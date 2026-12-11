@@ -1,9 +1,29 @@
 package extproc
 
 import (
+	"context"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/redisconn"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
 )
+
+// A policy reload preserves local Responses, including writes by requests
+// still leased to the previous generation. Only the unpublished filter changes.
+func (r *OpenAIRouter) inheritResponseMemory(previous *OpenAIRouter) {
+	if r == nil || previous == nil || r.ResponseAPIFilter == nil || previous.ResponseAPIFilter == nil {
+		return
+	}
+	next, ok := r.ResponseAPIFilter.store.(*responsestore.MemoryStore)
+	old, wasMemory := previous.ResponseAPIFilter.store.(*responsestore.MemoryStore)
+	if !ok || !wasMemory || old == next {
+		return
+	}
+	if shared, compatible := old.ShareIfCompatible(next); compatible {
+		_ = next.Close()
+		r.ResponseAPIFilter.store = shared
+	}
+}
 
 // createResponseStore creates a response store based on configuration.
 func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore, error) {
@@ -35,5 +55,34 @@ func createResponseStore(cfg *config.RouterConfig) (responsestore.ResponseStore,
 		},
 	}
 
+	if storeConfig.BackendType == responsestore.RedisStoreType {
+		// A Redis store without an address or cluster of its own uses
+		// global.stores.redis.
+		if usesSharedRedis(cfg) {
+			client, err := redisconn.NewClient(cfg.SharedRedis, redisconn.Options{
+				PoolSize: cfg.ResponseAPI.Redis.PoolSize, MaxRetries: cfg.ResponseAPI.Redis.MaxRetries,
+			})
+			if err != nil {
+				return nil, err
+			}
+			storeConfig.Client = client
+		}
+		store, err := responsestore.OpenRedisStore(storeConfig)
+		if err != nil {
+			return nil, err
+		}
+		// Warm the startup check before admitting concurrent requests. A
+		// failed ping leaves the client available for a later Responses call.
+		store.StartupReady(context.Background())
+		return store, nil
+	}
 	return responsestore.NewStore(storeConfig)
+}
+
+// usesSharedRedis reports whether the Response API's Redis store names no
+// connection of its own (address, cluster or external config file) and
+// global.stores.redis is configured.
+func usesSharedRedis(cfg *config.RouterConfig) bool {
+	redis := cfg.ResponseAPI.Redis
+	return cfg.SharedRedis.Configured() && redis.Address == "" && !redis.ClusterMode && redis.ConfigPath == ""
 }

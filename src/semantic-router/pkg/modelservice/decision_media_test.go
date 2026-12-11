@@ -39,7 +39,7 @@ func TestDecisionMediaWireAndIdentity(t *testing.T) {
 			t.Fatal("lost media")
 		}
 	}
-	if stateText(base) != "sdescribe this" {
+	if stateText(base) != "s13:describe this" {
 		t.Fatal("text-only identity changed")
 	}
 }
@@ -55,22 +55,23 @@ func TestDecisionMediaFusedStates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		calls = append(calls, &bundleCall{ctx: context.Background(), task: api.BundleTask{Id: id, Decisions: &wire}, decision: &decisionCall{request: r}})
+		calls = append(calls, &bundleCall{client: client, ctx: context.Background(), task: api.BundleTask{Id: id, Decisions: &wire}, decision: &decisionCall{request: r}})
 	}
-	tasks := fuseDecisions(client, calls)
+	tasks := fuseDecisions(int(client.bundleTasks.Load()), calls)
 	if len(tasks) != 1 {
 		t.Fatalf("tasks=%d", len(tasks))
 	}
 	b := tasks[0].task.Decisions
-	if len(b.Questions) != 2 || b.Images == nil || (*b.Images)[0] != "a" {
-		t.Fatal("same media did not share a state")
-	}
-	if b.States == nil || len(*b.States) != 1 {
+	if b.States == nil || len(*b.States) != 2 {
 		t.Fatal("different media merged")
 	}
-	for _, s := range *b.States {
-		if s.Images == nil || (*s.Images)[0] != "b" || s.Videos == nil || (*s.Videos)[0] != "clip" {
-			t.Fatal("additional state lost media")
+	for _, state := range *b.States {
+		if state.Images == nil || len(*state.Images) != 1 || state.Videos == nil || (*state.Videos)[0] != "clip" {
+			t.Fatal("fused state lost media")
+		}
+		want := map[string]int{"a": 2, "b": 1}
+		if len(state.Questions) != want[(*state.Images)[0]] {
+			t.Fatal("questions did not group by matching media")
 		}
 	}
 }
@@ -118,12 +119,12 @@ func TestDecisionMediaFusionRespectsSerializedLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		calls = append(calls, &bundleCall{ctx: context.Background(), task: api.BundleTask{Id: id, Decisions: &wire}, decision: &decisionCall{request: r}})
+		calls = append(calls, &bundleCall{client: client, ctx: context.Background(), task: api.BundleTask{Id: id, Decisions: &wire}, decision: &decisionCall{request: r}})
 	}
-	one := fuseDecisions(client, calls[:1])
+	one := fuseDecisions(int(client.bundleTasks.Load()), calls[:1])
 	size, _ := json.Marshal(api.BundleRequest{Tasks: []api.BundleTask{one[0].task}})
 	client.requestBytes.Store(int64(len(size) + 10))
-	tasks := fuseDecisions(client, calls)
+	tasks := fuseDecisions(int(client.bundleTasks.Load()), calls)
 	if len(tasks) != 2 {
 		t.Fatal("oversized multi-state task was fused")
 	}

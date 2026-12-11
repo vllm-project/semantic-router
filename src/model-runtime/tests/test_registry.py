@@ -140,9 +140,14 @@ def test_every_family_has_a_table_and_lookups_cover_them():
         "vela2",
         "vela3",
         "vela3_d3",
+        "vela3_pico",
         "multimodal_embedding",
     }
     assert all(model.family == "decision2" for model in builtin.all_models("decision2"))
+    assert {model.repo_id for model in builtin.all_models("vela3_pico")} == {
+        "vllm-sr/vela3.1-pico-380m",
+        "vllm-sr/vela3.1-pico-150m",
+    }
     assert {model.repo_id for model in builtin.all_models("vela3_d3")} == {
         "vllm-sr/vela3-lite",
         "vllm-sr/vela3-mini",
@@ -219,6 +224,55 @@ def test_a_hub_package_without_a_manifest_keeps_its_pointer_files(
     assert calls[-1] == ["model.safetensors"] and ref.revision == revision
 
 
+def _malformed_manifest_hub(monkeypatch, tmp_path):
+    """A mocked Hub whose snapshot holds a MODEL_MANIFEST.json that is not JSON."""
+    import huggingface_hub
+
+    calls = []
+
+    def snapshot_download(allow_patterns, **kwargs):
+        calls.append(sorted(allow_patterns))
+        root = tmp_path / kwargs["revision"]
+        root.mkdir(exist_ok=True)
+        (root / "MODEL_MANIFEST.json").write_text("{", encoding="utf-8")
+        return str(root)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    return calls
+
+
+def test_a_malformed_hub_manifest_is_a_package_error(monkeypatch, tmp_path):
+    from vllm_srun.registry import resolve as resolver
+
+    calls = _malformed_manifest_hub(monkeypatch, tmp_path)
+    with pytest.raises(PackageError, match=r"MODEL_MANIFEST\.json"):
+        resolver.download("acme/broken", "a" * 40)
+    assert calls == [sorted(resolver.POINTER_FILES)]
+
+
+def test_a_malformed_hub_manifest_fails_the_load_without_retries(monkeypatch, tmp_path):
+    from vllm_srun.config import ModelConfig, ServeConfig
+    from vllm_srun.runtime import Runtime
+
+    calls = _malformed_manifest_hub(monkeypatch, tmp_path)
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model="acme/broken", revision="a" * 40, device="cpu"),),
+            load_attempts=3,
+            load_retry_seconds=0.001,
+        )
+    )
+    runtime.start(background=True)
+    try:
+        assert not runtime.wait(timeout=10)
+        health = runtime.served[0].health
+        assert health.state == "failed"
+        assert health.reason is not None and health.reason.startswith("PackageError:")
+        assert len(calls) == 1
+    finally:
+        runtime.stop()
+
+
 def test_parallel_hashing_matches_one_file_at_a_time(tmp_path):
     from vllm_srun.registry.artifacts import inventory, sha256_file, sha256_files
 
@@ -292,3 +346,20 @@ def test_downloads_retry_transient_hub_failures_only(monkeypatch, tmp_path):
     with pytest.raises(LocalEntryNotFoundError):
         resolver.download("acme/encoder", revision, offline=True)
     assert len(calls) == 1
+
+
+# Models recorded with a device-class ``cuda`` reference on purpose
+# (``golden_answers.py --generic``). A class reference is compared with every
+# NVIDIA architecture, so one recorded on a single GPU fails the load of any
+# architecture whose answers differ by more than ``GPU_TOLERANCE``, where no
+# reference at all serves ``unverified``. Opting a model in is a deliberate
+# choice to check unknown NVIDIA hardware against this GPU's answers.
+GENERIC_CUDA_REFERENCE: frozenset[str] = frozenset()
+
+
+def test_a_device_class_cuda_reference_needs_an_explicit_opt_in():
+    """Guards the recorder's default: a GPU keys its own architecture alone."""
+    for model in builtin.all_models():
+        classes = {key.partition("@")[0] for key in model.golden_answers}
+        if "cuda" in classes:
+            assert model.repo_id in GENERIC_CUDA_REFERENCE, model.repo_id

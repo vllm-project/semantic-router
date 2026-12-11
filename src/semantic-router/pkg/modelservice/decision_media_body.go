@@ -85,6 +85,9 @@ func mediaFusionFits(client *Client, task *bundleTask, call *bundleCall, state s
 	if !hasDecisionMedia(call.task.Decisions) && !fusedTaskHasMedia(task) {
 		return true
 	}
+	if client == nil {
+		return false
+	}
 	candidate := &bundleTask{decision: &fusedDecision{}}
 	for _, existing := range task.decision.states {
 		for _, member := range existing.calls {

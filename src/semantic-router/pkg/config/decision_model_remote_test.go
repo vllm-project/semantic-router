@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -12,7 +13,7 @@ import (
 // Bearer auth and gateway-d3 behind a gateway's own header and path prefix.
 // One question names gateway-d3; the rest, and a selector, ask the decision
 // model, hosted-d3.
-const systemOneDecisionYAML = `version: v0.3
+const systemOneDecisionYAML = `version: v0.5
 providers:
   defaults: {model: general}
   models:
@@ -20,46 +21,49 @@ providers:
       backend_refs: [{name: local, endpoint: "127.0.0.1:8000", protocol: http, weight: 1}]
     - name: other-model
       backend_refs: [{name: other, endpoint: "127.0.0.1:8001", protocol: http}]
-routing:
-  signals:
-    decision:
-      - name: support_team
-        deployment: gateway-d3
-        question: {type: choice, instructions: "Which team should handle this request?", choices: [{key: billing}, {key: engineering}]}
-      - name: needs_tools
-        question: {type: noul, instructions: "Does the request need a tool?"}
-  decisions:
-    - name: engineering
-      priority: 200
-      rules:
-        operator: AND
-        on_unknown: no_match
-        conditions: [{type: decision, name: support_team, label: engineering}]
-      modelRefs: [{model: general}]
-    - name: choose
-      priority: 100
-      rules:
-        operator: AND
-        on_unknown: no_match
-        conditions: [{type: decision, name: needs_tools}]
-      modelRefs: [{model: general}, {model: other-model}]
-      algorithm:
-        type: decision
-        decision: {instructions: "Which model should answer?"}
+recipes:
+  - name: default
+    signals:
+      systemone:
+        - name: support_team
+          deployment: gateway-d3
+          question: {type: choice, instructions: "Which team should handle this request?", choices: [{key: billing}, {key: engineering}]}
+        - name: needs_tools
+          question: {type: noul, instructions: "Does the request need a tool?"}
+    decisions:
+      - name: engineering
+        priority: 200
+        rules:
+          operator: AND
+          on_unknown: no_match
+          conditions: [{type: systemone, name: support_team, label: engineering}]
+        modelRefs: [{model: general}]
+      - name: choose
+        priority: 100
+        rules:
+          operator: AND
+          on_unknown: no_match
+          conditions: [{type: systemone, name: needs_tools}]
+        modelRefs: [{model: general}, {model: other-model}]
+        algorithm:
+          type: systemone
+          systemone: {instructions: "Which model should answer?"}
 global:
   model_catalog:
     deployments:
       hosted-d3:
         provider: systemone
+        schema: vllm-sr/5.0
         endpoint: https://systemone.example.com/v1/systemone
         model: vllm-sr/d3-ultra
         auth: {api_key_env: HOSTED_D3_TEST_KEY}
         timeout_ms: 3000
       gateway-d3:
         provider: systemone
+        schema: vllm-sr/5.0
         endpoint: https://gateway.example.com/Unified/v1/systemone
         model: vLLM-SR-d3-27B
-        question_types: [choice, noul, score]
+        capabilities: {question_types: [choice, noul, score]}
         auth: {header: Ocp-Apim-Subscription-Key, prefix: "", api_key_file: /run/secrets/gateway-key}
     system:
       decision_model: {deployment: hosted-d3}
@@ -71,12 +75,12 @@ func TestSystemOneDeploymentsAnswerDecisionQuestions(t *testing.T) {
 		t.Fatal("both deployments are systemone and hosted-d3 is the decision model")
 	}
 	want := map[string]string{"support_team": "gateway-d3", "needs_tools": "hosted-d3"}
-	for _, rule := range cfg.DecisionRules {
-		if got := cfg.DecisionQuestionDeployment(rule); got != want[rule.Name] {
+	for _, rule := range cfg.SystemOneRules {
+		if got := cfg.SystemOneRuleDeployment(rule); got != want[rule.Name] {
 			t.Fatalf("rule %s asks %q, want %q", rule.Name, got, want[rule.Name])
 		}
 	}
-	if got := cfg.DecisionSelectorDeployment(*cfg.Decisions[1].Algorithm.Decision); got != "hosted-d3" {
+	if got := cfg.SystemOneSelectorDeployment(*cfg.Decisions[1].Algorithm.SystemOne); got != "hosted-d3" {
 		t.Fatalf("selector asks %q", got)
 	}
 	gateway := cfg.ModelDeployments["gateway-d3"]
@@ -108,10 +112,8 @@ func TestSystemOneDeploymentsAnswerDecisionQuestions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	canonical := gateway
-	canonical.Capabilities, canonical.QuestionTypes = &DeploymentCapabilities{QuestionTypes: gateway.QuestionTypes}, nil
-	if roundTrip.DecisionModel != "hosted-d3" || !reflect.DeepEqual(roundTrip.ModelDeployments["gateway-d3"], canonical) {
-		t.Fatalf("round trip changed the deployment:\n%+v\n%+v", roundTrip.ModelDeployments["gateway-d3"], canonical)
+	if roundTrip.DecisionModel != "hosted-d3" || !reflect.DeepEqual(roundTrip.ModelDeployments["gateway-d3"], gateway) {
+		t.Fatalf("round trip changed the deployment:\n%+v\n%+v", roundTrip.ModelDeployments["gateway-d3"], gateway)
 	}
 }
 
@@ -162,20 +164,20 @@ func TestSystemOneDeploymentsTakeOnlyTheirOwnFields(t *testing.T) {
 			"auth.prefix must be one word",
 		},
 		"an unknown question type": {
-			"question_types: [choice, noul, score]", "question_types: [choice, box]",
-			`question_types lists "box"`,
+			"question_types: [choice, noul, score]", "question_types: [choice, rank]",
+			`capabilities.question_types lists "rank"`,
 		},
 		"a timeout past the decision limit": {
 			"timeout_ms: 3000", "timeout_ms: 90000",
 			"timeout_ms must be within",
 		},
 		"systemone fields on a model_runtime deployment": {
-			"    system:\n", "      local-d3: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, timeout_ms: 100}\n    system:\n",
+			"    system:\n", "      local-d3: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, max_retries: 1}\n    system:\n",
 			"apply to an attached endpoint, not to a worker the Router starts",
 		},
-		"an embedding binding": {
-			"    system:\n", "    bindings:\n      embedding: hosted-d3\n    system:\n",
-			"embeddings and reranking need a model_runtime, openai_embeddings or rerank deployment",
+		"the default embedding deployment": {
+			"    system:\n", "    embeddings:\n      default: {deployment: hosted-d3}\n    system:\n",
+			"embeddings need a model_runtime or openai_embeddings deployment",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -186,6 +188,33 @@ func TestSystemOneDeploymentsTakeOnlyTheirOwnFields(t *testing.T) {
 			_, err := ParseYAMLBytes([]byte(raw))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// A worker the Router starts takes timeout_ms for its failover attempts and
+// still refuses the rest of the connection block.
+func TestModelRuntimeWorkerTakesOnlyAnAttemptTimeout(t *testing.T) {
+	worker := func(fields string) string {
+		return strings.Replace(systemOneDecisionYAML, "    system:\n", "      local-d3: {provider: model_runtime, artifact: vllm-sr/vela3-fast, device: cpu, fallbacks: [hosted-d3], "+fields+"}\n    system:\n", 1)
+	}
+	cfg := mustParseDecisionModel(t, worker("timeout_ms: 5000"))
+	if got := cfg.ModelDeployments["local-d3"].CallTimeout(); got != 5*time.Second {
+		t.Fatalf("attempt timeout = %v, want 5s", got)
+	}
+	for fields, want := range map[string]string{
+		"auth: {api_key_env: LOCAL_TEST_KEY}": "apply to an attached endpoint, not to a worker the Router starts",
+		"headers: {X-Team: search}":           "apply to an attached endpoint, not to a worker the Router starts",
+		"max_retries: 1":                      "apply to an attached endpoint, not to a worker the Router starts",
+		"tls: {ca_file: /etc/ssl/ca.pem}":     "apply to an attached endpoint, not to a worker the Router starts",
+		"limits: {max_request_bytes: 1024}":   "apply to an attached endpoint, not to a worker the Router starts",
+		"timeout_ms: -1":                      "timeout_ms must be within [1, 300000] when set",
+		"timeout_ms: 300001":                  "timeout_ms must be within [1, 300000] when set",
+	} {
+		t.Run(fields, func(t *testing.T) {
+			if _, err := ParseYAMLBytes([]byte(worker(fields))); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("error = %v, want %q", err, want)
 			}
 		})
 	}

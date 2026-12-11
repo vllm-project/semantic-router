@@ -8,7 +8,7 @@
                   {% endif %}
                   {% if r.retry_count | default(0) > 0 or r.per_try_timeout %}
                   retry_policy:
-                    retry_on: {{ r.retry_on | default('connect-failure,refused-stream') }}
+                    retry_on: {{ r.retry_on | default('connect-failure,refused-stream', true) }}
                     num_retries: {{ r.retry_count | default(0) }}
                     {% if r.per_try_timeout %}
                     per_try_timeout: {{ r.per_try_timeout }}
@@ -65,24 +65,29 @@ static_resources:
             virtual_hosts:
             - name: local_service
               domains: ["*"]
-              # Internal and identity headers never reach a model backend. Envoy
-              # removes them from the request it sends upstream, after the HTTP
-              # filters ran; client-sent identity is removed at ingress below.
+              # Identity headers never reach a model backend. Envoy removes them
+              # from the request it sends upstream, after the HTTP filters ran;
+              # client-sent identity is removed at ingress below.
               request_headers_to_remove:
-              - "x-vsr-looper-request"
-              - "x-vsr-looper-secret"
-              - "x-vsr-looper-decision"
-              - "x-vsr-looper-iteration"
               {% for header in identity_headers %}
               - {{ header | tojson }}
               {% endfor %}
+              {% for header in delegated_credential_headers %}
+              - {{ header | tojson }}
+              {% endfor %}
+              # The listener's name is for the Router only.
+              - x-vsr-listener
+              # The Router applies the listener's apis to the path the client
+              # sent, at the request-header phase. Routes match any path: the
+              # request-body phase sets the provider's path and clears the route
+              # cache, and a grant matched here would read that path instead.
               routes:
               {% for model in models %}
               # Route for model: {{ model.name | tojson }}
               - match:
                   prefix: "/"
                   headers:
-                  - name: x-selected-model
+                  - name: x-vsr-route-model
                     string_match:
                       exact: {{ model.name | tojson }}
                 {% if model.route_request_headers %}
@@ -104,10 +109,10 @@ static_resources:
                   host_rewrite_literal: "{{ model.endpoints[0].host_authority }}"
                   {% endif %}
                   # ext_proc has already resolved the complete provider path for
-                  # requests carrying x-selected-model, so this route must not
+                  # requests carrying x-vsr-route-model, so this route must not
                   # prefix it a second time.
               {% endfor %}
-              # Default route (no x-selected-model header)
+              # Default route (no x-vsr-route-model header)
               - match:
                   prefix: "/"
                 {% if models and models[0].route_request_headers %}
@@ -194,6 +199,38 @@ static_resources:
                   )
                 end
           {% endif %}
+          # Names this listener to the Router in x-vsr-listener, which replaces
+          # a client's value; the Router applies the listener's apis. The
+          # default listener of a config without listeners is not known to the
+          # Router, so it only removes a client's value.
+          - name: name-listener
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+              mutations:
+                request_mutations:
+                {% if listener.known_to_router %}
+                - append:
+                    header:
+                      key: x-vsr-listener
+                      value: {{ listener.name | tojson }}
+                    append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                {% else %}
+                - remove: x-vsr-listener
+                {% endif %}
+          # The delegated credential is an authenticator output, never a client
+          # input. Remove any client copy before ext_proc sees the request; the
+          # route-level removal above only runs at the router filter. This
+          # stack runs no authenticator, so a deployment that issues the
+          # credential adds its authenticator after this filter.
+          - name: envoy.filters.http.lua
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+              inline_code: |
+                function envoy_on_request(request_handle)
+                {% for header in delegated_credential_headers %}
+                  request_handle:headers():remove({{ header | tojson }})
+                {% endfor %}
+                end
           - name: envoy.filters.http.ext_proc
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
@@ -278,8 +315,8 @@ static_resources:
   - name: {{ model.cluster_name }}_cluster
     connect_timeout: {{ model.reliability.connect_timeout | default('10s', true) }}
     type: {{ model.cluster_type }}
-    {% if model.cluster_type == 'LOGICAL_DNS' %}
-    dns_lookup_family: V4_ONLY
+    {% if model.cluster_type in ['LOGICAL_DNS', 'STRICT_DNS'] %}
+    dns_lookup_family: V4_PREFERRED
     {% endif %}
     {% if model.reliability.lb_policy | default('round_robin') == 'least_request' %}
     lb_policy: LEAST_REQUEST
@@ -320,6 +357,16 @@ static_resources:
       http_health_check:
         path: {{ model.reliability.health_check_path | tojson }}
     {% endif %}
+    # Close an idle connection before the backend does: uvicorn (vLLM's server)
+    # and Node close theirs after 5s, and a call sent while that close is on its
+    # way gets no response. The standalone gateway uses the same 4s.
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        common_http_protocol_options:
+          idle_timeout: 4s
+        explicit_http_config:
+          http_protocol_options: {}
     load_assignment:
       cluster_name: {{ model.cluster_name }}_cluster
       endpoints:
@@ -342,15 +389,22 @@ static_resources:
       name: envoy.transport_sockets.tls
       typed_config:
         "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
-        sni: {{ model.endpoints[0].address }}
+        sni: {{ model.tls.server_name | tojson if model.tls.server_name else model.endpoints[0].address }}
         auto_sni_san_validation: true
         common_tls_context:
           tls_params:
             tls_minimum_protocol_version: TLSv1_2
             tls_maximum_protocol_version: TLSv1_3
+          {%- if model.tls.cert_file %}
+          tls_certificates:
+          - certificate_chain:
+              filename: {{ model.tls.cert_file | tojson }}
+            private_key:
+              filename: {{ model.tls.key_file | tojson }}
+          {%- endif %}
           validation_context:
             trusted_ca:
-              filename: /etc/ssl/certs/ca-certificates.crt
+              filename: {{ model.tls.ca_file | tojson if model.tls.ca_file else "/etc/ssl/certs/ca-certificates.crt" }}
     {% endif %}
   {% endfor %}
 

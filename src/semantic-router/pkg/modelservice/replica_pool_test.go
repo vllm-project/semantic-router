@@ -45,7 +45,7 @@ func testDeclaredReplicaPool(t *testing.T, declaration config.ModelDeployment, m
 			runtime.Handler().ServeHTTP(w, r)
 		}))
 		t.Cleanup(server.Close)
-		declaration.Replicas = append(declaration.Replicas, config.ModelReplica{Endpoint: server.URL, ServedName: model.ID})
+		declaration.Replicas = append(declaration.Replicas, config.ModelReplica{Endpoint: server.URL, Model: model.ID})
 	}
 	manager := NewManager()
 	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
@@ -229,7 +229,7 @@ func TestReplicaPoolDrainsAcceptedExchangeAcrossLeaseClose(t *testing.T) {
 	defer server.Close()
 	manager := NewManager()
 	defer func() { _ = manager.Shutdown(context.Background()) }()
-	lease, err := manager.AcquireDeployments(map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Artifact: poolArtifact, Replicas: []config.ModelReplica{{Endpoint: server.URL, ServedName: "worker"}}}})
+	lease, err := manager.AcquireDeployments(map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Artifact: poolArtifact, Replicas: []config.ModelReplica{{Endpoint: server.URL, Model: "worker"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,9 +250,13 @@ func TestReplicaPoolDrainsAcceptedExchangeAcrossLeaseClose(t *testing.T) {
 	}
 	manager.mu.Lock()
 	remaining := len(manager.groups)
+	clients := len(manager.attachedClients)
 	manager.mu.Unlock()
 	if remaining != 1 {
 		t.Fatalf("accepted worker stopped during reload: %d", remaining)
+	}
+	if clients != 1 {
+		t.Fatalf("accepted worker release removed its attached client: %d", clients)
 	}
 	close(finish)
 	if err := <-completed; err != nil {
@@ -260,9 +264,13 @@ func TestReplicaPoolDrainsAcceptedExchangeAcrossLeaseClose(t *testing.T) {
 	}
 	manager.mu.Lock()
 	remaining = len(manager.groups)
+	clients = len(manager.attachedClients)
 	manager.mu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("drained worker leaked: %d", remaining)
+	}
+	if clients != 0 {
+		t.Fatalf("drained worker left its attached client: %d", clients)
 	}
 }
 

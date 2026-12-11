@@ -55,7 +55,7 @@ func (s *previewMediaRuntime) Decide(_ context.Context, _ string, req modelservi
 	return modelservice.Response{Answers: answers}, nil
 }
 
-const previewMediaConfig = `version: v0.3
+const previewMediaConfig = `version: v0.5
 providers:
   defaults: {model: fast}
   models:
@@ -63,26 +63,27 @@ providers:
       backend_refs: [{name: fast, endpoint: "127.0.0.1:8000", protocol: http, weight: 1}]
     - name: deep
       backend_refs: [{name: deep, endpoint: "127.0.0.1:8001", protocol: http, weight: 1}]
-routing:
-  signals:
-    decision:
-      - name: debug
-        predicate: {gte: 0.5}
-        question: {type: noul, instructions: "Does the attachment show an error?"}
-  decisions:
-    - name: debug-route
-      priority: 100
-      rules: {operator: AND, conditions: [{type: decision, name: debug}]}
-      modelRefs: [{model: fast}, {model: deep}]
-      algorithm:
-        type: decision
-        decision:
-          instructions: Which model should answer this request?
-          candidates: {fast: Routine requests, deep: Debugging requests}
-    - name: default-route
-      priority: 1
-      rules: {operator: AND, conditions: []}
-      modelRefs: [{model: fast}]
+recipes:
+  - name: default
+    signals:
+      systemone:
+        - name: debug
+          predicate: {gte: 0.5}
+          question: {type: noul, instructions: "Does the attachment show an error?"}
+    decisions:
+      - name: debug-route
+        priority: 100
+        rules: {operator: AND, conditions: [{type: systemone, name: debug}]}
+        modelRefs: [{model: fast}, {model: deep}]
+        algorithm:
+          type: systemone
+          systemone:
+            instructions: Which model should answer this request?
+            candidates: {fast: Routine requests, deep: Debugging requests}
+      - name: default-route
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: fast}]
 global:
   model_catalog:
     system:
@@ -112,7 +113,7 @@ func TestDecisionMediaPreviewMatchesLive(t *testing.T) {
 				cfg.ModelDeployments["primary"] = d
 			}
 			runtime := &previewMediaRuntime{card: modelservice.ModelCard{Surfaces: []string{"decisions"}, QuestionTypes: []string{"noul", "choice"}, Modalities: []string{"text", "image", "video"}, ImageMaxBytes: 8000000, VideoMaxBytes: 32000000}}
-			graph, err := classification.BuildRecipeClassifiers(cfg, nil, nil, nil, classification.RecipeRuntimeOptions{Runtime: serving.New(runtime, nil)})
+			graph, err := classification.BuildRecipeClassifiers(cfg, classification.RecipeRuntimeOptions{Runtime: serving.New(runtime, nil)})
 			require.NoError(t, err)
 			require.NoError(t, graph.InitializeRuntime())
 			t.Cleanup(func() { require.NoError(t, graph.Close()) })

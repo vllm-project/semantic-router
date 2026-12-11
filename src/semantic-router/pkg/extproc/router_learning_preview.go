@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection/lookuptable"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
@@ -140,7 +141,10 @@ func (r *OpenAIRouter) learningExperience(ctx *RequestContext, decision string, 
 	return defaultRouterLearningModelExperience()
 }
 
-func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput, decision *config.Decision) (*RequestContext, error) {
+// newEvalRequestContext is an eval request's context for the window filter:
+// the request, decision, recipe and context count, without Router Learning
+// state.
+func (r *OpenAIRouter) newEvalRequestContext(input services.EvalModelSelectionInput, decision *config.Decision) (*RequestContext, error) {
 	request, err := selection.EffectiveCandidateRequest(input.SemanticRequest, nil)
 	if err != nil {
 		return nil, err
@@ -151,14 +155,27 @@ func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput
 		VSRContextTokenCount:    input.ContextTokenCount,
 		VSRContextReserveTokens: input.ContextReserveTokens,
 		TraceContext:            input.Context,
+		contextPreview:          true,
 	}
 	if recipe, ok := r.Config.RecipeByName(input.Recipe); ok {
 		ctx.Routing.SelectRecipe(recipe)
 	}
+	return ctx, nil
+}
+
+func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput, decision *config.Decision) (*RequestContext, error) {
+	ctx, err := r.newEvalRequestContext(input, decision)
+	if err != nil {
+		return nil, err
+	}
 	seed := int64(0)
 	if input.PreviewContext != nil {
 		cfg := r.Config.RouterLearning.Protection
-		ctx.Headers[cfg.HeaderName("session")] = strings.TrimSpace(input.PreviewContext.SessionID)
+		sessionHeader := cfg.HeaderName("session")
+		if sessionHeader == "" {
+			sessionHeader = headers.VSRSessionID
+		}
+		ctx.Headers[sessionHeader] = strings.TrimSpace(input.PreviewContext.SessionID)
 		ctx.Headers[cfg.HeaderName("conversation")] = strings.TrimSpace(input.PreviewContext.ConversationID)
 		ctx.SessionID = strings.TrimSpace(input.PreviewContext.SessionID)
 		if input.PreviewContext.SamplingSeed != nil {
@@ -175,7 +192,7 @@ func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput
 	if ctx.SemanticRequest != nil && len(ctx.SemanticRequest.Messages) != 0 {
 		populateSemanticSessionIDIfNeeded(ctx)
 		ctx.TurnIndex = sessiontelemetry.ChatTurnNumber(sessionTransitionMessages(ctx.SemanticRequest.Messages)) - 1
-		ctx.HistoryTokenCount = historyTokensFromSemanticMessages(ctx.SemanticRequest.Messages)
+		ctx.HistoryTokenCount = historyTokensFromConversation(originalConversation(ctx))
 	}
 	if ctx.learningPreview != nil {
 		key := routingSessionStateKey(ctx)

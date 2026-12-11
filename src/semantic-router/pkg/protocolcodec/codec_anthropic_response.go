@@ -36,6 +36,8 @@ type anthropicUsageWire struct {
 	ServiceTier              string                           `json:"service_tier"`
 	Speed                    string                           `json:"speed,omitempty"`
 	Iterations               []json.RawMessage                `json:"iterations,omitempty"`
+	// A gateway that bills per call reports its charge for the call.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type anthropicCacheCreationUsageWire struct {
@@ -102,6 +104,9 @@ func anthropicContentUnknownFields(raw json.RawMessage, policy llmprotocol.Polic
 	}
 	dropped := make(map[string]struct{})
 	for _, block := range blocks {
+		if _, carried := decodeAnthropicServerToolBlock(block); carried {
+			continue // A server tool block reaches its client as written.
+		}
 		_, fields := stripUnknownUpstreamFields(block, reflect.TypeOf(anthropicContentWire{}))
 		addUnknownFieldPaths(dropped, "content[]", fields)
 	}
@@ -128,7 +133,7 @@ func anthropicResponseMetadataDiagnostics(wire anthropicResponseWire, policy llm
 func decodeAnthropicResponseResource(wire anthropicResponseWire, policy llmprotocol.Policy) (llmprotocol.Response, error) {
 	response := llmprotocol.Response{Generation: 1, ID: wire.ID, Model: wire.Model, Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable}}
 	if wire.Error != nil {
-		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Type), Code: wire.Error.Type, Message: wire.Error.Message}
+		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Type), Code: wire.Error.Type, Message: wire.Error.Message, ProviderFramed: true}
 		response.StopReason = llmprotocol.StopError
 	}
 	contents, err := decodeAnthropicResponseContent(wire.Content, policy)
@@ -195,6 +200,7 @@ func decodeAnthropicUsage(wire anthropicUsageWire, policy llmprotocol.Policy, di
 		InputTotal:        authoritative(inputTotal),
 		OutputTotal:       authoritative(wire.OutputTokens),
 		Total:             llmprotocol.TokenCount{Value: llmprotocol.Int64(inputTotal + wire.OutputTokens), Provenance: llmprotocol.UsageDerived},
+		BilledCost:        llmprotocol.ProviderBilledCost(wire.TotalCost),
 	}
 }
 
@@ -237,22 +243,59 @@ func (AnthropicMessagesCodec) EncodeResponse(response llmprotocol.Response, enve
 	for _, item := range response.Output {
 		contents = append(contents, item.Content...)
 	}
+	if truncated := llmprotocol.TruncatedToolCall(response, policy.Limits.JSONDepth); truncated != nil {
+		// tool_use.input is an object, so a call the output limit cut carries
+		// the members the model completed before the cut.
+		call := *truncated
+		call.Arguments, _ = llmprotocol.TruncatedJSONObject(truncated.Arguments, policy.Limits.JSONDepth)
+		contents[len(contents)-1].ToolCall = &call
+		diagnostics = appendDiagnostics(diagnostics, llmprotocol.Diagnostics{{
+			Source: envelope.Format, Target: llmprotocol.AnthropicMessagesV1,
+			Field: "content.tool_use.input", Action: llmprotocol.DiagnosticApproximated,
+			Reason: "a tool call cut by the output limit carries the members completed before the cut",
+		}}, policy.Limits.Diagnostics)
+	}
 	contentDiagnostics, err := anthropicContentDiagnostics(contents, envelope.Format, policy)
 	diagnostics = appendDiagnostics(diagnostics, contentDiagnostics, policy.Limits.Diagnostics)
 	if err != nil {
 		return nil, diagnostics, err
 	}
-	content, err := encodeAnthropicContent(contents)
+	content, err := encodeAnthropicReplyContent(contents, envelope.Format)
 	if err != nil {
 		return nil, diagnostics, err
 	}
-	stop := encodeAnthropicStop(response.StopReason)
-	wire := anthropicResponseWire{ID: response.ID, Type: "message", Role: "assistant", Model: response.Model, Content: content, StopReason: &stop, Usage: encodeAnthropicUsage(response.Usage)}
+	stop := encodeAnthropicStop(response.StopReason, responsesOutputHasToolCall(response.Output))
+	wire := anthropicResponseWire{
+		ID:   anthropicReplyID(envelope.Format, anthropicMessageIDPrefix, response.ID),
+		Type: "message", Role: "assistant", Model: response.Model, Content: content, StopReason: &stop, Usage: encodeAnthropicUsage(response.Usage),
+	}
 	if response.StopReason == llmprotocol.StopSequence {
 		wire.StopSequence = &response.MatchedStopSequence
 	}
 	body, err := marshalWire(wire)
 	return body, diagnostics, err
+}
+
+// encodeAnthropicReplyContent renders the content of a reply from a source
+// backend as a Messages client reads it: a thinking block carries a
+// signature, empty when the backend gave none, and a tool call the identifier
+// anthropicReplyID gives it.
+func encodeAnthropicReplyContent(contents []llmprotocol.Content, source llmprotocol.WireFormat) (json.RawMessage, error) {
+	blocks := make([]anthropicContentWire, 0, len(contents))
+	for _, content := range contents {
+		block, err := encodeAnthropicContentBlock(content)
+		if err != nil {
+			return nil, err
+		}
+		switch block.Type {
+		case "thinking":
+			block.signed = true
+		case "tool_use":
+			block.ID = anthropicReplyID(source, anthropicToolUseIDPrefix, block.ID)
+		}
+		blocks = append(blocks, block)
+	}
+	return json.Marshal(blocks)
 }
 
 func encodeAnthropicUsage(usage llmprotocol.Usage) *anthropicUsageWire {
@@ -301,6 +344,7 @@ func encodeAnthropicUsage(usage llmprotocol.Usage) *anthropicUsageWire {
 		OutputTokensDetails:      anthropicOutputUsageDetailsWire{ThinkingTokens: tokenValue(usage.OutputReasoning)},
 		ServerToolUse:            anthropicServerToolUsageWire{},
 		ServiceTier:              "standard",
+		TotalCost:                llmprotocol.ProviderBilledCost(usage.BilledCost),
 	}
 	return wire
 }
@@ -344,7 +388,13 @@ func decodeAnthropicStop(reason string) llmprotocol.StopReason {
 	}
 }
 
-func encodeAnthropicStop(reason llmprotocol.StopReason) string {
+// A Messages turn that carries tool_use blocks stops with tool_use, which is
+// what Messages clients run calls on. A Chat backend ends a forced named tool
+// call with "stop", the end of the turn.
+func encodeAnthropicStop(reason llmprotocol.StopReason, toolUse bool) string {
+	if reason == llmprotocol.StopEndTurn && toolUse {
+		return "tool_use"
+	}
 	switch reason {
 	case llmprotocol.StopMaxTokens:
 		return "max_tokens"
@@ -406,6 +456,7 @@ func (AnthropicMessagesCodec) DecodeTransportError(
 		Error: &llmprotocol.ProtocolError{
 			Category: decodeProviderErrorCategory(wire.Error.Type),
 			Code:     wire.Error.Type, Message: wire.Error.Message,
+			ProviderFramed: true,
 		},
 		ProviderRequestID: wire.RequestID,
 	}, diagnostics, nil
@@ -451,21 +502,24 @@ func canonicalAnthropicErrorType(protocolError *llmprotocol.ProtocolError) strin
 	}
 }
 
+// anthropicErrorTypes are the error types Anthropic documents, each with the
+// categories it can stand for.
+var anthropicErrorTypes = map[string][]llmprotocol.ErrorCategory{
+	"invalid_request_error": {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
+	"request_too_large":     {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
+	"authentication_error":  {llmprotocol.ErrorAuthentication},
+	"billing_error":         {llmprotocol.ErrorUpstreamUnavailable},
+	"permission_error":      {llmprotocol.ErrorPermission},
+	"not_found_error":       {llmprotocol.ErrorNotFound},
+	"conflict_error":        {llmprotocol.ErrorConflict},
+	"rate_limit_error":      {llmprotocol.ErrorRateLimited},
+	"timeout_error":         {llmprotocol.ErrorUpstreamTimeout},
+	"api_error":             {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
+	"overloaded_error":      {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
+}
+
 func canonicalAnthropicErrorTypeMatchesCategory(code string, category llmprotocol.ErrorCategory) bool {
-	categories := map[string][]llmprotocol.ErrorCategory{
-		"invalid_request_error": {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
-		"request_too_large":     {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
-		"authentication_error":  {llmprotocol.ErrorAuthentication},
-		"billing_error":         {llmprotocol.ErrorUpstreamUnavailable},
-		"permission_error":      {llmprotocol.ErrorPermission},
-		"not_found_error":       {llmprotocol.ErrorNotFound},
-		"conflict_error":        {llmprotocol.ErrorConflict},
-		"rate_limit_error":      {llmprotocol.ErrorRateLimited},
-		"timeout_error":         {llmprotocol.ErrorUpstreamTimeout},
-		"api_error":             {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
-		"overloaded_error":      {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
-	}
-	for _, allowed := range categories[code] {
+	for _, allowed := range anthropicErrorTypes[code] {
 		if allowed == category {
 			return true
 		}
