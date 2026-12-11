@@ -40,7 +40,13 @@ type routerLearningIdentityDiagnostics struct {
 	conversation  routerLearningIdentityPart
 	agent         routerLearningIdentityPart
 	memoryKeyHash string
+	// synthesized marks a key protection.identity.synthesize made for a
+	// request that named no session.
+	synthesized bool
 }
+
+// identitySourceSynthesized is the identity source of a synthesized key.
+const identitySourceSynthesized = "synthesized"
 
 type routerLearningIdentityPart struct {
 	source   string
@@ -62,7 +68,7 @@ func newProtectionPolicy(
 	policy.Action = action
 	policy.Reason = reason
 	policy.Scope = scope
-	sessionID, sessionHeader := protectionSessionID(ctx, cfg)
+	sessionID, sessionHeader, synthesized := protectionSessionOrSynthesized(ctx, cfg)
 	conversationID, conversationHeader, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
 	agentID, agentHeader := protectionAgentID(ctx, cfg)
 	policy.Details.Protection = newRouterLearningProtectionDiagnostics(
@@ -76,6 +82,7 @@ func newProtectionPolicy(
 			conversationID:      conversationID,
 			conversationDerived: conversationDerived,
 			conversationSource:  derivedConversationSource(ctx, conversationID, conversationDerived),
+			sessionSynthesized:  synthesized,
 			agentID:             agentID,
 		}),
 	)
@@ -308,6 +315,10 @@ func newRouterLearningIdentityDiagnostics(identity routerLearningIdentity) route
 			diagnostics.conversation.source = string(identity.conversationSource)
 		}
 	}
+	if identity.sessionSynthesized {
+		diagnostics.session.source = identitySourceSynthesized
+		diagnostics.synthesized = true
+	}
 	if identity.agentHeader != "" {
 		diagnostics.agent = newRouterLearningIdentityPart(identity.agentHeader, identity.agentID, false)
 	}
@@ -351,6 +362,9 @@ func (d routerLearningIdentityDiagnostics) toPolicyMap() map[string]interface{} 
 	}
 	if d.memoryKeyHash != "" {
 		identity["memory_key_hash"] = d.memoryKeyHash
+	}
+	if d.synthesized {
+		identity["identity_source"] = identitySourceSynthesized
 	}
 	return identity
 }

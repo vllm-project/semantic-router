@@ -606,6 +606,25 @@ func protectionConversationID(
 	return conversationID, header, conversationID != ""
 }
 
+// protectionSessionOrSynthesized is the session protection keys on and the
+// header it reads it from. A request that names none, under
+// identity.synthesize: conversation_start, is keyed on its conversation: a
+// Responses chain's root, else the fingerprint of how it starts, and the
+// session is marked synthesized.
+func protectionSessionOrSynthesized(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (string, string, bool) {
+	sessionID, header := protectionSessionID(ctx, cfg)
+	if sessionID != "" || cfg.Identity.Synthesize != config.RouterLearningIdentitySynthesizeConversationStart {
+		return sessionID, header, false
+	}
+	if root := ctx.responseChainRoot(); root != "" {
+		return root, header, true
+	}
+	if start := ctx.conversationStart(); start != "" {
+		return start, header, true
+	}
+	return "", header, false
+}
+
 // derivedConversationSource is where a derived conversation id came from: a
 // Responses chain's root, or the conversation's start.
 func derivedConversationSource(ctx *RequestContext, conversationID string, derived bool) SessionProvenance {
@@ -647,7 +666,7 @@ func (r *OpenAIRouter) protectionIdentity(
 	cfg config.RouterLearningProtectionConfig,
 ) (routerLearningIdentity, bool) {
 	scope := cfg.EffectiveScope()
-	sessionID, sessionHeader := protectionSessionID(ctx, cfg)
+	sessionID, sessionHeader, synthesized := protectionSessionOrSynthesized(ctx, cfg)
 	agentID, agentHeader := protectionAgentID(ctx, cfg)
 	conversationID, conversationHeader, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
 	if sessionID == "" && scope == config.RouterLearningScopeConversation && conversationID != "" && !conversationDerived {
@@ -679,6 +698,7 @@ func (r *OpenAIRouter) protectionIdentity(
 		conversationID:      conversationID,
 		conversationDerived: conversationDerived,
 		conversationSource:  derivedConversationSource(ctx, conversationID, conversationDerived),
+		sessionSynthesized:  synthesized,
 		memoryKey:           sessionKey(ctx, config.DefaultRecipeName, components...),
 		scope:               scope,
 		sessionHeader:       sessionHeader,

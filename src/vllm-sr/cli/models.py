@@ -1730,6 +1730,9 @@ class RouterLearningIdentityConfig(BaseModel):
     # trust (default) or ignore the session, thread and turn ids a request
     # carries in its body and in Codex's turn metadata header.
     body: Optional[Literal["trust", "ignore"]] = None
+    # Key a request that names no session on its conversation, marked
+    # synthesized.
+    synthesize: Optional[Literal["none", "conversation_start"]] = None
 
 
 class RouterLearningProtectionTuningConfig(BaseModel):
