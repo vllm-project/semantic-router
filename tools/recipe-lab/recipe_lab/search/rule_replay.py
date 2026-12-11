@@ -180,12 +180,12 @@ def node_state(recipe, row, node, unknown):
         if operator == "AND":
             if any(state is False for state in states):
                 return False
-            return _decided(node, None if any(state is None for state in states) else True)
+            return _decided(
+                node, None if any(state is None for state in states) else True
+            )
         if any(state is True for state in states):
             return True
-        return _decided(
-            node, None if any(state is None for state in states) else False
-        )
+        return _decided(node, None if any(state is None for state in states) else False)
     if operator is not None:
         return None
     state = _decided(node, leaf_state(recipe, row, node))
