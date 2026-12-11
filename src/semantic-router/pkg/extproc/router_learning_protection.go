@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -598,8 +599,47 @@ func protectionConversationID(
 	if thread, threadHeader := codexConversationThread(ctx); thread != "" {
 		return thread, threadHeader, false
 	}
+	if root := ctx.responseChainRoot(); root != "" {
+		return root, header, true
+	}
 	conversationID := ctx.conversationStart()
 	return conversationID, header, conversationID != ""
+}
+
+// derivedConversationSource is where a derived conversation id came from: a
+// Responses chain's root, or the conversation's start.
+func derivedConversationSource(ctx *RequestContext, conversationID string, derived bool) SessionProvenance {
+	switch {
+	case !derived:
+		return ""
+	case conversationID != "" && conversationID == ctx.responseChainRoot():
+		return SessionProvenanceResponseChain
+	}
+	return SessionProvenanceMessageHash
+}
+
+// responseChainRoot is the conversation of a Responses request whose turns
+// are tied by retained lineage, which carries no conversation start of its
+// own: the root of its previous_response_id chain, or, for the request that
+// starts a stored chain, the response it creates. It is derived, keyed with
+// the deployment's secret as a conversation start is, and never the client's
+// own id.
+func (ctx *RequestContext) responseChainRoot() string {
+	state := ctx.ResponseObjectState
+	if state == nil || state.CarriesWholeConversation() {
+		return ""
+	}
+	root := state.GeneratedResponseID
+	if state.PreviousResponseID != "" {
+		root = ""
+		if len(state.ConversationHistory) > 0 && state.ConversationHistory[0] != nil {
+			root = state.ConversationHistory[0].ID
+		}
+	}
+	if root == "" {
+		return ""
+	}
+	return "resp-root-" + hex.EncodeToString(conversationStartDigest("response-root\n" + root))[:16]
 }
 
 func (r *OpenAIRouter) protectionIdentity(
@@ -638,6 +678,7 @@ func (r *OpenAIRouter) protectionIdentity(
 		sessionID:           sessionID,
 		conversationID:      conversationID,
 		conversationDerived: conversationDerived,
+		conversationSource:  derivedConversationSource(ctx, conversationID, conversationDerived),
 		memoryKey:           sessionKey(ctx, config.DefaultRecipeName, components...),
 		scope:               scope,
 		sessionHeader:       sessionHeader,

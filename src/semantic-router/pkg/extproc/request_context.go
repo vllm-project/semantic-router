@@ -57,6 +57,10 @@ const (
 	// message content/structure — a heuristic grouping signal, not an
 	// explicit session declaration; not trusted for sticky state.
 	SessionProvenanceMessageHash SessionProvenance = "message_hash"
+	// SessionProvenanceResponseChain: an id the Router derived from the root
+	// of a Responses request's previous_response_id lineage, the conversation
+	// such a request belongs to; never the client's own id.
+	SessionProvenanceResponseChain SessionProvenance = "response_chain"
 	// SessionProvenanceRequestID: SessionID is a per-request pseudo-session
 	// derived from the request ID — by construction never repeats across
 	// requests, so it cannot carry cross-turn state; not trusted for

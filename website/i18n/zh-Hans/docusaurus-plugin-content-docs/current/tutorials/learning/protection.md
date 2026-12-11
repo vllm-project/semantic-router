@@ -67,7 +67,7 @@ global:
 - **使用 `session`**：一个模型选择应在多次用户发起的运行中保持不变。仅仅是决策或对话发生变化，不会释放一个仍合格的当前模型；空闲超时、绕过、候选被排除、符合条件的救援或显式释放才可以。
 - **两种范围**都不能把之前的模型保留在已准入的候选集合之外。
 
-如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，只有当请求携带完整的对话、带有 `store: false` 且没有 `previous_response_id` 时（Codex 就是这样发送的），才会以这两种方式之一为请求命名；延续存储状态的请求需要对话请求头。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
+如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，携带完整对话的请求（带有 `store: false` 且没有 `previous_response_id`，Codex 就是这样发送的）以这两种方式之一命名。延续存储状态的请求按其谱系的根命名：即 `store: true` 请求创建的响应，它的每个 `previous_response_id` 延续请求都会把该响应读回为其链路的第一个响应。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
 
 ### 委派子代理的 Agent {#agents-that-delegate-to-subagents}
 

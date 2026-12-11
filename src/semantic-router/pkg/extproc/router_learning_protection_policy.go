@@ -75,6 +75,7 @@ func newProtectionPolicy(
 			sessionID:           sessionID,
 			conversationID:      conversationID,
 			conversationDerived: conversationDerived,
+			conversationSource:  derivedConversationSource(ctx, conversationID, conversationDerived),
 			agentID:             agentID,
 		}),
 	)
@@ -303,6 +304,9 @@ func newRouterLearningIdentityDiagnostics(identity routerLearningIdentity) route
 	}
 	if identity.conversationDerived {
 		diagnostics.conversation.source = string(SessionProvenanceMessageHash)
+		if identity.conversationSource != "" {
+			diagnostics.conversation.source = string(identity.conversationSource)
+		}
 	}
 	if identity.agentHeader != "" {
 		diagnostics.agent = newRouterLearningIdentityPart(identity.agentHeader, identity.agentID, false)

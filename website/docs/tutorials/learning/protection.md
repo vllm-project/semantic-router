@@ -83,9 +83,12 @@ how it starts, its first instructions and user message, so each conversation of
 the session keeps its own key. A Codex request is named by its thread instead,
 its `thread-id` or the `thread_id` of its turn metadata, which outlives the
 compactions that rewrite how a conversation starts.
-On `/v1/responses` a request is named either way only when it carries its whole
-conversation, with `store: false` and no `previous_response_id`, as Codex
-sends it; a request that continues stored state needs a conversation header.
+On `/v1/responses` a request that carries its whole conversation, with
+`store: false` and no `previous_response_id` as Codex sends it, is named
+either way. A request that continues stored state is named by the root of its
+lineage: the response a `store: true` request creates, which every
+`previous_response_id` continuation of it reads back as the first response of
+its chain.
 See
 [Session identification](../../api/session-identification#choose-the-identity-you-need).
 

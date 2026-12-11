@@ -23,7 +23,7 @@ x-conversation-id: conversation-3
 
 在整个 session 内保持 `x-session-id` 稳定，并在其中每个 conversation 内保持 `x-conversation-id` 稳定。`scope: session` 只读取 session 请求头。若自定义了请求头名称，请使用配置中的名称。
 
-在 `scope: conversation` 下，带有 session 请求头但没有 conversation 请求头的请求仍按 conversation 保持模型。Router 按对话的开头为其命名，使用的是[Chat 与 Messages API 优先级](#chat-and-messages-api-priority)中描述的指纹。agent 的主线程与其旁路调用（例如生成标题的请求）会保持各自的模型。如果 harness 自己跟踪对话，请发送 `x-conversation-id`：它会取代指纹，并且在对话开头发生变化（例如压缩上下文）后仍保持不变。Replay 会把通过指纹识别的对话的身份来源记录为 `message_hash`。Codex 会为它的对话命名：它的 `thread-id` 以同样的方式取代指纹。在 `/v1/responses` 上，只有携带完整对话的请求才会在没有该请求头的情况下为对话命名：没有 `previous_response_id`，并且带有 `store: false`（Codex 就是这样发送的）或未设置 `store`。带有 `store: true` 的请求则沿用其已存储响应的谱系。
+在 `scope: conversation` 下，带有 session 请求头但没有 conversation 请求头的请求仍按 conversation 保持模型。Router 按对话的开头为其命名，使用的是[Chat 与 Messages API 优先级](#chat-and-messages-api-priority)中描述的指纹。agent 的主线程与其旁路调用（例如生成标题的请求）会保持各自的模型。如果 harness 自己跟踪对话，请发送 `x-conversation-id`：它会取代指纹，并且在对话开头发生变化（例如压缩上下文）后仍保持不变。Replay 会把通过指纹识别的对话的身份来源记录为 `message_hash`。Codex 会为它的对话命名：它的 `thread-id` 以同样的方式取代指纹。在 `/v1/responses` 上，携带完整对话的请求（没有 `previous_response_id`，并且带有 `store: false`，Codex 就是这样发送的，或未设置 `store`）以同样的方式命名。轮次由已存储响应串起来的请求，则改为按该谱系的根命名：带有 `store: true` 的请求按它创建的响应命名，`previous_response_id` 的延续请求按 Router 为它读取的已存储链路的第一个响应命名。于是同一链路的每个请求共享该链路的键，其密钥与指纹一样由 `USER_SCOPE_NAMESPACE_SECRET` 派生，且绝不会代替 session ID。Replay 把它的身份来源记录为 `response_chain`。
 
 没有 session 请求头时，请求仍会正常路由，但保护不会保持模型。
 
@@ -48,7 +48,7 @@ x-conversation-id: conversation-3
 
 当身份可用时，Replay 记录保护所读取的会话和对话，无论来自配置的请求头还是上述默认值。当保护无法为调用生成键时，Replay 仍会把它记在 harness 指明的会话下：配置的 session 请求头、固定的会话，或 Codex 的 `session-id`。延续存储状态的 Codex Responses 调用（在 `scope: conversation` 下且不带 `x-conversation-id`），或者在 Codex 不发送的 `identity.headers.session` 下的调用，都会以这种方式记在其 `session-id` 下，因此一次运行是一个会话，而不是每次调用一个会话。OpenCode 子代理的调用记在派生它的会话下。Replay 还会根据上述 harness 默认值记录每次调用的 agent（无论保护读取的是哪个 agent 请求头），以及派生它的 agent，即 Codex 的 `x-codex-parent-thread-id`：参见 [Agent 运行](../tutorials/plugin/router-replay)。记录对话 ID 不会改变保护范围，也不会在 session 范围下重置模型归属。
 
-Responses API 将对话与响应链路分开。Router 不保存 Conversations 对象，会以 `unsupported_conversation` 拒绝指定 `conversation` 的请求，参见 [Responses 状态](../installation/protocol-compatibility#responses-state-custom-tools-and-verbosity)。`previous_response_id` 读取保留历史并提供内部链路跟踪键，不会加入或创建对话。没有它时，Router 生成内部跟踪身份。这些遥测身份不能替代路由学习保护所要求的配置身份请求头。
+Responses API 将对话与响应链路分开。Router 不保存 Conversations 对象，会以 `unsupported_conversation` 拒绝指定 `conversation` 的请求，参见 [Responses 状态](../installation/protocol-compatibility#responses-state-custom-tools-and-verbosity)。`previous_response_id` 读取保留历史并提供内部链路跟踪键，不会加入或创建对话。没有它时，Router 生成内部跟踪身份。这些遥测身份不能替代路由学习保护所要求的 session 请求头；在 `scope: conversation` 下，保护按链路的根为其对话命名，如上所述。
 
 ## Chat 与 Messages API 优先级 {#chat-and-messages-api-priority}
 
