@@ -39,4 +39,5 @@ RunPod image, not the published CUDA image.
 | Decision 1.0 performance | [`cuda-decision1-performance.md`](cuda-decision1-performance.md) | all end-to-end `call` intervals Level or Better |
 | Decision 2.0 vs released | [`cuda-decision2-performance.md`](cuda-decision2-performance.md) | all six models Better, including Vega |
 | Vela 2.0 performance | [`cuda-vela2-performance.md`](cuda-vela2-performance.md) | H200 follow-up 0.8B@512 and 4B@2048 pass; H200 0.3B@32 p50 **known regression**; Tesla T4 five-round 0.3B@32 p50 Level on that card; earlier 4×4 kept separate |
+| Vela 3 performance | [`cuda-vela3-performance.md`](cuda-vela3-performance.md) | 8 packages at 32 and 512 tokens, every p50, p95, mean and throughput interval Better than the package runtime; vela3-fast-vision not measured |
 | Vela 1.0 vs CPU legacy | [`cuda-vela1-performance.md`](cuda-vela1-performance.md) | 11/11 Better on A100 |
