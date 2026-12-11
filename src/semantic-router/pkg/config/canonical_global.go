@@ -94,6 +94,9 @@ type CanonicalStoreGlobal struct {
 	// VectorStore: most deployments won't enable sticky selection at all.
 	ToolSessions  *ToolSessionStoreConfig  `yaml:"tool_sessions,omitempty"`
 	GuardVerdicts *GuardVerdictStoreConfig `yaml:"guard_verdicts,omitempty"`
+	// Redis is the connection the Redis-backed stores share when they name
+	// no address of their own (RedisConnectionConfig).
+	Redis *RedisConnectionConfig `yaml:"redis,omitempty"`
 }
 
 // CanonicalIntegrationGlobal groups external helper services used by the router.
@@ -275,6 +278,7 @@ func applyCanonicalStoreGlobal(cfg *RouterConfig, stores CanonicalStoreGlobal) {
 	cfg.VectorStore = stores.VectorStore
 	cfg.ToolSessions = stores.ToolSessions
 	cfg.GuardVerdicts = stores.GuardVerdicts
+	cfg.SharedRedis = stores.Redis
 }
 
 func applyCanonicalIntegrationGlobal(cfg *RouterConfig, integrations CanonicalIntegrationGlobal) {

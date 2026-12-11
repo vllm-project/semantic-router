@@ -17,7 +17,15 @@ func (r *OpenAIRouter) applyCandidateReasoning(
 	dispatch *providerDispatch,
 	useReasoning bool,
 ) {
-	if r.getModelReasoningFamily(dispatch.effectiveBackendModel()) == nil {
+	if r.getModelReasoningFamily(dispatch.effectiveBackendModel()) == nil || r.passesReasoningThrough(ctx) {
+		return
+	}
+	if r.keepsClientEffort(ctx) {
+		if r.keepsClientThinkingOff(ctx) && dispatch.targetFormat == llmprotocol.AnthropicMessagesV1 {
+			keepThinkingOff(request)
+			return
+		}
+		r.keepClientEffort(request, dispatch.effectiveBackendModel())
 		return
 	}
 	if !useReasoning {

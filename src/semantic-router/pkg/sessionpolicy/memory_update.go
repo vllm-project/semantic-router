@@ -1,0 +1,255 @@
+package sessionpolicy
+
+import (
+	"strings"
+	"time"
+)
+
+// The continuity labels the memory reads, as the continuity question of
+// config/fragments/signal/systemone/continuity.yaml answers them.
+const (
+	ContinuityContinues = "continues"
+	ContinuityRelated   = "related"
+	ContinuityReturns   = "returns"
+	ContinuityNew       = "new"
+)
+
+// The record sources.
+const (
+	SourceSystemOne = "system_one"
+	SourceFallback  = "fallback"
+)
+
+// The test results an outcome records.
+const (
+	TestPass = "pass"
+	TestFail = "fail"
+)
+
+// Answer is one of the decision model's answers and its probability. An empty
+// label is no answer.
+type Answer struct {
+	Label       string
+	Probability float64
+}
+
+// Instruction is what the Router read of a new user instruction.
+type Instruction struct {
+	At time.Time
+	// Hash is the instruction's OpenerHasher hash.
+	Hash       string
+	Decision   string
+	Role       string
+	Pace       string
+	Continuity Answer
+	Feedback   Answer
+	// Interrupted is whether the user stopped the previous answer, and
+	// Repeated whether this instruction repeats the previous one.
+	Interrupted bool
+	Repeated    bool
+	// Fallback is whether the decision model left out a continuity or
+	// feedback answer it was asked for, which cues may then stand in for.
+	Fallback bool
+}
+
+// Begin records a new instruction. It closes the previous record with what
+// this instruction says about its answer, shifts every opener by one, and
+// puts the instruction on a segment as its continuity answer says: continues
+// and related keep the open segment, returns reopens the most recent other
+// one, and new opens one. With no answer the open segment continues.
+func (m *Memory) Begin(in Instruction) {
+	now := in.At.Unix()
+	if m.V != Version {
+		*m = Memory{V: Version, StartedAt: now}
+	}
+	if previous := m.last(); previous != nil && !previous.Outcome.Closed {
+		previous.Outcome.Closed = true
+		previous.Outcome.Feedback, previous.Outcome.FeedbackP = in.Feedback.Label, in.Feedback.Probability
+		previous.Outcome.Interrupted, previous.Outcome.Retried = in.Interrupted, in.Repeated
+		if segment := m.segment(previous.Segment); segment != nil {
+			switch {
+			case negativeFeedback(in.Feedback.Label) || in.Interrupted || in.Repeated:
+				segment.Negatives++
+			case in.Feedback.Label == FeedbackPositive:
+				segment.Positives++
+			}
+		}
+	}
+	m.Instructions++
+	for index := range m.Segments {
+		m.Segments[index].Opener.FromEnd++
+	}
+	source := SourceSystemOne
+	if in.Fallback {
+		source = SourceFallback
+		m.Fallbacks++
+	}
+	segment := m.assign(in)
+	m.Records = append(m.Records, Record{
+		I: m.Instructions, T: now - m.StartedAt, Segment: segment.ID,
+		Decision: in.Decision, Role: in.Role, Pace: in.Pace,
+		Continuity: in.Continuity.Label, ContinuityP: in.Continuity.Probability,
+		Feedback: in.Feedback.Label, FeedbackP: in.Feedback.Probability,
+		Source: source,
+	})
+	if len(m.Records) > MaxRecords {
+		m.Records = m.Records[len(m.Records)-MaxRecords:]
+	}
+	m.LastAt = now
+}
+
+// assign returns the segment the instruction works on.
+func (m *Memory) assign(in Instruction) *Segment {
+	open := m.openSegment()
+	switch in.Continuity.Label {
+	case ContinuityContinues, ContinuityRelated, "":
+		if open != nil {
+			open.Last = m.Instructions
+			return open
+		}
+	case ContinuityReturns:
+		if earlier := m.mostRecentClosed(); earlier != nil {
+			if open != nil {
+				open.Open = false
+			}
+			earlier.Open, earlier.Last = true, m.Instructions
+			earlier.Returns++
+			return earlier
+		}
+	}
+	if open != nil {
+		open.Open = false
+	}
+	m.Opened++
+	m.Segments = append(m.Segments, Segment{
+		ID: m.Opened, Opened: m.Instructions, Last: m.Instructions, Open: true,
+		Decision: in.Decision, Role: in.Role, Opener: Opener{FromEnd: 1, Hash: in.Hash},
+	})
+	for len(m.Segments) > MaxSegments && m.dropClosedSegment() {
+	}
+	return &m.Segments[len(m.Segments)-1]
+}
+
+// ReturnStep is the step that last served the most recent task before the
+// open one: where an instruction that returns to it would go back to.
+func (m *Memory) ReturnStep() (Step, bool) {
+	earlier := m.mostRecentClosed()
+	if earlier == nil {
+		return Step{}, false
+	}
+	for index := len(m.Records) - 1; index >= 0; index-- {
+		if record := m.Records[index]; record.Segment == earlier.ID && record.Model != "" {
+			return Step{Model: record.Model, Effort: record.Effort}, true
+		}
+	}
+	if earlier.LastModel != "" {
+		return Step{Model: earlier.LastModel}, true
+	}
+	return Step{}, false
+}
+
+// Chose records the action the session policy chose for the instruction
+// just recorded.
+func (m *Memory) Chose(action string) {
+	if record := m.last(); record != nil {
+		record.Chosen = action
+	}
+}
+
+func (m *Memory) mostRecentClosed() *Segment {
+	var found *Segment
+	for index := range m.Segments {
+		segment := &m.Segments[index]
+		if !segment.Open && (found == nil || segment.Last > found.Last) {
+			found = segment
+		}
+	}
+	return found
+}
+
+func negativeFeedback(label string) bool {
+	return strings.HasPrefix(label, "negative")
+}
+
+// Turn is what one request of the current instruction's loop shows of it, as
+// the conversation the client resends reads: the turn's tool results so far,
+// how many failed, and the last test run's result.
+type Turn struct {
+	ToolResults  int
+	ToolFailures int
+	Test         string
+}
+
+// Observe records a request of the current instruction: the instruction
+// itself, or a turn of its tool loop. Each request shows the whole turn so
+// far, so the counts only grow.
+func (m *Memory) Observe(turn Turn) {
+	record := m.last()
+	if record == nil {
+		return
+	}
+	record.Outcome.ToolResults = max(record.Outcome.ToolResults, turn.ToolResults)
+	record.Outcome.ToolFailures = max(record.Outcome.ToolFailures, turn.ToolFailures)
+	if turn.Test != "" {
+		record.Outcome.Test = turn.Test
+	}
+}
+
+// Usage is what a response's usage receipt says.
+type Usage struct {
+	At           time.Time
+	Model        string
+	Effort       string
+	PromptTokens int
+	CachedTokens int
+	OutputTokens int
+	CostMicroUSD int64
+}
+
+// Served records a response of the current instruction: its tokens and cost,
+// the model that served it, and that model's warm prompt cache.
+func (m *Memory) Served(usage Usage) {
+	record := m.last()
+	if record == nil || usage.Model == "" {
+		return
+	}
+	now := usage.At.Unix()
+	record.Requests++
+	record.PromptTokens += usage.PromptTokens
+	record.CachedTokens += usage.CachedTokens
+	record.OutputTokens += usage.OutputTokens
+	record.CostMicroUSD += usage.CostMicroUSD
+	record.Model, record.Effort = usage.Model, usage.Effort
+	if m.Current.Model != usage.Model || m.Current.Effort != usage.Effort {
+		if m.Current.Model != "" {
+			m.Switches++
+		}
+		m.Current = Current{Model: usage.Model, Effort: usage.Effort, Since: m.Instructions}
+	}
+	if segment := m.segment(record.Segment); segment != nil {
+		if segment.FirstModel == "" {
+			segment.FirstModel = usage.Model
+		}
+		segment.LastModel = usage.Model
+	}
+	m.warm(usage, now)
+	m.LastAt = now
+}
+
+// warm refreshes the model's warm entry, the most recently used last.
+func (m *Memory) warm(usage Usage, now int64) {
+	entry := Warm{Model: usage.Model, LastUsedAt: now, PrefixTokens: usage.PromptTokens + usage.OutputTokens}
+	if usage.PromptTokens > 0 {
+		entry.ReadShare = float64(usage.CachedTokens) / float64(usage.PromptTokens)
+	}
+	for index, warm := range m.Warm {
+		if warm.Model == usage.Model {
+			m.Warm = append(m.Warm[:index], m.Warm[index+1:]...)
+			break
+		}
+	}
+	m.Warm = append(m.Warm, entry)
+	if len(m.Warm) > MaxWarm {
+		m.Warm = m.Warm[len(m.Warm)-MaxWarm:]
+	}
+}

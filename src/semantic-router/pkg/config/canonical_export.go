@@ -25,6 +25,7 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 				DefaultModel:             cfg.DefaultModel,
 				DefaultReasoningEffort:   cfg.DefaultReasoningEffort,
 				ReasoningMinOutputTokens: cfg.ReasoningMinOutputTokens,
+				ReasoningEffortPolicy:    cfg.ReasoningEffortPolicy,
 				TLS:                      cloneProviderDefaultsTLS(cfg.DefaultBackendTLS),
 			},
 			Models: canonicalProviderModelsFromRouterConfig(cfg),
@@ -153,6 +154,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			VectorStore:   cloneVectorStoreConfig(cfg.VectorStore),
 			ToolSessions:  cloneToolSessionStoreConfig(cfg.ToolSessions),
 			GuardVerdicts: cloneGuardVerdictStoreConfig(cfg.GuardVerdicts),
+			Redis:         cloneRedisConnectionConfig(cfg.SharedRedis),
 		},
 		Integrations: CanonicalIntegrationGlobal{
 			KVTransfer: cfg.KVTransfer,

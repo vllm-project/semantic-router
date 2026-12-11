@@ -167,7 +167,7 @@ func newActivationPlan(recipeDigest string, inputs activationPlanInputs, credent
 		ManagementBefore: inputs.currentManagement,
 		ManagementAfter:  inputs.targetManagement,
 		ManagementAuth:   activationPlanManagementAuth(inputs.targetManagementConfig.Auth.Mode),
-		Effects:          []string{"publish the selected Recipe runtime config", "verify Router config identity and Envoy readiness"},
+		Effects:          []string{"publish the selected Recipe runtime config", activationVerifyEffect()},
 	}
 	configureActivationRecreation(&plan, recreate, managementBoundaryChanged)
 	return plan
@@ -207,6 +207,15 @@ func activationPlanManagementAuth(mode string) recipe.ActivationManagementAuth {
 
 // configureActivationRecreation turns a plan the running containers can't take
 // into a pending activation: the Dashboard publishes the config, and the next
+// activationVerifyEffect is the check after publishing; Envoy's readiness only
+// counts where Envoy serves the listeners.
+func activationVerifyEffect() string {
+	if managedStackRunsEnvoy() {
+		return "verify Router config identity and Envoy readiness"
+	}
+	return "verify Router config identity and listener readiness"
+}
+
 // `vllm-sr serve` creates the containers anew from it.
 func configureActivationRecreation(plan *recipe.ActivationPlan, recreate, managementBoundaryChanged bool) {
 	if !recreate {

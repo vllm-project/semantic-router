@@ -25,6 +25,7 @@ import {
   StatusDot,
   cn,
 } from '../ui'
+import { useReadonly } from '../contexts/ReadonlyContext'
 import type { SetupActivationState, SetupStep, SetupValidationState } from './setupWizardSupport'
 import type { SetupRouterReadiness } from './setupRouterReadiness'
 
@@ -90,6 +91,7 @@ export function ReviewActivatePanel({
   onValidateAgain,
   onEdit,
 }: ReviewActivatePanelProps) {
+  const { gateway } = useReadonly()
   const [open, setOpen] = useState(false)
   const status = VALIDATION_META[validationState]
   const rows: Array<{ label: string; value: ReactNode; step?: SetupStep }> = [
@@ -206,7 +208,8 @@ export function ReviewActivatePanel({
       {activationState === 'persisted' ? (
         <div role="status">
           <Alert tone="info" title="Saved; rollout required">
-            Setup was saved to the Kubernetes ConfigMap. Roll out Router and Envoy to activate it.
+            Setup was saved to the Kubernetes ConfigMap. Roll out{' '}
+            {gateway === 'standalone' ? 'the Router' : 'the Router and Envoy'} to activate it.
           </Alert>
         </div>
       ) : null}
