@@ -35,6 +35,7 @@ RunPod image, not the published CUDA image.
 | Decision 2.0 parity | [`cuda-decision2-parity.md`](cuda-decision2-parity.md) | 6/6, 400/400 identical including Vega |
 | Vela 2.0 parity | [`cuda-vela2-parity.md`](cuda-vela2-parity.md) | 300 comparison cases passed; 13 oversized 0.3B rows compared after excluding rejected questions |
 | vela3 parity + goldens | [`cuda-vela3-parity.md`](cuda-vela3-parity.md) | vela3-fast and vela3.1-fast: 70/73 identical each, the 3 the CPU record documents, max \|dp\| 0.0128; `cuda:sm_90` goldens for vela3-fast, vela3.1-fast and vela3-fast-vision |
+| Vela 3.0 d3-size parity | [`cuda-vela3-d3-parity.md`](cuda-vela3-d3-parity.md) | 4/4 sizes pass their `cuda:sm_90` goldens; no Choice or Noul changes; span sets differ where the runtime reads the user part by default ([#6956](https://github.com/vllm-project/semantic-router/pull/6956)), identical with `over` |
 | Vela 1.0 legacy path | [`cuda-vela1-parity.md`](cuda-vela1-parity.md) | 11/11 jobs pass, agreement 1.0 |
 | Vela 3.1 pico parity | [`cuda-vela31-pico-parity.md`](cuda-vela31-pico-parity.md) | `cuda:sm_90` goldens 41/41 per model; every decision identical, max \|dp\| 0.0151; 11 span sets keep a separator at one edge on the package side only, by design |
 | Fused slots + FLA pins | [`cuda-fused-kernels.md`](cuda-fused-kernels.md) | slots stay off exact; D1/D2/Vela2 `cuda:sm_90` FLA pins recorded; D3 CUDA pins not merged |
