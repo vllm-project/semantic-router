@@ -75,7 +75,9 @@ The integer sets how many attempts are visible at the checkpoint. Give each agen
 To improve one recipe with `tree_guided`, use the v3 staged protocol.
 Declare the fixed acceptance baselines before enrollment. Each development
 trial compares the challenger to the current parent. An advancing trial can
-supply a new parent for the next edit. The final holdout evaluates the frozen
+supply a new parent for the next edit. New enrollments also check every fixed
+objective before crediting that advance or recording a new best policy.
+The final holdout evaluates the frozen
 best policy against every declared baseline. A rerun of identical policy
 bytes reports its measured differences and `same_policy`. See the
 [baseline configuration](REFERENCE.md#declare-acceptance-baselines),

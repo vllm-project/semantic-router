@@ -6,6 +6,7 @@ import shutil
 import pytest
 import yaml
 from recipe_lab.loop import Ledger
+from recipe_lab.search import search_tree
 from tests import test_improver_eval as evaluation
 from tests import test_schedule as schedules
 from tests import test_signature as prefixes
@@ -123,7 +124,7 @@ def observed_prefixes(trial, arm):
     return packet
 
 
-def enroll(trial, episodes=12, slots=("stage-one", "stage-two")):
+def enroll(trial, episodes=12, slots=("stage-one", "stage-two"), **protocol_fields):
     root = trial.root
     splits = {}
     for split, ids in (("dev", ["a" * 64, "f" * 64]), ("holdout", ["9" * 64])):
@@ -154,6 +155,7 @@ def enroll(trial, episodes=12, slots=("stage-one", "stage-two")):
             "action_spaces": [],
             "budget": {"episodes": episodes, "proposal_model_tokens": 0},
             "split_plans": splits,
+            **protocol_fields,
         },
     )
     allocation = root / "staged-allocation.json"
@@ -323,6 +325,7 @@ def test_register_promote_resume_and_freeze(trial):
     trial.base = trial.run.record("fixed")
     protocol, common, enrollment = enroll(trial)
     assert set(enrollment["baselines"]) == {"parent"}
+    assert enrollment["stage_selection"] == "declared_baselines"
     stage = ["search-stage", "--study", STUDY]
     first = cli(
         *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
@@ -331,6 +334,7 @@ def test_register_promote_resume_and_freeze(trial):
         root, trial, first, evidence, "stage-one"
     )
     assert second["completed_trials"] == 1 and second["prefix_episodes"] == 2
+    assert second["selection_status"] == "baseline_qualified"
     assert second["remaining_episodes"] == 6
     # New deployment directory preserves every byte of the first trial.
     following = copy.copy(trial)
@@ -385,6 +389,62 @@ def test_register_promote_resume_and_freeze(trial):
         and report["conclusion_scope"] == "declared_baselines"
     )
     assert report["tried_candidates_per_method"][METHOD] == 2
+
+
+def test_local_advance_can_seed_a_stage_without_displacing_the_qualified_best(
+    trial, capsys
+):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    protocol, common, enrollment = enroll(
+        trial,
+        slots=("stage-one",),
+        baselines=[
+            {"id": "parent", "source": {"kind": "initial_parent"}, "objective": "fast"}
+        ],
+        objectives={
+            "fast": {
+                "guards": [{"metric": "lost_passes"}],
+                "improve_all": [
+                    {"metric": "seconds", "scale": "relative", "min_improvement": 0.5}
+                ],
+            }
+        },
+    )
+    stage = ["search-stage", "--study", STUDY]
+    first = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    second, card, candidate, _ = paired_stage(root, trial, first, evidence, "stage-one")
+    summary = cli("decision-summary", "--card", card)
+    assert (
+        summary["decision"] == "advance" and summary["baseline_acceptance"] == "not_met"
+    )
+    assert second["parent"]["config_sha256"] == evaluation.pin(candidate)["sha256"]
+    assert second["best"] == first["best"]
+    assert second["selection_status"] == "initial_parent_fallback"
+    assert search_tree._reward(summary, trial.ledger.measure(trial.base)) == 0
+    with pytest.raises(SystemExit):
+        freeze(
+            root,
+            cli,
+            enrollment,
+            protocol,
+            common,
+            second["parent"]["config_sha256"],
+            [card],
+        )
+    assert "freeze the best verified staged policy" in capsys.readouterr().err
+    frozen = freeze(
+        root, cli, enrollment, protocol, common, second["best"]["config_sha256"], [card]
+    )
+    assert frozen["methods"][METHOD]["stage_history"]["best"] == first["best"]
+    assert (
+        frozen["methods"][METHOD]["stage_history"]["selection_status"]
+        == "initial_parent_fallback"
+    )
 
 
 def freeze(root, cli, enrollment, protocol, common, policy, cards):

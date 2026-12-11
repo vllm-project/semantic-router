@@ -826,6 +826,11 @@ def _reward(summary, parent):
         return -1.0
     if status != "advance":
         return None
+    acceptance = summary.get("baseline_acceptance")
+    if acceptance == "not_met":
+        return 0.0
+    if acceptance == "insufficient_evidence":
+        return None
     gains, saved = 0, 0.0
     for stats in (summary.get("by_task") or {}).values():
         attempts = stats.get("attempts") or []
@@ -903,6 +908,11 @@ def _study(summary, card):
             {
                 "search_study": summary["search_study"],
                 "baseline_feedback": summary["baseline_feedback"],
+                **(
+                    {"baseline_acceptance": summary["baseline_acceptance"]}
+                    if "baseline_acceptance" in summary
+                    else {}
+                ),
             }
             if "baseline_feedback" in summary
             else {}

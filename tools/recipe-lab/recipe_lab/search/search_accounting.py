@@ -125,7 +125,12 @@ def enroll(ledger, args):
         if path.exists():
             existing = parse(path.read_bytes())
             check(
-                {k: v for k, v in existing.items() if k != "enrollment"} == identity,
+                {
+                    k: v
+                    for k, v in existing.items()
+                    if k not in {"enrollment", "stage_selection"}
+                }
+                == identity,
                 "search already enrolled",
             )
             return existing
@@ -144,6 +149,9 @@ def enroll(ledger, args):
         )
         folder.mkdir(exist_ok=True)
         result = dict(identity, enrollment=secrets.token_hex(32))
+        # Pin selection semantics at first enrollment so old closed trials can replay.
+        if "stage_transitions" in identity and "baselines" in identity:
+            result["stage_selection"] = "declared_baselines"
         api.publish_config(path, canonical(result) + "\n")
         return result
 
@@ -324,7 +332,9 @@ def before_trial(
         return receipt
 
 
-def after_trial(ledger, study, card_hash, status, spent, *, history=()):
+def after_trial(
+    ledger, study, card_hash, status, spent, *, history=(), baseline_acceptance=None
+):
     root = enrollment_root(ledger)
     if status == "run" or not root.is_dir():
         return
@@ -343,12 +353,25 @@ def after_trial(ledger, study, card_hash, status, spent, *, history=()):
             )
             closed = folder / (study + ".closed.json")
             receipt = dict(start, status=status, spent_episodes=spent)
-            if "stage_sha256" in start and status == "advance":
+            ranked = True
+            if enrollment.get("stage_selection") == "declared_baselines":
+                check(
+                    baseline_acceptance in ("met", "not_met", "insufficient_evidence"),
+                    "missing development baseline assessment",
+                )
+                receipt["baseline_acceptance"] = baseline_acceptance
+                ranked = baseline_acceptance == "met"
+            if "stage_sha256" in start and status == "advance" and ranked:
                 cases = [a for a in history if a["valid"] and a["role"] == "candidate"]
                 check(cases, "advancing stage trial lacks paired candidate evidence")
+                timed = (
+                    [a for a in history if a["role"] == "candidate"]
+                    if "baseline_acceptance" in receipt
+                    else cases
+                )
                 receipt["rank"] = [
                     sum(a["strict"] for a in cases),
-                    -sum(a["seconds"] for a in cases),
+                    -sum(a["seconds"] for a in timed),
                 ]
             if closed.exists():
                 check(parse(closed.read_bytes()) == receipt, "closed trial changed")

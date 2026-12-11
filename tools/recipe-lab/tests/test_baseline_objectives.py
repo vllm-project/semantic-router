@@ -69,6 +69,75 @@ def test_guards_and_relative_improvement_use_the_frozen_units():
     )
 
 
+def test_both_controls_require_lower_elapsed_time_and_direct_requires_fewer_calls():
+    time = {"metric": "seconds"}
+    calls = {"metric": "strong_requests", "min_improvement": 1}
+    goals = {
+        "parent": {"guards": [{"metric": "lost_passes"}], "improve_all": [time]},
+        "direct": {"guards": [{"metric": "lost_passes"}], "improve_all": [time, calls]},
+    }
+
+    def run(seconds, models):
+        raw = "\n".join(
+            json.dumps(
+                {
+                    "request_id": str(i),
+                    "response_headers": {"x-vsr-selected-model": model},
+                }
+            )
+            for i, model in enumerate(models)
+        )
+        return episode(seconds, usage=execution_usage.receipt(native=raw.encode()))
+
+    def compare(candidate):
+        return {
+            key: objectives.assess(
+                objectives.objective(key, goals), [ref], candidate, "strong"
+            )
+            for key, ref in (
+                ("parent", run(100, ["strong"])),
+                ("direct", run(90, ["strong", "strong"])),
+            )
+        }
+
+    for seconds in (93, 90):
+        feedback = compare([run(seconds, ["strong"])])
+        assert feedback["parent"]["status"] == "met"
+        assert [r["passed"] for r in feedback["direct"]["improve_all"]] == [False, True]
+        assert objectives.acceptance(feedback) == "not_met"
+    assert objectives.acceptance(compare([run(89, ["strong"])])) == "met"
+    assert objectives.acceptance(compare([run(89, ["strong", "strong"])])) == "not_met"
+    assert objectives.acceptance(compare([episode(89)])) == "insufficient_evidence"
+    assert (
+        objectives.acceptance(
+            compare([run(87, ["strong"]), {**run(4, ["fast"]), "strict": None}])
+        )
+        == "not_met"
+    )
+    assert (
+        objectives.acceptance(compare([{**run(89, ["strong"]), "strict": False}]))
+        == "not_met"
+    )
+    mixed = objectives.objective(
+        "mixed",
+        {
+            "mixed": {
+                **goals["direct"],
+                "improve_any": [{"metric": "resolved"}, {"metric": "requests"}],
+            }
+        },
+    )
+    assert (
+        objectives.assess(
+            mixed,
+            [run(90, ["strong", "strong"])],
+            [run(89, ["strong", "fast"])],
+            "strong",
+        )["status"]
+        == "not_met"
+    )
+
+
 def test_optional_cost_objective_includes_invalid_attempts_and_checks_currency():
     def receipt(cost, currency):
         native = b'{"request_id":"1","response_headers":{"x-vsr-replay-id":"r","x-vsr-selected-model":"strong"}}'

@@ -1043,11 +1043,11 @@ these members to the protocol JSON:
   "objectives": {
     "deliver": {
       "guards": [{"metric": "lost_passes"}],
-      "improve_any": [{"metric": "resolved"}, {"metric": "joint_success_seconds", "scale": "relative", "min_improvement": 0.05}]
+      "improve_all": [{"metric": "seconds", "scale": "relative", "min_improvement": 0.05}]
     },
     "save_strong": {
-      "guards": [{"metric": "lost_passes"}, {"metric": "seconds", "scale": "relative", "tolerance": 0.05}],
-      "improve_any": [{"metric": "strong_requests", "min_improvement": 1}]
+      "guards": [{"metric": "lost_passes"}],
+      "improve_all": [{"metric": "seconds"}, {"metric": "strong_requests", "min_improvement": 1}]
     }
   }
 }
@@ -1056,14 +1056,21 @@ these members to the protocol JSON:
 `frozen_recipe` pins another development measurement with a `measurement` ID.
 `direct_model` also checks that the public entry routes to one unconditional
 static backend and verifies each request's served model and reasoning mode
-from its ID-matched Router replay. Copy the original AgentBench request log
+from its ID-matched Router replay. This control includes gateway forwarding.
+A client-to-provider latency comparison requires a run against the provider endpoint.
+Copy the original AgentBench request log
 and sibling Router replay before recording that development measurement. In
 the holdout adapter pin both files in the native run's `usage_receipts`.
 `reasoning_mode` and `reasoning_effort` can further constrain a direct source.
 The protocol pins the deployment configuration, active runtime hashes, task
 controls, source measurement and effective settings before search.
 
-All guards must pass and at least one primary metric must improve. The default
+Every guard and every metric in `improve_all` must pass. If `improve_any` is
+present, at least one of its metrics must also improve. A zero minimum still
+requires a strictly positive gain. In the example, the candidate must retain
+every pass on each control, cut total task time by at least 5% against the
+parent, finish faster than direct strong and save at least one strong request
+against direct strong. These margins and control policies are configurable. The default
 parent objective requires zero lost passes and either more solved cells or less
 wall time on joint successes. `lost_passes` counts task-repeat cells that only
 the reference solved. `seconds`, `requests`, `strong_requests` and `amount`
@@ -1074,7 +1081,14 @@ The built-in goals are `preserve_guards_improve_delivery_or_time` and
 `preserve_quality_reduce_strong_usage`.
 
 Registered schedules report paired feedback against the current parent and
-gaps to the frozen baselines. A fixed development measurement covers its own
+gaps to the frozen baselines. In newly enrolled v3 staged searches, the
+aggregate `baseline_acceptance` also governs positive search reward and eligibility
+for best policy. A locally advancing challenger may supply the next stage's
+parent even while it misses a fixed objective. If no advancing challenger
+meets every fixed objective, the stage and freeze receipts identify the initial
+policy with `selection_status: initial_parent_fallback`. A qualifying trial
+is marked `baseline_qualified`.
+A fixed development measurement covers its own
 tasks and one repeat; uncovered cells produce `insufficient_evidence`. For a
 ledger comparison supply `loop compare --search-study STUDY` to bind this
 feedback. For v3 use `recipe-lab-search-selections-v2` without a separate

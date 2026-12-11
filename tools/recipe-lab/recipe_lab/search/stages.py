@@ -213,6 +213,17 @@ def status(folder, enrollment, events):
         "stage_sha256": stage.get("stage_sha256"),
         "parent": stage.get("parent"),
         "best": best,
+        **(
+            {
+                "selection_status": (
+                    "baseline_qualified"
+                    if best["rank"] is not None
+                    else "initial_parent_fallback"
+                )
+            }
+            if enrollment.get("stage_selection") == "declared_baselines"
+            else {}
+        ),
         "stages": len(events),
         "open_slots": open_slots,
         "completed_trials": len(closed),
@@ -317,7 +328,9 @@ def _promote(ledger, card, previous, enrollment, folder):
         "state_sha256": summary["state_sha256"],
         "action": summary["action"],
         "candidate_sha256": summary["candidate_sha256"],
-        "rank": _rank(summary),
+        "rank": (
+            receipt.get("rank") if "baseline_acceptance" in receipt else _rank(summary)
+        ),
     }
 
 
@@ -464,10 +477,12 @@ def transition(ledger, args):
                 }
             profile = {"measurement": args.parent, "config_sha256": expected}
             best = {**profile, "rank": promotion["rank"] if promotion else None}
-            if (
-                prev
-                and summary["best"].get("rank") is not None
-                and summary["best"]["rank"] > best["rank"]
+            if prev and (
+                best["rank"] is None
+                or (
+                    summary["best"].get("rank") is not None
+                    and summary["best"]["rank"] > best["rank"]
+                )
             ):
                 best = summary["best"]
             attempts = _paid_prefixes(ledger, enrollment, folder, events, parent)
@@ -578,7 +593,8 @@ def minimum_trial_episodes(repeats):
 
 def freeze_method(folder, enrollment, policy):
     events = history(folder, enrollment)
-    best = status(folder, enrollment, events)["best"]
+    current = status(folder, enrollment, events)
+    best = current["best"]
     check(
         best["config_sha256"] == policy,
         "freeze the best verified staged policy",
@@ -588,6 +604,11 @@ def freeze_method(folder, enrollment, policy):
         "stage_sha256": events[-1]["stage_sha256"] if events else None,
         "stage_count": len(events),
         "best": best,
+        **(
+            {"selection_status": current["selection_status"]}
+            if "selection_status" in current
+            else {}
+        ),
         "prefix_episodes": len(attempts),
         "prefix_usage": execution_usage.summarize(attempts),
     }

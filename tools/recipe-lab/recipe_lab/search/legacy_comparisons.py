@@ -674,6 +674,11 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
                 {
                     "search_study": row["search_study"],
                     "baseline_feedback": row["baseline_feedback"],
+                    **(
+                        {"baseline_acceptance": row["baseline_acceptance"]}
+                        if "baseline_acceptance" in row
+                        else {}
+                    ),
                 }
                 if "baseline_feedback" in row
                 else {}
@@ -718,7 +723,9 @@ def normalize(ledger, parent_id, *, scheduled_baselines=None):
             -1.0 if decision == "drop" else 0.0 if decision == "revise" else None
         )
         if decision == "advance":
-            study["reward"] = _advance_reward(detail, base)
+            study["reward"] = {"not_met": 0.0, "insufficient_evidence": None}.get(
+                row.get("baseline_acceptance"), _advance_reward(detail, base)
+            )
         studies.append(study)
         report["included"] += 1
     return studies, report

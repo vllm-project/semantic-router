@@ -285,6 +285,23 @@ def development_feedback(
     return result
 
 
+def development_context(
+    ledger, enrollment, parent, candidate, fresh_parent, candidate_sha256
+):
+    feedback = development_feedback(
+        ledger,
+        enrollment["baselines"],
+        parent,
+        candidate,
+        fresh_parent,
+        candidate_sha256,
+    )
+    result = {"baseline_feedback": feedback}
+    if enrollment.get("stage_selection") == "declared_baselines":
+        result["baseline_acceptance"] = objectives.acceptance(feedback)
+    return result
+
+
 def schedule_context(ledger, card, parent, history, candidate_sha256):
     from recipe_lab.search import search_accounting  # noqa: PLC0415
 
@@ -305,9 +322,9 @@ def schedule_context(ledger, card, parent, history, candidate_sha256):
         "baseline_policies": {
             k: v["policy_sha256"] for k, v in enrollment["baselines"].items()
         },
-        "baseline_feedback": development_feedback(
+        **development_context(
             ledger,
-            enrollment["baselines"],
+            enrollment,
             parent,
             by_role["candidate"],
             by_role["baseline"],

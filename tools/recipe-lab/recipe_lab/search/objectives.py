@@ -33,11 +33,17 @@ def objective(name, definitions):
     check(isinstance(name, str) and name in definitions, "unknown baseline objective")
     spec = definitions[name]
     check(
-        isinstance(spec, dict) and set(spec) == {"guards", "improve_any"},
-        "declare objective guards and improve_any",
+        isinstance(spec, dict)
+        and "guards" in spec
+        and set(spec) <= {"guards", "improve_any", "improve_all"}
+        and ("improve_any" in spec or "improve_all" in spec),
+        "declare objective guards and improve_any or improve_all",
     )
     result = {"id": name}
-    for key, margin in (("guards", "tolerance"), ("improve_any", "min_improvement")):
+    for key in ("guards", "improve_any", "improve_all"):
+        if key not in spec:
+            continue
+        margin = "tolerance" if key == "guards" else "min_improvement"
         rules = spec[key]
         check(
             isinstance(rules, list) and (rules or key == "guards"),
@@ -146,7 +152,9 @@ def assess(goal, reference, candidate, strong, *, same_policy=False):
             "reason": "different task or execution controls",
         }
     result = {"objective": goal["id"], "paired_cells": len(keys)}
-    for kind in ("guards", "improve_any"):
+    for kind in ("guards", "improve_any", "improve_all"):
+        if kind not in goal:
+            continue
         outcomes = []
         for rule in goal[kind]:
             metric = rule["metric"]
@@ -166,13 +174,15 @@ def assess(goal, reference, candidate, strong, *, same_policy=False):
                 {**rule, "reference": a, "candidate": b, "gain": gain, "passed": passed}
             )
         result[kind] = outcomes
-    guards = [r["passed"] for r in result["guards"]]
-    gains = [r["passed"] for r in result["improve_any"]]
+    required = [
+        r["passed"] for r in (*result["guards"], *result.get("improve_all", []))
+    ]
+    alternatives = [r["passed"] for r in result.get("improve_any", [])]
     if same_policy:
         result.update(status="not_met", reason="same_policy")
-    elif False in guards or all(v is False for v in gains):
+    elif False in required or (alternatives and all(v is False for v in alternatives)):
         result["status"] = "not_met"
-    elif None in guards or True not in gains:
+    elif None in required or (alternatives and True not in alternatives):
         result["status"] = "insufficient_evidence"
     else:
         result["status"] = "met"

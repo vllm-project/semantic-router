@@ -562,6 +562,21 @@ class ImproverEvalTest(unittest.TestCase):
                 },
                 "objective": "preserve_quality_reduce_strong_usage",
             }
+            if variant == "dual":
+                parent["objective"], all_strong["objective"] = (
+                    "speed",
+                    "speed_and_usage",
+                )
+                protocol["objectives"] = {
+                    name: {
+                        "guards": [{"metric": "lost_passes"}],
+                        "improve_all": [{"metric": m} for m in metrics],
+                    }
+                    for name, metrics in (
+                        ("speed", ["seconds"]),
+                        ("speed_and_usage", ["seconds", "strong_requests"]),
+                    )
+                }
             protocol["baselines"] = (
                 [parent, all_strong]
                 if variant == "dual"
@@ -669,6 +684,15 @@ class ImproverEvalTest(unittest.TestCase):
                 ],
                 "not_met",
             )
+        if variant == "dual":
+            for feedback in (
+                summary["baseline_feedback"],
+                report["acceptance"]["tree_guided"]["by_baseline"],
+            ):
+                self.assertEqual(
+                    [r["metric"] for r in feedback["all_strong"]["improve_all"]],
+                    ["seconds", "strong_requests"],
+                )
 
     def test_new_search_defaults_to_initial_parent(self):
         self.exercise_configured_study("default")

@@ -1101,6 +1101,9 @@ def schedule(ledger, args):
                 os.replace(staging, path)
             finally:
                 staging.unlink(missing_ok=True)
+        context = schedule_context(
+            ledger, card, parent, replay, report["candidate_sha256"]
+        )
         after_trial(
             ledger,
             card["study"],
@@ -1108,13 +1111,12 @@ def schedule(ledger, args):
             plan["status"],
             plan["spent_episodes"],
             history=replay,
+            baseline_acceptance=context.get("baseline_acceptance"),
         )
         return {
             "study": card["study"],
             "card_sha256": card_hash,
             "state": str(path.resolve()),
-            **schedule_context(
-                ledger, card, parent, replay, report["candidate_sha256"]
-            ),
+            **context,
             **plan,
         }

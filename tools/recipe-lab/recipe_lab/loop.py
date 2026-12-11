@@ -363,9 +363,9 @@ def compare(ledger, args):
         comparison.update(
             search_study=enrollment["study"],
             search_enrollment=enrollment["enrollment"],
-            baseline_feedback=baselines.development_feedback(
+            **baselines.development_context(
                 ledger,
-                enrollment["baselines"],
+                enrollment,
                 base,
                 candidate_attempts,
                 baselines.measurement_attempts(base),
