@@ -389,7 +389,11 @@ func (s *RedisStore) StoreResponse(ctx context.Context, response *responseapi.St
 		return fmt.Errorf("failed to serialize response: %w", err)
 	}
 
-	created, err := s.client.SetNX(ctx, key, data, s.ttl).Result()
+	var created bool
+	err = rideFailover(ctx, false, func() (err error) {
+		created, err = s.client.SetNX(ctx, key, data, s.ttl).Result()
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to store response in Redis: %w", err)
 	}
@@ -407,7 +411,12 @@ func (s *RedisStore) GetResponse(ctx context.Context, responseID string) (*respo
 		return nil, ErrInvalidInput
 	}
 
-	return s.readResponse(ctx, s.client, s.buildKey(ResponseKeyPrefix+responseID))
+	var response *responseapi.StoredResponse
+	err := rideFailover(ctx, true, func() (err error) {
+		response, err = s.readResponse(ctx, s.client, s.buildKey(ResponseKeyPrefix+responseID))
+		return err
+	})
+	return response, err
 }
 
 func (s *RedisStore) readResponse(ctx context.Context, reader redis.Cmdable, key string) (*responseapi.StoredResponse, error) {
@@ -455,14 +464,16 @@ func (s *RedisStore) UpdateResponse(ctx context.Context, response *responseapi.S
 // value so neither an update nor a deletion acts on a different origin.
 func (s *RedisStore) changeResponse(ctx context.Context, key string, change func(*responseapi.StoredResponse, redis.Pipeliner) error) error {
 	for range 3 {
-		err := s.client.Watch(ctx, func(tx *redis.Tx) error {
-			current, err := s.readResponse(ctx, tx, key)
-			if err != nil {
+		err := rideFailover(ctx, false, func() error {
+			return s.client.Watch(ctx, func(tx *redis.Tx) error {
+				current, err := s.readResponse(ctx, tx, key)
+				if err != nil {
+					return err
+				}
+				_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error { return change(current, pipe) })
 				return err
-			}
-			_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error { return change(current, pipe) })
-			return err
-		}, key)
+			}, key)
+		})
 		if !errors.Is(err, redis.TxFailedErr) {
 			return err
 		}
@@ -500,7 +511,11 @@ func (s *RedisStore) DeleteResponse(ctx context.Context, responseID string) erro
 
 	key := s.buildKey(ResponseKeyPrefix + responseID)
 
-	deleted, err := s.client.Del(ctx, key).Result()
+	var deleted int64
+	err := rideFailover(ctx, true, func() (err error) {
+		deleted, err = s.client.Del(ctx, key).Result()
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to delete response from Redis: %w", err)
 	}
@@ -586,7 +601,11 @@ func (s *RedisStore) CreateConversation(ctx context.Context, conversation *respo
 
 	key := s.buildKey(ConversationKeyPrefix + conversation.ID)
 
-	exists, err := s.client.Exists(ctx, key).Result()
+	var exists int64
+	err := rideFailover(ctx, true, func() (err error) {
+		exists, err = s.client.Exists(ctx, key).Result()
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to check conversation existence: %w", err)
 	}
@@ -599,7 +618,7 @@ func (s *RedisStore) CreateConversation(ctx context.Context, conversation *respo
 		return fmt.Errorf("failed to serialize conversation: %w", err)
 	}
 
-	if err := s.client.Set(ctx, key, data, s.ttl).Err(); err != nil {
+	if err := rideFailover(ctx, true, func() error { return s.client.Set(ctx, key, data, s.ttl).Err() }); err != nil {
 		return fmt.Errorf("failed to store conversation in Redis: %w", err)
 	}
 
@@ -616,7 +635,11 @@ func (s *RedisStore) GetConversation(ctx context.Context, conversationID string)
 
 	key := s.buildKey(ConversationKeyPrefix + conversationID)
 
-	data, err := s.client.Get(ctx, key).Bytes()
+	var data []byte
+	err := rideFailover(ctx, true, func() (err error) {
+		data, err = s.client.Get(ctx, key).Bytes()
+		return err
+	})
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return nil, ErrNotFound
@@ -642,7 +665,11 @@ func (s *RedisStore) UpdateConversation(ctx context.Context, conversation *respo
 
 	key := s.buildKey(ConversationKeyPrefix + conversation.ID)
 
-	exists, err := s.client.Exists(ctx, key).Result()
+	var exists int64
+	err := rideFailover(ctx, true, func() (err error) {
+		exists, err = s.client.Exists(ctx, key).Result()
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to check conversation existence: %w", err)
 	}
@@ -655,7 +682,7 @@ func (s *RedisStore) UpdateConversation(ctx context.Context, conversation *respo
 		return fmt.Errorf("failed to serialize conversation: %w", err)
 	}
 
-	if err := s.client.Set(ctx, key, data, s.ttl).Err(); err != nil {
+	if err := rideFailover(ctx, true, func() error { return s.client.Set(ctx, key, data, s.ttl).Err() }); err != nil {
 		return fmt.Errorf("failed to update conversation in Redis: %w", err)
 	}
 
