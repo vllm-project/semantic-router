@@ -115,8 +115,8 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	if fresh.Model != "" && (fresh.Model != held.Model || fresh.ReasoningEffort != held.ReasoningEffort) {
 		add(sessionpolicy.ActionFresh, fresh)
 	}
-	if situation.Continuity[sessionpolicy.ContinuityReturns] > 0.5 {
-		if step, ok := request.memory.ReturnStep(); ok {
+	if returning, index := sessionpolicy.ReturnAnswer(situation.Continuity); returning > 0.5 {
+		if step, ok := request.memory.ReturnStep(index); ok {
 			ref := config.ModelRef{Model: step.Model}
 			ref.ReasoningEffort = step.Effort
 			if place, ok := r.placeOnLadder(refs, ref); ok && place.listed != nil {

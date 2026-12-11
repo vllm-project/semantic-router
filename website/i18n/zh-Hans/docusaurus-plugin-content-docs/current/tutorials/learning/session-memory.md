@@ -37,7 +37,7 @@ recipes:
           question:
             type: choice
             instructions: How does the current instruction relate to the task the previous instruction asked for?
-            choices: [{key: continues}, {key: related}, {key: returns}, {key: new}]
+            choices: [{key: continues}, {key: related}, {key: "returns:1"}, {key: "returns:2"}, {key: "returns:3"}, {key: new}]
           input: {history_turns: 1, render: text, max_state_bytes: 8000, session_memory: segment}
         - name: feedback
           question:
@@ -98,7 +98,7 @@ global:
 
 ```text
 Session tasks:
-Active task (task 2, 1 instruction): decision=work model=worker
+Active task (1 instruction): decision=work model=worker
   opened with: "Unrelated quick question: what does HTTP 429 mean?"
 Earlier tasks:
   [1] decision=work model=worker; opened with: "Plan a TTL cache module."
@@ -113,7 +113,7 @@ Current instruction:
 Back to the cache module: add eviction.
 ```
 
-- 先是打开的任务，然后是最多三个更早的任务，最近的在前。每行给出其第一条指令匹配的决策、策略记录的角色答案（如有），以及其最后一个回答所用的模型。
+- 先是打开的任务，然后是最多三个更早的任务，最近的在前，编号 1 到 3：continuity 答案用编号 `returns:1` 到 `returns:3` 指出它回到的任务。每行给出其第一条指令匹配的决策、策略记录的角色答案（如有），以及其最后一个回答所用的模型。
 - `last outcome` 说明当前指令之前的那条指令目前的结果：它的工具结果及其中失败的数量、最后一次测试运行、用户是否打断了它或再次发送了它，以及它得到的反馈。
 - Router 还没有任何记忆的会话（例如它的第一条指令）没有 `Session tasks:` 段。
 
@@ -130,7 +130,7 @@ Back to the cache module: add eviction.
 
 | 事件 | 记忆记录什么 |
 | --- | --- |
-| 一条用户指令，在其决策之后 | 新记录：匹配的决策和各个答案。上一条记录以这条指令的反馈答案、打断和重复结束。指令被放到一个任务上：`continues` 和 `related` 保留打开的任务，`returns` 重新打开最近的更早任务，`new` 打开一个新任务，没有答案时保留打开的任务。 |
+| 一条用户指令，在其决策之后 | 新记录：匹配的决策和各个答案。上一条记录以这条指令的反馈答案、打断和重复结束。指令被放到一个任务上：`continues` 和 `related` 保留打开的任务，`returns:1` 到 `returns:3` 重新打开摘要列表中该编号的更早任务，不带编号的 `returns` 重新打开最近的更早任务，`new` 打开一个新任务，没有答案时保留打开的任务。 |
 | 其工具循环的一轮 | 这一轮到目前为止的工具结果和失败数，以及最后一次测试运行（见[了解本轮进展](../signal/heuristic/conversation#read-how-the-turn-is-going)）。不提出任何问题。 |
 | 每个响应 | 它的模型、effort、token 和成本，以及该模型温热的提示缓存：最近使用时间、持有的前缀和从缓存读取的比例。 |
 
@@ -240,5 +240,5 @@ global:
 ## 限制 {#limitations}
 
 - 只发送 `previous_response_id` 的 Responses 链不携带更早的指令。只有当 Router 从其响应存储中展开历史时，它的指针才能被解析；否则它的任务只得到标签行。
-- `returns` 重新打开最近的更早任务；答案并不说明指的是哪个更早的任务。
+- 返回用摘要列表中的编号指出任务，只有读取 `session_memory` 的问题能看到这个列表。没有列表时，返回就是 `returns:1`，即最近的更早任务；back 提示语给出的不带编号的 `returns` 也是如此。
 - observe 模式只记录，不路由。记忆的摘要会改变读取它的规则的答案，所以只在希望这些规则的答案看到会话任务的地方给它们加上 `session_memory`。

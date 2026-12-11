@@ -48,7 +48,7 @@ recipes:
           question:
             type: choice
             instructions: How does the current instruction relate to the task the previous instruction asked for?
-            choices: [{key: continues}, {key: related}, {key: returns}, {key: new}]
+            choices: [{key: continues}, {key: related}, {key: "returns:1"}, {key: "returns:2"}, {key: "returns:3"}, {key: new}]
           input: {history_turns: 1, render: text, max_state_bytes: 8000, session_memory: segment}
         - name: feedback
           question:
@@ -121,7 +121,7 @@ question, it reads:
 
 ```text
 Session tasks:
-Active task (task 2, 1 instruction): decision=work model=worker
+Active task (1 instruction): decision=work model=worker
   opened with: "Unrelated quick question: what does HTTP 429 mean?"
 Earlier tasks:
   [1] decision=work model=worker; opened with: "Plan a TTL cache module."
@@ -137,7 +137,8 @@ Back to the cache module: add eviction.
 ```
 
 - The open task comes first, then up to three earlier ones, the most recent
-  first. Each line has the decision its first instruction matched, its role
+  first and numbered 1 to 3: a continuity answer names the task it returns to
+  by its number, `returns:1` to `returns:3`. Each line has the decision its first instruction matched, its role
   answer when the policy records one, and the model of its last answer.
 - `last outcome` says how the instruction before the current one went so far:
   its tool results and how many failed, its last test run, whether the user
@@ -172,7 +173,7 @@ harness compacted it, gets a line with its labels only.
 
 | Event | What the memory records |
 | --- | --- |
-| A user instruction, after its decision | The new record: the matched decision and the answers. The previous record is closed with this instruction's feedback answer, an interrupt and a repeat. The instruction goes on a task: `continues` and `related` keep the open task, `returns` reopens the most recent earlier one, `new` opens one, and no answer keeps the open task. |
+| A user instruction, after its decision | The new record: the matched decision and the answers. The previous record is closed with this instruction's feedback answer, an interrupt and a repeat. The instruction goes on a task: `continues` and `related` keep the open task, `returns:1` to `returns:3` reopen the earlier task of that number in the summary's list, a bare `returns` the most recent one, `new` opens one, and no answer keeps the open task. |
 | A turn of its tool loop | The turn's tool results and failures so far, and its last test run (see [Read how the turn is going](../signal/heuristic/conversation#read-how-the-turn-is-going)). It asks nothing. |
 | Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share read from cache. |
 
@@ -341,8 +342,10 @@ recorded it, with the `replay.read` permission, labels and numbers only:
 - A Responses chain that sends only `previous_response_id` carries no earlier
   instructions. Its pointers resolve only when the Router expands the history
   from its response store; otherwise its tasks get labels-only lines.
-- `returns` reopens the most recent earlier task; the answer does not say
-  which earlier task it means.
+- A return names its task by its number in the summary's list, which only a
+  question that reads `session_memory` sees. Without the list, a return is
+  `returns:1`, the most recent earlier task, as is the back cue's bare
+  `returns`.
 - Observe mode records; it does not route. The memory's summary changes what
   the rules that read it answer, so give those rules `session_memory` only
   where their answers are meant to see the session's tasks.
