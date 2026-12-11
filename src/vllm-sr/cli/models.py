@@ -1812,6 +1812,15 @@ class RouterLearningSessionPriors(BaseModel):
     top: RouterLearningSessionPriorRates
 
 
+class RouterLearningSessionFailover(BaseModel):
+    """A session's failover after a vendor's server error."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Optional[StrictBool] = None
+    cooldown_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
+
+
 class RouterLearningSessionPolicyConfig(BaseModel):
     """Protection's session policy: a routing memory of each agent session."""
 
@@ -1828,6 +1837,7 @@ class RouterLearningSessionPolicyConfig(BaseModel):
     priors: Optional[RouterLearningSessionPriors] = None
     value_usd: Optional[float] = Field(default=None, ge=0)
     margin_usd: Optional[float] = Field(default=None, ge=0)
+    failover: Optional[RouterLearningSessionFailover] = None
 
 
 class RouterLearningProtectionConfig(BaseModel):

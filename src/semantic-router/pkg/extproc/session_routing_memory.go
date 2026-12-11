@@ -34,6 +34,12 @@ type routingMemoryRequest struct {
 	harness  string
 	trace    *sessionpolicy.Trace
 	resolved map[int]string
+	// failedOver is whether a fallback served the request, failover what the
+	// session's failover did in it, and failoverNoted how many of the
+	// fallback chain's attempts it has read.
+	failedOver    bool
+	failover      *sessionFailoverTrace
+	failoverNoted int
 }
 
 // openRoutingMemory reads the routing memory of the request's session, when
@@ -127,7 +133,7 @@ func recordRoutingMemoryUsage(ctx *RequestContext, usage responseUsageMetrics, c
 	request.memory.Served(sessionpolicy.Usage{
 		At: time.Now(), Model: ctx.RequestModel, Effort: ctx.dispatchReasoningEffort,
 		PromptTokens: usage.promptTokens, CachedTokens: usage.cachedPromptTokens, OutputTokens: usage.completionTokens,
-		CostMicroUSD: int64(cost * 1e6),
+		CostMicroUSD: int64(cost * 1e6), FailedOver: request.failedOver,
 	})
 	request.store()
 }

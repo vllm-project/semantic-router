@@ -2649,6 +2649,13 @@ global:
             top: {easy: 0.97, medium: 0.93, hard: 0.85}
           value_usd: 1.0
           margin_usd: 0.02
+          # After a vendor's upstream answers a server error, the request's
+          # fallback tries the other vendors' candidates first, nearest in
+          # rung, and the session keeps off the vendor for cooldown_seconds.
+          # It routes, so it is off by default.
+          failover:
+            enabled: false
+            cooldown_seconds: 600
       state_store:
         backend: redis
         ttl_seconds: 86400

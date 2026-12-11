@@ -32,6 +32,21 @@ type SessionPolicyConfig struct {
 	// how much better than keep another step must be (default 0.02).
 	ValueUSD  *float64 `yaml:"value_usd,omitempty" jsonschema:"minimum=0"`
 	MarginUSD *float64 `yaml:"margin_usd,omitempty" jsonschema:"minimum=0"`
+	// Failover moves a session off a vendor whose upstream answered one of
+	// its requests with a server error.
+	Failover SessionFailoverConfig `yaml:"failover,omitempty"`
+}
+
+// SessionFailoverConfig is a session's failover after a vendor's server
+// error: the request's fallback tries the candidates on other vendors first,
+// nearest in rung to the step that failed, and the session keeps off the
+// vendor for a cool-down. A model's vendor is its primary backend. Unlike
+// the policy's observe mode, it routes.
+type SessionFailoverConfig struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// CooldownSeconds is how long the session keeps off the vendor (default
+	// 600); 0 orders the request's fallback and keeps the session on.
+	CooldownSeconds *int `yaml:"cooldown_seconds,omitempty" jsonschema:"minimum=0,maximum=86400"`
 }
 
 // SessionPriorsConfig are the chances an instruction succeeds first time at a
@@ -127,6 +142,10 @@ type SessionPolicy struct {
 	Priors    map[string]map[string]float64
 	ValueUSD  float64
 	MarginUSD float64
+	// Failover is whether the session fails over to other vendors after a
+	// server error, and FailoverCooldown how long it keeps off the vendor.
+	Failover         bool
+	FailoverCooldown time.Duration
 }
 
 // EffectiveSessionPolicy resolves the session policy's defaults. A policy that
@@ -164,6 +183,11 @@ func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
 	}
 	if cfg.MarginUSD != nil {
 		policy.MarginUSD = *cfg.MarginUSD
+	}
+	policy.Failover = cfg.Failover.Enabled != nil && *cfg.Failover.Enabled
+	policy.FailoverCooldown = 10 * time.Minute
+	if cfg.Failover.CooldownSeconds != nil {
+		policy.FailoverCooldown = time.Duration(*cfg.Failover.CooldownSeconds) * time.Second
 	}
 	for _, question := range []struct {
 		name  *string

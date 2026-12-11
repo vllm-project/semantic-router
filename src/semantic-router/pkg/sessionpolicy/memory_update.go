@@ -204,6 +204,8 @@ type Usage struct {
 	CachedTokens int
 	OutputTokens int
 	CostMicroUSD int64
+	// FailedOver is whether a fallback after a server error served it.
+	FailedOver bool
 }
 
 // Served records a response of the current instruction: its tokens and cost,
@@ -225,6 +227,10 @@ func (m *Memory) Served(usage Usage) {
 			m.Switches++
 		}
 		m.Current = Current{Model: usage.Model, Effort: usage.Effort, Since: m.Instructions}
+	}
+	m.Current.How = ""
+	if usage.FailedOver {
+		m.Current.How = HowFailover
 	}
 	if segment := m.segment(record.Segment); segment != nil {
 		if segment.FirstModel == "" {
