@@ -14,8 +14,8 @@ from __future__ import annotations
 import importlib
 import inspect
 import threading
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from typing import Any
 
 import torch
@@ -467,6 +467,21 @@ class GPUAccelerator(Accelerator):
                 return work()
             finally:
                 _release_idle_cache(target)
+
+    def execute_all(
+        self, devices: Sequence[DeviceInfo], work: Callable[[], Any]
+    ) -> Any:
+        """``execute`` on the first of ``devices``, holding every device's lock, taken in index order.
+
+        A split model launches on all its devices, so no other model may
+        launch on any of them meanwhile. Two split models that share devices
+        take their locks in the same order, so neither waits on the other
+        forever.
+        """
+        with ExitStack() as locks:
+            for index in sorted({device.index or 0 for device in devices}):
+                locks.enter_context(device_lock(index))
+            return self.execute(devices[0], work)
 
     def device_fault(self, error: BaseException) -> bool:
         """Device errors poison the context; running out of memory fails only the batch."""
