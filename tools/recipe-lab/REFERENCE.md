@@ -1142,6 +1142,24 @@ window signature plus a pinned real paired gateway receipt. The latter
 must demonstrate the same route inside both windows and a route change
 between the two upper bounds, for widening and narrowing alike.
 
+A window signature counts tool-role messages in identified, hash-bound Chat
+Completions dispatches. If no observed target request changes and some counts
+are unknown, a new card defers with `insufficient target prefix coverage` and
+reports the observed and unknown counts. A fully observed target with zero
+changes keeps the `no observed target predicate change` reason. Already enrolled
+cards retain their original diagnostic during replay.
+
+To verify the Router's exposure independently on an older development record,
+check the SHA-256 of the native request and Router replay logs for each task.
+Join the native `x-vsr-replay-id` to the Router `id` and the packet
+`replay_id`. Check uniqueness, coverage, the Router request ID, and the
+recorded numerical conversation signals. Replay both hash-checked recipes
+on these same rows, verifying every parent decision and selected model first.
+Count predicate and route changes **per target and guard**. This reconstructs
+the Router counterfactual from recorded signals. It cannot recover absent
+client message roles or their content hash. A real paired gateway probe
+independently checks route execution on its probe inputs.
+
 After an `advance` decision, the next stage uses target-dev prefixes from
 the measured candidate. Supply the closed card and the previous stage ID.
 Use `--edit-space` to freeze an explicit legal edit space for the new parent.

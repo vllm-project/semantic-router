@@ -748,7 +748,7 @@ def collect(ledger, attempt, parent, report):
     }
 
 
-def decision(card, report, history):
+def decision(card, report, history, *, legacy_prefix_reason=False):
     cases = {}
     for item in history:
         if item["valid"]:
@@ -764,7 +764,20 @@ def decision(card, report, history):
             x["seconds"] for x in history if not x["valid"]
         ),
     }
-    if not report["by_task"][target]["changed"]:
+    target_prefix = report["by_task"][target]
+    if not target_prefix["changed"]:
+        if not legacy_prefix_reason and (
+            target_prefix.get("unknown", 0) > 0 or target_prefix.get("observed") == 0
+        ):
+            return {
+                **result,
+                "status": "defer",
+                "reason": "insufficient target prefix coverage",
+                "target_prefix_coverage": {
+                    "observed": target_prefix.get("observed", 0),
+                    "unknown": target_prefix.get("unknown", 0),
+                },
+            }
         return {
             **result,
             "status": "defer",
@@ -890,8 +903,8 @@ def decision(card, report, history):
     return result
 
 
-def assigned_plan(card, report, history, enrollment):
-    plan = decision(card, report, history)
+def assigned_plan(card, report, history, enrollment, *, legacy_prefix_reason=False):
+    plan = decision(card, report, history, legacy_prefix_reason=legacy_prefix_reason)
     if plan["status"] == "run":
         slot = plan["next"]
         slot["assignment_id"] = digest(
@@ -1045,6 +1058,7 @@ def schedule(ledger, args):
                 "legacy nonempty schedule lacks prospective assignments; retain as historical",
             )
             state["enrollment"] = secrets.token_hex(32)
+            state["prefix_diagnostics_version"] = 2
             state["historical_episodes"] = historical_episodes(ledger)
             if search_token is not None:
                 state["search_enrollment"] = search_token
@@ -1054,7 +1068,10 @@ def schedule(ledger, args):
                 "search enrollment differs from scheduled study",
             )
         replay = replay_attempts(ledger, card, report, parent, state, args.attempt)
-        plan = assigned_plan(card, report, replay, state["enrollment"])
+        plan = assigned_plan(
+            card, report, replay, state["enrollment"],
+            legacy_prefix_reason="prefix_diagnostics_version" not in state,
+        )
         if enroll or len(replay) != len(history):
             state["attempts"] = replay
             if plan["status"] != "run":

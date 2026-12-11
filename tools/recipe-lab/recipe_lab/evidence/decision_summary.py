@@ -194,6 +194,7 @@ REOPEN = {
     "revise": "Use observed decisions and paired times to choose a new edit or an informative repeat.",
     "drop": "Reopen with a changed guard mechanism or a repeat that can discriminate the proposed explanation.",
     "no observed target predicate change": "Collect a relevant development prefix or test a different action.",
+    "insufficient target prefix coverage": "Supply verifiable target request evidence for the unknown predicate values.",
     "episode budget exhausted before complete pairs": "Register more budget for the missing pairs.",
     "the fresh guard baseline did not reproduce": "Reproduce guard baseline success before retesting the edit.",
     "opposite paired quality outcomes at equal pass counts": "Repeat the affected tasks before using latency to advance the candidate.",
@@ -212,6 +213,7 @@ def explanation_class(summary):
     if status == "defer":
         for prefix, name in (
             ("no observed target predicate change", "no_observed_change"),
+            ("insufficient target prefix coverage", "missing_prefix_evidence"),
             ("episode budget exhausted", "budget_exhausted"),
             ("fresh guard baseline", "guard_not_reproduced"),
             ("opposite paired quality outcomes", "unstable_pairs"),
@@ -303,7 +305,12 @@ def summarize(ledger, card_path):
                 ledger, card, parent, history, signature["candidate_sha256"]
             )
         )
-        plan = decision(card, signature, history)
+        plan = decision(
+            card, signature, history,
+            legacy_prefix_reason="prefix_diagnostics_version" not in state,
+        )
+        if "target_prefix_coverage" in plan:
+            result["target_prefix_coverage"] = plan["target_prefix_coverage"]
         status = plan["status"]
         result.update(decision=status, complete=status != "run")
         if status != "run" and "completed_after_record" in state:

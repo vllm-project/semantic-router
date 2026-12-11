@@ -165,6 +165,7 @@ def _decision(row):
     reason = row.get("reason")
     if reason in (
         "no observed target predicate change",
+        "insufficient target prefix coverage",
         "episode budget exhausted before complete pairs",
         "the fresh guard baseline did not reproduce",
         "opposite paired quality outcomes at equal pass counts",

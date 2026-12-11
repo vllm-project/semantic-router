@@ -400,6 +400,87 @@ class ScheduleTest(unittest.TestCase):
         summary = self.run.cli("decision-summary", "--card", path)
         self.assertEqual(summary["decision"], "not_enrolled")
 
+    def test_unknown_target_prefixes_defer_without_claiming_zero_exposure(self):
+        source = self.root / "sparse"
+        shutil.copytree(self.root / "fixed", source)
+        path = source / "dsh/runs/task/fixed/main/requests.jsonl"
+        rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+        for row in rows:
+            if row["event"] == "dispatch":
+                for key in ("roles", "messages_sha256", "wire_fields"):
+                    row.pop(key, None)
+        path.write_bytes(test_signature.encode_rows(rows))
+        parent = self.run.cli(
+            "record",
+            "--run",
+            source,
+            "--arm",
+            "fixed",
+            "--config",
+            source / "config.yaml",
+            "--public-model",
+            "public",
+            "--strong",
+            "A",
+            "--hypothesis",
+            "Check historical sparse prefix receipts",
+        )["record_id"]
+        report = self.run.cli(
+            "signature",
+            "--base",
+            parent,
+            "--prefixes",
+            parent,
+            "--candidate",
+            self.candidate,
+            "--space",
+            self.space,
+            "--upper",
+            8,
+        )
+        target = report["by_task"]["task"]
+        self.assertEqual(
+            target["missing_by_reason"],
+            {"unsupported_or_unidentifiable_wire_protocol": 1},
+        )
+        path = self.root / "sparse-signature.json"
+        fixtures.put(path, report)
+        card = {
+            **self.protocol,
+            "based_on": parent,
+            "signature": path.name,
+            "signature_sha256": digest(path.read_bytes()),
+        }
+        fixtures.put(self.card, card)
+        result = self.poll()
+        self.assertEqual((result["status"], result["spent_episodes"]), ("defer", 0))
+        self.assertEqual(result["reason"], "insufficient target prefix coverage")
+        summary = self.run.cli("decision-summary", "--card", self.card)
+        self.assertEqual(
+            summary["target_prefix_coverage"], {"observed": 0, "unknown": 1}
+        )
+        self.assertEqual(summary["reason"], result["reason"])
+
+        # Current code distinguishes partial coverage from a fully observed non-match.
+        target.update(observed=1, unknown=1)
+        self.assertEqual(decision(card, report, [])["reason"], result["reason"])
+        target.update(unknown=0)
+        self.assertEqual(
+            decision(card, report, [])["reason"], "no observed target predicate change"
+        )
+
+        # An already enrolled card predating coverage diagnostics replays its original reason.
+        state = self.ledger.path.parent / "schedules/pilot/state.json"
+        stored = fixtures.get(state)
+        del stored["prefix_diagnostics_version"]
+        fixtures.put(state, stored)
+        frozen = state.read_bytes()
+        self.assertEqual(self.poll()["reason"], "no observed target predicate change")
+        replayed = self.run.cli("decision-summary", "--card", self.card)
+        self.assertEqual(replayed["reason"], "no observed target predicate change")
+        self.assertNotIn("target_prefix_coverage", replayed)
+        self.assertEqual(state.read_bytes(), frozen)
+
     def test_staged_window_signature_checks_both_probe_routes(self):
         from test_pr14_contracts import v3_card
 
