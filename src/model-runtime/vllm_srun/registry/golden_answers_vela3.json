@@ -144,6 +144,45 @@
   },
   "revision": "7cbefd4b92b57234bd0ffb9872451e81abcdac79"
  },
+ "vllm-sr/vela3-fast-vision": {
+  "answers": {
+   "cpu": {
+    "document": {
+     "choice": "invoice",
+     "confidence": 0.969836413860321,
+     "probabilities": {
+      "contract": 0.011127065867185593,
+      "invoice": 0.9798909425735474,
+      "other": 0.008982050232589245
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "red",
+     "confidence": 0.4491258462270101,
+     "probabilities": {
+      "blue": 0.2959413230419159,
+      "green": 0.03298265114426613,
+      "other": 0.08423158526420593,
+      "red": 0.5868443846702576
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.2195575088262558,
+     "type": "noul"
+    },
+    "overdue": {
+     "noul": 0.41879522800445557,
+     "type": "noul"
+    }
+   }
+  },
+  "revision": "1e13154c1c2137654c79c4a08b912f0085bf9fe8",
+  "torch": {
+   "cpu": "2.14.1"
+  }
+ },
  "vllm-sr/vela3.1-fast": {
   "answers": {
    "cpu": {

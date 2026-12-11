@@ -97,8 +97,26 @@ export const steeringCommitteeMembers: TeamMember[] = [
     memberType: 'maintainer',
   },
   {
+    name: 'Steve Liu',
+    role: <Translate id="team.members.SteveLiu.role">@MBZUAI / McGill / Mila</Translate>,
+    avatar: 'https://agentic-in.ai/people/steve-liu.jpeg',
+    linkedin: 'https://ca.linkedin.com/in/xueliu',
+    externalLinks: [
+      { label: 'MBZUAI', href: 'https://mbzuai.ac.ae/study/faculty/steve-liu/' },
+      { label: 'Google Scholar', href: 'https://scholar.google.com/citations?user=rfLIRakAAAAJ&hl=en' },
+    ],
+    bio: <Translate id="team.members.SteveLiu.bio">Fellow CAE & IEEE; Associate VPR @ MBZUAI; Prof @ McGill; Mila; ex-VP R&D @ Samsung AI; Chair ACM SIGBED.</Translate>,
+    expertise: [
+      <Translate id="team.members.SteveLiu.expertise.aiml">AI and machine learning</Translate>,
+      <Translate id="team.members.SteveLiu.expertise.systems">Intelligent systems</Translate>,
+      <Translate id="team.members.SteveLiu.expertise.cps">Cyber-physical systems</Translate>,
+    ],
+    memberType: 'steering',
+    steeringTrack: 'academic',
+  },
+  {
     name: 'Bowei He',
-    role: <Translate id="team.members.BoweiHe.role">Postdoc @ MBZUAI / McGill</Translate>,
+    role: <Translate id="team.members.BoweiHe.role">Postdoctoral Associate at MBZUAI and McGill</Translate>,
     avatar: 'https://agentic-in.ai/people/bowei-he.jpeg',
     linkedin: 'https://www.linkedin.com/in/bowei-he-8a9450199/',
     externalLinks: [
@@ -115,7 +133,7 @@ export const steeringCommitteeMembers: TeamMember[] = [
   },
   {
     name: 'Yankai Chen',
-    role: <Translate id="team.members.YankaiChen.role">Postdoctoral Associate @ McGill University / MBZUAI</Translate>,
+    role: <Translate id="team.members.YankaiChen.role">Postdoctoral Associate at MBZUAI and McGill</Translate>,
     avatar: 'https://agentic-in.ai/people/yankai-chen.jpg',
     linkedin: 'https://www.linkedin.com/in/yankai-chen-923001154/',
     externalLinks: [
@@ -145,24 +163,6 @@ export const steeringCommitteeMembers: TeamMember[] = [
       <Translate id="team.members.HaolunWu.expertise.feedback">Learning from feedback</Translate>,
       <Translate id="team.members.HaolunWu.expertise.trustworthy">Trustworthy AI</Translate>,
       <Translate id="team.members.HaolunWu.expertise.alignment">AI alignment</Translate>,
-    ],
-    memberType: 'steering',
-    steeringTrack: 'academic',
-  },
-  {
-    name: 'Steve Liu',
-    role: <Translate id="team.members.SteveLiu.role">@MBZUAI / McGill / Mila</Translate>,
-    avatar: 'https://agentic-in.ai/people/steve-liu.jpeg',
-    linkedin: 'https://ca.linkedin.com/in/xueliu',
-    externalLinks: [
-      { label: 'MBZUAI', href: 'https://mbzuai.ac.ae/study/faculty/steve-liu/' },
-      { label: 'Google Scholar', href: 'https://scholar.google.com/citations?user=rfLIRakAAAAJ&hl=en' },
-    ],
-    bio: <Translate id="team.members.SteveLiu.bio">Fellow CAE & IEEE; Associate VPR @ MBZUAI; Prof @ McGill; Mila; ex-VP R&D @ Samsung AI; Chair ACM SIGBED.</Translate>,
-    expertise: [
-      <Translate id="team.members.SteveLiu.expertise.aiml">AI and machine learning</Translate>,
-      <Translate id="team.members.SteveLiu.expertise.systems">Intelligent systems</Translate>,
-      <Translate id="team.members.SteveLiu.expertise.cps">Cyber-physical systems</Translate>,
     ],
     memberType: 'steering',
     steeringTrack: 'academic',

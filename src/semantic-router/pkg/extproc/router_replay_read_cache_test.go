@@ -172,7 +172,7 @@ func TestRouterReplayFilterCacheKeyNamesEveryFilter(t *testing.T) {
 		"search": {"Request-1"}, "recipe": {"agents"}, "decision": {"code"}, "model": {"model-a"},
 		"cache_status": {"cached"}, "session_id": {"session-1"}, "turn_id": {"turn-1"},
 		"has_session": {"true"}, "harness": {"codex,api_client"}, "since": {"2026-11-15T15:00:00Z"},
-		"request_kind":  {store.RequestKindCodexApprovalReview},
+		"request_kind":  {string(store.RequestKindCodexApprovalReview)},
 		"review_status": {store.ReviewStatusCompleted}, "review_outcome": {store.ReviewOutcomeDeny},
 		"review_risk": {"high"},
 	})

@@ -335,6 +335,9 @@ func materializedProviderProfile(
 	if effective.CatalogBinding != nil && effective.CatalogBinding.ReasoningTransport != "" {
 		reasoningTransport = effective.CatalogBinding.ReasoningTransport
 	}
+	if provider.Instance.ReasoningTransport != "" {
+		reasoningTransport = provider.Instance.ReasoningTransport
+	}
 	if effective.CatalogBinding != nil {
 		reasoningModes = append([]string(nil), effective.CatalogBinding.ReasoningModes...)
 		reasoningEfforts = append([]string(nil), effective.CatalogBinding.ReasoningEfforts...)
@@ -478,6 +481,8 @@ func apiFormatForProtocol(protocol string) (string, error) {
 		return APIFormatMessages, nil
 	case "openai/images@1":
 		return APIFormatImages, nil
+	case "openai/audio-speech@1":
+		return APIFormatSpeech, nil
 	default:
 		return "", fmt.Errorf("protocol %q has no runtime codec", protocol)
 	}

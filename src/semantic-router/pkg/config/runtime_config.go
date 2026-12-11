@@ -8,12 +8,24 @@ type LooperConfig struct {
 	EntrypointModels []string `yaml:"-"`
 	// Endpoint points a connector client built in code at a chat completions
 	// URL; the Router's Loopers make their model calls in process.
-	Endpoint           string            `yaml:"-"`
-	GRPCMaxMsgSizeMB   int               `yaml:"grpc_max_msg_size_mb,omitempty"`
-	MaxResponseBytesMB int               `yaml:"max_response_bytes_mb,omitempty"`
-	TimeoutSeconds     int               `yaml:"timeout_seconds,omitempty"`
-	Headers            map[string]string `yaml:"headers,omitempty"`
-	Flow               FlowRuntimeConfig `yaml:"flow,omitempty"`
+	Endpoint           string                `yaml:"-"`
+	GRPCMaxMsgSizeMB   int                   `yaml:"grpc_max_msg_size_mb,omitempty"`
+	MaxResponseBytesMB int                   `yaml:"max_response_bytes_mb,omitempty"`
+	TimeoutSeconds     int                   `yaml:"timeout_seconds,omitempty"`
+	Headers            map[string]string     `yaml:"headers,omitempty"`
+	Flow               FlowRuntimeConfig     `yaml:"flow,omitempty"`
+	Streaming          LooperStreamingConfig `yaml:"streaming,omitempty"`
+}
+
+type LooperStreamingConfig struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+}
+
+func (l *LooperConfig) IsStreamingEnabled() bool {
+	if l == nil || l.Streaming.Enabled == nil {
+		return false
+	}
+	return *l.Streaming.Enabled
 }
 
 func (l *LooperConfig) GetTimeout() int {
@@ -95,45 +107,8 @@ type RedisConfig struct {
 }
 
 // ValkeyConfig defines the complete configuration structure for Valkey cache backend.
-type ValkeyConfig struct {
-	Connection struct {
-		Host     string `json:"host" yaml:"host"`
-		Port     int    `json:"port" yaml:"port"`
-		Database int    `json:"database" yaml:"database"`
-		Password string `json:"password" yaml:"password"`
-		Timeout  int    `json:"timeout" yaml:"timeout"`
-		TLS      struct {
-			Enabled  bool   `json:"enabled" yaml:"enabled"`
-			CertFile string `json:"cert_file" yaml:"cert_file"`
-			KeyFile  string `json:"key_file" yaml:"key_file"`
-			CAFile   string `json:"ca_file" yaml:"ca_file"`
-		} `json:"tls" yaml:"tls"`
-	} `json:"connection" yaml:"connection"`
-	Index struct {
-		Name        string `json:"name" yaml:"name"`
-		Prefix      string `json:"prefix" yaml:"prefix"`
-		VectorField struct {
-			Name       string `json:"name" yaml:"name"`
-			Dimension  int    `json:"dimension" yaml:"dimension"`
-			MetricType string `json:"metric_type" yaml:"metric_type"`
-		} `json:"vector_field" yaml:"vector_field"`
-		IndexType string `json:"index_type" yaml:"index_type"`
-		Params    struct {
-			M              int `json:"M" yaml:"M"`
-			EfConstruction int `json:"efConstruction" yaml:"efConstruction"`
-		} `json:"params" yaml:"params"`
-	} `json:"index" yaml:"index"`
-	Search struct {
-		TopK int `json:"topk" yaml:"topk"`
-	} `json:"search" yaml:"search"`
-	Development struct {
-		DropIndexOnStartup bool `json:"drop_index_on_startup" yaml:"drop_index_on_startup"`
-		AutoCreateIndex    bool `json:"auto_create_index" yaml:"auto_create_index"`
-	} `json:"development" yaml:"development"`
-	Logging struct {
-		Level string `json:"level" yaml:"level"`
-	} `json:"logging" yaml:"logging"`
-}
+// It shares the exact field layout and tags of RedisConfig while remaining a distinct named Go type.
+type ValkeyConfig RedisConfig
 
 // MilvusConfig defines the complete configuration structure for Milvus cache backend.
 type MilvusConfig struct {
@@ -401,6 +376,12 @@ type RouterReplayConfig struct {
 	Postgres     *RouterReplayPostgresConfig `json:"postgres,omitempty" yaml:"postgres,omitempty"`
 	Milvus       *RouterReplayMilvusConfig   `json:"milvus,omitempty" yaml:"milvus,omitempty"`
 	Qdrant       *RouterReplayQdrantConfig   `json:"qdrant,omitempty" yaml:"qdrant,omitempty"`
+}
+
+// RouterReplayStoreBackends are the store_backend values Router Replay can
+// create; an empty one picks the default.
+func RouterReplayStoreBackends() []string {
+	return []string{"file", "memory", "redis", "postgres", "milvus", "qdrant"}
 }
 
 type RouterReplayRedisConfig struct {

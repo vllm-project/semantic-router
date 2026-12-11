@@ -110,8 +110,14 @@ export default function ConfigPageDecisionsSection({
   const navigate = useNavigate()
   const { copy } = useCopy()
   const { params, update } = useRoutingPageParams()
-  const { applyScopedConfig, routingScopes, scopedConfig, selectedScope, selectedScopeId } =
-    useRoutingScopeManager(config, params.get('recipe') ?? '')
+  const {
+    applyScopedConfig,
+    routingScopes,
+    scopedConfig,
+    selectedScope,
+    selectedScopeId,
+    recentScopeIds,
+  } = useRoutingScopeManager(config, params.get('recipe') ?? '')
   const reasoningFamilies = React.useMemo(() => getReasoningFamiliesMap(), [])
   const [modelFilter, setModelFilter] = React.useState<string[]>([])
   const [algorithmFilter, setAlgorithmFilter] = React.useState<string[]>([])
@@ -308,6 +314,7 @@ export default function ConfigPageDecisionsSection({
               label="Recipe"
               scopes={routingScopes}
               value={selectedScopeId}
+              recent={recentScopeIds}
               onChange={(scopeId) =>
                 update({ recipe: scopeId, id: null, new: null, when: null, view: null, kind: null })
               }
@@ -399,6 +406,10 @@ export default function ConfigPageDecisionsSection({
           data={rows}
           columns={columns}
           getRowId={(row) => row.name}
+          pagination={{
+            itemLabel: 'decisions',
+            resetKey: `${selectedScopeId}|${decisionsSearch}|${rows.length}`,
+          }}
           selectable={!isReadonly}
           selected={selected}
           onSelectedChange={setSelected}

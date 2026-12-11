@@ -1,13 +1,11 @@
 """Envoy configuration generator for vLLM Semantic Router."""
 
-import json
 import os
 import re
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from cli.api_registry import served_path_regex
 from cli.catalog_provider_projection import project_provider_models_for_envoy
 from cli.config_contract import iter_routing_profiles
 from cli.consts import DEFAULT_LISTENER_PORT
@@ -112,6 +110,22 @@ _DEFAULT_IDENTITY_HEADERS = (
     "x-authz-tenant-id",
 )
 _HEADER_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+_LISTENER_HEADER = "x-vsr-listener"
+
+
+def _refuse_listener_header(setting: str, name: str) -> None:
+    """Refuse a configured header that is the one the listener is named in.
+
+    The Envoy listener names itself to the Router in x-vsr-listener, and the
+    Router applies that listener's apis. The listener removes a client's copy
+    of a configured header after it sets that one, which would take the apis
+    off every request.
+    """
+    if name == _LISTENER_HEADER:
+        raise ValueError(
+            f"{setting} {name!r} is reserved: the Envoy listener names itself "
+            "to the Router in that header; name a header the authenticator sets"
+        )
 
 
 def _identity_headers(user_config: UserConfig) -> list[str]:
@@ -137,6 +151,7 @@ def _identity_headers(user_config: UserConfig) -> list[str]:
                 f"global.services.authz.identity.{field} {value!r} is not a "
                 "header name the Envoy listener can remove"
             )
+        _refuse_listener_header(f"global.services.authz.identity.{field}", name)
         if name not in names:
             names.append(name)
     return names
@@ -191,6 +206,9 @@ def _delegated_credential_headers(user_config: UserConfig) -> list[str]:
                 "global.services.authz.delegated_credential.header must be a "
                 f"plain header name, got {configured!r}"
             )
+        _refuse_listener_header(
+            "global.services.authz.delegated_credential.header", header
+        )
         if header not in names:
             names.append(header)
     return names
@@ -289,21 +307,8 @@ def generate_envoy_config_from_user_config(
                     "does not serve the System One API; serve with --gateway "
                     "standalone or remove systemone from the listener's apis"
                 )
-            gate = {}
-            if listener.apis is not None:
-                served = listener.served_apis()
-                gate = {
-                    "served_path_regex": served_path_regex(served),
-                    "unserved_body": json.dumps(
-                        {
-                            "detail": f"listener {json.dumps(listener.name)} does not serve "
-                            f"this path; it serves {', '.join(served)}"
-                        }
-                    ),
-                }
             listeners.append(
                 {
-                    **gate,
                     "name": listener.name,
                     "address": os.getenv(
                         ENVOY_CONTAINER_LISTENER_ADDRESS_ENV, listener.address
@@ -312,6 +317,9 @@ def generate_envoy_config_from_user_config(
                     "timeout": envoy_duration(listener.timeout or "300s"),
                     "api_keys": _envoy_listener_keys(listener),
                     "trust_identity_headers": _trusts_identity_headers(listener),
+                    # The Router's config has this listener, so Envoy names it
+                    # in x-vsr-listener and the Router applies its apis.
+                    "known_to_router": True,
                 }
             )
     else:

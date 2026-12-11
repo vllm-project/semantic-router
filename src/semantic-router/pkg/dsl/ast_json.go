@@ -36,6 +36,13 @@ type EntrypointDeclJSON struct {
 	ModelNames  []string `json:"modelNames"`
 	Recipe      string   `json:"recipe"`
 	Pos         Position `json:"pos"`
+
+	// AllowLossyTranslation is absent when the entrypoint takes the global
+	// accepted losses.
+	AllowLossyTranslation *[]string `json:"allowLossyTranslation,omitempty"`
+	// ReasoningEffortPolicy is absent when the entrypoint takes the global
+	// policy.
+	ReasoningEffortPolicy string `json:"reasoningEffortPolicy,omitempty"`
 }
 
 // RecipeDeclJSON is the JSON form of one isolated recipe program.
@@ -150,6 +157,7 @@ type RetentionJSON struct {
 	TTLTurns              *int     `json:"ttl_turns,omitempty"`
 	KeepCurrentModel      *bool    `json:"keep_current_model,omitempty"`
 	PreferPrefixRetention *bool    `json:"prefer_prefix_retention,omitempty"`
+	Move                  string   `json:"move,omitempty"`
 	Pos                   Position `json:"pos"`
 }
 
@@ -169,6 +177,7 @@ type ModelRefJSON struct {
 	LoRA      string   `json:"lora,omitempty"`
 	ParamSize string   `json:"paramSize,omitempty"`
 	Weight    float64  `json:"weight,omitempty"`
+	Rung      int      `json:"rung,omitempty"`
 	Pos       Position `json:"pos"`
 }
 
@@ -263,6 +272,9 @@ func ProgramToJSON(prog *Program) *ProgramJSON {
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,
 			Pos:         entrypoint.Pos,
+
+			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	for _, recipe := range prog.Recipes {
@@ -427,6 +439,7 @@ func routeDeclToJSON(r *RouteDecl) *RouteDeclJSON {
 			LoRA:      m.LoRA,
 			ParamSize: m.ParamSize,
 			Weight:    m.Weight,
+			Rung:      m.Rung,
 			Pos:       m.Pos,
 		})
 	}
@@ -454,6 +467,7 @@ func routeDeclToJSON(r *RouteDecl) *RouteDeclJSON {
 			TTLTurns:              clonePtrInt(retention.TTLTurns),
 			KeepCurrentModel:      clonePtrBool(retention.KeepCurrentModel),
 			PreferPrefixRetention: clonePtrBool(retention.PreferPrefixRetention),
+			Move:                  retention.Move,
 			Pos:                   retention.Pos,
 		}
 	}

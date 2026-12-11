@@ -170,26 +170,32 @@ func TestManagedStackStatusTellsStoppedServicesApart(t *testing.T) {
 }
 
 func TestCollectHostStatusReportsDashboardWhenRouterIsUnavailable(t *testing.T) {
-	status := collectHostStatus(context.Background(), "", closedHTTPAddress(t), "")
-	if status.Overall != "not_running" {
-		t.Fatalf("overall status = %q, want not_running", status.Overall)
-	}
-	if len(status.Services) != 3 {
-		t.Fatalf("service count = %d, want 3 (%#v)", len(status.Services), status.Services)
-	}
-
-	routingAccess := status.Services[0]
-	if routingAccess.Name != "Routing access" || routingAccess.Healthy || routingAccess.Status != "unavailable" {
-		t.Fatalf("routing access service = %#v, want unavailable", routingAccess)
-	}
-
-	router := status.Services[1]
-	if router.Name != "Router" || router.Healthy || router.Status != "not running" {
-		t.Fatalf("router service = %#v, want Router not running and unhealthy", router)
-	}
-
-	dashboard := status.Services[2]
-	if dashboard.Name != "Dashboard" || !dashboard.Healthy || dashboard.Status != "running" {
-		t.Fatalf("dashboard service = %#v, want Dashboard running and healthy", dashboard)
+	for _, configured := range []bool{false, true} {
+		routingURL := ""
+		if configured {
+			routingURL = closedHTTPAddress(t)
+		}
+		status := collectHostStatus(context.Background(), "", closedHTTPAddress(t), "", routingTarget{URL: routingURL, Source: "TARGET_ROUTING_URL"})
+		if status.Overall != "not_running" {
+			t.Fatalf("configured=%v: overall status = %q, want not_running", configured, status.Overall)
+		}
+		services := status.Services
+		if configured {
+			if len(services) != 3 || services[0].Name != "Routing access" || services[0].Healthy || services[0].Status != "unavailable" {
+				t.Fatalf("configured routing access = %#v, want it first and unavailable", services)
+			}
+			services = services[1:]
+		} else if len(status.NotConfigured) != 1 || status.NotConfigured[0].Name != "Routing access" {
+			t.Fatalf("routing access without a target = %#v, want it not configured", status.NotConfigured)
+		}
+		if len(services) != 2 {
+			t.Fatalf("configured=%v: services = %#v, want the Router and the Dashboard", configured, services)
+		}
+		if router := services[0]; router.Name != "Router" || router.Healthy || router.Status != "not running" {
+			t.Fatalf("router service = %#v, want Router not running and unhealthy", router)
+		}
+		if dashboard := services[1]; dashboard.Name != "Dashboard" || !dashboard.Healthy || dashboard.Status != "running" {
+			t.Fatalf("dashboard service = %#v, want Dashboard running and healthy", dashboard)
+		}
 	}
 }

@@ -5,7 +5,9 @@ Every tensor is upcast to FP32, as the released runtime loads with
 parameters. A missing or unexpected backbone tensor is an error; tensors
 outside ``prefix`` (for example a vision tower) are ignored, and so are
 unknown tensors under it unless ``strict`` asks otherwise. A module's
-``ignored_tensors`` names checkpoint tensors it recomputes or never reads.
+``ignored_tensors`` names checkpoint tensors it recomputes or never reads, and
+its ``unread_prefixes`` the name prefixes (under ``prefix``) of another
+module's tensors that share its files: those are neither read nor loaded.
 """
 
 from __future__ import annotations
@@ -20,8 +22,9 @@ from .models.lora import adapter_key
 
 
 def iter_tensors(
-    files: Iterable[Path], prefix: str = ""
+    files: Iterable[Path], prefix: str = "", skip: tuple[str, ...] = ()
 ) -> Iterator[tuple[str, torch.Tensor]]:
+    """Every tensor under ``prefix``, named without it; names (under ``prefix``) that start with ``skip`` are never read."""
     from safetensors import safe_open
 
     for path in files:
@@ -29,6 +32,8 @@ def iter_tensors(
             names = handle.keys()
             for name in names:
                 if prefix and not name.startswith(prefix):
+                    continue
+                if skip and name[len(prefix) :].startswith(skip):
                     continue
                 yield name[len(prefix) :], handle.get_tensor(name)
 
@@ -105,8 +110,9 @@ def load_backbone(
     buffers = persistent_buffers(module)
     expected = set(parameters) | set(buffers)
     ignored = tuple(getattr(module, "ignored_tensors", ()))
+    unread = tuple(getattr(module, "unread_prefixes", ()))
     seen: set[str] = set()
-    for checkpoint_name, tensor in iter_tensors(files, prefix):
+    for checkpoint_name, tensor in iter_tensors(files, prefix, unread):
         name = _renamed(checkpoint_name, renames or {})
         target = parameters.get(name, buffers.get(name))
         if target is None:

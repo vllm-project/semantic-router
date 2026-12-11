@@ -39,6 +39,10 @@ EscalateAlgorithm = Annotated[
 AlgorithmBudget = Annotated[
     dict[str, Any], AfterValidator(partial(_validate_definition, "AlgorithmBudget"))
 ]
+RuntimeMetrics = Annotated[
+    dict[str, Any],
+    AfterValidator(partial(_validate_definition, "RuntimeMetricsConfig")),
+]
 CalibrationArtifact = Annotated[
     dict[str, Any], AfterValidator(partial(_validate_definition, "CalibrationArtifact"))
 ]

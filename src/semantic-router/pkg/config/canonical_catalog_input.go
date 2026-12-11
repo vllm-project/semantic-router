@@ -77,7 +77,7 @@ func (builder *catalogInputBuilder) addModel(model CanonicalProviderModel, model
 	}
 	if model.APIFormat != "" && catalogProtocolForAPIFormat(model.APIFormat) == "" {
 		return fmt.Errorf(
-			"providers.models[%d].api_format %q is unsupported; use chat_completions, responses, messages, images or systemone (openai and anthropic are aliases of chat_completions and messages)",
+			"providers.models[%d].api_format %q is unsupported; use chat_completions, responses, messages, images, speech or systemone (openai and anthropic are aliases of chat_completions and messages)",
 			modelIndex, model.APIFormat,
 		)
 	}
@@ -129,6 +129,7 @@ func catalogProviderBinding(
 		Name: instanceName, Catalog: providerID, BaseURL: canonicalBackendURL(backend),
 		Credentials: modelcatalog.CredentialsRef{APIKey: backend.APIKey},
 		Headers:     copyStringMap(backend.Headers), APIVersion: backend.APIVersion, ChatPath: backend.ChatPath,
+		ReasoningTransport: modelcatalog.ReasoningTransport(strings.TrimSpace(backend.ReasoningTransport)),
 	}
 	if auth := backend.Auth; auth != nil {
 		instance.Credentials.APIKeyEnv, instance.Credentials.APIKeyFile = auth.APIKeyEnv, auth.APIKeyFile
@@ -253,6 +254,8 @@ func catalogProtocolForAPIFormat(apiFormat string) string {
 		return "openai/chat-completions@1"
 	case APIFormatImages:
 		return "openai/images@1"
+	case APIFormatSpeech:
+		return "openai/audio-speech@1"
 	default:
 		return ""
 	}

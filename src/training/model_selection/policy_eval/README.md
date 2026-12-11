@@ -124,7 +124,10 @@ Estimates are JSONL, one line per row and candidate:
 ```
 
 `expected_output_tokens` is optional; the token error is reported when it and
-the rows' `output_tokens` are both present. Candidates are estimated
+the rows' `output_tokens` are both present. Estimates taken from Router
+Replay can also keep `output_length_probabilities` and `output_capacity`. The
+report does not read them, but they let a sweep recompute expected output
+tokens and cost for other band representatives on the same rows. Candidates are estimated
 independently, so a file per candidate can be concatenated. A repeated id and
 candidate pair is an error naming the file and line. Rows missing any
 candidate's outcome or estimate are skipped and counted in the report.

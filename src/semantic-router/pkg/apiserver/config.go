@@ -43,6 +43,9 @@ type ClassificationAPIServer struct {
 	// learningOutcomePolicy gates POST /api/v1/observability/outcomes (idempotency + rate limit).
 	learningOutcomePolicyOnce sync.Once
 	learningOutcomePolicy     *learningOutcomeIngestPolicy
+	// toolEventPolicy rate limits POST /api/v1/observability/tool-events.
+	toolEventPolicyOnce sync.Once
+	toolEventPolicy     *learningOutcomeIngestPolicy
 }
 
 func (s *ClassificationAPIServer) currentContextCompression() (

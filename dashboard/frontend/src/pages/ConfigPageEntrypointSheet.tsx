@@ -514,7 +514,7 @@ export default function ConfigPageEntrypointSheet({
           {card.api === 'systemone'
             ? 'Edit System One public models in the config editor.'
             : isReadonly
-              ? 'Read-only: your account can view this configuration.'
+              ? 'View only'
               : 'The Router validates every change when you save.'}
         </span>
         <div className="ml-auto flex items-center gap-2">

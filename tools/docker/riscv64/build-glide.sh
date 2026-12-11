@@ -21,7 +21,7 @@ done
 [[ -n "$output" ]] || { echo "--output is required" >&2; exit 2; }
 [[ "$target" == riscv64gc-unknown-linux-gnu ]] || { echo "unsupported GLIDE target: $target" >&2; exit 2; }
 version=$(awk '$1 == "github.com/valkey-io/valkey-glide/go/v2" {print $2}' "$root/src/semantic-router/go.mod")
-[[ "$version" == v2.3.0 ]] || { echo "GLIDE source pin and Cargo.lock must match Go client $version" >&2; exit 1; }
+[[ "$version" == v2.6.1 ]] || { echo "GLIDE source pin and Cargo.lock must match Go client $version" >&2; exit 1; }
 if [[ -n "$archive" && ! -f "$archive" ]]; then
   echo "source archive not found: $archive" >&2
   exit 1
@@ -31,15 +31,14 @@ trap 'rm -rf -- "$scratch"' EXIT
 if [[ -z "$archive" ]]; then
   archive="$scratch/source.tar.gz"
   curl --fail --location --retry 3 --connect-timeout 20 \
-    "https://codeload.github.com/valkey-io/valkey-glide/tar.gz/refs/tags/$version" -o "$archive"
+    "https://codeload.github.com/valkey-io/valkey-glide/tar.gz/refs/tags/go/$version" -o "$archive"
 fi
 checksum=$(sha256sum "$archive" | awk '{print $1}')
-[[ "$checksum" == 861a5345b423206fa9090925767b3f9524e4bf135b851beaa6ccf41eb4153e53 ]] || {
+[[ "$checksum" == 978e1e1c14829fb03d76a1bf7b76997b5378318a5289879660cb764cb7fd94ec ]] || {
   echo "GLIDE source checksum mismatch" >&2; exit 1;
 }
 mkdir -p "$scratch/source"
 tar -xzf "$archive" -C "$scratch/source" --strip-components=1
-cp "$root/tools/docker/riscv64/valkey-glide/Cargo.lock" "$scratch/source/ffi/Cargo.lock"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$scratch/target}
 mkdir -p "$CARGO_TARGET_DIR"
 CARGO_TARGET_DIR=$(cd "$CARGO_TARGET_DIR" && pwd)

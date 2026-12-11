@@ -81,6 +81,22 @@ var heuristicForms = []ConfigForm{
 		Becomes: "an input_modality rule with modality: image, which counts the image parts of user messages",
 		Migrate: migrateImageContentRule,
 	},
+	{
+		Code:  CodeInvalidValue,
+		Paths: RoutingScopes("signals.keywords[].method"),
+		Match: func(node *yaml.Node, _ string) bool {
+			return node.Kind == yaml.ScalarNode && strings.EqualFold(node.Value, "fuzzy")
+		},
+		What:    `keyword rule method "fuzzy" is not supported`,
+		Becomes: "omit method and set fuzzy_match: true",
+		Migrate: func(m *Migration, at FormMatch) error {
+			m.Delete(at.Parent, at.Key)
+			if !boolAt(at.Parent, "fuzzy_match") {
+				m.Set(at.Parent, "fuzzy_match", plainScalar("true"))
+			}
+			return nil
+		},
+	},
 }
 
 // signalReferencePatterns are where a recipe names a signal rule:

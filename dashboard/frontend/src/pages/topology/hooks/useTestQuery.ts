@@ -1,62 +1,126 @@
-// topology/hooks/useTestQuery.ts - Test Query functionality (always uses backend verification)
-
-import { useState, useCallback } from 'react'
-import { TestQueryResult, ParsedTopology } from '../types'
-import { testQueryDryRun } from '../utils/api'
-
-interface UseTestQueryResult {
-  testQuery: string
-  setTestQuery: (query: string) => void
-  testResult: TestQueryResult | null
-  isLoading: boolean
-  /** Runs the current query, or the given one (a sample or a deep link). */
-  runTest: (query?: string) => Promise<void>
-  clearResult: () => void
-}
+// Topology previews always use backend verification.
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import type { TestQueryResult, ParsedTopology } from '../types'
+import { RoutePreviewRefused, testQueryDryRun } from '../utils/api'
+import { parsePreviewEnvelope, type PreviewOptions } from '../previewRequest'
 
 export function useTestQuery(
   _topologyData: ParsedTopology | null,
   routingModel?: string,
-): UseTestQueryResult {
-  const [testQuery, setTestQuery] = useState('')
+  recipe?: string,
+) {
+  const [testQuery, setQuery] = useState('')
+  const [requestContext, setContext] = useState('')
   const [testResult, setTestResult] = useState<TestQueryResult | null>(null)
   const [isLoading, setIsLoading] = useState(false)
+  const activeRequest = useRef<AbortController | null>(null)
+  const parsed = useMemo(() => {
+    try {
+      return { envelope: parsePreviewEnvelope(requestContext), error: undefined }
+    } catch (error) {
+      return {
+        envelope: undefined,
+        error: error instanceof Error ? error.message : 'Invalid request context.',
+      }
+    }
+  }, [requestContext])
+  const disabledReason =
+    recipe && !routingModel
+      ? 'This recipe has no Chat entrypoint. Select a recipe with an entrypoint to run a preview.'
+      : parsed.error
+  const hasInput = Boolean(testQuery.trim() || parsed.envelope?.messages?.length)
 
-  // A failed Preview must not be presented as a simulated runtime result.
+  const clearResult = useCallback(() => {
+    activeRequest.current?.abort()
+    activeRequest.current = null
+    setTestResult(null)
+    setIsLoading(false)
+  }, [])
+
+  useEffect(() => {
+    clearResult()
+    return () => activeRequest.current?.abort()
+  }, [routingModel, recipe, clearResult])
+
+  const setTestQuery = useCallback(
+    (value: string) => {
+      clearResult()
+      setQuery(value)
+    },
+    [clearResult],
+  )
+  const setRequestContext = useCallback(
+    (value: string) => {
+      clearResult()
+      setContext(value)
+    },
+    [clearResult],
+  )
+
   const runTest = useCallback(
     async (override?: string) => {
       const query = override ?? testQuery
-      if (!query.trim()) return
-
+      if ((!query.trim() && !parsed.envelope?.messages?.length) || disabledReason) return
+      clearResult()
+      const controller = new AbortController()
+      activeRequest.current = controller
       setIsLoading(true)
       try {
-        setTestResult(await runTestQueryPreview(query, routingModel))
+        const result = await runTestQueryPreview(
+          query,
+          routingModel,
+          { ...parsed.envelope, recipe },
+          controller.signal,
+        )
+        if (!controller.signal.aborted && activeRequest.current === controller)
+          setTestResult(result)
       } finally {
-        setIsLoading(false)
+        if (activeRequest.current === controller) {
+          activeRequest.current = null
+          setIsLoading(false)
+        }
       }
     },
-    [testQuery, routingModel],
+    [testQuery, routingModel, recipe, parsed.envelope, disabledReason, clearResult],
   )
-
-  const clearResult = useCallback(() => {
-    setTestResult(null)
-  }, [])
 
   return {
     testQuery,
     setTestQuery,
+    requestContext,
+    setRequestContext,
     testResult,
     isLoading,
     runTest,
     clearResult,
+    disabledReason,
+    hasInput,
   }
 }
 
-export async function runTestQueryPreview(query: string, model?: string): Promise<TestQueryResult> {
+export async function runTestQueryPreview(
+  query: string,
+  model?: string,
+  options: PreviewOptions = {},
+  signal?: AbortSignal,
+): Promise<TestQueryResult> {
   try {
-    const result = await testQueryDryRun(query, model)
+    const result = await testQueryDryRun(query, model, options, signal)
     return { ...result, mode: 'dry-run' }
   } catch (error) {
+    if (error instanceof RoutePreviewRefused) {
+      return {
+        query,
+        mode: 'dry-run',
+        matchedSignals: [],
+        matchedDecision: null,
+        matchedModels: [],
+        highlightedPath: ['client'],
+        isAccurate: false,
+        refused: true,
+        warning: error.message,
+      }
+    }
     return {
       query,
       mode: 'dry-run',

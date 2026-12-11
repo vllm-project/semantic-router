@@ -25,7 +25,8 @@ const unreadToolResult = "unreadable_tool_result"
 const unreadUserContent = "unreadable_user_content"
 
 // unreadImage is why a rule that reads the images read only part of them: an
-// image no decision model decodes, such as a remote URL or a GIF.
+// image no decision model decodes, such as a remote URL or a GIF, or one older
+// than the newest images its deployment reads (limits.max_images).
 const unreadImage = "unreadable_image"
 
 // unreadVideo is why a rule that reads the videos read only part of them: a
@@ -77,10 +78,31 @@ func (c *Classifier) decider() modelservice.Decider {
 }
 
 // ConversationTurn is one user or assistant message before the current user
-// turn, in conversation order.
+// turn, in conversation order. WithToolResults marks user text a client sent
+// beside tool results, which continues a tool loop rather than giving an
+// instruction.
 type ConversationTurn struct {
-	Role string
-	Text string
+	Role            string
+	Text            string
+	WithToolResults bool
+}
+
+// The labels of a text state's sections (SystemOneInput.Render).
+const (
+	textLabelPreviousInstruction = "Previous instruction:"
+	textLabelPreviousAnswer      = "Previous answer:"
+	textLabelCurrentInstruction  = "Current instruction:"
+)
+
+// textStateAnswerBytes bounds an answer in a text state to its start and
+// end: enough to read the current instruction against, and the same for
+// every rule that reads the input, so rules of one input share one state.
+const textStateAnswerBytes = 2048
+
+// textSection is one labelled section of a text state.
+type textSection struct {
+	label string
+	text  string
 }
 
 // systemOneReading is what a stage gives its rules to read: the current user
@@ -115,6 +137,7 @@ type systemOneReading struct {
 	imagesIncomplete      bool
 	answer                string
 	context               string
+	contextIncomplete     bool
 	images                []string
 	videos                []string
 	videosIncomplete      bool
@@ -123,20 +146,117 @@ type systemOneReading struct {
 // previousAnswer is the last assistant turn before the current user turn,
 // the answer that turn replies to.
 func (r systemOneReading) previousAnswer() string {
-	for index := len(r.turns) - 1; index >= 0; index-- {
-		if r.turns[index].Role == "assistant" {
-			return r.turns[index].Text
-		}
+	if index := r.previousAnswerIndex(); index >= 0 {
+		return r.turns[index].Text
 	}
 	return ""
+}
+
+func (r systemOneReading) previousAnswerIndex() int {
+	for index := len(r.turns) - 1; index >= 0; index-- {
+		if r.turns[index].Role == "assistant" {
+			return index
+		}
+	}
+	return -1
+}
+
+// instructionIndexes are the turns that gave an instruction: the earlier
+// user turns, without the text a client sent beside tool results. A rule
+// that reads HistoryTurns reads the last that many.
+func (r systemOneReading) instructionIndexes(input config.SystemOneInput) []int {
+	var indexes []int
+	for index, turn := range r.turns {
+		if turn.Role == "user" && !turn.WithToolResults {
+			indexes = append(indexes, index)
+		}
+	}
+	if input.HistoryTurns > 0 {
+		indexes = indexes[max(0, len(indexes)-input.HistoryTurns):]
+	}
+	return indexes
+}
+
+// historyTexts are the earlier user turns a rule reads: the last
+// HistoryTurns instructions, else with History every earlier user turn.
+func (r systemOneReading) historyTexts(input config.SystemOneInput) []string {
+	if input.HistoryTurns > 0 {
+		var texts []string
+		for _, index := range r.instructionIndexes(input) {
+			texts = append(texts, r.turns[index].Text)
+		}
+		return texts
+	}
+	if input.History {
+		return r.history
+	}
+	return nil
+}
+
+// textSections are what a rule that renders text reads, in conversation
+// order and each capped as a part is: its earlier instructions, the previous
+// turns and the answer the current turn replies to, then the current turn.
+// A rule that reads earlier instructions reads that answer too, and an
+// answer goes as its start and end (textStateAnswerBytes). A section with
+// nothing to read is left out.
+func (r systemOneReading) textSections(input config.SystemOneInput) []textSection {
+	read := make([]bool, len(r.turns))
+	if input.ReadsHistory() {
+		for _, index := range r.instructionIndexes(input) {
+			read[index] = true
+		}
+	}
+	for index := max(0, len(r.turns)-input.PreviousTurns); index < len(r.turns); index++ {
+		read[index] = true
+	}
+	if index := r.previousAnswerIndex(); (input.PreviousAnswer || input.ReadsHistory()) && index >= 0 {
+		read[index] = true
+	}
+	var sections []textSection
+	add := func(label, text string) {
+		if strings.TrimSpace(text) != "" {
+			sections = append(sections, textSection{label: label, text: tailCap(text, input.MaxStateBytes)})
+		}
+	}
+	for index, turn := range r.turns {
+		switch {
+		case !read[index]:
+		case turn.Role == "assistant":
+			add(textLabelPreviousAnswer, routingView(turn.Text, textStateAnswerBytes, config.DefaultRoutingViewHeadShare))
+		default:
+			add(textLabelPreviousInstruction, turn.Text)
+		}
+	}
+	if input.ReadsRequest() {
+		add(textLabelCurrentInstruction, r.request)
+	}
+	return sections
+}
+
+// renderTextState joins sections into one text, each under its label. The
+// current turn alone is its text as it came, as for a rule that reads
+// nothing else.
+func renderTextState(sections []textSection) string {
+	if len(sections) == 1 && sections[0].label == textLabelCurrentInstruction {
+		return sections[0].text
+	}
+	blocks := make([]string, len(sections))
+	for index, section := range sections {
+		blocks[index] = section.label + "\n" + section.text
+	}
+	return strings.Join(blocks, "\n\n")
 }
 
 // state is the request a rule's question is asked about. A rule that reads
 // only the current turn asks about its text; any other reads named parts,
 // those the runtime reads by role (request as the user part, answer, and the
-// others as context). A part with nothing to read is left out.
+// others as context), or with input.render: text one labelled text. A part
+// with nothing to read is left out.
 func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request {
 	input := rule.Input
+	if input.RendersText() {
+		return r.withMedia(input, modelservice.Request{State: renderTextState(r.textSections(input))})
+	}
 	if !input.ReadsRequest() {
 		return modelservice.Request{State: tailCap(strings.Join(r.besidesRequest(input), "\n\n"), input.MaxStateBytes)}
 	}
@@ -150,8 +270,8 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 		}
 		parts[name] = tailCap(text, input.MaxStateBytes)
 	}
-	if input.History {
-		add("history", strings.Join(r.history, "\n\n"))
+	if input.ReadsHistory() {
+		add("history", strings.Join(r.historyTexts(input), "\n\n"))
 	}
 	if input.PreviousTurns > 0 {
 		turns := r.turns[max(0, len(r.turns)-input.PreviousTurns):]
@@ -178,6 +298,11 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 		add("request", r.request)
 		request = modelservice.Request{Parts: parts}
 	}
+	return r.withMedia(input, request)
+}
+
+// withMedia adds to request the images and videos the rule reads.
+func (r systemOneReading) withMedia(input config.SystemOneInput, request modelservice.Request) modelservice.Request {
 	if input.Image {
 		request.Images = slices.Clone(r.images)
 	}
@@ -200,23 +325,13 @@ func (r systemOneReading) spanScan(rule config.SystemOneRule) (modelservice.Requ
 	if len(scanned) == 0 {
 		return modelservice.Request{}, false
 	}
-	request := modelservice.Request{State: strings.Join(append(scanned, r.request), "\n\n")}
-	if input.Image {
-		request.Images = slices.Clone(r.images)
-	}
-	if input.Video {
-		request.Videos = slices.Clone(r.videos)
-	}
-	return request, true
+	return r.withMedia(input, modelservice.Request{State: strings.Join(append(scanned, r.request), "\n\n")}), true
 }
 
 // besidesRequest is the text a rule reads in the earlier user turns and the tool
 // results, without the turns and results that hold none.
 func (r systemOneReading) besidesRequest(input config.SystemOneInput) []string {
-	var texts []string
-	if input.History {
-		texts = append(texts, r.history...)
-	}
+	texts := slices.Clone(r.historyTexts(input))
 	if input.ToolResults {
 		texts = append(texts, r.toolResults...)
 	}
@@ -251,9 +366,11 @@ func (r systemOneReading) unread(rule config.SystemOneRule) string {
 	switch {
 	case !rule.FullCoverage():
 		return ""
-	case r.requestIncomplete && rule.Input.ReadsRequest(), r.historyIncomplete && rule.Input.History:
+	case r.requestIncomplete && rule.Input.ReadsRequest(), r.historyIncomplete && rule.Input.ReadsHistory():
 		return unreadUserContent
 	case r.toolResultsIncomplete && rule.Input.ToolResults:
+		return unreadToolResult
+	case r.contextIncomplete && rule.Input.Context:
 		return unreadToolResult
 	case r.imagesIncomplete && rule.Input.Image:
 		return unreadImage
@@ -299,10 +416,14 @@ func (a askedRule) questionID() string {
 // systemOneCall is the rules a stage asks one deployment about one state.
 // requestAlone is whether that state is the request text and nothing else.
 type systemOneCall struct {
-	deployment   string
-	request      modelservice.Request
-	rules        []askedRule
-	requestAlone bool
+	deployment string
+	// fallbackChain includes the primary and is set for configured System One
+	// signals only. For these calls, request keeps the rule's input before any
+	// deployment's routing view is applied.
+	fallbackChain []string
+	request       modelservice.Request
+	rules         []askedRule
+	requestAlone  bool
 	// scan is the guard scan a window call reads a window of, and window
 	// that window's index.
 	scan   *guardScan
@@ -314,6 +435,14 @@ type systemOneCall struct {
 	// verdict keys the window's answers in windowVerdicts; nil for a call
 	// whose answers are not kept.
 	verdict *windowVerdictKey
+}
+
+type systemOneCallResult struct {
+	response   modelservice.Response
+	answeredBy string // Configured deployment that returned a failover-enabled response.
+
+	// imagesLeftOut is whether answeredBy read fewer images than the call carried.
+	imagesLeftOut bool
 }
 
 // systemOneCalls groups rules by the deployment that answers them and the
@@ -331,22 +460,38 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 		}
 		asked.unread = reading.unread(asked.rule)
 		deployment := c.Config.SystemOneRuleDeployment(asked.rule)
+		var chain []string
+		if asked.signalType == config.SignalTypeSystemOne && len(c.Config.ModelDeployments[deployment].Fallbacks) != 0 {
+			chain = c.Config.DecisionDeploymentChain(deployment)
+		}
 		state := reading.state(asked.rule)
+		if images, dropped := c.newestImages(deployment, state.Images); dropped && len(chain) == 0 {
+			state.Images = images
+			if asked.unread == "" && asked.rule.FullCoverage() {
+				asked.unread = unreadImage
+			}
+		}
 		switch {
 		case guardScanned(asked):
 			if scan := c.guardScanOf(&scans, deployment, state, reading); scan != nil {
 				scan.rules = append(scan.rules, asked)
 				continue
 			}
-		case !asked.rule.FullCoverage():
+		case len(chain) == 0 && !asked.rule.FullCoverage():
 			budget, headShare := c.routingViewBudget(deployment)
-			state = boundedState(state, budget, headShare)
+			if asked.rule.Input.RendersText() {
+				state.State = boundedTextState(reading.textSections(asked.rule.Input), budget, headShare)
+			} else {
+				state = boundedState(state, budget, headShare)
+			}
 		}
 		index := slices.IndexFunc(calls, func(call *systemOneCall) bool {
-			return call.scan == nil && call.deployment == deployment && sameState(call.request, state)
+			return call.scan == nil && call.deployment == deployment && sameState(call.request, state) &&
+				(len(call.fallbackChain) > 0) == (len(chain) > 0) &&
+				(len(chain) == 0 || call.rules[0].rule.FullCoverage() == asked.rule.FullCoverage())
 		})
 		if index < 0 {
-			calls = append(calls, &systemOneCall{deployment: deployment, request: state, requestAlone: state.Parts == nil && state.State == reading.request})
+			calls = append(calls, &systemOneCall{deployment: deployment, fallbackChain: chain, request: state, requestAlone: state.Parts == nil && state.State == reading.request})
 			index = len(calls) - 1
 		}
 		calls[index].rules = append(calls[index].rules, asked)
@@ -416,9 +561,11 @@ func (c *Classifier) evaluateSystemOneSignals(
 // answered, the model's answer and its grounding context (retrieved
 // documents and tool results), and the conversation of the request.
 type ResponseInput struct {
-	Request           string
-	Answer            string
-	Context           string
+	Request string
+	Answer  string
+	Context string
+	// ContextIncomplete marks tool-result content omitted from Context.
+	ContextIncomplete bool
 	PriorUserMessages []string
 	Turns             []ConversationTurn
 	ToolResultTexts   []string
@@ -432,7 +579,8 @@ type ResponseInput struct {
 func (input ResponseInput) reading() systemOneReading {
 	return systemOneReading{
 		request: input.Request, history: input.PriorUserMessages, turns: input.Turns, toolResults: input.ToolResultTexts,
-		toolResultsIncomplete: input.ToolResultsIncomplete, answer: input.Answer, context: input.Context, images: input.Images, videos: input.Videos,
+		toolResultsIncomplete: input.ToolResultsIncomplete, answer: input.Answer, context: input.Context,
+		contextIncomplete: input.ContextIncomplete, images: input.Images, videos: input.Videos,
 	}
 }
 
@@ -496,6 +644,16 @@ func decodedImages(images []string) ([]string, bool) {
 	return kept, len(kept) < len(images)
 }
 
+// newestImages keeps the last limits.max_images images of a deployment's card
+// and reports whether it left one out.
+func (c *Classifier) newestImages(deployment string, images []string) ([]string, bool) {
+	card, ok := c.deploymentCard(deployment)
+	if !ok || card.MaxImages <= 0 || len(images) <= card.MaxImages {
+		return images, false
+	}
+	return slices.Clone(images[len(images)-card.MaxImages:]), true
+}
+
 // decodedVideos keeps the videos a decision model decodes and reports
 // whether an input video is one no decision model decodes.
 func decodedVideos(videos []string) ([]string, bool) {
@@ -521,21 +679,21 @@ func (c *Classifier) askCall(
 	call *systemOneCall,
 	observe func(modelservice.Response, error),
 ) {
-	response, latency, err := c.sendCall(ctx, call)
+	result, latency, err := c.sendCall(ctx, call)
 	mu.Lock()
 	defer mu.Unlock()
 	if observe != nil {
-		observe(response, err)
+		observe(result.response, err)
 	}
 	if modelservice.SignalsAbandoned(ctx) {
 		return
 	}
-	c.applyCall(results, call, response, err, latency)
+	c.applyCall(results, call, result, err, latency)
 }
 
 // sendCall asks one call's questions and returns the answers, how long the
 // call took, and why there are none.
-func (c *Classifier) sendCall(ctx context.Context, call *systemOneCall) (modelservice.Response, float64, error) {
+func (c *Classifier) sendCall(ctx context.Context, call *systemOneCall) (systemOneCallResult, float64, error) {
 	deployment, rules := call.deployment, call.rules
 	// The deployment's scan budget keeps a stage's questions to it in one
 	// call: a full-coverage rule reads its input whole, up to the budget, and
@@ -543,31 +701,47 @@ func (c *Classifier) sendCall(ctx context.Context, call *systemOneCall) (modelse
 	request := call.request
 	request.MaxTokens = c.Config.ModelDeployments[deployment].ScanBudget()
 	request.Questions = callQuestions(rules)
-	remote := c.Config.IsSystemOneDeployment(deployment)
 	started := time.Now()
-	// Each attempt has the rules' timeout of its own: a request that waits
-	// for capacity (on_signal_overload) waits within the stage's deadline.
-	response, waited, err := c.askUntilCapacity(ctx, deployment, func(asking context.Context) (modelservice.Response, error) {
-		callCtx, cancel := systemOneCallContext(asking, rules, remote, c.Config.ModelDeployments[deployment].CallTimeout())
-		defer cancel()
-		if remote {
-			return askSystemOneDeployment(callCtx, c.systemOne(), deployment, request)
-		}
-		if card, ok := c.decisionTaskCard(deployment); ok {
-			return modelservice.ExecuteQuestions(callCtx, c.decider(), deployment, card, request)
-		}
-		if c.models != nil && c.models.runtime != nil && c.models.runtime.Services() != nil {
-			return modelservice.Response{}, modelservice.ErrUnavailable
-		}
-		return c.decider().Decide(callCtx, deployment, request)
-	})
+	result, waited, err := c.sendSystemOneQuestions(ctx, call, request)
 	if waited && call.scan != nil {
 		call.scan.markWaited(err == nil)
 	}
 	if err != nil && !answersGivenUp(ctx) && !call.reread {
+		// No answer response owns these unknowns. Count each rule once under its
+		// configured primary, not once per failed deployment attempt.
 		modelservice.RecordUnknown(deployment, modelservice.ErrorReason(err), len(rules))
 	}
-	return response, time.Since(started).Seconds(), err
+	return result, time.Since(started).Seconds(), err
+}
+
+func (c *Classifier) sendSystemOneQuestions(ctx context.Context, call *systemOneCall, request modelservice.Request) (systemOneCallResult, bool, error) {
+	if len(call.fallbackChain) > 0 {
+		result, err := c.sendSystemOneFailover(ctx, call, request)
+		return result, false, err
+	}
+	deployment := call.deployment
+	remote := c.Config.IsSystemOneDeployment(deployment)
+	// Each attempt has the rules' timeout of its own: a request that waits
+	// for capacity (on_signal_overload) waits within the stage's deadline.
+	response, waited, err := c.askUntilCapacity(ctx, deployment, func(asking context.Context) (modelservice.Response, error) {
+		callCtx, cancel := systemOneCallContext(asking, call.rules, remote, c.Config.ModelDeployments[deployment].CallTimeout())
+		defer cancel()
+		return c.askDecisionDeployment(callCtx, deployment, request)
+	})
+	return systemOneCallResult{response: response}, waited, err
+}
+
+func (c *Classifier) askDecisionDeployment(ctx context.Context, deployment string, request modelservice.Request) (modelservice.Response, error) {
+	if c.Config.IsSystemOneDeployment(deployment) {
+		return askSystemOneDeployment(ctx, c.systemOne(), deployment, request)
+	}
+	if card, ok := c.decisionTaskCard(deployment); ok {
+		return modelservice.ExecuteQuestions(ctx, c.decider(), deployment, card, request)
+	}
+	if c.models != nil && c.models.runtime != nil && c.models.runtime.Services() != nil {
+		return modelservice.Response{}, modelservice.ErrUnavailable
+	}
+	return c.decider().Decide(ctx, deployment, request)
 }
 
 // answersGivenUp reports a call cancelled because its answers are no longer
@@ -580,10 +754,18 @@ func answersGivenUp(ctx context.Context) bool {
 }
 
 // applyCall applies each rule's answer in one call's response to results.
-func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, response modelservice.Response, err error, latency float64) {
+func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, result systemOneCallResult, err error, latency float64) {
 	deployment := call.deployment
-	recordPrivacyEvidence(results, call, response, err)
+	if result.answeredBy != "" {
+		// The responding deployment owns per-rule unknowns and fail-closed
+		// logs, even when its response leaves some rules unanswered.
+		deployment = result.answeredBy
+	}
+	recordPrivacyEvidence(results, call, result.response, err)
 	for _, asked := range call.rules {
+		if result.imagesLeftOut && asked.unread == "" && asked.rule.FullCoverage() {
+			asked.unread = unreadImage
+		}
 		rule := asked.rule
 		key := signalConfidenceKey(asked.signalType, rule.Name)
 		c.recordSignalExtraction(asked.signalType, rule.Name, latency)
@@ -593,7 +775,7 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resp
 			c.applyFailClosed(results, asked, deployment, modelservice.ErrorReason(err))
 			continue
 		}
-		answer, ok := response.Answers[asked.questionID()]
+		answer, ok := result.response.Answers[asked.questionID()]
 		// A full-coverage rule reads its whole input, and only an answer that
 		// attests complete coverage proves it did. The card-backed path
 		// derives that requirement in ExecuteQuestions, but a direct decider
@@ -627,6 +809,12 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resp
 			continue
 		}
 		c.applyRuleAnswer(results, asked, answer)
+		if result.answeredBy != "" {
+			if results.SignalDeployments == nil {
+				results.SignalDeployments = make(map[string]string)
+			}
+			results.SignalDeployments[key] = result.answeredBy
+		}
 	}
 }
 

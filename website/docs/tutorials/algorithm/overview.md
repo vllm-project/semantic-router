@@ -95,6 +95,9 @@ A selector that fails falls back to the first candidate.
 | `multi_factor` | supported | Balance quality, latency, cost, and load with optional SLO filters | Model metadata and live local metrics | [Multi Factor](./selection/multi-factor), [by latency](./selection/latency-aware) |
 | `systemone` | supported | Ask the decision model which candidate should answer | System One deployment with Choice support | [System One](./selection/systemone) |
 
+> [!NOTE]
+> **Migrating from v0.3 `session_aware`**: In v0.4, the legacy `session_aware` selection algorithm is retired (`algorithm.type=session_aware` is rejected by config validation). Session continuity and agent tool-loop stability are now decoupled from per-decision selection algorithms and managed globally via [Protection](../learning/protection). Decisions configure their base model selection method (e.g., `latency_aware`, `multi_factor`, or `hybrid`) and use `adaptations` for per-decision protection controls (`apply`, `observe`, or `bypass`). See [Migrating from v0.3 Session-Aware Algorithm](../learning/protection#migrating-from-v03-session-aware-algorithm).
+
 ### Executors
 
 Executors make additional model calls, in process. Each call runs the matched
@@ -112,7 +115,7 @@ Every executor reads two shared settings beside its type:
 | Setting | Meaning |
 | --- | --- |
 | `budget` | `deadline` is the run's wall-clock limit, and `max_calls` the model calls it may make, below the Router's per-request limit. A run that exhausts its budget fails rather than serving a partial answer. |
-| `on_error` | What a failed call does. `fusion`, `remom`, `ratings` and `workflows` take `skip` (continue with the calls that succeeded) or `fail`. `escalate` takes `last_attempt` (serve the last judged answer when none is accepted) or `fail`. When a model's answer ends the run, the client gets that model's status if it is a rate limit (429) or a server error (5xx), and 500 otherwise. |
+| `on_error` | What a failed call does. `fusion`, `remom`, `ratings` and `workflows` take `skip` (continue with the calls that succeeded) or `fail`. `escalate` takes `last_attempt` (serve the last judged answer when none is accepted) or `fail`. When a model's answer ends the run, the client gets that model's status if it is a rate limit (429) or a server error (5xx), and 500 otherwise. A Fusion panel below quorum ends on its models only when every member without a usable answer failed; see [Fusion](./looper/fusion). |
 
 To give an executor its own public model name, publish an entrypoint whose
 `model_names` point to a recipe with a decision that runs it.

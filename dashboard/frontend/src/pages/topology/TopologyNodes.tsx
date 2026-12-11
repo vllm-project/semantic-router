@@ -30,6 +30,9 @@ function Card({
   return (
     <div
       style={{ width: data.width, height: data.height }}
+      title={[data.label, typeof data.sublabel === 'string' ? data.sublabel : '']
+        .filter(Boolean)
+        .join('\n')}
       className={cn(
         'relative flex rounded-xl border bg-card text-left shadow-xs transition-[opacity,box-shadow,border-color] duration-300 hover:border-border-strong hover:shadow-sm',
         vertical ? 'flex-col justify-center gap-1.5 px-3' : 'items-center gap-2.5 px-2.5',

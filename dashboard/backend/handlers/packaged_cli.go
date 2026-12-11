@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -111,4 +112,36 @@ func (document *packagedDocument) get(ctx context.Context) ([]byte, error) {
 	cached := append([]byte(nil), document.cache...)
 	document.mu.Unlock()
 	return cached, nil
+}
+
+// Packaged data a build generates from the vllm-sr package, for an install
+// that runs the Dashboard without that package beside it.
+const (
+	packagedDataDirEnv         = "DASHBOARD_PACKAGED_DATA_DIR"
+	packagedModelCatalogFile   = "model-catalog.json"
+	packagedBuiltinRecipesFile = "builtin-recipes.json"
+)
+
+// withPackagedDataFallback runs load, the installed package's command, and
+// when it fails reads the same document from the packaged data directory:
+// DASHBOARD_PACKAGED_DATA_DIR, else data/ beside the binary's directory. The
+// command's error stands when no such file exists.
+func withPackagedDataFallback(name string, load func() ([]byte, error)) ([]byte, error) {
+	payload, err := load()
+	if err == nil {
+		return payload, nil
+	}
+	dir := strings.TrimSpace(os.Getenv(packagedDataDirEnv))
+	if dir == "" {
+		executable, exeErr := os.Executable()
+		if exeErr != nil {
+			return nil, err
+		}
+		dir = filepath.Join(filepath.Dir(executable), "..", "data")
+	}
+	data, readErr := os.ReadFile(filepath.Join(dir, name))
+	if readErr != nil {
+		return nil, err
+	}
+	return data, nil
 }

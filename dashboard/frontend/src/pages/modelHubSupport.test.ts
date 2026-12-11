@@ -96,6 +96,16 @@ describe('model hub inventory support', () => {
 })
 
 describe('model hub presentation support', () => {
+  it('orders Gemini 4 by official GA dates ahead of earlier Gemini releases', () => {
+    const rows = modelHubRows(catalog, filters({ query: 'gemini', sort: 'released' }))
+    expect(rows.slice(0, 4).map((row) => [row.model.id, row.model.released_at])).toEqual([
+      ['google/gemini-4-neon', '2026-11-18'],
+      ['google/gemini-4-hydrogen', '2026-11-12'],
+      ['google/gemini-4-carbon', '2026-11-10'],
+      ['google/gemini-4-argon', '2026-10-13'],
+    ])
+  })
+
   it('sorts catalog properties without turning the hub into a composite ranking', () => {
     const byContext = modelHubRows(catalog, filters({ sort: 'context' }))
     expect(byContext[0].model.limits?.context_window_size ?? 0).toBeGreaterThanOrEqual(
@@ -143,6 +153,59 @@ describe('model hub presentation support', () => {
 })
 
 describe('model hub benchmark evidence', () => {
+  it('includes Gemini 4 in the existing public AA GDP.pdf comparison', () => {
+    const records = modelHubPublicEvaluations(catalog).filter(
+      (evaluation) =>
+        evaluation.benchmark === 'artificial-analysis/gdp-pdf@1.0.0' &&
+        evaluation.benchmark_profile === 'published-standard' &&
+        evaluation.metrics.all_pass !== undefined,
+    )
+    expect(records.map((evaluation) => evaluation.model)).toEqual(
+      expect.arrayContaining([
+        'google/gemini-3.8-flash',
+        'google/gemini-4-argon',
+        'google/gemini-4-carbon',
+        'google/gemini-4-hydrogen',
+        'google/gemini-4-neon',
+      ]),
+    )
+  })
+
+  it('does not use August GameBench models to qualify November Astra and Sol scores', () => {
+    const gameBench = catalog.evaluations.filter(
+      (row) => row.benchmark === 'duellab/gamebench@2.0.0',
+    )
+    const august = gameBench.filter(
+      (row) => row.subject.benchmark_release === 'gb2-20260824-e05a1ff89a26',
+    )
+    const models = new Set(['openai/gpt-6.2-astra', 'openai/gpt-6.2-sol'])
+    const november = gameBench.filter(
+      (row) =>
+        models.has(row.model) && row.subject.benchmark_release === 'gb2-20261119-235af8c04037',
+    )
+    expect(new Set(november.map((row) => row.model))).toEqual(models)
+    expect(new Set(august.map((row) => row.model)).size).toBeGreaterThanOrEqual(10)
+
+    const visible = modelHubPublicEvaluations({ ...catalog, evaluations: [...august, ...november] })
+    expect(visible.map((row) => row.id)).toEqual(august.map((row) => row.id))
+  })
+
+  it.each([
+    ['gpt-6.2-astra', 'xhigh', 0.28],
+    ['gpt-6.2-sol', 'xhigh', 0.284],
+    ['gpt-6.1-terra', 'high', 0.28],
+  ] as const)('finds %s on OpenAI with its measured GDP.pdf effort', (id, effort, score) => {
+    const rows = modelHubRows(catalog, filters({ query: id, providers: ['openai'] }))
+    expect(rows.map((row) => row.model.id)).toEqual([`openai/${id}`])
+    const evidence = modelHubPublicEvaluations(catalog).filter(
+      (record) =>
+        record.model === rows[0].model.id && record.benchmark === 'artificial-analysis/gdp-pdf@1.0.0',
+    )
+    expect(evidence.map((record) => [record.reasoning_effort, record.metrics.all_pass])).toEqual([
+      [effort, score],
+    ])
+  })
+
   it('presents Elo as a normalized percentage without replacing the raw measurement', () => {
     const metric = catalog.benchmarks
       .find((benchmark) => benchmark.id === 'artificial-analysis/gdpval-aa@2.0.0')!

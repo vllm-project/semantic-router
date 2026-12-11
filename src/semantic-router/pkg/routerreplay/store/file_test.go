@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -117,6 +118,40 @@ func TestFileStoreKeepsEndedRecordsAcrossReopen(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("file mode = %v, want 0600", info.Mode().Perm())
 	}
+}
+
+func TestFileStorePreservesRecordJSONLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "router-replay.jsonl")
+	store, err := OpenFileStore(path, 10, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	records := []Record{
+		{
+			ID: "unknown", LifecycleState: LifecycleCompleted, ConfidenceScore: 0.75,
+			Prompt: "<tool>&\n\u2028", SignalValues: map[string]float64{"sample": 1},
+		},
+		{
+			ID: "zero", LifecycleState: LifecycleFailed, ConfidenceScoreAvailable: true,
+			JailbreakScoreAvailable: true,
+		},
+	}
+	var want bytes.Buffer
+	for _, record := range records {
+		require.NoError(t, json.NewEncoder(&want).Encode(record))
+		_, addErr := store.Add(context.Background(), record)
+		require.NoError(t, addErr)
+	}
+
+	// Compare the appended lines and the final checkpoint to the public record encoding.
+	require.Eventually(t, func() bool { return fileHasLines(path, len(records)) }, 3*time.Second, 10*time.Millisecond)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, want.String(), string(data))
+	require.NoError(t, store.Close())
+	data, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, want.String(), string(data))
 }
 
 func fileHasLines(path string, n int) bool {
@@ -266,4 +301,48 @@ func TestFileStoreReportsFinalRewriteFailure(t *testing.T) {
 	require.Error(t, store.Close())
 	_, err = store.Add(context.Background(), Record{})
 	require.ErrorIs(t, err, ErrStorageClosed)
+}
+
+// A rewrite that a newly committed retention policy overtakes keeps the
+// records of the new policy, not of the one it started with.
+func TestFileStoreRewriteFollowsRetentionCommittedMeanwhile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "router-replay.jsonl")
+	store, err := OpenFileStore(path, 10, 4)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	for _, id := range []string{"over-limit", "kept"} {
+		_, err = store.Add(context.Background(), Record{
+			ID: id, Timestamp: time.Now().Add(-10 * time.Second), LifecycleState: LifecycleCompleted,
+		})
+		require.NoError(t, err)
+	}
+	require.Eventually(t, func() bool { return fileHasLines(path, 2) }, 3*time.Second, 10*time.Millisecond)
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	store.mu.Lock()
+	store.beforeReplace = func() {
+		once.Do(func() {
+			close(started)
+			<-release
+		})
+	}
+	store.rewritePending = true
+	store.mu.Unlock()
+	store.wake <- struct{}{}
+
+	<-started
+	store.CommitRetention(1, 60)
+	close(release)
+	// Closing would rewrite the file again, so look at the first replacement.
+	require.Eventually(t, func() bool {
+		after, statErr := os.Stat(path)
+		return statErr == nil && !os.SameFile(before, after)
+	}, 5*time.Second, 10*time.Millisecond)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, 1, bytes.Count(data, []byte{'\n'}))
+	require.Contains(t, string(data), `"kept"`)
 }

@@ -71,12 +71,13 @@ func (r *OpenAIRouter) newRoutingSession(ctx context.Context, release func()) *r
 		// Request bodies arrive whole, as Envoy delivers them in BUFFERED mode.
 		ctx: &RequestContext{
 			Headers: make(map[string]string), TraceContext: ctx, BufferedRequestBody: true,
-			ConfigVersion: r.configVersion.Load(),
+			ConfigVersion: r.configVersion.Load(), ConfigTag: r.loadConfigTag(),
 		},
 	}
 	if hop, ok := routing.HopFrom(ctx); ok {
 		session.ctx.Hop = &hop
 		session.ctx.replayRunParent = replayRunParentFrom(ctx)
+		session.ctx.entrypoint = hopEntrypointFrom(ctx)
 	} else {
 		// A hop's context derives from its client request's, so only a
 		// client request takes the listener's restriction.
@@ -84,6 +85,9 @@ func (r *OpenAIRouter) newRoutingSession(ctx context.Context, release func()) *r
 			session.ctx.ListenerModels = models
 		}
 		session.ctx.UnservedModelRoute = routing.UnservedModelRouteFrom(ctx)
+		if apiPath, ok := routing.APIPathFrom(ctx); ok {
+			session.ctx.APIPath = apiPath
+		}
 	}
 	return session
 }
@@ -245,6 +249,10 @@ func (s *routingSession) end(err error) {
 	s.router.finishRequestSpend(s.ctx)
 	releaseStreamedBody(s.ctx)
 	finishRequestWork(s.ctx)
+	// Native HTTP requests end here instead of Process's defer, so the cache
+	// lookup's singleflight lease is released here too: a request that will
+	// not store must not hold its key for the full lease window.
+	s.router.responseCacheService().ReleaseLease(s.ctx.CacheLease)
 	finishRequestTrace(s.ctx, err)
 	if s.release != nil {
 		s.release()

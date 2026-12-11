@@ -13,6 +13,10 @@ type (
 	TransportErrorMutation func(*llmprotocol.TransportError) error
 )
 
+// ErrResponseUnchanged is what a ResponseMutation returns when it left the
+// response as decoded, so that a same-format reply keeps its bytes.
+var ErrResponseUnchanged = errors.New("response unchanged by its mutation")
+
 type RequestResult struct {
 	Request     llmprotocol.Request
 	Envelope    llmprotocol.Envelope
@@ -149,6 +153,8 @@ func (engine *Engine) EncodeRequest(format llmprotocol.WireFormat, request llmpr
 	projected, projectionDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(request, format)
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, format)
 	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, verbosityDiagnostics, engine.policy.Limits.Diagnostics)
+	projected, samplingDiagnostics := llmprotocol.ProjectSamplingForFormat(projected, pair.buffered.Capabilities(), format)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, samplingDiagnostics, engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(format, pair.buffered.Capabilities(), llmprotocol.RequiredCapabilities(projected)); err != nil {
 		return RequestResult{Request: projected, Envelope: envelope, Diagnostics: projectionDiagnostics}, err
 	}
@@ -228,6 +234,8 @@ func (engine *Engine) TranslateRequest(source, target llmprotocol.WireFormat, bo
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	request, projectionDiagnostics = llmprotocol.ProjectTextVerbosity(request, target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics = llmprotocol.ProjectSamplingForFormat(request, targetPair.buffered.Capabilities(), target)
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(target, targetPair.buffered.Capabilities(), llmprotocol.RequiredCapabilities(request)); err != nil {
 		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
@@ -256,6 +264,7 @@ func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, b
 		return ResponseResult{Diagnostics: diagnostics}, translateResponseErr
 	}
 	diagnostics = appendDiagnostics(diagnostics, engine.stopAtRequestOutputLimit(source, &response, &envelope), engine.policy.Limits.Diagnostics)
+	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
@@ -264,10 +273,13 @@ func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, b
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, translateResponseErr
 	}
 	if mutate != nil {
-		if err := mutate(&response); err != nil {
+		switch err := mutate(&response); {
+		case errors.Is(err, ErrResponseUnchanged):
+		case err != nil:
 			return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
+		default:
+			response.Generation++
 		}
-		response.Generation++
 	}
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
@@ -654,7 +666,7 @@ func positiveProtocolLimits(limits llmprotocol.Limits) bool {
 		limits.OutputItems, limits.ContentBlocks, limits.Citations,
 		limits.CitationURLBytes, limits.CitationTitleBytes, limits.JSONDepth,
 		limits.ToolResultDepth, limits.Tools, limits.ToolNameBytes,
-		limits.ToolDescriptionBytes, limits.IdentifierBytes, limits.SchemaBytes,
+		limits.ToolDescriptionBytes, limits.IdentifierBytes, limits.ToolCallIDBytes, limits.SchemaBytes,
 		limits.MetadataBytes, limits.MetadataEntries, limits.MetadataKeyBytes,
 		limits.MetadataValueBytes, limits.ToolArgumentsBytes, limits.ReasoningEffortBytes,
 		limits.StopSequences, limits.StopBytes, limits.LogitBiasEntries, limits.TextBytes,
@@ -722,6 +734,14 @@ func (engine *StreamEngine) Push(frame []byte) ([][]byte, []llmprotocol.Event, l
 		return frames, acceptedEvents, diagnostics, decodeErr
 	}
 	return frames, acceptedEvents, diagnostics, nil
+}
+
+// HasPendingContent reports provider content that the decoder has accepted
+// but not emitted as events yet. It is available after a successful Push and
+// does not change event delivery or order.
+func (engine *StreamEngine) HasPendingContent() bool {
+	decoder, ok := engine.decoder.(interface{ hasPendingContent() bool })
+	return ok && decoder.hasPendingContent()
 }
 
 func (engine *StreamEngine) validatePushState() error {

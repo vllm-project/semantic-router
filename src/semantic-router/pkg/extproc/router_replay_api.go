@@ -151,6 +151,7 @@ func (r *OpenAIRouter) handleRouterReplayListAPI(ctx context.Context, method str
 	if err != nil {
 		return r.createErrorResponse(500, "router replay storage query failed")
 	}
+	withReplayDisposition(payload.Data)
 	return r.createJSONResponse(200, payload)
 }
 
@@ -176,6 +177,7 @@ func (r *OpenAIRouter) handleRouterReplayRecordAPI(method string, replayID strin
 	if !ok {
 		return r.createErrorResponse(404, "replay record not found")
 	}
+	record.Disposition = replayDisposition(record)
 	return r.createJSONResponse(200, record)
 }
 

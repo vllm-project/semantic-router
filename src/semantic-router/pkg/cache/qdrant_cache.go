@@ -39,6 +39,7 @@ type QdrantCache struct {
 	hitCount            int64
 	missCount           int64
 	embeddingDeployment string
+	expiredRowSweeper   *expiredRowSweeper
 }
 
 type QdrantCacheOptions struct {
@@ -110,7 +111,33 @@ func NewQdrantCache(opts QdrantCacheOptions) (*QdrantCache, error) {
 		return nil, fmt.Errorf("failed to initialise qdrant cache collection: %w", err)
 	}
 
+	c.expiredRowSweeper = startExpiredRowSweeper(expiredRowSweepInterval(c.ttlSeconds), c.deleteExpiredRows)
 	return c, nil
+}
+
+// deleteExpiredRows removes semantic and exact points whose expires_at has
+// passed; reads already skip them, so this only reclaims storage.
+func (c *QdrantCache) deleteExpiredRows(ctx context.Context) error {
+	start := time.Now()
+	_, err := c.client.Delete(ctx, &qdrant.DeletePoints{
+		CollectionName: c.collectionName,
+		Wait:           qdrant.PtrOf(true),
+		Points: qdrant.NewPointsSelectorFilter(&qdrant.Filter{
+			Must: []*qdrant.Condition{
+				qdrant.NewRange("expires_at", &qdrant.Range{
+					Gt:  qdrant.PtrOf(0.0),
+					Lte: qdrant.PtrOf(float64(start.Unix())),
+				}),
+			},
+		}),
+	})
+	if err != nil {
+		metrics.RecordCacheOperation("qdrant", "cleanup_expired", "error", time.Since(start).Seconds())
+		logging.Warnf("QdrantCache: failed to delete expired points from %s: %v", c.collectionName, err)
+		return err
+	}
+	metrics.RecordCacheOperation("qdrant", "cleanup_expired", "success", time.Since(start).Seconds())
+	return nil
 }
 
 func (c *QdrantCache) connTimeout() time.Duration {
@@ -331,7 +358,11 @@ func (c *QdrantCache) AddEntry(ctx context.Context, requestID, model, query stri
 		return fmt.Errorf("failed to generate embedding: %w", err)
 	}
 
-	id := fmt.Sprintf("%x", md5.Sum([]byte(requestID))) //nolint:gosec
+	// The request ID is the client's x-request-id, so it is neither unique
+	// nor tied to a partition: a point keyed by it alone lets one tenant's
+	// write replace another's entry. Each write gets its own point, as the
+	// Milvus, Redis and Valkey backends do.
+	id := semanticEntryPointID(model, query, requestID, time.Now().UnixNano())
 	wait := true
 	_, err = c.client.Upsert(ctx, &qdrant.UpsertPoints{
 		CollectionName: c.collectionName,
@@ -356,6 +387,12 @@ func (c *QdrantCache) AddEntry(ctx context.Context, requestID, model, query stri
 	}
 	metrics.RecordCacheOperation("qdrant", "add_entry", "success", time.Since(start).Seconds())
 	return nil
+}
+
+// semanticEntryPointID derives a completed entry's point ID from everything
+// that tells two writes apart, its partition included.
+func semanticEntryPointID(model, query, requestID string, nanos int64) string {
+	return fmt.Sprintf("%x", md5.Sum(fmt.Appendf(nil, "%s\x00%s\x00%s\x00%d", model, query, requestID, nanos))) //nolint:gosec
 }
 
 func (c *QdrantCache) FindSimilar(model, query string) ([]byte, bool, error) {
@@ -532,6 +569,7 @@ func (c *QdrantCache) SearchCollection(
 }
 
 func (c *QdrantCache) Close() error {
+	c.expiredRowSweeper.stop()
 	if c.client != nil {
 		return c.client.Close()
 	}

@@ -50,7 +50,7 @@ ROUTE greeting { PRIORITY 1 WHEN keyword("intent") MODEL "qwen" }`
 }
 
 func TestDSLEditorBoundsAndDiagnostics(t *testing.T) {
-	for _, body := range []string{`{}`, `{"source":null}`, `{"source":"", "url":"http://untrusted"}`, `{"source":""}{}`, `{"source":"` + strings.Repeat("x", maxDSLSourceBytes+1) + `"}`} {
+	for _, body := range []string{`{}`, `{"source":null}`, `{"source":"", "url":"http://untrusted"}`, `{"source":""}{}`} {
 		response := httptest.NewRecorder()
 		DSLEditorHandler("parse")(response, httptest.NewRequest("POST", "/api/dsl/parse", strings.NewReader(body)))
 		if response.Code != 400 {

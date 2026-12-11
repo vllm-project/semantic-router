@@ -12,8 +12,9 @@ import (
 // evaluation. Keeping optional values named avoids positional interface{}
 // arguments and makes new signal context additive without changing call order.
 type SignalEvaluationInput struct {
-	// ToolResultTexts contains request-scoped textual tool results for PII
-	// source selection, separate from content-free RequestFacts.
+	// ToolResultTexts contains request-scoped textual tool results for the
+	// pii, systemone and keyword rules that read input.tool_results, separate
+	// from content-free RequestFacts.
 	ToolResultTexts          []string
 	ToolResultScanIncomplete bool
 	Text                     string
@@ -30,6 +31,8 @@ type SignalEvaluationInput struct {
 	SkipCompressionSignals   map[string]bool
 	ConversationFacts        ConversationFacts
 	RequestFacts             RequestFacts
+	// rules, when set, are the only rules evaluated, by "type:name".
+	rules map[string]bool
 }
 
 // EvaluateAllSignalsWithHeaders evaluates the selected recipe's signals,
@@ -42,6 +45,21 @@ func (c *Classifier) EvaluateAllSignalsWithHeaders(input SignalEvaluationInput) 
 		return nil, err
 	}
 	return c.applyProjections(c.applySignalGroups(results)), nil
+}
+
+// EvaluateToolResultGuards evaluates guards, the profile's ToolResultGuards,
+// alone, on what input gives them, without authz, partitions or projections:
+// a tool turn that holds its decision checks its tool results with them.
+func (c *Classifier) EvaluateToolResultGuards(input SignalEvaluationInput, guards map[string]bool) *SignalResults {
+	input.rules = guards
+	return c.evaluateBaseSignals(input, nil, false)
+}
+
+// CheckAuthzFromHeaders evaluates the profile's authz role bindings alone.
+// A request that reuses an earlier decision instead of evaluating its
+// signals still fails when its identity does.
+func (c *Classifier) CheckAuthzFromHeaders(headers map[string]string) error {
+	return c.appendAuthzFromHeaders(&SignalResults{Metrics: &SignalMetricsCollection{}}, headers, false)
 }
 
 func (c *Classifier) appendAuthzFromHeaders(results *SignalResults, headers map[string]string, forceEvaluateAll bool) error {

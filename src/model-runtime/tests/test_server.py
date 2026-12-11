@@ -137,6 +137,23 @@ def test_server_process(qwen35_package, tmp_path, transport):
         assert not Path(path).exists()
 
 
+def test_a_server_given_an_out_of_range_option_exits_before_it_serves(qwen35_package):
+    """A limit of zero bytes would report ready and then answer every request 413."""
+    process = start(
+        [str(qwen35_package), "--port", str(free_port()), "--max-request-bytes", "0"]
+    )
+    try:
+        output, _ = process.communicate(timeout=120)
+    finally:
+        process.kill()
+        process.wait(timeout=30)
+    assert process.returncode == 1
+    assert (
+        output.decode().splitlines()[-1]
+        == "--max-request-bytes must be a positive integer"
+    )
+
+
 def test_a_server_whose_pytorch_has_no_lapack_refuses_a_gated_delta_model_on_cpu(
     qwen35_package,
 ):

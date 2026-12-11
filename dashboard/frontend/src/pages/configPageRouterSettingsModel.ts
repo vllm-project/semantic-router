@@ -21,6 +21,8 @@ import {
   Repeat,
   RotateCcw,
   ServerCog,
+  Share2,
+  ShieldCheck,
   Telescope,
   Timer,
   Wallet,
@@ -334,6 +336,8 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   memory: Brain,
   vector_store: Database,
   tool_sessions: Wrench,
+  guard_verdicts: ShieldCheck,
+  shared_redis: Share2,
   kv_transfer: ArrowLeftRight,
   looper: Repeat,
   system_models: BrainCircuit,
@@ -355,6 +359,16 @@ const SECTION_COPY: Record<string, { title: string; description: string }> = {
     title: 'Tool sessions',
     description:
       'Where the router keeps the state of tool calls that span several requests, and how much of it.',
+  },
+  guard_verdicts: {
+    title: 'Guard verdicts',
+    description:
+      'Reuse complete request-stage guard checks across Router replicas through an authenticated store.',
+  },
+  shared_redis: {
+    title: 'Shared Redis',
+    description:
+      'One Redis or Sentinel connection that the session and Responses stores share across Router replicas.',
   },
   kv_transfer: {
     title: 'KV transfer',

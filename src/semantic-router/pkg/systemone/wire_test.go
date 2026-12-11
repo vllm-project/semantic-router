@@ -257,7 +257,8 @@ func TestPublicSystemOnePassesABackendsFailedQuestionThrough(t *testing.T) {
 func TestPublicSystemOneNamesTheModelsItServes(t *testing.T) {
 	handler := wireHandler(t, &forwarded{})
 	status, answer := send(handler, "/v1/systemone", []byte(`{"model":"unserved-model","state":"s","questions":{}}`), nil)
-	if status != 403 || answer["code"] != "model_not_allowed" || !strings.Contains(answer["message"], "vllm-sr/test, vllm-sr/other") || !strings.Contains(answer["message"], `"unserved-model"`) {
+	if status != http.StatusForbidden || answer["code"] != "model_not_allowed" ||
+		!strings.HasSuffix(answer["message"], "; this API serves vllm-sr/test") || !strings.Contains(answer["message"], `"unserved-model"`) {
 		t.Fatalf("an unserved model => %d %v", status, answer)
 	}
 	response := httptest.NewRecorder()
@@ -266,7 +267,8 @@ func TestPublicSystemOneNamesTheModelsItServes(t *testing.T) {
 		Data   []map[string]any    `json:"data"`
 		Models []map[string]string `json:"models"`
 	}
-	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &listing) != nil || len(listing.Models) != len(listing.Data) {
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &listing) != nil ||
+		len(listing.Models) != 1 || len(listing.Data) != len(listing.Models) {
 		t.Fatalf("GET /v1/models => %d %s", response.Code, response.Body.String())
 	}
 	for _, model := range listing.Models {
