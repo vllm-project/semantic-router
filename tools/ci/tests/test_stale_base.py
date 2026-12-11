@@ -967,9 +967,7 @@ class PendingReasonTests(unittest.TestCase):
         ):
             for reason in self.REASONS:
                 with self.subTest(main=main.subject, reason=reason):
-                    self.assertEqual(
-                        self.verdict(pr, main, reason=reason).state, STALE
-                    )
+                    self.assertEqual(self.verdict(pr, main, reason=reason).state, STALE)
 
 
 class EvaluateTests(unittest.TestCase):
@@ -1715,8 +1713,17 @@ class HeadFileTests(unittest.TestCase):
         with mock.patch.object(
             stale_base, "gh_json", return_value=blob(source)
         ) as read:
-            self.assertEqual(stale_base.read_blob("o/r", self.SHA_A), source)
-        read.assert_called_once_with(f"repos/o/r/git/blobs/{self.SHA_A}")
+            self.assertEqual(stale_base.read_blob("o/r", self.SHA_A, 7), source)
+        read.assert_called_once_with(f"repos/o/r/git/blobs/{self.SHA_A}", timeout=7)
+
+    def test_a_reply_without_content_is_a_failed_read(self) -> None:
+        for reply in (None, [], {}, {"content": None}):
+            with (
+                self.subTest(reply=reply),
+                mock.patch.object(stale_base, "gh_json", return_value=reply),
+                self.assertRaises(ValueError),
+            ):
+                stale_base.read_blob("o/r", self.SHA_A)
 
     def test_a_missing_or_malformed_sha_fails_only_when_read(self) -> None:
         listed = [{"filename": router("pkg/a/a.go"), "status": "modified"}]
@@ -1730,20 +1737,29 @@ class HeadFileTests(unittest.TestCase):
                     stale_base.read_blob("o/r", sha)
                 read.assert_not_called()
 
+    GO_FILES = {router("pkg/api/a.go"): "a" * 40, router("pkg/b/b.go"): "c" * 40}
+
+    def read_head(self, reply, seconds=stale_base.HEAD_READ_SECONDS):
+        """read_head_imports of GO_FILES with this time limit. reply is what
+        gh_json returns or raises for a blob, given its sha and timeout."""
+        with (
+            mock.patch.object(stale_base, "HEAD_READ_SECONDS", seconds),
+            mock.patch.object(
+                stale_base,
+                "gh_json",
+                side_effect=lambda endpoint, timeout: reply(
+                    endpoint.rsplit("/", 1)[1], timeout
+                ),
+            ) as read,
+        ):
+            return stale_base.read_head_imports("o/r", self.GO_FILES), read
+
     def test_each_file_is_read_once_and_its_imports_parsed(self) -> None:
         sources = {
             self.SHA_A: go_file(f'import "{MODULE}/pkg/config"'),
             self.SHA_C: go_file('import "fmt"'),
         }
-        with mock.patch.object(
-            stale_base,
-            "gh_json",
-            side_effect=lambda endpoint: blob(sources[endpoint.rsplit("/", 1)[1]]),
-        ) as read:
-            imports = stale_base.read_head_imports(
-                "o/r",
-                {router("pkg/api/a.go"): self.SHA_A, router("pkg/b/b.go"): self.SHA_C},
-            )
+        imports, read = self.read_head(lambda sha, timeout: blob(sources[sha]))
         self.assertEqual(
             imports,
             {
@@ -1752,6 +1768,43 @@ class HeadFileTests(unittest.TestCase):
             },
         )
         self.assertEqual(read.call_count, 2)
+
+    def test_each_read_gets_no_more_than_the_time_left(self) -> None:
+        source = blob(go_file('import "fmt"'))
+        for seconds, longest in (
+            (5, 5),  # the limit is shorter than one call's own timeout
+            (600, stale_base.GH_TIMEOUT_SECONDS),
+        ):
+            with self.subTest(seconds=seconds):
+                timeouts = []
+                self.read_head(
+                    lambda sha, timeout: timeouts.append(timeout) or source,
+                    seconds,
+                )
+                self.assertEqual(len(timeouts), 2)
+                for timeout in timeouts:
+                    self.assertTrue(0 < timeout <= longest, timeout)
+
+    def test_the_time_limit_ends_the_reads(self) -> None:
+        def cut_off(sha, timeout):
+            raise subprocess.TimeoutExpired("gh", timeout)
+
+        # No time left to start one, or a read the limit cuts off.
+        for seconds, reply in ((0, lambda sha, timeout: {}), (5, cut_off)):
+            with (
+                self.subTest(seconds=seconds),
+                self.assertRaises(stale_base.HeadReadTimeoutError),
+            ):
+                self.read_head(reply, seconds)
+
+    def test_a_read_that_hits_its_own_timeout_is_a_failed_read(self) -> None:
+        # With more time left than one call may take, the call's own limit
+        # cut it off: that is a failed read, not the time limit.
+        def slow(sha, timeout):
+            raise subprocess.TimeoutExpired("gh", timeout)
+
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.read_head(slow, seconds=600)
 
     def test_a_pure_rename_is_read_and_overlaps_through_the_package_it_left(
         self,
@@ -1847,6 +1900,26 @@ class ReportTests(unittest.TestCase):
                 stale_base.pending_step(reason), stale_base.RETRY_AFTER_GATE
             )
         self.assertIn("Go package graph", stale_base.pending_step(stale_base.NO_GRAPH))
+        # A failed read may pass on a rerun; the time limit is met again, and
+        # a Gate on current main leaves nothing to read.
+        self.assertIn(
+            "Run Stale Base again", stale_base.pending_step(stale_base.NO_HEAD_READ)
+        )
+        self.assertIn(
+            "Update the branch", stale_base.pending_step(stale_base.NO_HEAD_TIME)
+        )
+
+    def test_a_pending_head_read_names_its_reason_within_the_limit(self) -> None:
+        for reason in (stale_base.NO_HEAD_READ, stale_base.NO_HEAD_TIME):
+            with self.subTest(reason=reason):
+                verdict = stale_base.Verdict(PENDING, base_sha=BASE, reason=reason)
+                text = stale_base.summary_markdown(PR, "f" * 40, verdict)
+                self.assertIn(reason, text)
+                self.assertIn(stale_base.pending_step(reason), text)
+                self.assertIn(reason, verdict.description())
+                self.assertLessEqual(
+                    len(verdict.description()), stale_base.STATUS_DESCRIPTION_LIMIT
+                )
 
     def test_descriptions_name_the_go_dependencies(self) -> None:
         self.assertIn("Go packages", stale_base.Verdict(FRESH).description())

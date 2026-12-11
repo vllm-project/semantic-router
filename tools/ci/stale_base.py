@@ -110,7 +110,7 @@ HEAD_READ_WORKERS = 4
 HEAD_READ_ERRORS = (OSError, ValueError, KeyError, subprocess.SubprocessError)
 
 
-class HeadReadTimeout(Exception):
+class HeadReadTimeoutError(Exception):
     """The PR head's Go files were not all read within HEAD_READ_SECONDS."""
 
 
@@ -792,7 +792,7 @@ def read_head_imports(
 
     Every read ends within HEAD_READ_SECONDS of the first: each gets no more
     time than is left. A read the limit cuts off, or one it leaves no time
-    to start, raises HeadReadTimeout. Any other failed read raises one of
+    to start, raises HeadReadTimeoutError. Any other failed read raises one of
     HEAD_READ_ERRORS, and the reads not yet started are dropped.
     """
     deadline = time.monotonic() + HEAD_READ_SECONDS
@@ -800,12 +800,12 @@ def read_head_imports(
     def read(path: str) -> str:
         left = deadline - time.monotonic()
         if left <= 0:
-            raise HeadReadTimeout
+            raise HeadReadTimeoutError
         try:
             return read_blob(repo, go_files[path], min(left, GH_TIMEOUT_SECONDS))
         except subprocess.TimeoutExpired as error:
             if left <= GH_TIMEOUT_SECONDS:  # cut off by the limit, not its own
-                raise HeadReadTimeout from error
+                raise HeadReadTimeoutError from error
             raise
 
     paths = sorted(go_files)
@@ -836,7 +836,7 @@ def head_imports_or_reason(
     started = time.monotonic()
     try:
         imports = read_head_imports(repo, go_files)
-    except HeadReadTimeout:
+    except HeadReadTimeoutError:
         print(
             f"Not all {len(go_files)} changed Router Go file(s) at the PR head "
             f"were read within {HEAD_READ_SECONDS}s",
