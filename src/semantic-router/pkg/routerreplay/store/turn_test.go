@@ -88,11 +88,16 @@ func TestPostgresTurnQueriesIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	start := time.Unix(1700000000, 0).UTC()
+	cachedTokens, writtenTokens := 1200, 300
 	records := []Record{
 		{ID: "own-call", TurnID: "turn-1", ThreadID: "thread-1"},
 		{ID: "review", TurnID: "review-turn", ThreadID: "review-thread", ParentTurnID: "turn-1"},
 		{ID: "subagent", TurnID: "child-turn", ThreadID: "child-thread", ParentTurnID: "turn-1"},
-		{ID: "next-turn", TurnID: "turn-2", ThreadID: "thread-1", TurnIndex: 2},
+		{
+			ID: "next-turn", TurnID: "turn-2", ThreadID: "thread-1", TurnIndex: 2,
+			SessionPolicy:      map[string]interface{}{"chosen": "keep", "source": "system_one"},
+			CachedPromptTokens: &cachedTokens, CacheWriteTokens: &writtenTokens,
+		},
 		{ID: "no-turn"},
 	}
 	for index, record := range records {
@@ -122,7 +127,16 @@ func TestPostgresTurnQueriesIntegration(t *testing.T) {
 		t.Fatalf("metadata scan turn = %q %q", scan.TurnID, scan.ParentTurnID)
 	}
 	// The routing-memory API groups a session's records into user turns by it.
-	if scan := scanned["next-turn"]; scan.TurnIndex != 2 {
+	// The routing-memory API groups a session's records into user turns by it,
+	// and reads each turn's decision and cache tokens from the same scan.
+	scan := scanned["next-turn"]
+	if scan.TurnIndex != 2 {
 		t.Fatalf("metadata scan turn index = %d, want 2", scan.TurnIndex)
+	}
+	if scan.SessionPolicy["chosen"] != "keep" || scan.SessionPolicy["source"] != "system_one" {
+		t.Fatalf("metadata scan session policy = %v", scan.SessionPolicy)
+	}
+	if scan.CachedPromptTokens == nil || *scan.CachedPromptTokens != 1200 || scan.CacheWriteTokens == nil || *scan.CacheWriteTokens != 300 {
+		t.Fatalf("metadata scan cache tokens = %v %v", scan.CachedPromptTokens, scan.CacheWriteTokens)
 	}
 }
