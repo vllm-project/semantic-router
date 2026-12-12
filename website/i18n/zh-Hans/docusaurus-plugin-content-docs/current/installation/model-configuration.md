@@ -201,12 +201,12 @@ recipes:
 - `retry_back_off_base`、`retry_back_off_max` 和 `retry_after_max` 替换提供方模型的值。
 - 连接超时、负载均衡、重试预算、剔除和健康检查留在提供方模型上，因为它们属于其后端。
 
-在 Envoy 之后，Router 把覆盖值作为每请求的请求头传给 Envoy 的 router：`x-envoy-upstream-rq-timeout-ms`、`x-envoy-upstream-rq-per-try-timeout-ms`、`x-envoy-max-retries`、`x-envoy-retry-on` 和 `x-envoy-retriable-status-codes`。项目附带的每个 Envoy 配置都允许 Router 设置且只设置这些请求头。如果你在自己的 Envoy 之后运行 Router，请在 ext_proc 过滤器的 `mutation_rules` 中允许它们：
+在 Envoy 之后，Router 把覆盖值作为每请求的请求头传给 Envoy 的 router：`x-envoy-upstream-rq-timeout-ms`、`x-envoy-upstream-rq-per-try-timeout-ms`、`x-envoy-max-retries`、`x-envoy-retry-on`、`x-envoy-retry-grpc-on`（gRPC 条件）和 `x-envoy-retriable-status-codes`。项目附带的每个 Envoy 配置都允许 Router 设置且只设置这些请求头。如果你在自己的 Envoy 之后运行 Router，请在 ext_proc 过滤器的 `mutation_rules` 中允许它们：
 
 ```yaml
 mutation_rules:
   allow_expression:
-    regex: "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|max-retries|retry-on|retriable-status-codes)$"
+    regex: "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|max-retries|retry-on|retry-grpc-on|retriable-status-codes)$"
 ```
 
 reliability 块是设置这些请求头的唯一方式：Router 在加载配置时会从决策的 `header_mutation` 插件中丢弃它们，并记录一条警告。

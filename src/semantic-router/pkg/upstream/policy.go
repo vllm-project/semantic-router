@@ -100,7 +100,10 @@ func (p Policy) merge(layers ...*routing.Reliability) Policy {
 // per-request headers that the Envoy-mode router sends for it: timeouts and
 // the retry count replace, retry conditions and retriable status codes add.
 // Retries set over a policy without any start, as in Envoy, from one retry,
-// and on the default conditions when the override names none.
+// and on the default conditions when the override names none; over a model's
+// conditions without a route retry policy, an override that names a count,
+// conditions or statuses starts from one retry on them, and one that only
+// tunes the back-off leaves the model's zero retries.
 func (p Policy) mergeLayer(r *routing.Reliability) Policy {
 	for _, field := range []struct{ out, in *time.Duration }{
 		{&p.Timeouts.Total, r.TotalTimeout},
@@ -122,6 +125,9 @@ func (p Policy) mergeLayer(r *routing.Reliability) Policy {
 	retry := RetryPolicy{NumRetries: 1}
 	if p.Retry != nil {
 		retry = *p.Retry
+		if retry.routeless && (r.RetryCount != nil || len(r.RetryOn) > 0 || len(r.RetriableStatusCodes) > 0) {
+			retry.NumRetries, retry.routeless = 1, false
+		}
 	}
 	if r.RetryCount != nil {
 		retry.NumRetries = *r.RetryCount

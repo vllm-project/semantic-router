@@ -160,12 +160,18 @@ func TestDefaultRetriesNeedNeitherRetryCountNorRetryOn(t *testing.T) {
 				bare.Policy.Retry, bare.Breakers.MaxRequests, want, table.MaxRequestsWithRetriesOrEjection)
 		}
 	}
-	for _, block := range []string{"retry_count: 0", "retry_on: reset"} {
+	// retry_on alone keeps its conditions for a decision's count, with no
+	// retries of its own.
+	for block, zero := range map[string]*RetryPolicy{
+		"retry_count: 0":  nil,
+		"retry_on: reset": {On: RetryReset, routeless: true},
+	} {
 		reliability := "      reliability:\n        " + block + "\n"
 		topology := compileYAML(t, fmt.Sprintf(bareModelYAML, reliability, "10.0.0.1:8000"))
 		spec := topology.cluster("m")
-		if spec.Policy.Retry != nil || spec.Breakers.MaxRequests != 0 {
-			t.Fatalf("%s: retry %+v, max requests %d; want no retries", block, spec.Policy.Retry, spec.Breakers.MaxRequests)
+		if !reflect.DeepEqual(spec.Policy.Retry, zero) || spec.Breakers.MaxRequests != 0 {
+			t.Fatalf("%s: retry %+v, max requests %d; want %+v and no raised max requests",
+				block, spec.Policy.Retry, spec.Breakers.MaxRequests, zero)
 		}
 	}
 }

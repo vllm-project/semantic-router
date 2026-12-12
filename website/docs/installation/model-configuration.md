@@ -317,7 +317,8 @@ with the provider model's settings the same way in every gateway:
 Behind Envoy, the Router passes the override to Envoy's router as per-request
 headers: `x-envoy-upstream-rq-timeout-ms`,
 `x-envoy-upstream-rq-per-try-timeout-ms`, `x-envoy-max-retries`,
-`x-envoy-retry-on`, and `x-envoy-retriable-status-codes`. Every Envoy
+`x-envoy-retry-on`, `x-envoy-retry-grpc-on` for the gRPC conditions, and
+`x-envoy-retriable-status-codes`. Every Envoy
 configuration the project ships lets the Router set exactly these headers. If
 you run the Router behind your own Envoy, allow them in the ext_proc filter's
 `mutation_rules`:
@@ -325,7 +326,7 @@ you run the Router behind your own Envoy, allow them in the ext_proc filter's
 ```yaml
 mutation_rules:
   allow_expression:
-    regex: "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|max-retries|retry-on|retriable-status-codes)$"
+    regex: "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|max-retries|retry-on|retry-grpc-on|retriable-status-codes)$"
 ```
 
 The reliability block is the only way to set these headers: the Router drops

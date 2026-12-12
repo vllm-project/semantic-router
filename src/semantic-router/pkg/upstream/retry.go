@@ -73,6 +73,11 @@ type RetryPolicy struct {
 	// RetryAfterMax makes a retry wait a response's Retry-After seconds up to
 	// this bound; zero ignores the header.
 	RetryAfterMax time.Duration
+	// routeless marks the conditions of a provider model that names them
+	// without retries or a per-try timeout: its Envoy route has no retry
+	// policy, so an override that starts retries without a count starts,
+	// as Envoy does, from one.
+	routeless bool
 }
 
 // RetryBudget caps concurrent retries at a share of the requests in flight
