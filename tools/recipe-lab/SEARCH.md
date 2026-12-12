@@ -136,6 +136,10 @@ is excluded and blocks enrollment. Tree-guided trials use a
 
 The usage manifest has `schema: recipe-lab-search-usage-v1`, `enrollment`, `method` and `calls`. Each call pins a sibling `recipe-lab-proposal-call-v1` receipt containing the enrollment, method, trial study and provider response. The response supplies its ID and prompt, completion and total tokens. A capture with no proposer calls uses an empty list. Completeness of exported calls, runtime timestamps and native grader correctness belong to the adapter.
 
+Before starting the second or a later trial for a method, update
+`search-enrollments/<study>/<method>-usage.json` in the workspace with all
+previous proposer calls. The scheduler reads that file when admitting the trial.
+
 The scheduler checks the chosen configuration and the method's remaining whole-episode budget before dispatch. An invalid attempt consumes a slot in that budget. A task already in progress keeps the agent's normal termination conditions. The proposer or its calling adapter controls token spending while a proposal is generated. Final accounting verifies the exported usage against the enrolled ceiling.
 
 The [CLI regression](tests/test_improver_eval.py) builds the input files, enrolls all three methods, completes their paired schedules, freezes the choices, exports a five-arm synthetic holdout and reads the final result twice. It also covers direct-control verification, prior-task and rendered-prompt overlap, episode reuse, changed grades and per-trial proposer usage. It can be run with `python -m pytest tests/test_improver_eval.py`.
