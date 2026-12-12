@@ -401,6 +401,16 @@ def listed_file(path: str, patch: str | None = None, **fields) -> dict:
     return item
 
 
+def pr_files_at_head(listed: list, changed: int = 1):
+    """fetch_pr_files for HEAD over this file list, with the PR still at HEAD
+    when it is read again."""
+    with (
+        mock.patch.object(stale_base, "gh_pages", return_value=listed),
+        mock.patch.object(stale_base, "gh_json", return_value=PULL_REQUEST),
+    ):
+        return stale_base.fetch_pr_files("o/r", PR, HEAD, changed)
+
+
 def blob(source: str) -> dict:
     """A blob as the API returns it, base64 split over lines."""
     return {
@@ -1139,6 +1149,7 @@ class CollectTests(unittest.TestCase):
         load_graph=None,
         pr_listing=None,
         blobs=None,
+        pushed=None,
     ):
         """Run collect against mocked GitHub reads.
 
@@ -1146,9 +1157,10 @@ class CollectTests(unittest.TestCase):
         pr_listing, when given, is GitHub's raw file list for the PR instead,
         read by the real fetch_pr_files, and blobs maps a blob sha to the
         source of that file at the PR head, or to the error reading it
-        raises. load_graph replaces load_router_graph. By default both a
-        graph load and any blob read fail the test, so every case that passes
-        neither also proves nothing was loaded or read.
+        raises. pushed, when given, is a head commit a push moves the PR to
+        after its first read. load_graph replaces load_router_graph. By
+        default both a graph load and any blob read fail the test, so every
+        case that passes neither also proves nothing was loaded or read.
         """
         if pr_listing is None:
             pull_files = stale_base.PullFiles(list(pr_files[0]), pr_files[1], {})
@@ -1158,6 +1170,7 @@ class CollectTests(unittest.TestCase):
         else:
             pr_read = mock.patch.object(stale_base, "gh_pages", return_value=pr_listing)
         sources = blobs or {}
+        pull_reads = []
 
         def gh_json(endpoint, *args, timeout=stale_base.GH_TIMEOUT_SECONDS):
             if "/git/blobs/" in endpoint:
@@ -1167,7 +1180,12 @@ class CollectTests(unittest.TestCase):
                 if isinstance(sources[sha], BaseException):
                     raise sources[sha]
                 return blob(sources[sha])
-            return PULL_REQUEST if "/pulls/" in endpoint else {"check_runs": checks}
+            if "/pulls/" not in endpoint:
+                return {"check_runs": checks}
+            pull_reads.append(endpoint)
+            if pushed and len(pull_reads) > 1:
+                return {**PULL_REQUEST, "head": {"sha": pushed}}
+            return PULL_REQUEST
 
         read_plan = mock.Mock(return_value=plan)
         compare = mock.Mock(
@@ -1505,6 +1523,29 @@ class CollectTests(unittest.TestCase):
                 (verdict.state, verdict.reason), (PENDING, stale_base.NO_BASE), kwargs
             )
 
+    def test_a_push_after_the_head_was_read_is_pending(self) -> None:
+        # Review on #8422: H1's head and Gate result were read, then a push
+        # moved the PR to H2 before its files were listed. GitHub listed H2's
+        # files, which main did not touch, so H1 was reported FRESH although
+        # main changed a file H1 changes.
+        def collect(pushed):
+            return self.collect(
+                [check()],
+                plan={"base_sha": BASE},
+                listed=[{"sha": "1" * 40}],
+                commit_files=["docs/h1.md"],
+                pr_listing=[listed_file("docs/h2.md")],
+                pushed=pushed,
+            )
+
+        head, verdict, _, _ = collect(pushed="e" * 40)
+        self.assertEqual(head, HEAD)  # the status still goes to H1
+        self.assertEqual(
+            (verdict.state, verdict.reason), (PENDING, stale_base.HEAD_MOVED)
+        )
+        # Without the push the same list is H1's, and nothing overlaps.
+        self.assertEqual(collect(pushed=None)[1].state, FRESH)
+
     def test_a_newer_failed_run_does_not_change_the_base(self) -> None:
         checks = [
             check(run=41, completed="2026-12-03T20:15:37Z"),
@@ -1664,8 +1705,38 @@ class FetchTests(unittest.TestCase):
             self.assertTrue(stale_base.fetch_commit("o/r", item).truncated)
 
     def fetch_pr(self, listed: list, changed: int):
-        with mock.patch.object(stale_base, "gh_pages", return_value=listed):
-            return stale_base.fetch_pr_files("o/r", PR, changed)
+        return pr_files_at_head(listed, changed)
+
+    def test_a_push_while_the_files_are_listed_drops_the_list(self) -> None:
+        pull = dict(PULL_REQUEST)
+
+        def list_files(endpoint):
+            pull["head"] = {"sha": "e" * 40}  # a push lands while pages are read
+            return [{"filename": "a.md"}]
+
+        with (
+            mock.patch.object(stale_base, "gh_pages", side_effect=list_files),
+            mock.patch.object(stale_base, "gh_json", side_effect=lambda _: pull),
+        ):
+            self.assertIsNone(stale_base.fetch_pr_files("o/r", PR, HEAD, 1))
+
+    def test_the_head_is_read_again_after_the_last_page(self) -> None:
+        # Read before the list, the head would not show a push during it.
+        reads = mock.Mock()
+        reads.gh_pages.return_value = [{"filename": "a.md"}]
+        reads.gh_json.return_value = PULL_REQUEST
+        with (
+            mock.patch.object(stale_base, "gh_pages", reads.gh_pages),
+            mock.patch.object(stale_base, "gh_json", reads.gh_json),
+        ):
+            stale_base.fetch_pr_files("o/r", PR, HEAD, 1)
+        self.assertEqual(
+            reads.mock_calls,
+            [
+                mock.call.gh_pages(f"repos/o/r/pulls/{PR}/files?per_page=100"),
+                mock.call.gh_json(f"repos/o/r/pulls/{PR}"),
+            ],
+        )
 
     def test_a_rename_counts_the_path_it_left(self) -> None:
         listed = [
@@ -1821,8 +1892,7 @@ class HeadFileTests(unittest.TestCase):
                 deletions=0,
             ),
         ]
-        with mock.patch.object(stale_base, "gh_pages", return_value=listed):
-            pull_files = stale_base.fetch_pr_files("o/r", PR, 1)
+        pull_files = pr_files_at_head(listed)
         self.assertEqual(pull_files.go_files, {router("pkg/api/moved.go"): BLOB})
         # pkg/extproc imports pkg/config on main, and the file came from there.
         verdict = stale_base.evaluate(
@@ -1911,9 +1981,15 @@ class ReportTests(unittest.TestCase):
         self.assertIn(
             "Update the branch", stale_base.pending_step(stale_base.NO_HEAD_TIME)
         )
+        # The new head needs its own passing Gate before a rerun can pass.
+        self.assertIn("new head", stale_base.pending_step(stale_base.HEAD_MOVED))
 
-    def test_a_pending_head_read_names_its_reason_within_the_limit(self) -> None:
-        for reason in (stale_base.NO_HEAD_READ, stale_base.NO_HEAD_TIME):
+    def test_a_pending_head_reason_is_named_within_the_limit(self) -> None:
+        for reason in (
+            stale_base.NO_HEAD_READ,
+            stale_base.NO_HEAD_TIME,
+            stale_base.HEAD_MOVED,
+        ):
             with self.subTest(reason=reason):
                 verdict = stale_base.Verdict(PENDING, base_sha=BASE, reason=reason)
                 text = stale_base.summary_markdown(PR, "f" * 40, verdict)

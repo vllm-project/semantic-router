@@ -10,7 +10,9 @@ request built on current main; a manual merge does not.
 The base comes from the passing Gate itself. A newer run that is queued, failed,
 skipped, or re-run for another event says nothing about what the passing Gate
 tested. When the passing Gate or its base cannot be found, the result is
-PENDING rather than a guess.
+PENDING rather than a guess. So it is when a push moves the PR's head while
+its files are listed: GitHub lists the files of the PR's current head, which
+would then be another commit than the one checked.
 
 A Go file overlaps by package (its directory); any other file overlaps by path.
 A main commit also overlaps when it changes a Router package that the PR's
@@ -68,10 +70,14 @@ NO_BASE = "the Gate's base is not an ancestor of the target branch"
 NO_GRAPH = "the Go package graph could not be loaded"
 NO_HEAD_READ = "a changed Router Go file could not be read at the PR head"
 NO_HEAD_TIME = "the changed Router Go files at the PR head were not all read in time"
+HEAD_MOVED = "a push moved the PR head while its files were listed"
 RETRY_AFTER_GATE = (
     "Run Stale Base again once a passing PR Gate exists for the head commit."
 )
 PENDING_STEPS = {
+    HEAD_MOVED: (
+        "Run Stale Base again once a passing PR Gate exists for the new head commit."
+    ),
     NO_GRAPH: (
         "Run Stale Base again; if it stays PENDING, its run log names the error "
         "from loading the Go package graph."
@@ -755,13 +761,22 @@ def router_go_files(listed: list[dict]) -> dict[str, str]:
     }
 
 
-def fetch_pr_files(repo: str, pr_number: int, changed: int) -> PullFiles:
-    """Return the PR's files, whether the list is incomplete, and its Go files.
+def fetch_pr_files(
+    repo: str, pr_number: int, head: str, changed: int
+) -> PullFiles | None:
+    """Return the PR's files at head, whether the list is incomplete, and its
+    Go files, or None when a push moved the PR off head.
 
-    changed is the file count the pull request itself reports; fewer listed
-    files than that, or a list at the API cap, means some files are missing.
+    GitHub lists the files of the commit the PR points at when each page is
+    read, not of a given commit, so after a push it lists the new head's.
+    The list is kept only if the PR still points at head once the last page
+    is read. changed is the file count the pull request reported with head;
+    fewer listed files than that, or a list at the API cap, means some files
+    are missing.
     """
     listed = gh_pages(f"repos/{repo}/pulls/{pr_number}/files?per_page=100")
+    if gh_json(f"repos/{repo}/pulls/{pr_number}")["head"]["sha"] != head:
+        return None
     return PullFiles(
         paths_of(listed),
         len(listed) < changed or len(listed) >= API_FILE_CAP,
@@ -910,7 +925,9 @@ def collect(repo: str, pr_number: int) -> tuple[str, Verdict]:
         listed = None
     if listed is None:
         return head, Verdict(PENDING, reason=NO_BASE)
-    pull_files = fetch_pr_files(repo, pr_number, pull["changed_files"])
+    pull_files = fetch_pr_files(repo, pr_number, head, pull["changed_files"])
+    if pull_files is None:
+        return head, Verdict(PENDING, reason=HEAD_MOVED)
     pr_files, pr_truncated = pull_files.paths, pull_files.truncated
     commits = [fetch_commit(repo, item) for item in listed]
     graph, pending_reason, pr_imports = None, "", None

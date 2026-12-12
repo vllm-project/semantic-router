@@ -189,6 +189,7 @@ class CommentTests(unittest.TestCase):
             stale_base.NO_GRAPH,
             stale_base.NO_HEAD_READ,
             stale_base.NO_HEAD_TIME,
+            stale_base.HEAD_MOVED,
         ):
             with self.subTest(reason=reason):
                 verdict = stale_base.Verdict(stale_base.PENDING, reason=reason)
