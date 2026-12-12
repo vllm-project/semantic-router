@@ -6,7 +6,8 @@ each (first use eager, second captured, third replayed). Each adapter replays gr
 which read the gated rows from a buffer, so one shape and adapter with other rows replays the same
 graph. A span window on the noncausal base is a forward of its own layout, so it replays the graphs
 of its adapter and window shape. vela3-turbo's base branches with every adapter off, so its branched
-forwards replay the graphs of the plain base.
+forwards replay the graphs of the plain base; its replay rows and span windows, noncausal forwards
+with an adapter on, replay graphs of their own under the noncausal masks.
 """
 
 from __future__ import annotations
@@ -153,3 +154,28 @@ def test_gated_branches_replay_the_base_graphs(tmp_path):
             assert torch.equal(graphed.branch(batch), plain.branch(batch))
     stats = graphed.receipt()["branch_graphs"]
     assert stats["replays"] > 0 and stats["failed"] == 0, stats
+
+
+def test_turbo_noncausal_rows_equal_the_eager_engine(tmp_path):
+    graphed, eager = load(tmp_path, "turbo", ((True, True), (True, False)))
+    assert graphed.noncausal_graphs is not None and eager.noncausal_graphs is None
+    generator = torch.Generator().manual_seed(11)
+    # replay rows, then span windows (one unpadded row each)
+    batches = [
+        replace(rows(lengths, generator, AdapterGate(name)), noncausal=True)
+        for lengths, name in (
+            (ROWS[0], "decision"),
+            (ROWS[1], "decision_df"),
+            ([WINDOWS[0]], "span"),
+            ([WINDOWS[0]], "ner"),
+        )
+    ]
+    for _ in range(3):
+        for batch in batches:
+            got, want = graphed.forward(batch), eager.forward(batch)
+            assert torch.equal(got.gathered, want.gathered), batch.adapter
+            assert torch.equal(got.query, want.query), batch.adapter
+    stats = graphed.receipt()["noncausal_graphs"]
+    # one graph per shape and adapter
+    assert stats["captures"] == len(batches) and stats["failed"] == 0, stats
+    assert stats["replays"] > 0, stats
