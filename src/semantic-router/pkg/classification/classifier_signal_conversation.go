@@ -45,6 +45,7 @@ type ConversationFacts struct {
 	// JSON object at all. The client resends the history every turn, so the
 	// count needs no session state and reads the same on every replica.
 	InvalidToolCalls int
+	TurnOutcome
 }
 
 // toolFailureRecoveryRun is how many consecutive successful tool results
@@ -263,6 +264,12 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return facts.FailedToolResults
 	case "invalid_tool_call":
 		return facts.InvalidToolCalls
+	case "failed_test_result":
+		return facts.FailedTestRuns
+	case "interrupted_turn":
+		return conversationBoolCount(facts.InterruptedTurn)
+	case "repeated_instruction":
+		return conversationBoolCount(facts.RepeatedInstruction)
 	default:
 		return 0
 	}

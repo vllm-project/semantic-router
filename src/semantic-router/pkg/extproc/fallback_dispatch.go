@@ -180,6 +180,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
 	noteEscalationFailure(ctx, &primaryOutcome, body, bodyRead)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
+	r.noteFailedVendor(ctx, ctx.FallbackRecord)
 	if !evalResult.CanFallback {
 		logging.ComponentDebugEvent("extproc", "fallback_not_allowed", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -218,10 +219,10 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	})
 
 	for {
-		candIdx, err := orch.SelectNextCandidateIndex(
+		candIdx, err := r.nextFallbackCandidate(
+			orch,
+			ctx,
 			ctx.FallbackRecord,
-			len(ctx.VSREligibleModelRefs),
-			func(i int) string { return candidateModelIdentity(ctx.VSREligibleModelRefs[i]) },
 			func(model string) (string, error) {
 				useReasoning := r.candidateReasoningChoice(ctx, model)
 				dispatch, err := r.resolveProviderDispatch(model, ctx.VSRSelectedDecisionName, useReasoning)
@@ -251,6 +252,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 		if attemptErr == nil && resp != nil {
 			return resp
 		}
+		r.noteFailedVendor(ctx, ctx.FallbackRecord)
 
 		if !candidateEval.CanFallback {
 			if ctx.FallbackRecord.FinalStatus == "" {

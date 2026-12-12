@@ -1,0 +1,222 @@
+package config
+
+import (
+	"strings"
+	"time"
+)
+
+// SessionPolicyConfig is protection's session policy. In observe mode it keeps
+// a routing memory of each agent session, under the session's protection key,
+// and gives the decision model its summary through input.session_memory; it
+// changes no routing. The memory holds labels, counts and hashes, never what a
+// user wrote.
+type SessionPolicyConfig struct {
+	Enabled *bool  `yaml:"enabled,omitempty"`
+	Mode    string `yaml:"mode,omitempty" jsonschema:"enum=observe"`
+	// Memory bounds what the Router keeps of each session.
+	Memory SessionMemoryConfig `yaml:"memory,omitempty"`
+	// Questions names the systemone rules whose answers the memory records.
+	Questions SessionPolicyQuestions `yaml:"questions,omitempty"`
+	// Cues names the keyword rules the policy reads.
+	Cues SessionPolicyCues `yaml:"cues,omitempty"`
+	// CalibrationID names the base success rates the policy scores each
+	// step with, and PriorsFile is their file; without a file the policy
+	// reads placeholder rates.
+	CalibrationID string `yaml:"calibration_id,omitempty"`
+	PriorsFile    string `yaml:"priors_file,omitempty"`
+	// Priors are the rates inline instead of a file, for a deployment that
+	// renders its config and mounts no other file.
+	Priors *SessionPriorsConfig `yaml:"priors,omitempty"`
+	// ValueUSD is what an instruction solved first time is worth, the
+	// weight that trades quality against spend (default 1), and MarginUSD
+	// how much better than keep another step must be (default 0.02).
+	ValueUSD  *float64 `yaml:"value_usd,omitempty" jsonschema:"minimum=0"`
+	MarginUSD *float64 `yaml:"margin_usd,omitempty" jsonschema:"minimum=0"`
+	// Failover moves a session off a vendor whose upstream answered one of
+	// its requests with a server error.
+	Failover SessionFailoverConfig `yaml:"failover,omitempty"`
+}
+
+// SessionFailoverConfig is a session's failover after a vendor's server
+// error: the request's fallback tries the candidates on other vendors first,
+// nearest in rung to the step that failed, and the session keeps off the
+// vendor for a cool-down. A model's vendor is its primary backend. Unlike
+// the policy's observe mode, it routes.
+type SessionFailoverConfig struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// CooldownSeconds is how long the session keeps off the vendor (default
+	// 600); 0 orders the request's fallback and keeps the session on.
+	CooldownSeconds *int `yaml:"cooldown_seconds,omitempty" jsonschema:"minimum=0,maximum=86400"`
+}
+
+// SessionPriorsConfig are the chances an instruction succeeds first time at a
+// step, by the step's place on its ladder and the instruction's complexity.
+type SessionPriorsConfig struct {
+	Bottom SessionPriorRates `yaml:"bottom"`
+	Middle SessionPriorRates `yaml:"middle"`
+	Top    SessionPriorRates `yaml:"top"`
+}
+
+// SessionPriorRates are one place's rates by complexity.
+type SessionPriorRates struct {
+	Easy   float64 `yaml:"easy" jsonschema:"required,exclusiveMinimum=0,exclusiveMaximum=1"`
+	Medium float64 `yaml:"medium" jsonschema:"required,exclusiveMinimum=0,exclusiveMaximum=1"`
+	Hard   float64 `yaml:"hard" jsonschema:"required,exclusiveMinimum=0,exclusiveMaximum=1"`
+}
+
+// Rates are the priors by place and complexity.
+func (p SessionPriorsConfig) Rates() map[string]map[string]float64 {
+	rates := map[string]map[string]float64{}
+	for place, r := range map[string]SessionPriorRates{"bottom": p.Bottom, "middle": p.Middle, "top": p.Top} {
+		rates[place] = map[string]float64{"easy": r.Easy, "medium": r.Medium, "hard": r.Hard}
+	}
+	return rates
+}
+
+// SessionMemoryConfig bounds a session's routing memory.
+type SessionMemoryConfig struct {
+	// TTLSeconds is how long an idle session's memory lives (default 7200).
+	TTLSeconds *int `yaml:"ttl_seconds,omitempty" jsonschema:"minimum=60,maximum=86400"`
+	// MaxBytes caps the encoded memory; the oldest records go first
+	// (default 4096).
+	MaxBytes *int `yaml:"max_bytes,omitempty" jsonschema:"minimum=1024,maximum=16384"`
+	// OpenerExcerptBytes caps the part of a task's opening instruction a
+	// summary quotes for one call (default 120).
+	OpenerExcerptBytes *int `yaml:"opener_excerpt_bytes,omitempty" jsonschema:"minimum=16,maximum=400"`
+}
+
+// SessionPolicyQuestions names the systemone rules the memory reads, by name.
+// Unset, continuity, feedback and pace read the rules of those names, the
+// questions config/fragments/signal/systemone declares, and role reads none.
+type SessionPolicyQuestions struct {
+	Continuity *string `yaml:"continuity,omitempty"`
+	Feedback   *string `yaml:"feedback,omitempty"`
+	Role       *string `yaml:"role,omitempty"`
+	Pace       *string `yaml:"pace,omitempty"`
+	// Complexity names a systemone rule whose choice is easy, medium or
+	// hard; unset, the policy scores every instruction as medium.
+	Complexity *string `yaml:"complexity,omitempty"`
+}
+
+// SessionPolicyCues names the keyword rules the session policy reads. Unset,
+// each reads the rule of config/fragments/signal/keyword/session-cues.yaml.
+type SessionPolicyCues struct {
+	// AnotherApproach is an explicit ask for another approach, read on every
+	// instruction (default approach_cue).
+	AnotherApproach *string `yaml:"another_approach,omitempty"`
+	// Satisfied, Side and Back stand in for a continuity answer the decision
+	// model did not give: the instruction continues the task, asks a side
+	// question, or goes back to an earlier task (defaults satisfied_cue,
+	// side_cue and back_cue). For a missing feedback answer, Satisfied stands
+	// in for an approval and Wrong for a complaint about the last answer
+	// (default wrong_cue).
+	Satisfied *string `yaml:"satisfied,omitempty"`
+	Side      *string `yaml:"side,omitempty"`
+	Back      *string `yaml:"back,omitempty"`
+	Wrong     *string `yaml:"wrong,omitempty"`
+	// Faster and Deeper stand in for a pace answer the decision model did
+	// not give: an ask for speed or for more careful reasoning (defaults
+	// faster_cue and deeper_cue).
+	Faster *string `yaml:"faster,omitempty"`
+	Deeper *string `yaml:"deeper,omitempty"`
+}
+
+// The session policy's modes.
+const SessionPolicyModeObserve = "observe"
+
+// SessionPolicy is the resolved session policy.
+type SessionPolicy struct {
+	Enabled         bool
+	Mode            string
+	TTL             time.Duration
+	MaxBytes        int
+	ExcerptBytes    int
+	Continuity      string
+	Feedback        string
+	Role            string
+	Pace            string
+	Complexity      string
+	AnotherApproach string
+	SatisfiedCue    string
+	SideCue         string
+	BackCue         string
+	WrongCue        string
+	FasterCue       string
+	DeeperCue       string
+	CalibrationID   string
+	PriorsFile      string
+	// Priors are the inline rates by place and complexity, nil without them.
+	Priors    map[string]map[string]float64
+	ValueUSD  float64
+	MarginUSD float64
+	// Failover is whether the session fails over to other vendors after a
+	// server error, and FailoverCooldown how long it keeps off the vendor.
+	Failover         bool
+	FailoverCooldown time.Duration
+}
+
+// EffectiveSessionPolicy resolves the session policy's defaults. A policy that
+// is not enabled keeps no memory.
+func (c RouterLearningProtectionConfig) EffectiveSessionPolicy() SessionPolicy {
+	policy := SessionPolicy{
+		Mode: SessionPolicyModeObserve, TTL: 2 * time.Hour, MaxBytes: 4096, ExcerptBytes: 120,
+		Continuity: "continuity", Feedback: "feedback", Pace: "pace",
+		AnotherApproach: "approach_cue", SatisfiedCue: "satisfied_cue", SideCue: "side_cue", BackCue: "back_cue", WrongCue: "wrong_cue",
+		FasterCue: "faster_cue", DeeperCue: "deeper_cue",
+		ValueUSD: 1, MarginUSD: 0.02,
+	}
+	cfg := c.SessionPolicy
+	if cfg == nil {
+		return policy
+	}
+	policy.Enabled = cfg.Enabled != nil && *cfg.Enabled
+	if mode := strings.TrimSpace(cfg.Mode); mode != "" {
+		policy.Mode = mode
+	}
+	if cfg.Memory.TTLSeconds != nil {
+		policy.TTL = time.Duration(*cfg.Memory.TTLSeconds) * time.Second
+	}
+	if cfg.Memory.MaxBytes != nil {
+		policy.MaxBytes = *cfg.Memory.MaxBytes
+	}
+	if cfg.Memory.OpenerExcerptBytes != nil {
+		policy.ExcerptBytes = *cfg.Memory.OpenerExcerptBytes
+	}
+	policy.CalibrationID, policy.PriorsFile = strings.TrimSpace(cfg.CalibrationID), strings.TrimSpace(cfg.PriorsFile)
+	if cfg.Priors != nil {
+		policy.Priors = cfg.Priors.Rates()
+	}
+	if cfg.ValueUSD != nil {
+		policy.ValueUSD = *cfg.ValueUSD
+	}
+	if cfg.MarginUSD != nil {
+		policy.MarginUSD = *cfg.MarginUSD
+	}
+	policy.Failover = cfg.Failover.Enabled != nil && *cfg.Failover.Enabled
+	policy.FailoverCooldown = 10 * time.Minute
+	if cfg.Failover.CooldownSeconds != nil {
+		policy.FailoverCooldown = time.Duration(*cfg.Failover.CooldownSeconds) * time.Second
+	}
+	for _, question := range []struct {
+		name  *string
+		field *string
+	}{
+		{cfg.Questions.Continuity, &policy.Continuity},
+		{cfg.Questions.Feedback, &policy.Feedback},
+		{cfg.Questions.Role, &policy.Role},
+		{cfg.Questions.Pace, &policy.Pace},
+		{cfg.Questions.Complexity, &policy.Complexity},
+		{cfg.Cues.AnotherApproach, &policy.AnotherApproach},
+		{cfg.Cues.Satisfied, &policy.SatisfiedCue},
+		{cfg.Cues.Side, &policy.SideCue},
+		{cfg.Cues.Back, &policy.BackCue},
+		{cfg.Cues.Wrong, &policy.WrongCue},
+		{cfg.Cues.Faster, &policy.FasterCue},
+		{cfg.Cues.Deeper, &policy.DeeperCue},
+	} {
+		if question.name != nil {
+			*question.field = strings.TrimSpace(*question.name)
+		}
+	}
+	return policy
+}

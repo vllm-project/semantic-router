@@ -22,15 +22,20 @@ func validateGlobalRouterLearningConfig(cfg *RouterConfig) error {
 	); err != nil {
 		return err
 	}
-	return validateRouterLearningStateStoreConfig(cfg.RouterLearning.StateStore)
+	if err := validateSessionPolicyConfig(cfg); err != nil {
+		return err
+	}
+	return validateRouterLearningStateStoreConfig(cfg.RouterLearning.StateStore, cfg.SharedRedis.Configured())
 }
 
-func validateRouterLearningStateStoreConfig(cfg RouterLearningStateStoreConfig) error {
+// validateRouterLearningStateStoreConfig checks the state store; with shared,
+// a redis store without an address uses global.stores.redis.
+func validateRouterLearningStateStoreConfig(cfg RouterLearningStateStoreConfig, shared bool) error {
 	switch strings.TrimSpace(cfg.Backend) {
 	case "", "local":
 	case "redis":
-		if strings.TrimSpace(cfg.Redis.Address) == "" {
-			return fmt.Errorf("global.router.learning.state_store.redis.address is required for redis backend")
+		if strings.TrimSpace(cfg.Redis.Address) == "" && !shared {
+			return fmt.Errorf("global.router.learning.state_store.redis.address, or global.stores.redis, is required for redis backend")
 		}
 	default:
 		return fmt.Errorf(
@@ -114,6 +119,12 @@ func validateRouterLearningProtectionConfig(cfg RouterLearningProtectionConfig, 
 	default:
 		return fmt.Errorf("global.router.learning.protection.identity.body must be %q or %q, got %q",
 			RouterLearningIdentityBodyTrust, RouterLearningIdentityBodyIgnore, cfg.Identity.Body)
+	}
+	switch cfg.Identity.Synthesize {
+	case "", RouterLearningIdentitySynthesizeNone, RouterLearningIdentitySynthesizeConversationStart:
+	default:
+		return fmt.Errorf("global.router.learning.protection.identity.synthesize must be %q or %q, got %q",
+			RouterLearningIdentitySynthesizeNone, RouterLearningIdentitySynthesizeConversationStart, cfg.Identity.Synthesize)
 	}
 	if err := validateProtectionRelease(cfg, sessionHeaders, authzIdentityHeaders); err != nil {
 		return err

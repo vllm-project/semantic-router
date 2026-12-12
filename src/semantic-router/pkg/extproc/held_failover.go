@@ -17,7 +17,7 @@ import (
 
 // routerHeldFailovers keeps, per protection owner, the model an instruction
 // was held on before a fallback answered one of its requests.
-var routerHeldFailovers = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+var routerHeldFailovers = newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
 
 const heldFailoverID = "held_failover"
 
@@ -32,7 +32,7 @@ type heldFailover struct {
 }
 
 func resetHeldFailoversForTesting() {
-	routerHeldFailovers = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+	routerHeldFailovers = newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
 }
 
 // heldFailoverKey is the note's key: the namespaced protection key that owns
@@ -92,6 +92,11 @@ func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classificatio
 	key := heldFailoverKey(owner)
 	noted, ok := readHeldFailover(key, r.sessionMemoTTL(), time.Now())
 	if !ok || noted.User != extractUserID(ctx) || noted.DecisionTurn == facts.TurnIndex+1 {
+		return
+	}
+	// While the held model's vendor cools down after its server error, the
+	// session stays with the model that answered in its place.
+	if r.heldModelCoolsDown(ctx, noted.Held.Model) {
 		return
 	}
 	routerHeldFailovers.drop(key)

@@ -306,7 +306,7 @@ export default function ConfigPageRouterConfigSection({
   const navigate = useNavigate()
   const { hash } = useLocation()
   const [params, setParams] = useSearchParams()
-  const { isReadonly: dashboardReadonly } = useReadonly()
+  const { isReadonly: dashboardReadonly, gateway } = useReadonly()
   const { user } = useAuth()
   const view = params.get('view') === 'yaml' ? 'yaml' : 'form'
   const sections = React.useMemo(() => routerSettingsSections(), [])
@@ -414,11 +414,11 @@ export default function ConfigPageRouterConfigSection({
   const restartNotices = React.useMemo<RestartNotice[]>(() => {
     const notices = new Map<string, RestartNotice>()
     for (const path of changes) {
-      const reason = restartReason(path)
+      const reason = restartReason(path, gateway)
       if (reason) notices.set(path.join('.'), { path: `global.${path.join('.')}`, reason })
     }
     return [...notices.values()]
-  }, [changes])
+  }, [changes, gateway])
 
   const editor = React.useMemo<RouterSettingsEditor>(
     () => ({
@@ -582,7 +582,11 @@ export default function ConfigPageRouterConfigSection({
       })
     } else if (status === 'persisted') {
       toast('Saved to the ConfigMap', {
-        description: message ?? 'Roll out the Router and Envoy deployments to apply it.',
+        description:
+          message ??
+          (gateway === 'standalone'
+            ? 'Roll out the Router deployment to apply it.'
+            : 'Roll out the Router and Envoy deployments to apply it.'),
       })
     } else if (status === 'unconfirmed') {
       toast.warning('Saved, but the Router has not confirmed it', { description: message })

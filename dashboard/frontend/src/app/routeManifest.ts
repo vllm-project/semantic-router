@@ -14,6 +14,7 @@ export type ShellRoutePage =
   | 'requests'
   | 'request-record'
   | 'agent-run'
+  | 'routing-memory'
   | 'evaluations'
   | 'status'
   | 'logs'
@@ -45,6 +46,7 @@ export const shellRouteDefinitions: readonly ShellRouteDefinition[] = [
   { path: '/observe/requests', page: 'requests' },
   { path: '/observe/requests/:recordId', page: 'request-record' },
   { path: '/observe/runs', page: 'agent-run' },
+  { path: '/observe/routing-memory', page: 'routing-memory' },
   { path: '/observe/evaluations', page: 'evaluations' },
   { path: '/observe/status', page: 'status' },
   { path: '/observe/logs', page: 'logs' },
