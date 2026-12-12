@@ -569,7 +569,10 @@ layer first:
   of the answer, such as a streamed tool call, has reached the client.
 - **Records.** When a candidate answers, Router Replay's record names it in
   `selected_model`, with the reasoning it was sent with, and its `fallback`
-  outcome keeps every attempt, the first model's included. Protection then
+  outcome keeps every attempt, the first model's included, and in `skipped`
+  each candidate passed over before its call, with its `reason`: the
+  protocol error's code when the request couldn't be prepared for that
+  candidate, else the class of the failure. Protection then
   holds the session on the candidate. Replay omits the `fallback` outcome
   when the first model serves the request or returns a non-retryable HTTP
   status before any candidate is tried.

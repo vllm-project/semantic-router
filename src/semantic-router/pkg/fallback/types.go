@@ -458,6 +458,18 @@ type ExecutionRecord struct {
 	FinalStatus    string            `json:"final_status"`
 	UsageSummary   TokenUsageSummary `json:"usage_summary"`
 	VisitedModels  []string          `json:"visited_models"`
+	// Skipped lists the visited candidates dropped before their call, each
+	// with why it could not be prepared.
+	Skipped []SkippedCandidate `json:"skipped,omitempty"`
+}
+
+// SkippedCandidate is a fallback candidate the Router dropped before calling
+// it. Reason is a stable code: the protocol error's code when preparation
+// failed on the request, else the class of the failure.
+type SkippedCandidate struct {
+	Model        string `json:"model"`
+	Reason       string `json:"reason"`
+	ErrorMessage string `json:"error,omitempty"`
 }
 
 // ForPerUserCredentials returns the policy for backends that each request

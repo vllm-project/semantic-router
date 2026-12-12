@@ -660,16 +660,36 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 }
 
 // logSkippedFallbackCandidate says why a candidate was dropped before its
-// call. The chain's record lists such a candidate as visited, with no attempt.
+// call. The chain's record lists such a candidate as visited, with no attempt,
+// and keeps the reason in Skipped, so Replay has it after the log rotates.
 func logSkippedFallbackCandidate(
 	ctx *RequestContext, candidateRef *config.ModelRef, prepared fallback.EvaluationResult, err error,
 ) {
+	model := candidateModelIdentity(*candidateRef)
+	reason := fallbackSkipReason(err)
 	logging.ComponentWarnEvent("extproc", "fallback_candidate_skipped", map[string]interface{}{
 		"request_id":      ctx.RequestID,
-		"candidate_model": candidateModelIdentity(*candidateRef),
+		"candidate_model": model,
+		"reason":          reason,
 		"error":           err.Error(),
 		"can_fallback":    prepared.CanFallback,
 	})
+	if ctx.FallbackRecord != nil {
+		ctx.FallbackRecord.Skipped = append(ctx.FallbackRecord.Skipped, fallback.SkippedCandidate{
+			Model: model, Reason: reason, ErrorMessage: err.Error(),
+		})
+	}
+}
+
+func fallbackSkipReason(err error) string {
+	var protocolErr *llmprotocol.ProtocolError
+	if errors.As(err, &protocolErr) && protocolErr.Code != "" {
+		return protocolErr.Code
+	}
+	if status := fallbackHaltStatus(err); status != "fallback_halted" {
+		return status
+	}
+	return "preparation_failed"
 }
 
 // fallbackCandidate is a fallback candidate's request, prepared the way the
