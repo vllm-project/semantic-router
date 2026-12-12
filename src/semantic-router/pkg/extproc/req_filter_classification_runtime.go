@@ -438,6 +438,7 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	eligibleForFailover := eligibleModelRefs
 	move, moving := ctx.retentionMoves[decisionName]
 	if hold := ctx.toolTurnHold; hold != nil && !moving {
 		move, moving = hold.rung, true
@@ -491,6 +492,7 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	if err != nil {
 		return "", entropy.ReasoningDecision{}, err
 	}
+	selectedModelRef = r.moveOffFailedVendor(ctx, selectedModelRef, eligibleForFailover)
 	if selectedModelRef == nil {
 		if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {
 			return "", entropy.ReasoningDecision{}, selection.ErrNoEligibleCandidates

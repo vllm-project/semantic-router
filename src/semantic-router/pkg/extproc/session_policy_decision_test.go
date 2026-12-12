@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -193,4 +194,106 @@ func TestInlinePriorsAreThePolicysRates(t *testing.T) {
 	require.Equal(t, "bench@1", priors.CalibrationID)
 	require.Equal(t, 0.915, priors.Success[sessionpolicy.PlaceBottom]["hard"])
 	require.Equal(t, 0.984, priors.Success[sessionpolicy.PlaceTop]["hard"])
+}
+
+// With no answer from the decision model, "Think harder" is an ask for more
+// careful reasoning: the deeper cue stands in for the pace answer, the policy
+// keeps to the moves up the ladder, and the record says it fell back.
+func TestAPaceCueStandsInForAMissingPace(t *testing.T) {
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	withPace := strings.Replace(observedPolicyConfig(t), "      systemone:\n", "      systemone:\n"+sessionQuestion(t, "pace.yaml", "pace"), 1)
+	cfg, err := config.ParseYAMLBytes([]byte(strings.Replace(withPace, "    decisions:\n", sessionCues(t)+"    decisions:\n", 1)))
+	require.NoError(t, err)
+	classifier, err := classification.NewClassifier(cfg)
+	require.NoError(t, err)
+	classifier.SetDecisionDecider(silentDecisionModel{})
+	router := &OpenAIRouter{Config: cfg, Classifier: classifier}
+
+	session := t.Name()
+	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+	answered(t, router, session, messages, 30000, 0)
+	messages = append(messages, agentAssistantText("Here is the module."), agentUserText("Think harder about the empty list case."))
+	second := answered(t, router, session, messages, 32000, 29000)
+
+	trace := second.ctx.routingMemory.trace
+	require.NotNil(t, trace)
+	require.True(t, trace.Fallback)
+	require.Equal(t, sessionpolicy.PaceDeeper, trace.Pace)
+	require.Equal(t, "explicit_deeper", trace.Rule)
+	require.Equal(t, sessionpolicy.ActionModelUp, trace.Chosen, "actions %+v", trace.Actions)
+	memory := storedRoutingMemory(t, second)
+	require.Equal(t, sessionpolicy.PaceDeeper, memory.Records[1].Pace)
+	require.Equal(t, sessionpolicy.SourceFallback, memory.Records[1].Source)
+}
+
+// failingDecisionModel is a decision model whose every call fails, as one a
+// gateway reaches while it is down.
+type failingDecisionModel struct{}
+
+func (failingDecisionModel) Decide(context.Context, string, modelservice.Request) (modelservice.Response, error) {
+	return modelservice.Response{}, errors.New("decision deployment unavailable")
+}
+
+// cueRouter routes observedPolicyConfig with the session cues, and with or
+// without the session's questions, through the given decision model.
+func cueRouter(t *testing.T, questions bool, decider modelservice.Decider) *OpenAIRouter {
+	t.Helper()
+	sessiontelemetry.ResetRouterSessionMemoryForTesting()
+	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+	yaml := observedPolicyConfig(t)
+	if questions {
+		yaml = strings.Replace(yaml, "    decisions:\n", sessionCues(t)+"    decisions:\n", 1)
+	} else {
+		start, end := strings.Index(yaml, "      systemone:\n"), strings.Index(yaml, "    decisions:\n")
+		yaml = yaml[:start] + sessionCues(t) + yaml[end:]
+	}
+	cfg, err := config.ParseYAMLBytes([]byte(yaml))
+	require.NoError(t, err)
+	classifier, err := classification.NewClassifier(cfg)
+	require.NoError(t, err)
+	classifier.SetDecisionDecider(decider)
+	return &OpenAIRouter{Config: cfg, Classifier: classifier}
+}
+
+// When every decision call fails, the memory still reads the session: the
+// tool loop's failed test run closes the first instruction, the wrong cue
+// stands in for the complaint, and the policy scores the next move from both.
+func TestTheMemoryKeepsReadingWhenTheDecisionCallFails(t *testing.T) {
+	router := cueRouter(t, true, failingDecisionModel{})
+	session := t.Name()
+	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+	answered(t, router, session, messages, 30000, 0)
+	messages = append(messages, agentToolCall("t1", "Bash"), agentToolResult("t1", "..F\n1 failed, 2 passed in 0.05s"))
+	answered(t, router, session, messages, 31000, 29000)
+	messages = append(messages, agentAssistantText("Here is the module."), agentUserText("That's wrong: the entry never expires."))
+	second := answered(t, router, session, messages, 32000, 30000)
+
+	memory := storedRoutingMemory(t, second)
+	require.Equal(t, sessionpolicy.TestFail, memory.Records[0].Outcome.Test)
+	require.Equal(t, sessionpolicy.FeedbackNegativeExplicit, memory.Records[0].Outcome.Feedback)
+	require.Equal(t, sessionpolicy.SourceFallback, memory.Records[1].Source)
+	trace := second.ctx.routingMemory.trace
+	require.NotNil(t, trace)
+	require.True(t, trace.Fallback)
+	require.Equal(t, sessionpolicy.TestFail, trace.Evidence.Test)
+	require.Equal(t, sessionpolicy.ActionModelUp, trace.Chosen, "actions %+v", trace.Actions)
+}
+
+// A recipe that asks none of the session's questions, such as one a gateway
+// routes to while the decision model is down, still reads the cues, and a
+// cue that stands in for an answer is a fallback.
+func TestACueWhereNoQuestionIsAskedIsAFallback(t *testing.T) {
+	router := cueRouter(t, false, failingDecisionModel{})
+	session := t.Name()
+	messages := []map[string]any{agentUserText("Plan a TTL cache module.")}
+	answered(t, router, session, messages, 30000, 0)
+	messages = append(messages, agentAssistantText("Here is the module."), agentUserText("That's wrong: the entry never expires."))
+	second := answered(t, router, session, messages, 32000, 29000)
+
+	memory := storedRoutingMemory(t, second)
+	require.Equal(t, sessionpolicy.SourceSystemOne, memory.Records[0].Source, "nothing was asked, and no cue stood in")
+	require.Equal(t, sessionpolicy.SourceFallback, memory.Records[1].Source)
+	require.Equal(t, sessionpolicy.FeedbackNegativeExplicit, memory.Records[1].Feedback)
+	require.True(t, second.ctx.routingMemory.trace.Fallback)
 }

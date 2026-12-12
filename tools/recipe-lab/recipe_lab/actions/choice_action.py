@@ -4,12 +4,22 @@ from recipe_lab.actions.window_action import named, space_mapping
 from recipe_lab.core.loop_evidence import check, require_isolated, sha
 
 
+def _matches(tree, leaf):
+    return (
+        isinstance(tree, dict)
+        and tree.get("type") == leaf["type"]
+        and tree.get("name") == leaf["name"]
+        and tree.get("label") == leaf["label"]
+    )
+
+
 def _count(tree, leaf):
     if isinstance(tree, list):
         return sum(_count(item, leaf) for item in tree)
     if isinstance(tree, dict):
-        own = tree == leaf
-        return int(own) + sum(_count(value, leaf) for value in tree.values())
+        return int(_matches(tree, leaf)) + sum(
+            _count(value, leaf) for value in tree.values()
+        )
     return 0
 
 
@@ -18,8 +28,9 @@ def _replace(tree, before, after):
         return [_replace(item, before, after) for item in tree]
     if not isinstance(tree, dict):
         return tree
-    if tree == before:
-        return after
+    if _matches(tree, before):
+        # Keep condition-level predicates and any other leaf fields.
+        return {**tree, "label": after["label"]}
     return {key: _replace(value, before, after) for key, value in tree.items()}
 
 

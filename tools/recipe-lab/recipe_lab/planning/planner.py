@@ -243,10 +243,16 @@ def reference_candidate(
 
 def inventory_for(doc, source_sha, public, strong, args):
     fast = args.fast
+    rendered = {}
     packet = getattr(args, "signal_evidence", None)
     scores = semantic_space.read_scores(packet) if packet else None
     space = build_space(
-        doc, public_model=public, strong=strong, fast=fast, semantic_scores=scores
+        doc,
+        public_model=public,
+        strong=strong,
+        fast=fast,
+        semantic_scores=scores,
+        rendered=rendered,
     )
     if packet:
         from recipe_lab.search.exposure import annotate  # noqa: PLC0415
@@ -263,7 +269,7 @@ def inventory_for(doc, source_sha, public, strong, args):
     cards = model_cards(doc)
     recipe = require_isolated(doc, public)
     candidates = list(space["candidates"])
-    configs = {}
+    configs = {key: value.encode("utf-8") for key, value in rendered.items()}
     if args.edit_space:
         from recipe_lab.planning.planning_space import native_edits  # noqa: PLC0415
 

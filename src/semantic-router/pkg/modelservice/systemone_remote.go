@@ -455,8 +455,10 @@ func (d *systemOneDeployment) exchange(ctx context.Context, method, path string,
 			cause = urlErr.Err
 		}
 		// A call its caller cancelled did not fail at the deployment; once
-		// reported, it would also hide the deployment's next real failure.
-		if !callerCancelled(ctx, cause) {
+		// reported, it would also hide the deployment's next real failure. A
+		// call the connector refused (in-flight bound, open breaker) never
+		// reached it.
+		if !callerCancelled(ctx, cause) && remote.Kind != connector.KindOverloaded && remote.Kind != connector.KindBreakerOpen {
 			d.reportFailure(remote.StatusCode, "transport", cause)
 		}
 		if remote.Retryable {

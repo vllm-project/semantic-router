@@ -48,7 +48,7 @@ recipes:
           question:
             type: choice
             instructions: How does the current instruction relate to the task the previous instruction asked for?
-            choices: [{key: continues}, {key: related}, {key: returns}, {key: new}]
+            choices: [{key: continues}, {key: related}, {key: "returns:1"}, {key: "returns:2"}, {key: "returns:3"}, {key: new}]
           input: {history_turns: 1, render: text, max_state_bytes: 8000, session_memory: segment}
         - name: feedback
           question:
@@ -91,11 +91,13 @@ and
 | `questions.role` | none | A role question to record as well. |
 | `questions.complexity` | none | A choice of `easy`, `medium` or `hard` the policy scores with; without it every instruction is `medium`. |
 | `cues.another_approach` | `approach_cue` | A keyword rule whose match is an explicit ask for another approach. |
-| `cues.satisfied`, `side`, `back`, `wrong` | `satisfied_cue`, `side_cue`, `back_cue`, `wrong_cue` | Keyword rules that stand in for a continuity or feedback answer the decision model left out; see [When the Decision Model Gives No Answer](#when-the-decision-model-gives-no-answer). |
+| `cues.satisfied`, `side`, `back`, `wrong`, `faster`, `deeper` | `satisfied_cue`, `side_cue`, `back_cue`, `wrong_cue`, `faster_cue`, `deeper_cue` | Keyword rules that stand in for a continuity, feedback or pace answer the decision model left out; see [When the Decision Model Gives No Answer](#when-the-decision-model-gives-no-answer). |
 | `calibration_id`, `priors_file` | placeholder rates | The base success rates the policy scores each step with, and the calibration the file must name. |
 | `priors` | none | The same rates inline instead of a file, named by `calibration_id`. |
 | `value_usd` | `1` | What an instruction solved first time is worth, the weight that trades quality against spend. |
+| `decisions[].session_policy.value_usd` | `value_usd` | The same worth for the instructions one decision matches, such as more for code than for chat. |
 | `margin_usd` | `0.02` | How much better than keep another action must score. |
+| `failover.enabled`, `failover.cooldown_seconds` | `false`, `600` | Fail a session over to other vendors after a server error, and keep it off the vendor this long; see [Failover After a Server Error](#failover-after-a-server-error). |
 
 The policy asks its questions on every instruction the recipe routes, whether
 or not a decision reads them. A question that reads the same input as the
@@ -120,7 +122,7 @@ question, it reads:
 
 ```text
 Session tasks:
-Active task (task 2, 1 instruction): decision=work model=worker
+Active task (1 instruction): decision=work model=worker
   opened with: "Unrelated quick question: what does HTTP 429 mean?"
 Earlier tasks:
   [1] decision=work model=worker; opened with: "Plan a TTL cache module."
@@ -136,7 +138,8 @@ Back to the cache module: add eviction.
 ```
 
 - The open task comes first, then up to three earlier ones, the most recent
-  first. Each line has the decision its first instruction matched, its role
+  first and numbered 1 to 3: a continuity answer names the task it returns to
+  by its number, `returns:1` to `returns:3`. Each line has the decision its first instruction matched, its role
   answer when the policy records one, and the model of its last answer.
 - `last outcome` says how the instruction before the current one went so far:
   its tool results and how many failed, its last test run, whether the user
@@ -171,8 +174,9 @@ harness compacted it, gets a line with its labels only.
 
 | Event | What the memory records |
 | --- | --- |
-| A user instruction, after its decision | The new record: the matched decision and the answers. The previous record is closed with this instruction's feedback answer, an interrupt and a repeat. The instruction goes on a task: `continues` and `related` keep the open task, `returns` reopens the most recent earlier one, `new` opens one, and no answer keeps the open task. |
+| A user instruction, after its decision | The new record: the matched decision and the answers. The previous record is closed with this instruction's feedback answer, an interrupt and a repeat. The instruction goes on a task: `continues` and `related` keep the open task, `returns:1` to `returns:3` reopen the earlier task of that number in the summary's list, a bare `returns` the most recent one, `new` opens one, and no answer keeps the open task. |
 | A turn of its tool loop | The turn's tool results and failures so far, and its last test run (see [Read how the turn is going](../signal/heuristic/conversation#read-how-the-turn-is-going)). It asks nothing. |
+| A server error from a vendor's upstream, with `failover` on | The vendor, kept off until its cool-down ends. |
 | Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share read from cache. |
 
 - **Bounds.** At most 16 records, 8 tasks and 8 warm models. When the encoding
@@ -205,7 +209,8 @@ could do from that step on the matched decision's ladder, a decision whose
 | `return` | The step that last served the task the instruction returns to. |
 
 Each action's utility, in USD, is
-`value_usd · P − tokens − cache − latency − friction − hysteresis`:
+`value_usd · P − tokens − cache − latency − friction − hysteresis`, with the
+matched decision's `session_policy.value_usd` when it sets one:
 
 - `P` is the chance the instruction succeeds first time at the step: the
   priors' rate for the step's place on the ladder (bottom, middle or top) and
@@ -242,23 +247,35 @@ The choice then follows these rules:
 
 The policy reads the session cues of
 [`config/fragments/signal/keyword/session-cues.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/keyword/session-cues.yaml)
-on every instruction. When the decision model leaves out the continuity or
-feedback answer, a matched cue stands in for it at probability 0.8, for the
-policy and the memory alike:
+on every instruction. When the decision model leaves out the continuity,
+feedback or pace answer, a matched cue stands in for it, for the policy and
+the memory alike: at probability 0.8 for continuity and feedback, and as the
+pace itself:
 
-| Cue | Continuity | Feedback |
-| --- | --- | --- |
-| `back` | `returns` | |
-| `side` | `related` | |
-| `satisfied` | `continues` | `positive` |
-| `wrong` | | `negative-explicit` |
+| Cue | Continuity | Feedback | Pace |
+| --- | --- | --- | --- |
+| `back` | `returns` | | |
+| `side` | `related` | | |
+| `satisfied` | `continues` | `positive` | |
+| `wrong` | | `negative-explicit` | |
+| `faster` | | | `faster` |
+| `deeper` | | | `deeper` |
 
 A back or side cue outranks the satisfied cue it often opens with, so "OK,
-back to the cache module" returns. With no cue the answer stays empty: the
+back to the cache module" returns. A pace cue is the user's explicit ask, so
+the choice keeps to the moves that satisfy it; an instruction that matches
+both the faster and the deeper cue asks for neither. With no cue the answer
+stays empty: the
 instruction continues the open task, and only the tool and test results, an
 interrupt and a repeat count as evidence. Either way the memory's record of
 the instruction says `source: fallback` and the trace `fallback: true`. A
 question the policy does not read has no answer to leave out.
+
+The same holds when every decision call fails or times out, and on a recipe
+that asks none of the policy's questions, such as one a gateway routes to
+while its decision model is down: the cues the recipe declares still stand
+in, a cue that does is a fallback, and the tool loop's results and test runs
+still close each instruction and count as evidence.
 
 Replay records the decision under `session_policy.utility`, in labels and
 numbers only. Every instruction of a session with a memory gets one: an
@@ -268,7 +285,7 @@ on its ladder's cheapest step, whose first answer read nothing from cache, it
 records:
 
 ```json
-{"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "instr": 2,
+{"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "value_usd": 1, "instr": 2,
  "held": {"model": "fast", "rung": 0},
  "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200},
  "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.02256, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.417769},
@@ -328,13 +345,45 @@ recorded it, with the `replay.read` permission, labels and numbers only:
   read, so the session's last turn shows none. `always_best` repeats the
   actual cost until a policy acts.
 
+## Failover After a Server Error
+
+An empty 500 from one model behind a gateway route tends to come back from
+that route's other models for the same request. With
+`session_policy.failover.enabled`, the Router acts on it for the sessions it
+remembers:
+
+- **The request's fallback** tries the candidates on another vendor first,
+  nearest in rung to the step that failed, then the rest in the decision's
+  order. A model's vendor is its card's publisher (`providers.models[].publisher`,
+  or its catalog card's), so an error from one vendor leaves the others behind
+  the same gateway route alone. A model whose card names no publisher counts
+  its primary backend, the one its circuit breaker counts.
+- **The session keeps off the vendor** for `cooldown_seconds`: a selection
+  that lands on it moves to the nearest-rung candidate on another vendor of
+  the decision's ladder, and an instruction held on one of its models is not
+  put back on it. A hard-locked selection does not move.
+- The memory's current step says `how: failover` while a fallback's answer
+  holds it.
+- Replay records what the failover did under `session_policy.failover`: the
+  vendors it started keeping off (`avoided`), whether it reordered the chain
+  (`reordered`), and the selection it moved (`moved`, with its `vendor`,
+  `from` and `to`).
+
+Unlike the policy's observe mode, failover routes, so it is off by default.
+Which statuses start a fallback stays with the fallback policy's
+`retryable_status_codes`: failover orders the candidates a fallback tries,
+and only a server error that starts one starts a cool-down. List `500` there
+for an empty 500 to fail over.
+
 ## Limitations
 
 - A Responses chain that sends only `previous_response_id` carries no earlier
   instructions. Its pointers resolve only when the Router expands the history
   from its response store; otherwise its tasks get labels-only lines.
-- `returns` reopens the most recent earlier task; the answer does not say
-  which earlier task it means.
+- A return names its task by its number in the summary's list, which only a
+  question that reads `session_memory` sees. Without the list, a return is
+  `returns:1`, the most recent earlier task, as is the back cue's bare
+  `returns`.
 - Observe mode records; it does not route. The memory's summary changes what
   the rules that read it answer, so give those rules `session_memory` only
   where their answers are meant to see the session's tasks.
