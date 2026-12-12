@@ -1,5 +1,4 @@
 {
-  "status": "ok",
   "body": {
     "container": null,
     "content": [
@@ -37,48 +36,49 @@
   },
   "diagnostics": [
     {
-      "field": "metadata",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "metadata"
     },
     {
-      "field": "moderation",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "moderation"
     },
     {
-      "field": "usage.completion_tokens_details.accepted_prediction_tokens",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "usage.completion_tokens_details.accepted_prediction_tokens"
     },
     {
-      "field": "usage.completion_tokens_details.audio_tokens",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "usage.completion_tokens_details.rejected_prediction_tokens"
     },
     {
-      "field": "usage.completion_tokens_details.rejected_prediction_tokens",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "usage.completion_tokens_details.text_tokens"
     },
     {
-      "field": "usage.completion_tokens_details.text_tokens",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "usage.compute_units"
     },
     {
-      "field": "usage.compute_units",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "usage.prompt_tokens_details.audio_tokens"
     },
     {
-      "field": "usage.prompt_tokens_details.audio_tokens",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "usage.prompt_tokens_details.image_tokens"
     },
     {
-      "field": "usage.prompt_tokens_details.image_tokens",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "usage.prompt_tokens_details.text_tokens"
     },
     {
-      "field": "usage.prompt_tokens_details.text_tokens",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "usage.completion_tokens_details.audio_tokens"
     },
     {
-      "field": "usage.cache_creation",
-      "action": "dropped"
+      "action": "dropped",
+      "field": "usage.cache_creation"
     }
-  ]
+  ],
+  "status": "ok"
 }

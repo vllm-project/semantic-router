@@ -9,7 +9,7 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 	if r == nil || ctx == nil || ctx.SemanticResponse == nil {
 		return invalidResponseTerminalUsage("authoritative_usage_missing")
 	}
-	usage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
+	usage := withAudioArtifact(responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage), ctx.SemanticResponse)
 	if ctx.LooperStreamingActive && !usage.invalid {
 		usage.promptTokens += int(ctx.LooperIntermediateUsage.PromptTokens)
 		usage.completionTokens += int(ctx.LooperIntermediateUsage.CompletionTokens)
@@ -48,7 +48,8 @@ func responseUsageFromSemanticUsage(usage llmprotocol.Usage) responseUsageMetric
 	return normalizeResponseUsage(responseUsageMetrics{
 		promptTokens: input, promptTokensReported: inputReported,
 		completionTokens: output, completionTokensReported: outputReported,
-		totalTokens: total, totalTokensReported: totalReported,
+		completionAudioTokens: outputAudioTokens(usage.OutputAudio),
+		totalTokens:           total, totalTokensReported: totalReported,
 		cachedPromptTokens: cacheRead, cachedPromptTokensReported: cacheReadReported,
 		cacheWriteTokens: cacheWrite, cacheWriteTokensReported: cacheWriteReported,
 		cacheWrite5mTokens: cacheWrite5m, cacheWrite5mTokensReported: cacheWrite5mReported,
@@ -56,6 +57,19 @@ func responseUsageFromSemanticUsage(usage llmprotocol.Usage) responseUsageMetric
 		billedCost:      llmprotocol.ProviderBilledCost(usage.BilledCost),
 		reasoningTokens: reasoning,
 	})
+}
+
+// outputAudioTokens reads how many of the output tokens are audio. The count
+// annotates the output total rather than adding to it, so a malformed one
+// leaves the price inexact at worst, never the total wrong.
+func outputAudioTokens(count llmprotocol.TokenCount) int {
+	if count.Value == nil || *count.Value <= 0 {
+		return 0
+	}
+	if *count.Value > int64(^uint(0)>>1) {
+		return 0
+	}
+	return int(*count.Value)
 }
 
 func authoritativeTerminalTokenCount(count llmprotocol.TokenCount) (int, bool, bool) {

@@ -123,6 +123,17 @@ func appendResponsesCacheCreationOmission(diagnostics *llmprotocol.Diagnostics, 
 	}
 }
 
+// appendAudioOutputOmission names audio output tokens a target format has no
+// bucket for. A Chat client receives them; a Messages or Responses client is
+// told the count is not represented rather than shown an exact total.
+func appendAudioOutputOmission(diagnostics *llmprotocol.Diagnostics, policy llmprotocol.Policy, source llmprotocol.WireFormat, target llmprotocol.WireFormat, usage llmprotocol.Usage) {
+	if usage.OutputAudio.Value == nil || *usage.OutputAudio.Value == 0 {
+		return
+	}
+	appendAccountingOmission(diagnostics, policy, source, target,
+		"usage.completion_tokens_details.audio_tokens", "this format has no audio output token bucket")
+}
+
 func appendAnthropicPartialCacheOmission(diagnostics *llmprotocol.Diagnostics, policy llmprotocol.Policy, source llmprotocol.WireFormat, usage llmprotocol.Usage) {
 	readKnown, writeKnown := usage.InputCacheRead.Value != nil, usage.InputCacheWrite.Value != nil
 	if readKnown != writeKnown {

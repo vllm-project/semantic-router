@@ -298,7 +298,9 @@ func sessionTurnCost(usage responseUsageMetrics, pricing sessiontelemetry.TurnPr
 	if usage.billedCost != nil {
 		return *usage.billedCost
 	}
-	if !pricing.IsConfigured() {
+	if !pricing.IsConfigured() || !responseUsagePricable(usage) {
+		// A reply carrying audio output has no cost these rates express, so
+		// the session reports none rather than a text-rate figure.
 		return 0
 	}
 	return modelpricing.Cost(modelPricingUsage(usage), pricing)

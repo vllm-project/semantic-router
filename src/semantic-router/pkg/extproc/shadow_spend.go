@@ -113,9 +113,13 @@ func (s *shadowSpend) account(result shadowResult) {
 	case s.usage.billedCost != nil:
 		s.accounted = *s.usage.billedCost
 		s.costSource = "billed"
-	case result.inputKnown && result.outputKnown:
+	case result.inputKnown && result.outputKnown && responseUsagePricable(s.usage):
 		s.accounted = costForResponseUsage(s.usage, s.pricing)
 		s.costSource = "usage"
+	case result.inputKnown && result.outputKnown:
+		// Known tokens the rates cannot price, such as audio output.
+		s.accounted = 0
+		s.costSource = "unpriced"
 	case s.dispatched:
 		s.accounted = s.estimate
 		s.costSource = "estimate"

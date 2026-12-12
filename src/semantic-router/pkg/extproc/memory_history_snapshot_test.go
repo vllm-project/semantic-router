@@ -38,6 +38,10 @@ func TestExtractMemoryInfo_DetachesNestedHistory(t *testing.T) {
 			},
 		},
 		{
+			Kind:           llmprotocol.ContentAudio,
+			GeneratedAudio: &llmprotocol.GeneratedAudio{ID: "audio_1", Data: "original audio", Transcript: "original transcript"},
+		},
+		{
 			Kind: llmprotocol.ContentGeneratedImage,
 			GeneratedImage: &llmprotocol.GeneratedImage{
 				Result:       &imageResult,
@@ -63,7 +67,8 @@ func TestExtractMemoryInfo_DetachesNestedHistory(t *testing.T) {
 	content[2].ToolResult.CallID = "changed-call"
 	content[2].ToolResult.Content[0].Text = "changed tool result"
 	content[2].ToolResult.Content[0].Citations[0].Title = "changed nested citation"
-	content[3].GeneratedImage.Size = "changed size"
+	content[3].GeneratedAudio.Transcript = "changed transcript"
+	content[4].GeneratedImage.Size = "changed size"
 	isError, imageResult, partialIndex = true, "changed-image", 99
 
 	got, err := json.Marshal(history)

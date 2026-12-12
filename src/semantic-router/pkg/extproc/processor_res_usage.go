@@ -7,6 +7,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
@@ -26,6 +27,8 @@ type responseUsageMetrics struct {
 	cacheWrite1hTokensReported bool
 	completionTokens           int
 	completionTokensReported   bool
+	completionAudioTokens      int
+	completionAudioUnknown     bool
 	totalTokens                int
 	totalTokensReported        bool
 	// billedCost is the provider's own charge for the call, nil when its
@@ -43,6 +46,44 @@ func responseUsageTotal(usage responseUsageMetrics) int {
 		return usage.totalTokens
 	}
 	return usage.promptTokens + usage.completionTokens
+}
+
+// responseUsagePricable reports whether the configured rates can price the
+// report exactly. Audio output is billed at a provider rate the pricing block
+// has no field for, so an answer that carries audio tokens is unpriced: never
+// free, and never the text rate wrongly applied to it. Its tokens are still
+// counted.
+func responseUsagePricable(usage responseUsageMetrics) bool {
+	noAudio := usage.completionAudioTokens == 0 && !usage.completionAudioUnknown
+	return noAudio && responseUsageHasPricableBreakdown(usage)
+}
+
+// withAudioArtifact marks usage as carrying audio when the answer holds an
+// audio artifact, even if the provider reported no audio token count: the
+// artifact's tokens are inside the completion total and have no rate of their
+// own.
+func withAudioArtifact(usage responseUsageMetrics, response *llmprotocol.Response) responseUsageMetrics {
+	if usage.completionAudioTokens > 0 || !responseHasAudioArtifact(response) {
+		return usage
+	}
+	usage.completionAudioUnknown = true
+	return usage
+}
+
+func responseHasAudioArtifact(response *llmprotocol.Response) bool {
+	if response == nil {
+		return false
+	}
+	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
+		for _, item := range items {
+			for _, content := range item.Content {
+				if content.GeneratedAudio != nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func responseUsageHasPricableBreakdown(usage responseUsageMetrics) bool {

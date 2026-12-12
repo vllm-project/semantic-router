@@ -117,6 +117,7 @@ type Content struct {
 	ToolCall       *ToolCall
 	ToolResult     *ToolResult
 	GeneratedImage *GeneratedImage
+	GeneratedAudio *GeneratedAudio
 	Signature      string
 	Reasoning      ReasoningScope
 	// ReasoningDetail is a typed continuity block, distinct from display text.
@@ -334,6 +335,7 @@ type Request struct {
 	Messages        []Message
 	Tools           []Tool
 	ImageGeneration *ImageGenerationOptions
+	AudioOutput     *AudioOutputOptions
 	// SpeechGeneration is set for a Speech API request. Its presence requires
 	// CapabilitySpeechGeneration. The text to speak is the last user message.
 	SpeechGeneration  *SpeechGenerationOptions
@@ -440,9 +442,13 @@ type Usage struct {
 	InputCacheWrite1h TokenCount
 	OutputReasoning   TokenCount
 	OutputOther       TokenCount
-	InputTotal        TokenCount
-	OutputTotal       TokenCount
-	Total             TokenCount
+	// OutputAudio counts the audio tokens inside OutputOther, which some
+	// providers bill at their own rate: a price list with a single
+	// completion rate cannot say what they cost.
+	OutputAudio TokenCount
+	InputTotal  TokenCount
+	OutputTotal TokenCount
+	Total       TokenCount
 	// BilledCost is what the provider charged for the call, as a gateway that
 	// bills per call reports it beside the token counts, in the currency it
 	// bills in. It is never derived from the token counts; nil when none was

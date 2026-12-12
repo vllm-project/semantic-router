@@ -63,6 +63,10 @@ func (r *OpenAIRouter) buildReplayUsageCost(ctx *RequestContext, usage responseU
 		CostAccounting:     accounting,
 	}
 
+	if usage.billedCost == nil && !responseUsagePricable(usage) {
+		accounting.UnpricedReason = store.UnpricedUsageIncomplete
+		return snapshot
+	}
 	actualCost, currency, source, ok := responseCost(usage, selectedPricing)
 	if !ok {
 		accounting.UnpricedReason = store.UnpricedPricingNotConfigured

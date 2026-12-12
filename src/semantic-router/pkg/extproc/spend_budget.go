@@ -271,9 +271,9 @@ func (r *OpenAIRouter) hopCost(ctx *RequestContext, response *llmprotocol.Respon
 		}
 		response = &decoded
 	}
-	usage := responseUsageFromSemanticUsage(response.Usage)
+	usage := withAudioArtifact(responseUsageFromSemanticUsage(response.Usage), response)
 	pricing, priced := r.Config.GetFullModelPricing(ctx.RequestModel)
-	if usage.invalid || usage.billedCost == nil && (!priced || !responseUsageHasPricableBreakdown(usage)) {
+	if usage.invalid || usage.billedCost == nil && (!priced || !responseUsagePricable(usage)) {
 		return 0, "", false
 	}
 	var rates *config.ModelPricing

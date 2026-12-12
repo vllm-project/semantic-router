@@ -109,7 +109,8 @@ func recordSessionTurnOutcome(ctx *RequestContext, usage responseUsageMetrics, p
 	if len(pricing) > 0 {
 		rates = pricing[0]
 	}
-	if !usage.invalid && (usage.billedCost != nil || rates.PromptPer1M > 0 || rates.CompletionPer1M > 0) {
+	if !usage.invalid && (usage.billedCost != nil ||
+		(rates.PromptPer1M > 0 || rates.CompletionPer1M > 0) && responseUsagePricable(usage)) {
 		outcome.Cost = sessionTurnCost(usage, rates)
 		outcome.CostKnown = true
 	}

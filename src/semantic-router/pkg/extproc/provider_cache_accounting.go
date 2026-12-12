@@ -7,6 +7,15 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
+// outputRate is the completion rate an output component is priced at, or zero
+// when the answer carries audio tokens the rate does not describe.
+func outputRate(usage llmprotocol.Usage, completionPer1M float64) float64 {
+	if usage.OutputAudio.Value != nil && *usage.OutputAudio.Value > 0 {
+		return 0
+	}
+	return completionPer1M
+}
+
 func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPricing) *store.ProviderCacheAccounting {
 	if ctx == nil || ctx.SemanticResponse == nil {
 		return nil
@@ -69,7 +78,7 @@ func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPric
 	}{
 		{&result.UncachedInput, rates.PromptPer1M},
 		{&result.CacheRead, rates.CachedInputPer1M},
-		{&result.Output, rates.CompletionPer1M},
+		{&result.Output, outputRate(usage, rates.CompletionPer1M)},
 		{&result.CacheWrite5m, rates.EffectiveCacheWritePer1M()},
 		{&result.CacheWrite1h, rates.EffectiveCacheWrite1hPer1M()},
 	} {
