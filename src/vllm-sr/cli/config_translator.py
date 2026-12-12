@@ -21,6 +21,7 @@ from cli.consts import (
     PLATFORM_CUDA,
     PLATFORM_ROCM,
     VLLM_SR_CONTAINER_IMAGE_CUDA,
+    VLLM_SR_CONTAINER_IMAGE_DEFAULT,
     VLLM_SR_CONTAINER_IMAGE_ROCM,
 )
 from cli.recipe_package import literal_credential_paths
@@ -298,6 +299,7 @@ PLATFORM_HELM_VALUES = {
     PLATFORM_ROCM: (VLLM_SR_CONTAINER_IMAGE_ROCM, "amd.com/gpu"),
     PLATFORM_CUDA: (VLLM_SR_CONTAINER_IMAGE_CUDA, "nvidia.com/gpu"),
 }
+PLATFORM_CPU = "cpu"
 
 
 def _apply_gateway_and_platform(
@@ -308,17 +310,22 @@ def _apply_gateway_and_platform(
     image_overridden: bool,
     config: dict | None = None,
 ) -> None:
-    """Bind the chart's gateway mode, and a GPU platform's image and request."""
+    """Bind the chart's gateway mode, and a platform's image and GPU request."""
 
     if gateway is not None:
         values["gateway"] = {**_mapping(values, "gateway"), "mode": gateway}
-    selected = PLATFORM_HELM_VALUES.get((platform or "").strip().lower())
+    platform = (platform or "").strip().lower()
+    if platform == PLATFORM_CPU:
+        if not image_overridden:
+            _replace_platform_image(values, None)
+        _bind_platform_gpu(values, None)
+        return
+    selected = PLATFORM_HELM_VALUES.get(platform)
     if selected is None:
         return
     image, resource = selected
     if not image_overridden:
-        repository, _tag = _split_image_reference(image)
-        values["image"] = {**_mapping(values, "image"), "repository": repository}
+        _replace_platform_image(values, image)
     deployments = (((config or {}).get("global") or {}).get("model_catalog") or {}).get(
         "deployments"
     ) or {}
@@ -332,10 +339,70 @@ def _apply_gateway_and_platform(
             device = placement.get("device") or "auto"
             if device.startswith(platform + ":"):
                 count = max(count, int(device.split(":", 1)[1]) + 1)
+    _bind_platform_gpu(values, (resource, count))
+
+
+def _replace_platform_image(values: dict, image: str | None) -> None:
+    """Select the platform's Router image; ``None`` selects the CPU image.
+
+    A GPU platform always uses its own build. The CPU platform keeps a profile's
+    own repository, such as a mirror, and only replaces a GPU platform build:
+    ``<prefix>/vllm-sr-cuda`` becomes ``<prefix>/vllm-sr`` in the same registry
+    path, so a mirrored GPU build selects the mirror's CPU build.
+    """
+
+    configured = _mapping(values, "image")
+    if image is None:
+        repository = configured.get("repository")
+        if not isinstance(repository, str):
+            return
+        prefix, _slash, name = repository.rpartition("/")
+        gpu_names = {
+            _split_image_reference(gpu_image)[0].rpartition("/")[2]
+            for gpu_image, _resource in PLATFORM_HELM_VALUES.values()
+        }
+        if name not in gpu_names:
+            return
+        cpu_name = _split_image_reference(VLLM_SR_CONTAINER_IMAGE_DEFAULT)[0]
+        cpu_name = cpu_name.rpartition("/")[2]
+        configured["repository"] = f"{prefix}/{cpu_name}" if prefix else cpu_name
+        values["image"] = configured
+        return
+    configured["repository"] = _split_image_reference(image)[0]
+    values["image"] = configured
+
+
+def _bind_platform_gpu(values: dict, gpu: tuple[str, int] | None) -> None:
+    """Request the platform's GPU and drop any other platform's GPU resource.
+
+    A Helm profile written for one platform must not carry its GPU request into
+    another: the Pod would wait for a device the selected platform does not
+    provide. ``None`` selects the CPU platform, which requests no GPU. Resources
+    other than the platform GPUs are kept as configured.
+    """
+
+    if gpu is None and "resources" not in values:
+        return
+    other_gpus = {
+        resource
+        for _image, resource in PLATFORM_HELM_VALUES.values()
+        if gpu is None or resource != gpu[0]
+    }
     resources = _mapping(values, "resources")
-    count = max(count, int(_mapping(resources, "limits").get(resource, 0)))
-    resources["limits"] = {**_mapping(resources, "limits"), resource: count}
-    resources["requests"] = {**_mapping(resources, "requests"), resource: count}
+    configured_limit = (
+        int(_mapping(resources, "limits").get(gpu[0], 0)) if gpu is not None else 0
+    )
+    for field in ("limits", "requests"):
+        if gpu is None and field not in resources:
+            continue
+        bound = {
+            name: quantity
+            for name, quantity in _mapping(resources, field).items()
+            if name not in other_gpus
+        }
+        if gpu is not None:
+            bound[gpu[0]] = max(gpu[1], configured_limit)
+        resources[field] = bound
     values["resources"] = resources
 
 

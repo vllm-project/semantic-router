@@ -164,3 +164,93 @@ def test_serve_help_lists_the_option_groups():
     assert "--gateway [standalone|extproc]" in result.output
     assert "--container-runtime" in result.output
     assert "--runtime [" not in result.output, "the old name is hidden"
+
+
+CUDA_PROFILE = {
+    "image": {
+        "repository": "ghcr.io/vllm-project/semantic-router/vllm-sr-cuda",
+        "pullPolicy": "Always",
+    },
+    "resources": {
+        "requests": {"memory": "4Gi", "nvidia.com/gpu": 1},
+        "limits": {"memory": "16Gi", "nvidia.com/gpu": 1},
+    },
+}
+
+
+def test_an_explicit_platform_replaces_a_profile_for_another_platform(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump(CONFIG))
+
+    cpu = translate_config_to_helm_values(
+        str(config), platform="cpu", profile_values=CUDA_PROFILE
+    )
+    assert cpu["image"] == {
+        "repository": "ghcr.io/vllm-project/semantic-router/vllm-sr",
+        "pullPolicy": "Always",
+    }
+    assert cpu["resources"] == {
+        "requests": {"memory": "4Gi"},
+        "limits": {"memory": "16Gi"},
+    }
+
+    amd = translate_config_to_helm_values(
+        str(config), platform="rocm", profile_values=CUDA_PROFILE
+    )
+    assert (
+        amd["image"]["repository"]
+        == "ghcr.io/vllm-project/semantic-router/vllm-sr-rocm"
+    )
+    assert amd["resources"] == {
+        "requests": {"memory": "4Gi", "amd.com/gpu": 1},
+        "limits": {"memory": "16Gi", "amd.com/gpu": 1},
+    }
+
+    nvidia = translate_config_to_helm_values(
+        str(config), platform="cuda", profile_values=CUDA_PROFILE
+    )
+    assert nvidia["resources"] == CUDA_PROFILE["resources"]
+    # The profile is not mutated by a translation.
+    assert CUDA_PROFILE["resources"]["limits"]["nvidia.com/gpu"] == 1
+
+
+def test_a_cpu_platform_keeps_a_profile_or_flag_image_of_its_own(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump(CONFIG))
+
+    mirrored = translate_config_to_helm_values(
+        str(config),
+        platform="cpu",
+        profile_values={"image": {"repository": "registry.example/vllm-sr"}},
+    )
+    assert mirrored["image"]["repository"] == "registry.example/vllm-sr"
+
+    for gpu_build in ("vllm-sr-cuda", "vllm-sr-rocm"):
+        mirrored_gpu = translate_config_to_helm_values(
+            str(config),
+            platform="cpu",
+            profile_values={
+                **CUDA_PROFILE,
+                "image": {"repository": f"registry.example/mirror/{gpu_build}"},
+            },
+        )
+        assert mirrored_gpu["image"]["repository"] == "registry.example/mirror/vllm-sr"
+        assert "nvidia.com/gpu" not in mirrored_gpu["resources"]["limits"]
+        assert "nvidia.com/gpu" not in mirrored_gpu["resources"]["requests"]
+
+    # A repository that only resembles a GPU build is left alone.
+    lookalike = translate_config_to_helm_values(
+        str(config),
+        platform="cpu",
+        profile_values={"image": {"repository": "registry.example/vllm-sr-cuda-dev"}},
+    )
+    assert lookalike["image"]["repository"] == "registry.example/vllm-sr-cuda-dev"
+
+    flagged = translate_config_to_helm_values(
+        str(config),
+        platform="cpu",
+        image="registry.example/vllm-sr-cuda:1",
+        profile_values=CUDA_PROFILE,
+    )
+    assert flagged["image"]["repository"] == "registry.example/vllm-sr-cuda"
+    assert "nvidia.com/gpu" not in flagged["resources"]["limits"]
