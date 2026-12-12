@@ -37,6 +37,12 @@ type routingMemoryRequest struct {
 	// gate is the fresh gate's reading of an instruction that starts a task,
 	// which the matched decision's gate decides on.
 	gate *sessionpolicy.GateTrace
+	// signals and facts are what the instruction's signals and conversation
+	// read, which a decision in apply mode scores the policy with at
+	// selection; decided says the trace was scored there.
+	signals *classification.SignalResults
+	facts   classification.ConversationFacts
+	decided bool
 	// failedOver is whether a fallback served the request, failover what the
 	// session's failover did in it, and failoverNoted how many of the
 	// fallback chain's attempts it has read.
@@ -102,7 +108,9 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 	}
 	request := ctx.routingMemory
 	answers := sessionAnswersOf(ctx, request.policy, signals)
-	request.trace = r.decideSessionPolicy(ctx, request, ctx.VSRSelectedDecision, selected, signals, facts, answers)
+	if !request.decided {
+		request.trace = r.decideSessionPolicy(ctx, request, ctx.VSRSelectedDecision, selected, signals, facts, answers)
+	}
 	answer := func(rule string) sessionpolicy.Answer { return systemOneChoice(ctx, signals, rule) }
 	if request.trace == nil {
 		trace := request.memory.Unscored(sessionpolicy.Situation{

@@ -497,6 +497,11 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 			selectedModelRef, usedMethod = gated, selectionMethodFreshGate
 		}
 	}
+	if ctx.toolTurnHold == nil {
+		if chosen, moved := r.applySessionPolicy(ctx, result.Decision, selectedModelRef, eligibleForFailover); moved {
+			selectedModelRef, usedMethod = chosen, selectionMethodSessionPolicy
+		}
+	}
 	selectedModelRef = r.moveOffFailedVendor(ctx, selectedModelRef, eligibleForFailover)
 	if selectedModelRef == nil {
 		if selection.CandidateRequirementsEnabled(r.candidateRequirements(ctx)) {

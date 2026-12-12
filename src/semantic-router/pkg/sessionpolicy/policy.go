@@ -152,6 +152,10 @@ type Trace struct {
 	TaskType       map[string]float64 `json:"task_type,omitempty"`
 	Fallback       bool               `json:"fallback,omitempty"`
 	FallbackCause  string             `json:"fallback_cause,omitempty"`
+	// Applied is whether apply mode routed the instruction to the chosen
+	// step, and ApplyReason why it did not.
+	Applied     bool   `json:"applied,omitempty"`
+	ApplyReason string `json:"apply_reason,omitempty"`
 	// Gate is the fresh gate on a new task's first step, on a decision that
 	// turns it on.
 	Gate *GateTrace `json:"fresh_gate,omitempty"`
