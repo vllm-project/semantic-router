@@ -160,15 +160,13 @@ def snapshot(
             )
             break
         except Exception as exc:
-            if offline or attempt == DOWNLOAD_ATTEMPTS - 1 or not transient(exc):
+            if offline or attempt == DOWNLOAD_ATTEMPTS - 1:
                 raise
-            if (
-                cache is not None
-                and isinstance(exc, OSError)
-                and exc.errno == errno.ENOSPC
-            ):
+            if cache is not None and _is_disk_full(exc):
                 # A writer that was holding a blob lock may have died while we waited.
                 reclaim_abandoned_downloads(cache, repo_id)
+            elif not transient(exc):
+                raise
             delay = 2**attempt
             log.warning(
                 "download of %s@%s failed (%s); retrying in %d s",
@@ -181,6 +179,15 @@ def snapshot(
     if root.name != revision:
         raise PackageError(f"{repo_id}: the Hub resolved {root.name}, not {revision}")
     return root
+
+
+def _is_disk_full(exc: Exception) -> bool:
+    if isinstance(exc, OSError) and exc.errno is not None:
+        return exc.errno == errno.ENOSPC
+    # hf-xet preserves Rust's OS error code in the message of either exception.
+    return isinstance(exc, (OSError, RuntimeError)) and (
+        f"(os error {errno.ENOSPC})" in str(exc)
+    )
 
 
 def transient(exc: Exception) -> bool:
