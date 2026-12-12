@@ -1,11 +1,13 @@
 """ROCm accelerator (MI300X / MI325X, gfx942). Validated by the parity records.
 
-On gfx942 with Triton installed it adds the fused element-wise kernels of
-``triton_gfx942`` (bit-exact against the eager ops under BF16 autocast) and
-the ``fp64_accumulate`` convolution variant of ``triton_fp64_conv``. The
-gated-delta prep reproduces causal-conv1d's ROCm build, so it is registered only
-where the convolution and the chunked gated delta rule come from causal-conv1d
-and FLA, as in the released runtime.
+On gfx942 and RDNA4 (gfx1201) with Triton installed it adds the fused
+element-wise kernels of ``triton_gfx942`` (bit-exact against the eager ops
+under BF16 autocast; their norms follow ATen's row reduction for the device's
+wavefront size) and the ``fp64_accumulate`` convolution variant of
+``triton_fp64_conv``. The gated-delta prep reproduces causal-conv1d's ROCm
+build, so it is registered only where the convolution and the chunked gated
+delta rule come from causal-conv1d and FLA, as in the released runtime, and
+only on gfx942, whose build it was checked against.
 """
 
 from __future__ import annotations
@@ -26,6 +28,12 @@ FUSED = (
     "rotary_half",
 )
 FUSED_GATED_DELTA = ("gdn_prep",)
+# Architectures whose eager ops the fused kernels were checked against bit for bit.
+FUSED_ARCHS = ("gfx942", "gfx1201")
+# Architectures whose causal-conv1d build the fused gated-delta prep was checked
+# against. It rounds every product and sum of the convolution; a build that fuses
+# them into FMAs, as one for gfx1201 can, computes other values.
+FUSED_GATED_DELTA_ARCHS = ("gfx942",)
 
 
 class ROCmAccelerator(GPUAccelerator):
@@ -40,13 +48,14 @@ class ROCmAccelerator(GPUAccelerator):
 
     def kernels(self, device: DeviceInfo) -> KernelSet:
         kernels = super().kernels(device)
-        if device.arch != "gfx942" or _optional("triton", "__version__") is None:
+        if device.arch not in FUSED_ARCHS or _optional("triton", "__version__") is None:
             return kernels
         from . import triton_gfx942 as fused
 
         names = list(FUSED)
         if (
-            kernels.select("causal_conv1d").source == "causal-conv1d"
+            device.arch in FUSED_GATED_DELTA_ARCHS
+            and kernels.select("causal_conv1d").source == "causal-conv1d"
             and kernels.select("chunk_gated_delta_rule").source == "fla"
         ):
             names += FUSED_GATED_DELTA

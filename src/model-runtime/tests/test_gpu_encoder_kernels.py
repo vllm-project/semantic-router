@@ -1,4 +1,4 @@
-"""GPU: ModernBERT's fused rotary equals the reference bit for bit (ROCm gfx942).
+"""GPU: ModernBERT's fused rotary equals the reference bit for bit (ROCm gfx942, gfx1201).
 
 Query and key are the halves of a fused QKV projection viewed as
 ``[B, H, T, D]``, as the backbone passes them; FP32 at the released head size,
@@ -12,7 +12,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from vllm_srun.accel.kernels import rotary_half_ref  # noqa: E402
-from vllm_srun.accel.rocm import ROCmAccelerator  # noqa: E402
+from vllm_srun.accel.rocm import FUSED_ARCHS, ROCmAccelerator  # noqa: E402
 
 pytestmark = pytest.mark.gpu
 
@@ -29,8 +29,8 @@ def test_fused_rotary_equals_the_reference():
     if not accelerator.available():
         pytest.skip("needs a ROCm GPU")
     device = accelerator.devices()[0]
-    if device.arch != "gfx942":
-        pytest.skip("the fused kernels are validated on gfx942")
+    if device.arch not in FUSED_ARCHS:
+        pytest.skip(f"the fused kernels are validated on {', '.join(FUSED_ARCHS)}")
     kernels = accelerator.kernels(device)
     assert kernels.select("rotary_half").source == "triton-gfx942"
     target = accelerator.torch_device(device)
