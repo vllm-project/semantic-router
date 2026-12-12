@@ -57,6 +57,10 @@ const (
 	// message content/structure — a heuristic grouping signal, not an
 	// explicit session declaration; not trusted for sticky state.
 	SessionProvenanceMessageHash SessionProvenance = "message_hash"
+	// SessionProvenanceResponseChain: an id the Router derived from the root
+	// of a Responses request's previous_response_id lineage, the conversation
+	// such a request belongs to; never the client's own id.
+	SessionProvenanceResponseChain SessionProvenance = "response_chain"
 	// SessionProvenanceRequestID: SessionID is a per-request pseudo-session
 	// derived from the request ID — by construction never repeats across
 	// requests, so it cannot carry cross-turn state; not trusted for
@@ -128,6 +132,10 @@ type RequestContext struct {
 	RequestCostPriced            bool
 	// RequestCostSource is where RequestCost came from: billed or priced.
 	RequestCostSource string
+	// reasoningTokens are the output tokens the response's usage says went
+	// to reasoning, which x-vsr-reasoning-tokens reports on a buffered
+	// response.
+	reasoningTokens int
 	// spend is the request's place in the spend budgets; nil without any.
 	spend *requestSpend
 	// Streaming detection
@@ -332,6 +340,9 @@ type RequestContext struct {
 	// whose window check is logged and counted.
 	contextTokenizers map[string]modelTokenizer
 	contextVerdicts   map[string]struct{}
+	// contextPreview marks a Preview request, whose window checks decide as
+	// live routing's do but log and count nothing.
+	contextPreview bool
 	// contextAdmission counts a request whose bytes could exceed a window it
 	// can reach, beside its signals (context_window_parallel.go).
 	contextAdmission *contextAdmission
@@ -347,13 +358,30 @@ type RequestContext struct {
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
 	retentionMoves map[string]retentionMove
+	// ladderMove is what the request did along its decision's ladder (a
+	// headers.LadderMove* value); empty for a request no ladder move or hold
+	// routed.
+	ladderMove string
+	// refusedBeforeRouting marks a request refused for a reason that does not
+	// depend on its route, such as outgrowing the context window of every
+	// model it can reach: its reply opens no routed replay record, whether or
+	// not its decision finished first.
+	refusedBeforeRouting bool
 	// protectionKeyApart marks a request protection holds under a key of its
 	// own in the session: a subagent's or a side request's.
 	protectionKeyApart bool
+	// routingMemory is the request's view of its session's routing memory,
+	// nil when the session policy keeps none for it.
+	routingMemory *routingMemoryRequest
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
 	dispatchReasoningEffort string
+	// clientReasoningEffort is the effort the client's own request set, read
+	// before the Router changed it; "" when it set none. keptClientEffort
+	// records that the request went with it instead of its decision's.
+	clientReasoningEffort string
+	keptClientEffort      bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams

@@ -120,6 +120,7 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		result.LastMessageFlowToolResult = false
 		result.LastAssistantToolCall = false
 		result.LastUserAfterToolResult = false
+		result.StartsInstruction = message.Role == llmprotocol.RoleUser && !message.WithToolResults && classification.IsInstruction(text)
 	}
 	switch message.Role {
 	case llmprotocol.RoleUser:
@@ -128,7 +129,9 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		result.LastUserAfterToolResult = previousWasTool
 		if !message.WithToolResults {
 			result.ToolFailures = classification.ToolFailureCount{}
+			result.TurnToolResults, result.TurnToolFailures = 0, 0
 		}
+		result.TurnOutcomes.User(text, message.WithToolResults)
 		recordUserInputModalities(result, message.Content, text)
 		if text != "" {
 			if result.UserContent != "" {
@@ -139,6 +142,7 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		}
 	case llmprotocol.RoleAssistant:
 		result.AssistantMessageCount++
+		result.TurnOutcomes.Assistant()
 		result.HasAssistantReply = result.HasAssistantReply || text != ""
 		recordNonUserSignalMessage(result, role, text)
 		if text != "" {
@@ -178,8 +182,15 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 			if content.ToolResult == nil {
 				continue
 			}
-			result.ToolFailures.Observe(classification.ToolResultStatusOf(result.sourceFormat,
-				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, semanticText(content.ToolResult.Content)))
+			resultText := semanticText(content.ToolResult.Content)
+			status := classification.ToolResultStatusOf(result.sourceFormat,
+				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, resultText)
+			result.ToolFailures.Observe(status)
+			result.TurnOutcomes.ToolResult(resultText)
+			result.TurnToolResults++
+			if status == classification.ToolResultFailed {
+				result.TurnToolFailures++
+			}
 			if looper.IsWorkflowToolCallID(content.ToolResult.CallID) {
 				result.LastMessageFlowToolResult = true
 			}

@@ -63,7 +63,8 @@ type ModelDeployment struct {
 	// listing or a probe, carries none. Remote providers only.
 	ForwardRequestHeaders []string `yaml:"forward_request_headers,omitempty" json:"forward_request_headers,omitempty"`
 	// TimeoutMs bounds one attempt of a call to an attached or remote
-	// deployment; a decision question or selector's own timeout_ms wins.
+	// deployment, and each decision failover attempt on a worker the Router
+	// starts; a decision question or selector's own timeout_ms wins.
 	TimeoutMs int `yaml:"timeout_ms,omitempty" json:"timeout_ms,omitempty"`
 	// MaxRetries is the number of transport retries after a first attempt,
 	// within the caller's deadline.
@@ -91,6 +92,17 @@ type ModelDeployment struct {
 	// MaxConcurrency bounds the calls a systemone deployment has in flight
 	// for one stage whose schema has no batches (default 8).
 	MaxConcurrency *int `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty" jsonschema:"minimum=1"`
+	// HedgeAfterMs, when set, sends a systemone deployment a second attempt of
+	// a call that has not answered after it; the first answer wins. Size it
+	// near the deployment's p95 latency.
+	HedgeAfterMs int `yaml:"hedge_after_ms,omitempty" json:"hedge_after_ms,omitempty" jsonschema:"minimum=0"`
+	// MaxInFlight bounds a systemone deployment's calls in flight from one
+	// Router process, hedges included; a call beyond it fails at once with
+	// reason overloaded and its request falls back.
+	MaxInFlight int `yaml:"max_in_flight,omitempty" json:"max_in_flight,omitempty" jsonschema:"minimum=0"`
+	// Breaker stops calling a systemone deployment that keeps failing, and
+	// tries it again shortly after.
+	Breaker *DeploymentBreaker `yaml:"breaker,omitempty" json:"breaker,omitempty"`
 	// Generation sets the completion length and sampling temperature of an
 	// openai_chat deployment's calls.
 	Generation *DeploymentGeneration `yaml:"generation,omitempty" json:"generation,omitempty"`
@@ -227,6 +239,9 @@ func (d ModelDeployment) validate() error {
 	if !d.IsSystemOne() && (d.Schema != "" || len(d.Deviations) > 0 || d.MaxConcurrency != nil) {
 		return fmt.Errorf("schema, deviations and max_concurrency describe a remote System One API; they apply to systemone deployments")
 	}
+	if err := d.validateCallResilience(); err != nil {
+		return err
+	}
 	if !d.IsRemote() && len(d.ForwardRequestHeaders) > 0 {
 		return fmt.Errorf("forward_request_headers applies to systemone, openai_chat and openai_embeddings deployments, whose APIs the Router calls for a request")
 	}
@@ -291,6 +306,10 @@ func cloneModelMap[T any](values map[string]T) map[string]T {
 			deployment.Deviations = append([]string(nil), deployment.Deviations...)
 			deployment.ForwardRequestHeaders = append([]string(nil), deployment.ForwardRequestHeaders...)
 			deployment.Fallbacks = append([]string(nil), deployment.Fallbacks...)
+			if deployment.Breaker != nil {
+				breaker := *deployment.Breaker
+				deployment.Breaker = &breaker
+			}
 			cloned[key] = any(deployment).(T)
 		} else {
 			cloned[key] = value

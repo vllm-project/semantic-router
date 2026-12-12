@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import yaml
 
 CHART = Path(__file__).resolve().parent / "semantic-router"
+RELEASE = "rollout"
 EXCLUSIVE = "ReadWriteOncePod"
 EXTERNAL_CLAIM = "external-models"
 FORBIDDEN = f'persistentvolumeclaims "{EXTERNAL_CLAIM}" is forbidden'
@@ -27,7 +28,7 @@ def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> 
         [
             "helm",
             "template",
-            "rollout",
+            RELEASE,
             str(CHART),
             "--is-upgrade",
             "--namespace",
@@ -51,11 +52,33 @@ def render_spec(values: dict, *args: str, template: str = "deployment.yaml") -> 
 
 @contextmanager
 def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterator[Path]:
-    """Expose Kubernetes discovery and an optionally readable external claim."""
+    """Expose discovery, a migrated Router Deployment, and an optional claim."""
+    apps_version = {"groupVersion": "apps/v1", "version": "v1"}
     discovery = {
         "/version": {"major": "1", "minor": "34", "gitVersion": "v1.34.3"},
         "/api": {"kind": "APIVersions", "versions": ["v1"]},
-        "/apis": {"kind": "APIGroupList", "groups": []},
+        "/apis": {
+            "kind": "APIGroupList",
+            "groups": [
+                {
+                    "name": "apps",
+                    "versions": [apps_version],
+                    "preferredVersion": apps_version,
+                }
+            ],
+        },
+        "/apis/apps/v1": {
+            "kind": "APIResourceList",
+            "groupVersion": "apps/v1",
+            "resources": [
+                {
+                    "name": "deployments",
+                    "kind": "Deployment",
+                    "namespaced": True,
+                    "verbs": ["get"],
+                }
+            ],
+        },
         "/api/v1": {
             "kind": "APIResourceList",
             "groupVersion": "v1",
@@ -68,6 +91,8 @@ def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterato
             ],
         },
     }
+    deployment_name = f"{RELEASE}-semantic-router"
+    deployment_path = f"/apis/apps/v1/namespaces/default/deployments/{deployment_name}"
     claim_path = f"/api/v1/namespaces/default/persistentvolumeclaims/{EXTERNAL_CLAIM}"
 
     class KubernetesAPI(BaseHTTPRequestHandler):
@@ -75,6 +100,18 @@ def claim_kubeconfig(directory: Path, access_mode: str | None = None) -> Iterato
             path = urlsplit(self.path).path
             if path in discovery:
                 status, body = HTTPStatus.OK, discovery[path]
+            elif path == deployment_path:
+                status = HTTPStatus.OK
+                body = {
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "metadata": {"name": deployment_name, "namespace": "default"},
+                    "spec": {
+                        "selector": {
+                            "matchLabels": {"app.kubernetes.io/component": "router"}
+                        }
+                    },
+                }
             elif path == claim_path and access_mode:
                 status, body = HTTPStatus.OK, {
                     "apiVersion": "v1",

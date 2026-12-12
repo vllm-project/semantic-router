@@ -131,6 +131,7 @@ The [sr-bench walkthrough](SCENARIOS.md#tune-speed-using-an-existing-sr-bench-de
 `recipe-lab loop --workspace "$WORK" plan-dev --base "$PARENT" --fast "$FAST" --depth-evidence depth.json --out-candidate candidate.yaml` considers one binary SystemOne signal on a priority recipe with reasoning, competing and fallback decisions. The proposed edit preserves the other rules and provider bindings. Add `--prefixes "$OTHER_PARENT_MEASUREMENT"` for independent guard repetitions.
 
 The `recipe-lab-depth-evidence-v1` JSON object identifies the `base_config_sha256`, `public_model` and `signal`. Each entry in `observations` names its development `measurement`, `task`, `trace_sha256` (the exact requests JSONL), and integer `call`. Supply the observed `score` (0 to 1 or explicitly null), `matched_other_decisions` (conditional decisions other than the depth branch), and `fast_eligible` for that request. Keep the native observations and independently graded source runs so the plan can be replayed. The planner checks that the predicted old decision and backend agree with the recorded parent.
+The `recipe-lab-depth-evidence-v1` JSON object identifies the `base_config_sha256`, `public_model` and `signal`. Each entry in `observations` names its development `measurement`, `task`, `trace_sha256` (the exact requests JSONL), and integer `call`. Supply the observed `score` (0 to 1 or explicitly null), `matched_other_decisions` (conditional decisions other than the depth branch), and `fast_eligible` for that request. Keep the native observations and independently graded source runs so the plan can be replayed. The planner checks that the predicted old decision and backend agree with the recorded parent. An optional `input_fingerprint` binds the packet to the exact `global.router.routing_input` object the scores were captured under. A packet without it stays readable and the plan reports `input_unbound: true` with the expected fingerprint under `depth_evidence`; a mismatched or malformed fingerprint is refused.
 
 For the verified schedule, use the normal `--probe-receipt` flow. A depth receipt also binds the `parent_source_sha` and includes paired parent and candidate responses to the same wire request. Exercise a changed score, a protected higher score, competition, an unavailable score, a tool round trip and applicable capability limits. Record the observed score, other matched branches, backend eligibility, decision, selected backend, returned identity and completion state on each side. A plan that verifies the probe and reproduces a distinct guard can enter the [paired development schedule](#schedule-a-paired-development-experiment).
 
@@ -244,9 +245,15 @@ only for joint successes.
 
 After probing, repeat `plan-dev` with the same inputs and
 `--probe-receipt <public-probes.json>`, omitting `--out-candidate`. Bind the receipt
-to the emitted configuration and the public model. Include the backend mode,
-boundary dispatch roles, selected and returned models, actual tool round trip and
-unsupported-input result. A passing fixture leads to a real-backend probe.
+to the emitted configuration, its pinned parent (`parent_source_sha`) and the public
+model. Each non-refusal observation needs `done: true` on the candidate and on a
+`parent` object with the same `request_sha256`. A window expansion also observes the
+retained edge, the first newly included count and the applicable context fallback.
+Include the backend mode, boundary dispatch roles, selected and returned models,
+actual tool round trip and unsupported-input result. A passing fixture leads to a
+real-backend probe. A candidate without a count predicate uses the same receipt
+shape as paired parent/candidate observations and must show the intended route
+change; `plan-dev` reports that step as `compare_gateway_decisions`.
 If the isolated instance used different upstream addresses or authentication,
 provide its exact YAML with `--probe-config FILE`. The planner verifies its
 fingerprint and compares the remaining configuration with the candidate.
@@ -473,6 +480,9 @@ a v2 card as described in [planning](#choose-a-configuration-and-development-tas
 
 Freeze a JSON experiment card with this shape. Paths to the space, candidate
 and signature are relative to the card. Use real measurement IDs and hashes.
+New trials use a plan-backed `recipe-lab-schedule-v2` card. A v1 card remains
+readable as history; `schedule` also requires its real paired `gateway_receipt`
+and `gateway_receipt_sha256`, so a window signature alone cannot start a trial.
 
 ```json
 {
@@ -483,6 +493,8 @@ and signature are relative to the card. Use real measurement IDs and hashes.
   "signature_sha256": "<SHA-256 of signature.json>",
   "space": "space.yaml",
   "candidate": "candidate.yaml",
+  "gateway_receipt": "gateway.json",
+  "gateway_receipt_sha256": "<SHA-256 of gateway.json>",
   "hypotheses": ["Earlier handoffs reduce elapsed time.", "Handoffs add repair turns."],
   "prediction": "The wider window preserves the solved storage task and helps the planning task.",
   "guard_task": "mvcc-lsm-compaction",
@@ -500,12 +512,15 @@ and signature are relative to the card. Use real measurement IDs and hashes.
 Run `python recipe_lab/loop.py --workspace "$WORK" schedule --card card.json`.
 The first call pins the card and enrolls the study. When the status is
 `run`, the adapter saves the returned `next.assignment_id` in the new
-run's binding **before launching the worker**. Give the task and exact
-configuration to the benchmark's normal runner. Let the agent
-finish under the task's original conditions. Import the independently graded
+run's binding **before launching the worker**, and writes the same assignment,
+controls hash, boot ID and monotonic start into `execution-start.json` in the
+task run folder. Write the matching `execution-end.json` when the worker exits.
+Give the task and exact configuration to the benchmark's normal runner. Let the
+agent finish under the task's original conditions. Import the independently graded
 run with `record`. For an incremental single-task packet, use the original
-frozen task and controls; the card and deployment fingerprint bind the task
-to this experiment. Return the receipt with `schedule --card card.json
+frozen task and controls; the measurement must contain exactly the assigned
+task, and the card and deployment fingerprint bind it to this experiment.
+Return the receipt with `schedule --card card.json
 --attempt attempt.json`. For example:
 
 ```json
@@ -518,8 +533,10 @@ For an audited endpoint, runner or independent grader failure, supply
 in place of `measurement`. The adapter must capture same-boot start and
 end receipts bound to the assignment, frozen controls and worker outcome.
 Invalid attempts consume a budget slot. Their elapsed worker time has a
-separate timing source from DSH's solve time. Preserve incomplete evidence
-for investigation. A retry gets its own assignment if budget remains.
+separate timing source from DSH's solve time. The frozen packet is checked for
+the development split first, so a holdout receipt cannot charge this budget.
+Preserve incomplete evidence for investigation. A retry gets its own assignment
+if budget remains.
 Reimporting the same receipt is idempotent. The command rechecks the stored
 measurements before returning the next slot. Its budget applies to whole
 attempts across both configurations.

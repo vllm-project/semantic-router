@@ -48,7 +48,7 @@ func assertDelivered(t *testing.T, ctx *RequestContext, plan *responsePolicyPlan
 	if plan.blocked != nil {
 		t.Fatalf("the answer was blocked: %+v", plan.blocked)
 	}
-	if got, _ := formatWarnings(ctx.ResponseGuard.warnings(), nil); got != warnings {
+	if got, _ := formatWarnings(ctx.ResponseGuard.warnings(), nil, nil); got != warnings {
 		t.Fatalf("%s = %q, want %q", headers.VSRWarnings, got, warnings)
 	}
 }

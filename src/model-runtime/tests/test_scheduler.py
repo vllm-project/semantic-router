@@ -1,8 +1,10 @@
 import dataclasses
 import threading
 import time
+import types
 
 import pytest
+import torch
 from vllm_srun.config import (
     DEFAULT_MAX_NUM_BATCHED_TOKENS,
     DEFAULT_MAX_NUM_SEQS,
@@ -1273,6 +1275,182 @@ def test_a_job_past_its_deadline_skips_its_remaining_batches():
         gate.set()
         assert future.result(timeout=5) is DEADLINE
         assert model.calls == [["long0"]]
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+def test_a_job_whose_deadline_passes_during_its_last_forward_is_answered_deadline():
+    gate = threading.Event()
+    model = GatedModel(gates={"only": gate})
+    scheduler = started(model)
+    try:
+        future = scheduler.submit([item("only", 8)], deadline=time.monotonic() + 0.05)
+        assert model.entered.wait(5)
+        time.sleep(0.1)
+        gate.set()
+        assert future.result(timeout=5) is DEADLINE
+        assert model.calls == [["only"]]
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+class Layer(torch.nn.Module):
+    """A layer of ``LayeredModel``: records that it ran; the first waits for the model's gate."""
+
+    def __init__(self, model, index):
+        super().__init__()
+        self.owner, self.index = model, index
+
+    def forward(self, x):
+        if self.index == 0:
+            self.owner.entered.set()
+            self.owner.gate.wait(5)
+        self.owner.layers_run.append(self.index)
+        return x
+
+
+class LayeredModel(FakeModel):
+    """A forward of four torch layers, which its engine declares as stop points."""
+
+    def __init__(self):
+        super().__init__()
+        self.gate = threading.Event()
+        self.entered = threading.Event()
+        self.layers_run = []
+        self.layers = torch.nn.ModuleList(Layer(self, index) for index in range(4))
+        self.engine_model = types.SimpleNamespace(stop_points=lambda: self.layers)
+
+    def run(self, items):
+        hidden = torch.zeros(1)
+        for layer in self.layers:
+            hidden = layer(hidden)
+        return super().run(items)
+
+
+def leave(leaves, future, deadline):
+    """The job of ``future`` stops wanting its forward: its client leaves or its deadline passes."""
+    if leaves == "cancelled":
+        assert future.cancel()
+    else:
+        time.sleep(max(0.0, deadline - time.monotonic()) + 0.05)
+
+
+@pytest.mark.parametrize("leaves", ["cancelled", "past its deadline"])
+def test_a_forward_no_job_wants_stops_at_its_next_layer(leaves):
+    model = LayeredModel()
+    events = []
+    scheduler = Scheduler(
+        model, batcher(model), observe=lambda event, values: events.append(event)
+    )
+    scheduler.start()
+    try:
+        deadline = time.monotonic() + 0.2
+        gone = scheduler.submit(
+            [item("gone", 8)], deadline=None if leaves == "cancelled" else deadline
+        )
+        assert model.entered.wait(5)
+        leave(leaves, gone, deadline)
+        model.gate.set()
+        if leaves != "cancelled":
+            assert gone.result(timeout=5) is DEADLINE
+        wait_until(lambda: scheduler.forward is None)
+        assert model.layers_run == [0] and model.calls == []
+        # Not a device fault, and no forward measured.
+        assert scheduler.failure is None and scheduler._token_cost == {}
+        assert "forward" not in events
+        assert events.count("deadline") == (leaves != "cancelled")
+        after = scheduler.submit([item("after", 8)], deadline=None)
+        assert after.result(timeout=5) == [[0.0, 8.0]]
+        assert model.layers_run == [0, 0, 1, 2, 3] and model.calls == [["after"]]
+        wait_until(lambda: scheduler._pending_jobs == 0)
+    finally:
+        model.gate.set()
+        scheduler.stop()
+
+
+@pytest.mark.parametrize("leaves", ["cancelled", "past its deadline"])
+def test_a_forward_another_job_still_wants_runs_to_its_end(leaves):
+    model = LayeredModel()
+    scheduler = Scheduler(
+        model,
+        batcher(model, EngineArgs(max_num_batched_tokens=16)),
+        SchedulerLimits(batch_window_ms=20),
+    )
+    scheduler.start()
+    try:
+        deadline = time.monotonic() + 0.2
+        gone = scheduler.submit(
+            [item("gone", 8)], deadline=None if leaves == "cancelled" else deadline
+        )
+        kept = scheduler.submit([item("kept", 8)], deadline=None)
+        assert model.entered.wait(5)
+        leave(leaves, gone, deadline)
+        model.gate.set()
+        assert kept.result(timeout=5) == [[0.0, 8.0]]
+        assert model.calls == [["gone", "kept"]] and model.layers_run == [0, 1, 2, 3]
+        if leaves != "cancelled":
+            assert gone.result(timeout=5) is DEADLINE
+    finally:
+        model.gate.set()
+        scheduler.stop()
+
+
+def test_stop_points_stop_only_their_own_thread_and_never_a_graph_capture(
+    monkeypatch,
+):
+    model = LayeredModel()
+    scheduler = started(model)
+    try:
+        gone = scheduler.submit([item("gone", 8)], deadline=None)
+        assert model.entered.wait(5)
+        assert gone.cancel()
+        # Another thread runs the same layers (a family generating while it plans).
+        hidden = torch.zeros(1)
+        for layer in model.layers[1:]:
+            hidden = layer(hidden)
+        model.gate.set()
+        wait_until(lambda: scheduler.forward is None)
+        assert model.layers_run == [1, 2, 3, 0]
+        monkeypatch.setattr(scheduler_module, "_capturing", lambda: True)
+        model.gate.clear()
+        model.entered.clear()
+        model.layers_run.clear()
+        deadline = time.monotonic() + 0.2
+        late = scheduler.submit([item("late", 8)], deadline=deadline)
+        assert model.entered.wait(5)
+        leave("past its deadline", late, deadline)
+        model.gate.set()
+        assert late.result(timeout=5) is DEADLINE
+        assert model.layers_run == [0, 1, 2, 3] and scheduler.failure is None
+    finally:
+        model.gate.set()
+        scheduler.stop()
+
+
+def test_a_caller_that_left_runs_none_of_its_remaining_batches():
+    gate = threading.Event()
+    model = GatedCallerModel(budget=64, gates={"long0": gate})
+    scheduler = started(model)
+    left = threading.Event()
+    ran = {}
+
+    def caller():
+        ran["futures"] = scheduler.run_now(
+            [[item("long0", 64), item("long1", 64)]], deadlines=[None], left=left
+        )
+
+    thread = threading.Thread(target=caller, name="caller")
+    try:
+        thread.start()
+        assert model.entered.wait(5)
+        left.set()
+        gate.set()
+        thread.join(5)
+        assert ran["futures"][0].cancelled()
+        assert model.calls == [["long0"]]
+        wait_until(lambda: scheduler._pending_jobs == 0)
     finally:
         gate.set()
         scheduler.stop()

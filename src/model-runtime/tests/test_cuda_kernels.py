@@ -1,6 +1,6 @@
 """The CUDA accelerator offers the fused element-wise kernels only where approximate kernels are allowed.
 
-The kernel module is replaced by a stand-in so the registration runs without Triton or a GPU.
+The kernel modules are replaced by stand-ins so the registration runs without Triton or a GPU.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import types
 
 import pytest
 from vllm_srun.accel import cuda
+from vllm_srun.accel.kernels import INVARIANT
 from vllm_srun.accel.rocm import FUSED
 from vllm_srun.plugins.base import DeviceInfo
 
@@ -21,6 +22,9 @@ def fused_module(monkeypatch):
         setattr(module, name, lambda *args, _name=name: _name)
     monkeypatch.setitem(sys.modules, "vllm_srun.accel.triton_gfx942", module)
     monkeypatch.setattr("vllm_srun.accel.triton_gfx942", module, raising=False)
+    norm = types.ModuleType("vllm_srun.accel.triton_rms_norm")
+    norm.rms_norm = lambda *args: "rms_norm"
+    monkeypatch.setitem(sys.modules, "vllm_srun.accel.triton_rms_norm", norm)
     monkeypatch.setattr(
         cuda,
         "_optional",
@@ -70,6 +74,20 @@ def test_the_receipt_lists_only_the_kernels_the_model_may_select(fused_module):
     assert "add_rmsnorm" not in kernels.describe()
     kernels.allow_approximate = True
     assert kernels.describe()["add_rmsnorm"] == "triton-gfx942"
+
+
+def test_the_invariant_rms_norm_runs_only_where_a_model_names_it(fused_module):
+    kernels = cuda.CUDAAccelerator().kernels(device("sm_90"))
+    assert kernels.select("rms_norm").source == "torch-reference"
+    kernels.use_variants({"rms_norm": INVARIANT})
+    assert kernels.select("rms_norm").source == "triton"
+    assert kernels.select("rms_norm").exact
+
+
+def test_gpus_before_ampere_have_no_invariant_rms_norm(fused_module):
+    kernels = cuda.CUDAAccelerator().kernels(device("sm_75"))
+    kernels.use_variants({"rms_norm": INVARIANT})
+    assert kernels.select("rms_norm").source == "torch-reference"
 
 
 def flash_built(monkeypatch, available, varlen_attn=None):

@@ -52,6 +52,29 @@
 {{- end -}}
 {{- end }}
 {{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
+{{- if not $standalone -}}
+{{- $grpcTargetPort := toString .Values.service.grpc.targetPort -}}
+{{- $args := .Values.args | default list -}}
+{{- range $i, $raw := $args -}}
+{{- $arg := toString $raw -}}
+{{- if regexMatch "^--?port(=|$)" $arg -}}
+{{- /* The Router accepts both -port=N and -port N. */ -}}
+{{- $value := "" -}}
+{{- $shown := $arg -}}
+{{- if contains "=" $arg -}}
+{{- $value = regexReplaceAll "^--?port=" $arg "" -}}
+{{- else if lt (add1 $i) (len $args) -}}
+{{- $value = toString (index $args (add1 $i)) -}}
+{{- $shown = printf "%s %s" $arg $value -}}
+{{- else -}}
+{{- fail (printf "args set %s without a value: remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $arg) -}}
+{{- end -}}
+{{- if ne $value $grpcTargetPort -}}
+{{- fail (printf "args set %s, but the Router's ext_proc port must match service.grpc.targetPort (%s): remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $shown $grpcTargetPort) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
 {{- $tlsSecret := dig "tls" "secretName" "" (.Values.gateway | default (dict)) -}}
 {{- $extprocGRPCTLS := and (not $standalone) (eq (include "semantic-router.extprocGRPCTLS" .) "true") -}}
 {{- $listeners := list -}}
@@ -63,6 +86,12 @@
 {{- if and .tls (not $tlsSecret) (not $customConfigMount) -}}
 {{- fail (printf "listener %s serves TLS; set gateway.tls.secretName to a kubernetes.io/tls Secret (mounted at /app/config/certs) or mount the certificate files under /app/config with extraVolumes and extraVolumeMounts" .name) -}}
 {{- end -}}
+{{- end -}}
+{{- end }}
+{{- if .Release.IsUpgrade -}}
+{{- $installed := lookup "apps/v1" "Deployment" (include "semantic-router.namespace" .) (include "semantic-router.fullname" .) -}}
+{{- if and $installed (ne (dig "spec" "selector" "matchLabels" "app.kubernetes.io/component" "" $installed) "router") -}}
+{{- fail (printf "Router Deployment %s has the legacy immutable selector; follow the Router selector migration in the chart README before upgrading" (include "semantic-router.fullname" .)) -}}
 {{- end -}}
 {{- end }}
 apiVersion: apps/v1
@@ -96,6 +125,7 @@ spec:
   selector:
     matchLabels:
       {{- include "semantic-router.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: router
   template:
     metadata:
       annotations:
@@ -134,6 +164,10 @@ spec:
           # Every listener binds all of the pod's addresses; the Service decides
           # who reaches it.
           - -listener-address=0.0.0.0
+          {{- else }}
+          # The Router binds ext_proc on -port, so the Services and probes that
+          # follow service.grpc.targetPort reach a port it listens on.
+          - -port={{ .Values.service.grpc.targetPort }}
           {{- end }}
           {{- with .Values.args }}
           {{- toYaml . | nindent 10 }}

@@ -1,7 +1,7 @@
 ---
 title: "vela3.1-fast"
 sidebar_label: "vela3.1-fast"
-sidebar_position: 3
+sidebar_position: 4
 description: "The Vela 3.1 release of vela3-fast: the same router questions and spans with new weights, and described yes/no questions such as \"can wait\" or \"needs immediate action\"."
 custom_edit_url: null
 ---
@@ -54,8 +54,9 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
+- NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 
-On an AMD GPU or an NVIDIA GPU no reference is recorded, so the model serves
+On an AMD GPU no reference is recorded, so the model serves
 there with its self-check reported as `unverified`.
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
@@ -124,4 +125,5 @@ Then set `endpoint: http://<host>:8100` and
 ## Learn more
 
 - [Model card](https://huggingface.co/vllm-sr/vela3.1-fast) on Hugging Face
+- [cuda-vela3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela3-parity.md) record
 - [Vela 3.1](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ

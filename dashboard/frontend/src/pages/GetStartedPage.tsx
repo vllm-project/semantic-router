@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -29,6 +29,7 @@ import {
   IconTile,
   InlineCode,
   Input,
+  Pager,
   PageContainer,
   PageHeader,
   ProviderLogo,
@@ -41,6 +42,7 @@ import {
   TabsTrigger,
   cn,
 } from '../ui'
+import { getPageWindow, paginateRows } from '../components/dataTableSupport'
 import {
   playgroundErrorPresentation,
   type PlaygroundErrorPresentation,
@@ -59,6 +61,8 @@ import {
 } from '../generated/vsrHeaders'
 import { useDashboardObservation } from '../utils/useDashboardObservation'
 import { decisionModelHealth } from './dashboardRouterIntelligenceSupport'
+import { configuredDecisionTransport } from './decisionModelSupport'
+import { useDecisionObservations } from './useDecisionObservations'
 import type { ModelRuntimeInventory } from './decisionModelManagement'
 import { formatLatency, timeAgo } from './insightsDisplayFormat'
 import { HarnessLogo } from './InsightsHarness.tsx'
@@ -98,6 +102,8 @@ const AGENT_GUIDES: Partial<Record<AgentHarnessId, string>> = {
 }
 const BASE_URL_KEY = 'vsr-get-started-base-url'
 const EASE = [0.16, 1, 0.3, 1] as const
+/** Public models the first step shows at once; a large config pages and searches the rest. */
+const MODEL_CHOICES_PER_PAGE = 9
 
 function readStoredBaseUrl(): string {
   try {
@@ -706,6 +712,9 @@ function listenerApis(listeners: unknown, name?: string): string {
 
 export default function GetStartedPage() {
   const data = useGetStartedData()
+  const decisionObservations = useDecisionObservations(
+    configuredDecisionTransport(data.config).provider === 'systemone',
+  )
   const inventory = useDashboardObservation<ModelRuntimeInventory>(
     '/api/router/api/v1/inventory/model-runtime',
   )
@@ -738,6 +747,25 @@ export default function GetStartedPage() {
     chatModels.find((model) => model.name === requested) ??
     chatModels.find((model) => model.isDefault) ??
     chatModels[0]
+  const [modelQuery, setModelQuery] = useState('')
+  const [modelPage, setModelPage] = useState(1)
+  const matchingModels = useMemo(() => {
+    const query = modelQuery.trim().toLowerCase()
+    if (!query) return chatModels
+    return chatModels.filter((model) =>
+      [model.name, model.recipe, model.description ?? ''].some((text) =>
+        text.toLowerCase().includes(query),
+      ),
+    )
+  }, [chatModels, modelQuery])
+  const modelWindow = getPageWindow(matchingModels.length, modelPage, MODEL_CHOICES_PER_PAGE)
+  const visibleModels = paginateRows(matchingModels, modelWindow)
+  // Open the page that holds the selected model, as a link to one selects it,
+  // counted among the models the search shows.
+  const selectedIndex = selected ? matchingModels.indexOf(selected) : -1
+  useEffect(() => {
+    if (selectedIndex >= 0) setModelPage(Math.floor(selectedIndex / MODEL_CHOICES_PER_PAGE) + 1)
+  }, [selectedIndex])
   const modelName = selected?.name ?? DEFAULT_PUBLIC_MODEL
   const agentParam = params.get('agent')
   const agent: AgentHarnessId =
@@ -767,7 +795,12 @@ export default function GetStartedPage() {
     config: data.config,
     replay: data.replay,
     decisionModel: data.config
-      ? decisionModelHealth(data.config, inventory.data, data.status?.models)
+      ? decisionModelHealth(
+          data.config,
+          inventory.data,
+          data.status?.models,
+          decisionObservations.data,
+        )
       : null,
   }).map((step) => (step.id === 'first-request' ? { ...step, to: '/observe/requests' } : step))
   const firstRequestSeen = data.replay.state === 'ready' && data.replay.count > 0
@@ -833,15 +866,48 @@ export default function GetStartedPage() {
                 ))}
               </div>
             ) : chatModels.length ? (
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 2xl:grid-cols-3">
-                {chatModels.map((model) => (
-                  <ModelChoice
-                    key={model.name}
-                    model={model}
-                    active={model.name === modelName}
-                    onSelect={() => updateParam('model', model.isDefault ? null : model.name)}
+              <div className="flex flex-col gap-3">
+                {chatModels.length > MODEL_CHOICES_PER_PAGE ? (
+                  <Input
+                    type="search"
+                    value={modelQuery}
+                    onChange={(event) => {
+                      setModelQuery(event.target.value)
+                      setModelPage(1)
+                    }}
+                    placeholder={`Search ${chatModels.length.toLocaleString()} public models`}
+                    aria-label="Search public models"
+                    className="max-w-sm"
                   />
-                ))}
+                ) : null}
+                {visibleModels.length ? (
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 2xl:grid-cols-3">
+                    {visibleModels.map((model) => (
+                      <ModelChoice
+                        key={model.name}
+                        model={model}
+                        active={model.name === modelName}
+                        onSelect={() => updateParam('model', model.isDefault ? null : model.name)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[13px] text-muted-foreground">
+                    No public model matches “{modelQuery.trim()}”.
+                  </p>
+                )}
+                {matchingModels.length > MODEL_CHOICES_PER_PAGE ? (
+                  <Pager
+                    itemLabel="models"
+                    page={modelWindow.page}
+                    totalPages={modelWindow.totalPages}
+                    total={matchingModels.length}
+                    start={modelWindow.start}
+                    end={modelWindow.end}
+                    onPageChange={setModelPage}
+                    className="mt-0"
+                  />
+                ) : null}
               </div>
             ) : (
               <p className="rounded-lg border border-dashed border-border-strong px-4 py-3 text-[13px] text-muted-foreground">
@@ -855,9 +921,12 @@ export default function GetStartedPage() {
             {systemOneModels.length ? (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 <BrainCircuit className="size-3.5 text-chart-3" />
-                {systemOneModels.map((model) => (
+                {systemOneModels.slice(0, 8).map((model) => (
                   <InlineCode key={model.name}>{model.name}</InlineCode>
                 ))}
+                {systemOneModels.length > 8 ? (
+                  <span>+{systemOneModels.length - 8} more</span>
+                ) : null}
                 <span>
                   answer{systemOneModels.length === 1 ? 's' : ''} the System One decision API, not
                   chat.

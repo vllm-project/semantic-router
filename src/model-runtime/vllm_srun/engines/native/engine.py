@@ -48,6 +48,7 @@ from .models.branch import (
     pack_layout,
     static_layout,
 )
+from .models.common import RMS_NORMS
 from .models.forest import ForestShape
 from .models.gated_lora import Gate, attach_gated
 from .models.lora import attach, fold_scaling
@@ -243,12 +244,16 @@ class NativeEngineModel(EngineModel):
             and self.kernels.select("geglu").variant == CONTIGUOUS
             and self._packed_invariant()
         )
+        normalize = self.kernels("rms_norm")
         for module in (
             *self.stacks().values(),
             *self.reduced.values(),
             *self.towers.values(),
         ):
             cast(models.Backbone, module).kernels = self.kernels
+            for norm in module.modules():
+                if isinstance(norm, RMS_NORMS):
+                    norm.normalize = normalize
         self.masks: fast.Masks | None = None
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
@@ -1371,6 +1376,17 @@ class NativeEngineModel(EngineModel):
         if self._lays_out_linears:
             lay_out_linears(module, self.linear.fn)
         return module
+
+    def stop_points(self) -> list[nn.Module]:
+        """Every layer of the stacks, towers and reduced copies: the children of their layer lists."""
+        layers = {
+            id(layer): layer
+            for stack in (*self._modules(), *self.reduced.values())
+            for module in stack.modules()
+            if isinstance(module, nn.ModuleList)
+            for layer in module
+        }
+        return list(layers.values())
 
     def close(self) -> None:
         self.backbone = None  # type: ignore[assignment]  # close() releases the backbone; a closed model runs nothing

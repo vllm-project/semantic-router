@@ -241,7 +241,8 @@ global:
   `max_length_exceeded`, a question error rather than HTTP 413; System One
   answers 400 `question_failed`. A prompt exactly at the limit is read.
 - **Decision models only.** It applies to Decision 1.0, 2.0 and 3.0. Startup
-  refuses a value above the package's own limit and refuses the argument for
+  refuses a value above the package's own limit, and the model reports
+  `failed` at once without a retry. Startup also refuses the argument for
   every other model, Vela 2.0 included. The Router refuses it on a deployment
   with an attached `endpoint` or `replicas`; pass `--max-model-len` to an
   attached runtime yourself.

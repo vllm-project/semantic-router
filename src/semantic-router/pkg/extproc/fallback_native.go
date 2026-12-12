@@ -86,12 +86,12 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	}
 	record := ensureFallbackRecord(orch, ctx, f.model())
 	evaluation := orch.EvaluateAttempt(callCtx, record, f.failedAttempt(outcome), fallbackCommitState(ctx))
+	r.noteFailedVendor(ctx, record)
 	if !evaluation.CanFallback || totalTimeoutSpent(orch, ctx, record) {
 		return f.endAfter(failed, outcome), nil
 	}
 	for {
-		index, err := orch.SelectNextCandidateIndex(record, len(ctx.VSREligibleModelRefs),
-			func(i int) string { return candidateModelIdentity(ctx.VSREligibleModelRefs[i]) },
+		index, err := r.nextFallbackCandidate(orch, ctx, record,
 			func(model string) (string, error) { return r.fallbackBackendName(ctx, model), nil })
 		if err != nil {
 			return f.endAfter(failed, outcome), nil
@@ -183,6 +183,7 @@ func (f *sessionFallback) prepare(
 	}
 	now := time.Now()
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
+	call.Started = s.candidateStarted(candidate)
 	f.current, f.sent = candidate, now
 	return routing.FallbackStep{Call: call}, prepared, nil
 }
@@ -270,6 +271,8 @@ func (f *sessionFallback) failedAttempt(outcome routing.Outcome) fallback.Attemp
 			format = f.current.dispatch.targetFormat
 		}
 		f.session.router.noteLengthRefusal(f.session.ctx, &attempt, format, body)
+		// A compressed body the Router could not read is not an empty one.
+		noteEscalationFailure(f.session.ctx, &attempt, body, len(body) > 0 || len(outcome.Body) == 0)
 	}
 	if f.current != nil {
 		attempt.ErrorMessage = string(body)

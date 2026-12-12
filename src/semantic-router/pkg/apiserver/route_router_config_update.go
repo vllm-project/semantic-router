@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -831,37 +830,5 @@ func writeConfigAtomicallyIfUnchanged(configPath string, expected, yamlBytes []b
 
 // writeConfigFileAtomically writes via a temp file and rename, and fails on a rename error instead of falling back to a non-atomic direct write.
 func writeConfigFileAtomically(configPath string, yamlBytes []byte) error {
-	tmpConfigFile := configPath + ".tmp"
-	tmpFile, err := os.OpenFile(tmpConfigFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	err = config.KeepReplacedFileMode(tmpFile, configPath)
-	if err == nil {
-		_, err = tmpFile.Write(yamlBytes)
-	}
-	if err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	if err := atomicRename(tmpConfigFile, configPath); err != nil {
-		os.Remove(tmpConfigFile)
-		return err
-	}
-	// Best-effort: fsync the directory too so the rename is durable, not just the bytes.
-	if dir, derr := os.Open(filepath.Dir(configPath)); derr == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
+	return config.WriteFileAtomically(configPath, yamlBytes, atomicRename)
 }
