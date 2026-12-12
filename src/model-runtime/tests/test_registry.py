@@ -2,9 +2,11 @@ from dataclasses import replace
 
 import pytest
 from vllm_srun.errors import PackageError
+from vllm_srun.plugins.decisions import compare_answers
 from vllm_srun.registry import builtin, policy
 from vllm_srun.registry.artifacts import read_json
 from vllm_srun.registry.resolve import pinned_revision, resolve
+from vllm_srun.supervision.readiness import GPU_TOLERANCE
 
 
 def test_builtin_table_pins_every_phase1_model():
@@ -102,6 +104,14 @@ def test_every_builtin_model_has_cpu_rocm_and_cuda_golden_answers():
             assert all(
                 well_formed(answer) for answer in answers.values()
             ), model.repo_id
+
+
+def test_the_pico_models_have_cpu_and_cuda_golden_answers():
+    for model in builtin.all_models("vela3_pico"):
+        cpu = model.golden_answers["cpu"]
+        cuda = model.golden_answers["cuda:sm_90"]
+        assert set(cuda) == set(cpu), model.repo_id
+        assert compare_answers(cuda, cpu, GPU_TOLERANCE) == (len(cpu), len(cpu))
 
 
 def test_a_later_revision_with_the_same_identity_gets_the_table_references(tmp_path):
