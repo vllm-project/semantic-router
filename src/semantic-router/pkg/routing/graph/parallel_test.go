@@ -143,6 +143,29 @@ func TestParallelSkipKeepsTheSuccesses(t *testing.T) {
 	}
 }
 
+func TestParallelVoteBreaksTiesByFirstAppearance(t *testing.T) {
+	answers := map[string]string{"a": " yes", "b": "no", "c": "no", "d": "yes "}
+	caller := &fakeCaller{answer: func(_ context.Context, req *HopRequest) (*HopResponse, error) {
+		if req.Model == "failed" {
+			return &HopResponse{Status: 503}, nil
+		}
+		return completion(req.Model, answers[req.Model], 1), nil
+	}}
+	program := &Program{Steps: Sequence{
+		parallel("panel", &Parallel{Branches: branchesOf("failed", "a", "b", "c", "d"), OnError: OnErrorSkip}),
+		aggregate("vote", Vote{}),
+		respond(),
+	}}
+	outcome, err := run(t, program, caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "no" reaches two votes first, but "yes" appeared first in branch order.
+	if got := answerText(t, outcome); got != " yes" {
+		t.Fatalf("got %q, want model a's original answer %q", got, " yes")
+	}
+}
+
 func TestParallelSkipCannotHideRunCeilings(t *testing.T) {
 	tests := []struct {
 		name     string
