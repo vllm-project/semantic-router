@@ -91,8 +91,11 @@ type Situation struct {
 	Continuity map[string]float64
 	Feedback   map[string]float64
 	Fallback   bool
-	Complexity string
-	Pace       string
+	// FallbackCause is why it fell back, FallbackUnavailable,
+	// FallbackUnanswered or FallbackCue; empty without a fallback.
+	FallbackCause string
+	Complexity    string
+	Pace          string
 	// TaskType is the answer over the kinds of work the instruction asks
 	// for, code, knowledge, writing or other; empty when it was not asked.
 	TaskType map[string]float64
@@ -148,6 +151,7 @@ type Trace struct {
 	Feedback       map[string]float64 `json:"feedback,omitempty"`
 	TaskType       map[string]float64 `json:"task_type,omitempty"`
 	Fallback       bool               `json:"fallback,omitempty"`
+	FallbackCause  string             `json:"fallback_cause,omitempty"`
 	// Gate is the fresh gate on a new task's first step, on a decision that
 	// turns it on.
 	Gate *GateTrace `json:"fresh_gate,omitempty"`
@@ -226,7 +230,7 @@ func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, ValueUSD: p.ValueUSD, Instruction: m.Instructions + 1,
 		Held: s.Held, Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
-		TaskType: s.TaskType,
+		TaskType: s.TaskType, FallbackCause: s.FallbackCause,
 	}
 	evidence := m.evidence(s, p)
 	trace.Evidence = evidence
@@ -267,7 +271,7 @@ func (m *Memory) Unscored(s Situation) Trace {
 		Version: 1, Mode: "observe", Instruction: m.Instructions + 1,
 		Evidence: m.evidence(s, DefaultParams()), Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
-		TaskType: s.TaskType,
+		TaskType: s.TaskType, FallbackCause: s.FallbackCause,
 	}
 }
 

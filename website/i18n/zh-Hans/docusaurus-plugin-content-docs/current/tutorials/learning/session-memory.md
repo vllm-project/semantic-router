@@ -243,6 +243,8 @@ global:
 - `ref` 是会话 ID 在 `USER_SCOPE_NAMESPACE_SECRET` 下的 HMAC，16 个十六进制字符；任何响应都不携带会话 ID、指令的哈希或对话中的文本。
 - `live` 表示会话的最近活动在记忆的 TTL 之内。
 - 一个轮次的工具与测试结果是下一条指令的决定所读取的结果，所以会话的最后一个轮次不显示它们。在有策略执行动作之前，`always_best` 重复实际成本。
+- 决策模型作答时轮次的 `source` 为 `system_one`，由确定性回退代替时为 `fallback`。回退的 `fallback_cause` 为 `unavailable`（决策调用超时、被拒绝或遇到断开的熔断器）、`unanswered`（recipe 提出的问题没有得到答案）或 `cue`（在没有提问的地方由提示语代替）。会话策略没有记录任何内容的轮次（例如策略开启之前的轮次）为 `unrecorded`，不算回退。
+- 全局视图的 `fallbacks_rate` 和 `unavailable_rate` 是占其 `recorded_turns` 的比例；`unrecorded_turns` 统计其余轮次。
 
 ## 服务端错误后的故障转移 {#failover-after-a-server-error}
 

@@ -32154,6 +32154,9 @@
                     "memory_errors_rate": {
                       "type": "number"
                     },
+                    "recorded_turns": {
+                      "type": "integer"
+                    },
                     "regret": {
                       "nullable": true,
                       "type": "array",
@@ -32226,6 +32229,12 @@
                           "escalations_per_turn"
                         ]
                       }
+                    },
+                    "unavailable_rate": {
+                      "type": "number"
+                    },
+                    "unrecorded_turns": {
+                      "type": "integer"
                     }
                   },
                   "required": [
@@ -32234,7 +32243,10 @@
                     "calibration",
                     "regret",
                     "fallbacks_rate",
-                    "memory_errors_rate"
+                    "memory_errors_rate",
+                    "recorded_turns",
+                    "unrecorded_turns",
+                    "unavailable_rate"
                   ]
                 }
               }
@@ -32548,6 +32560,9 @@
                         "memory_errors_rate": {
                           "type": "number"
                         },
+                        "recorded_turns": {
+                          "type": "integer"
+                        },
                         "regret": {
                           "nullable": true,
                           "type": "array",
@@ -32620,6 +32635,12 @@
                               "escalations_per_turn"
                             ]
                           }
+                        },
+                        "unavailable_rate": {
+                          "type": "number"
+                        },
+                        "unrecorded_turns": {
+                          "type": "integer"
                         }
                       },
                       "required": [
@@ -32628,7 +32649,10 @@
                         "calibration",
                         "regret",
                         "fallbacks_rate",
-                        "memory_errors_rate"
+                        "memory_errors_rate",
+                        "recorded_turns",
+                        "unrecorded_turns",
+                        "unavailable_rate"
                       ]
                     },
                     "session": {
@@ -32773,6 +32797,9 @@
                             "recipe": {
                               "type": "string"
                             },
+                            "recorded_turns": {
+                              "type": "integer"
+                            },
                             "requests": {
                               "type": "integer"
                             },
@@ -32786,6 +32813,9 @@
                               "type": "integer"
                             },
                             "turns": {
+                              "type": "integer"
+                            },
+                            "unavailable_fallbacks": {
                               "type": "integer"
                             }
                           },
@@ -32804,7 +32834,9 @@
                             "switches",
                             "escalations",
                             "flaps",
-                            "fallbacks"
+                            "fallbacks",
+                            "recorded_turns",
+                            "unavailable_fallbacks"
                           ]
                         },
                         "transitions": {
@@ -33024,6 +33056,9 @@
                                   "retry",
                                   "interrupt"
                                 ]
+                              },
+                              "fallback_cause": {
+                                "type": "string"
                               },
                               "feedback": {
                                 "nullable": true,
@@ -33280,6 +33315,9 @@
                               "recipe": {
                                 "type": "string"
                               },
+                              "recorded_turns": {
+                                "type": "integer"
+                              },
                               "requests": {
                                 "type": "integer"
                               },
@@ -33293,6 +33331,9 @@
                                 "type": "integer"
                               },
                               "turns": {
+                                "type": "integer"
+                              },
+                              "unavailable_fallbacks": {
                                 "type": "integer"
                               }
                             },
@@ -33311,7 +33352,9 @@
                               "switches",
                               "escalations",
                               "flaps",
-                              "fallbacks"
+                              "fallbacks",
+                              "recorded_turns",
+                              "unavailable_fallbacks"
                             ]
                           }
                         }
@@ -33694,6 +33737,9 @@
                           "recipe": {
                             "type": "string"
                           },
+                          "recorded_turns": {
+                            "type": "integer"
+                          },
                           "requests": {
                             "type": "integer"
                           },
@@ -33707,6 +33753,9 @@
                             "type": "integer"
                           },
                           "turns": {
+                            "type": "integer"
+                          },
+                          "unavailable_fallbacks": {
                             "type": "integer"
                           }
                         },
@@ -33725,7 +33774,9 @@
                           "switches",
                           "escalations",
                           "flaps",
-                          "fallbacks"
+                          "fallbacks",
+                          "recorded_turns",
+                          "unavailable_fallbacks"
                         ]
                       }
                     }
@@ -34180,6 +34231,9 @@
                         "recipe": {
                           "type": "string"
                         },
+                        "recorded_turns": {
+                          "type": "integer"
+                        },
                         "requests": {
                           "type": "integer"
                         },
@@ -34193,6 +34247,9 @@
                           "type": "integer"
                         },
                         "turns": {
+                          "type": "integer"
+                        },
+                        "unavailable_fallbacks": {
                           "type": "integer"
                         }
                       },
@@ -34211,7 +34268,9 @@
                         "switches",
                         "escalations",
                         "flaps",
-                        "fallbacks"
+                        "fallbacks",
+                        "recorded_turns",
+                        "unavailable_fallbacks"
                       ]
                     },
                     "transitions": {
@@ -34431,6 +34490,9 @@
                               "retry",
                               "interrupt"
                             ]
+                          },
+                          "fallback_cause": {
+                            "type": "string"
                           },
                           "feedback": {
                             "nullable": true,

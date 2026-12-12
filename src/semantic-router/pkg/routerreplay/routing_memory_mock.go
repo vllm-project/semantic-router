@@ -138,6 +138,7 @@ func RoutingMemoryMockSample() RoutingMemoryMock {
 		Switching:     []RoutingMemorySwitching{{"claude_code", 0.18, 0.01, 0.06}, {"codex", 0.22, 0.02, 0.05}, {"openclaw", 0.11, 0, 0.03}},
 		Regret:        []RoutingMemoryRegret{{0, 2210}, {0.01, 520}, {0.1, 61}, {1, 4}},
 		FallbacksRate: 0.012, MemoryErrorsRate: 0.0004,
+		RecordedTurns: 2795, UnrecordedTurns: 41, UnavailableRate: 0.009,
 	}
 	for bin := 0; bin < 10; bin++ {
 		fleet.Calibration = append(fleet.Calibration,

@@ -17,10 +17,21 @@ const (
 	ContinuityNew       = "new"
 )
 
-// The record sources.
+// The record sources. A turn the session policy recorded nothing for, such
+// as one before the policy was on, is unrecorded rather than a fallback.
 const (
-	SourceSystemOne = "system_one"
-	SourceFallback  = "fallback"
+	SourceSystemOne  = "system_one"
+	SourceFallback   = "fallback"
+	SourceUnrecorded = "unrecorded"
+)
+
+// Why an instruction's answers fell back: the decision model's call failed
+// (timed out, refused or behind an open breaker), it left a question it was
+// asked unanswered, or a session cue stood in where no question was asked.
+const (
+	FallbackUnavailable = "unavailable"
+	FallbackUnanswered  = "unanswered"
+	FallbackCue         = "cue"
 )
 
 // The test results an outcome records.
