@@ -2,7 +2,7 @@
 title: "d3.1-nano"
 sidebar_label: "d3.1-nano"
 sidebar_position: 5
-description: "A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano."
+description: "A newer 2B Decision 3.0 model at d3-nano's size, for your own questions about text, images and video."
 custom_edit_url: null
 ---
 
@@ -13,7 +13,7 @@ import TabItem from '@theme/TabItem'
 
 # d3.1-nano
 
-A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads a request's input once and answers every question from that reading.
+A newer 2B Decision 3.0 model at d3-nano's size, for your own questions about text, images and video. Like d3-turbo, it reads a request's input once and answers every question from that reading.
 
 | Property | Value |
 | --- | --- |

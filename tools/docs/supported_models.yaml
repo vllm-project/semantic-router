@@ -52,9 +52,9 @@ models:
   vllm-sr/d3.1-nano:
     page: d3-1-nano
     summary: >-
-      A 2B Decision 3.0 model for your own questions about text, images and
-      video, released after d3-nano. It reads a request's input once and
-      answers every question from that reading.
+      A newer 2B Decision 3.0 model at d3-nano's size, for your own questions
+      about text, images and video. Like d3-turbo, it reads a request's input
+      once and answers every question from that reading.
   vllm-sr/d3-mini:
     page: d3-mini
     summary: >-
