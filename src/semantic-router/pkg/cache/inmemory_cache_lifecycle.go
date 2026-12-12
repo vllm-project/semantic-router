@@ -27,6 +27,11 @@ func (c *InMemoryCache) Close() error {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 
+		c.exactClosed = true
+		if c.exactSweepTimer != nil {
+			c.exactSweepTimer.Stop()
+		}
+
 		// Clear all entries to free memory
 		c.entries = nil
 
@@ -45,6 +50,7 @@ func (c *InMemoryCache) backgroundCleanup() {
 		case <-c.cleanupTicker.C:
 			c.mu.Lock()
 			c.cleanupExpiredEntries()
+			c.sweepExpiredExactLocked(time.Now())
 			c.mu.Unlock()
 		case <-c.stopCleanup:
 			return
