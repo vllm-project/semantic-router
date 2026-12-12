@@ -274,11 +274,8 @@ class NativeEngineModel(EngineModel):
             else packed_unavailable(backbone, self.kernels)
         )
         if self.gated:
-            # Fused layers bypass the wrapped Linears and graphs replay with every adapter off.
             self.fast["gated_adapters"] = self.gated
-            if self.device.type == "cuda":
-                self.fast["fast_path_skipped"] = "gated adapters run eager"
-        elif self.device.type == "cuda" and not spec.encoder:
+        if self.device.type == "cuda" and not spec.encoder:
             self._install_fast()
         if (
             nvfp4
@@ -311,11 +308,19 @@ class NativeEngineModel(EngineModel):
         forwards replay their own graphs (``branch_graphs``).
         """
         options, backbone = self.options, self.backbone
-        if options.fused_kernels:
+        if options.fused_kernels and self.gated:
+            # Fused layers bypass the wrapped Linears.
+            self.fast["fused_skipped"] = "gated adapters run eager"
+        elif options.fused_kernels:
             reason = fast.fused_unavailable(backbone, self.kernels)
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
                 self.fast["fused_skipped"] = reason
+        if self.gated:
+            # Graphs replay with every adapter off.
+            if options.graphs:
+                self.fast["graphs_skipped"] = "gated adapters run eager"
+            return
         if getattr(backbone, "state_once", False) and options.graphs:
             # Branched forwards replay per bucket (``models/branch.py`` ``static_layout``). A bucket
             # of at most BRANCH_GRAPH_TOKENS rows is captured the first time it runs: its capture
