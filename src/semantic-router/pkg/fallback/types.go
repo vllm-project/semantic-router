@@ -297,6 +297,11 @@ type CircuitBreakerConfig struct {
 	ConsecutiveFailures int           `json:"consecutive_failures,omitempty" yaml:"consecutive_failures,omitempty"`
 	CooldownPeriod      time.Duration `json:"cooldown_period,omitempty" yaml:"cooldown_period,omitempty"`
 	HalfOpenProbes      int           `json:"half_open_probes,omitempty" yaml:"half_open_probes,omitempty"`
+	// MinDistinctSessions opens a backend's breaker only when its streak of
+	// failures came from at least this many sessions (a request without one
+	// counts as its own). A session that fails alone is backed off from that
+	// backend by itself. 0 or 1 keeps the breaker shared by every failure.
+	MinDistinctSessions int `json:"min_distinct_sessions,omitempty" yaml:"min_distinct_sessions,omitempty"`
 }
 
 // UnmarshalJSON supports both string duration format ("30s") and numeric nanoseconds.
@@ -305,6 +310,7 @@ func (cb *CircuitBreakerConfig) UnmarshalJSON(data []byte) error {
 		ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
 		CooldownPeriod      any `json:"cooldown_period,omitempty"`
 		HalfOpenProbes      int `json:"half_open_probes,omitempty"`
+		MinDistinctSessions int `json:"min_distinct_sessions,omitempty"`
 	}
 	var raw rawCircuitBreakerConfig
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -312,6 +318,7 @@ func (cb *CircuitBreakerConfig) UnmarshalJSON(data []byte) error {
 	}
 	cb.ConsecutiveFailures = raw.ConsecutiveFailures
 	cb.HalfOpenProbes = raw.HalfOpenProbes
+	cb.MinDistinctSessions = raw.MinDistinctSessions
 	cooldown, err := unmarshalDuration(raw.CooldownPeriod)
 	if err != nil {
 		return fmt.Errorf("invalid cooldown_period: %w", err)
@@ -326,6 +333,7 @@ func (cb *CircuitBreakerConfig) UnmarshalYAML(unmarshal func(interface{}) error)
 		ConsecutiveFailures int `yaml:"consecutive_failures,omitempty"`
 		CooldownPeriod      any `yaml:"cooldown_period,omitempty"`
 		HalfOpenProbes      int `yaml:"half_open_probes,omitempty"`
+		MinDistinctSessions int `yaml:"min_distinct_sessions,omitempty"`
 	}
 	var raw rawCircuitBreakerConfig
 	if err := unmarshal(&raw); err != nil {
@@ -333,6 +341,7 @@ func (cb *CircuitBreakerConfig) UnmarshalYAML(unmarshal func(interface{}) error)
 	}
 	cb.ConsecutiveFailures = raw.ConsecutiveFailures
 	cb.HalfOpenProbes = raw.HalfOpenProbes
+	cb.MinDistinctSessions = raw.MinDistinctSessions
 	cooldown, err := unmarshalDuration(raw.CooldownPeriod)
 	if err != nil {
 		return fmt.Errorf("invalid cooldown_period: %w", err)
@@ -351,6 +360,9 @@ func (cb CircuitBreakerConfig) Validate() error {
 	}
 	if cb.HalfOpenProbes < 0 {
 		return fmt.Errorf("half_open_probes cannot be negative, got %d", cb.HalfOpenProbes)
+	}
+	if cb.MinDistinctSessions < 0 {
+		return fmt.Errorf("min_distinct_sessions cannot be negative, got %d", cb.MinDistinctSessions)
 	}
 	return nil
 }
