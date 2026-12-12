@@ -26,6 +26,7 @@ from ....accel.kernels import (
     causal_conv1d_update_ref,
     recurrent_gated_delta_rule_ref,
 )
+from ..quantized import project
 from .branch import (
     LAYOUTS,
     Branches,
@@ -266,15 +267,16 @@ class GatedAttention(nn.Module):
     ) -> torch.Tensor:
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
+        qp, kp, vp = project(hidden_states, self.q_proj, self.k_proj, self.v_proj)
         query, gate = torch.chunk(
-            self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2),
+            qp.view(*input_shape, -1, self.head_dim * 2),
             2,
             dim=-1,
         )
         gate = gate.reshape(*input_shape, -1)
         query = self.q_norm(query.view(hidden_shape)).transpose(1, 2)
-        key = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2)
-        value = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        key = self.k_norm(kp.view(hidden_shape)).transpose(1, 2)
+        value = vp.view(hidden_shape).transpose(1, 2)
         cos, sin = rotary
         query, key = apply_partial_rotary(query, key, cos, sin)
         output = attention(
