@@ -183,3 +183,52 @@ func BenchmarkInMemoryExactInsertFullLiveCache(b *testing.B) {
 		}
 	}
 }
+
+// One sweep must delete only a bounded batch while it holds the write lock,
+// and the rest of the backlog must still be reclaimed without traffic.
+func TestInMemoryExactTierSweepWorkIsBounded(t *testing.T) {
+	store := NewInMemoryCache(InMemoryCacheOptions{Enabled: true})
+	t.Cleanup(func() { _ = store.Close() })
+	const backlog = 4 * exactSweepBatch
+
+	store.mu.Lock()
+	past := time.Now().Add(-time.Second)
+	for i := 0; i < backlog; i++ {
+		store.storeExactLocked(fmt.Sprintf("expired-%d", i), exactMemoryEntry{expiresAt: past})
+	}
+	store.sweepExpiredExactLocked(time.Now())
+	left := len(store.exactEntries)
+	store.mu.Unlock()
+	if want := backlog - exactSweepBatch; left != want {
+		t.Fatalf("one sweep left %d entries, want %d", left, want)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for exactResident(store) > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if resident := exactResident(store); resident != 0 {
+		t.Fatalf("%d expired exact entries are still resident", resident)
+	}
+}
+
+// BenchmarkInMemoryExactSweepStaggeredExpiry measures the sweep run when one
+// entry expires while 100,000 long-lived entries are resident, which is what
+// each of a series of staggered expirations costs under the write lock.
+func BenchmarkInMemoryExactSweepStaggeredExpiry(b *testing.B) {
+	store := NewInMemoryCache(InMemoryCacheOptions{Enabled: true})
+	b.Cleanup(func() { _ = store.Close() })
+	for i := 0; i < 100000; i++ {
+		if err := store.AddExact(context.Background(), "p", fmt.Sprintf("long-%d", i), []byte("answer"), 3600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		store.mu.Lock()
+		store.storeExactLocked("short", exactMemoryEntry{expiresAt: time.Now().Add(-time.Second)})
+		store.sweepExpiredExactLocked(time.Now())
+		store.mu.Unlock()
+	}
+}

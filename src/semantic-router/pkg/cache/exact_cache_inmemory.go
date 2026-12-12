@@ -3,6 +3,7 @@
 package cache
 
 import (
+	"container/heap"
 	"context"
 	"time"
 )
@@ -11,6 +12,42 @@ type exactMemoryEntry struct {
 	responseBody []byte
 	storedAt     time.Time
 	expiresAt    time.Time
+	expiry       *exactExpiry // nil when the entry never expires
+}
+
+// exactSweepBatch caps the entries one sweep deletes while holding the write
+// lock. A larger backlog is finished by follow-up sweeps.
+const exactSweepBatch = 128
+
+type exactExpiry struct {
+	key       string
+	expiresAt time.Time
+	index     int // position in the heap
+}
+
+// exactExpiryHeap orders the expiring exact entries by expiry, earliest first,
+// so a sweep reaches the expired ones without scanning the live ones.
+type exactExpiryHeap []*exactExpiry
+
+func (h exactExpiryHeap) Len() int           { return len(h) }
+func (h exactExpiryHeap) Less(i, j int) bool { return h[i].expiresAt.Before(h[j].expiresAt) }
+func (h exactExpiryHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].index, h[j].index = i, j
+}
+
+func (h *exactExpiryHeap) Push(x any) {
+	item := x.(*exactExpiry)
+	item.index = len(*h)
+	*h = append(*h, item)
+}
+
+func (h *exactExpiryHeap) Pop() any {
+	old := *h
+	item := old[len(old)-1]
+	old[len(old)-1] = nil
+	*h = old[:len(old)-1]
+	return item
 }
 
 // FindExact returns a response without running embedding inference.
@@ -30,7 +67,7 @@ func (c *InMemoryCache) FindExact(ctx context.Context, partition string, fingerp
 	}
 	if !entry.expiresAt.IsZero() && time.Now().After(entry.expiresAt) {
 		c.mu.Lock()
-		delete(c.exactEntries, key)
+		c.deleteExactLocked(key)
 		c.mu.Unlock()
 		return LookupResult{}, nil
 	}
@@ -70,26 +107,46 @@ func (c *InMemoryCache) AddExact(
 		c.maxEntries > 0 && len(c.exactEntries) >= c.maxEntries {
 		c.evictExactLocked(time.Now())
 	}
-	c.exactEntries[key] = entry
-	c.scheduleExactSweepLocked(entry.expiresAt)
+	c.storeExactLocked(key, entry)
 	return nil
 }
 
-// scheduleExactSweepLocked makes sure a sweep runs once an entry expiring at
-// expiresAt has expired, so expired entries are reclaimed without a lookup or
-// further writes. c.exactNextExpiry is the earliest expiry a sweep has not yet
-// handled. Caller must hold the write lock.
-func (c *InMemoryCache) scheduleExactSweepLocked(expiresAt time.Time) {
-	if expiresAt.IsZero() || c.exactClosed {
+// storeExactLocked stores entry under key and tracks its expiry. Caller must
+// hold the write lock.
+func (c *InMemoryCache) storeExactLocked(key string, entry exactMemoryEntry) {
+	c.deleteExactLocked(key)
+	if !entry.expiresAt.IsZero() {
+		entry.expiry = &exactExpiry{key: key, expiresAt: entry.expiresAt}
+		heap.Push(&c.exactExpiries, entry.expiry)
+	}
+	c.exactEntries[key] = entry
+	c.scheduleExactSweepLocked()
+}
+
+// deleteExactLocked removes key and its tracked expiry. Caller must hold the
+// write lock.
+func (c *InMemoryCache) deleteExactLocked(key string) {
+	if entry, ok := c.exactEntries[key]; ok && entry.expiry != nil {
+		heap.Remove(&c.exactExpiries, entry.expiry.index)
+	}
+	delete(c.exactEntries, key)
+}
+
+// scheduleExactSweepLocked makes sure a sweep runs once the earliest tracked
+// entry has expired, so expired entries are reclaimed without a lookup or
+// further writes. Caller must hold the write lock.
+func (c *InMemoryCache) scheduleExactSweepLocked() {
+	if c.exactClosed || len(c.exactExpiries) == 0 {
 		return
 	}
-	if !c.exactNextExpiry.IsZero() && !expiresAt.Before(c.exactNextExpiry) {
+	next := c.exactExpiries[0].expiresAt
+	if !c.exactNextSweep.IsZero() && !next.Before(c.exactNextSweep) {
 		return
 	}
-	c.exactNextExpiry = expiresAt
+	c.exactNextSweep = next
 	// A sweep deletes an entry once now is after its expiry; the extra
 	// millisecond keeps the timer from firing at the boundary.
-	delay := time.Until(expiresAt) + time.Millisecond
+	delay := time.Until(next) + time.Millisecond
 	if c.exactSweepTimer == nil {
 		c.exactSweepTimer = time.AfterFunc(delay, c.runExactSweep)
 		return
@@ -104,44 +161,35 @@ func (c *InMemoryCache) runExactSweep() {
 	if c.exactClosed {
 		return
 	}
+	c.exactNextSweep = time.Time{}
 	c.sweepExpiredExactLocked(time.Now())
 }
 
-// sweepExpiredExactLocked deletes every expired exact entry and schedules the
-// next sweep at the earliest remaining expiry. Caller must hold the write
-// lock.
-func (c *InMemoryCache) sweepExpiredExactLocked(now time.Time) int {
-	removed := 0
-	var next time.Time
-	for key, entry := range c.exactEntries {
-		if entry.expiresAt.IsZero() {
-			continue
-		}
-		if now.After(entry.expiresAt) {
-			delete(c.exactEntries, key)
-			removed++
-			continue
-		}
-		if next.IsZero() || entry.expiresAt.Before(next) {
-			next = entry.expiresAt
-		}
+// sweepExpiredExactLocked deletes up to exactSweepBatch expired exact entries,
+// earliest first, and schedules the next sweep. Entries left over are already
+// due, so that sweep runs as soon as the lock is released. Caller must hold
+// the write lock.
+func (c *InMemoryCache) sweepExpiredExactLocked(now time.Time) {
+	for removed := 0; removed < exactSweepBatch && c.hasExpiredExactLocked(now); removed++ {
+		c.deleteExactLocked(c.exactExpiries[0].key)
 	}
-	c.exactNextExpiry = time.Time{}
-	c.scheduleExactSweepLocked(next)
-	return removed
+	c.scheduleExactSweepLocked()
 }
 
-// evictExactLocked makes room for one exact entry. Expired entries go first;
-// only when none has expired does a live entry make way. The full sweep runs
-// only once the earliest tracked expiry has passed, so inserts into a full
-// tier of live entries do not scan it. Caller must hold the write lock.
+func (c *InMemoryCache) hasExpiredExactLocked(now time.Time) bool {
+	return len(c.exactExpiries) > 0 && now.After(c.exactExpiries[0].expiresAt)
+}
+
+// evictExactLocked makes room for one exact entry. An expired entry goes
+// first; only when none has expired does a live entry make way. Caller must
+// hold the write lock.
 func (c *InMemoryCache) evictExactLocked(now time.Time) {
-	if !c.exactNextExpiry.IsZero() && now.After(c.exactNextExpiry) &&
-		c.sweepExpiredExactLocked(now) > 0 {
+	if c.hasExpiredExactLocked(now) {
+		c.deleteExactLocked(c.exactExpiries[0].key)
 		return
 	}
 	for key := range c.exactEntries {
-		delete(c.exactEntries, key)
+		c.deleteExactLocked(key)
 		break
 	}
 }
