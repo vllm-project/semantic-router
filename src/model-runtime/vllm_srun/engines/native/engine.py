@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, TypeVar, cast
+from typing import Any, ClassVar, TypeVar, cast
 
 import torch
 from torch import nn
@@ -34,6 +34,7 @@ from ...plugins.base import (
     TreeOutput,
 )
 from ...scheduler.planner import padded
+from ...split import Split
 from . import fast, models, quantized
 from . import threads as adaptive_threads
 from .adapters import load_adapter_network
@@ -53,7 +54,7 @@ from .models.forest import ForestShape
 from .models.gated_lora import Gate, attach_gated
 from .models.lora import attach, fold_scaling
 from .models.packed import Packed, packed_unavailable
-from .models.qwen3_5 import Qwen3_5Backbone, noncausal_masks, rope_index
+from .models.qwen3_5 import MODEL_TYPE, Qwen3_5Backbone, noncausal_masks, rope_index
 from .models.qwen3_5_decode import greedy, pad_batch
 from .models.tree import Tree
 from .reduced import REDUCED_AUTOCAST, linear_bytes, reduced_view, unavailable
@@ -308,7 +309,9 @@ class NativeEngineModel(EngineModel):
         does (``fast.NoncausalMasks``), so its graphs capture those. A
         block-masked (state-once) backbone takes only the fused layers and
         builds its row masks per forward (``state_once_mask``); its branched
-        forwards replay their own graphs (``branch_graphs``).
+        forwards replay their own graphs (``branch_graphs``). A split model
+        takes only the fused layers: each stage's run on its own device, which
+        the backbone makes current where the stage starts.
         """
         options, backbone = self.options, self.backbone
         if options.fused_kernels:
@@ -316,6 +319,10 @@ class NativeEngineModel(EngineModel):
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
                 self.fast["fused_skipped"] = reason
+        if options.split is not None:
+            if options.graphs:
+                self.fast["graphs_skipped"] = "a split model replays no graphs"
+            return
         if getattr(backbone, "state_once", False) and options.graphs:
             # Branched forwards replay per bucket (``models/branch.py`` ``static_layout``). A bucket
             # of at most BRANCH_GRAPH_TOKENS rows is captured the first time it runs: its capture
@@ -1414,6 +1421,7 @@ class NativeEngine(Engine):
     name = "native"
     auto_priority = 0
     dtypes = ("auto", "float32", "bfloat16", "float16")
+    splits: ClassVar[bool] = True
 
     @classmethod
     def descriptor(cls) -> dict[str, Any]:
@@ -1557,12 +1565,17 @@ class NativeEngine(Engine):
         options: EngineOptions,
     ) -> NativeEngineModel:
         target = accelerator.torch_device(device)
+        split = options.split
+        if split is not None:
+            split_backbone(stacks, spec, split, target)
         for module in (
             stacks.backbone,
             *stacks.branches.values(),
             *stacks.towers.values(),
         ):
-            module.to(target).eval()
+            if split is None or module is not stacks.backbone:
+                module.to(target)
+            module.eval()
             quantized.prepare(module)
         kind = (
             spec.dtype.reduced_cpu if target.type == "cpu" else spec.dtype.reduced_gpu
@@ -1578,6 +1591,27 @@ class NativeEngine(Engine):
             kind if options.reduced_precision and spec.encoder else None,
             stacks.towers,
         )
+
+
+def split_backbone(
+    stacks: HostStacks, spec: ModelSpec, split: Split, target: torch.device
+) -> None:
+    """The backbone's layers on the devices of ``split``, which runs a Qwen3.5 backbone alone."""
+    if spec.backbone.model_type != MODEL_TYPE or not isinstance(
+        stacks.backbone, Qwen3_5Backbone
+    ):
+        raise ValueError(
+            f"a split runs Qwen3.5 decoder layers only, not {spec.backbone.model_type!r}"
+        )
+    if stacks.branches:
+        raise ValueError("a split model runs no branches or adapter networks")
+    if spec.backbone.gated:
+        raise ValueError("a split model runs no gated adapters")
+    if split.devices[split.towers] != target:
+        raise ValueError(
+            f"a split model's towers run on its device {target}, not {split.devices[split.towers]}"
+        )
+    stacks.backbone.split_across(split)
 
 
 def build_on_meta(spec: BackboneSpec) -> nn.Module:
