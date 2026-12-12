@@ -254,7 +254,7 @@ class AdapterSpec:
 
 @dataclass(frozen=True)
 class GatedAdapterSpec:
-    """A gated LoRA adapter on the backbone's own Linears, switched on per forward (``ForwardBatch.adapter``).
+    """A gated LoRA adapter on the backbone's own Linears, switched on per row of a forward (``ForwardBatch.adapter``).
 
     ``weight_file`` holds FP32 factors ``<module>.A`` (rank x in) and
     ``<module>.B`` (out x rank), modules named as in the backbone. With the
@@ -475,10 +475,11 @@ class ForwardBatch:
     (``BranchBatch``): each row then runs alone under the backbone's state-once
     mask, the computation a branched forward reproduces (never packed).
     ``adapter`` switches one of the backbone's gated adapters on for this
-    forward, on the rows it names (``AdapterGate``; never packed, shared or
-    with images). ``noncausal`` runs the padded text rows under the noncausal
-    full-attention mask whatever the backbone's own layout (a state-once
-    backbone with the whole prompt as one block).
+    forward, on the rows it names (``AdapterGate``), or names each row's
+    adapter (a tuple, None for a row with every adapter off); never packed,
+    shared or with images. ``noncausal`` runs the padded text rows under the
+    noncausal full-attention mask whatever the backbone's own layout (a
+    state-once backbone with the whole prompt as one block).
     """
 
     input_ids: torch.Tensor
@@ -490,7 +491,7 @@ class ForwardBatch:
     images: ImageInputs | None = None
     packed: bool = False
     states: list[int] | None = None
-    adapter: AdapterGate | None = None
+    adapter: AdapterGate | tuple[str | None, ...] | None = None
     noncausal: bool = False
 
 

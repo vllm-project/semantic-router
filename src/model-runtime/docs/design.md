@@ -1159,15 +1159,20 @@ from `--base-path`), verifies with the `decision3` family and runs
 unchanged; the identity covers the package's weight files and the base's
 identity. Over the base's text model sit gated LoRA adapters
 (`BackboneSpec.gated`): FP32 factors on the base's own Linears, at most one
-on per forward, on the rows `ForwardBatch.adapter` names. A gated Linear
-returns `base(x) + ((x.float() @ A.T) @ B.T * alpha / r).to(dtype)` on its
+on per row, on the rows `ForwardBatch.adapter` names. A gated Linear returns
+`base(x) + ((x.float() @ A.T) @ B.T * alpha / r).to(dtype)` on each adapter's
 rows and `base(x)` itself on the others, so a forward with every adapter off
-is the base's. Fused layers and graphs would bypass the gate, so a model with
-gated adapters runs eager on GPUs.
+is the base's. Each product runs over the whole batch, so one forward with
+several adapters gives each row the values of a forward with its adapter
+alone. Fused layers would bypass the gate, so a model with gated
+adapters runs without them on GPUs. Its graphs are captured per set of adapters
+(every adapter off included) and read the gated rows from a device buffer each
+replay rewrites; d3-turbo's branched forwards, which run with every adapter off, replay
+their own.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |
-| Router question IDs (by ID, or ID and trained wording) | `decision` | The base's batch, one pass per adapter, each row keeping its own adapter's pass |
+| Router question IDs (by ID, or ID and trained wording) | `decision` | The base's batch in one forward, each row with its own adapter on |
 | `decision_task_adapters` IDs and `prefix:` keys | Their own (`decision_df`, `decision_hz`, ...) | As above |
 | `"decision_adapter": true` with `decision_opt_in` | `decision_optin` (or `decision`) | As above |
 | Every other Choice, Noul and Score question | None | The base's own |

@@ -50,7 +50,7 @@ from .models.branch import (
 )
 from .models.common import RMS_NORMS
 from .models.forest import ForestShape
-from .models.gated_lora import Gate, attach_gated
+from .models.gated_lora import Gate, attach_gated, spread
 from .models.lora import attach, fold_scaling
 from .models.packed import Packed, packed_unavailable
 from .models.qwen3_5 import Qwen3_5Backbone, noncausal_masks, rope_index
@@ -274,11 +274,8 @@ class NativeEngineModel(EngineModel):
             else packed_unavailable(backbone, self.kernels)
         )
         if self.gated:
-            # Fused layers bypass the wrapped Linears and graphs replay with every adapter off.
             self.fast["gated_adapters"] = self.gated
-            if self.device.type == "cuda":
-                self.fast["fast_path_skipped"] = "gated adapters run eager"
-        elif self.device.type == "cuda" and not spec.encoder:
+        if self.device.type == "cuda" and not spec.encoder:
             self._install_fast()
         if (
             nvfp4
@@ -311,7 +308,10 @@ class NativeEngineModel(EngineModel):
         forwards replay their own graphs (``branch_graphs``).
         """
         options, backbone = self.options, self.backbone
-        if options.fused_kernels:
+        if options.fused_kernels and self.gated:
+            # Fused layers bypass the wrapped Linears.
+            self.fast["fused_skipped"] = "gated adapters run eager"
+        elif options.fused_kernels:
             reason = fast.fused_unavailable(backbone, self.kernels)
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
@@ -348,7 +348,9 @@ class NativeEngineModel(EngineModel):
             )
         elif options.graphs:
             assert self.masks is not None
-            self.graphs = fast.Graphs(backbone, self.masks)
+            self.graphs = fast.Graphs(
+                backbone, self.masks, gate=self.gate if self.gated else None
+            )
 
     def receipt(self) -> dict[str, Any]:
         """What runs this model: kernels, fast-path pieces and graph statistics."""
@@ -916,8 +918,9 @@ class NativeEngineModel(EngineModel):
             batch.shared_prefix or batch.packed or batch.images is not None
         )
         if adapter is not None:
-            if adapter.name not in self.gated:
-                raise ValueError(f"the model has no gated adapter {adapter.name!r}")
+            for name in spread(adapter)[0]:
+                if name not in self.gated:
+                    raise ValueError(f"the model has no gated adapter {name!r}")
             if not padded_text:
                 raise ValueError("an adapter gate runs padded text rows only")
         if batch.noncausal and not (padded_text and batch.states is None):

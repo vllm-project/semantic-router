@@ -1255,7 +1255,7 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         images: ImageInputs | None,
         states: list[int] | None = None,
         packed: bool = False,
-        adapter: AdapterGate | None = None,
+        adapter: AdapterGate | tuple[str | None, ...] | None = None,
         noncausal: bool = False,
     ) -> list[list[float] | None]:
         """Each item's probabilities from one forward (``adapter`` and ``noncausal`` as ``ForwardBatch``'s)."""
