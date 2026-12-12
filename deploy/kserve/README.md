@@ -44,8 +44,15 @@ deploy/kserve/deploy.sh \
   --dry-run
 ```
 
-`--dry-run` is the safest way to inspect the selected ConfigMaps, Deployment,
-Services, Route, storage, and permissions before the script applies them.
+`--dry-run` prints the generated manifests without creating or updating cluster
+resources. It reads existing predictor Service IPs and previews the Service
+selectors. If a Service has no ClusterIP yet, the script warns and uses
+`10.0.0.1` as a placeholder in the preview.
+
+If the namespace is unavailable, the preview skips model validation and
+continues without prompting to create the namespace. Run the deployment
+without `--dry-run` to resolve the actual Service IPs before applying the
+Router configuration.
 
 ## CPU simulator
 
