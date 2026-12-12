@@ -145,7 +145,8 @@ Kubernetes 删除 pod 时，先运行容器的 `preStop` hook（如果有），�
 3. **5 秒**，供 Router 自身的资源退役。
 
 请给 pod 至少 preStop + 排空 + 5 秒的宽限期，并留出余量：宽限期用完时，Kubernetes 会强制终止 Router，不管它在做什么。
-默认值（没有 preStop、25 秒排空、Kubernetes 的 30 秒）刚好用满，没有余量。对于运行更久的请求，例如长时间生成或 agent
+Helm chart 的默认值（5 秒 preStop sleep、25 秒排空、40 秒宽限期）留有 5 秒余量；在 values 中设置的 `lifecycle` 会替换这个
+preStop，设置为 `{}` 则去掉它。没有 preStop 时，25 秒排空刚好用满 Kubernetes 的 30 秒，没有余量。对于运行更久的请求，例如长时间生成或 agent
 会话，请同时调大排空时间和宽限期。例如请求最长约 100 秒时：
 
 ```yaml
