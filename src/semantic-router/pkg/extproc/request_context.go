@@ -586,6 +586,7 @@ type RequestContext struct {
 	// contract and neutral request.
 	SourceFormat    llmprotocol.WireFormat
 	TargetFormat    llmprotocol.WireFormat
+	decisionMedia   map[string]modelservice.DecisionMedia
 	SemanticRequest *llmprotocol.Request
 	// FallbackRequest preserves the input before candidate-specific compression.
 	FallbackRequest          *llmprotocol.Request

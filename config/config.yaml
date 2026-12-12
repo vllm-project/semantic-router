@@ -3231,6 +3231,13 @@ global:
           max_tokens: 4096
           overflow: reject
       # Unbound examples below: nothing resolves to them, so they do not load.
+      decision-media-example:
+        provider: model_runtime
+        artifact: vllm-sr/d3-lite
+        input:
+          media:
+            images: {max_count: 2, max_bytes: 4000000}
+            videos: {max_count: 1, max_bytes: 16000000}
       scores-head:
         provider: model_runtime
         artifact: vllm-sr/Vela-1.0-Encoder-307M-Hazard

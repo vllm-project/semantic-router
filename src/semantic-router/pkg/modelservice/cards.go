@@ -21,6 +21,8 @@ type ModelCard struct {
 	ModelSHA256    string
 	ManifestSHA256 string
 	Surfaces       []string
+	ImageMaxBytes  int
+	VideoMaxBytes  int
 	QuestionTypes  []string
 	Presets        []string
 	Modalities     []string
@@ -194,6 +196,8 @@ func decodeCard(card api.ModelCard) ModelCard {
 		}
 	}
 	if card.Limits != nil {
+		decoded.ImageMaxBytes = deref(card.Limits.ImageMaxBytes)
+		decoded.VideoMaxBytes = deref(card.Limits.VideoMaxBytes)
 		decoded.MaxInputTokens = deref(card.Limits.MaxInputTokens)
 		decoded.MaxScanTokens = deref(card.Limits.MaxScanTokens)
 		decoded.MaxInputs = deref(card.Limits.MaxInputs)

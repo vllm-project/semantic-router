@@ -113,6 +113,7 @@ COPY src/semantic-router/pkg/systemoneprotocol/ /app/src/semantic-router/pkg/sys
 COPY src/semantic-router/pkg/tokencount/tokenizerspec/ /app/src/semantic-router/pkg/tokencount/tokenizerspec/
 COPY src/semantic-router/pkg/upstream/ /app/src/semantic-router/pkg/upstream/
 COPY src/semantic-router/pkg/utils/contentcoding/ /app/src/semantic-router/pkg/utils/contentcoding/
+COPY src/semantic-router/pkg/utils/decisionmedia/ /app/src/semantic-router/pkg/utils/decisionmedia/
 COPY src/semantic-router/pkg/configsnapshot/historylock/ /app/src/semantic-router/pkg/configsnapshot/historylock/
 COPY src/semantic-router/pkg/websearch/ /app/src/semantic-router/pkg/websearch/
 

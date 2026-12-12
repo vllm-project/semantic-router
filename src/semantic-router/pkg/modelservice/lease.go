@@ -275,6 +275,7 @@ func (l *Lease) observe(m member, deployment, surface string, started time.Time,
 // other questions to the same model.
 func (l *Lease) Decide(ctx context.Context, deployment string, request Request) (Response, error) {
 	ctx = WithMeterDeployment(ctx, deployment)
+	request = attachDecisionMedia(ctx, deployment, request)
 	m, err := l.call(deployment)
 	if err != nil {
 		return Response{}, err
