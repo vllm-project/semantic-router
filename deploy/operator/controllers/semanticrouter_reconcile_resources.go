@@ -207,17 +207,24 @@ func (r *SemanticRouterReconciler) readyLegacyReplicaSets(ctx context.Context, d
 }
 
 // hasReadyGatewayReplicaSet reports whether an owned ReplicaSet running a
-// -gateway=<other> template still has ready Pods. A pinned legacy image cannot
-// start that template, so the failed rollout leaves no ready Pod and must not
-// count as a deliberate mode switch.
-func (r *SemanticRouterReconciler) hasReadyGatewayReplicaSet(ctx context.Context, deployment *appsv1.Deployment, mode string) (bool, error) {
+// -gateway=<other> template on the pinned image still has ready Pods. A pinned
+// legacy image cannot start that template, so the failed rollout leaves no
+// ready Pod and must not count as a deliberate mode switch. A ready Pod from a
+// previous image proves nothing about the pinned one, so it does not count
+// either.
+func (r *SemanticRouterReconciler) hasReadyGatewayReplicaSet(ctx context.Context, deployment *appsv1.Deployment, mode, image string) (bool, error) {
 	owned, err := r.deploymentReplicaSets(ctx, deployment)
 	if err != nil {
 		return false, err
 	}
 	for i := range owned {
-		if owned[i].Status.ReadyReplicas > 0 &&
-			podTemplateUsesOtherGateway(&owned[i].Spec.Template, mode) {
+		template := &owned[i].Spec.Template
+		if owned[i].Status.ReadyReplicas == 0 ||
+			len(template.Spec.Containers) == 0 ||
+			template.Spec.Containers[0].Image != image {
+			continue
+		}
+		if podTemplateUsesOtherGateway(template, mode) {
 			return true, nil
 		}
 	}
@@ -308,15 +315,18 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 
 	// Removing gateway.existingRef from a current image switches the Deployment
 	// to standalone on purpose. Record it before the template changes, so the
-	// next reconcile does not restore the ready legacy ReplicaSet. A template
-	// in integration mode only proves the switch when its Pods became ready: a
-	// pinned legacy image cannot start it, and that failed rollout must still
-	// fall back to the ready legacy ReplicaSet.
+	// next reconcile does not restore the ready legacy ReplicaSet. The marker
+	// names the image that made the switch: after spec.image changes, even back
+	// to a legacy image, it no longer suppresses the fallback. A template in
+	// integration mode only proves the switch when its Pods became ready on that
+	// image: a pinned legacy image cannot start it, and that failed rollout must
+	// still fall back to the ready legacy ReplicaSet.
+	image := semanticRouterImage(sr)
 	standaloneRequested := gatewayMode == GatewayModeStandalone &&
-		found.Annotations[standaloneRequestedAnnotation] == "true"
+		found.Annotations[standaloneRequestedAnnotation] == image
 	if gatewayMode == GatewayModeStandalone &&
 		podTemplateUsesOtherGateway(&found.Spec.Template, GatewayModeStandalone) {
-		readyGateway, readyErr := r.hasReadyGatewayReplicaSet(ctx, found, GatewayModeStandalone)
+		readyGateway, readyErr := r.hasReadyGatewayReplicaSet(ctx, found, GatewayModeStandalone, image)
 		if readyErr != nil {
 			return readyErr
 		}
@@ -359,7 +369,7 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 	// ordinary reconciles do not undo the restart.
 	keepOtherPodAnnotations(deployment, found, podAnnotations)
 	annotations := recordManagedAnnotations(found.Annotations, managedPodAnnotationsAnnotation, podAnnotations)
-	annotations = recordStandaloneRequested(annotations, standaloneRequested)
+	annotations = recordStandaloneRequested(annotations, image, standaloneRequested)
 
 	if !reflect.DeepEqual(found.Spec, deployment.Spec) || !maps.Equal(found.Annotations, annotations) {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -375,6 +385,7 @@ func (r *SemanticRouterReconciler) reconcileDeployment(ctx context.Context, sr *
 			found.Spec = deployment.Spec
 			found.Annotations = recordStandaloneRequested(
 				recordManagedAnnotations(found.Annotations, managedPodAnnotationsAnnotation, podAnnotations),
+				image,
 				standaloneRequested,
 			)
 			return r.Update(ctx, found)

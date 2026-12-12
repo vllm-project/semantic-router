@@ -71,13 +71,13 @@ func recordManagedAnnotations(annotations map[string]string, recordKey string, d
 	return recorded
 }
 
-// recordStandaloneRequested sets or clears the marker that a current image was
+// recordStandaloneRequested sets or clears the marker that the given image was
 // switched to standalone on purpose. annotations is not modified.
-func recordStandaloneRequested(annotations map[string]string, requested bool) map[string]string {
+func recordStandaloneRequested(annotations map[string]string, image string, requested bool) map[string]string {
 	recorded := make(map[string]string, len(annotations)+1)
 	maps.Copy(recorded, annotations)
 	if requested {
-		recorded[standaloneRequestedAnnotation] = "true"
+		recorded[standaloneRequestedAnnotation] = image
 	} else {
 		delete(recorded, standaloneRequestedAnnotation)
 	}

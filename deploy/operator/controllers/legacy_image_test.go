@@ -281,8 +281,8 @@ func TestExistingRefModeSwitchAppliesStandaloneTemplate(t *testing.T) {
 		container.ReadinessProbe.HTTPGet.Port.StrVal != DefaultListenerName {
 		t.Fatalf("mode switch did not apply the standalone HTTP readiness probe: %+v", container.ReadinessProbe)
 	}
-	if got.Annotations[standaloneRequestedAnnotation] != "true" {
-		t.Fatalf("mode switch was not recorded on the Deployment: %v", got.Annotations)
+	if got.Annotations[standaloneRequestedAnnotation] != image {
+		t.Fatalf("mode switch was not recorded for image %q on the Deployment: %v", image, got.Annotations)
 	}
 
 	// The next reconcile sees the standalone template and the same ready legacy
@@ -390,8 +390,183 @@ func TestFailedGatewayRolloutWithPinnedLegacyImageRestoresLegacyTemplate(t *test
 			t.Fatalf("standalone args were applied to a pinned legacy image: %v", containers[0].Args)
 		}
 	}
-	if got.Annotations[standaloneRequestedAnnotation] == "true" {
+	if got.Annotations[standaloneRequestedAnnotation] == legacyImage {
 		t.Fatalf("failed gateway rollout was recorded as a deliberate switch: %v", got.Annotations)
+	}
+}
+
+// TestMixedImageGatewayRolloutDoesNotConfirmSwitch covers the review follow-up
+// on #7785: a ready integration-mode ReplicaSet left over from a previous image
+// proves nothing about the pinned legacy image. Removing existingRef must still
+// restore the ready legacy ReplicaSet of the pinned image.
+func TestMixedImageGatewayRolloutDoesNotConfirmSwitch(t *testing.T) {
+	ctx := context.Background()
+	legacyImage := "example.test/router:legacy"
+	previousImage := "example.test/router:current"
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default", UID: types.UID("sr-uid")},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Image: vllmv1alpha1.ImageSpec{Repository: legacyImage},
+		},
+	}
+	labels := semanticRouterLabels(sr)
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name, Namespace: sr.Namespace, UID: types.UID("deploy-uid")},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "semantic-router",
+						Image: legacyImage,
+						Args:  []string{"-gateway=extproc"},
+					}},
+				},
+			},
+		},
+	}
+	legacyTemplate := corev1.PodTemplateSpec{
+		ObjectMeta: metav1.ObjectMeta{Labels: labels},
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{
+				{Name: "semantic-router", Image: legacyImage, Args: []string{"-config=/etc/config.yaml"}},
+				{Name: "envoy-proxy", Image: "envoyproxy/envoy:v1.35.3"},
+			},
+		},
+	}
+	legacyReplicaSet := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-legacy", Namespace: sr.Namespace, Labels: labels},
+		Spec:       appsv1.ReplicaSetSpec{Template: legacyTemplate},
+		Status:     appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1},
+	}
+	// This integration-mode ReplicaSet became ready on the previous image. It
+	// says nothing about whether the pinned legacy image can run that template.
+	gatewayReplicaSet := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-gateway", Namespace: sr.Namespace, Labels: labels},
+		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Labels: labels},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{
+				Name:  "semantic-router",
+				Image: previousImage,
+				Args:  []string{"-gateway=extproc"},
+			}}},
+		}},
+		Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1},
+	}
+	s := newOperatorTestScheme(t)
+	for _, rs := range []*appsv1.ReplicaSet{legacyReplicaSet, gatewayReplicaSet} {
+		if err := controllerutil.SetControllerReference(deployment, rs, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).
+		WithObjects(sr, deployment, legacyReplicaSet, gatewayReplicaSet, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-config", Namespace: sr.Namespace},
+		}).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	if err := r.reconcileDeployment(ctx, sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("reconcileDeployment: %v", err)
+	}
+	got := &appsv1.Deployment{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
+		t.Fatal(err)
+	}
+	containers := got.Spec.Template.Spec.Containers
+	if len(containers) != 2 || containers[1].Name != "envoy-proxy" {
+		t.Fatalf("ready legacy template of the pinned image was not restored: %+v", containers)
+	}
+	for _, arg := range containers[0].Args {
+		if arg == "-gateway=standalone" {
+			t.Fatalf("standalone args were applied to a pinned legacy image: %v", containers[0].Args)
+		}
+	}
+	if got.Annotations[standaloneRequestedAnnotation] == legacyImage {
+		t.Fatalf("a previous image's gateway rollout was recorded as a deliberate switch: %v", got.Annotations)
+	}
+}
+
+// TestImageChangeAfterConfirmedSwitchRestoresReadyLegacyReplicaSet covers the
+// review follow-up on #7785: the switch marker belongs to the image that made
+// the switch. Rolling spec.image back to a legacy image must fall back to that
+// image's ready legacy ReplicaSet instead of stalling on the standalone
+// template.
+func TestImageChangeAfterConfirmedSwitchRestoresReadyLegacyReplicaSet(t *testing.T) {
+	ctx := context.Background()
+	legacyImage := "example.test/router:legacy"
+	confirmedImage := "example.test/router:confirmed"
+	sr := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "default", UID: types.UID("sr-uid")},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			Image: vllmv1alpha1.ImageSpec{Repository: legacyImage},
+		},
+	}
+	labels := semanticRouterLabels(sr)
+	// The switch was confirmed on confirmedImage; spec.image has since been
+	// rolled back to the legacy image, whose Pods still run the old template.
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        sr.Name,
+			Namespace:   sr.Namespace,
+			UID:         types.UID("deploy-uid"),
+			Annotations: map[string]string{standaloneRequestedAnnotation: confirmedImage},
+		},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "semantic-router",
+						Image: legacyImage,
+						Args:  []string{"-gateway=standalone"},
+					}},
+				},
+			},
+		},
+	}
+	legacyReplicaSet := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-legacy", Namespace: sr.Namespace, Labels: labels},
+		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Labels: labels},
+			Spec: corev1.PodSpec{
+				Containers: []corev1.Container{
+					{Name: "semantic-router", Image: legacyImage, Args: []string{"-config=/etc/config.yaml"}},
+					{Name: "envoy-proxy", Image: "envoyproxy/envoy:v1.35.3"},
+				},
+			},
+		}},
+		Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1},
+	}
+	s := newOperatorTestScheme(t)
+	if err := controllerutil.SetControllerReference(deployment, legacyReplicaSet, s); err != nil {
+		t.Fatal(err)
+	}
+	cl := fake.NewClientBuilder().WithScheme(s).
+		WithObjects(sr, deployment, legacyReplicaSet, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: sr.Name + "-config", Namespace: sr.Namespace},
+		}).Build()
+	r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+	if err := r.reconcileDeployment(ctx, sr, GatewayModeStandalone); err != nil {
+		t.Fatalf("reconcileDeployment: %v", err)
+	}
+	got := &appsv1.Deployment{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, got); err != nil {
+		t.Fatal(err)
+	}
+	containers := got.Spec.Template.Spec.Containers
+	if len(containers) != 2 || containers[1].Name != "envoy-proxy" {
+		t.Fatalf("ready legacy template of the rolled-back image was not restored: %+v", containers)
+	}
+	for _, arg := range containers[0].Args {
+		if arg == "-gateway=standalone" {
+			t.Fatalf("standalone args were applied to the rolled-back legacy image: %v", containers[0].Args)
+		}
+	}
+	if got.Annotations[standaloneRequestedAnnotation] == confirmedImage {
+		t.Fatalf("a switch confirmed for another image still suppressed the fallback: %v", got.Annotations)
 	}
 }
 
