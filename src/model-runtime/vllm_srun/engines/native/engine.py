@@ -279,9 +279,6 @@ class NativeEngineModel(EngineModel):
             self.fast["gated_adapters"] = self.gated
             if self.device.type == "cuda":
                 self.fast["fast_path_skipped"] = "gated adapters run eager"
-        elif options.split is not None:
-            if self.device.type == "cuda":
-                self.fast["fast_path_skipped"] = "a split model runs eager"
         elif self.device.type == "cuda" and not spec.encoder:
             self._install_fast()
         if (
@@ -312,7 +309,9 @@ class NativeEngineModel(EngineModel):
         does (``fast.NoncausalMasks``), so its graphs capture those. A
         block-masked (state-once) backbone takes only the fused layers and
         builds its row masks per forward (``state_once_mask``); its branched
-        forwards replay their own graphs (``branch_graphs``).
+        forwards replay their own graphs (``branch_graphs``). A split model
+        takes only the fused layers: each stage's run on its own device, which
+        the backbone makes current where the stage starts.
         """
         options, backbone = self.options, self.backbone
         if options.fused_kernels:
@@ -320,6 +319,10 @@ class NativeEngineModel(EngineModel):
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
                 self.fast["fused_skipped"] = reason
+        if options.split is not None:
+            if options.graphs:
+                self.fast["graphs_skipped"] = "a split model replays no graphs"
+            return
         if getattr(backbone, "state_once", False) and options.graphs:
             # Branched forwards replay per bucket (``models/branch.py`` ``static_layout``). A bucket
             # of at most BRANCH_GRAPH_TOKENS rows is captured the first time it runs: its capture
