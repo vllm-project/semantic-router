@@ -95,6 +95,12 @@ interface MixtureEditorState {
   etag: string | null
 }
 
+interface PendingRecipeDelete {
+  recipe: RecipeConfig
+  /** ETag of the snapshot the confirmation opened against. */
+  etag: string | null
+}
+
 function useRecipePackages() {
   const [data, setData] = useState<RecipePackageList | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -151,7 +157,7 @@ export default function ConfigPageEntrypointsRecipesSection({
 
   const [entrypointPendingDelete, setEntrypointPendingDelete] =
     useState<PendingEntrypointDelete | null>(null)
-  const [recipePendingDelete, setRecipePendingDelete] = useState<RecipeConfig | null>(null)
+  const [recipePendingDelete, setRecipePendingDelete] = useState<PendingRecipeDelete | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [mixtureEditor, setMixtureEditor] = useState<MixtureEditorState | null>(null)
@@ -307,7 +313,7 @@ export default function ConfigPageEntrypointsRecipesSection({
 
   const confirmDeleteRecipe = async () => {
     if (!recipePendingDelete) return
-    const blocker = getRecipeDeleteBlocker(config, recipePendingDelete.name)
+    const blocker = getRecipeDeleteBlocker(config, recipePendingDelete.recipe.name)
     if (blocker) {
       setDeleteError(blocker)
       return
@@ -317,11 +323,14 @@ export default function ConfigPageEntrypointsRecipesSection({
     try {
       const nextConfig = cloneConfigData(config)
       nextConfig.recipes = (nextConfig.recipes ?? []).filter(
-        (recipe) => recipe.name !== recipePendingDelete.name,
+        (recipe) => recipe.name !== recipePendingDelete.recipe.name,
       )
-      await saveConfig(nextConfig)
-      if (activeRow?.id === recipePendingDelete.name) update({ recipe: null, view: null })
-      toast.success(`${recipePendingDelete.name} deleted`)
+      // Keep the ETag of the snapshot the confirmation opened against, so a
+      // retry after a 409 reload cannot delete the recipe that replaced this
+      // one under the same name.
+      await saveConfig(nextConfig, recipePendingDelete.etag)
+      if (activeRow?.id === recipePendingDelete.recipe.name) update({ recipe: null, view: null })
+      toast.success(`${recipePendingDelete.recipe.name} deleted`)
       setRecipePendingDelete(null)
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : 'Failed to delete recipe.')
@@ -529,7 +538,7 @@ export default function ConfigPageEntrypointsRecipesSection({
           onEdit={(row) => openRecipeEditor('edit', row.recipe)}
           onDelete={(row) => {
             setDeleteError(getRecipeDeleteBlocker(config, row.recipe.name))
-            setRecipePendingDelete(row.recipe)
+            setRecipePendingDelete({ recipe: row.recipe, etag: configETag })
           }}
           onNewPublicModel={handleNewPublicModel}
           onToggle={(row, mode) => setToggle({ mode, recipe: row.summary })}
@@ -588,7 +597,7 @@ export default function ConfigPageEntrypointsRecipesSection({
         onEdit={(row) => openRecipeEditor('edit', row.recipe)}
         onDelete={(row) => {
           setDeleteError(getRecipeDeleteBlocker(config, row.recipe.name))
-          setRecipePendingDelete(row.recipe)
+          setRecipePendingDelete({ recipe: row.recipe, etag: configETag })
         }}
         onNewPublicModel={handleNewPublicModel}
         onOpenPublicModel={(name) => {
@@ -651,17 +660,20 @@ export default function ConfigPageEntrypointsRecipesSection({
 
       <ConfirmDialog
         isOpen={recipePendingDelete !== null}
-        title={`Delete recipe “${recipePendingDelete?.name ?? ''}”?`}
+        title={`Delete recipe “${recipePendingDelete?.recipe.name ?? ''}”?`}
         description="Delete this named routing profile and all of its decisions."
         confirmLabel="Delete recipe"
-        confirmationText={recipePendingDelete?.name}
+        confirmationText={recipePendingDelete?.recipe.name}
         pending={deletePending}
         details={
           <div className="flex flex-col gap-0.5">
             <span>
-              {collectRecipeTargetModels(recipePendingDelete).length} configured target models
+              {collectRecipeTargetModels(recipePendingDelete?.recipe ?? null).length} configured
+              target models
             </span>
-            <span>{recipePendingDelete?.routing.decisions?.length ?? 0} recipe decisions</span>
+            <span>
+              {recipePendingDelete?.recipe.routing.decisions?.length ?? 0} recipe decisions
+            </span>
           </div>
         }
         errorMessage={deleteError}

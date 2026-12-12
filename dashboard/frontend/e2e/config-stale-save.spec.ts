@@ -52,6 +52,46 @@ const configWithEntrypoints = (names: string[], priority = 10) => ({
   entrypoints: names.map((name) => ({ model_names: [name], recipe: 'default' })),
 })
 
+const configWithSpareRecipe = () => {
+  const base = configWithPriority(10)
+  return {
+    ...base,
+    recipes: [
+      ...base.recipes,
+      {
+        ...base.recipes[0],
+        name: 'spare',
+        decisions: [{ ...base.recipes[0].decisions[0], priority: 5 }],
+      },
+    ],
+  }
+}
+
+/** Two recipes that both hold a decision named "business-route". */
+const configWithRecipePair = () => {
+  const base = configWithPriority(10)
+  return {
+    ...base,
+    recipes: [
+      base.recipes[0],
+      {
+        ...base.recipes[0],
+        name: 'spare',
+        decisions: [{ ...base.recipes[0].decisions[0], priority: 20 }],
+      },
+    ],
+  }
+}
+
+/** Rename a recipe as another tab would after deleting it and creating a new one. */
+const renameRecipe = (config: object, from: string, to: string) => {
+  const recipes = (config as { recipes: Array<{ name: string }> }).recipes
+  return {
+    ...(config as Record<string, unknown>),
+    recipes: recipes.map((recipe) => (recipe.name === from ? { ...recipe, name: to } : recipe)),
+  }
+}
+
 type StaleSaveHarness = {
   /** The ETag of every save attempt, in order. */
   preconditions: Array<string | undefined>
@@ -61,6 +101,8 @@ type StaleSaveHarness = {
   serverPriority: () => number
   /** The public model names the server would hold now. */
   serverEntrypoints: () => string[]
+  /** The recipe names the server would hold now. */
+  serverRecipes: () => string[]
   /** Make the next GET return the current ETag with a body that cannot be parsed. */
   failNextReload: () => void
   /** Simulate another tab saving a newer configuration. */
@@ -120,6 +162,7 @@ async function mockStaleSaveHarness(
     serverPriority: () => server.config.recipes[0].decisions[0].priority,
     serverEntrypoints: () =>
       (server.config.entrypoints ?? []).map((entrypoint) => entrypoint.model_names[0]),
+    serverRecipes: () => server.config.recipes.map((recipe) => recipe.name),
     failNextReload: () => {
       failNextGet = true
     },
@@ -272,4 +315,100 @@ test('a retried entrypoint delete keeps the ETag of the index it opened with', a
   expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
   expect(harness.accepted()).toBe(0)
   expect(harness.serverEntrypoints()).toEqual(['bravo', 'charlie'])
+})
+
+test('a retried recipe delete keeps the ETag of the snapshot it opened with', async ({ page }) => {
+  const harness = await mockStaleSaveHarness(page, configWithSpareRecipe())
+  await page.goto('/routing/recipes')
+
+  await page.getByRole('tab', { name: /Recipes/ }).click()
+  await expect(page.getByRole('button', { name: 'Actions for spare' })).toBeVisible({
+    timeout: 20000,
+  })
+  await page.getByRole('button', { name: 'Actions for spare' }).click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
+  const dialog = page.getByRole('alertdialog', { name: /Delete recipe .*spare/ })
+  await dialog.getByRole('textbox').fill('spare')
+
+  // Another tab replaces "spare" with a different recipe under the same name.
+  const replacement = configWithSpareRecipe()
+  replacement.recipes[1].decisions = [
+    { ...replacement.recipes[1].decisions[0], name: 'spare-route-v2', priority: 40 },
+  ]
+  harness.saveElsewhereConfig(replacement, '"v2"')
+
+  await dialog.getByRole('button', { name: 'Delete recipe' }).click()
+  await expect(
+    dialog.getByText(
+      'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+    ),
+  ).toBeVisible()
+
+  // The retry still holds the old ETag. Carrying the reloaded ETag would delete
+  // the replacement recipe that another tab saved under the same name.
+  await dialog.getByRole('button', { name: 'Delete recipe' }).click()
+  await expect.poll(() => harness.preconditions.length).toBe(2)
+
+  expect(harness.preconditions).toEqual(['"v1"', '"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverRecipes()).toEqual(['default', 'spare'])
+})
+
+test('a recipe rename closes the open decision editor instead of retargeting it', async ({
+  page,
+}) => {
+  const harness = await mockStaleSaveHarness(page, configWithRecipePair())
+  await page.goto('/routing/decisions?recipe=spare')
+
+  const row = page.getByRole('row', { name: /business-route/ })
+  await row.click()
+  const sheet = page.getByRole('dialog', { name: 'business-route' })
+  const priority = sheet.getByRole('textbox', { name: 'Priority' })
+  await expect(priority).toHaveValue('20')
+
+  // Another tab renames the recipe this page edits. After the 409 reload the
+  // manager falls back to "default", which holds a decision of the same name.
+  harness.saveElsewhereConfig(
+    renameRecipe(configWithRecipePair(), 'spare', 'spare-renamed'),
+    '"v2"',
+  )
+  await priority.fill('30')
+  await sheet.getByRole('button', { name: 'Save and apply' }).click()
+
+  // The editor must close rather than retarget "default"'s business-route.
+  await expect(sheet).toBeHidden()
+  await expect(page.getByText('The recipe this page was editing changed')).toBeVisible()
+  await expect(page).not.toHaveURL(/id=/)
+  expect(harness.preconditions).toEqual(['"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverPriority()).toBe(10)
+})
+
+test('a recipe rename cancels a pending decision delete instead of retargeting it', async ({
+  page,
+}) => {
+  const harness = await mockStaleSaveHarness(page, configWithRecipePair())
+  await page.goto('/routing/decisions?recipe=spare')
+
+  await page
+    .getByRole('row', { name: /business-route/ })
+    .getByRole('checkbox', { name: 'Select row' })
+    .check()
+  await page.getByRole('button', { name: 'Delete' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete business-route?' })
+  await expect(dialog).toBeVisible()
+
+  harness.saveElsewhereConfig(
+    renameRecipe(configWithRecipePair(), 'spare', 'spare-renamed'),
+    '"v2"',
+  )
+  await dialog.getByRole('button', { name: 'Delete decision' }).click()
+
+  // The confirmation must close rather than offer to delete "default"'s
+  // same-named decision.
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('The recipe this page was editing changed')).toBeVisible()
+  expect(harness.preconditions).toEqual(['"v1"'])
+  expect(harness.accepted()).toBe(0)
+  expect(harness.serverPriority()).toBe(10)
 })
