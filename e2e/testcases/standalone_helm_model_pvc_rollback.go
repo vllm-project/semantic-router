@@ -91,43 +91,43 @@ func testStandaloneHelmModelPVCRollback(ctx context.Context, client *kubernetes.
 	return nil
 }
 
-func runPVCModelRollout(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions, probe modelruntime.PodTarget, server, export string, scenario pvcRollbackScenario, result map[string]any) (err error) {
-	ns, err := client.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
+func runPVCModelRollout(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions, probe modelruntime.PodTarget, server, export string, scenario pvcRollbackScenario, result map[string]any) (rolloutErr error) {
+	ns, rolloutErr := client.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{GenerateName: "vsr-model-pvc-" + scenario.name + "-"},
 	}, metav1.CreateOptions{})
-	if err != nil {
-		return err
+	if rolloutErr != nil {
+		return rolloutErr
 	}
 	release := helm.SemanticRouterRelease.Clone()
 	release.ReleaseName, release.Namespace, release.Wait = ns.Name, ns.Name, false
 	release.Timeout = "3m"
 	deployer := helm.NewDeployer(opts.KubeConfig, opts.Verbose)
 	defer func() {
-		err = errors.Join(err, cleanupPVCModelRollout(client, deployer, release))
+		rolloutErr = errors.Join(rolloutErr, cleanupPVCModelRollout(client, deployer, release))
 	}()
 	if err := bindPVCModelVolume(ctx, client, ns.Name, server, path.Join(export, scenario.name), scenario.capacity); err != nil {
 		return err
 	}
-	values, err := os.MkdirTemp("", "vsr-model-pvc-values-")
-	if err != nil {
-		return err
+	values, rolloutErr := os.MkdirTemp("", "vsr-model-pvc-values-")
+	if rolloutErr != nil {
+		return rolloutErr
 	}
 	defer os.RemoveAll(values)
-	oldValues, err := writePVCModelValues(values, release, pvcRollbackOld)
-	if err != nil {
-		return err
+	oldValues, rolloutErr := writePVCModelValues(values, release, pvcRollbackOld)
+	if rolloutErr != nil {
+		return rolloutErr
 	}
-	newValues, err := writePVCModelValues(values, release, pvcRollbackNew)
-	if err != nil {
-		return err
+	newValues, rolloutErr := writePVCModelValues(values, release, pvcRollbackNew)
+	if rolloutErr != nil {
+		return rolloutErr
 	}
 	release.ValuesFiles = []string{pvcRollbackValues, oldValues}
 	if err := deployer.Install(ctx, release); err != nil {
 		return fmt.Errorf("install old model: %w", err)
 	}
-	before, err := assertPVCModelReady(ctx, client, opts, probe, release, pvcRollbackOld)
-	if err != nil {
-		return fmt.Errorf("old model: %w", err)
+	before, rolloutErr := assertPVCModelReady(ctx, client, opts, probe, release, pvcRollbackOld)
+	if rolloutErr != nil {
+		return fmt.Errorf("old model: %w", rolloutErr)
 	}
 	result["before"] = before
 	// The chart relies on Kubernetes defaults for RWX. Set one-at-a-time
@@ -156,9 +156,9 @@ func runPVCModelRollout(ctx context.Context, client *kubernetes.Clientset, opts 
 	if err := exercisePVCModelFailure(ctx, client, opts, probe, deployer, release, scenario.name == "atomic", result); err != nil {
 		return err
 	}
-	after, err := assertPVCModelReady(ctx, client, opts, probe, release, pvcRollbackOld)
-	if err != nil {
-		return fmt.Errorf("after rollback: %w", err)
+	after, rolloutErr := assertPVCModelReady(ctx, client, opts, probe, release, pvcRollbackOld)
+	if rolloutErr != nil {
+		return fmt.Errorf("after rollback: %w", rolloutErr)
 	}
 	result["rolled_back"] = after
 	if after.Cache != before.Cache {
@@ -196,8 +196,11 @@ func exercisePVCModelFailure(ctx context.Context, client *kubernetes.Clientset, 
 	}
 	upgradeErr := <-upgradeResult
 	upgradeResult = nil
-	if upgradeErr == nil || !strings.Contains(upgradeErr.Error(), "rolled back due to atomic") {
-		return fmt.Errorf("expected Helm to report a failed upgrade rolled back by --atomic, got %v", upgradeErr)
+	if upgradeErr == nil {
+		return errors.New("expected Helm to report a failed upgrade rolled back by --atomic, but the upgrade succeeded")
+	}
+	if !strings.Contains(upgradeErr.Error(), "rolled back due to atomic") {
+		return fmt.Errorf("expected Helm to report a failed upgrade rolled back by --atomic: %w", upgradeErr)
 	}
 	return nil
 }

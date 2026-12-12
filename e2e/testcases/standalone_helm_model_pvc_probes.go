@@ -103,7 +103,7 @@ func assertPVCModelReady(ctx context.Context, client *kubernetes.Clientset, opts
 		return result, fmt.Errorf("wait for two updated replicas: %w", err)
 	}
 	var pods []corev1.Pod
-	err := wait.PollUntilContextTimeout(ctx, time.Second, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+	if pollErr := wait.PollUntilContextTimeout(ctx, time.Second, 30*time.Second, true, func(ctx context.Context) (bool, error) {
 		var err error
 		var endpoints map[types.UID]bool
 		pods, endpoints, err = pvcModelPods(ctx, client, release)
@@ -121,9 +121,8 @@ func assertPVCModelReady(ctx context.Context, client *kubernetes.Clientset, opts
 		}
 		pods = ready
 		return true, nil
-	})
-	if err != nil {
-		return result, fmt.Errorf("wait for two Ready %s endpoints on distinct nodes: %w", model.generation, err)
+	}); pollErr != nil {
+		return result, fmt.Errorf("wait for two Ready %s endpoints on distinct nodes: %w", model.generation, pollErr)
 	}
 	for _, pod := range pods {
 		target := pvcRouterTarget(client, opts, pod)
@@ -137,7 +136,8 @@ func assertPVCModelReady(ctx context.Context, client *kubernetes.Clientset, opts
 		return result, err
 	}
 	result.Requests = pvcRollbackSamples
-	result.Cache, err = readPVCModelCache(ctx, pvcRouterTarget(client, opts, pods[0]), model)
+	cache, err := readPVCModelCache(ctx, pvcRouterTarget(client, opts, pods[0]), model)
+	result.Cache = cache
 	return result, err
 }
 
@@ -285,7 +285,7 @@ type pvcFailureEvidence struct {
 func assertPVCModelOutOfSpace(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions, probe modelruntime.PodTarget, release helm.InstallOptions) (pvcFailureEvidence, error) {
 	var evidence pvcFailureEvidence
 	var oldPod, newPod corev1.Pod
-	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, 150*time.Second, true, func(ctx context.Context) (bool, error) {
+	if pollErr := wait.PollUntilContextTimeout(ctx, 2*time.Second, 150*time.Second, true, func(ctx context.Context) (bool, error) {
 		pods, endpoints, err := pvcModelPods(ctx, client, release)
 		if err != nil || len(endpoints) != 1 {
 			return false, err
@@ -307,16 +307,15 @@ func assertPVCModelOutOfSpace(ctx context.Context, client *kubernetes.Clientset,
 			return false, nil
 		}
 		return pvcModelHasENOSPC(ctx, client, newPod), nil
-	})
-	if err != nil {
-		return evidence, fmt.Errorf("wait for new Pod ENOSPC with one old Ready endpoint: %w", err)
+	}); pollErr != nil {
+		return evidence, fmt.Errorf("wait for new Pod ENOSPC with one old Ready endpoint: %w", pollErr)
 	}
 	result := pvcFailureEvidence{ReadyPod: oldPod.Name, FailedPod: newPod.Name}
 	freeProbe := `import json, os; s = os.statvfs("/app/models"); print(json.dumps(s.f_bavail * s.f_frsize))`
 	target := pvcRouterTarget(client, opts, oldPod)
-	raw, err := target.Exec(ctx, []string{"python3", "-c", freeProbe}, nil)
-	if err != nil {
-		return result, err
+	raw, probeErr := target.Exec(ctx, []string{"python3", "-c", freeProbe}, nil)
+	if probeErr != nil {
+		return result, probeErr
 	}
 	if err := json.Unmarshal(raw, &result.FreeBytes); err != nil {
 		return result, fmt.Errorf("decode free space on model PVC: %w", err)
