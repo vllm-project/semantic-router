@@ -85,9 +85,36 @@ func WithRunParent(ctx context.Context, run Run) context.Context {
 		parent = agentSpanID(run.SessionID, run.AgentID)
 		emitRunSpan(ctx, SpanAgent, traceID, parent, parentID, run.Attributes()...)
 	}
+	ctx = context.WithValue(ctx, runParentKey{}, struct{}{})
 	return trace.ContextWithRemoteSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
 		TraceID: traceID, SpanID: parent, TraceFlags: trace.FlagsSampled,
 	}))
+}
+
+// runParentKey marks a context whose remote parent is a run span the Router
+// made up, not one a caller sent.
+type runParentKey struct{}
+
+// runAwareSampler honors a caller's sampling decision, but samples the
+// Router's own run and agent spans, and what it parents under them, with
+// root: their parents carry the sampled flag only to tie the trace together.
+// The trace id of a run is derived from its session, so a ratio sampler
+// gives every span of one run the same decision.
+type runAwareSampler struct {
+	root        sdktrace.Sampler
+	parentBased sdktrace.Sampler
+}
+
+func (s runAwareSampler) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingResult {
+	ctx := p.ParentContext
+	if ctx != nil && (ctx.Value(runParentKey{}) != nil || ctx.Value(runSpanIDsKey{}) != nil) {
+		return s.root.ShouldSample(p)
+	}
+	return s.parentBased.ShouldSample(p)
+}
+
+func (s runAwareSampler) Description() string {
+	return "RunAware{" + s.parentBased.Description() + "}"
 }
 
 func runSpanIDs(sessionID string) (trace.TraceID, trace.SpanID) {

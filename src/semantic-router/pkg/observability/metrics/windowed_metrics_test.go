@@ -456,3 +456,24 @@ func BenchmarkComputePercentile(b *testing.B) {
 		computePercentile(values, 0.95)
 	}
 }
+
+// A zero or negative update interval would reach time.NewTicker, which panics
+// in the update goroutine and ends the Router; an unparsable window would be
+// dropped without a word.
+func TestNewWindowedMetricsManagerRejectsInvalidSettings(t *testing.T) {
+	for name, cfg := range map[string]config.WindowedMetricsConfig{
+		"zero interval":     {Enabled: true, UpdateInterval: "0s"},
+		"negative interval": {Enabled: true, UpdateInterval: "-5s"},
+		"bad interval":      {Enabled: true, UpdateInterval: "30"},
+		"day window":        {Enabled: true, TimeWindows: []string{"1m", "1d"}},
+		"zero window":       {Enabled: true, TimeWindows: []string{"0s"}},
+	} {
+		if _, err := NewWindowedMetricsManager(cfg); err == nil {
+			t.Errorf("%s: NewWindowedMetricsManager accepted %+v", name, cfg)
+		}
+	}
+	m, err := NewWindowedMetricsManager(config.WindowedMetricsConfig{Enabled: true, TimeWindows: []string{"1m", "24h"}})
+	if err != nil || m.updateInterval != DefaultUpdateInterval || len(m.timeWindows) != 2 {
+		t.Fatalf("valid settings: manager=%+v err=%v", m, err)
+	}
+}

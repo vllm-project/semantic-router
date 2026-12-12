@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
@@ -199,20 +200,18 @@ func NewWindowedMetricsManager(cfg config.WindowedMetricsConfig) (*WindowedMetri
 	windowLabels := make([]string, 0, len(windowStrings))
 	for _, ws := range windowStrings {
 		d, parseErr := time.ParseDuration(ws)
-		if parseErr != nil {
-			// Skip invalid durations
-			continue
+		if parseErr != nil || d <= 0 {
+			return nil, fmt.Errorf("windowed metrics time window %q is not a positive duration", ws)
 		}
 		timeWindows = append(timeWindows, d)
 		windowLabels = append(windowLabels, ws)
 	}
 
-	// Parse update interval
-	updateInterval := DefaultUpdateInterval
-	if cfg.UpdateInterval != "" {
-		if d, parseErr := time.ParseDuration(cfg.UpdateInterval); parseErr == nil {
-			updateInterval = d
-		}
+	// time.NewTicker panics on a non-positive interval, which would end the
+	// process from the update goroutine.
+	updateInterval, err := config.ParsePeriodicInterval(cfg.UpdateInterval, DefaultUpdateInterval)
+	if err != nil {
+		return nil, fmt.Errorf("windowed metrics update_interval: %w", err)
 	}
 
 	// Set max models
