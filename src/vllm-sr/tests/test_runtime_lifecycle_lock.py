@@ -237,8 +237,8 @@ with acquire_runtime_lifecycle_lock(
     heartbeat_path=heartbeat_file(config),
 ):
     with serve_heartbeat(config, interval=1) as set_state:
-        set_state(SERVE_WAITING)
         with config_lock.released():
+            set_state(SERVE_WAITING)
             while True:
                 time.sleep(1)
 """
