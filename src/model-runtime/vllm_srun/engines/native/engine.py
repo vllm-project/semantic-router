@@ -205,6 +205,8 @@ class NativeEngineModel(EngineModel):
             options.exact_kernels_only,
         )
         self.kernels.use_variants(spec.kernel_variants)
+        if options.batch_invariant:
+            self.invariant_gaps = self.kernels.use_invariant()
         # Unpadded noncausal forwards longer than a graph holds attend to every key;
         # measured on CUDA only, so ROCm keeps the mask.
         self.unmasked_above = (

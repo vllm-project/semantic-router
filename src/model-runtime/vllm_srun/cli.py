@@ -191,6 +191,16 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--batch-invariant",
+        action=argparse.BooleanOptionalAction,
+        default=ENGINE_DEFAULTS.batch_invariant,
+        help=(
+            "answer every row the same alone or in any batch: invariant kernel "
+            "variants where the device has them, else each row alone; needs "
+            "--dtype auto and no shared context (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
         "--media-workers",
         type=int,
         default=SERVE_DEFAULTS.media_workers,
@@ -310,6 +320,7 @@ def _engine_args(args: argparse.Namespace) -> EngineArgs:
             dtype=args.dtype,
             enable_shared_context=args.enable_shared_context,
             max_model_len=args.max_model_len,
+            batch_invariant=args.batch_invariant,
         )
     except ValueError as exc:
         raise SystemExit(f"--{str(exc).replace('_', '-')}") from exc

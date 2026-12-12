@@ -834,6 +834,10 @@ type EmbeddingsUsage struct {
 
 // EngineArgs How the model batches requests and the precision it computes in (`vllm-srun serve` engine arguments).
 type EngineArgs struct {
+	// BatchInvariant Whether every row answers the same alone or in any batch: the kernels' invariant variants where the
+	// device has them, else each row alone (`max_num_seqs` 1).
+	BatchInvariant *bool `json:"batch_invariant,omitempty"`
+
 	// BatchWindowMs How long the scheduler waits after the first request to collect more (when `max_num_seqs` is above 1).
 	BatchWindowMs float64 `json:"batch_window_ms"`
 
