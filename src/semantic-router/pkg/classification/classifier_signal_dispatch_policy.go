@@ -47,7 +47,8 @@ func (c *Classifier) buildPolicySignalDispatchers(
 			func(ctx context.Context) {
 				c.evaluateSystemOneSignals(ctx, results, mu, systemOneReading{
 					request: textForSignal(systemOneQuestionText), history: priorUserMessages, turns: requestFacts.Turns,
-					toolResults: toolResultTexts, toolResultsIncomplete: toolResultsIncomplete, images: requestFacts.Images, videos: requestFacts.Videos,
+					toolEvidence: requestFacts.ToolEvidence,
+					toolResults:  toolResultTexts, toolResultsIncomplete: toolResultsIncomplete, images: requestFacts.Images, videos: requestFacts.Videos,
 					sessionMemory: requestFacts.SessionMemory,
 				}, usedSignals)
 			},

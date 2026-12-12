@@ -107,6 +107,8 @@ export interface SystemOneInput {
   // only the last N earlier user instructions; reads history on its own
   history_turns?: number
   previous_turns?: number
+  recent_tool_calls?: number
+  active_tool_failures?: boolean
   answer?: boolean
   context?: boolean
   tool_results?: boolean

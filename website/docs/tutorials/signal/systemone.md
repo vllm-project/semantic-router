@@ -250,10 +250,21 @@ recipes:
 - `render`: how a state that reads more than the current turn goes to the
   model, `parts` (default) or `text`; see
   [Send the conversation as one text](#send-the-conversation-as-one-text).
-- `tool_results`: the request's tool results.
+- `tool_results` includes the request's tool results.
+- `recent_tool_calls: 2` gives the question the last two completed calls in
+  issue order. The Router pairs each tool's name, target and result by call
+  ID, including when parallel calls finish in reverse order. The accepted
+  range is 0 to 32. A value of 0 disables this input.
+- `active_tool_failures: true` includes operational errors among the last
+  two completed calls and outstanding test failures visible in the supplied
+  conversation. A successful retry clears the same operation. A passing
+  rerun clears the matching test scope. Reading a file, editing code or
+  passing a different test leaves a failed test outstanding. These two
+  inputs use compact excerpts and work with request-stage, non-span
+  questions rendered as parts.
 - `request: false`: leave the current user turn out, so a request-stage rule
   reads only the earlier user turns or the tool results it names, as its
-  request. It needs `history` or `tool_results`, takes no `previous_turns`
+  request. It needs history or a tool input, takes no `previous_turns`
   or media, and is not asked, so it does not match, while those hold no
   text.
 - `image`: every image the request carries, the earlier turns', tool

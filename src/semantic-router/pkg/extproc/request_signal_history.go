@@ -8,6 +8,7 @@ import (
 )
 
 type signalConversationHistory struct {
+	toolEvidence             func() *classification.ToolEvidence
 	currentUserMessage       string
 	priorUserMessages        []string
 	nonUserMessages          []string
@@ -118,6 +119,7 @@ func memoryTestResult(status classification.TestRunStatus) string {
 func signalConversationHistoryFromRequest(req *llmprotocol.Request, snapshot *requestSignalSnapshot) signalConversationHistory {
 	history := signalConversationHistoryFromSnapshot(snapshot)
 	if req != nil {
+		history.toolEvidence = classification.RequestToolEvidence(req)
 		extraction := extractToolResultTexts(req)
 		history.toolResultTexts = extraction.texts
 		history.toolResultScanIncomplete = extraction.incomplete
