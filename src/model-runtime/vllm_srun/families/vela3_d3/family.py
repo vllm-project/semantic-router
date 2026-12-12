@@ -223,8 +223,9 @@ class Vela3D3Family(ModelFamily):
             # cover (npu-fla-chunk-ascend950dt.md,
             # npu-fla-chunk-ascend910b1.md), behind the FLA_NPU_APPROXIMATE
             # opt-in. The consent is scoped to the npu: the CUDA and ROCm
-            # approximate kernels (cuda-fused-approximate.md) keep the base's
-            # consent, which is off -- no GPU record covers this family. The
+            # approximate kernels keep the base's consent, which is off -- on
+            # CUDA they change span answers of vela3-lite and a decision of
+            # vela3-mini (cuda-fused-approximate.md). The
             # decision3 base's own dtype is otherwise unchanged.
             # BF16 on a CPU class rests on this model's own BF16 references, not the base's.
             dtype=replace(
