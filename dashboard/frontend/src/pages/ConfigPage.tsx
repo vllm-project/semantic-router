@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect } from 'react'
+import React, { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import { ConfigSection } from '../components/ConfigNav'
 import EditModal, { type EditFormData, FieldConfig } from '../components/EditModal'
 import ViewModal, { ViewSection } from '../components/ViewModal'
@@ -17,7 +17,7 @@ import {
 import { ConfigData, getDefaultModelName, getReasoningFamiliesMap } from './configPageSupport'
 import { getNormalizedModels } from './configPageModelNormalization'
 import { responseErrorMessage } from './configPageRequestErrors'
-import type { OpenViewModal } from './configPageRouterSectionSupport'
+import type { OpenViewModal, SaveConfigForSnapshot } from './configPageRouterSectionSupport'
 import { withRequestTimeout } from '../utils/boundedRequest'
 
 /** What a configuration save reports: whether the running stack applies it, a restart does, or the Router has not said. */
@@ -62,6 +62,9 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
   const isMCPSection = activeSection === 'mcp'
   const configReadonly = isReadonly || !canWriteConfig(user)
   const [config, setConfig] = useState<ConfigData | null>(null)
+  // Strong ETag of the snapshot behind config, used as an If-Match precondition
+  // on save so a stale tab cannot overwrite a newer saved configuration (issue #7839).
+  const configETagRef = useRef<string | null>(null)
   const [loading, setLoading] = useState(!isMCPSection)
   const [error, setError] = useState<string | null>(null)
   const configEditorReadonly = configReadonly
@@ -111,14 +114,23 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     if (showLoading) setLoading(true)
     setError(null)
     try {
-      const data = await withRequestTimeout(async (signal) => {
+      const { data, etag } = await withRequestTimeout(async (signal) => {
         const response = await fetch('/api/router/config/all', { signal })
         if (!response.ok) {
           throw new Error(await responseErrorMessage(response))
         }
-        return await response.json()
+        // Parse and project before publishing the ETag: a body that cannot be
+        // read must leave the editor on its previous snapshot. Publishing the
+        // new ETag first would let a retry send the old config with the new
+        // precondition and overwrite the newer saved configuration.
+        const parsed = (await response.json()) as ConfigData
+        return {
+          data: projectCanonicalConfigForManager(parsed),
+          etag: response.headers.get('ETag'),
+        }
       })
-      setConfig(projectCanonicalConfigForManager(data))
+      configETagRef.current = etag
+      setConfig(data)
       return true
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch config'
@@ -134,7 +146,10 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     }
   }
 
-  const saveConfig = async (updatedConfig: ConfigData) => {
+  const saveConfig = async (
+    updatedConfig: ConfigData,
+    snapshotETag: string | null = configETagRef.current,
+  ) => {
     // Prevent save in read-only mode
     if (configReadonly) {
       throw new Error('Dashboard is in read-only mode. Configuration editing is disabled.')
@@ -143,14 +158,22 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     try {
       setSaveWarnings([])
       const canonicalConfig = canonicalizeConfigForManagerSave(updatedConfig as ConfigData)
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (snapshotETag) headers['If-Match'] = snapshotETag
       const response = await fetch('/api/router/config/update', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify(canonicalConfig),
       })
 
+      if (response.status === 409) {
+        // Another view saved a newer configuration. Keep it intact and let the
+        // operator reload; do not overwrite it with this stale snapshot.
+        await fetchConfig(false)
+        throw new Error(
+          'The configuration changed since it was loaded. It was not overwritten; reload before saving again.',
+        )
+      }
       if (!response.ok) {
         throw new Error(await responseErrorMessage(response))
       }
@@ -180,14 +203,22 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     title: string,
     data: TForm,
     fields: FieldConfig<TForm>[],
-    callback: (data: TForm) => Promise<void>,
+    callback: (data: TForm, save: SaveConfigForSnapshot) => Promise<void>,
     mode: 'edit' | 'add' = 'edit',
   ) => {
+    // The callback builds its body from the config snapshot of this render.
+    // Keep that snapshot's ETag: after a 409 reload the editor may still hold
+    // the old draft, and a retry must fail the precondition again rather than
+    // write the stale body under the newly loaded ETag.
+    const snapshotETag = configETagRef.current
     setEditModalTitle(title)
     setEditModalData(data as EditFormData)
     setEditModalFields(fields as FieldConfig[])
     setEditModalMode(mode)
-    setEditModalCallback(() => async (rawData: EditFormData) => callback(rawData as TForm))
+    setEditModalCallback(
+      () => async (rawData: EditFormData) =>
+        callback(rawData as TForm, (next) => saveConfig(next, snapshotETag)),
+    )
     setEditModalOpen(true)
   }
 
@@ -289,6 +320,7 @@ const ConfigPage: React.FC<ConfigPageProps> = ({ activeSection = 'global-config'
     config ? (
       <ConfigPageEntrypointsRecipesSection
         config={config}
+        configETag={configETagRef.current}
         isReadonly={configEditorReadonly}
         models={models}
         saveConfig={saveConfig}

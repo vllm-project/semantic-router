@@ -179,13 +179,14 @@ export default function ConfigPageSignalSheet({
   const [error, setError] = React.useState<string | null>(null)
   const [confirmDiscard, setConfirmDiscard] = React.useState(false)
   const targetKey = target
-    ? `${target.mode}:${target.original?.type ?? target.draft.type}:${target.original?.name ?? ''}`
+    ? `${target.mode}:${target.original?.type ?? target.draft.type}:${target.original?.name ?? ''}:${target.mode === 'create' ? JSON.stringify(target.draft) : JSON.stringify(target.original)}`
     : ''
   React.useEffect(() => {
     setDraft(target ? JSON.parse(JSON.stringify(target.draft)) : null)
     setError(null)
     setSaving(false)
-    // Reset only when a different signal opens, not when the saved config refreshes.
+    // Reset when a different signal opens or the saved config changes under us
+    // (e.g. a 409 reload after another tab saved), so a stale draft is never retried.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetKey])
 

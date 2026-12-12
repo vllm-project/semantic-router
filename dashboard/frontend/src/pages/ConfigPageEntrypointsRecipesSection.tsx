@@ -67,9 +67,11 @@ import { ROUTING_STRATEGIES } from './configPageSupport'
 
 interface ConfigPageEntrypointsRecipesSectionProps {
   config: ConfigData
+  /** ETag of the snapshot behind config; bound to actions opened from it. */
+  configETag: string | null
   isReadonly: boolean
   models: NormalizedModel[]
-  saveConfig: (config: ConfigData) => Promise<void>
+  saveConfig: (config: ConfigData, snapshotETag?: string | null) => Promise<void>
   openEditModal: OpenEditModal
   openViewModal: OpenViewModal
 }
@@ -81,12 +83,22 @@ const TABS: RecipesPageTab[] = ['models', 'recipes', 'probes']
 interface PendingEntrypointDelete {
   entrypoint: EntrypointConfig
   index: number
+  /** ETag of the snapshot this index belongs to. */
+  etag: string | null
 }
 
 interface MixtureEditorState {
   entrypoint?: EntrypointConfig
   index?: number
   recipe?: MixtureRecipeChoice
+  /** ETag of the snapshot this entrypoint index belongs to. */
+  etag: string | null
+}
+
+interface PendingRecipeDelete {
+  recipe: RecipeConfig
+  /** ETag of the snapshot the confirmation opened against. */
+  etag: string | null
 }
 
 function useRecipePackages() {
@@ -111,6 +123,7 @@ function useRecipePackages() {
 
 export default function ConfigPageEntrypointsRecipesSection({
   config,
+  configETag,
   isReadonly,
   models,
   saveConfig,
@@ -144,7 +157,7 @@ export default function ConfigPageEntrypointsRecipesSection({
 
   const [entrypointPendingDelete, setEntrypointPendingDelete] =
     useState<PendingEntrypointDelete | null>(null)
-  const [recipePendingDelete, setRecipePendingDelete] = useState<RecipeConfig | null>(null)
+  const [recipePendingDelete, setRecipePendingDelete] = useState<PendingRecipeDelete | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [mixtureEditor, setMixtureEditor] = useState<MixtureEditorState | null>(null)
@@ -175,8 +188,8 @@ export default function ConfigPageEntrypointsRecipesSection({
   // a link's ?new=1 opens it and leaves when it closes or saves.
   const linkedCreate = !isReadonly && params.get('new') === '1'
   useEffect(() => {
-    if (linkedCreate) setMixtureEditor((current) => current ?? {})
-  }, [linkedCreate])
+    if (linkedCreate) setMixtureEditor((current) => current ?? { etag: configETag })
+  }, [linkedCreate, configETag])
   const clearCreateLink = () => {
     if (params.has('new')) update({ new: null }, { replace: true })
   }
@@ -190,12 +203,18 @@ export default function ConfigPageEntrypointsRecipesSection({
     clearCreateLink()
   }
   const startCreate = (recipe?: MixtureRecipeChoice) => {
-    setMixtureEditor({ recipe })
+    // Bind the snapshot ETag: a retry after a 409 reload must keep failing
+    // rather than publish this draft under the newly loaded ETag.
+    setMixtureEditor({ recipe, etag: configETag })
   }
   const startEdit = (card: PublicModelCard) =>
     setMixtureEditor({
       entrypoint: card.entrypoint,
       index: card.index < 0 ? undefined : card.index,
+      // The index is only meaningful for this snapshot. After a 409 reload
+      // the array may have shifted, so keep the old ETag until the editor is
+      // reopened against the refreshed config.
+      etag: configETag,
     })
 
   const openRecipeEditor = (mode: 'add' | 'edit', recipe?: RecipeConfig) => {
@@ -235,7 +254,7 @@ export default function ConfigPageEntrypointsRecipesSection({
       mode === 'add' ? 'Create Recipe' : `Edit Recipe · ${recipe?.name ?? ''}`,
       form,
       fields,
-      async (data) => {
+      async (data, saveSnapshot) => {
         const normalized = validateRecipeForm(data, config, models, originalName)
         const nextConfig = cloneConfigData(config)
         const nextRecipes = [...(nextConfig.recipes ?? [])]
@@ -254,7 +273,7 @@ export default function ConfigPageEntrypointsRecipesSection({
           }
         }
         nextConfig.recipes = nextRecipes
-        await saveConfig(nextConfig)
+        await saveSnapshot(nextConfig)
         toast.success(
           originalName === null ? `${normalized.name} created` : `${normalized.name} saved`,
         )
@@ -275,7 +294,10 @@ export default function ConfigPageEntrypointsRecipesSection({
       nextConfig.entrypoints = (nextConfig.entrypoints ?? []).filter(
         (_, index) => index !== entrypointPendingDelete.index,
       )
-      await saveConfig(nextConfig)
+      // The index came from the snapshot the dialog opened with. Keep that
+      // snapshot's ETag so a retry after a 409 reload cannot delete the entry
+      // that shifted into this index.
+      await saveConfig(nextConfig, entrypointPendingDelete.etag)
       const name = entrypointPendingDelete.entrypoint.model_names[0]
       if (activeCard && activeCard.key === name) update({ ep: null, view: null })
       setEntrypointPendingDelete(null)
@@ -291,7 +313,7 @@ export default function ConfigPageEntrypointsRecipesSection({
 
   const confirmDeleteRecipe = async () => {
     if (!recipePendingDelete) return
-    const blocker = getRecipeDeleteBlocker(config, recipePendingDelete.name)
+    const blocker = getRecipeDeleteBlocker(config, recipePendingDelete.recipe.name)
     if (blocker) {
       setDeleteError(blocker)
       return
@@ -301,11 +323,14 @@ export default function ConfigPageEntrypointsRecipesSection({
     try {
       const nextConfig = cloneConfigData(config)
       nextConfig.recipes = (nextConfig.recipes ?? []).filter(
-        (recipe) => recipe.name !== recipePendingDelete.name,
+        (recipe) => recipe.name !== recipePendingDelete.recipe.name,
       )
-      await saveConfig(nextConfig)
-      if (activeRow?.id === recipePendingDelete.name) update({ recipe: null, view: null })
-      toast.success(`${recipePendingDelete.name} deleted`)
+      // Keep the ETag of the snapshot the confirmation opened against, so a
+      // retry after a 409 reload cannot delete the recipe that replaced this
+      // one under the same name.
+      await saveConfig(nextConfig, recipePendingDelete.etag)
+      if (activeRow?.id === recipePendingDelete.recipe.name) update({ recipe: null, view: null })
+      toast.success(`${recipePendingDelete.recipe.name} deleted`)
       setRecipePendingDelete(null)
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : 'Failed to delete recipe.')
@@ -486,7 +511,11 @@ export default function ConfigPageEntrypointsRecipesSection({
           onEdit={startEdit}
           onDelete={(card) => {
             setDeleteError(null)
-            setEntrypointPendingDelete({ entrypoint: card.entrypoint, index: card.index })
+            setEntrypointPendingDelete({
+              entrypoint: card.entrypoint,
+              index: card.index,
+              etag: configETag,
+            })
           }}
           onCreate={() => startCreate()}
         />
@@ -509,7 +538,7 @@ export default function ConfigPageEntrypointsRecipesSection({
           onEdit={(row) => openRecipeEditor('edit', row.recipe)}
           onDelete={(row) => {
             setDeleteError(getRecipeDeleteBlocker(config, row.recipe.name))
-            setRecipePendingDelete(row.recipe)
+            setRecipePendingDelete({ recipe: row.recipe, etag: configETag })
           }}
           onNewPublicModel={handleNewPublicModel}
           onToggle={(row, mode) => setToggle({ mode, recipe: row.summary })}
@@ -544,7 +573,11 @@ export default function ConfigPageEntrypointsRecipesSection({
         onDelete={() => {
           if (!activeCard) return
           setDeleteError(null)
-          setEntrypointPendingDelete({ entrypoint: activeCard.entrypoint, index: activeCard.index })
+          setEntrypointPendingDelete({
+            entrypoint: activeCard.entrypoint,
+            index: activeCard.index,
+            etag: configETag,
+          })
         }}
         onOpenRecipe={(recipe) => openRecipe(recipe)}
       />
@@ -564,7 +597,7 @@ export default function ConfigPageEntrypointsRecipesSection({
         onEdit={(row) => openRecipeEditor('edit', row.recipe)}
         onDelete={(row) => {
           setDeleteError(getRecipeDeleteBlocker(config, row.recipe.name))
-          setRecipePendingDelete(row.recipe)
+          setRecipePendingDelete({ recipe: row.recipe, etag: configETag })
         }}
         onNewPublicModel={handleNewPublicModel}
         onOpenPublicModel={(name) => {
@@ -585,7 +618,9 @@ export default function ConfigPageEntrypointsRecipesSection({
           onClose={closeMixture}
           onSave={async (next) => {
             clearCreateLink()
-            await saveConfig(next)
+            // The editor builds next from the snapshot it opened with, so its
+            // retry must keep that snapshot's ETag even after a 409 reload.
+            await saveConfig(next, mixture.etag)
             toast.success(mixture.entrypoint ? 'Public model saved' : 'Public model created', {
               description: mixture.entrypoint
                 ? undefined
@@ -625,17 +660,20 @@ export default function ConfigPageEntrypointsRecipesSection({
 
       <ConfirmDialog
         isOpen={recipePendingDelete !== null}
-        title={`Delete recipe “${recipePendingDelete?.name ?? ''}”?`}
+        title={`Delete recipe “${recipePendingDelete?.recipe.name ?? ''}”?`}
         description="Delete this named routing profile and all of its decisions."
         confirmLabel="Delete recipe"
-        confirmationText={recipePendingDelete?.name}
+        confirmationText={recipePendingDelete?.recipe.name}
         pending={deletePending}
         details={
           <div className="flex flex-col gap-0.5">
             <span>
-              {collectRecipeTargetModels(recipePendingDelete).length} configured target models
+              {collectRecipeTargetModels(recipePendingDelete?.recipe ?? null).length} configured
+              target models
             </span>
-            <span>{recipePendingDelete?.routing.decisions?.length ?? 0} recipe decisions</span>
+            <span>
+              {recipePendingDelete?.recipe.routing.decisions?.length ?? 0} recipe decisions
+            </span>
           </div>
         }
         errorMessage={deleteError}
