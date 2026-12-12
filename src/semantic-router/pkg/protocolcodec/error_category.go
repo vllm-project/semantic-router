@@ -38,7 +38,7 @@ func decodeProviderErrorCategory(values ...string) llmprotocol.ErrorCategory {
 			return llmprotocol.ErrorNotFound
 		case "conflict", "conflict_error":
 			return llmprotocol.ErrorConflict
-		case "rate_limited", "rate_limit_error", "too_many_requests":
+		case "rate_limited", "rate_limit_error", "rate_limit_exceeded", "too_many_requests":
 			return llmprotocol.ErrorRateLimited
 		case "upstream_timeout", "timeout", "timeout_error", "request_timeout":
 			return llmprotocol.ErrorUpstreamTimeout

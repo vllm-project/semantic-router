@@ -131,7 +131,7 @@
               "data": {
                 "error": {
                   "message": "slow down",
-                  "type": "api_error"
+                  "type": "rate_limit_error"
                 },
                 "type": "error"
               },

@@ -13,6 +13,7 @@ API_NAMES = (
     "responses",
     "messages",
     "images",
+    "videos",
     "speech",
     "systemone",
 )
@@ -23,6 +24,7 @@ DEFAULT_LISTENER_APIS = (
     "responses",
     "messages",
     "images",
+    "videos",
     "speech",
 )
 # Each API's schema IDs; the first is an upstream's default, except systemone's.
@@ -31,6 +33,7 @@ SCHEMAS = {
     "responses": ("openai/v1",),
     "messages": ("anthropic/2023-06-01",),
     "images": ("openai/v1",),
+    "videos": ("openai/v1",),
     "speech": ("openai/v1",),
     "systemone": ("vllm-sr/5.0", "vllm-sr/4.0", "systemone/0.2"),
 }
