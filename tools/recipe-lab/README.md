@@ -28,6 +28,7 @@ pip install -e '.[dev]'
 | `hash` | frozen dataset identity: sha256 over the raw bytes (A4) |
 | `split` | deterministic group-wise calib / dev / frozen_test split (B) |
 | `collect-replays` | pull `router_replay` records from the router management API and join them against the labeled case list (`--unlabeled` emits raw diagnostic rows) |
+| `signal-evidence` | normalize replay records into one deterministic per-request signal packet (`recipe-lab-signal-evidence-v1`) with explicit coverage exclusions |
 | `attribute` | run the E1 / decision_mismatch / E2 / E3 misroute attribution over labeled records |
 | `attribute-session` | session-aware agentic attribution: lane_flap / tool_loop_interrupted / selection_failed (sub-issue 6 P2) |
 | `bank` | build / apply the per-case, per-model answer bank (`build` / `apply` / `import`) |
@@ -451,6 +452,11 @@ recipe-lab provenance --ledger ledger.jsonl --output manifest.json
 # promotion draft from the latest PASS live record (a draft, never a merge)
 recipe-lab record-draft --ledger ledger.jsonl --output promotion-draft.md
 
+# per-request routing evidence from router replay records
+recipe-lab signal-evidence --records replays.jsonl --output signals.json
+recipe-lab signal-evidence --management-url http://127.0.0.1:8080 \
+  --output signals.json
+
 # next-round context for an agent (same input -> byte-identical output)
 recipe-lab next --spec spec.yaml --ledger ledger.jsonl \
   --symptom timeout --output next-context.md
@@ -465,6 +471,20 @@ the latest attribution summary (read through the hash-verified
 `--diagnosis` and `--symptom` inputs join diagnosis highlights and casebook
 references - casebook entries are repository reference material, never
 measurements of this run. Frozen-test case content is never exported.
+
+`signal-evidence` normalizes router replay records into one deterministic
+`recipe-lab-signal-evidence-v1` packet. Per request it keeps the matched
+decision, the selected model, the observed duration, the published signal
+values (`systemone:<question>` and `systemone:<question>:<label>`) and the
+projection scores. A record that did not carry those facts is counted under
+`coverage.excluded` with a reason instead of being read as an observed value.
+
+`rule_replay` decides a choice label only when the published values can: a
+condition-level predicate reads that option's probability, a two-option
+question with a signal predicate is an operating point, and a signal predicate
+the option fails proves a non-match. Otherwise the router matches the option
+the model chose, and the replay record publishes every option's probability but
+not the chosen key, so the condition is reported as unknown rather than guessed.
 
 ## Agent-driven loop
 
