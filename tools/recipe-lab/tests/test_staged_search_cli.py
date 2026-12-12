@@ -6,7 +6,7 @@ import shutil
 import pytest
 import yaml
 from recipe_lab.loop import Ledger
-from recipe_lab.search import search_tree
+from recipe_lab.search import baselines, search_tree, stages
 from tests import test_improver_eval as evaluation
 from tests import test_schedule as schedules
 from tests import test_signature as prefixes
@@ -272,7 +272,7 @@ def build_card(root, trial, current, evidence, name):
     return card, candidate, next_packet
 
 
-def run_card(trial, card, grade=lambda slot: True):
+def run_card(trial, card, grade=lambda slot: True, baselines=("parent",)):
     cli = trial.run.cli
     stage = ["search-stage", "--study", STUDY]
     schedule = ["schedule", "--card", card]
@@ -288,7 +288,7 @@ def run_card(trial, card, grade=lambda slot: True):
         )
         put(trial.attempt, attempt)
         step = cli(*schedule, "--attempt", trial.attempt)
-    assert set(step["baseline_feedback"]) == {"parent"}
+    assert set(step["baseline_feedback"]) == set(baselines)
     return step
 
 
@@ -417,6 +417,10 @@ def test_local_advance_can_seed_a_stage_without_displacing_the_qualified_best(
     first = cli(
         *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
     )
+    assert (
+        first["initial_assessment"]["baseline_feedback"]["parent"]["reason"]
+        == "same_policy"
+    )
     second, card, candidate, _ = paired_stage(root, trial, first, evidence, "stage-one")
     summary = cli("decision-summary", "--card", card)
     assert (
@@ -445,6 +449,197 @@ def test_local_advance_can_seed_a_stage_without_displacing_the_qualified_best(
         frozen["methods"][METHOD]["stage_history"]["selection_status"]
         == "initial_parent_fallback"
     )
+
+
+def external_baseline(trial, name, priority, seconds):
+    root = trial.root / name
+    shutil.copytree(trial.root / "fixed", root)
+    config = root / "config.yaml"
+    doc = get(config)
+    doc["recipes"][0]["decisions"][0]["priority"] = priority
+    put(config, doc)
+    for binding in (root / "dsh/bindings").glob("*/fixed.json"):
+        put(
+            binding, {**get(binding), "source_sha256": evaluation.pin(config)["sha256"]}
+        )
+    for path in (root / "dsh/runs").glob("*/fixed/main/result.json"):
+        put(path, {**get(path), "agent_seconds": seconds})
+    measured = trial.run.cli(
+        "record",
+        "--run",
+        root,
+        "--arm",
+        "fixed",
+        "--config",
+        config,
+        "--public-model",
+        "public",
+        "--strong",
+        "A",
+        "--hypothesis",
+        name,
+    )
+    return {
+        "id": name,
+        "source": {"kind": "frozen_recipe", "measurement": measured["record_id"]},
+        "objective": "preserve_guards_improve_delivery_or_time",
+    }
+
+
+@pytest.mark.parametrize(
+    "seed_seconds, winner",
+    [(6, "initial_parent"), (10, "initial_parent"), (12, "trial")],
+)
+def test_measured_start_competes_with_advancing_trial_and_can_freeze(
+    trial, seed_seconds, winner
+):
+    root, cli = trial.root, trial.run.cli
+    install_recipe(trial)
+    evidence = observed_prefixes(trial, "fixed")
+    for path in (root / "fixed/dsh/runs").glob("*/fixed/main/result.json"):
+        put(path, {**get(path), "agent_seconds": seed_seconds})
+    trial.base = trial.run.record("fixed")
+    refs = [
+        external_baseline(trial, "original", 11, 20),
+        external_baseline(trial, "deployed", 12, 30),
+    ]
+    protocol, common, enrollment = enroll(trial, slots=("stage-one",), baselines=refs)
+    stage = ["search-stage", "--study", STUDY]
+    before = cli(*stage)
+    assert before["best"]["origin"] == "initial_parent"
+    assert before["best"]["rank"] == [2, -2 * seed_seconds]
+    assert before["initial_assessment"]["baseline_acceptance"] == "met"
+    assert all(
+        r["paired_cells"] == 2
+        for r in before["initial_assessment"]["baseline_feedback"].values()
+    )
+    opened = cli(
+        *stage, "--parent", trial.base, "--fast", "B", "--signal-evidence", evidence
+    )
+    card, child, packet = build_card(root, trial, opened, evidence, "stage-one")
+    # The freshly paired parent loses the target, so even a slower child
+    # advances locally. Frozen external baselines and the incumbent remain distinct.
+    run = run_card(
+        trial,
+        card,
+        lambda s: s["task"] != "task" or s["role"] == "candidate",
+        baselines=["original", "deployed"],
+    )
+    assert run["status"] == "advance" and run["baseline_acceptance"] == "met"
+    best = cli(*stage)["best"]
+    assert best["origin"] == winner
+    assert best["config_sha256"] == (
+        evaluation.pin(child)["sha256"]
+        if winner == "trial"
+        else before["best"]["config_sha256"]
+    )
+    promoted = cli(
+        *stage,
+        "--from-stage",
+        opened["stage_sha256"],
+        "--promote",
+        card,
+        "--parent",
+        trial.run.record("draft"),
+        "--fast",
+        "B",
+        "--signal-evidence",
+        packet,
+    )
+    assert promoted["best"]["config_sha256"] == best["config_sha256"]
+    frozen = freeze(
+        root, cli, enrollment, protocol, common, best["config_sha256"], [card]
+    )
+    result = frozen["methods"][METHOD]["stage_history"]
+    assert result["selection_status"] == "baseline_qualified"
+    assert result["best"]["origin"] == winner
+    assert result["initial_assessment"] == before["initial_assessment"]
+
+
+def test_starting_rank_uses_the_trial_task_subset_and_does_not_invent_repeats(trial):
+    install_recipe(trial)
+    observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    _, _, enrollment = enroll(
+        trial, baselines=[external_baseline(trial, "original", 11, 30)]
+    )
+    full = enrollment["initial_assessment"]
+    controls = {"guard": full["controls_sha256"]["guard"]}
+    trial_record = {"child": {"rank": [1, -20], "candidate_sha256": "a" * 64}}
+
+    def compare(repeats):
+        paired = baselines.initial_assessment(
+            trial.ledger,
+            enrollment,
+            full["task_measurements"],
+            controls,
+            repeats,
+        )
+        return stages._selection(
+            enrollment, {}, trial_record, {"initial_assessment": paired}
+        )
+
+    best, evidence = compare(1)
+    assert best["rank"] == [1, -12] and list(
+        evidence["initial_assessment"]["task_measurements"]
+    ) == ["guard"]
+    best, evidence = compare(2)
+    assert best["origin"] == "initial_parent" and best["rank"] == [2, -24]
+    assert (
+        evidence["initial_assessment"]["baseline_acceptance"] == "insufficient_evidence"
+    )
+    assert evidence["incumbent_comparison"] == "unpaired_starting_repeats"
+    assert evidence["incumbent_assessment"] == full
+
+
+def test_rewrapped_episodes_cannot_qualify_start_and_legacy_enrollment_is_unchanged(
+    trial,
+    capsys,
+):
+    install_recipe(trial)
+    observed_prefixes(trial, "fixed")
+    trial.base = trial.run.record("fixed")
+    protocol, common, enrollment = enroll(
+        trial, baselines=[external_baseline(trial, "rewrapped", 11, 12)]
+    )
+    result = enrollment["initial_assessment"]
+    assert (
+        result["rank"] is None
+        and result["baseline_acceptance"] == "insufficient_evidence"
+    )
+    assert (
+        "share a physical episode" in result["baseline_feedback"]["rewrapped"]["reason"]
+    )
+    # A study enrolled under trial-only selection must keep its old freeze bytes.
+    path = trial.run.workspace / "search-enrollments" / STUDY / "enrollment.json"
+    forged = copy.deepcopy(enrollment)
+    forged["initial_assessment"]["rank"] = [2, -1]
+    put(path, forged)
+    with pytest.raises(SystemExit):
+        freeze(
+            trial.root,
+            trial.run.cli,
+            forged,
+            protocol,
+            common,
+            forged["initial_parent_sha256"],
+            [],
+        )
+    assert "starting policy assessment changed" in capsys.readouterr().err
+    enrollment.pop("initial_assessment")
+    put(path, enrollment)
+    assert (
+        trial.run.cli(
+            "search-enroll",
+            *common,
+            "--allocation",
+            trial.root / "staged-allocation.json",
+        )
+        == enrollment
+    )
+    current = trial.run.cli("search-stage", "--study", STUDY)
+    assert current["selection_status"] == "initial_parent_fallback"
+    assert "origin" not in current["best"] and "initial_assessment" not in current
 
 
 def freeze(root, cli, enrollment, protocol, common, policy, cards):

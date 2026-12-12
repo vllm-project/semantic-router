@@ -6,7 +6,7 @@ from pathlib import Path
 
 from recipe_lab.core.loop_evidence import check, component, digest
 from recipe_lab.evidence.schedule import canonical, parse
-from recipe_lab.search import search_protocol
+from recipe_lab.search import baselines, search_protocol
 
 
 def io():
@@ -25,6 +25,33 @@ def add_arguments(subs):
 
 def enrollment_root(ledger):
     return ledger.path.parent / "search-enrollments"
+
+
+def _initial_assessment(ledger, enrollment, report):
+    refs = report["target_development"]["tasks_by_instruction"].values()
+    measurements = {r["task"]: r["measurement"] for r in refs}
+    check(len(measurements) == len(refs), "ambiguous initial development task names")
+    return baselines.initial_assessment(
+        ledger, enrollment, measurements, enrollment["development_controls"]
+    )
+
+
+def _cohort_assessment(ledger, enrollment, stage):
+    initial = enrollment.get("initial_assessment")
+    if not initial or (
+        stage["repeats"] == initial["repeats"]
+        and stage["controls_sha256"] == initial["controls_sha256"]
+    ):
+        return {}
+    return {
+        "initial_assessment": baselines.initial_assessment(
+            ledger,
+            enrollment,
+            initial["task_measurements"],
+            stage["controls_sha256"],
+            stage["repeats"],
+        )
+    }
 
 
 def enroll(ledger, args):
@@ -128,7 +155,7 @@ def enroll(ledger, args):
                 {
                     k: v
                     for k, v in existing.items()
-                    if k not in {"enrollment", "stage_selection"}
+                    if k not in {"enrollment", "stage_selection", "initial_assessment"}
                 }
                 == identity,
                 "search already enrolled",
@@ -152,6 +179,7 @@ def enroll(ledger, args):
         # Pin selection semantics at first enrollment so old closed trials can replay.
         if "stage_transitions" in identity and "baselines" in identity:
             result["stage_selection"] = "declared_baselines"
+            result["initial_assessment"] = _initial_assessment(ledger, result, report)
         api.publish_config(path, canonical(result) + "\n")
         return result
 
@@ -164,6 +192,22 @@ def load_enrollment(ledger, report):
         enrollment["preflight_sha256"] == digest(canonical(report).encode()),
         "enrolled search preflight changed",
     )
+    if "initial_assessment" in enrollment:
+        check(
+            enrollment["initial_assessment"]
+            == _initial_assessment(ledger, enrollment, report),
+            "starting policy assessment changed",
+        )
+        cohort = path.with_name("stage.json")
+        if cohort.exists():
+            stage = parse(cohort.read_bytes())
+            check(
+                stage.get("initial_assessment")
+                == _cohort_assessment(ledger, enrollment, stage).get(
+                    "initial_assessment"
+                ),
+                "starting policy trial-cohort assessment changed",
+            )
     return enrollment
 
 
@@ -254,8 +298,10 @@ def before_trial(
         if stage is not None:
             stage_path = folder / "stage.json"
             if stage_path.exists():
+                locked = parse(stage_path.read_bytes())
                 check(
-                    parse(stage_path.read_bytes()) == stage,
+                    {k: v for k, v in locked.items() if k != "initial_assessment"}
+                    == stage,
                     "trial stage differs from the enrolled study",
                 )
         identity = {
@@ -327,6 +373,7 @@ def before_trial(
         if adaptive:
             receipt["card_path"] = str(binding[4].resolve())
         if stage is not None and not stage_path.exists():
+            stage = {**stage, **_cohort_assessment(ledger, enrollment, stage)}
             api.publish_config(stage_path, canonical(stage) + "\n")
         api.publish_config(registered, canonical(receipt) + "\n")
         return receipt

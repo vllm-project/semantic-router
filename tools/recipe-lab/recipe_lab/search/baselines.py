@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from recipe_lab.core.loop_evidence import check, component, digest, require_isolated
-from recipe_lab.evidence.schedule import canonical
+from recipe_lab.evidence.schedule import canonical, episode_ids
 from recipe_lab.search import objectives
 
 
@@ -300,6 +300,86 @@ def development_context(
     if enrollment.get("stage_selection") == "declared_baselines":
         result["baseline_acceptance"] = objectives.acceptance(feedback)
     return result
+
+
+def initial_assessment(ledger, enrollment, measurements, controls, repeats=1):
+    """Score the measured starting policy on exactly the allocated development cells."""
+    from recipe_lab.loop import verify  # noqa: PLC0415
+
+    def physical_episodes(row, tasks):
+        return episode_ids(
+            {
+                "evidence": {
+                    path: pin
+                    for path, pin in row["evidence"].items()
+                    if Path(path).parent.name == "main"
+                    and Path(path).parent.parent.parent.name in tasks
+                }
+            }
+        )
+
+    plan = enrollment["stage_transitions"]
+    tasks = {task: measurements[task] for task in controls}
+    attempts = []
+    episodes = set()
+    for ident in sorted(set(tasks.values())):
+        row = ledger.measure(ident)
+        check(
+            row["split"] == "dev"
+            and row["config_sha256"] == plan["initial_config_sha256"],
+            "starting policy measurement differs from enrollment",
+        )
+        verify(row)
+        selected = {t for t in tasks if tasks[t] == ident}
+        attempts.extend(measurement_attempts(row, selected))
+        episodes.update(physical_episodes(row, selected))
+    check(
+        {a["task"]: a["controls_sha256"] for a in attempts} == controls,
+        "starting policy evidence differs from frozen development controls",
+    )
+    feedback = {}
+    for key, baseline in enrollment["baselines"].items():
+        ref = ledger.measure(baseline["measurement"])
+        verify(ref)
+        same_policy = baseline["policy_sha256"] == plan["initial_config_sha256"]
+        if repeats != 1:
+            score = {
+                "status": "insufficient_evidence",
+                "reason": "starting measurement has only one repeat",
+            }
+        elif not same_policy and episodes.intersection(physical_episodes(ref, tasks)):
+            score = {
+                "status": "insufficient_evidence",
+                "reason": "starting policy and baseline share a physical episode",
+            }
+        else:
+            score = objectives.assess(
+                baseline["objective"],
+                measurement_attempts(ref, tasks),
+                attempts,
+                baseline["strong_model"],
+                same_policy=same_policy,
+            )
+        feedback[key] = dict(
+            score,
+            measurement=baseline["measurement"],
+            policy_sha256=baseline["policy_sha256"],
+            source=baseline["source"],
+            strong_model=baseline["strong_model"],
+        )
+    acceptance = objectives.acceptance(feedback)
+    return {
+        "baseline_feedback": feedback,
+        "baseline_acceptance": acceptance,
+        "task_measurements": tasks,
+        "controls_sha256": controls,
+        "repeats": repeats,
+        "rank": (
+            [sum(a["strict"] for a in attempts), -sum(a["seconds"] for a in attempts)]
+            if acceptance == "met"
+            else None
+        ),
+    }
 
 
 def schedule_context(ledger, card, parent, history, candidate_sha256):

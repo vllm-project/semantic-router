@@ -182,6 +182,44 @@ def prefix_cost(events):
     return sum(len(e.get("new_prefix_attempts", [])) for e in events)
 
 
+def _selection(enrollment, stage, closed, cohort):
+    plan = enrollment["stage_transitions"]
+    initial = {
+        "measurement": plan["initial_parent"],
+        "config_sha256": plan["initial_config_sha256"],
+        "rank": None,
+    }
+    evidence = {}
+    assessed = enrollment.get("initial_assessment")
+    if assessed is not None:
+        paired = cohort.get("initial_assessment", assessed)
+        evidence["initial_assessment"] = paired
+        if paired["repeats"] != assessed["repeats"] and assessed["rank"] is not None:
+            # The incumbent qualified on its measured cohort. A larger number of
+            # repeats must never win a comparison of raw counts by construction.
+            evidence["incumbent_comparison"] = "unpaired_starting_repeats"
+            evidence["incumbent_assessment"] = assessed
+            return {
+                **initial,
+                "origin": "initial_parent",
+                "rank": assessed["rank"],
+            }, evidence
+        initial.update(origin="initial_parent", rank=paired["rank"])
+    best = stage.get("best") or initial
+    if assessed is not None and best["config_sha256"] == initial["config_sha256"]:
+        best = initial
+    for slot, record in closed.items():
+        rank = record.get("rank")
+        if rank is not None and (best["rank"] is None or rank > best["rank"]):
+            best = {
+                "config_sha256": record["candidate_sha256"],
+                "study": slot,
+                "rank": rank,
+                **({"origin": "trial"} if assessed is not None else {}),
+            }
+    return best, evidence
+
+
 def status(folder, enrollment, events):
     closed, open_slots = trial_receipts(folder, enrollment)
     spent = sum(r["spent_episodes"] for r in closed.values())
@@ -190,29 +228,16 @@ def status(folder, enrollment, events):
         if state.is_file():
             spent += len(parse(state.read_bytes())["attempts"])
     stage = events[-1] if events else {}
-    plan = enrollment["stage_transitions"]
-    initial = {
-        "measurement": plan["initial_parent"],
-        "config_sha256": plan["initial_config_sha256"],
-    }
-    best = stage.get("best") or {**initial, "rank": None}
-    for slot, record in closed.items():
-        rank = record.get("rank")
-        if rank is not None and (
-            not best or best.get("rank") is None or rank > best["rank"]
-        ):
-            best = {
-                "config_sha256": record["candidate_sha256"],
-                "study": slot,
-                "rank": rank,
-            }
-    cohort = folder / "stage.json"
-    repeats = parse(cohort.read_bytes())["repeats"] if cohort.is_file() else 1
+    path = folder / "stage.json"
+    cohort = parse(path.read_bytes()) if path.is_file() else {}
+    best, evidence = _selection(enrollment, stage, closed, cohort)
+    repeats = cohort.get("repeats", 1)
     return {
         "study": enrollment["study"],
         "stage_sha256": stage.get("stage_sha256"),
         "parent": stage.get("parent"),
         "best": best,
+        **evidence,
         **(
             {
                 "selection_status": (
@@ -476,15 +501,21 @@ def transition(ledger, args):
                     if v in enrollment["eligible_candidates"]
                 }
             profile = {"measurement": args.parent, "config_sha256": expected}
-            best = {**profile, "rank": promotion["rank"] if promotion else None}
-            if prev and (
-                best["rank"] is None
-                or (
-                    summary["best"].get("rank") is not None
-                    and summary["best"]["rank"] > best["rank"]
+            best = summary["best"]
+            if (
+                promotion
+                and promotion["rank"] is not None
+                and (
+                    best["rank"] is None
+                    or (
+                        best.get("origin") != "initial_parent"
+                        and promotion["rank"] >= best["rank"]
+                    )
                 )
             ):
-                best = summary["best"]
+                best = {**profile, "rank": promotion["rank"]}
+                if "initial_assessment" in enrollment:
+                    best.update(origin="trial", study=promotion["study"])
             attempts = _paid_prefixes(ledger, enrollment, folder, events, parent)
             check(
                 len(attempts) <= summary["remaining_episodes"],
@@ -604,11 +635,16 @@ def freeze_method(folder, enrollment, policy):
         "stage_sha256": events[-1]["stage_sha256"] if events else None,
         "stage_count": len(events),
         "best": best,
-        **(
-            {"selection_status": current["selection_status"]}
-            if "selection_status" in current
-            else {}
-        ),
+        **{
+            key: current[key]
+            for key in (
+                "selection_status",
+                "initial_assessment",
+                "incumbent_comparison",
+                "incumbent_assessment",
+            )
+            if key in current
+        },
         "prefix_episodes": len(attempts),
         "prefix_usage": execution_usage.summarize(attempts),
     }
