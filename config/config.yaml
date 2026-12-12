@@ -924,6 +924,38 @@ recipes:
             history_turns: 1
             render: text
             max_state_bytes: 8000
+            session_memory: segment
+        # The session's tasks, as protection's session policy remembers them,
+        # go first for a rule that reads them (input.session_memory): the open
+        # task and up to three earlier ones, numbered 1 to 3 as returns:1 to
+        # returns:3 name them, each with its labels and, while the
+        # conversation holds it, the first sentence of its opening
+        # instruction. The whole question is in
+        # config/fragments/signal/systemone/continuity.yaml.
+        - name: continuity
+          description: Whether the instruction continues the previous task, starts a related one, returns to an earlier one or starts a new one.
+          deployment: decision-gateway
+          question:
+            type: choice
+            instructions: How does the current instruction relate to the task the previous instruction asked for?
+            choices:
+              - key: continues
+                description: the same task goes on
+              - key: related
+                description: a new subtask toward the same goal
+              - key: returns:1
+                description: back to the earlier task listed as [1], the most recent
+              - key: returns:2
+                description: back to the earlier task listed as [2]
+              - key: returns:3
+                description: back to the earlier task listed as [3]
+              - key: new
+                description: an unrelated task or a question on another topic
+          input:
+            history_turns: 1
+            render: text
+            max_state_bytes: 8000
+            session_memory: segment
         # Image and video parts of the current turn go to a deployment that
         # declares the input modality (input.audio is refused until one can).
         - name: chart_request
@@ -2202,6 +2234,10 @@ recipes:
             rung: 1
         retention:
           move: up
+        # What an instruction this decision matches is worth to the session
+        # policy when solved first time; without it, the policy's value_usd.
+        session_policy:
+          value_usd: 3.0
 
       # A route action sends every request matching this decision to
       # action.destination, overriding a caller-pinned model, so a detected
@@ -2466,7 +2502,7 @@ global:
         groups: [platform-sre]
       # Client headers a request pins its session with when it carries no
       # x-vsr-session-id, in order. These are the defaults.
-      session_id_headers: [x-session-id, x-claude-code-session-id]
+      session_id_headers: [x-session-id, x-claude-code-session-id, x-litellm-session-id]
     # Protocol losses to translate with an x-vsr-warnings protocol entry instead
     # of rejecting them. tool_result.is_error omits the Anthropic failed tool
     # call flag that OpenAI Chat and Responses backends cannot carry, and
@@ -2538,6 +2574,11 @@ global:
           # request carries in its body (Codex's client_metadata) and in
           # Codex's turn metadata header; ignore leaves the headers above.
           body: trust
+          # conversation_start keys a request that names no session on its
+          # conversation, a Responses chain's root or the keyed fingerprint
+          # of how it starts, marked synthesized; two conversations that
+          # start alike under one user share the key. none keeps no key.
+          synthesize: none
         tuning:
           idle_timeout_seconds: 300
           min_turns_before_switch: 1
@@ -2574,6 +2615,59 @@ global:
         # model of the instruction it serves, without evaluating routing
         # signals. Guard rules over tool results still check its new results.
         hold_decision_on_tool_turns: false
+        # Keep a routing memory of each agent session under its protection
+        # key: the tasks it works on, how each answer went and the models
+        # whose prompt cache is warm, as labels, counts and hashes, never the
+        # user's text. Observe mode records only. Rules read its summary with
+        # input.session_memory.
+        session_policy:
+          enabled: true
+          mode: observe
+          memory:
+            ttl_seconds: 7200
+            max_bytes: 4096
+            opener_excerpt_bytes: 120
+          # The systemone rules whose answers the memory records; empty
+          # records none. complexity is a choice of easy, medium or hard.
+          questions:
+            continuity: continuity
+            feedback: ""
+            role: request_kind
+            pace: ""
+            complexity: ""
+          # The keyword rules the policy reads: another_approach asks for
+          # another approach; satisfied, side, back and wrong stand in for a
+          # continuity or feedback answer the decision model left out, and
+          # faster and deeper for a pace answer.
+          cues:
+            another_approach: ""
+            satisfied: ""
+            side: ""
+            back: ""
+            wrong: ""
+            faster: ""
+            deeper: ""
+          # In observe mode the policy scores each instruction's actions from the
+          # step the session holds and records its choice in Replay. The base
+          # success rates come from a bench, in priors_file or inline in
+          # priors, named by calibration_id; without them it reads
+          # placeholder rates. value_usd is what an instruction solved first
+          # time is worth; margin_usd how much better than keep a move must be.
+          calibration_id: example@1
+          priors_file: ""
+          priors:
+            bottom: {easy: 0.95, medium: 0.75, hard: 0.45}
+            middle: {easy: 0.96, medium: 0.88, hard: 0.70}
+            top: {easy: 0.97, medium: 0.93, hard: 0.85}
+          value_usd: 1.0
+          margin_usd: 0.02
+          # After a vendor's upstream answers a server error, the request's
+          # fallback tries the other vendors' candidates first, nearest in
+          # rung, and the session keeps off the vendor for cooldown_seconds.
+          # It routes, so it is off by default.
+          failover:
+            enabled: false
+            cooldown_seconds: 600
       state_store:
         backend: redis
         ttl_seconds: 86400
@@ -2641,6 +2735,11 @@ global:
         tls_key_path: certs/redis.key
         tls_ca_path: certs/ca.crt
         config_path: config/backends/response-api-redis.yaml
+      # Seal every stored response and conversation (AES-256-GCM) before it reaches Redis. Each field names an
+      # environment variable holding a 32-byte key, base64 or hex; previous_key_env still opens records after a rotation.
+      encryption:
+        key_env: RESPONSES_ENCRYPTION_KEY
+        previous_key_env: RESPONSES_ENCRYPTION_KEY_PREVIOUS
     observability:
       tracing:
         enabled: true
@@ -3019,6 +3118,20 @@ global:
         database: 0
         tls: false
 
+    # The connection Redis-backed stores share when they name no address of
+    # their own (the learning state store and the Response API store). One
+    # server (address) or Sentinels that monitor a primary; passwords come
+    # from the named environment variables.
+    redis:
+      sentinel:
+        master_name: primary
+        addresses: [redis-sentinel-0:26379, redis-sentinel-1:26379, redis-sentinel-2:26379]
+        # password_env: VLLM_SR_SENTINEL_PASSWORD
+      username: router
+      password_env: VLLM_SR_REDIS_PASSWORD
+      database: 0
+      # tls: {ca_file: /etc/ssl/redis/ca.pem}
+
     # Session-scoped sticky tool-set selection's shared store (issue #3347).
     # Constructed only when at least one decision's tools.select.sticky is
     # enabled; see website/docs/tutorials/plugin/tools.md. backend:
@@ -3210,6 +3323,13 @@ global:
         auth:
           credential: delegated
         timeout_ms: 3000
+        # A slow call is hedged near the deployment's p95; at most 16 calls
+        # are in flight from this Router (beyond them a request falls back as
+        # overloaded); after 3 failed calls in a row the breaker refuses calls
+        # for 5 s, then one probe tries again.
+        hedge_after_ms: 1200
+        max_in_flight: 16
+        breaker: {failures: 3, open_ms: 5000}
       # The same API behind a gateway with its own header and path prefix;
       # prefix "" sends the bare key. capabilities declares the question types,
       # presets and input modalities the model answers and reads, used only

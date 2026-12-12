@@ -26,6 +26,7 @@ from .config import (
 )
 from .plugins import registry
 from .registry import builtin
+from .registry.artifacts import DIGEST_ENV
 
 if sys.platform != "win32":
     import pwd
@@ -289,6 +290,15 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
             f"(default: ${AUTOTUNE_ENV})"
         ),
     )
+    parser.add_argument(
+        "--digest-cache",
+        default=os.environ.get(DIGEST_ENV),
+        help=(
+            "reuse a package file's SHA-256 recorded in this directory while the file's "
+            "device, inode, size, mtime and ctime are unchanged "
+            f"(default: ${DIGEST_ENV}; unset hashes every file at every start)"
+        ),
+    )
 
 
 def _engine_args(args: argparse.Namespace) -> EngineArgs:
@@ -380,6 +390,7 @@ def config_from_args(args: argparse.Namespace) -> ServeConfig:
             accept_licences=tuple(args.accept_licence),
             log_level=args.log_level,
             autotune_cache=args.autotune_cache,
+            digest_cache=args.digest_cache,
             media_workers=args.media_workers,
             forward_timeout_seconds=args.forward_timeout_seconds,
             shutdown_grace_seconds=args.shutdown_grace_seconds,

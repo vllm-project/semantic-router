@@ -74,7 +74,7 @@ a frontend attaches to, or for direct runtime development:
 | `--host` | `127.0.0.1` | Address to listen on. |
 | `--port` | `8100` | Port to listen on. |
 | `--uds PATH` | | Listen on a Unix socket instead of TCP. |
-| `--engine` | `auto` | Engine plugin: `auto` (the first that runs the model, native first), `native` (PyTorch) or `onnxruntime` (the `onnx` extra). |
+| `--engine` | `auto` | Engine plugin: `auto` (the first that runs the model, native first), `native` (PyTorch), `onnxruntime` (the `onnx` extra) or `vllm` (the `vllm` extra, CUDA). |
 | `--family` | detected | Force a model family plugin. |
 | `--served-model-name` | the model name | The model ID the API reports, for one `MODEL`. |
 | `--threads` | all cores | CPU threads for the process. Each graph of an ONNX Runtime model runs its own pool of up to this many threads, so set it on a large host. |
@@ -101,6 +101,7 @@ a frontend attaches to, or for direct runtime development:
 | `--accept-licence ID` | | Accept a restricted licence (repeatable). |
 | `--log-level` | `info` | `debug`, `info`, `warning` or `error`. |
 | `--autotune-cache DIR` | `$VLLM_SRUN_AUTOTUNE_CACHE` | Keep compiled GPU kernels, and the kernel tuning of models without recorded choices, between runs. Built-in models run their recorded choices on MI300X and MI325X instead of tuning. |
+| `--digest-cache DIR` | `$VLLM_SRUN_DIGEST_CACHE` | Reuse a package file's SHA-256 recorded in this directory while the file's device, inode, size and timestamps are unchanged. A directory another user can write is not used. Unset, every file is hashed at every start. |
 
 `serve` refuses a value outside its option's range before it loads a model,
 with a message that names the option. `--threads`, `--max-request-bytes` and

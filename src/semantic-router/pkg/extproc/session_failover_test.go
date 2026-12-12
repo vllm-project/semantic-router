@@ -1,0 +1,144 @@
+package extproc
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
+)
+
+// failoverRouter serves a ladder whose three Claude models share one gateway
+// backend and whose two others share another, with the session policy's
+// failover on or off.
+func failoverRouter(t *testing.T, failover bool) *OpenAIRouter {
+	t.Helper()
+	anthropic := config.ModelParams{PreferredEndpoints: []string{"gateway-anthropic"}, APIFormat: "anthropic.messages.v1"}
+	openai := config.ModelParams{PreferredEndpoints: []string{"gateway"}, APIFormat: "openai.chat.v1"}
+	cfg := &config.RouterConfig{BackendModels: config.BackendModels{
+		DefaultModel: "sonnet",
+		ModelConfig: map[string]config.ModelParams{
+			"haiku": anthropic, "sonnet": anthropic, "opus": anthropic, "gemini": openai, "gpt": openai,
+		},
+		VLLMEndpoints: []config.VLLMEndpoint{
+			{Name: "gateway-anthropic", Address: "127.0.0.1", Port: 8001, ProviderProfileName: "anthropic"},
+			{Name: "gateway", Address: "127.0.0.1", Port: 8002, ProviderProfileName: "openai"},
+		},
+		ProviderProfiles: map[string]config.ProviderProfile{
+			"anthropic": {Type: "anthropic", BaseURL: "http://127.0.0.1:8001"},
+			"openai":    {Type: "openai", BaseURL: "http://127.0.0.1:8002"},
+		},
+	}}
+	enabled := true
+	cfg.RouterLearning.Protection.SessionPolicy = &config.SessionPolicyConfig{
+		Enabled: &enabled, Failover: config.SessionFailoverConfig{Enabled: &failover},
+	}
+	policy := fallback.DefaultEnabledPolicy()
+	policy.RetryableStatusCodes = append(policy.RetryableStatusCodes, http.StatusInternalServerError)
+	return &OpenAIRouter{
+		Config: cfg, CredentialResolver: newTestCredentialResolver(cfg),
+		FallbackOrchestrator: fallback.NewOrchestrator(policy, fallback.NewBackendCircuitBreaker(policy.CircuitBreaker)),
+	}
+}
+
+// failoverContext is a request routed to Sonnet, the decision's ladder in its
+// order: Sonnet, Opus and Haiku on the Anthropic route, then Gemini and GPT.
+func failoverContext(router *OpenAIRouter, session string) *RequestContext {
+	ctx := testFallbackRequestContext("sonnet", nil)
+	ctx.VSREligibleModelRefs = []config.ModelRef{
+		{Model: "sonnet", Rung: 1},
+		{Model: "opus", Rung: 2},
+		{Model: "haiku", Rung: 0},
+		{Model: "gemini", Rung: 1},
+		{Model: "gpt", Rung: 2},
+	}
+	if session != "" {
+		ctx.routingMemory = &routingMemoryRequest{
+			key: sessionMemoKey{id: session}, policy: router.Config.RouterLearning.Protection.EffectiveSessionPolicy(),
+			memory: &sessionpolicy.Memory{V: sessionpolicy.Version},
+		}
+	}
+	return ctx
+}
+
+// After the Anthropic route answers Sonnet with an empty 500, the same request
+// would fail on Opus and Haiku too: the failover tries Gemini, the other
+// vendor's model at Sonnet's rung, before them. Without it the chain keeps
+// the decision's order.
+func TestAFailoverTriesAnotherVendorFirst(t *testing.T) {
+	for failover, want := range map[bool]string{true: "gemini", false: "opus"} {
+		router := failoverRouter(t, failover)
+		session := &routingSession{router: router, ctx: failoverContext(router, t.Name()), clientHeader: routing.Header{
+			{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}, {Name: "content-type", Value: "application/json"},
+		}}
+		step, err := session.Fallback().Next(context.Background(), routing.Outcome{Route: "sonnet", Status: http.StatusInternalServerError, Duration: time.Millisecond})
+		require.NoError(t, err)
+		require.NotNil(t, step.Call, "failover %v", failover)
+		require.Equal(t, want, step.Call.Route, "failover %v", failover)
+		require.Equal(t, failover, session.ctx.routingMemory.memory.Avoiding("gateway-anthropic", time.Now()))
+	}
+}
+
+// After the server error the session keeps off the Anthropic route for the
+// cool-down: a selection of Sonnet moves to Gemini, the session's pending
+// decision follows it, the model an instruction was held on is not put back,
+// and Replay records it. Once the cool-down ends, Sonnet stands again.
+func TestASessionKeepsOffAFailedVendorForItsCooldown(t *testing.T) {
+	router := failoverRouter(t, true)
+	ctx := failoverContext(router, t.Name())
+	record := &fallback.ExecutionRecord{}
+	failed := func(backend string, status int, retryable bool) {
+		record.Attempts = append(record.Attempts, fallback.AttemptOutcome{Model: "sonnet", Backend: backend, StatusCode: status, Retryable: retryable})
+		router.noteFailedVendor(ctx, record)
+	}
+	failed("gateway", http.StatusTooManyRequests, true)
+	failed("gateway", http.StatusInternalServerError, false)
+	require.Empty(t, ctx.routingMemory.memory.Avoids, "only a server error the fallback retries starts a cool-down")
+	require.Nil(t, sessionFailoverForReplay(ctx), "Replay records no failover that did nothing")
+	failed("gateway-anthropic", http.StatusInternalServerError, true)
+	router.noteFailedVendor(ctx, record)
+
+	sonnet := ctx.VSREligibleModelRefs[0]
+	moved := router.moveOffFailedVendor(ctx, &sonnet, ctx.VSREligibleModelRefs)
+	require.Equal(t, "gemini", moved.Model)
+	require.Equal(t, "gemini", ctx.VSRSelectedCandidate.Model)
+	require.True(t, router.heldModelCoolsDown(ctx, "sonnet"))
+	require.False(t, router.heldModelCoolsDown(ctx, "gpt"))
+
+	trace := sessionFailoverForReplay(ctx)
+	require.Equal(t, map[string]interface{}{"vendor": "gateway-anthropic", "from": "sonnet", "to": "gemini"}, trace["moved"])
+	require.Len(t, trace["avoided"], 1)
+
+	ctx.routingMemory.memory.Avoids[0].Until = time.Now().Add(-time.Second).Unix()
+	require.Equal(t, "sonnet", router.moveOffFailedVendor(ctx, &sonnet, ctx.VSREligibleModelRefs).Model)
+	require.False(t, router.heldModelCoolsDown(ctx, "sonnet"))
+}
+
+// The session policy's failover config is checked, and its cool-down
+// defaults to ten minutes.
+func TestTheFailoverConfigIsChecked(t *testing.T) {
+	for policy, want := range map[string]string{
+		"{enabled: true, failover: {enabled: true}}":                          "",
+		"{enabled: true, failover: {enabled: true, cooldown_seconds: 0}}":     "",
+		"{enabled: true, failover: {enabled: true, cooldown_seconds: 90000}}": "failover.cooldown_seconds must be within [0, 86400]",
+		"{enabled: true, failover: {enabled: true, after: 500}}":              "session_policy.failover.after",
+	} {
+		cfg, err := config.ParseYAMLBytes([]byte(sessionMemoryConfig(t, policy)))
+		if want != "" {
+			require.ErrorContains(t, err, want, policy)
+			continue
+		}
+		require.NoError(t, err, policy)
+		resolved := cfg.RouterLearning.Protection.EffectiveSessionPolicy()
+		require.True(t, resolved.Failover, policy)
+		if policy == "{enabled: true, failover: {enabled: true}}" {
+			require.Equal(t, 10*time.Minute, resolved.FailoverCooldown)
+		}
+	}
+}

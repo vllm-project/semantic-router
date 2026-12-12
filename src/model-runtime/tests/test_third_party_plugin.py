@@ -140,6 +140,7 @@ def test_models_describe_both_models_and_the_plugins(client):
         "example_counts": None,
         "native": 0,
         "onnxruntime": None,
+        "vllm": None,
     }
     health = client.get("/health").json()
     check("Health", health)

@@ -46,6 +46,14 @@ type Options struct {
 	// Query is the encoded query of the deployment's endpoint, which every
 	// call carries before its operation's own.
 	Query string
+	// HedgeAfter, when positive, sends a second attempt of a retry-safe
+	// operation that has not answered after it; the first success wins.
+	HedgeAfter time.Duration
+	// MaxInFlight, when positive, bounds this client's calls in flight; a call
+	// beyond it fails at once with ErrOverloaded.
+	MaxInFlight int
+	// Breaker refuses calls with ErrBreakerOpen after consecutive failures.
+	Breaker BreakerOptions
 }
 
 // Request carries one operation payload plus headers that belong to that
@@ -71,6 +79,8 @@ type Client struct {
 	authorize func(context.Context, *http.Request) error
 	options   Options
 	http      *http.Client
+	inFlight  slots
+	breaker   *breaker
 }
 
 func New(
@@ -107,6 +117,8 @@ func New(
 			Transport:     transport,
 			CheckRedirect: rejectRedirect,
 		},
+		inFlight: newSlots(options.MaxInFlight),
+		breaker:  newBreaker(options.Breaker),
 	}, nil
 }
 
@@ -176,6 +188,9 @@ func validateOptions(options Options) error {
 	if options.MaxRequestBytes <= 0 || options.MaxResponseBytes <= 0 || options.MaxErrorBytes <= 0 {
 		return fmt.Errorf("connector body limits must be positive")
 	}
+	if options.HedgeAfter < 0 || options.MaxInFlight < 0 || options.Breaker.Failures < 0 || options.Breaker.Open < 0 {
+		return fmt.Errorf("connector hedge, in-flight and breaker bounds must not be negative")
+	}
 	return nil
 }
 
@@ -237,8 +252,23 @@ func (c *Client) doRequest(ctx context.Context, operation Operation, request Req
 		}
 	}
 
+	probe, err := c.breaker.admit()
+	if err != nil {
+		return Result{}, &Error{Kind: KindBreakerOpen, Operation: operation.Name, Cause: err}
+	}
+	if !c.inFlight.tryAcquire() {
+		c.breaker.abandonProbe(probe)
+		return Result{}, &Error{Kind: KindOverloaded, Operation: operation.Name, Cause: ErrOverloaded}
+	}
+	defer c.inFlight.release()
+	result, err := c.attempts(ctx, operation, request)
+	c.breaker.record(probe, countsAgainstBreaker(err))
+	return result, err
+}
+
+func (c *Client) attempts(ctx context.Context, operation Operation, request Request) (Result, error) {
 	for attempt := 1; ; attempt++ {
-		result, connectorErr := c.doAttempt(ctx, operation, request, attempt)
+		result, connectorErr := c.hedgedAttempt(ctx, operation, request, attempt)
 		if connectorErr == nil {
 			result.Attempts = attempt
 			return result, nil

@@ -9,7 +9,11 @@ export interface DashboardSettings {
   routerEvalEndpoint: string
   /** Memory the container runtime gives the dashboard, or 0 when unknown. */
   hostMemoryBytes: number
+  /** standalone: the Router serves the listeners and there is no Envoy. */
+  gateway: Gateway
 }
+
+export type Gateway = 'standalone' | 'envoy'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -57,5 +61,7 @@ export const decodeDashboardSettings = (value: unknown): DashboardSettings => {
     envoyUrl: value.envoyUrl as string,
     routerEvalEndpoint: value.routerEvalEndpoint as string,
     hostMemoryBytes,
+    // Dashboards from before the field always fronted the Router with Envoy.
+    gateway: value.gateway === 'standalone' ? 'standalone' : 'envoy',
   }
 }

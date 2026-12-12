@@ -32,13 +32,15 @@ from recipe_lab.core.loop_evidence import (
     require_isolated,
     target,
 )
-from recipe_lab.evidence import decision_summary
+from recipe_lab.eval import improver_eval
+from recipe_lab.evidence import decision_summary, skill_replay
 from recipe_lab.evidence import schedule as experiment_schedule
 from recipe_lab.evidence import signature as window_signature
 from recipe_lab.planning import planner
 from recipe_lab.planning.dev_screen import screen_dev
 from recipe_lab.planning.headroom import headroom
 from recipe_lab.report.report_delivery import snapshot
+from recipe_lab.search import search_accounting, search_protocol
 from recipe_lab.search.casebook import search_cases
 
 
@@ -456,6 +458,14 @@ def build_parser(*, prog=None):
     nxt.add_argument("--symptom", action="append", default=[])
     nxt.add_argument("--schedule-card", type=Path, action="append", default=[])
     planner.add_arguments(subs)
+    improver_eval.add_arguments(subs)
+    search_accounting.add_arguments(subs)
+    skill_replay.add_arguments(
+        subs.add_parser(
+            "skill-replay",
+            help="compare two skills on the same historical development prefix",
+        )
+    )
     summary = subs.add_parser(
         "decision-summary",
         help="read a verified development decision without dispatching work",
@@ -510,6 +520,11 @@ def build_parser(*, prog=None):
     experiment_schedule.add_arguments(
         subs.add_parser("schedule", help="choose the next whole development episode")
     )
+    search_protocol.add_arguments(
+        subs.add_parser(
+            "search-preflight", help="check a matched-budget search protocol"
+        )
+    )
     room.add_argument("--manifest", required=True, type=Path)
     room.add_argument("--scope", required=True, choices=("dev", "retired-holdout"))
     room.add_argument(
@@ -543,6 +558,14 @@ def main(argv=None, *, prog=None):
             result = next_context(ledger, args.symptom, args.schedule_card)
         elif args.cmd in ("plan-space", "plan-dev"):
             result = planner.run(ledger, args)
+        elif args.cmd == "search-freeze":
+            result = improver_eval.freeze(ledger, args)
+        elif args.cmd == "search-enroll":
+            result = search_accounting.enroll(ledger, args)
+        elif args.cmd == "improver-eval":
+            result = improver_eval.evaluate(ledger, args)
+        elif args.cmd == "skill-replay":
+            result = skill_replay.run(ledger, args)
         elif args.cmd == "decision-summary":
             result = decision_summary.summarize(ledger, args.card)
         elif args.cmd == "propose":
@@ -555,9 +578,11 @@ def main(argv=None, *, prog=None):
             result = window_signature.signature(ledger, args)
         elif args.cmd == "schedule":
             result = experiment_schedule.schedule(ledger, args)
+        elif args.cmd == "search-preflight":
+            result = search_protocol.preflight(ledger, args)
         else:
             result = compare(ledger, args)
-        if args.cmd == "decision-summary" or (
+        if args.cmd in ("decision-summary", "improver-eval") or (
             args.cmd == "plan-dev" and args.probe_receipt
         ):
             # The canonical JSON on stdout is consumed by replay and enrollment.
