@@ -2421,6 +2421,7 @@ recipes:
         consecutive_failures: 3
         cooldown_period: 30s
         half_open_probes: 1
+        min_distinct_sessions: 2
       # Replaces global.router.fallback's list for this recipe.
       forward_request_headers: [x-user-id]
 
