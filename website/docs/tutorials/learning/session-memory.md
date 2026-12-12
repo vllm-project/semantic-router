@@ -90,6 +90,7 @@ and
 | `questions.continuity`, `feedback`, `pace` | the rules of those names | The `systemone` rules whose answers the memory records. |
 | `questions.role` | none | A role question to record as well. |
 | `questions.complexity` | none | A choice of `easy`, `medium` or `hard` the policy scores with; without it every instruction is `medium`. |
+| `questions.task_type` | the rule of that name | A choice of `code`, `knowledge`, `writing` or `other`, the kind of work the instruction asks for; the policy's record carries its probabilities as `task_type`. |
 | `cues.another_approach` | `approach_cue` | A keyword rule whose match is an explicit ask for another approach. |
 | `cues.satisfied`, `side`, `back`, `wrong`, `faster`, `deeper` | `satisfied_cue`, `side_cue`, `back_cue`, `wrong_cue`, `faster_cue`, `deeper_cue` | Keyword rules that stand in for a continuity, feedback or pace answer the decision model left out; see [When the Decision Model Gives No Answer](#when-the-decision-model-gives-no-answer). |
 | `calibration_id`, `priors_file` | placeholder rates | The base success rates the policy scores each step with, and the calibration the file must name. |

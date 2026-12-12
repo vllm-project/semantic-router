@@ -76,6 +76,7 @@ global:
 | `questions.continuity`、`feedback`、`pace` | 同名规则 | 记忆记录其答案的 `systemone` 规则。 |
 | `questions.role` | 无 | 另外记录的角色问题。 |
 | `questions.complexity` | 无 | 策略用来打分的 `easy`、`medium` 或 `hard` 选择题；没有它时每条指令都按 `medium` 处理。 |
+| `questions.task_type` | 同名规则 | `code`、`knowledge`、`writing` 或 `other` 的选择题，即指令要求的工作类型；策略的记录以 `task_type` 记下它的各项概率。 |
 | `cues.another_approach` | `approach_cue` | 其匹配表示明确要求换一种方法的关键词规则。 |
 | `cues.satisfied`、`side`、`back`、`wrong`、`faster`、`deeper` | `satisfied_cue`、`side_cue`、`back_cue`、`wrong_cue`、`faster_cue`、`deeper_cue` | 在决策模型漏掉连续性、反馈或节奏答案时代替该答案的关键词规则；见[决策模型没有给出答案时](#when-the-decision-model-gives-no-answer)。 |
 | `calibration_id`、`priors_file` | 占位比率 | 策略为每个步骤打分所用的基础成功率，以及文件必须声明的校准。 |

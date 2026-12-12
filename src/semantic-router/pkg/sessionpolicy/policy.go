@@ -93,6 +93,9 @@ type Situation struct {
 	Fallback   bool
 	Complexity string
 	Pace       string
+	// TaskType is the answer over the kinds of work the instruction asks
+	// for, code, knowledge, writing or other; empty when it was not asked.
+	TaskType map[string]float64
 	// AnotherApproach is an explicit ask for another approach; Interrupted
 	// and Repeated say the user stopped the last answer or sent its
 	// instruction again, which count as a negative answer.
@@ -143,6 +146,7 @@ type Trace struct {
 	Rule           string             `json:"rule,omitempty"`
 	Continuity     map[string]float64 `json:"continuity,omitempty"`
 	Feedback       map[string]float64 `json:"feedback,omitempty"`
+	TaskType       map[string]float64 `json:"task_type,omitempty"`
 	Fallback       bool               `json:"fallback,omitempty"`
 }
 
@@ -172,6 +176,7 @@ func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, ValueUSD: p.ValueUSD, Instruction: m.Instructions + 1,
 		Held: s.Held, Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
+		TaskType: s.TaskType,
 	}
 	evidence := m.evidence(s, p)
 	trace.Evidence = evidence
@@ -212,6 +217,7 @@ func (m *Memory) Unscored(s Situation) Trace {
 		Version: 1, Mode: "observe", Instruction: m.Instructions + 1,
 		Evidence: m.evidence(s, DefaultParams()), Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
+		TaskType: s.TaskType,
 	}
 }
 

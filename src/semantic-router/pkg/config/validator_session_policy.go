@@ -98,6 +98,7 @@ func validateSessionPolicyConfig(cfg *RouterConfig) error {
 			{"role", session.Questions.Role},
 			{"pace", session.Questions.Pace},
 			{"complexity", session.Questions.Complexity},
+			{"task_type", session.Questions.TaskType},
 		} {
 			if question.name != nil && *question.name != "" && !slices.ContainsFunc(rules, func(rule systemOneRuleName) bool { return rule.name == *question.name }) {
 				logging.Warnf("%s.questions.%s names %q, which no recipe declares as a systemone rule; the memory records no answer for it",

@@ -2631,13 +2631,15 @@ global:
             max_bytes: 4096
             opener_excerpt_bytes: 120
           # The systemone rules whose answers the memory records; empty
-          # records none. complexity is a choice of easy, medium or hard.
+          # records none. complexity is a choice of easy, medium or hard, and
+          # task_type of code, knowledge, writing or other.
           questions:
             continuity: continuity
             feedback: ""
             role: request_kind
             pace: ""
             complexity: ""
+            task_type: ""
           # The keyword rules the policy reads: another_approach asks for
           # another approach; satisfied, side, back and wrong stand in for a
           # continuity or feedback answer the decision model left out, and
