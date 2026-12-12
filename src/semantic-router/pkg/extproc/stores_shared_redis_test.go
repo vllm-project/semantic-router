@@ -85,3 +85,15 @@ func TestAStoreWithItsOwnAddressIgnoresTheSharedConnection(t *testing.T) {
 	require.Empty(t, shared.Keys())
 	require.NotEmpty(t, own.Keys())
 }
+
+// On the shared connection the Responses store keeps its own pool, retries and
+// timeouts, so a short dial_timeout bounds each Sentinel lookup in a failover.
+func TestTheResponseStoreKeepsItsTimeoutsOnTheSharedConnection(t *testing.T) {
+	opts := responseStoreRedisOptions(config.ResponseAPIRedisConfig{
+		PoolSize: 4, MaxRetries: 2, DialTimeout: 1, ReadTimeout: 2, WriteTimeout: 3,
+	})
+	require.Equal(t, 4, opts.PoolSize)
+	require.Equal(t, 2, opts.MaxRetries)
+	require.Equal(t, [3]time.Duration{time.Second, 2 * time.Second, 3 * time.Second}, [3]time.Duration{opts.DialTimeout, opts.ReadTimeout, opts.WriteTimeout})
+	require.Zero(t, responseStoreRedisOptions(config.ResponseAPIRedisConfig{}).DialTimeout)
+}

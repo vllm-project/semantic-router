@@ -176,6 +176,12 @@ class FirstToolTest(unittest.TestCase):
             ):
                 self.edit(self.doc, {**self.space, **change}, model)
 
+    def test_refuses_a_decision_that_needs_more_candidates_than_it_binds(self):
+        doc = test_loop.get(self.config)
+        doc["recipes"][1]["decisions"][0]["algorithm"]["minimum_candidates"] = 2
+        with self.assertRaisesRegex(ValueError, "candidates"):
+            self.edit(doc, self.space)
+
     def test_router_aliases_and_smaller_declared_window_are_supported(self):
         doc = test_loop.get(self.config)
         backend = doc["providers"]["models"][1]
@@ -191,8 +197,17 @@ class FirstToolTest(unittest.TestCase):
     def test_canonical_scope_and_malformed_inputs(self):
         doc = test_loop.get(self.config)
         rules = doc["recipes"][1]["decisions"][0]["rules"]
+        # Extra conjunctive guards narrow the scope and are accepted.
         rules["conditions"].append({"type": "conversation", "name": "history"})
-        with self.assertRaisesRegex(ValueError, "three first-tool guards"):
+        changed, _ = self.edit(doc, self.space)
+        self.assertEqual(
+            changed["recipes"][1]["decisions"][0]["modelRefs"], [{"model": "B"}]
+        )
+        # Without an enabled-tool-choice guard the edit is refused.
+        doc = test_loop.get(self.config)
+        rules = doc["recipes"][1]["decisions"][0]["rules"]
+        rules["conditions"].pop(1)
+        with self.assertRaisesRegex(ValueError, "tool choice enabled"):
             self.edit(doc, self.space)
         for raw in (b"", b"[]", b"schema: wrong\n", b"schema: x\nschema: y\n"):
             with self.subTest(raw=raw), self.assertRaises(ValueError):

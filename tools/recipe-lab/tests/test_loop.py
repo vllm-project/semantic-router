@@ -373,6 +373,172 @@ class LoopTest(unittest.TestCase):
                 self.root / "bad.yaml",
             )
 
+    def test_propose_materializes_each_structural_space(self):
+        config_path = self.root / "fixed/config.yaml"
+        config = get(config_path)
+        config["recipes"][1] = {
+            "name": "main",
+            "strategy": "priority",
+            "candidate_requirements": {
+                "capabilities": "declared",
+                "context": "known_limits",
+            },
+            "signals": {
+                "systemone": [
+                    {
+                        "name": "task",
+                        "question": {
+                            "type": "choice",
+                            "choices": [{"key": "code"}, {"key": "stem"}],
+                        },
+                        "predicate": {"gte": 0.5},
+                    }
+                ]
+            },
+            "projections": {
+                "scores": [
+                    {
+                        "name": "difficulty",
+                        "method": "weighted_sum",
+                        "inputs": [
+                            {
+                                "type": "systemone",
+                                "name": "task:code",
+                                "weight": 1,
+                                "value_source": "raw",
+                            }
+                        ],
+                    }
+                ],
+                "mappings": [
+                    {
+                        "name": "effort",
+                        "source": "difficulty",
+                        "method": "threshold_bands",
+                        "outputs": [
+                            {"name": "low", "lt": 0.4},
+                            {"name": "high", "gte": 0.4},
+                        ],
+                    }
+                ],
+            },
+            "decisions": [
+                {
+                    "name": "code",
+                    "priority": 450,
+                    "algorithm": {"type": "static", "minimum_candidates": 1},
+                    "modelRefs": [{"model": "A"}],
+                    "rules": {
+                        "operator": "AND",
+                        "conditions": [
+                            {"type": "systemone", "name": "task", "label": "code"}
+                        ],
+                    },
+                },
+                {
+                    "name": "middle",
+                    "priority": 300,
+                    "algorithm": {"type": "static"},
+                    "modelRefs": [{"model": "A"}],
+                    "rules": {
+                        "operator": "AND",
+                        "conditions": [
+                            {"type": "systemone", "name": "task", "label": "stem"}
+                        ],
+                    },
+                },
+                {
+                    "name": "default",
+                    "priority": 10,
+                    "algorithm": {"type": "static"},
+                    "modelRefs": [{"model": "B"}],
+                },
+            ],
+        }
+        put(config_path, config)
+        base_sha = digest(config_path.read_bytes())
+        binding = self.root / "fixed/dsh/bindings/task/fixed.json"
+        put(binding, {**get(binding), "source_sha256": base_sha})
+        base = self.record("fixed")
+        spaces = {
+            "priority": (
+                {
+                    "schema": "recipe-lab-priority-space-v1",
+                    "action": "decision_priority",
+                    "base_config_sha256": base_sha,
+                    "public_model": "public",
+                    "recipe": "main",
+                    "decision": "middle",
+                    "allowed_priorities": [451],
+                },
+                ["--decision-priority", "451"],
+            ),
+            "choice": (
+                {
+                    "schema": "recipe-lab-choice-space-v1",
+                    "action": "choice_label",
+                    "base_config_sha256": base_sha,
+                    "public_model": "public",
+                    "recipe": "main",
+                    "decision": "code",
+                    "signal": "task",
+                    "before_label": "code",
+                    "allowed_labels": ["stem"],
+                },
+                ["--choice-label", "stem"],
+            ),
+            "projection": (
+                {
+                    "schema": "recipe-lab-projection-space-v1",
+                    "action": "projection_boundary",
+                    "base_config_sha256": base_sha,
+                    "public_model": "public",
+                    "recipe": "main",
+                    "mapping": "effort",
+                    "upper_band": "low",
+                    "lower_band": "high",
+                    "before": 0.4,
+                    "allowed_values": [0.2],
+                },
+                ["--projection-band", "0.2"],
+            ),
+        }
+        for name, (space, flags) in spaces.items():
+            with self.subTest(name=name):
+                path = self.root / f"{name}-space.json"
+                put(path, space)
+                out = self.root / f"{name}-candidate.yaml"
+                self.cli(
+                    "propose",
+                    "--base",
+                    base,
+                    "--space",
+                    path,
+                    *flags,
+                    "--out",
+                    out,
+                )
+                recipe = yaml.safe_load(out.read_bytes())["recipes"][1]
+                if name == "priority":
+                    self.assertEqual(
+                        next(
+                            lane["priority"]
+                            for lane in recipe["decisions"]
+                            if lane["name"] == "middle"
+                        ),
+                        451,
+                    )
+                elif name == "choice":
+                    self.assertEqual(
+                        recipe["decisions"][0]["rules"]["conditions"][0]["label"],
+                        "stem",
+                    )
+                else:
+                    self.assertEqual(
+                        recipe["projections"]["mappings"][0]["outputs"],
+                        [{"name": "low", "lt": 0.2}, {"name": "high", "gte": 0.2}],
+                    )
+
     def test_native_output_limit_uses_strict_grade_and_the_final_client_call(self):
         folder = self.root / "fixed/dsh/runs/task/fixed/main"
         req = folder / "requests.jsonl"

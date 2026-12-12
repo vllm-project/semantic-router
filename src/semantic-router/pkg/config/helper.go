@@ -188,6 +188,22 @@ func (c *RouterConfig) GetModelAPIFormat(modelName string) string {
 	return APIFormatChatCompletions
 }
 
+// ModelPublisher is the publisher of the model's card, by its canonical name
+// or an adapter's, such as Anthropic or OpenAI; empty when the card names
+// none.
+func (c *RouterConfig) ModelPublisher(modelName string) string {
+	if c == nil || c.ModelConfig == nil {
+		return ""
+	}
+	if modelConfig, ok := c.ModelConfig[modelName]; ok {
+		return modelConfig.Publisher
+	}
+	if _, baseConfig, ok := c.resolveLoRABaseModel(modelName); ok {
+		return baseConfig.Publisher
+	}
+	return ""
+}
+
 // GetModelAccessKey returns the access key for the given model.
 func (c *RouterConfig) GetModelAccessKey(modelName string) string {
 	return c.GetModelAccessKeyForProvider(modelName, "")

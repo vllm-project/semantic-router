@@ -25,6 +25,7 @@ type TurnOutcome struct {
 // facts.
 type TurnOutcomeScan struct {
 	tests       TestRunCount
+	lastTest    TestRunStatus
 	interrupted bool
 	previous    string
 	current     string
@@ -39,7 +40,7 @@ func (s *TurnOutcomeScan) User(text string, withToolResults bool) {
 	if withToolResults {
 		return
 	}
-	s.tests = TestRunCount{}
+	s.tests, s.lastTest = TestRunCount{}, TestRunUnknown
 	if strings.TrimSpace(text) != "" {
 		s.previous, s.current = s.current, text
 	}
@@ -52,7 +53,11 @@ func (s *TurnOutcomeScan) Assistant() {
 
 // ToolResult reads a tool result's text.
 func (s *TurnOutcomeScan) ToolResult(text string) {
-	s.tests.Observe(TestRunStatusOf(text))
+	status := TestRunStatusOf(text)
+	s.tests.Observe(status)
+	if status != TestRunUnknown {
+		s.lastTest = status
+	}
 }
 
 // Outcome is the facts of the messages read so far.
@@ -219,6 +224,33 @@ func withoutInterruptMarkers(text string) (string, bool) {
 		}
 	}
 	return text, found
+}
+
+// IsInstruction reports whether a user message's text gives an instruction:
+// it has text besides any interrupt marker. The message must also come
+// without tool results.
+func IsInstruction(text string) bool {
+	text, _ = withoutInterruptMarkers(text)
+	return strings.TrimSpace(text) != ""
+}
+
+// InstructionTexts lists the instructions among turns, oldest first, as the
+// TurnOutcomeScan reads them: user turns without tool results that are not
+// only an interrupt marker.
+func InstructionTexts(turns []ConversationTurn) []string {
+	var texts []string
+	for _, turn := range turns {
+		if turn.Role == "user" && !turn.WithToolResults && IsInstruction(turn.Text) {
+			texts = append(texts, turn.Text)
+		}
+	}
+	return texts
+}
+
+// LastTest is the last test run's status among the current turn's tool
+// results, TestRunUnknown when it ran none.
+func (s *TurnOutcomeScan) LastTest() TestRunStatus {
+	return s.lastTest
 }
 
 // SameInstruction reports whether current repeats previous: the same words,

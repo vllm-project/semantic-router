@@ -16,8 +16,11 @@ from pathlib import Path
 
 import yaml
 
+from recipe_lab.actions.choice_action import apply_choice
 from recipe_lab.actions.first_tool_action import first_tool_edit
-from recipe_lab.actions.window_action import apply_window, load_space
+from recipe_lab.actions.priority_action import apply_priority
+from recipe_lab.actions.projection_action import apply_projection
+from recipe_lab.actions.window_action import apply_window, load_space, space_mapping
 from recipe_lab.core.loop_evidence import (
     HTTP_OK,
     FrozenSplitMismatchError,
@@ -32,13 +35,15 @@ from recipe_lab.core.loop_evidence import (
     require_isolated,
     target,
 )
-from recipe_lab.evidence import decision_summary
+from recipe_lab.eval import improver_eval
+from recipe_lab.evidence import decision_summary, skill_replay
 from recipe_lab.evidence import schedule as experiment_schedule
 from recipe_lab.evidence import signature as window_signature
 from recipe_lab.planning import planner
 from recipe_lab.planning.dev_screen import screen_dev
 from recipe_lab.planning.headroom import headroom
 from recipe_lab.report.report_delivery import snapshot
+from recipe_lab.search import search_accounting, search_protocol
 from recipe_lab.search.casebook import search_cases
 
 
@@ -287,28 +292,41 @@ def propose(ledger, args):
     doc = baseline_config(row)
     original = require_isolated(doc, row["public_model"])
     edit = {}
+    values = {
+        "tool_result_window_upper": args.upper,
+        "first_tool_model": args.first_tool_model,
+        "decision_priority": args.decision_priority,
+        "choice_label": args.choice_label,
+        "projection_boundary": args.projection_band,
+    }
     if args.space is not None:
-        check(
-            args.upper is not None or args.first_tool_model is not None,
-            "--space requires an action value",
-        )
         raw = args.space.read_bytes()
-        if args.first_tool_model is None:
+        declared = space_mapping(raw).get("action")
+        check(declared in values, "unsupported edit space")
+        check(
+            values[declared] is not None,
+            f"--space requires the action value for {declared}",
+        )
+        check(
+            sum(value is not None for value in values.values()) == 1,
+            "--space accepts exactly one action value",
+        )
+        kwargs = {
+            "public_model": row["public_model"],
+            "config_sha256": row["config_sha256"],
+        }
+        if declared == "tool_result_window_upper":
             doc, action = apply_window(
-                doc,
-                load_space(raw),
-                public_model=row["public_model"],
-                config_sha256=row["config_sha256"],
-                upper=args.upper,
+                doc, load_space(raw), upper=values[declared], **kwargs
             )
+        elif declared == "first_tool_model":
+            doc, action = first_tool_edit(doc, raw, model=values[declared], **kwargs)
+        elif declared == "decision_priority":
+            doc, action = apply_priority(doc, raw, priority=values[declared], **kwargs)
+        elif declared == "choice_label":
+            doc, action = apply_choice(doc, raw, label=values[declared], **kwargs)
         else:
-            doc, action = first_tool_edit(
-                doc,
-                raw,
-                public_model=row["public_model"],
-                config_sha256=row["config_sha256"],
-                model=args.first_tool_model,
-            )
+            doc, action = apply_projection(doc, raw, value=values[declared], **kwargs)
         edit = {
             "edit": action,
             "space_sha256": digest(raw),
@@ -316,7 +334,7 @@ def propose(ledger, args):
         }
     else:
         check(
-            args.upper is None and args.first_tool_model is None,
+            all(value is None for value in values.values()),
             "an action value requires --space",
         )
         replacement = yaml.safe_load(args.recipe.read_bytes())
@@ -456,6 +474,14 @@ def build_parser(*, prog=None):
     nxt.add_argument("--symptom", action="append", default=[])
     nxt.add_argument("--schedule-card", type=Path, action="append", default=[])
     planner.add_arguments(subs)
+    improver_eval.add_arguments(subs)
+    search_accounting.add_arguments(subs)
+    skill_replay.add_arguments(
+        subs.add_parser(
+            "skill-replay",
+            help="compare two skills on the same historical development prefix",
+        )
+    )
     summary = subs.add_parser(
         "decision-summary",
         help="read a verified development decision without dispatching work",
@@ -473,6 +499,17 @@ def build_parser(*, prog=None):
     value.add_argument(
         "--first-tool-model",
         help="declared destination for the guarded first tool turn",
+    )
+    value.add_argument(
+        "--decision-priority", type=int, help="new integer rank for the decision"
+    )
+    value.add_argument(
+        "--choice-label", help="declared choice key the decision should read"
+    )
+    value.add_argument(
+        "--projection-band",
+        type=float,
+        help="new shared boundary between two projection bands",
     )
     prop.add_argument("--out", type=Path, required=True)
     comp = subs.add_parser("compare", help="record paired strict/task timing evidence")
@@ -510,6 +547,11 @@ def build_parser(*, prog=None):
     experiment_schedule.add_arguments(
         subs.add_parser("schedule", help="choose the next whole development episode")
     )
+    search_protocol.add_arguments(
+        subs.add_parser(
+            "search-preflight", help="check a matched-budget search protocol"
+        )
+    )
     room.add_argument("--manifest", required=True, type=Path)
     room.add_argument("--scope", required=True, choices=("dev", "retired-holdout"))
     room.add_argument(
@@ -543,6 +585,14 @@ def main(argv=None, *, prog=None):
             result = next_context(ledger, args.symptom, args.schedule_card)
         elif args.cmd in ("plan-space", "plan-dev"):
             result = planner.run(ledger, args)
+        elif args.cmd == "search-freeze":
+            result = improver_eval.freeze(ledger, args)
+        elif args.cmd == "search-enroll":
+            result = search_accounting.enroll(ledger, args)
+        elif args.cmd == "improver-eval":
+            result = improver_eval.evaluate(ledger, args)
+        elif args.cmd == "skill-replay":
+            result = skill_replay.run(ledger, args)
         elif args.cmd == "decision-summary":
             result = decision_summary.summarize(ledger, args.card)
         elif args.cmd == "propose":
@@ -555,9 +605,11 @@ def main(argv=None, *, prog=None):
             result = window_signature.signature(ledger, args)
         elif args.cmd == "schedule":
             result = experiment_schedule.schedule(ledger, args)
+        elif args.cmd == "search-preflight":
+            result = search_protocol.preflight(ledger, args)
         else:
             result = compare(ledger, args)
-        if args.cmd == "decision-summary" or (
+        if args.cmd in ("decision-summary", "improver-eval") or (
             args.cmd == "plan-dev" and args.probe_receipt
         ):
             # The canonical JSON on stdout is consumed by replay and enrollment.
