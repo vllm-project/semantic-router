@@ -25,6 +25,19 @@ func (r *OpenAIRouter) updateResponseCache(ctx *RequestContext, responseBody []b
 	if !r.semanticCacheEnabledForRequest(ctx) {
 		return
 	}
+	// An answer whose stop reason reports cancellation, an error, context
+	// window exhaustion, or a provider-specific abnormal termination (such as
+	// abort, error, model_length, repetition, or insufficient_system_resource)
+	// reaches the client as 200 but must not be cached and replayed to later
+	// requests. Check this before probing streaming replay so an aborted or
+	// errored stream is not re-encoded only to be discarded.
+	if shouldSkipCacheWriteForStopReason(ctx.SemanticResponse) {
+		metrics.RecordCacheWriteSkipped(nonCacheableStopReasonLabel)
+		if span := trace.SpanFromContext(ctx.TraceContext); span.IsRecording() {
+			span.SetAttributes(attribute.String(tracing.AttrCacheWriteSkippedReason, nonCacheableStopReasonLabel))
+		}
+		return
+	}
 	// A streamed request's hit streams the entry back, so an answer the stream
 	// encoder cannot write, such as a generated image, would fail every hit.
 	if ctx.ExpectStreamingResponse && ctx.SemanticResponse != nil && !r.streamsFromCache(ctx) {
@@ -158,4 +171,44 @@ func (r *OpenAIRouter) streamsFromCache(ctx *RequestContext) bool {
 		_, _, err = encodeCachedSemanticStream(engine, ctx, *ctx.SemanticResponse, nil)
 	}
 	return err == nil
+}
+
+const nonCacheableStopReasonLabel = "non_cacheable_stop"
+
+// shouldSkipCacheWriteForStopReason reports whether the answer ended with a
+// stop reason that must not be cached and replayed to future requests:
+// cancellation (e.g. Chat "abort" or Responses "cancelled"), an error stop,
+// context window exhaustion (e.g. Chat "model_length" or Anthropic
+// "model_context_window_exceeded"), or an unknown stop reason carrying a
+// provider source stop reason (e.g. Chat "error", "repetition", or
+// "insufficient_system_resource"). Both the primary choice and any alternative
+// choices are checked.
+func shouldSkipCacheWriteForStopReason(response *llmprotocol.Response) bool {
+	if response == nil {
+		return false
+	}
+	if response.Error != nil || nonCacheableStopReason(response.StopReason, response.SourceStopReason) {
+		return true
+	}
+	for index, stop := range response.AlternativeStopReasons {
+		var sourceStop string
+		if index < len(response.AlternativeSourceStopReasons) {
+			sourceStop = response.AlternativeSourceStopReasons[index]
+		}
+		if nonCacheableStopReason(stop, sourceStop) {
+			return true
+		}
+	}
+	return false
+}
+
+func nonCacheableStopReason(stop llmprotocol.StopReason, sourceStop string) bool {
+	switch stop {
+	case llmprotocol.StopError, llmprotocol.StopCanceled, llmprotocol.StopContextWindow:
+		return true
+	case llmprotocol.StopUnknown:
+		return sourceStop != ""
+	default:
+		return false
+	}
 }

@@ -23,7 +23,11 @@ func FinalAnswer(response Response) bool {
 		return false
 	}
 	switch response.StopReason {
-	case StopEndTurn, StopSequence, StopUnknown, "":
+	case StopEndTurn, StopSequence, "":
+	case StopUnknown:
+		if response.SourceStopReason != "" {
+			return false
+		}
 	default:
 		return false
 	}

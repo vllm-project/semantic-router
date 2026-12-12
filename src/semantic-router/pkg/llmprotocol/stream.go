@@ -49,6 +49,7 @@ type Event struct {
 	Content             *Content
 	GeneratedImage      *GeneratedImage
 	StopReason          StopReason
+	SourceStopReason    string
 	MatchedStopSequence string
 	Usage               *Usage
 	Error               *ProtocolError
