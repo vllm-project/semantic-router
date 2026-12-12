@@ -1,0 +1,1769 @@
+{
+  "schema": "recipe-lab-agentic-subagent-cost-reviewed-v1",
+  "design": {
+    "dataset": "SWE-bench Verified",
+    "dataset_revision": "78f471bf655a3137b2e8a75af1501690ec009ec3",
+    "claude_code_version": "2.1.341",
+    "swe_bench_version": "5.0.2",
+    "seed": 5362,
+    "tasks": {
+      "django__django-10554": {
+        "repo": "django/django",
+        "base_commit": "14d026cccb144c6877294ba4cd4e03ebf0842498"
+      },
+      "matplotlib__matplotlib-25775": {
+        "repo": "matplotlib/matplotlib",
+        "base_commit": "26224d96066b5c60882296c551f54ca7732c0af0"
+      },
+      "pallets__flask-5014": {
+        "repo": "pallets/flask",
+        "base_commit": "7ee9ceb71e868944a46e1ff00b506772a53a4f1d"
+      },
+      "pydata__xarray-4695": {
+        "repo": "pydata/xarray",
+        "base_commit": "51ef2a66c4e0896eab7d2b03e3dfb3963e338e3c"
+      },
+      "pylint-dev__pylint-7080": {
+        "repo": "pylint-dev/pylint",
+        "base_commit": "3c5eca2ded3dd2b59ebaf23eb289453b5d2930f0"
+      },
+      "pytest-dev__pytest-7432": {
+        "repo": "pytest-dev/pytest",
+        "base_commit": "e6e300e729dd33956e5448d8be9a0b1540b4e53a"
+      },
+      "sphinx-doc__sphinx-8593": {
+        "repo": "sphinx-doc/sphinx",
+        "base_commit": "07983a5a8704ad91ae855218ecbda1c8598200ca"
+      },
+      "sympy__sympy-15349": {
+        "repo": "sympy/sympy",
+        "base_commit": "768da1c6f6ec907524b8ebbf6bf818c92b56101b"
+      }
+    },
+    "trials_per_task": 3,
+    "parent_model": "claude-sonnet-5-5",
+    "builder_models": {
+      "control": "claude-sonnet-5-5",
+      "treatment": "claude-haiku-5-5"
+    }
+  },
+  "summary": {
+    "arms": {
+      "control": {
+        "resolved": 21,
+        "runs": 24,
+        "seconds": 4934.1,
+        "router_estimated_usd": 11.0929622,
+        "router_estimated_usd_per_resolved": 0.528236295,
+        "parent_verdicts": {
+          "reworked": 5,
+          "verified": 19
+        }
+      },
+      "treatment": {
+        "resolved": 19,
+        "runs": 24,
+        "seconds": 5820.2,
+        "router_estimated_usd": 4.56266592,
+        "router_estimated_usd_per_resolved": 0.240140312,
+        "parent_verdicts": {
+          "kept": 1,
+          "reworked": 4,
+          "verified": 19
+        }
+      }
+    },
+    "paired_outcomes": {
+      "both_resolved": 18,
+      "neither_resolved": 2,
+      "control_only": 3,
+      "treatment_only": 1
+    },
+    "treatment_cheaper_pairs": 22,
+    "treatment_faster_pairs": 7,
+    "completed_inference_requests": 1159,
+    "requests_priced_from_client_usage": 7
+  },
+  "runs": [
+    {
+      "instance_id": "django__django-10554",
+      "trial": 1,
+      "arm": "control",
+      "resolved": false,
+      "seconds": 310.2,
+      "router_estimated_usd": 0.5061257,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 8,
+          "router_estimated_usd": 0.2175659,
+          "input_tokens": 119422,
+          "output_tokens": 7006,
+          "cache_read_tokens": 49369,
+          "cache_write_tokens": 4926
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 11,
+          "router_estimated_usd": 0.2885598,
+          "input_tokens": 218390,
+          "output_tokens": 4822,
+          "cache_read_tokens": 104913,
+          "cache_write_tokens": 5789
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 172.246,
+      "after_return_seconds": 129.981,
+      "post_return_parent_requests": 7
+    },
+    {
+      "instance_id": "django__django-10554",
+      "trial": 1,
+      "arm": "treatment",
+      "resolved": false,
+      "seconds": 569.2,
+      "router_estimated_usd": 0.490145995,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 19,
+          "router_estimated_usd": 0.3678952,
+          "input_tokens": 285267,
+          "output_tokens": 7757,
+          "cache_read_tokens": 147717,
+          "cache_write_tokens": 907
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 44,
+          "router_estimated_usd": 0.122250795,
+          "input_tokens": 1851051,
+          "output_tokens": 20939,
+          "cache_read_tokens": 816317,
+          "cache_write_tokens": 5789
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "kept",
+      "delegation_seconds": 542.527,
+      "after_return_seconds": 9.136,
+      "post_return_parent_requests": 1
+    },
+    {
+      "instance_id": "django__django-10554",
+      "trial": 2,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 452.9,
+      "router_estimated_usd": 1.1612283,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 25,
+          "router_estimated_usd": 0.9678095,
+          "input_tokens": 738660,
+          "output_tokens": 14725,
+          "cache_read_tokens": 345915,
+          "cache_write_tokens": 956
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 11,
+          "router_estimated_usd": 0.1934188,
+          "input_tokens": 141663,
+          "output_tokens": 3097,
+          "cache_read_tokens": 65143,
+          "cache_write_tokens": 5789
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "reworked",
+      "delegation_seconds": 117.136,
+      "after_return_seconds": 327.305,
+      "post_return_parent_requests": 24
+    },
+    {
+      "instance_id": "django__django-10554",
+      "trial": 2,
+      "arm": "treatment",
+      "resolved": false,
+      "seconds": 158.1,
+      "router_estimated_usd": 0.140913315,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 8,
+          "router_estimated_usd": 0.1320738,
+          "input_tokens": 99319,
+          "output_tokens": 1736,
+          "cache_read_tokens": 45698,
+          "cache_write_tokens": 5804
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.008839515,
+          "input_tokens": 135014,
+          "output_tokens": 1489,
+          "cache_read_tokens": 61679,
+          "cache_write_tokens": 5789
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 89.422,
+      "after_return_seconds": 49.589,
+      "post_return_parent_requests": 5
+    },
+    {
+      "instance_id": "django__django-10554",
+      "trial": 3,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 346.1,
+      "router_estimated_usd": 0.8997937,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 17,
+          "router_estimated_usd": 0.3539074,
+          "input_tokens": 279534,
+          "output_tokens": 5966,
+          "cache_read_tokens": 139739,
+          "cache_write_tokens": 1367
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 21,
+          "router_estimated_usd": 0.5458863,
+          "input_tokens": 430370,
+          "output_tokens": 6015,
+          "cache_read_tokens": 199263,
+          "cache_write_tokens": 7192
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "reworked",
+      "delegation_seconds": 183.301,
+      "after_return_seconds": 145.351,
+      "post_return_parent_requests": 14
+    },
+    {
+      "instance_id": "django__django-10554",
+      "trial": 3,
+      "arm": "treatment",
+      "resolved": false,
+      "seconds": 119.6,
+      "router_estimated_usd": 0.142034045,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.1363848,
+          "input_tokens": 120673,
+          "output_tokens": 1969,
+          "cache_read_tokens": 65873,
+          "cache_write_tokens": 1015
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.005649245,
+          "input_tokens": 79530,
+          "output_tokens": 1785,
+          "cache_read_tokens": 37392,
+          "cache_write_tokens": 6761
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 72.997,
+      "after_return_seconds": 24.287,
+      "post_return_parent_requests": 3
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-25775",
+      "trial": 1,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 312.8,
+      "router_estimated_usd": 0.8066057,
+      "cost_evidence": "replay_plus_client_usage",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 8,
+          "router_estimated_usd": 0.1010372,
+          "input_tokens": 82031,
+          "output_tokens": 2651,
+          "cache_read_tokens": 47347,
+          "cache_write_tokens": 849
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 31,
+          "router_estimated_usd": 0.7055685,
+          "input_tokens": 553571,
+          "output_tokens": 7056,
+          "cache_read_tokens": 250015,
+          "cache_write_tokens": 5790
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 240.287,
+      "after_return_seconds": 44.663,
+      "post_return_parent_requests": 5
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-25775",
+      "trial": 1,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 606.5,
+      "router_estimated_usd": 0.309500325,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 11,
+          "router_estimated_usd": 0.1951904,
+          "input_tokens": 153747,
+          "output_tokens": 2206,
+          "cache_read_tokens": 72014,
+          "cache_write_tokens": 4926
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 54,
+          "router_estimated_usd": 0.114309925,
+          "input_tokens": 1901774,
+          "output_tokens": 11074,
+          "cache_read_tokens": 904730,
+          "cache_write_tokens": 849
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "reworked",
+      "delegation_seconds": 492.023,
+      "after_return_seconds": 92.149,
+      "post_return_parent_requests": 9
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-25775",
+      "trial": 2,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 555.9,
+      "router_estimated_usd": 1.7731423,
+      "cost_evidence": "replay_plus_client_usage",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 17,
+          "router_estimated_usd": 0.870592,
+          "input_tokens": 499493,
+          "output_tokens": 20534,
+          "cache_read_tokens": 178385,
+          "cache_write_tokens": 10395
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 32,
+          "router_estimated_usd": 0.9025503,
+          "input_tokens": 703923,
+          "output_tokens": 9117,
+          "cache_read_tokens": 315453,
+          "cache_write_tokens": 5790
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "reworked",
+      "delegation_seconds": 275.852,
+      "after_return_seconds": 254.183,
+      "post_return_parent_requests": 15
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-25775",
+      "trial": 2,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 738.2,
+      "router_estimated_usd": 0.376691135,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.1923906,
+          "input_tokens": 163464,
+          "output_tokens": 2895,
+          "cache_read_tokens": 86046,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 66,
+          "router_estimated_usd": 0.184300535,
+          "input_tokens": 3014883,
+          "output_tokens": 12028,
+          "cache_read_tokens": 1370596,
+          "cache_write_tokens": 6075
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "reworked",
+      "delegation_seconds": 623.318,
+      "after_return_seconds": 85.142,
+      "post_return_parent_requests": 8
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-25775",
+      "trial": 3,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 426.3,
+      "router_estimated_usd": 0.9762647,
+      "cost_evidence": "replay_plus_client_usage",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.1184408,
+          "input_tokens": 97303,
+          "output_tokens": 1790,
+          "cache_read_tokens": 49508,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 35,
+          "router_estimated_usd": 0.8578239,
+          "input_tokens": 679636,
+          "output_tokens": 8836,
+          "cache_read_tokens": 311949,
+          "cache_write_tokens": 5790
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "reworked",
+      "delegation_seconds": 324.56,
+      "after_return_seconds": 89.212,
+      "post_return_parent_requests": 9
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-25775",
+      "trial": 3,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 406.8,
+      "router_estimated_usd": 0.321756175,
+      "cost_evidence": "replay_plus_client_usage",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.27833,
+          "input_tokens": 121094,
+          "output_tokens": 12165,
+          "cache_read_tokens": 47840,
+          "cache_write_tokens": 10776
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 29,
+          "router_estimated_usd": 0.043426175,
+          "input_tokens": 733382,
+          "output_tokens": 3800,
+          "cache_read_tokens": 355075,
+          "cache_write_tokens": 5789
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 268.172,
+      "after_return_seconds": 114.681,
+      "post_return_parent_requests": 8
+    },
+    {
+      "instance_id": "pallets__flask-5014",
+      "trial": 1,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 90.7,
+      "router_estimated_usd": 0.1432663,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 9,
+          "router_estimated_usd": 0.082006,
+          "input_tokens": 51894,
+          "output_tokens": 1847,
+          "cache_read_tokens": 22780,
+          "cache_write_tokens": 6060
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 5,
+          "router_estimated_usd": 0.0612603,
+          "input_tokens": 39654,
+          "output_tokens": 1529,
+          "cache_read_tokens": 19333,
+          "cache_write_tokens": 6790
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 28.771,
+      "after_return_seconds": 47.563,
+      "post_return_parent_requests": 7
+    },
+    {
+      "instance_id": "pallets__flask-5014",
+      "trial": 1,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 118.6,
+      "router_estimated_usd": 0.063956655,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 8,
+          "router_estimated_usd": 0.0597029,
+          "input_tokens": 49436,
+          "output_tokens": 1154,
+          "cache_read_tokens": 26689,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.004253755,
+          "input_tokens": 59888,
+          "output_tokens": 1553,
+          "cache_read_tokens": 29793,
+          "cache_write_tokens": 6793
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 49.076,
+      "after_return_seconds": 53.191,
+      "post_return_parent_requests": 6
+    },
+    {
+      "instance_id": "pallets__flask-5014",
+      "trial": 2,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 121.4,
+      "router_estimated_usd": 0.1103858,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 5,
+          "router_estimated_usd": 0.0354691,
+          "input_tokens": 24568,
+          "output_tokens": 1018,
+          "cache_read_tokens": 12551,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 9,
+          "router_estimated_usd": 0.0749167,
+          "input_tokens": 60587,
+          "output_tokens": 1467,
+          "cache_read_tokens": 32067,
+          "cache_write_tokens": 0
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 73.718,
+      "after_return_seconds": 28.44,
+      "post_return_parent_requests": 3
+    },
+    {
+      "instance_id": "pallets__flask-5014",
+      "trial": 2,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 151.4,
+      "router_estimated_usd": 0.08482636,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.0787067,
+          "input_tokens": 42424,
+          "output_tokens": 2757,
+          "cache_read_tokens": 19327,
+          "cache_write_tokens": 6020
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 11,
+          "router_estimated_usd": 0.00611966,
+          "input_tokens": 97818,
+          "output_tokens": 1468,
+          "cache_read_tokens": 48846,
+          "cache_write_tokens": 0
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 100.403,
+      "after_return_seconds": 35.076,
+      "post_return_parent_requests": 5
+    },
+    {
+      "instance_id": "pallets__flask-5014",
+      "trial": 3,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 85.8,
+      "router_estimated_usd": 0.1107656,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.0421478,
+          "input_tokens": 31947,
+          "output_tokens": 999,
+          "cache_read_tokens": 16973,
+          "cache_write_tokens": 1025
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.0686178,
+          "input_tokens": 51269,
+          "output_tokens": 1161,
+          "cache_read_tokens": 25773,
+          "cache_write_tokens": 6877
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 44.393,
+      "after_return_seconds": 26.258,
+      "post_return_parent_requests": 4
+    },
+    {
+      "instance_id": "pallets__flask-5014",
+      "trial": 3,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 183.9,
+      "router_estimated_usd": 0.08423328,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 5,
+          "router_estimated_usd": 0.064037,
+          "input_tokens": 54272,
+          "output_tokens": 1224,
+          "cache_read_tokens": 30115,
+          "cache_write_tokens": 943
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 17,
+          "router_estimated_usd": 0.02019628,
+          "input_tokens": 310989,
+          "output_tokens": 4123,
+          "cache_read_tokens": 146028,
+          "cache_write_tokens": 7136
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 141.262,
+      "after_return_seconds": 28.636,
+      "post_return_parent_requests": 3
+    },
+    {
+      "instance_id": "pydata__xarray-4695",
+      "trial": 1,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 162.3,
+      "router_estimated_usd": 0.3234068,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 13,
+          "router_estimated_usd": 0.2142494,
+          "input_tokens": 160443,
+          "output_tokens": 4572,
+          "cache_read_tokens": 80514,
+          "cache_write_tokens": 1240
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.1091574,
+          "input_tokens": 78054,
+          "output_tokens": 1897,
+          "cache_read_tokens": 36504,
+          "cache_write_tokens": 6874
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 78.494,
+      "after_return_seconds": 55.085,
+      "post_return_parent_requests": 8
+    },
+    {
+      "instance_id": "pydata__xarray-4695",
+      "trial": 1,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 114.6,
+      "router_estimated_usd": 0.087994115,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.0810198,
+          "input_tokens": 53357,
+          "output_tokens": 1367,
+          "cache_read_tokens": 22293,
+          "cache_write_tokens": 5985
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 9,
+          "router_estimated_usd": 0.006974315,
+          "input_tokens": 104573,
+          "output_tokens": 2232,
+          "cache_read_tokens": 53019,
+          "cache_write_tokens": 6909
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 59.572,
+      "after_return_seconds": 32.447,
+      "post_return_parent_requests": 4
+    },
+    {
+      "instance_id": "pydata__xarray-4695",
+      "trial": 2,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 173.9,
+      "router_estimated_usd": 0.3822636,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 8,
+          "router_estimated_usd": 0.174735,
+          "input_tokens": 125342,
+          "output_tokens": 2719,
+          "cache_read_tokens": 55580,
+          "cache_write_tokens": 4926
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 11,
+          "router_estimated_usd": 0.2075286,
+          "input_tokens": 152522,
+          "output_tokens": 4157,
+          "cache_read_tokens": 73426,
+          "cache_write_tokens": 848
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 96.267,
+      "after_return_seconds": 67.693,
+      "post_return_parent_requests": 7
+    },
+    {
+      "instance_id": "pydata__xarray-4695",
+      "trial": 2,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 332.4,
+      "router_estimated_usd": 0.235740885,
+      "cost_evidence": "replay_plus_client_usage",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.207091,
+          "input_tokens": 132009,
+          "output_tokens": 5338,
+          "cache_read_tokens": 59675,
+          "cache_write_tokens": 6151
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 24,
+          "router_estimated_usd": 0.028649885,
+          "input_tokens": 469943,
+          "output_tokens": 4034,
+          "cache_read_tokens": 227846,
+          "cache_write_tokens": 5789
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 247.162,
+      "after_return_seconds": 67.296,
+      "post_return_parent_requests": 8
+    },
+    {
+      "instance_id": "pydata__xarray-4695",
+      "trial": 3,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 272.0,
+      "router_estimated_usd": 0.6683778,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 15,
+          "router_estimated_usd": 0.2722848,
+          "input_tokens": 212269,
+          "output_tokens": 4010,
+          "cache_read_tokens": 101588,
+          "cache_write_tokens": 1328
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 21,
+          "router_estimated_usd": 0.396093,
+          "input_tokens": 312387,
+          "output_tokens": 6712,
+          "cache_read_tokens": 157590,
+          "cache_write_tokens": 7240
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 172.766,
+      "after_return_seconds": 69.655,
+      "post_return_parent_requests": 10
+    },
+    {
+      "instance_id": "pydata__xarray-4695",
+      "trial": 3,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 333.8,
+      "router_estimated_usd": 0.197876555,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 9,
+          "router_estimated_usd": 0.1605354,
+          "input_tokens": 104689,
+          "output_tokens": 2532,
+          "cache_read_tokens": 42169,
+          "cache_write_tokens": 11917
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 27,
+          "router_estimated_usd": 0.037341155,
+          "input_tokens": 518098,
+          "output_tokens": 11736,
+          "cache_read_tokens": 228023,
+          "cache_write_tokens": 7417
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 273.76,
+      "after_return_seconds": 44.866,
+      "post_return_parent_requests": 6
+    },
+    {
+      "instance_id": "pylint-dev__pylint-7080",
+      "trial": 1,
+      "arm": "control",
+      "resolved": false,
+      "seconds": 86.9,
+      "router_estimated_usd": 0.1920911,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 5,
+          "router_estimated_usd": 0.1523246,
+          "input_tokens": 134009,
+          "output_tokens": 1120,
+          "cache_read_tokens": 66786,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 5,
+          "router_estimated_usd": 0.0397665,
+          "input_tokens": 28258,
+          "output_tokens": 1024,
+          "cache_read_tokens": 14205,
+          "cache_write_tokens": 0
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 47.989,
+      "after_return_seconds": 19.094,
+      "post_return_parent_requests": 2
+    },
+    {
+      "instance_id": "pylint-dev__pylint-7080",
+      "trial": 1,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 269.4,
+      "router_estimated_usd": 0.493300375,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 13,
+          "router_estimated_usd": 0.475832,
+          "input_tokens": 392157,
+          "output_tokens": 3233,
+          "cache_read_tokens": 181000,
+          "cache_write_tokens": 6176
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 15,
+          "router_estimated_usd": 0.017468375,
+          "input_tokens": 277461,
+          "output_tokens": 3643,
+          "cache_read_tokens": 136360,
+          "cache_write_tokens": 6927
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 162.005,
+      "after_return_seconds": 78.719,
+      "post_return_parent_requests": 9
+    },
+    {
+      "instance_id": "pylint-dev__pylint-7080",
+      "trial": 2,
+      "arm": "control",
+      "resolved": false,
+      "seconds": 138.9,
+      "router_estimated_usd": 0.5704733,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.4191966,
+          "input_tokens": 334616,
+          "output_tokens": 3654,
+          "cache_read_tokens": 151106,
+          "cache_write_tokens": 1052
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.1512767,
+          "input_tokens": 90807,
+          "output_tokens": 4352,
+          "cache_read_tokens": 40707,
+          "cache_write_tokens": 6972
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 91.649,
+      "after_return_seconds": 16.12,
+      "post_return_parent_requests": 2
+    },
+    {
+      "instance_id": "pylint-dev__pylint-7080",
+      "trial": 2,
+      "arm": "treatment",
+      "resolved": false,
+      "seconds": 100.0,
+      "router_estimated_usd": 0.15499365,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 5,
+          "router_estimated_usd": 0.149591,
+          "input_tokens": 132896,
+          "output_tokens": 823,
+          "cache_read_tokens": 65490,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.00540265,
+          "input_tokens": 75746,
+          "output_tokens": 2085,
+          "cache_read_tokens": 37615,
+          "cache_write_tokens": 6836
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 44.258,
+      "after_return_seconds": 32.804,
+      "post_return_parent_requests": 3
+    },
+    {
+      "instance_id": "pylint-dev__pylint-7080",
+      "trial": 3,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 108.7,
+      "router_estimated_usd": 0.2730256,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.1778396,
+          "input_tokens": 166467,
+          "output_tokens": 1225,
+          "cache_read_tokens": 88076,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.095186,
+          "input_tokens": 65218,
+          "output_tokens": 2486,
+          "cache_read_tokens": 33435,
+          "cache_write_tokens": 6833
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 33.541,
+      "after_return_seconds": 50.059,
+      "post_return_parent_requests": 4
+    },
+    {
+      "instance_id": "pylint-dev__pylint-7080",
+      "trial": 3,
+      "arm": "treatment",
+      "resolved": false,
+      "seconds": 194.8,
+      "router_estimated_usd": 0.458150075,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 9,
+          "router_estimated_usd": 0.4532594,
+          "input_tokens": 233242,
+          "output_tokens": 13844,
+          "cache_read_tokens": 81419,
+          "cache_write_tokens": 6063
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.004890675,
+          "input_tokens": 66925,
+          "output_tokens": 1803,
+          "cache_read_tokens": 31940,
+          "cache_write_tokens": 6851
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 41.734,
+      "after_return_seconds": 122.767,
+      "post_return_parent_requests": 5
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7432",
+      "trial": 1,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 112.2,
+      "router_estimated_usd": 0.1992065,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.1088224,
+          "input_tokens": 60971,
+          "output_tokens": 4636,
+          "cache_read_tokens": 31584,
+          "cache_write_tokens": 1060
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.0903841,
+          "input_tokens": 54825,
+          "output_tokens": 3011,
+          "cache_read_tokens": 27776,
+          "cache_write_tokens": 6797
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 48.257,
+      "after_return_seconds": 44.241,
+      "post_return_parent_requests": 4
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7432",
+      "trial": 1,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 101.6,
+      "router_estimated_usd": 0.13921181,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 9,
+          "router_estimated_usd": 0.1350013,
+          "input_tokens": 98541,
+          "output_tokens": 2404,
+          "cache_read_tokens": 46923,
+          "cache_write_tokens": 6066
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 4,
+          "router_estimated_usd": 0.00421051,
+          "input_tokens": 50728,
+          "output_tokens": 1156,
+          "cache_read_tokens": 17886,
+          "cache_write_tokens": 6778
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "reworked",
+      "delegation_seconds": 22.786,
+      "after_return_seconds": 59.277,
+      "post_return_parent_requests": 6
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7432",
+      "trial": 2,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 140.2,
+      "router_estimated_usd": 0.2033878,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.1172278,
+          "input_tokens": 60293,
+          "output_tokens": 5192,
+          "cache_read_tokens": 29388,
+          "cache_write_tokens": 1118
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.08616,
+          "input_tokens": 64656,
+          "output_tokens": 1515,
+          "cache_read_tokens": 32460,
+          "cache_write_tokens": 6744
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 62.04,
+      "after_return_seconds": 58.924,
+      "post_return_parent_requests": 4
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7432",
+      "trial": 2,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 143.7,
+      "router_estimated_usd": 0.059686395,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 5,
+          "router_estimated_usd": 0.0494437,
+          "input_tokens": 33487,
+          "output_tokens": 1526,
+          "cache_read_tokens": 17522,
+          "cache_write_tokens": 1003
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 8,
+          "router_estimated_usd": 0.010242695,
+          "input_tokens": 117855,
+          "output_tokens": 5432,
+          "cache_read_tokens": 49202,
+          "cache_write_tokens": 6775
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "reworked",
+      "delegation_seconds": 95.627,
+      "after_return_seconds": 28.644,
+      "post_return_parent_requests": 3
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7432",
+      "trial": 3,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 111.9,
+      "router_estimated_usd": 0.2155807,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 9,
+          "router_estimated_usd": 0.1508485,
+          "input_tokens": 116401,
+          "output_tokens": 2021,
+          "cache_read_tokens": 55290,
+          "cache_write_tokens": 5775
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.0647322,
+          "input_tokens": 36479,
+          "output_tokens": 1575,
+          "cache_read_tokens": 14142,
+          "cache_write_tokens": 5788
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 49.926,
+      "after_return_seconds": 41.097,
+      "post_return_parent_requests": 5
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7432",
+      "trial": 3,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 165.9,
+      "router_estimated_usd": 0.0937083,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.084034,
+          "input_tokens": 60625,
+          "output_tokens": 1910,
+          "cache_read_tokens": 29640,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 13,
+          "router_estimated_usd": 0.0096743,
+          "input_tokens": 142708,
+          "output_tokens": 2590,
+          "cache_read_tokens": 67305,
+          "cache_write_tokens": 6638
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 100.752,
+      "after_return_seconds": 44.759,
+      "post_return_parent_requests": 5
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-8593",
+      "trial": 1,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 121.2,
+      "router_estimated_usd": 0.1814156,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.0659553,
+          "input_tokens": 52426,
+          "output_tokens": 1391,
+          "cache_read_tokens": 27793,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 8,
+          "router_estimated_usd": 0.1154603,
+          "input_tokens": 79702,
+          "output_tokens": 1988,
+          "cache_read_tokens": 35338,
+          "cache_write_tokens": 6637
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 50.805,
+      "after_return_seconds": 52.859,
+      "post_return_parent_requests": 5
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-8593",
+      "trial": 1,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 135.9,
+      "router_estimated_usd": 0.09839991,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.0913918,
+          "input_tokens": 68816,
+          "output_tokens": 1405,
+          "cache_read_tokens": 33028,
+          "cache_write_tokens": 4926
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 9,
+          "router_estimated_usd": 0.00700811,
+          "input_tokens": 97241,
+          "output_tokens": 1944,
+          "cache_read_tokens": 42586,
+          "cache_write_tokens": 5790
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 68.607,
+      "after_return_seconds": 43.07,
+      "post_return_parent_requests": 4
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-8593",
+      "trial": 2,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 147.9,
+      "router_estimated_usd": 0.2550477,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.0746056,
+          "input_tokens": 55084,
+          "output_tokens": 2064,
+          "cache_read_tokens": 29831,
+          "cache_write_tokens": 953
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 8,
+          "router_estimated_usd": 0.1804421,
+          "input_tokens": 124681,
+          "output_tokens": 3888,
+          "cache_read_tokens": 58526,
+          "cache_write_tokens": 6799
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 78.195,
+      "after_return_seconds": 47.559,
+      "post_return_parent_requests": 4
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-8593",
+      "trial": 2,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 101.5,
+      "router_estimated_usd": 0.087190435,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 7,
+          "router_estimated_usd": 0.0825841,
+          "input_tokens": 63220,
+          "output_tokens": 1894,
+          "cache_read_tokens": 33316,
+          "cache_write_tokens": 1009
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.004606335,
+          "input_tokens": 62221,
+          "output_tokens": 1001,
+          "cache_read_tokens": 25406,
+          "cache_write_tokens": 6811
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 39.727,
+      "after_return_seconds": 31.424,
+      "post_return_parent_requests": 3
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-8593",
+      "trial": 3,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 115.9,
+      "router_estimated_usd": 0.182809,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.0586388,
+          "input_tokens": 47867,
+          "output_tokens": 1647,
+          "cache_read_tokens": 28458,
+          "cache_write_tokens": 1010
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 8,
+          "router_estimated_usd": 0.1241702,
+          "input_tokens": 80017,
+          "output_tokens": 2986,
+          "cache_read_tokens": 36382,
+          "cache_write_tokens": 6804
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 67.923,
+      "after_return_seconds": 27.802,
+      "post_return_parent_requests": 4
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-8593",
+      "trial": 3,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 118.8,
+      "router_estimated_usd": 0.17835172,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 12,
+          "router_estimated_usd": 0.1768597,
+          "input_tokens": 142609,
+          "output_tokens": 2224,
+          "cache_read_tokens": 69052,
+          "cache_write_tokens": 1201
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 4,
+          "router_estimated_usd": 0.00149202,
+          "input_tokens": 20226,
+          "output_tokens": 822,
+          "cache_read_tokens": 10462,
+          "cache_write_tokens": 0
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 40.137,
+      "after_return_seconds": 50.643,
+      "post_return_parent_requests": 8
+    },
+    {
+      "instance_id": "sympy__sympy-15349",
+      "trial": 1,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 175.0,
+      "router_estimated_usd": 0.3688933,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 13,
+          "router_estimated_usd": 0.2018847,
+          "input_tokens": 148728,
+          "output_tokens": 4052,
+          "cache_read_tokens": 71627,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 11,
+          "router_estimated_usd": 0.1670086,
+          "input_tokens": 116095,
+          "output_tokens": 2800,
+          "cache_read_tokens": 50566,
+          "cache_write_tokens": 5788
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 126.435,
+      "after_return_seconds": 20.844,
+      "post_return_parent_requests": 3
+    },
+    {
+      "instance_id": "sympy__sympy-15349",
+      "trial": 1,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 245.1,
+      "router_estimated_usd": 0.1043827,
+      "cost_evidence": "replay_plus_client_usage",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.0867214,
+          "input_tokens": 53257,
+          "output_tokens": 3425,
+          "cache_read_tokens": 28759,
+          "cache_write_tokens": 1199
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 16,
+          "router_estimated_usd": 0.0176613,
+          "input_tokens": 239596,
+          "output_tokens": 6518,
+          "cache_read_tokens": 107800,
+          "cache_write_tokens": 5788
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 189.272,
+      "after_return_seconds": 19.739,
+      "post_return_parent_requests": 3
+    },
+    {
+      "instance_id": "sympy__sympy-15349",
+      "trial": 2,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 230.1,
+      "router_estimated_usd": 0.429092,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 15,
+          "router_estimated_usd": 0.2750446,
+          "input_tokens": 177043,
+          "output_tokens": 5810,
+          "cache_read_tokens": 73476,
+          "cache_write_tokens": 4926
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 11,
+          "router_estimated_usd": 0.1540474,
+          "input_tokens": 97256,
+          "output_tokens": 4364,
+          "cache_read_tokens": 45789,
+          "cache_write_tokens": 5789
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "reworked",
+      "delegation_seconds": 107.781,
+      "after_return_seconds": 104.45,
+      "post_return_parent_requests": 12
+    },
+    {
+      "instance_id": "sympy__sympy-15349",
+      "trial": 2,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 261.0,
+      "router_estimated_usd": 0.06883137,
+      "cost_evidence": "replay_plus_client_usage",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.0496684,
+          "input_tokens": 39178,
+          "output_tokens": 913,
+          "cache_read_tokens": 19904,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 12,
+          "router_estimated_usd": 0.01916297,
+          "input_tokens": 155135,
+          "output_tokens": 18214,
+          "cache_read_tokens": 62247,
+          "cache_write_tokens": 5788
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 214.227,
+      "after_return_seconds": 29.699,
+      "post_return_parent_requests": 4
+    },
+    {
+      "instance_id": "sympy__sympy-15349",
+      "trial": 3,
+      "arm": "control",
+      "resolved": true,
+      "seconds": 134.9,
+      "router_estimated_usd": 0.1603133,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 5,
+          "router_estimated_usd": 0.057929,
+          "input_tokens": 35898,
+          "output_tokens": 2248,
+          "cache_read_tokens": 19130,
+          "cache_write_tokens": 0
+        },
+        "builder": {
+          "model": "claude-sonnet-5-5",
+          "requests": 10,
+          "router_estimated_usd": 0.1023843,
+          "input_tokens": 71055,
+          "output_tokens": 2000,
+          "cache_read_tokens": 32958,
+          "cache_write_tokens": 5789
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 89.72,
+      "after_return_seconds": 25.462,
+      "post_return_parent_requests": 3
+    },
+    {
+      "instance_id": "sympy__sympy-15349",
+      "trial": 3,
+      "arm": "treatment",
+      "resolved": true,
+      "seconds": 149.4,
+      "router_estimated_usd": 0.09079034,
+      "cost_evidence": "replay",
+      "roles": {
+        "parent": {
+          "model": "claude-sonnet-5-5",
+          "requests": 6,
+          "router_estimated_usd": 0.080524,
+          "input_tokens": 50074,
+          "output_tokens": 2525,
+          "cache_read_tokens": 23870,
+          "cache_write_tokens": 958
+        },
+        "builder": {
+          "model": "claude-haiku-5-5",
+          "requests": 11,
+          "router_estimated_usd": 0.01026634,
+          "input_tokens": 112301,
+          "output_tokens": 6700,
+          "cache_read_tokens": 49774,
+          "cache_write_tokens": 6636
+        }
+      },
+      "subagent_count": 1,
+      "subagent_type": "general-purpose",
+      "parent_verdict": "verified",
+      "delegation_seconds": 94.378,
+      "after_return_seconds": 37.958,
+      "post_return_parent_requests": 4
+    }
+  ]
+}
