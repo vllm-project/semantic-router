@@ -52,6 +52,26 @@ func TestApplyRateLimitEnforcesRequestRulesAndRetainsSettlementContext(t *testin
 	}
 }
 
+func TestApplyRateLimitReportsZeroRemainingAfterOverdraw(t *testing.T) {
+	router := &OpenAIRouter{RateLimiter: ratelimit.NewRateLimitResolver(ratelimit.NewLocalLimiter([]ratelimit.Rule{{
+		Name: "budget", TokensPerUnit: 1000, Unit: time.Hour,
+	}}))}
+	const model = "model-1"
+	first := &RequestContext{VSRContextTokenCount: 10}
+	if response := router.applyRateLimit(first, model); response != nil {
+		t.Fatalf("first request was rejected: %v", response)
+	}
+	router.reportNonStreamingUsage(first, 0, responseUsageMetrics{promptTokens: 10, completionTokens: 1000})
+
+	response := router.applyRateLimit(&RequestContext{VSRContextTokenCount: 1}, model)
+	if got := response.GetImmediateResponse().GetStatus().GetCode(); got != 429 {
+		t.Fatalf("second request status = %d, want 429", got)
+	}
+	if got := immediateHeaderValue(response, "x-ratelimit-remaining"); got != "0" {
+		t.Errorf("x-ratelimit-remaining = %q, want %q", got, "0")
+	}
+}
+
 func TestDeferredModelQuotaRefusesCacheHitBeforeRecordingIt(t *testing.T) {
 	router := &OpenAIRouter{RateLimiter: ratelimit.NewRateLimitResolver(ratelimit.NewLocalLimiter([]ratelimit.Rule{{
 		Name: "model", Match: ratelimit.RuleMatch{Model: "wide"}, RequestsPerUnit: 1, Unit: time.Hour,
